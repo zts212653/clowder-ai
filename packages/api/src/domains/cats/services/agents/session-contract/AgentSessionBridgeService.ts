@@ -19,6 +19,7 @@ interface BridgeInput {
     ctx: { sessionId: string },
   ): void | Promise<void>;
   passHostOptions?: boolean;
+  requireExactResume?: boolean;
   metadata?: { provider: string; model: string };
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
 }
@@ -121,7 +122,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
           cwd: options.workingDirectory ?? process.cwd(),
           ...(this.input.passHostOptions ? { hostOptions: options } : {}),
           ...(preferences ? { model: preferences.model, config: { effort: preferences.effort } } : {}),
-          ...(nativeSessionId ? { resume: { nativeSessionId, onUnavailable: cached ? 'fail' : 'start_new' } } : {}),
+          ...(nativeSessionId
+            ? {
+                resume: {
+                  nativeSessionId,
+                  onUnavailable: cached || this.input.requireExactResume ? 'fail' : 'start_new',
+                },
+              }
+            : {}),
         },
         signal,
       );
@@ -287,6 +295,12 @@ export class AgentSessionBridgeService implements Service.AgentService {
       entry.pendingTurns -= 1;
     }
     if (!session.ok) throw new SessionFailure(session.code, session.reason);
+    if (
+      this.input.requireExactResume &&
+      host.resumeNativeSessionId &&
+      (session.binding.state !== 'bound' || session.binding.nativeSessionId !== host.resumeNativeSessionId)
+    )
+      throw new SessionFailure('resume_unavailable');
     const invocation = {
       invocationId: options.invocationId,
       callbackEnv: options.callbackEnv ?? {},

@@ -3,6 +3,7 @@ import { addAbortListener } from 'node:events';
 import { join } from 'node:path';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
+  type HostSessionImplementation,
   type SessionImplementationRegistry,
   sessionImplementationKey,
 } from '../../cats/services/agents/session-contract/implementation-registry.js';
@@ -22,12 +23,14 @@ import { type AgentAdapterV2HostContext, createAgentAdapterSessionProvider } fro
 
 type Ref = { pluginId: string; contributionId: string };
 type AccountSlot = { operator: string; ref: string; dataRoot: string };
-type TransportInvoke = (
-  action: AgentAdapterOperation,
-  params: Record<string, unknown>,
-  signal: AbortSignal,
-  hostContext?: AgentAdapterV2HostContext,
-) => Promise<unknown>;
+interface TransportInvoke extends Pick<HostSessionImplementation, 'sessionLifetime'> {
+  (
+    action: AgentAdapterOperation,
+    params: Record<string, unknown>,
+    signal: AbortSignal,
+    hostContext?: AgentAdapterV2HostContext,
+  ): Promise<unknown>;
+}
 
 export type ResolveAgentAdapterV2Transport = (
   admission: PluginRuntimeAdmission,
@@ -128,18 +131,20 @@ export function createAgentAdapterAccess(
         runtime.invoke(instance.pluginInstanceId, action, params, nativeRuntime ? { signal, nativeRuntime } : signal),
       );
       if (!transport) return;
+      const { sessionLifetime } = transport;
       const ref = { pluginId: instance.pluginId, contributionId: declaration.id };
-      const providers = new Map<string, ReturnType<typeof createAgentAdapterSessionProvider>>();
+      const providers = new Map<string, HostSessionImplementation>();
       return registry.register(
         ref,
         ({ catId }) => {
-          const provider =
-            providers.get(catId) ??
-            createAgentAdapterSessionProvider(
+          const provider = providers.get(catId) ?? {
+            ...createAgentAdapterSessionProvider(
               (action, params, signal, hostContext) =>
                 invoke(ref, action, params, { signal, lifetime, transport, hostContext }),
               lifetime,
-            );
+            ),
+            ...(sessionLifetime ? { sessionLifetime } : {}),
+          };
           providers.set(catId, provider);
           return provider;
         },

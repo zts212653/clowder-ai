@@ -25,13 +25,20 @@ interface PreparedBinding {
   service?: AgentService;
   provider?: AgentSessionProvider;
 }
+interface SessionBridgeLifetime {
+  bridge: AgentSessionBridgeService;
+  lifetime: AbortController;
+  releasing?: Promise<void>;
+}
+
 export class RegisteredSessionAgentService implements AgentService {
   readonly cancellationMode = 'drain' as const;
   /** The concrete carrier owns this capability; the registered view must not invent coverage. */
   get windowsProviderHosts(): AgentService['windowsProviderHosts'] {
     return this.hostService()?.windowsProviderHosts;
   }
-  private cached?: { provider: AgentSessionProvider; bridge: AgentSessionBridgeService; lifetime: AbortController };
+  private cached?: SessionBridgeLifetime & { provider: AgentSessionProvider };
+  private readonly activeTurnBridges = new Set<SessionBridgeLifetime>();
   constructor(private readonly input: RegisteredInput) {}
   get implementationKey(): string {
     return sessionImplementationKey(this.input.ref);
@@ -165,8 +172,17 @@ export class RegisteredSessionAgentService implements AgentService {
   async releaseAll(reason: string): Promise<void> {
     const cached = this.cached;
     this.cached = undefined;
-    cached?.lifetime.abort();
-    await cached?.bridge.releaseAll(reason);
+    const instances = cached ? [cached, ...this.activeTurnBridges] : [...this.activeTurnBridges];
+    await Promise.all(
+      instances.map((instance) => {
+        instance.lifetime.abort();
+        return this.releaseBridge(instance, reason);
+      }),
+    );
+  }
+  private releaseBridge(instance: SessionBridgeLifetime, reason: string): Promise<void> {
+    instance.releasing ??= instance.bridge.releaseAll(reason);
+    return instance.releasing;
   }
   private async *run(
     prompt: string | ProviderContinuityPreflight,
@@ -208,6 +224,32 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
+    if (provider && options && source?.sessionLifetime === 'turn') {
+      if (this.cached) await this.releaseAll('implementation_replaced');
+      const bridge = new AgentSessionBridgeService({
+        ...this.input,
+        provider,
+        passHostOptions: true,
+        requireExactResume: true,
+        resolveHostSession: () => ({
+          sessionId: options.invocationId ?? '',
+          resumeNativeSessionId: options.sessionId,
+        }),
+      });
+      const instance = { bridge, lifetime: new AbortController() };
+      this.activeTurnBridges.add(instance);
+      const signal = AbortSignal.any([instance.lifetime.signal, ...(options.signal ? [options.signal] : [])]);
+      try {
+        yield* typeof prompt === 'string'
+          ? bridge.invoke(prompt, { ...options, signal })
+          : bridge.invokeWithContinuityPreflight(prompt, { ...options, signal });
+      } finally {
+        await this.releaseBridge(instance, 'provider_turn_ended').finally(() =>
+          this.activeTurnBridges.delete(instance),
+        );
+      }
+      return;
+    }
     let cached = this.cached;
     if (!cached || cached.provider !== provider) {
       const previous = this.cached;
@@ -225,8 +267,10 @@ export class RegisteredSessionAgentService implements AgentService {
         }),
       };
       this.cached = cached;
-      previous?.lifetime.abort();
-      await previous?.bridge.releaseAll('implementation_replaced');
+      if (previous) {
+        previous.lifetime.abort();
+        await this.releaseBridge(previous, 'implementation_replaced');
+      }
     }
     if (cached.lifetime.signal.aborted) {
       yield {
