@@ -76,7 +76,13 @@ test('only an explicitly bound member sends portable session inputs without Host
   );
   const registry = new SessionImplementationRegistry();
   access.registerSession({ instance }, registry);
-  const open = { sessionId: 'worker-session', cwd: '/fixture', instructions: 'member' };
+  const open = {
+    sessionId: 'worker-session',
+    cwd: '/fixture',
+    instructions: 'member',
+    model: 'fixture',
+    config: { effort: '' },
+  };
   const unbound = registry.resolve(ref, { catId: 'unbound-member' });
   await assert.rejects(unbound.openSession(open, lifetime.signal), /未绑定/);
   catRegistry.register(role, { id: role, carrier: 'cli', agentProvider: 'plugin:local.portable-worker/chat' });
@@ -90,15 +96,92 @@ test('only an explicitly bound member sends portable session inputs without Host
     await assert.rejects(provider.openSession({ ...open, hostOptions }, lifetime.signal), /未获准/);
   assert.deepEqual(calls, []);
   assert.equal((await provider.openSession(open, lifetime.signal)).ok, true);
+  const receipts = [];
+  const refused = {
+    invocation: { invocationId: 'not-admitted' },
+    prompt: { kind: 'frozen', text: 'do not send' },
+    hostOptions: {
+      beforeProviderLaunch: async () => {
+        throw Error('recorder rejected');
+      },
+    },
+  };
+  await assert.rejects(provider.startTurn(open.sessionId, refused, lifetime.signal), /recorder rejected/);
+  assert.deepEqual(
+    calls.map(({ action }) => action),
+    ['openSession'],
+  );
   const result = await provider.startTurn(
     open.sessionId,
     {
       invocation: { invocationId: 'turn' },
       prompt: { kind: 'frozen', text: 'hello' },
+      hostOptions: {
+        beforeProviderLaunch: async (request) => {
+          assert.equal(calls.length, 1);
+          receipts.push(request);
+        },
+      },
     },
     lifetime.signal,
   );
   assert.equal((await Array.fromAsync(result.events)).at(-1).outcome, 'completed');
+  assert.equal(receipts.length, 1);
+  assert.deepEqual(receipts[0].message, { body: 'hello' });
+  assert.deepEqual(receipts[0].nativeInstructions, [{ body: open.instructions }]);
+  assert.equal(receipts[0].runtime.provider, 'plugin:local.portable-worker/chat');
+  assert.equal(receipts[0].runtime.model, 'fixture');
+  assert.equal(receipts[0].runtime.reasoningEffort, undefined);
+  const cancelled = new AbortController(),
+    entered = Promise.withResolvers(),
+    finishPrepare = Promise.withResolvers();
+  const cancelledTurn = provider.startTurn(
+    open.sessionId,
+    {
+      invocation: { invocationId: 'cancelled' },
+      prompt: { kind: 'frozen', text: 'cancelled input' },
+      hostOptions: {
+        beforeProviderLaunch: async () => {
+          entered.resolve();
+          await finishPrepare.promise;
+        },
+      },
+    },
+    cancelled.signal,
+  );
+  await entered.promise;
+  cancelled.abort();
+  finishPrepare.resolve();
+  await assert.rejects(
+    cancelledTurn,
+    (error) => error.constructor.name === 'HostProviderLaunchRejected' && error.cause?.name === 'AbortError',
+  );
+  assert.equal(calls.length, 2);
+  const prepareStarted = Promise.withResolvers(),
+    resumePrepare = Promise.withResolvers();
+  const inFlight = provider.startTurn(
+    open.sessionId,
+    {
+      invocation: { invocationId: 'revoked' },
+      prompt: { kind: 'frozen', text: 'revoked input' },
+      hostOptions: {
+        beforeProviderLaunch: async () => {
+          prepareStarted.resolve();
+          await resumePrepare.promise;
+        },
+      },
+    },
+    lifetime.signal,
+  );
+  await prepareStarted.promise;
+  const previous = catRegistry.getAllConfigs();
+  catRegistry.reset();
+  Object.entries(previous).forEach(([id, config]) =>
+    catRegistry.register(id, id === role ? { ...config, agentProvider: null } : config),
+  );
+  resumePrepare.resolve();
+  await assert.rejects(inFlight, /未绑定/);
+  assert.equal(calls.length, 2);
   assert.deepEqual(
     calls.map(({ action }) => action),
     ['openSession', 'startTurn'],

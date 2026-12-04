@@ -92,6 +92,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         action: 'startTurn';
         cwd?: HostOptions['workingDirectory'];
         invocationId: TurnInput['invocation']['invocationId'];
+        prepareWorkerTurn?: () => Promise<unknown>;
       }
     | { action: 'catalog'; cwd: string; command: string; invocationId?: never; requestedNativeSessionId?: never }
   );
@@ -107,8 +108,9 @@ export function createAgentAdapterSessionProvider(
   lifetime: AbortSignal,
   declaresInput: boolean,
   catId?: string,
+  portableRef?: string,
 ): AgentSessionProvider {
-  const bindings = new Map<string, string | undefined>();
+  const bindings = new Map<string, { nativeId?: string; instructions: string; model?: string; effort?: string }>();
   let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
   async function* readEvents(
     stream: AsyncIterable<unknown>,
@@ -123,9 +125,9 @@ export function createAgentAdapterSessionProvider(
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare input receipts');
       if (event.type === 'native_bound') {
         const existing = bindings.get(sessionId);
-        if (existing !== undefined && existing !== event.nativeSessionId)
+        if (!existing || (existing.nativeId !== undefined && existing.nativeId !== event.nativeSessionId))
           throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter changed its native session');
-        bindings.set(sessionId, event.nativeSessionId);
+        existing.nativeId = event.nativeSessionId;
         yield { ...event, scope: 'session', sessionId, seq: ++seq };
       } else {
         yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
@@ -173,29 +175,57 @@ export function createAgentAdapterSessionProvider(
       const nativeId = result.binding.state === 'bound' ? result.binding.nativeSessionId : undefined;
       if (resume && nativeId !== resume.nativeSessionId)
         return { ok: false, code: 'resume_unavailable', reason: 'Agent adapter returned an unexpected session' };
-      bindings.set(sessionId, nativeId);
+      bindings.set(sessionId, {
+        nativeId,
+        instructions,
+        model,
+        effort: typeof config?.effort === 'string' ? config.effort : undefined,
+      });
       return result;
     },
     async startTurn(sessionId, input, signal) {
-      if (!bindings.has(sessionId)) return { ok: false, code: 'session_unavailable' };
+      const opened = bindings.get(sessionId);
+      if (!opened) return { ok: false, code: 'session_unavailable' };
       if (input.prompt.kind !== 'frozen')
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
       const { hostOptions } = input;
       const nativeLaunch = projectNativeLaunch(catId, hostOptions);
       const preferences = hostOptions?.executionPreferences;
+      const body = input.prompt.text;
+      const prepare = hostOptions?.beforeProviderLaunch;
       const stream = (await invoke(
         'startTurn',
         {
           sessionId,
           invocationId: turn.invocationId,
-          prompt: input.prompt.text,
+          prompt: body,
           ...(description?.applies?.model === 'live' ? { model: preferences?.model } : {}),
           ...(description?.applies?.options === 'live' ? { effort: preferences?.effort } : {}),
         },
         signal,
         {
           action: 'startTurn',
+          ...(portableRef && prepare
+            ? {
+                prepareWorkerTurn: () =>
+                  prepare({
+                    v: 1,
+                    message: { body },
+                    nativeInstructions: opened.instructions ? [{ body: opened.instructions }] : [],
+                    runtime: {
+                      provider: portableRef,
+                      carrier: 'worker',
+                      protocol: 'agent-adapter-v2',
+                      model: (description?.applies?.model === 'live' ? preferences?.model : opened.model) || undefined,
+                      reasoningEffort:
+                        (description?.applies?.options === 'live' ? preferences?.effort : opened.effort) || undefined,
+                    },
+                    tools: { finalSurface: 'unknown' },
+                    providerNativeVisibility: 'unsupported',
+                  }),
+              }
+            : {}),
           cwd: hostOptions?.workingDirectory,
           invocationId: turn.invocationId,
           executionAccount: hostOptions?.executionAccount,

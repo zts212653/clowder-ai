@@ -126,6 +126,17 @@ export function createAgentAdapterAccess(
     if (discovery) signals.push(discovery.signal);
     const signal = AbortSignal.any(signals);
     signal.throwIfAborted();
+    const context = options?.hostContext;
+    if (context?.action === 'startTurn' && context.prepareWorkerTurn) {
+      try {
+        await context.prepareWorkerTurn();
+        signal.throwIfAborted();
+      } catch (cause) {
+        throw new HostProviderLaunchRejected(cause instanceof Error ? cause.message : 'Worker request was not admitted', {
+          cause,
+        });
+      }
+    }
     // Bound the action response. An accepted event stream keeps the activation
     // and caller signals but must outlive this startup timer.
     const timer = setTimeout(
@@ -204,16 +215,24 @@ export function createAgentAdapterAccess(
       const unregister = registry.register(
         ref,
         ({ catId }) => {
+          const sessionTransport: TransportInvoke =
+            nativeTransport ??
+            ((action, params, signal, hostContext) => {
+              if (['openSession', 'startTurn', 'input'].includes(action))
+                assertPortableMemberAccess(catId, ref, hostContext);
+              return transport(action, params, signal);
+            });
           const provider = providers.get(catId) ?? {
             ...createAgentAdapterSessionProvider(
               (action, params, signal, hostContext) => {
-                if (!nativeTransport && ['openSession', 'startTurn', 'input'].includes(action))
+                if (hostContext?.action === 'startTurn' && hostContext.prepareWorkerTurn)
                   assertPortableMemberAccess(catId, ref, hostContext);
-                return invoke(ref, action, params, { signal, lifetime, transport, hostContext });
+                return invoke(ref, action, params, { signal, lifetime, transport: sessionTransport, hostContext });
               },
               lifetime,
               declaration.operations.includes('input'),
               catId,
+              nativeTransport ? undefined : sessionImplementationKey(ref),
             ),
             ...(sessionLifetime ? { sessionLifetime } : {}),
             ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
