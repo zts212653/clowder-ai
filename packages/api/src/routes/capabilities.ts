@@ -23,14 +23,13 @@ import { catRegistry, STANDARD_MOUNT_POINT_IDS } from '@cat-cafe/shared';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { appendAuditEntry } from '../config/capabilities/capability-audit.js';
 import {
+  backfillExternalMcpDiscovery,
   bootstrapCapabilities,
   healCatCafeMcpTopology,
-  MCP_DISCOVERY_VERSION,
   projectMcpDiscoveryPaths,
   readCapabilitiesConfig,
   readCapabilitiesConfigState,
   reconcileMcpRuntimeConfig,
-  refreshExternalMcpDiscovery,
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../config/capabilities/capability-orchestrator.js';
@@ -272,14 +271,10 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
       if (!config) {
         // Multi-project: when bootstrapping a non-cat-cafe project, still point the
         // Clowder AI MCP server to THIS repo (host), not the managed project root.
-        config = await bootstrapCapabilities(
-          projectRoot,
-          {
-            ...projectMcpDiscoveryPaths(projectRoot),
-            antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
-          },
-          { catCafeRepoRoot },
-        );
+        config = await bootstrapCapabilities(projectRoot, projectMcpDiscoveryPaths(projectRoot), {
+          catCafeRepoRoot,
+          homeDir: home,
+        });
       } else {
         const healed = healCatCafeMcpTopology(config, { catCafeRepoRoot });
         config = healed.config;
@@ -352,11 +347,7 @@ export const capabilitiesRoutes: FastifyPluginAsync<CapabilitiesRoutesOptions> =
       }
 
       // Re-read legacy CLI declarations once for each discovery format upgrade.
-      if ((config.discoveryVersion ?? 0) < MCP_DISCOVERY_VERSION) {
-        await refreshExternalMcpDiscovery(config, projectRoot, home);
-        config.discoveryVersion = MCP_DISCOVERY_VERSION;
-        configDirty = true;
-      }
+      if (await backfillExternalMcpDiscovery(config, projectRoot, home)) configDirty = true;
 
       if (configDirty) {
         await writeCapabilitiesConfig(projectRoot, config);
