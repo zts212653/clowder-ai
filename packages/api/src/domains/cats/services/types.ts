@@ -1314,6 +1314,8 @@ export interface ProviderRequestGenerationCommitV1 {
  * Interface that all agent services must implement
  */
 export interface AgentService {
+  /** This implementation receives Host instructions separately from the user prompt. */
+  readonly usesSessionInstructions?: boolean;
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */

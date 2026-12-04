@@ -4020,7 +4020,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         .join('\n');
       const promptWithMission = missionPrefix ? `${missionPrefix}\n\n${composedPrompt}` : composedPrompt;
       let composedEffectivePrompt =
-        includeSystemPrompt && params.systemPrompt
+        includeSystemPrompt && params.systemPrompt && !service.usesSessionInstructions
           ? `${params.systemPrompt}\n\n---\n\n${promptWithMission}`
           : `${promptWithMission}`;
       if (contextHintPrefix) composedEffectivePrompt = `${contextHintPrefix}\n\n---\n\n${composedEffectivePrompt}`;
@@ -4347,6 +4347,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
       ...(resolvedAccount?.agy ? { agyAccount: resolvedAccount.agy } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
+      ...(service.usesSessionInstructions && params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
       auditContext: {
         invocationId,
         executionId: params.parentInvocationId ?? invocationId,

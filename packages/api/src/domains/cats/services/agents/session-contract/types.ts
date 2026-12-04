@@ -24,6 +24,7 @@ export interface AgentSessionCapabilities {
 }
 
 export interface AgentSessionProvider {
+  readonly usesSessionInstructions?: boolean;
   readonly usesExecutionPreferences?: boolean;
   requiresReopenForExecutionPreferences?(
     previous: ExecutionPreferences | undefined,

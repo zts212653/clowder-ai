@@ -6,6 +6,7 @@ import type { AgentSessionProvider } from './types.js';
 /** Host-owned ports, separate from the portable session protocol. */
 export interface HostSessionImplementation extends AgentSessionProvider {
   readonly sessionLifetime?: 'turn';
+  readonly windowsProviderHosts?: true;
   prepareHostService?(): Promise<AgentService>;
   hostService?(): AgentService | undefined;
   bindHostService?(service: AgentService): AgentSessionProvider | undefined;
