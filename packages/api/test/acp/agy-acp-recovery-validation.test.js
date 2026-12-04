@@ -61,6 +61,14 @@ function field(number, value) {
   return Buffer.concat([varint(number * 8 + 2), varint(bytes.length), bytes]);
 }
 
+function multiWorkspaceMetadata(projects, workspaces = projects) {
+  return Buffer.concat([
+    ...projects.map((uri) => field(1, Buffer.concat([field(1, uri), field(3, '')]))),
+    field(6, originalId),
+    ...workspaces.map((uri) => field(7, uri)),
+  ]);
+}
+
 function fixture(t) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'agy-recovery-gate-'));
   const paths = ['workspace with spaces', 'other-workspace', 'profile'].map((part) => {
