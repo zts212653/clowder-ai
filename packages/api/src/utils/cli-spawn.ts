@@ -269,6 +269,7 @@ const ENV_VARS_TO_STRIP: ReadonlySet<string> = new Set([
   // Legacy F296 process-scoped bearer. Session hooks authenticate with the
   // invocation-bound callback pair; never leak a stale operator token to any child.
   'CAT_CAFE_HOOK_TOKEN',
+  'CAT_CAFE_OPENCODE_DATA_HOME', // Only the OpenCode grant projects this as child XDG_DATA_HOME.
   // Jev is an API-owned selector. Neither credentials nor its private page
   // configuration may be delegated through ambient or overridden child env.
   'TYPESAFE_API_KEY',
