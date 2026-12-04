@@ -48,7 +48,7 @@ export async function prepareNativeMember(
   return (async () => {
     const runtimeRevision = useMemberModelCatalogs.getState().runtimeRevision + 1;
     useMemberModelCatalogs.setState({ runtimeRevision });
-    const { readiness, candidates: runtimes } = await readAgentAccessDetection(false);
+    const { readiness, candidates: runtimes } = await readAgentAccessDetection(false, !form.acpAgentProvider);
     if (readiness.state !== 'ready') throw Error('dsh_setup_custom_startup');
     useMemberModelCatalogs.setState((state) =>
       state.runtimeConfirmedRevision <= runtimeRevision
