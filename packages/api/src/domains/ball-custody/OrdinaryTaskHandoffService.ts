@@ -188,7 +188,6 @@ export class OrdinaryTaskHandoffService {
       const mayProbe = enqueuedAt === undefined || Date.now() < enqueuedAt + TASK_HANDOFF_AUTO_WAIT_MS;
       if (!(await this.releaseStoppedExecution(task, mayProbe))) {
         if (
-          mayProbe &&
           request.stopPrevious &&
           sameTaskExecution(task.executionRef, request.expected.executionRef) &&
           source.extra?.taskHandoffStopAcceptedAt === undefined &&
