@@ -10,6 +10,7 @@ export function captureMemberExecutionPreferences(catId: string, config: CatConf
   const explicitEffort = config.cli?.effort?.trim();
   const isGoogle = config.clientId === 'google' || config.clientId === 'antigravity';
   return Object.freeze({
+    clientId: config.clientId,
     configurationSource: config.configurationSource,
     model: resolvedModel,
     effort:
