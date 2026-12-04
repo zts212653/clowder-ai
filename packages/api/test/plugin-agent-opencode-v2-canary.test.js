@@ -13,7 +13,7 @@ import {
   createOpenCodeV2CanaryTransport,
   openCodeV2CanaryRoleRef,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-v2-canary.js';
-import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter-v2-session-provider.js';
+import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 import { bindWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 
 const pluginId = 'local.agent-opencode-run-json-candidate';
@@ -269,7 +269,7 @@ test(
     );
     updateDatabase(`UPDATE session_v2 SET time_busy = ${Date.now()}`);
     const before = await readFile(f.database);
-    const provider = createAgentAdapterV2SessionProvider(
+    const provider = createAgentAdapterSessionProvider(
       async (action, ...args) => (action === 'describe' ? { title: 'Fixture OpenCode' } : f.transport(action, ...args)),
       signal,
       false,
