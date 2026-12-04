@@ -278,7 +278,7 @@ it('reads Desktop model choices without opening an ACP session', async () => {
   expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
     '/api/cats/dsh-setup/inspect',
     expect.objectContaining({ method: 'POST', body: '{"runtimeId":"dsh:installed"}' }),
-    { mutationTimeoutMs: 45_000 },
+    { mutationTimeoutMs: 90_000 },
   );
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_auth_refresh_required' }, { status: 422 }),
@@ -314,7 +314,14 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/cats/dsh-setup/test',
     expect.objectContaining({ method: 'POST', body: '{"id":"owner-receipt"}' }),
+    undefined,
   );
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([path]) => ['/api/cats/dsh-setup/inspect', '/api/cats/dsh-setup/prepare'].includes(path))
+      .map(([, , options]) => options),
+  ).toEqual([{ mutationTimeoutMs: 90_000 }, { mutationTimeoutMs: 90_000 }]);
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_profile_required', profiles: ['work'] }, { status: 409 }),
   );
@@ -369,6 +376,7 @@ it('uses native readiness and preserves the original create body and idempotency
   expect(await createNativeMember(partner, 'journey-member-settings')).toMatchObject({ id: 'native-codex' });
   const calls = vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST');
   expect(calls[1]).toEqual(calls[0]);
+  expect(calls[1][2]).toEqual({ mutationTimeoutMs: 90_000 });
   expect(calls[1][1]?.headers).toMatchObject({
     'Idempotency-Key': `onboarding:journey-member-settings:cat:${partner.creationRequestKey}`,
   });
@@ -496,6 +504,11 @@ it('writes member changes with revision and account-derived service tier, withou
   const cat = cats[0],
     form = { ...initialState(cat), nickname: 'New', codexSpeed: 'fast' as const };
   await saveMember(form, cat, 'rev-1', { sandboxMode: 'read-only', approvalPolicy: 'never', baseline: codexBaseline });
+  expect(
+    vi.mocked(apiFetch).mock.calls.find(([path, init]) => path === '/api/cats/codex' && init?.method === 'PATCH')?.[2],
+  ).toEqual({
+    mutationTimeoutMs: 90_000,
+  });
   expect(writes.find((write) => write.path === '/api/cats/codex')).toMatchObject({
     path: '/api/cats/codex',
     body: { nickname: 'New', expectedRevision: 'rev-1', cli: { serviceTier: 'fast' } },

@@ -1,7 +1,7 @@
 import { apiFetch } from '@/utils/api-client';
 
-// The Host can spend up to 10 seconds detecting the adapter, 20 reading Desktop and 5 reading its catalog.
-const DSH_SETUP_REQUEST_TIMEOUT_MS = 45_000;
+// Native Desktop inspection and preparation can exceed the shared mutation deadline.
+export const DSH_SETUP_TIMEOUT_MS = 90_000;
 
 export interface DshInspection {
   revision: string;
@@ -35,7 +35,7 @@ export async function dshSetupRequest<T>(action: 'inspect' | 'prepare', body: Re
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       },
-      { mutationTimeoutMs: DSH_SETUP_REQUEST_TIMEOUT_MS },
+      { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS },
     );
     const data = await response.json();
     if (!response.ok) throw Error(data.error || 'dsh_setup_unavailable');
