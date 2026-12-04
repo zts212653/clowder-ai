@@ -21,6 +21,7 @@ const preferences = {
 beforeEach(() => {
   vi.clearAllMocks();
   useSidebarProjectionStore.getState().resetForOwner();
+  observeApiSessionOwner('sidebar-test-owner');
 });
 afterEach(async () => {
   await cleanup();

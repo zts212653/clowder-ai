@@ -5,7 +5,7 @@ import type { useWorkspace } from '@/hooks/useWorkspace';
 import { activeExecutionKey, useActiveExecutionStore } from '@/stores/activeExecutionStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
-import { apiFetch } from '@/utils/api-client';
+import { apiFetch, ensureApiSession } from '@/utils/api-client';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
 import { API_HTTP_RECOVERED, observeApiSessionOwner } from '@/utils/api-session-identity';
 import { type ProjectBindings, ProjectDataBinding } from '../ProjectDataBinding';
@@ -20,6 +20,48 @@ afterEach(async () => {
   await cleanup();
   observeApiSessionOwner(null);
   useSidebarProjectionStore.getState().resetForOwner();
+});
+
+const directoryPath = '/api/threads?view=sidebar&scope=startup&details=deferred';
+
+it('sends the directory before one set of ancillary reads after cold session confirmation', async () => {
+  observeApiSessionOwner(null);
+  const session = Promise.withResolvers<void>();
+  vi.mocked(ensureApiSession).mockReturnValueOnce(session.promise);
+  const sent: string[] = [];
+  const send = async (path: string) => {
+    await session.promise;
+    sent.push(path);
+    if (path === directoryPath) return new Promise<Response>(() => {});
+    return Response.json(path === '/api/labels' ? [] : { groups: [], open: {} });
+  };
+  let directory: Promise<Response> | undefined;
+  vi.mocked(apiFetch).mockImplementation((path) => {
+    // Each caller waits for the session. The transport coalesces the concurrent directory GETs.
+    if (path === directoryPath) return (directory ??= send(path));
+    return send(path);
+  });
+  const hook = renderHook(() => useSidebarBindings(fixtureData(), true));
+  await act(async () => {});
+  expect(hook.result.current.data.owner).toBeNull();
+  expect(sent).toEqual([]);
+  await act(() => {
+    observeApiSessionOwner('sidebar-cold-owner');
+    session.resolve();
+  });
+  expect(sent).toEqual([directoryPath, '/api/config/thread-attention', '/api/labels']);
+  expect(hook.result.current.data.owner?.labels).toEqual([]);
+});
+
+it('shows a retryable directory error if the startup session is unavailable', async () => {
+  observeApiSessionOwner(null);
+  vi.mocked(apiFetch).mockClear();
+  vi.mocked(ensureApiSession).mockRejectedValueOnce(new Error('session unavailable'));
+  const data = fixtureData();
+  const hook = renderHook(() => useSidebarBindings(data, true));
+  await waitFor(() => expect(hook.result.current.data.readState).toBe('error'));
+  expect(hook.result.current.data.owner).toBeNull();
+  expect(apiFetch).not.toHaveBeenCalled();
 });
 
 it('pulls the sidebar full list and preferences when needed, not when its host mounts', async () => {

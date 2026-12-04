@@ -191,7 +191,8 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   useEffect(() => {
     if (!needed) return;
     void refreshSidebarThreadSnapshot({ directoryFirst: true });
-    void load().catch(() => {});
+    // An unconfirmed session will load the owner metadata through the identity subscription above.
+    if (apiSessionIdentity.getSnapshot().ownerUserId) void load().catch(() => {});
   }, [needed, load]);
   useEffect(() => {
     const connected = socketConnected && !previousSocket.current;
