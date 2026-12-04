@@ -482,6 +482,9 @@ interface CodexAgentServiceOptions {
   appServerStartupRecovery?: import('./codex-startup-recovery.js').CodexStartupRecoveryOptions;
   /** Server-owned Alpha admission for Codex Realtime conversation support. */
   nativeRealtimeCompanionEnabled?: boolean;
+  loadNotificationProjection?: () => Promise<
+    import('./codex-app-server-notification-projection.js').CodexAppServerNotificationProjection | undefined
+  >;
 }
 
 type CodexAuthMode = 'oauth' | 'api_key' | 'auto';
@@ -922,6 +925,7 @@ export class CodexAgentService implements AgentService {
     | undefined;
   private apiKeyIsolationHome: string | undefined;
   private readonly nativeRealtimeCompanionEnabled: boolean;
+  private readonly loadNotificationProjection: CodexAgentServiceOptions['loadNotificationProjection'];
   /** F203 Phase C: compiles per-cat L0 → OpenAI developer role (-c). */
   private readonly l0CompilerFn: typeof compileL0ViaSubprocess;
 
@@ -943,6 +947,7 @@ export class CodexAgentService implements AgentService {
     this.appServerHostPool = options?.appServerHostPool;
     this.appServerStartupRecovery = options?.appServerStartupRecovery;
     this.nativeRealtimeCompanionEnabled = options?.nativeRealtimeCompanionEnabled ?? false;
+    this.loadNotificationProjection = options?.loadNotificationProjection;
   }
 
   private getApiKeyIsolationHome(): string {
@@ -2402,6 +2407,7 @@ export class CodexAgentService implements AgentService {
               measureRolloutSize: measureCodexSessionRolloutSize,
             })
           : null;
+      const notificationProjection = useAppServer && !watcher ? await this.loadNotificationProjection?.() : undefined;
       const events = useAppServer
         ? runCodexAppServerWithRecovery({
             ...(this.appServerStartupRecovery ? { startupRecovery: this.appServerStartupRecovery } : {}),
@@ -2533,6 +2539,7 @@ export class CodexAgentService implements AgentService {
             ...(options?.liveCompanion || watcher ? { modelCapacityRetryDelaysMs: [] } : {}),
             ...(options?.recoveryAnchor ? { recoveryAnchor: options.recoveryAnchor } : {}),
             clientDeps: {
+              ...(notificationProjection ? { notificationProjection } : {}),
               ...(passiveQuotaTracker ? passiveQuotaTracker.appServerClientHooks : {}),
               onUnsupportedNotification: ({ method }) => {
                 log.warn(

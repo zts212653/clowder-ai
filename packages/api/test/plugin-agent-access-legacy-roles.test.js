@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { AGENT_ACCESS_PLUGIN_ID, agentAccessRoleCardsSchema } from '@clowder-ai/agent-contract';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { createAgentAccessCodexAppServerNotificationProjection } from '../dist/domains/plugin/agent-access/codex-appserver.js';
 import {
   withPluginOwnerRequest,
   withPluginOwnerWebhook,
@@ -105,6 +106,14 @@ test('the verified bundled Agent Access Worker edits roles only in the active ow
   assert.equal((await invoke(id, 'readRoles', {})).status, 'failed');
   await prepared.activate();
   assert.equal((await authority()).instance.runtimeState, 'healthy');
+  const loadProjection = createAgentAccessCodexAppServerNotificationProjection(
+    runtime.inventoryStore,
+    runtime.supervisor,
+  );
+  const projection = await loadProjection();
+  assert.equal(projection?.aliases.get('item/agent_message_delta'), 'item/agentMessage/delta');
+  assert.equal(await loadProjection(), projection);
+  await projection.assertCurrent();
   assert.equal((await runtime.supervisor.attemptInvoke(id, 'readRoles', {})).status, 'failed');
   assert.deepEqual(await readRoles(id), []);
   await assert.rejects(readFile(catalog), { code: 'ENOENT' });
@@ -143,6 +152,8 @@ test('the verified bundled Agent Access Worker edits roles only in the active ow
   assert.deepEqual(outcomes.map(({ status }) => status).sort(), ['committed', 'conflict']);
   const beforeDisable = await readFile(catalog);
   await setEnabled(false);
+  await assert.rejects(() => projection.assertCurrent(), /session_implementation_unavailable/);
+  assert.equal(await loadProjection(), undefined);
   const beforeRestart = (await authority()).instance;
   await (await prepareDefault()).activate();
   assert.deepEqual((await authority()).instance, beforeRestart);
@@ -151,6 +162,9 @@ test('the verified bundled Agent Access Worker edits roles only in the active ow
   await setEnabled(true);
   const { instance: enabled } = await authority();
   assert.equal(enabled.pluginInstanceId, id);
+  const reopenedProjection = await loadProjection();
+  assert.equal(reopenedProjection?.aliases.get('item/agent_message_delta'), 'item/agentMessage/delta');
+  assert.notEqual(reopenedProjection, projection);
   const [current] = await readRoles(id);
   assert.notEqual(current.configurationRevision, original.configurationRevision);
   assert.equal(current.roleDescription, original.roleDescription);

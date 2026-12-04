@@ -186,6 +186,68 @@ class ProtocolWire {
   }
 }
 
+test('the active Agent Access display alias maps only the exact native turn', async () => {
+  const wire = new ProtocolWire();
+  const write = wire.write.bind(wire);
+  wire.write = async (message) => {
+    await write(message);
+    if (message.method !== 'turn/start') return;
+    for (const [threadId, turnId, delta] of [
+      ['thread-1', undefined, 'unbound alias'],
+      ['thread-1', 'old-turn', 'old alias'],
+      ['old-thread', 'turn-1', 'foreign alias'],
+      ['thread-1', 'turn-1', 'expected alias'],
+    ]) {
+      wire.inbox.push({
+        method: 'item/agent_message_delta',
+        params: { threadId, turnId, itemId: 'item-1', delta },
+      });
+    }
+    wire.inbox.push({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
+    });
+  };
+  const client = new CodexAppServerClient({
+    wire,
+    notificationProjection: {
+      methods: new Set(['item/agentMessage/delta']),
+      ignoredMethods: new Set(),
+      aliases: new Map([['item/agent_message_delta', 'item/agentMessage/delta']]),
+    },
+  });
+
+  const events = await collect(client.run({ prompt: frozenPrompt('alias'), thread: { kind: 'start' } }));
+  assert.deepEqual(
+    events.filter(({ type }) => type === 'item.agent_message.delta').map(({ delta }) => delta),
+    ['expected alias'],
+  );
+  assert.equal(events.filter(({ type }) => type === 'turn.completed').length, 1);
+});
+
+test('a revoked Agent Access notification generation cannot start a native thread', async () => {
+  const wire = new ProtocolWire();
+  const client = new CodexAppServerClient({
+    wire,
+    notificationProjection: {
+      methods: new Set(),
+      ignoredMethods: new Set(),
+      aliases: new Map(),
+      async assertCurrent() {
+        throw new Error('session_implementation_unavailable');
+      },
+    },
+  });
+  await assert.rejects(
+    () => collect(client.run({ prompt: frozenPrompt('stale projection'), thread: { kind: 'start' } })),
+    /session_implementation_unavailable/,
+  );
+  assert.equal(
+    wire.writes.some(({ method }) => method === 'thread/start' || method === 'turn/start'),
+    false,
+  );
+});
+
 test('app-server rejects unpaired surrogates before sending any malformed request', async () => {
   for (const overrides of [
     { prompt: frozenPrompt('dispatch summary ends with \ud83d…') },

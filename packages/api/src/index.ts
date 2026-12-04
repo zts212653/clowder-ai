@@ -2426,6 +2426,7 @@ async function initializeApi(
                         appServerHostPool,
                         carrierMode: config.carrier === 'app_server' ? 'app_server' : 'exec_json',
                         nativeRealtimeCompanionEnabled,
+                        loadNotificationProjection: () => codexNotificationProjection(),
                       });
                       break;
                     }
@@ -5881,6 +5882,13 @@ async function initializeApi(
       },
     },
   });
+  const { createAgentAccessCodexAppServerNotificationProjection } = await import(
+    './domains/plugin/agent-access/codex-appserver.js'
+  );
+  const codexNotificationProjection = createAgentAccessCodexAppServerNotificationProjection(
+    pluginRuntime.inventoryStore,
+    pluginRuntime.supervisor,
+  );
   if (pluginRuntime.sharedExtension) {
     const { pluginSharedExtensionRoutes } = await import('./routes/plugin/plugin-shared-extension-routes.js');
     await app.register(pluginSharedExtensionRoutes, { service: pluginRuntime.sharedExtension });
