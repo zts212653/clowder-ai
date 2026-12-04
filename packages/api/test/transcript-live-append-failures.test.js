@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -211,7 +213,7 @@ test('a given-back durable append whose record reached the disk is not sealed', 
   assert.deepEqual(contents(await lines(join(directory, 'events.jsonl'))), ['a', 'F']);
 });
 
-test('when a failed append cannot be cut back, the next record starts on a new line', async (t) => {
+test('when a failed append cannot be cut back, its retry preserves the next record', async (t) => {
   const { writer, directory } = await setUp(t, 'no-cut-back');
   let failed = false;
   const restore = mockFs(t, {
@@ -257,3 +259,88 @@ test('an append whose live line cannot be built is skipped and later lines keep 
     [1, 'b'],
   ]);
 });
+
+test('a live file read error cannot replace the persisted prefix with the unwritten suffix', async (t) => {
+  const { writer, directory } = await setUp(t, 'locked-read');
+  const live = join(directory, 'events.live.jsonl');
+  writer.appendEvent(info, text('persisted'), 'inv');
+  await writer.drainPendingWrites(info.sessionId);
+
+  let release;
+  try {
+    if (process.platform === 'win32') {
+      // Windows permits deletion of this handle's file, while refusing other reads and writes.
+      const holder = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$ErrorActionPreference='Stop'; $f=[IO.File]::Open($env:TRANSCRIPT_LOCK_FILE,'Open','Read','Delete'); " +
+            "[Console]::WriteLine('locked'); [void][Console]::ReadLine(); $f.Dispose()",
+        ],
+        { env: { ...process.env, TRANSCRIPT_LOCK_FILE: live }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] },
+      );
+      const closed = once(holder, 'close');
+      release = async () => {
+        holder.stdin.end('\n');
+        await closed;
+      };
+      const ready = await Promise.race([once(holder.stdout, 'data').then(([data]) => String(data).trim()), closed]);
+      assert.equal(ready, 'locked');
+    } else {
+      const locked =
+        (originalMethod) =>
+        (path, ...args) => {
+          if (path === live)
+            return Promise.reject(Object.assign(new Error('fixture sharing violation'), { code: 'EBUSY' }));
+          return originalMethod(path, ...args);
+        };
+      release = mockFs(t, { appendFile: locked(original.appendFile), readFile: locked(original.readFile) });
+    }
+    writer.appendEvent(info, text('unwritten'), 'inv');
+    await writer.drainPendingWrites(info.sessionId);
+    await assert.rejects(writer.flush(info), { code: 'EBUSY' });
+    await assert.rejects(fs.stat(join(directory, 'events.jsonl')), { code: 'ENOENT' });
+  } finally {
+    await release?.();
+  }
+  assert.deepEqual(contents(await lines(live)), ['persisted']);
+  await writer.flush(info);
+  assert.deepEqual(contents(await lines(join(directory, 'events.jsonl'))), ['persisted', 'unwritten']);
+});
+
+for (const [ending, landed] of [
+  ['complete line', (bytes) => bytes],
+  ['missing newline', (bytes) => bytes.subarray(0, -1)],
+  ['partial UTF-8 character', (bytes) => bytes.subarray(0, bytes.indexOf('猫') + 1)],
+]) {
+  test(`retry resumes after a failed truncate with a ${ending}`, async (t) => {
+    const { writer, directory } = await setUp(t, 'failed-truncate');
+    let failed = false;
+    const restore = mockFs(t, {
+      appendFile: async (path, data, ...rest) => {
+        if (!failed && String(data).includes('猫')) {
+          failed = true;
+          await original.appendFile(path, landed(Buffer.from(data)), ...rest);
+          throw Object.assign(new Error('fixture write failed'), { code: 'EIO' });
+        }
+        return original.appendFile(path, data, ...rest);
+      },
+      truncate: async () => {
+        throw Object.assign(new Error('fixture truncate blocked'), { code: 'EBUSY' });
+      },
+    });
+    try {
+      for (const value of ['first', '猫', 'last']) writer.appendEvent(info, text(value), 'inv');
+      await writer.drainPendingWrites(info.sessionId);
+    } finally {
+      restore();
+    }
+    assert.ok(failed);
+    const expected = ['first', '猫', 'last'];
+    assert.deepEqual(contents(await lines(join(directory, 'events.live.jsonl'))), expected);
+    await writer.flush(info);
+    assert.deepEqual(contents(await lines(join(directory, 'events.jsonl'))), expected);
+  });
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import nativeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -119,7 +120,7 @@ test('failed atomic publication preserves the previous archive and durable live 
   await writer.flush(info);
   const original = await fs.readFile(canonical, 'utf8');
   await writer.appendDurableEvent(info, { type: 'text', content: 'durable recovery' }, 'recovery');
-  t.mock.method(fs, 'rename', async () => {
+  t.mock.method(nativeFs, 'renameSync', () => {
     throw new Error('fixture publication unavailable');
   });
   syncBuiltinESMExports();

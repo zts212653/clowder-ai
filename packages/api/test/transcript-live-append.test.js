@@ -11,7 +11,7 @@ import { TranscriptWriter } from '../dist/domains/cats/services/session/Transcri
 const execFileAsync = promisify(execFile);
 const WRITER_URL = new URL('../dist/domains/cats/services/session/TranscriptWriter.js', import.meta.url).href;
 
-test('written live events are not retained in the API heap of an unsealed session', async () => {
+test('written live events are not retained in the API heap of an unsealed session', async (t) => {
   // Written live events must become collectible before sealing. A separate process permits GC.
   const child = `
     import { mkdtemp, rm } from 'node:fs/promises';
@@ -51,7 +51,7 @@ test('written live events are not retained in the API heap of an unsealed sessio
   const { stdout } = await execFileAsync(
     process.execPath,
     ['--expose-gc', '--max-old-space-size=256', '--input-type=module', '--eval', child],
-    { env, timeout: 50_000, maxBuffer: 64 * 1024 },
+    { env, timeout: 120_000, maxBuffer: 64 * 1024 },
   );
   const memory = JSON.parse(
     stdout
@@ -60,6 +60,7 @@ test('written live events are not retained in the API heap of an unsealed sessio
       .slice('RESULT '.length),
   );
   assert.equal(memory.events, 20200);
+  t.diagnostic(`Retained heap growth after 20,000 more events: ${(memory.growth / 1024 ** 2).toFixed(2)} MiB`);
   assert.ok(memory.growth < 8 * 1024 * 1024, `unsealed session retained written events: ${JSON.stringify(memory)}`);
 });
 

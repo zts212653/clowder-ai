@@ -10,11 +10,11 @@
  * hold those entries by reference through a watch, together with every append
  * that arrives while they run: an entry written meanwhile is matched on its
  * append number, and an entry given back meanwhile is left out. A failed append
- * is cut back off the file, so its retry writes the record once; when that is
- * not possible the next record starts on a new line.
+ * is cut back off the file. If that fails, its retry resumes at the first byte
+ * that did not reach the file.
  */
 
-import { appendFile, type FileHandle, mkdir, open, stat, truncate, unlink } from 'node:fs/promises';
+import { appendFile, type FileHandle, mkdir, open, stat, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { transcriptEventFingerprint } from './TranscriptEventEnvelope.js';
 import type { CompactTranscriptEvent } from './transcript-index/transcript-invocation-index-types.js';
@@ -39,6 +39,8 @@ export interface PendingEvent {
   /** The live line, built when the event was appended (it is what the caller handed over). */
   readonly line: string;
   state: 'pending' | 'written' | 'dropped';
+  /** File boundary before a failed write. Only this session's serialized writer can advance its tail. */
+  retryFrom?: LiveTail;
   /** Decoded by the first read that needs it and shared by later reads, which must not modify it. */
   decoded?: BufferedEvent;
   /** The session-independent part of the invocation-index projection, computed by the first index read. */
@@ -165,22 +167,6 @@ export class LiveAppendLog {
     return this.enqueue(() => this.writeThrough(sessionDir, entry));
   }
 
-  /** Remove the live file after the writes queued so far; later writes start a new one. */
-  removeLiveFile(sessionDir: string): Promise<void> {
-    return this.enqueue(async () => {
-      try {
-        await unlink(join(sessionDir, 'events.live.jsonl'));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          // Best-effort: the archive is already published. Read the tail again before writing.
-          this.tail = undefined;
-          return;
-        }
-      }
-      this.tail = { size: 0, partial: false };
-    });
-  }
-
   /** Settles when every write queued so far has finished. */
   drained(): Promise<void> {
     return this.writes;
@@ -237,14 +223,18 @@ export class LiveAppendLog {
     let tail = this.tail ?? (await readLiveTail(livePath));
     this.tail = tail;
     for (let next = this.queue[this.head]; next && next.eventNo <= entry.eventNo; next = this.queue[this.head]) {
-      const data = `${tail.partial ? '\n' : ''}${next.line}\n`;
+      const start = next.retryFrom && next.retryFrom.size <= tail.size ? next.retryFrom : tail;
+      const data = `${start.partial ? '\n' : ''}${next.line}\n`;
+      const written = tail.size - start.size;
+      const bytes = Buffer.byteLength(data);
       try {
-        await appendFile(livePath, data, 'utf-8');
+        if (written < bytes) await appendFile(livePath, written ? Buffer.from(data).subarray(written) : data, 'utf-8');
       } catch (error) {
-        await this.cutBack(livePath, tail);
+        next.retryFrom = start;
+        await this.cutBack(livePath, start);
         throw error;
       }
-      tail = { size: tail.size + Buffer.byteLength(data), partial: false };
+      tail = { size: start.size + bytes, partial: false };
       this.tail = tail;
       next.state = 'written';
       this.advance();
@@ -264,7 +254,7 @@ export class LiveAppendLog {
       if (size > before.size) await truncate(livePath, before.size);
       this.tail = before;
     } catch {
-      // The next write reads the tail again and starts on a new line after a partial record.
+      // The retry re-reads the file size and completes the record from its saved byte boundary.
     }
   }
 }
@@ -305,4 +295,21 @@ export function appendUnwrittenEvents(liveEvents: BufferedEvent[], entries: read
     return false;
   });
   return [...liveEvents, ...unwritten].map((event, eventNo) => ({ ...event, eventNo }));
+}
+
+/** A cleanup failure can leave an older live prefix beside the complete archive. */
+export function appendAfterPublishedEvents(published: BufferedEvent[], active: BufferedEvent[]): BufferedEvent[] {
+  const remaining = new Map<string, number>();
+  for (const event of published) {
+    const key = bufferedEventFingerprint(event);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  const suffix = active.filter((event) => {
+    const key = bufferedEventFingerprint(event);
+    const count = remaining.get(key) ?? 0;
+    if (count === 0) return true;
+    remaining.set(key, count - 1);
+    return false;
+  });
+  return [...published, ...suffix].map((event, eventNo) => ({ ...event, eventNo }));
 }

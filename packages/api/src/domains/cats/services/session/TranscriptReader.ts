@@ -98,10 +98,7 @@ export class TranscriptReader {
     const jsonlPath = join(sessionDir, 'events.jsonl');
 
     // Check if transcript exists
-    try {
-      await stat(jsonlPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!(await this.hasCompleteArchive(sessionId, threadId, catId))) {
       if (!(await this.hasRecoverableTranscript(sessionDir))) return { events: [], total: 0 };
       return new TranscriptInvocationReader(this).readTranscriptEvents(
         { id: sessionId, threadId, catId, seq: 0, status: 'sealed' },
@@ -243,9 +240,10 @@ export class TranscriptReader {
    * Read extractive digest for a sealed session.
    */
   async readDigest(sessionId: string, threadId: string, catId: string): Promise<Record<string, unknown> | null> {
-    const digestPath = join(this.sessionDir(threadId, catId, sessionId), 'digest.extractive.json');
+    const directory = this.sessionDir(threadId, catId, sessionId);
     try {
-      const content = await readFile(digestPath, 'utf-8');
+      if (await this.hasPendingSeal(directory)) return null;
+      const content = await readFile(join(directory, 'digest.extractive.json'), 'utf-8');
       return JSON.parse(content) as Record<string, unknown>;
     } catch {
       return null;
@@ -303,7 +301,7 @@ export class TranscriptReader {
           try {
             const digestContent = await readFile(join(sessionDir, 'digest.extractive.json'), 'utf-8');
             const digestText = digestContent.toLowerCase();
-            if (digestText.includes(needle)) {
+            if (digestText.includes(needle) && !(await this.hasPendingSeal(sessionDir))) {
               const digest = JSON.parse(digestContent);
               hits.push({
                 score: 1.0,
@@ -322,15 +320,17 @@ export class TranscriptReader {
         // Search transcripts
         if ((scope === 'transcripts' || scope === 'both') && hits.length < limit) {
           try {
-            const rl = createInterface({
-              input: createReadStream(join(sessionDir, 'events.jsonl'), 'utf-8'),
-              crlfDelay: Infinity,
-            });
-            for await (const line of rl) {
-              if (hits.length >= limit) break;
+            const rows = (await this.hasPendingSeal(sessionDir))
+              ? this.readPendingEvents(sessionId, threadId, catId)
+              : createInterface({
+                  input: createReadStream(join(sessionDir, 'events.jsonl'), 'utf-8'),
+                  crlfDelay: Infinity,
+                });
+            for await (const row of rows) {
+              const line = typeof row === 'string' ? row : JSON.stringify(row);
               if (line.toLowerCase().includes(needle)) {
                 try {
-                  const evt = normalizeTranscriptEvent(JSON.parse(line));
+                  const evt = typeof row === 'string' ? normalizeTranscriptEvent(JSON.parse(line)) : row;
                   if (!evt) continue;
                   hits.push({
                     score: 0.8,
@@ -342,6 +342,7 @@ export class TranscriptReader {
                       ...(evt.invocationId ? { invocationId: evt.invocationId } : {}),
                     },
                   });
+                  if (hits.length >= limit) break;
                 } catch {
                   /* skip */
                 }
@@ -400,15 +401,28 @@ export class TranscriptReader {
     signal?: AbortSignal,
   ): Promise<ScanEventsResult> {
     signal?.throwIfAborted();
-    const jsonlPath = join(this.sessionDir(threadId, catId, sessionId), 'events.jsonl');
-
+    const sessionDir = this.sessionDir(threadId, catId, sessionId);
+    const jsonlPath = join(sessionDir, 'events.jsonl');
+    let pending: boolean;
     try {
-      await stat(jsonlPath);
+      pending = await this.hasPendingSeal(sessionDir);
+      if (pending) {
+        if (!(await this.hasRecoverableTranscript(sessionDir))) return { present: false, eventCount: 0 };
+      } else {
+        await stat(jsonlPath);
+      }
     } catch {
       return { present: false, eventCount: 0 };
     }
 
     let eventCount = 0;
+    if (pending) {
+      for await (const event of this.readPendingEvents(sessionId, threadId, catId, signal)) {
+        await visitor(event);
+        eventCount++;
+      }
+      return { present: true, eventCount };
+    }
     const rl = createInterface({
       input: createReadStream(jsonlPath, { encoding: 'utf-8', signal }),
       crlfDelay: Infinity,
@@ -427,6 +441,21 @@ export class TranscriptReader {
       await visitor(event);
     }
     return { present: true, eventCount };
+  }
+
+  /** Visit both sides of an interrupted seal in logical order, one byte-bounded index page at a time. */
+  private async *readPendingEvents(sessionId: string, threadId: string, catId: string, signal?: AbortSignal) {
+    const index = new TranscriptInvocationReader(this);
+    const session = { id: sessionId, threadId, catId, seq: 0, status: 'sealed' as const };
+    let cursor: number | undefined;
+    do {
+      const page = await index.readEvents(session, { cursor, limit: 50 }, signal);
+      for (const event of page.events) {
+        signal?.throwIfAborted();
+        yield event;
+      }
+      cursor = page.nextCursor?.eventNo;
+    } while (cursor !== undefined);
   }
 
   /**
@@ -456,10 +485,7 @@ export class TranscriptReader {
     signal?.throwIfAborted();
     const jsonlPath = join(this.sessionDir(threadId, catId, sessionId), 'events.jsonl');
 
-    try {
-      await stat(jsonlPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!(await this.hasCompleteArchive(sessionId, threadId, catId))) {
       if (!(await this.hasRecoverableTranscript(this.sessionDir(threadId, catId, sessionId)))) return [];
       return new TranscriptInvocationReader(this).readAllEvents(
         { id: sessionId, threadId, catId, seq: 0, status: 'sealed' },
@@ -510,8 +536,25 @@ export class TranscriptReader {
     try {
       await stat(join(this.sessionDir(threadId, catId, sessionId), 'events.jsonl'));
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  /** A pending reseal reads the published prefix together with its accepted live suffix. */
+  async hasCompleteArchive(sessionId: string, threadId: string, catId: string): Promise<boolean> {
+    if (!(await this.hasTranscript(sessionId, threadId, catId))) return false;
+    return !(await this.hasPendingSeal(this.sessionDir(threadId, catId, sessionId)));
+  }
+
+  private async hasPendingSeal(directory: string): Promise<boolean> {
+    try {
+      await stat(join(directory, '.seal-pending'));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
     }
   }
 

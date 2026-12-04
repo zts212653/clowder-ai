@@ -20,7 +20,8 @@
  */
 
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { renameSync, rmSync } from 'node:fs';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { createTranscriptReadDiagnostics } from '../../../../infrastructure/transcript-read-diagnostics.js';
@@ -37,6 +38,7 @@ import { TranscriptInvocationReader } from './transcript-index/TranscriptInvocat
 import { compactTranscriptEvent } from './transcript-index/transcript-invocation-compact-event.js';
 import type { CompactTranscriptEvent } from './transcript-index/transcript-invocation-index-types.js';
 import {
+  appendAfterPublishedEvents,
   appendUnwrittenEvents,
   type BufferedEvent,
   bufferedEvent,
@@ -250,7 +252,10 @@ export class TranscriptWriter {
     await log?.drained();
     const watch = log?.watch();
     try {
-      return appendUnwrittenEvents(await this.readEventsFromLiveFile(this.sessionDir(session)), watch?.entries ?? []);
+      return appendUnwrittenEvents(
+        (await this.readEventsFromFile(this.sessionDir(session), 'events.live.jsonl')) ?? [],
+        watch?.entries ?? [],
+      );
     } finally {
       watch?.close();
     }
@@ -334,10 +339,10 @@ export class TranscriptWriter {
     );
   }
 
-  /** Read raw events from the incremental live file. Returns [] if file doesn't exist. */
-  private async readEventsFromLiveFile(sessionDir: string): Promise<BufferedEvent[]> {
+  /** Read a transcript source in append order. A missing file has no events. */
+  private async readEventsFromFile(sessionDir: string, name: string): Promise<BufferedEvent[] | undefined> {
     try {
-      const content = await readFile(join(sessionDir, 'events.live.jsonl'), 'utf-8');
+      const content = await readFile(join(sessionDir, name), 'utf-8');
       const events: BufferedEvent[] = [];
       for (const line of content.split('\n')) {
         if (!line.trim()) continue;
@@ -356,8 +361,9 @@ export class TranscriptWriter {
         }
       }
       return events;
-    } catch {
-      return [];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
     }
   }
 
@@ -368,11 +374,8 @@ export class TranscriptWriter {
    * Appends can still arrive for a session being sealed (request-generation
    * lifecycle events fall back to it; PreCompact and unseal replacement do not
    * wait for the invocation), and a durable append in flight can be given back.
-   * The watch holds those entries by reference, so a round that saw either
-   * publishes again from memory, without reading the live file again. The live
-   * file is removed only after a round that saw no change; appends that arrive
-   * during the removal are written after it, to a new live file, like any
-   * append after the seal.
+   * Prepare all files asynchronously. Only a stable revision becomes canonical.
+   * When appends keep arriving, readers recover from disk until seal is retried.
    */
   async flush(
     session: TranscriptSessionInfo,
@@ -383,35 +386,30 @@ export class TranscriptWriter {
     await log.drained();
     const watch = log.watch();
     try {
+      // Establish the read boundary before opening either source: even a transient
+      // read error on a reopened session must leave its durable live suffix visible.
+      await mkdir(sessionDir, { recursive: true });
+      await writeFile(join(sessionDir, '.seal-pending'), '');
       // The live file holds every written event, pre-restart ones included; the
       // watch holds the appends that were not written before this read.
-      const liveEvents = await this.readEventsFromLiveFile(sessionDir);
-      for (let round = 1; ; round += 1) {
+      const [liveEvents, previous] = await Promise.all([
+        this.readEventsFromFile(sessionDir, 'events.live.jsonl'),
+        this.readEventsFromFile(sessionDir, 'events.jsonl'),
+      ]);
+      for (let round = 0; round < MAX_SEAL_ROUNDS; round += 1) {
         const revision = log.revision;
-        const buf = appendUnwrittenEvents(liveEvents, watch.entries);
-        if (buf.length === 0) {
+        const active = appendUnwrittenEvents(liveEvents ?? [], watch.entries);
+        if (active.length === 0) {
+          rmSync(join(sessionDir, '.seal-pending'), { force: true });
           this.forgetAppendLog(session.sessionId, log);
           return;
         }
-        await this.publish(session, sessionDir, buf, sealTimestamps);
-        // Let the writes in flight finish: a durable append whose write fails is given back.
-        await log.drained();
-        if (log.revision === revision) {
-          await log.removeLiveFile(sessionDir);
-          // An append that arrived during the removal is written after it, to a new live file;
-          // this log keeps owning that file, so a later append cannot start a second writer of it.
-          if (log.revision === revision) this.forgetAppendLog(session.sessionId, log);
-          return;
-        }
-        if (round === MAX_SEAL_ROUNDS) {
-          // The live file was not removed: with the unwritten appends it is still the complete record.
-          createModuleLogger('transcript-writer').warn(
-            { sessionId: session.sessionId, rounds: round, published: buf.length },
-            'transcript seal kept seeing new appends; kept the live file and append state',
-          );
-          return;
-        }
+        // Restoring an already sealed session reuses its ID. A retry can also see
+        // the same line in both files, so preserve counted overlaps in order.
+        const events = previous?.length ? appendAfterPublishedEvents(previous, active) : active;
+        if (await this.publish(session, sessionDir, events, log, revision, sealTimestamps)) return;
       }
+      throw new Error('Transcript seal is still receiving appends');
     } finally {
       watch.close();
     }
@@ -426,10 +424,10 @@ export class TranscriptWriter {
     session: TranscriptSessionInfo,
     sessionDir: string,
     buf: readonly BufferedEvent[],
+    log: LiveAppendLog,
+    revision: number,
     sealTimestamps?: { createdAt: number; sealedAt: number; sealReason?: string },
-  ): Promise<void> {
-    await mkdir(sessionDir, { recursive: true });
-
+  ): Promise<boolean> {
     // 1. Write events.jsonl
     const jsonlLines: string[] = [];
     const offsets: number[] = [];
@@ -457,28 +455,37 @@ export class TranscriptWriter {
       byteOffset += Buffer.byteLength(line, 'utf-8') + 1; // +1 for newline
     }
 
-    // Logical Session sealing may already have happened. Publish only a complete archive to readers.
-    const pendingPath = join(sessionDir, `.events.${randomBytes(8).toString('hex')}.tmp`);
+    const suffix = `${randomBytes(8).toString('hex')}.tmp`;
+    const archive = join(sessionDir, `.events.${suffix}`);
+    const index = join(sessionDir, `index.json.${suffix}`);
+    const digest = join(sessionDir, `digest.extractive.json.${suffix}`);
+    let committed = false;
     try {
-      await writeFile(pendingPath, `${jsonlLines.join('\n')}\n`, 'utf-8');
-      await rename(pendingPath, join(sessionDir, 'events.jsonl'));
+      await writeFile(archive, `${jsonlLines.join('\n')}\n`, 'utf-8');
+      await writeFile(
+        index,
+        JSON.stringify({ v: 1, eventCount: buf.length, stride: this.indexStride, offsets }, null, 2),
+      );
+      if (sealTimestamps) {
+        await writeFile(digest, JSON.stringify(this.extractDigest(session, sealTimestamps, buf), null, 2));
+      }
+      await log.drained(); // A failed durable append may have given its reservation back.
+      if (log.revision !== revision) return false;
+
+      // No JS turn between checking the revision, publishing and retiring this log.
+      // Only metadata operations need this boundary; all file content was written above.
+      renameSync(index, join(sessionDir, 'index.json'));
+      renameSync(archive, join(sessionDir, 'events.jsonl'));
+      if (sealTimestamps) renameSync(digest, join(sessionDir, 'digest.extractive.json'));
+      rmSync(join(sessionDir, 'events.live.jsonl'), { force: true });
+      rmSync(join(sessionDir, '.seal-pending'), { force: true });
+      this.forgetAppendLog(session.sessionId, log);
+      committed = true;
+      return true;
     } finally {
-      await unlink(pendingPath).catch(() => {});
-    }
-
-    // 2. Write index.json
-    const index = {
-      v: 1,
-      eventCount: buf.length,
-      stride: this.indexStride,
-      offsets,
-    };
-    await writeFile(join(sessionDir, 'index.json'), JSON.stringify(index, null, 2), 'utf-8');
-
-    // 3. Write digest.extractive.json (if seal timestamps provided)
-    if (sealTimestamps) {
-      const digest = this.extractDigest(session, sealTimestamps, buf);
-      await writeFile(join(sessionDir, 'digest.extractive.json'), JSON.stringify(digest, null, 2), 'utf-8');
+      if (!committed) {
+        await Promise.all([archive, index, digest].map((path) => unlink(path).catch(() => {})));
+      }
     }
   }
 
