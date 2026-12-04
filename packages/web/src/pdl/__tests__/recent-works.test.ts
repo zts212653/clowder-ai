@@ -172,7 +172,7 @@ it('keeps the first work visible and fills the remaining cards after an HTTP fal
   const hook = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(fixtureData(), true)));
 
   await act(async () => vi.advanceTimersByTimeAsync(0));
-  expect(hook.result.current.project().recentWorks.rw.works.items.map((work) => work.name)).toEqual(['work-1.png']);
+  expect(hook.result.current.project().recentWorks.rw.works.items).toMatchObject([{ name: 'work-1.png' }]);
   await act(async () => vi.advanceTimersByTimeAsync(3_000));
   expect(hook.result.current.project().recentWorks.rw.works.items).toHaveLength(3);
   await act(async () => vi.advanceTimersByTimeAsync(20_000));

@@ -124,7 +124,7 @@ it('keeps sidebar demand across reconnect and reads once for each demand or iden
   expect(apiFetch).not.toHaveBeenCalled();
   await act(() => hook.result.current.setNeeded(new Set(['sidebar'])));
   expect(paths()).toEqual(sidebarPaths);
-  expect(binding.sidebarData.owner?.preferences.aliases.default).toBe(owner);
+  expect(binding.sidebarData.owner?.preferences.aliases?.default).toBe(owner);
   vi.mocked(apiFetch).mockClear();
   await act(reconnect);
   expect(hook.result.current.readGeneration).toBe(2);
@@ -133,7 +133,7 @@ it('keeps sidebar demand across reconnect and reads once for each demand or iden
   owner = 'sidebar-next';
   await act(() => observeApiSessionOwner(owner));
   expect(paths()).toEqual(sidebarPaths);
-  expect(binding.sidebarData.owner?.preferences.aliases.default).toBe(owner);
+  expect(binding.sidebarData.owner?.preferences.aliases?.default).toBe(owner);
   vi.mocked(apiFetch).mockClear();
   await act(() => hook.result.current.setNeeded(new Set()));
   await act(reconnect);

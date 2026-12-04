@@ -27191,6 +27191,7 @@ pdl:
       blocks: []
     file.body:
       vm: filePage
+      loading: t:common.loading
       error:
         of: $.readError
         map:
@@ -27433,6 +27434,7 @@ pdl:
                 - $.binary
                 - "!$.media"
                 - "!$.documentFrame"
+                - "!$.inlineXlsx"
             - type: toolbar
               when: $.documentEditor
               items:
@@ -27450,6 +27452,12 @@ pdl:
               src: $.documentFrame
               tall: true
               when: $.documentFrame
+            - type: component
+              use: workspaceXlsxPreview
+              props:
+                worktreeId: $.worktreeId
+                path: $.filePath
+              when: $.inlineXlsx
             - $frag: FILE_INFO
             - type: notice
               tone: warn

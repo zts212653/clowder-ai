@@ -403,10 +403,34 @@ function bindProject() {
     };
   };
   const filePage = VM.filePage;
+  const inlineXlsx = function (file) {
+    return !!(chatPort.workspaceXlsxPreviews && file && /\.xlsx$/i.test(file.p) &&
+      !/^(?:[\\/]|[a-z]:)/i.test(file.p) &&
+      workbenchModels().worktrees.some(function (tree) { return tree.id === file.w || tree.rootIdentity === file.w; }));
+  };
+  PDL_COMPONENTS.workspaceXlsxPreview = function (p, sc, root) {
+    const target = pvDeep(p, root, sc);
+    const key = h(JSON.stringify([target.worktreeId, target.path]));
+    return '<div class="workspace-xlsx-preview" data-live-island data-island="workspace-xlsx:' +
+      key + '" data-workspace-xlsx-preview data-worktree-id="' + h(target.worktreeId) + '" data-path="' + h(target.path) + '"></div>';
+  };
+  onRender(function () {
+    if (chatPort.workspaceXlsxPreviews) {
+      chatPort.workspaceXlsxPreviews(Array.from(document.querySelectorAll('#app [data-workspace-xlsx-preview]')));
+    }
+  });
   let editingOfficeFile = null;
   VM.filePage = function () {
-    const model = filePage(),
-      docs = documentModels();
+    const selected = projectFiles[S.panel];
+    let model = filePage();
+    const inline = inlineXlsx(selected);
+    // The requested tab can switch before the host publishes that file's snapshot.
+    if (selected && (model?.filePath !== selected.p || model.worktreeId !== selected.w)) {
+      if (!inline) return { load: 'loading' };
+      model = { path: selected.p, name: selected.p.split('/').pop(), filePath: selected.p, worktreeId: selected.w };
+    }
+    if (inline && model.load !== 'error') model = Object.assign({}, model, { inlineXlsx: true, documentFrame: null });
+    const docs = documentModels();
     const documentEditing = Boolean(model?.documentEditor && editingOfficeFile === model.documentFrame);
     return model
       ? Object.assign({}, model, {
@@ -465,6 +489,19 @@ function bindProject() {
   };
   Object.keys(panels).forEach(function (key) {
     PANELS[key] = function () {
+      const tree = key === 'files' && vmRead('files')?.tree;
+      if (tree) {
+        const loaded = S.treeLoaded.wcFiles ||= {};
+        const open = S.folds[FOLD_TREE + 'wcFiles'];
+        Object.keys(loaded).forEach(function (path) {
+          if (Object.hasOwn(tree, path)) return;
+          delete loaded[path];
+          if (open) delete open[path];
+        });
+        Object.keys(tree).forEach(function (path) {
+          if (path) loaded[path] = true;
+        });
+      }
       return pdlView(panels[key]);
     };
   });
@@ -2169,6 +2206,12 @@ function bindProject() {
       data.p = data.p.slice(owner.root.length + 1);
       data.w = owner.id;
     }
+    if (inlineXlsx(data)) {
+      // The tab switch starts the file lookup alongside preview.
+      rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
+      render(true);
+      return Promise.resolve(true);
+    }
     return chatAction('fileOpen', data).then(function (result) {
       if (result !== false) {
         rtOpen('panel', projectFileKey(data), { preview: !!d.preview });
@@ -2185,7 +2228,8 @@ function bindProject() {
     if (!panelScoped(key)) S.lastPanel = key;
     const data = projectFiles[key],
       model = data && workbenchModels().filePage;
-    if (data && (!model || model.filePath !== data.p || model.worktreeId !== data.w)) chatAction('fileOpen', data);
+    if (data && (!model || model.load === 'error' || model.filePath !== data.p || model.worktreeId !== data.w))
+      chatAction('fileOpen', data);
   };
   REGION_TABS.panel.restore = function (key) {
     if (projectFiles[key]) projectFileKey(projectFiles[key]);
