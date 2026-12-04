@@ -9,12 +9,12 @@ import {
   NATIVE_HOME_ENV_KEYS,
   AcpClient as ProtocolAcpClient,
 } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
-import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
-import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
-import { buildChildEnv } from '../../../../../../utils/cli-spawn.js';
-import { resolveWindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
-import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-supervised-process.js';
-import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
+import { createModuleLogger } from '../../../../../../../infrastructure/logger.js';
+import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
+import { buildChildEnv } from '../../../../../../../utils/cli-spawn.js';
+import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
+import { buildUnixSupervisedSpawnPlan } from '../../../../../../../utils/cli-supervised-process.js';
+import { shutdownAcpChild } from './acp-child-shutdown.js';
 
 const log = createModuleLogger('acp-client');
 const IS_WINDOWS = process.platform === 'win32';

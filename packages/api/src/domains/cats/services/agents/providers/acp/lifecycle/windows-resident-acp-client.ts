@@ -11,7 +11,7 @@ import {
   prepareWindowsProviderHost,
   type WindowsProviderHost,
 } from '../../../../../../../utils/windows-provider-host.js';
-import { AgentAdapterAcpClient, launchAcpChild } from '../AcpChildLauncher.js';
+import { AgentAdapterAcpClient, launchAcpChild } from './AcpChildLauncher.js';
 
 const log = createModuleLogger('plugin/windows-resident-acp');
 

@@ -15,7 +15,7 @@ import {
 } from '../../../../utils/windows-job-execution-links.js';
 import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
 import { prepareWindowsProviderHost, type WindowsProviderHost } from '../../../../utils/windows-provider-host.js';
-import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/AcpChildLauncher.js';
+import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import {
   resolveAcpBootstrap,
