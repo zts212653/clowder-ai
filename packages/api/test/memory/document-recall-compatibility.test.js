@@ -76,3 +76,39 @@ it('allows stronger document clues to precede a weak literal conversation match'
     'retain the original literal candidate',
   );
 });
+
+it('does not let a rare weak document block stronger documents behind its lane head', async () => {
+  await store.upsert([
+    ...Array.from({ length: 10 }, (_, i) => row(`doc:strong-${i}`, 'feature', 'beta gamma 标签')),
+    ...Array.from({ length: 10 }, (_, i) => row(`thread-${i}`, 'thread', 'beta gamma')),
+    row('doc:weak', 'feature', 'alpha'),
+  ]);
+  const query = 'alpha beta gamma 标签';
+  for (const scope of ['all', undefined]) {
+    const all = await store.search(query, { scope, limit: 30 });
+    const page = await store.search(query, { scope, limit: 5 });
+    assert.ok(page.every((item) => item.anchor.startsWith('doc:strong-')));
+    assert.deepEqual(
+      page.map((item) => item.anchor),
+      all.slice(0, 5).map((item) => item.anchor),
+    );
+  }
+});
+
+it('does not let a keyword-only weak conversation block a stronger conversation behind it', async () => {
+  await store.upsert([
+    ...Array.from({ length: 10 }, (_, i) => row(`doc-${i}`, 'feature', 'beta gamma')),
+    row('thread-strong', 'thread', 'beta gamma 标签'),
+    { ...row('thread-weak', 'thread', 'other content'), keywords: ['alpha'] },
+  ]);
+  const query = 'alpha beta gamma 标签';
+  for (const scope of ['all', undefined]) {
+    const all = await store.search(query, { scope, limit: 30 });
+    const page = await store.search(query, { scope, limit: 5 });
+    assert.equal(page[0]?.anchor, 'thread-strong');
+    assert.deepEqual(
+      page.map((item) => item.anchor),
+      all.slice(0, 5).map((item) => item.anchor),
+    );
+  }
+});

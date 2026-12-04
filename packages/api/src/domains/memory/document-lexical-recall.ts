@@ -152,6 +152,10 @@ export function rankChineseDocumentBackfillRows<T extends RecallRow>(
   const strength = (row: T) =>
     Math.max(literal.signals.get(row.anchor)?.textHits ?? 0, documentSignals.get(row.anchor)?.textHits ?? 0);
   const originalPosition = (row: T) => literalOrder.get(row.anchor) ?? Number.POSITIVE_INFINITY;
+  // The merge key is primary in both lanes. Stable sorting keeps their existing
+  // word-boundary/lesson and literal ranking whenever clue coverage ties.
+  documents.sort((a, b) => strength(b) - strength(a));
+  conversations.sort((a, b) => strength(b) - strength(a));
   const result: T[] = [];
   let docIndex = 0;
   let conversationIndex = 0;
