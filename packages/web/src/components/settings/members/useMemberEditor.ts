@@ -5,7 +5,7 @@ import type { CatData } from '@/hooks/useCatData';
 import { API_URL, apiFetch } from '@/utils/api-client';
 import type { MemberSaveTrace } from '@/utils/member-save-trace';
 import type { TemplateCard } from '../../first-run-quest/TemplateStep';
-import type { AccountsResponse } from '../../hub-accounts.types';
+import type { AccountsResponse, ProfileItem } from '../../hub-accounts.types';
 import {
   agyNativeCreationIssue,
   MEMBER_SETUP_ACCOUNTS_PATH,
@@ -54,8 +54,7 @@ export function useMemberEditor(
     templateId: null,
     section: 'runtime',
   });
-  const [accountData, setAccountData] = useState<AccountsResponse>();
-  const accounts = accountData?.providers ?? [];
+  const [accounts, setAccounts] = useState<ProfileItem[]>([]);
   const [templates, setTemplates] = useState<TemplateCard[]>([]);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -100,7 +99,7 @@ export function useMemberEditor(
                 section: stored?.section ?? 'runtime',
               },
         );
-        setAccountData(accountData);
+        setAccounts(accountData.providers ?? []);
         setTemplates(templateData.templates);
         setReady(true);
       })
@@ -194,13 +193,13 @@ export function useMemberEditor(
   const patch = useCallback(
     (change: Partial<HubCatEditorFormState>) => {
       setNotice(null);
-      setDraft((previous) => patchMemberRuntime(previous, change, accountData));
+      setDraft((previous) => patchMemberRuntime(previous, change, accounts));
     },
-    [accountData],
+    [accounts],
   );
   const switchRuntime = (next: RuntimeChoice) => {
     setNotice(null);
-    setDraft((previous) => switchMemberRuntime(previous, next, accountData));
+    setDraft((previous) => switchMemberRuntime(previous, next, accounts));
   };
   const setSection = (section: string) => setDraft((previous) => ({ ...previous, section }));
   const chooseTemplate = (template: TemplateCard | null) =>

@@ -1,5 +1,5 @@
 import type { CatData } from '@/hooks/useCatData';
-import type { AccountsResponse } from '../hub-accounts.types';
+import type { ProfileItem } from '../hub-accounts.types';
 import { autoSlug, type HubCatEditorFormState, initialState } from '../hub-cat-editor.model';
 import { matchesRuntime, type RuntimeChoice, runtimeDefaults } from '../settings/members/member-runtime-draft';
 import { withLegacyNativeIdentityRepair } from './native-identity-repair';
@@ -34,13 +34,10 @@ export const newNativeRequestKey = () =>
  * clients do not expose a safe read-only login check; their installed state is
  * still the strongest non-invasive signal available.
  */
-export function nativeRuntimeSelectable(
-  runtime: RuntimeChoice,
-  form?: HubCatEditorFormState,
-  existing = false,
-): boolean {
+export function nativeRuntimeSelectable(runtime: RuntimeChoice, form?: HubCatEditorFormState): boolean {
   if (!runtime.installed || (runtime.clientId === 'acp' && !runtime.acp)) return false;
-  if (runtime.agyCarrier === 'native') return existing || form?.agyLoginMode === 'local' || Boolean(form?.accountRef);
+  // Allow choosing AGY before configuration. Creation validates the selected member.
+  if (runtime.agyCarrier === 'native') return true;
   if (form && !usesDetectedRuntimeConfiguration(form, runtime)) return true;
   if (['openai', 'anthropic'].includes(runtime.clientId) && runtime.readiness) {
     return runtime.readiness.status === 'configured';
@@ -62,7 +59,7 @@ export function recommendNativePartners(
   templates: TemplateCard[],
   cats: CatData[],
   journeyId: string,
-  accountContext?: Pick<AccountsResponse, 'providers' | 'projectPath'>,
+  accounts?: ProfileItem[],
 ): NativePartner[] {
   const seen = new Set<string>();
   const reservedIds = new Set(cats.map((cat) => cat.id.toLowerCase()));
@@ -109,10 +106,9 @@ export function recommendNativePartners(
         runtime,
         form: persistedForm
           ? persistedForm
-          : { ...form, ...runtimeDefaults(runtime, accountContext), catId, mentionPatterns: uniqueAlias },
+          : { ...form, ...runtimeDefaults(runtime, accounts), catId, mentionPatterns: uniqueAlias },
         selected:
-          (runtime.agyCarrier !== 'native' || Boolean(existing)) &&
-          nativeRuntimeSelectable(runtime, persistedForm, Boolean(existing)),
+          (runtime.agyCarrier !== 'native' || Boolean(existing)) && nativeRuntimeSelectable(runtime, persistedForm),
         ...(existing ? { existingId: existing.id } : {}),
       },
     ];

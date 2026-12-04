@@ -1,4 +1,4 @@
-import type { AccountsResponse } from '../../hub-accounts.types';
+import type { ProfileItem } from '../../hub-accounts.types';
 import { serializeCommandArgs } from '../../hub-cat-editor.acp';
 import {
   defaultAgyNativeAccountRef,
@@ -102,16 +102,14 @@ export function rememberedRuntimes(drafts: RuntimeDrafts = {}): RuntimeChoice[] 
   }));
 }
 
-type RuntimeAccountContext = Pick<AccountsResponse, 'providers' | 'projectPath'>;
-
-export function runtimeDefaults(next: RuntimeChoice, accountContext?: RuntimeAccountContext): RuntimeFields {
+export function runtimeDefaults(next: RuntimeChoice, accounts: ProfileItem[] = []): RuntimeFields {
   const defaults = initialState();
   const agyNative = next.agyCarrier === 'native';
   return {
     ...pickRuntime(defaults),
     clientId: next.clientId,
     configurationSource: next.agyCarrier === 'acp' ? 'managed_account' : 'native_tool',
-    accountRef: next.agyCarrier === 'acp' ? defaultAgyNativeAccountRef(accountContext?.providers ?? []) : '',
+    accountRef: next.agyCarrier === 'acp' ? defaultAgyNativeAccountRef(accounts) : '',
     defaultModel: '',
     cliEffort: '',
     cliConfigArgs: [],
@@ -142,7 +140,7 @@ function pickRuntime(form: RuntimeFields): RuntimeFields {
 export function patchMemberRuntime(
   draft: MemberDraft,
   change: Partial<HubCatEditorFormState>,
-  accountContext?: RuntimeAccountContext,
+  accounts: ProfileItem[] = [],
 ): MemberDraft {
   const form = { ...draft.form, ...change };
   if (
@@ -170,7 +168,7 @@ export function patchMemberRuntime(
         ? {
             agyLoginMode: undefined,
             configurationSource: 'managed_account' as const,
-            accountRef: defaultAgyNativeAccountRef(accountContext?.providers ?? []),
+            accountRef: defaultAgyNativeAccountRef(accounts),
           }
         : {}),
       ...(restored ? pickRuntime(restored) : {}),
@@ -185,9 +183,9 @@ export function patchMemberRuntime(
 export function switchMemberRuntime(
   draft: MemberDraft,
   next: RuntimeChoice,
-  accountContext?: RuntimeAccountContext,
+  accounts: ProfileItem[] = [],
 ): MemberDraft {
-  const defaults = runtimeDefaults(next, accountContext);
+  const defaults = runtimeDefaults(next, accounts);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });
   const currentKey = runtimeKey(draft.form);
   if (nextKey === currentKey) {
@@ -218,6 +216,6 @@ export function switchMemberRuntime(
   return {
     ...draft,
     runtimeDrafts,
-    form: restored && !draft.baseline ? restoreAgyNativeCreationBinding(form, accountContext?.providers ?? []) : form,
+    form: restored && !draft.baseline ? restoreAgyNativeCreationBinding(form, accounts) : form,
   };
 }

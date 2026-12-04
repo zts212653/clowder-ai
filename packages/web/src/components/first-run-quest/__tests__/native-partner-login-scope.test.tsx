@@ -194,7 +194,9 @@ it('shows the missing AGY account without claiming there is a connection to chec
     'google',
     { id: 'agy-native', label: 'AGY Native', agyCarrier: 'native' },
     false,
+    false,
   );
+  expect(host.querySelector('input[type="checkbox"]')).toHaveProperty('disabled', false);
   expect(text).toContain('请选择实际模型 ID');
   expect(text).toContain('选择可用的 Google OAuth 连接');
   expect(text).not.toContain('此连接的登录状态尚未检查');

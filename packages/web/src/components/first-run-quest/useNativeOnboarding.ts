@@ -113,7 +113,8 @@ export function useNativeOnboarding(
             )
           : undefined;
         if (controller.signal.aborted) return;
-        setAgyAccounts(eligibleAgyNativeAccounts(accountContext?.providers ?? []));
+        const accounts = accountContext?.providers ?? [];
+        setAgyAccounts(eligibleAgyNativeAccounts(accounts));
         key.current = `cat-cafe:${mode === 'members' ? 'native-team-setup' : 'native-onboarding'}:v2:${session.userId}`;
         let saved: SetupDraft | null = null;
         try {
@@ -130,7 +131,7 @@ export function useNativeOnboarding(
           templates.templates,
           currentCats,
           journeyId,
-          accountContext,
+          accounts,
         ).map((partner) => {
           const previous = saved?.partners.find((p) => p.form && matchesRuntime(p.form, partner.runtime));
           if (!previous?.form) return partner;
@@ -155,12 +156,9 @@ export function useNativeOnboarding(
             confirmed || !savedMember
               ? repairLegacyNativeIdentityFields(restoredForm, partner.form, partner.runtime)
               : {};
-          const withBinding = savedMember
-            ? restoredForm
-            : restoreAgyNativeCreationBinding(restoredForm, accountContext?.providers ?? []);
+          const withBinding = savedMember ? restoredForm : restoreAgyNativeCreationBinding(restoredForm, accounts);
           const draftChanged = withBinding !== restoredForm || Object.keys(identityRepair).length > 0;
           const form = draftChanged ? { ...withBinding, ...identityRepair } : withBinding;
-          const existingId = confirmed && savedMember ? savedMember.id : undefined;
           return {
             ...partner,
             // A repaired form is a new request: its old key may belong to a
@@ -173,14 +171,13 @@ export function useNativeOnboarding(
                   ? legacyCreationKey(previous, saved.partners)
                   : (previous.creationRequestKey ?? partner.creationRequestKey),
             legacySharedRequestKey: saved?.idScheme ? legacySharedKey(previous, saved.partners) : undefined,
-            existingId,
+            existingId: confirmed && savedMember ? savedMember.id : undefined,
             missingExisting: Boolean(previous.existingId && !savedMember),
             ...(!confirmed && savedMember && !saved?.idScheme
               ? { recoverable: { id: savedMember.id, form: initialState(savedMember) } }
               : {}),
             selected:
-              nativeRuntimeSelectable(partner.runtime, form, Boolean(existingId)) &&
-              (!previous.runtime?.installed || previous.selected),
+              nativeRuntimeSelectable(partner.runtime, form) && (!previous.runtime?.installed || previous.selected),
             form,
           };
         });
@@ -252,9 +249,7 @@ export function useNativeOnboarding(
       return;
     }
     const selected = orderGoalPartners(
-      current.partners.filter(
-        (p) => p.selected && nativeRuntimeSelectable(p.runtime, p.form, Boolean(p.existingId || current.created[p.id])),
-      ),
+      current.partners.filter((p) => p.selected && nativeRuntimeSelectable(p.runtime, p.form)),
       current.lead,
     );
     if (!selected.length) return;

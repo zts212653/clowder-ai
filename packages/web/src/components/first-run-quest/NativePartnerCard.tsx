@@ -32,9 +32,6 @@ export function NativePartnerCard({
   const agyNative = usesAgyNative(form);
   const agyIssue = !created && agyNative ? agyNativeCreationIssue(form, agyAccounts) : undefined;
   const [expanded, setExpanded] = useState(() => partner.selected && Boolean(agyIssue));
-  const selectable =
-    nativeRuntimeSelectable(runtime, form, created) &&
-    (!agyNative || created || form.agyLoginMode === 'local' || agyAccounts.length > 0);
   const detectedConfiguration = usesDetectedRuntimeConfiguration(form, runtime);
   const defaultIdentity = usesDefaultNativeIdentity(form) && detectedConfiguration;
   const model = nativeModelLabel(
@@ -53,7 +50,7 @@ export function NativePartnerCard({
           type="checkbox"
           aria-label={`加入 ${runtime.label} 伙伴`}
           checked={partner.selected}
-          disabled={disabled || (!selectable && !(agyNative && partner.selected))}
+          disabled={disabled || !nativeRuntimeSelectable(runtime, form)}
           onChange={(event) => {
             const selected = event.target.checked;
             if (selected && agyIssue) setExpanded(true);
