@@ -45,7 +45,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
       if (s.hasDirectorySnapshot) return s.readFailed ? 'stale' : 'refreshing';
       return s.readFailed ? 'error' : 'loading';
     }
-    if (s.refreshing) return 'refreshing';
+    if (s.refreshing && s.rows.length > 0) return 'refreshing';
     if (s.readFailed) return 'stale';
     return s.rows.length ? 'ready' : 'empty';
   });

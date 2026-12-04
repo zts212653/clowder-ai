@@ -191,7 +191,7 @@ function readReceiptHarness() {
     'request',
     'threadId',
     'notifyHandledMentionRead',
-    'invalidateSidebarProjection',
+    'scheduleSidebarBackgroundInvalidation',
     'useSidebarProjectionStore',
     'apiSessionIdentity',
     transpileModule('const messageCount = history.messages.length;' + effect, {
@@ -201,7 +201,7 @@ function readReceiptHarness() {
   return (...args: unknown[]) => invoke(...args, apiSessionIdentity);
 }
 
-it('skips a full sidebar read for no-op acknowledgements and refreshes on advance', async () => {
+it('skips scheduling for no-op acknowledgements and schedules a read on advance', async () => {
   const readReceipt = readReceiptHarness();
   const notify = vi.fn(),
     invalidate = vi.fn(async () => true);
@@ -225,7 +225,7 @@ it('skips a full sidebar read for no-op acknowledgements and refreshes on advanc
   advanced = true;
   messages = fixtureData().messages;
   await act(hook.rerender);
-  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledExactlyOnceWith('read_latest'));
   expect(notify).toHaveBeenCalledTimes(2);
 });
 
@@ -410,7 +410,7 @@ it('reconciles a durable read receipt after a newer request or a thread switch',
   await act(hook.rerender);
   await act(() => late.resolve(committed()));
   expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ handledMention: true }));
-  expect(invalidate).toHaveBeenCalledOnce();
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith('read_latest');
   observeApiSessionOwner('another owner');
   await act(() => wrongOwner.resolve(committed()));
   expect(invalidate).toHaveBeenCalledOnce();

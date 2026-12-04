@@ -98,7 +98,10 @@ vi.mock('../useVoiceBindings', () => ({ useVoiceBindings: () => owners.voice }))
 vi.mock('../useReviewBindings', () => ({ useReviewBindings: () => owners.reviews, ReviewOwnerBinding: () => null }));
 vi.mock('../useMemoryBindings', () => ({ useMemoryBindings: () => owners.memory }));
 vi.mock('../useTrashBindings', () => ({ useTrashBindings: () => owners.trash }));
-vi.mock('@/utils/sidebar-thread-snapshot', () => ({ invalidateSidebarProjection: vi.fn(async () => true) }));
+vi.mock('@/utils/sidebar-thread-snapshot', () => ({
+  invalidateSidebarProjection: vi.fn(async () => true),
+  scheduleSidebarBackgroundInvalidation: vi.fn(),
+}));
 vi.mock('../useFilmBindings', () => ({ useFilmBindings: () => owners.film }));
 vi.mock('../useCanonBindings', () => ({ useCanonBindings: () => owners.canon }));
 vi.mock('../useDocumentBindings', () => ({

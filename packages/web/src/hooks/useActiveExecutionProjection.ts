@@ -11,7 +11,7 @@ import { useChatStore } from '@/stores/chatStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { useToastStore } from '@/stores/toastStore';
 import { apiFetch } from '@/utils/api-client';
-import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { scheduleSidebarBackgroundInvalidation } from '@/utils/sidebar-thread-snapshot';
 
 const ACTIVE_EXECUTION_REFRESH_MS = 4_000;
 
@@ -79,7 +79,7 @@ export async function refreshActiveExecutionProjection(
         (key) => (before[key]?.phase === 'finalizing') !== (after[key]?.phase === 'finalizing'),
       )
     )
-      void invalidateSidebarProjection().catch(() => {});
+      scheduleSidebarBackgroundInvalidation('active_execution.finalizing_changed');
   } catch (error) {
     if (signal?.aborted) return;
     useActiveExecutionStore.getState().failHydration(anchorThreadId, requestVersion, error);

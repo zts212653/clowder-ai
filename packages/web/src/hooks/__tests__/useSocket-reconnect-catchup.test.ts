@@ -125,6 +125,7 @@ vi.mock('@/utils/api-client', () => ({
 
 vi.mock('@/utils/sidebar-thread-snapshot', () => ({
   invalidateSidebarProjection: () => mockRefreshSidebarThreadSnapshot(),
+  scheduleSidebarBackgroundInvalidation: () => mockRefreshSidebarThreadSnapshot(),
 }));
 
 import { configureDebug } from '@/debug/invocationEventDebug';

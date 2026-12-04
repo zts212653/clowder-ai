@@ -509,7 +509,7 @@ async function boot(
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
 
-it.each(['sys:1', 'pkg:v2'])('renders local sidebar retry and keeps old rows in %s', async (active) => {
+it.each(['sys:1', 'pkg:v2'])('keeps a normal sidebar refresh quiet in %s', async (active) => {
   const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
     const get = fixture.get;
     fixture.get = (path, params) =>
@@ -517,6 +517,8 @@ it.each(['sys:1', 'pkg:v2'])('renders local sidebar retry and keeps old rows in 
   });
   const original = port.sidebarData;
   try {
+    w.clowderChat.pushSidebar({ ...original, threads: [], load: 'loading', readState: 'loading' });
+    expect(w.eval("pdlView('nav.threads')")).toContain('加载中');
     w.clowderChat.pushSidebar({ ...original, threads: [], load: 'error', readState: 'error' });
     await w.__settled();
     expect(w.eval("pdlView('nav.threads')")).toContain('会话列表加载失败。');
@@ -527,11 +529,14 @@ it.each(['sys:1', 'pkg:v2'])('renders local sidebar retry and keeps old rows in 
     expect(action).toHaveBeenCalledWith('sidebarRetry', {}, undefined);
 
     w.clowderChat.pushSidebar({ ...original, load: '', readState: 'refreshing' });
-    expect(w.eval("pdlView('nav.threads')")).toContain('正在更新会话列表…');
-    expect(w.eval("pdlView('nav.threads')")).toContain('对话绑定验收');
+    const updating = w.eval("pdlView('nav.threads')");
+    expect(updating).toContain('对话绑定验收');
+    expect(updating).not.toContain('正在更新会话列表…');
+    expect(updating).not.toContain('sidebarRetry');
     w.clowderChat.pushSidebar({ ...original, load: '', readState: 'stale' });
     expect(w.eval("pdlView('nav.threads')")).toContain('会话列表更新失败，显示上次结果。');
     expect(w.eval("pdlView('nav.threads')")).toContain('对话绑定验收');
+    expect(w.eval("pdlView('nav.threads')")).toContain('sidebarRetry');
     w.clowderChat.pushSidebar({ ...original, threads: [], load: '', readState: 'empty' });
     expect(w.eval("pdlView('nav.threads')")).toContain('暂无会话。');
     expect(w.eval("pdlView('nav.threads')")).not.toContain('sidebarRetry');

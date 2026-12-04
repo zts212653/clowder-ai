@@ -5,7 +5,10 @@ import { apiFetch, ensureApiSession } from '@/utils/api-client';
 import { getApiGetGeneration } from '@/utils/api-get-generation';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { loadSidebarSnapshot } from '@/utils/offline-store';
-import { __resetSidebarProjectionObservabilityForTests } from '@/utils/sidebar-projection-observability';
+import {
+  __resetSidebarProjectionObservabilityForTests,
+  recordSidebarInvalidationBatch,
+} from '@/utils/sidebar-projection-observability';
 
 type SidebarThread = Thread & {
   unreadCount?: number;
@@ -13,6 +16,27 @@ type SidebarThread = Thread & {
 };
 
 const fullSidebarPath = '/api/threads?view=sidebar';
+const BACKGROUND_INVALIDATION_WINDOW_MS = 250;
+
+type SidebarInvalidationEvent =
+  | 'agent_message'
+  | 'message_lifecycle_updated'
+  | 'message_snapshot_updated'
+  | 'thread_message_appended'
+  | 'thread_updated'
+  | 'thread_created'
+  | 'active_execution.finalizing_changed'
+  | 'intent_mode'
+  | 'spawn_started'
+  | 'queue_updated'
+  | 'messages_queued'
+  | 'messages_delivered'
+  | 'read_latest';
+
+interface SidebarInvalidationBatch {
+  timer: ReturnType<typeof setTimeout>;
+  eventCounts: Map<SidebarInvalidationEvent, number>;
+}
 
 function createReadScope() {
   return {
@@ -24,6 +48,7 @@ function createReadScope() {
     failedPath: null as string | null,
     expandingEarlier: 0,
     fullSnapshot: false,
+    backgroundInvalidation: null as SidebarInvalidationBatch | null,
   };
 }
 
@@ -33,6 +58,7 @@ apiSessionIdentity.subscribe(() => {
   const previous = readScope;
   readScope = createReadScope();
   previous.controller.abort();
+  clearTimeout(previous.backgroundInvalidation?.timer);
   const owner = readScope.identity.ownerUserId;
   if (owner && confirmedOwner && owner !== confirmedOwner) {
     useSidebarProjectionStore.getState().resetForOwner();
@@ -223,6 +249,26 @@ export function invalidateSidebarProjection(): Promise<boolean> {
   return runSidebarRefresh(true);
 }
 
+/** Group background hints before issuing a logical invalidation, not after a GET has already started. */
+export function scheduleSidebarBackgroundInvalidation(event: SidebarInvalidationEvent): void {
+  const read = readScope;
+  const pending = read.backgroundInvalidation;
+  if (pending) {
+    pending.eventCounts.set(event, (pending.eventCounts.get(event) ?? 0) + 1);
+    return;
+  }
+
+  const eventCounts = new Map([[event, 1]]);
+  const timer = setTimeout(() => {
+    read.backgroundInvalidation = null;
+    if (read !== readScope) return;
+    // Navigation or history expansion may have changed which snapshot can cover these hints.
+    recordSidebarInvalidationBatch(getSidebarReadPath(read) === fullSidebarPath ? 'full' : 'startup', eventCounts);
+    void invalidateSidebarProjection();
+  }, BACKGROUND_INVALIDATION_WINDOW_MS);
+  read.backgroundInvalidation = { timer, eventCounts };
+}
+
 /** Expand the canonical read only when navigation or a command needs older rows. */
 export function readEarlierSidebarThreads(): Promise<boolean> {
   const { hasCanonicalSnapshot, hasOlderThreads } = useSidebarProjectionStore.getState();
@@ -241,6 +287,7 @@ export async function bootstrapSidebarThreadSnapshot(): Promise<boolean> {
 }
 
 export function __resetSidebarRefreshForTests(): void {
+  clearTimeout(readScope.backgroundInvalidation?.timer);
   readScope = createReadScope();
   confirmedOwner = readScope.identity.ownerUserId;
   __resetSidebarProjectionObservabilityForTests();

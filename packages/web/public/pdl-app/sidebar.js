@@ -364,11 +364,7 @@ function bindSidebar() {
     if (data.load) return { load: data.load };
     if (data.readState === 'empty') return { readEmpty: true, sections: [] };
     const stale = data.readState === 'stale',
-      readNotice = stale
-        ? tc('sidebarHistory.stale')
-        : data.readState === 'refreshing'
-          ? tc('sidebarHistory.refreshing')
-          : '',
+      readNotice = stale ? tc('sidebarHistory.stale') : '',
       model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
       o = owner();
     if (CS.group !== 'recent' || !o) return model;

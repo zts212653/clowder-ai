@@ -167,6 +167,16 @@ it.each([
   }
 });
 
+it('keeps a confirmed empty sidebar visible during a background refresh', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true, rows: [] });
+  const hook = renderHook(() => useSidebarBindings(fixtureData(), true));
+  await waitFor(() => expect(hook.result.current.data.readState).toBe('empty'));
+
+  await act(() => useSidebarProjectionStore.getState().setRefreshing(true));
+  expect(hook.result.current.data.readState).toBe('empty');
+});
+
 it('reads Group preferences on foreground/reconnect/proposal invalidations and ignores hidden visibility changes', async () => {
   vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
   useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true });

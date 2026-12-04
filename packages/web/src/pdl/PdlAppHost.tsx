@@ -108,7 +108,11 @@ import { useToastStore } from '@/stores/toastStore';
 import { API_URL, apiFetch, ensureApiSession } from '@/utils/api-client';
 import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
-import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
+import {
+  invalidateSidebarProjection,
+  refreshSidebarThreadSnapshot,
+  scheduleSidebarBackgroundInvalidation,
+} from '@/utils/sidebar-thread-snapshot';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
 import { composerInsertFromRecall, requestTrueRecall } from '@/utils/true-recall';
 import { getUserId } from '@/utils/userId';
@@ -1258,7 +1262,7 @@ function ChatBinding({
           !sidebarRow?.hasUserMention
         )
           return;
-        return invalidateSidebarProjection();
+        scheduleSidebarBackgroundInvalidation('read_latest');
       })
       .catch((error) => console.debug('[PDL read receipt]', error));
     return () => {
