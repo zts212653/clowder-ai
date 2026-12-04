@@ -27,7 +27,6 @@ import type { WindowsProviderHost } from '../../../../../../utils/windows-provid
 import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from '../pi/pi-bridge-contract.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
-import { observeAcpStderr } from './acp-stderr.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { describeDshResumeFailure } from './dsh/dsh-resume-failure.js';
 import {
@@ -47,6 +46,7 @@ import {
   AcpProviderJobExitTimeout,
   shutdownAcpChild,
 } from './lifecycle/acp-child-shutdown.js';
+import { observeAcpStderr } from './lifecycle/acp-stderr.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
