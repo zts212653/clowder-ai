@@ -628,6 +628,115 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(saved['test.wb.condMulti#barB']).toEqual({ x: 130, y: 90 });
     });
 
+    it(`hands off dragging from the primary toolbar to .back-head when all multi-head toolbars disappear while preserving toolbar records (${themeId})`, async () => {
+      const { w, evalIn, port, data } = await bootTheme(themeId);
+      const pushVote = async (active: boolean) => {
+        const project = (port.data.project ?? {}) as Record<string, unknown>;
+        port.data = {
+          ...port.data,
+          project: {
+            ...project,
+            chatOwners: {
+              vote: active
+                ? { threadId: data.threadId, value: { question: 'Poll?', status: 'active', votes: {} } }
+                : { threadId: data.threadId, value: null },
+            },
+          },
+        };
+        w.clowderChat.update(port);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      };
+
+      evalIn(`
+        VM.testCondAllOff = () => ({ voting: !!VM.chatPage().vote });
+        PDL_VIEWS['test.wb.condAllOff'] = {
+          vm: 'testCondAllOff',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', id: 'multiA', when: '$.voting', items: [{ type: 'button', label: 'A', act: 'noop' }] },
+            { type: 'toolbar', variant: 'head', id: 'multiB', when: '$.voting', items: [{ type: 'button', label: 'B', act: 'noop' }] },
+            { type: 'frame', key: 'wb-cond-all-off', title: 'Cond All Off', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        navOpen({ f: 'node:test.wb.condAllOff', into: 'shell', push: true, backLabel: true });
+      `);
+      await pushVote(true);
+
+      const barA = w.document.getElementById('multiA') as HTMLElement | null;
+      const barB = w.document.getElementById('multiB') as HTMLElement | null;
+      expect(barA).not.toBeNull();
+      expect(barB).not.toBeNull();
+
+      // Give barB its own saved offset first so we can verify it stays intact
+      barB?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 90, clientY: 55 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 90, clientY: 55 }));
+
+      // Start dragging primary toolbar barA to (30, 20), then end vote so both toolbars disappear and .back-head mounts
+      barA?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 40, clientY: 30 }));
+      expect(barA?.style.getPropertyValue('--drag-x')).toBe('30px');
+      expect(barA?.style.getPropertyValue('--drag-y')).toBe('20px');
+
+      await pushVote(false);
+      expect(w.document.getElementById('multiA')).toBeNull();
+      expect(w.document.getElementById('multiB')).toBeNull();
+      const backHead = w.document.querySelector('.cover-in > .back-head') as HTMLElement | null;
+      expect(backHead).not.toBeNull();
+      expect(backHead?.style.getPropertyValue('--drag-x')).toBe('30px');
+      expect(backHead?.style.getPropertyValue('--drag-y')).toBe('20px');
+
+      // Continue dragging to (110, 80) and release: .back-head follows and persists under view key while multiA/multiB records remain intact
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 90 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 120, clientY: 90 }));
+      expect(backHead?.style.getPropertyValue('--drag-x')).toBe('110px');
+      expect(backHead?.style.getPropertyValue('--drag-y')).toBe('80px');
+
+      const saved = JSON.parse(evalIn(`JSON.stringify(store.get('fullFloatPos', {}))`) as string);
+      expect(saved['test.wb.condAllOff']).toEqual({ x: 110, y: 80 });
+      expect(saved['test.wb.condAllOff#multiA']).toEqual({ x: 30, y: 20 });
+      expect(saved['test.wb.condAllOff#multiB']).toEqual({ x: 80, y: 45 });
+    });
+
+    it(`ignores untrusted declaration props for data-head-slot and never splices raw attributes into toolbar HTML (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      const html = evalIn(`
+        VM.testSlotInject = () => ({});
+        PDL_VIEWS['test.wb.slotInject'] = {
+          vm: 'testSlotInject',
+          page: 'full',
+          blocks: [
+            ${
+              themeId === 'v2'
+                ? `{ type: 'component', use: 'v2Toolbar', props: { role: 'head', id: 'compHead', _headSlotAttr: ' data-injected="1" onclick="evil()"', _headSlot: 7, headSlot: 9, items: [{ type: 'button', label: 'Comp', act: 'noop' }] } },`
+                : ''
+            }
+            { type: 'toolbar', variant: 'head', id: 'declHead', _headSlotAttr: ' data-injected="2" onmouseover="evil()"', _headSlot: 5, items: [{ type: 'button', label: 'Decl', act: 'noop' }] },
+          ],
+        };
+        pdlView('test.wb.slotInject');
+      `) as string;
+
+      expect(html).not.toContain('data-injected');
+      expect(html).not.toContain('onclick="evil()"');
+      expect(html).not.toContain('onmouseover="evil()"');
+      expect(html).not.toContain('data-head-slot=');
+
+      const container = w.document.createElement('div');
+      container.innerHTML = html;
+      const declEl = container.querySelector('#declHead');
+      expect(declEl).not.toBeNull();
+      expect(declEl?.hasAttribute('data-injected')).toBe(false);
+      expect(declEl?.hasAttribute('data-head-slot')).toBe(false);
+      if (themeId === 'v2') {
+        const compEl = container.querySelector('#compHead');
+        expect(compEl).not.toBeNull();
+        expect(compEl?.hasAttribute('data-injected')).toBe(false);
+        expect(compEl?.hasAttribute('onclick')).toBe(false);
+        expect(compEl?.hasAttribute('data-head-slot')).toBe(false);
+      }
+    });
+
     it(`scrolls stacked full-page head toolbars as a group when multiple rows exceed a short container (${themeId})`, async () => {
       const { w, evalIn } = await bootTheme(themeId);
       evalIn(`

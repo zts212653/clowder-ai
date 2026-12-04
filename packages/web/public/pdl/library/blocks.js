@@ -653,7 +653,8 @@ Object.assign(PDL_BLOCKS, {
     if (!inner.replace(/<span class="grow"><\/span>/g, '') && b.id == null) return '';   /* 里面只剩撑开的空白（按钮都按条件藏了）：整条不画 */
     const tone = pv(b.tone, sc, root), tag = b.form ? 'form' : 'div', cls = BAR[v] + (tone ? ' vw-t-' + tone : '');
     /* id / hidden：保存栏这类由别处按 id 显示、隐藏的条 */
-    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (v === 'head' ? fullHeadSlotAttr(b) : '') + (hidden ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
+    const headSlot = v === 'head' ? fullHeadSlotIndex(b) : -1;
+    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (headSlot >= 0 ? ' data-head-slot="' + headSlot + '"' : '') + (hidden ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
   },
   section: function (b, sc, root) {
     /* 小节里直接是设置行（rows / from / row）：设置行组就是它的正文（系统配置这类按数据结构走的小节） */
@@ -989,17 +990,20 @@ Object.assign(PV_DRAW, { node: pvNode, control: pvControl, load: pvLoad, toc: pv
    复用组件库唯一的拖动机制（EDGE_DRAG，整块可拖，轻点照常触发按钮）；偏移按视图记在本地存储里，容器缩放时夹在可视区内 */
 const FULL_FLOAT_SEL = '.vw-page-full.page > .chat-head, :is(.cover-in, .main-col, .main, .layer:not(.layer-covered)):not(.layer-covered):has(> .vw-page-full.page, > .page > .vw-page-full.page) > .back-head';
 const FULL_FLOAT_POS = store.get('fullFloatPos', {}) || {};
-function fullHeadSlotAttr(b) {
+let FULL_FLOAT_ACTIVE = null;
+function fullHeadSlotIndex(b) {
   const v = PV.viewId && pdlLoc(PDL_VIEWS[PV.viewId]), bs = v && Array.isArray(v.blocks) ? v.blocks : null;
-  if (!bs) return '';
+  if (!bs) return -1;
   const heads = bs.filter(function (x) { return x && x.type === 'toolbar' && x.variant === 'head'; });
-  if (heads.length <= 1) return '';
+  if (heads.length <= 1) return -1;
   const idx = heads.indexOf(b);
-  return idx >= 0 ? ' data-head-slot="' + idx + '"' : '';
+  return Number.isInteger(idx) && idx >= 0 ? idx : -1;
+}
+function fullFloatView(el) {
+  return el.closest('.vw-page-full') || (el.parentElement && el.parentElement.querySelector(':scope > .vw-page-full, :scope > .page > .vw-page-full'));
 }
 function fullFloatKey(el) {
-  const vw = el.closest('.vw-page-full') || (el.parentElement && el.parentElement.querySelector(':scope > .vw-page-full, :scope > .page > .vw-page-full'));
-  const base = vw && vw.dataset.view ? vw.dataset.view : '';
+  const vw = fullFloatView(el), base = vw && vw.dataset.view ? vw.dataset.view : '';
   if (!base || !el.classList.contains('chat-head')) return base;
   const slot = el.dataset.headSlot;
   if (slot != null) return el.id ? base + '#' + el.id : base + ':head:' + slot;
@@ -1020,14 +1024,25 @@ function clampFullFloat(el, p) {
   const minY = pad - baseT, maxY = Math.max(minY, hr.height - r.height - pad - baseT);
   return { x: Math.round(Math.min(maxX, Math.max(minX, p.x))), y: Math.round(Math.min(maxY, Math.max(minY, p.y))) };
 }
-function liveFullFloat(el, k) {
-  if (el && el.isConnected && !el.hidden) return el;
-  if (!k) return null;
+function liveFullFloat(el, k, base) {
+  if (el && el.isConnected && !el.hidden) return { el: el, key: k };
+  if (!k && !base) return null;
   const all = document.querySelectorAll(FULL_FLOAT_SEL);
   for (let i = 0; i < all.length; i++) {
-    if (!all[i].hidden && fullFloatKey(all[i]) === k) return all[i];
+    if (!all[i].hidden && fullFloatKey(all[i]) === k) return { el: all[i], key: k };
   }
-  return null;
+  if (!base) return null;
+  /* 多栏全部隐藏/移除后退化出同一视图的返回栏时，允许把本次拖动交接给返回栏并切到视图键 base，保留各工具栏原记录 */
+  let fallback = null;
+  for (let i = 0; i < all.length; i++) {
+    const c = all[i];
+    if (c.hidden) continue;
+    const vw = fullFloatView(c);
+    if (!vw || vw.dataset.view !== base) continue;
+    if (c.classList.contains('chat-head')) return null;
+    if (c.classList.contains('back-head')) fallback = c;
+  }
+  return fallback ? { el: fallback, key: base } : null;
 }
 function clearFullFloatStack(el) {
   el.style.removeProperty('--float-stack-x');
@@ -1135,10 +1150,12 @@ EDGE_DRAG.push({
     return { el: el, whole: true };
   },
   start: function (el, e0) {
-    const k = fullFloatKey(el), sx = e0.clientX, sy = e0.clientY;
+    const vw = fullFloatView(el), base = vw && vw.dataset.view ? vw.dataset.view : '';
+    let activeKey = fullFloatKey(el), active = el;
+    const sx = e0.clientX, sy = e0.clientY;
     let cur;
-    if (k && FULL_FLOAT_POS[k]) {
-      cur = clampFullFloat(el, FULL_FLOAT_POS[k]);
+    if (activeKey && FULL_FLOAT_POS[activeKey]) {
+      cur = clampFullFloat(el, FULL_FLOAT_POS[activeKey]);
     } else {
       const ox = parseFloat(el.style.getPropertyValue('--float-stack-x')) || 0;
       const oy = parseFloat(el.style.getPropertyValue('--float-stack-y')) || 0;
@@ -1146,29 +1163,39 @@ EDGE_DRAG.push({
       cur = clampFullFloat(el, { x: ox, y: oy });
       if (ox || oy) dragOffset(el, cur);
     }
-    let active = el, last = cur;
+    let last = cur;
+    FULL_FLOAT_ACTIVE = { base: base, key: activeKey, last: last };
     return {
       move: function (e) {
-        active = liveFullFloat(active, k);
-        if (!active) return;
+        const res = liveFullFloat(active, activeKey, base);
+        if (!res) return;
+        active = res.el; activeKey = res.key;
         last = clampFullFloat(active, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy });
-        if (k) FULL_FLOAT_POS[k] = last;
+        if (activeKey) FULL_FLOAT_POS[activeKey] = last;
+        FULL_FLOAT_ACTIVE = { base: base, key: activeKey, last: last };
         dragOffset(active, last);
       },
       end: function () {
-        active = liveFullFloat(active, k);
-        if (active) {
+        const res = liveFullFloat(active, activeKey, base);
+        FULL_FLOAT_ACTIVE = null;
+        if (res) {
+          active = res.el; activeKey = res.key;
           last = clampFullFloat(active, last);
           dragOffset(active, last);
         }
-        if (k) { FULL_FLOAT_POS[k] = last; store.set('fullFloatPos', FULL_FLOAT_POS); }
+        if (activeKey) { FULL_FLOAT_POS[activeKey] = last; store.set('fullFloatPos', FULL_FLOAT_POS); }
       }
     };
   }
 });
 function restoreFullFloat(el) {
   if (el.hidden) return;
-  const k = fullFloatKey(el), p = k && FULL_FLOAT_POS[k];
+  const k = fullFloatKey(el);
+  let p = k && FULL_FLOAT_POS[k];
+  if (FULL_FLOAT_ACTIVE && el.classList.contains('back-head')) {
+    const vw = fullFloatView(el);
+    if (vw && vw.dataset.view === FULL_FLOAT_ACTIVE.base && !vw.querySelector(':scope > .chat-head:not([hidden])')) p = FULL_FLOAT_ACTIVE.last;
+  }
   if (p) dragOffset(el, clampFullFloat(el, p));
 }
 function restoreFullFloatPos() {
