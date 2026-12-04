@@ -23,6 +23,7 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
+import { resolveAgyNativeV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
 import { resolveDshDesktopV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
 import {
   kimiNativeMemberPreparation,
@@ -5612,7 +5613,8 @@ async function initializeApi(
   const pluginRuntime = cloudConversations.createRuntime({
     resolveAgentAdapterV2Transport: (...args) =>
       resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveOpenCodeV2Transport(...args),
-    resolveAgentAdapterV1Grant: (...args) => resolveDshDesktopV1Grant(...args) ?? resolveKimiV1Grant(...args),
+    resolveAgentAdapterV1Grant: (...args) =>
+      resolveDshDesktopV1Grant(...args) ?? resolveKimiV1Grant(...args) ?? resolveAgyNativeV1Grant(...args),
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({

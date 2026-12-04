@@ -15,3 +15,20 @@ export function matchesOfficialKimiSource(source: PluginPackageProvenance | unde
       (source.kind === 'local-archive' && approvedKimiArchives.has(digest)))
   );
 }
+
+export const agyAdapter = { pluginId: 'official.agent-agy', contributionId: 'agy' } as const;
+export const agyAdapterRef = `plugin:${agyAdapter.pluginId}/${agyAdapter.contributionId}` as const;
+const agyPackageName = '@clowder-ai/agent-agy';
+const approvedAgyNativeArchives = new Set([
+  'sha512-xP2z513dMsWAhdfGj9dRvcJqEk3adcJpASu0VYnBKKI4goujtSOJwZyRLDaSPKVEoiQ2CO+l3Frv47QPaPKpmQ==',
+  'sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==',
+  'sha512-MxS+2ASOVDBpjeqeX5hvZ68YiXsi1a/s6CghKRBV1d2K7y1/xSeUn/WEZvG8RkgUjItBKorndGVJ67Ju5lntyA==',
+]);
+
+export function matchesOfficialAgyNativeSource(source: PluginPackageProvenance | undefined, digest: string) {
+  return (
+    source?.packageName === agyPackageName &&
+    ((source.kind === 'catalog' && source.catalogId === agyAdapter.pluginId) ||
+      (source.kind === 'local-archive' && approvedAgyNativeArchives.has(digest)))
+  );
+}
