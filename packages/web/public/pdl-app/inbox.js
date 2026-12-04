@@ -42,6 +42,8 @@ function bindInbox() {
     conciergeThread = null,
     lastHandling = null,
     confirmed = false,
+    started = false,
+    waitingForSidebar = false,
     sequence = 0,
     owner;
   function rebuildPendingCounts() {
@@ -94,6 +96,8 @@ function bindInbox() {
     if (!confirmed) throw new Error(tc('inboxRefresh.retained'));
   }
   async function load() {
+    started = true;
+    waitingForSidebar = false;
     const ticket = ++sequence;
     confirmed = false;
     chatDataRender();
@@ -147,15 +151,35 @@ function bindInbox() {
     if (rebuildPendingCounts()) navStale();
     await chatDataRender();
   }
+  function sidebarFirst() {
+    return (
+      !started &&
+      !S.inboxOpen &&
+      heldNeeded.has('sidebar') &&
+      sidebarSnapshot.load === 'loading' &&
+      sidebarSnapshot.threads.length === 0
+    );
+  }
+  function loadDemanded() {
+    if (sidebarFirst()) waitingForSidebar = true;
+    else return load();
+  }
+  onRender(function () {
+    if (!waitingForSidebar) return;
+    if (!heldNeeded.has('inbox')) waitingForSidebar = false;
+    else if (!sidebarFirst()) settleHold(load());
+  });
   api.on('session:changed', function (identity) {
     owner = identity && identity.ownerUserId;
     ++sequence;
     confirmed = false;
     chatDataRender();
-    if (heldNeeded.has('inbox')) return load();
+    if (heldNeeded.has('inbox')) return loadDemanded();
   });
   api.on('sources:needed', function (diff) {
-    if (diff.added.indexOf('inbox') >= 0) settleHold(load());
+    if (diff.added.indexOf('inbox') < 0 || !heldNeeded.has('inbox')) return;
+    const pending = loadDemanded();
+    if (pending) settleHold(pending);
   });
   [
     'cat-cafe:entrusted-work-projection-invalidated',
@@ -168,7 +192,7 @@ function bindInbox() {
     'cat-cafe:user-mention-updated',
   ].forEach(function (event) {
     api.on(event, function () {
-      if (heldNeeded.has('inbox')) return load();
+      if (heldNeeded.has('inbox')) return loadDemanded();
     });
   });
   function mentions(page) {

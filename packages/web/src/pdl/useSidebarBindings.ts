@@ -170,8 +170,8 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
       read.current = { owner: null, error: null };
       publish();
       if (apiSessionIdentity.getSnapshot().ownerUserId) {
-        void load().catch(() => {});
         void refreshSidebarThreadSnapshot({ directoryFirst: true });
+        void load().catch(() => {});
       }
     });
     return () => {
@@ -190,8 +190,8 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   }, [sidebarDemanded, load]);
   useEffect(() => {
     if (!needed) return;
-    void load().catch(() => {});
     void refreshSidebarThreadSnapshot({ directoryFirst: true });
+    void load().catch(() => {});
   }, [needed, load]);
   useEffect(() => {
     const connected = socketConnected && !previousSocket.current;

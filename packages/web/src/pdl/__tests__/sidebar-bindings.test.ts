@@ -149,6 +149,9 @@ it.each([
   try {
     await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
     expect(refreshSidebarThreadSnapshot).toHaveBeenCalledExactlyOnceWith({ directoryFirst: true });
+    expect(vi.mocked(refreshSidebarThreadSnapshot).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(apiFetch).mock.invocationCallOrder[0]!,
+    );
     await act(() => {
       chat.setThreads(data.threads, { persist: false });
       useSidebarProjectionStore.setState({ hasDirectorySnapshot: true, hasOlderThreads: true, refreshing: true });
