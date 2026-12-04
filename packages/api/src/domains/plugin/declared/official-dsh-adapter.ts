@@ -7,19 +7,30 @@ import {
 import { dshDesktopL0Compatibility, findDshDesktopCommands } from '../../../utils/dsh-desktop-launch.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
+import type { PluginPackageProvenance } from '../host-inventory/types.js';
 
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
-const dshPluginId = 'official.agent-dsh';
+export const dshPluginId = 'official.agent-dsh';
 const dshPackageName = '@clowder-ai/agent-dsh';
 const contributionId = 'dsh';
+export const dshStdioArchiveDigest =
+  'sha512-iPbK47+6qHc/BusQX1D8Jr9MedPNqWhwbDOnAmQz0t/WJklDlG8oVGbuarmPi0lskApmwLQiQDQhr5yijb1yfA==';
 
 // Exact Owner-installed archives already reviewed in the Windows Runtime lane.
 const approvedArchives = new Set([
   'sha512-RCizrilKZxGxU4nQX4SvhlJ4//7wphwHZ0QZznYRs7Zbhzhr6ua6Qf6UMnf7EING6d6/xn8SPiS6v/RHn94bGQ==',
   'sha512-+Lr0Ims0+r4qLWmoNlrYx1/OFXKypj7NqTexOqgXfdX8TJfQSj9vXWNOWZK/UR0v/n8mJ91/kwRlibgjb/k4cg==',
   'sha512-i5m/uoXoMQneEPicy3SCHNMROmYfZFFqMv8/I+ZrV2kwZGRArXKb79vGGi5M/uEoq63xAq+YfhfPjpu43b6RnA==',
-  'sha512-iPbK47+6qHc/BusQX1D8Jr9MedPNqWhwbDOnAmQz0t/WJklDlG8oVGbuarmPi0lskApmwLQiQDQhr5yijb1yfA==',
+  dshStdioArchiveDigest,
 ]);
+
+export function matchesOfficialDshSource(source: PluginPackageProvenance | undefined, digest: string) {
+  return (
+    source?.packageName === dshPackageName &&
+    ((source.kind === 'catalog' && source.catalogId === dshPluginId) ||
+      (source.kind === 'local-archive' && approvedArchives.has(digest)))
+  );
+}
 
 async function findDesktop() {
   const commands = await findDshDesktopCommands();
@@ -45,16 +56,12 @@ export function createOfficialDshAdapter({
   async function trustedInstallation() {
     const authority = await inventory.readCurrentAuthority(dshPluginId);
     const instance = authority?.instance;
-    const source = authority?.packageRecord?.provenance;
+    const record = authority?.packageRecord;
     if (
-      instance?.lifecycleState !== 'installed' ||
-      authority?.packageRecord?.pluginId !== dshPluginId ||
-      source?.packageName !== dshPackageName
-    )
-      return;
-    if (
-      (source.kind === 'catalog' && source.catalogId === dshPluginId) ||
-      (source.kind === 'local-archive' && approvedArchives.has(instance.packageDigest))
+      instance?.lifecycleState === 'installed' &&
+      record?.pluginId === dshPluginId &&
+      record.packageDigest === instance.packageDigest &&
+      matchesOfficialDshSource(record.provenance, instance.packageDigest)
     )
       return instance;
   }

@@ -91,6 +91,9 @@ importers:
       '@cat-cafe/shared':
         specifier: workspace:*
         version: link:../shared
+      '@clowder-ai/agent-access':
+        specifier: workspace:*
+        version: link:../agent-access-plugin
       '@clowder-ai/agent-contract':
         specifier: workspace:*
         version: link:../agent-contract

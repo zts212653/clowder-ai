@@ -1,0 +1,204 @@
+import { createHash } from 'node:crypto';
+import { addAbortListener } from 'node:events';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { createModuleLogger } from '../../../../infrastructure/logger.js';
+import { type AcpClient, AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
+import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
+
+const log = createModuleLogger('plugin/agent-adapter-acp');
+
+type AcpRuntime = NonNullable<AgentAdapterNativeRuntime['acp']>;
+type NativeClient = Pick<
+  AcpClient,
+  | 'newSession'
+  | 'resumeSession'
+  | 'promptStream'
+  | 'hasPromptFinalResponse'
+  | 'isSafeForSingleFlightReuse'
+  | 'agentCapabilities'
+  | 'pid'
+  | 'cancelSession'
+  | 'closeSession'
+  | 'setSessionConfigOption'
+  | 'close'
+>;
+
+type Session = {
+  client: NativeClient;
+  nativeId: string;
+  startup: Parameters<AcpRuntime['open']>[0]['startup'];
+  configurationScope?: string;
+  configOptions?: unknown;
+};
+
+/** The launch grant initializes a client using the selected account, cwd and validated startup files. */
+export function createAgentAdapterAcpRuntime(
+  createClient: (
+    input: Parameters<AcpRuntime['open']>[0],
+    signal: AbortSignal,
+  ) => Promise<{
+    client: NativeClient;
+    cwd: string;
+    configurationScope?: string;
+    openSession?: () => Promise<{ sessionId: string; configOptions?: unknown }>;
+  }>,
+  activation: AbortSignal,
+  describeResumeFailure?: (error: AcpProtocolError) => string | undefined,
+) {
+  const sessions = new Map<string, Session>();
+  const release = async (hostSessionId: string) => {
+    const session = sessions.get(hostSessionId);
+    if (!session) return;
+    sessions.delete(hostSessionId);
+    try {
+      await session.client.closeSession(session.nativeId);
+    } finally {
+      await session.client.close();
+    }
+  };
+  addAbortListener(activation, () => {
+    const previous = [...sessions.values()];
+    sessions.clear();
+    void Promise.allSettled(previous.map(({ client }) => client.close()));
+  });
+  const open = async (
+    input: Parameters<AcpRuntime['open']>[0],
+    signal: AbortSignal,
+    requireExactResume = false,
+  ): ReturnType<AcpRuntime['open']> => {
+    const scope = AbortSignal.any([activation, signal]);
+    scope.throwIfAborted();
+    if (sessions.has(input.hostSessionId)) return { ok: false, code: 'failed' };
+    const { client, cwd, openSession, configurationScope } = await createClient(input, scope);
+    const close = addAbortListener(scope, () => {
+      void client.close().catch(() => {});
+    });
+    let opened = false;
+    let preserveResumeRejection = false;
+    try {
+      scope.throwIfAborted();
+      const native = openSession
+        ? await openSession()
+        : input.resumeNativeSessionId
+          ? await client.resumeSession(input.resumeNativeSessionId, cwd, [])
+          : await client.newSession(cwd, []);
+      scope.throwIfAborted();
+      if (!native.sessionId || (input.resumeNativeSessionId && native.sessionId !== input.resumeNativeSessionId))
+        return { ok: false, code: input.resumeNativeSessionId ? 'resume_unavailable' : 'failed' };
+      sessions.set(input.hostSessionId, {
+        client,
+        nativeId: native.sessionId,
+        startup: input.startup,
+        configurationScope,
+        configOptions: native.configOptions,
+      });
+      opened = true;
+      return { ok: true, nativeSessionId: native.sessionId };
+    } catch (error) {
+      scope.throwIfAborted();
+      if (input.resumeNativeSessionId && error instanceof AcpProtocolError) {
+        const reason = describeResumeFailure?.(error);
+        preserveResumeRejection = requireExactResume;
+        return reason ? { ok: false, code: 'failed', reason } : { ok: false, code: 'resume_unavailable' };
+      }
+      throw error;
+    } finally {
+      close[Symbol.dispose]();
+      if (!opened) {
+        await client.close().catch((err) => {
+          if (!preserveResumeRejection) throw err;
+          log.warn({ err, pid: client.pid }, 'ACP process exit not confirmed after exact resume rejection');
+        });
+        if (preserveResumeRejection) scope.throwIfAborted();
+      }
+    }
+  };
+  async function ready(hostSessionId: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    let session = sessions.get(hostSessionId);
+    if (session && !session.client.isSafeForSingleFlightReuse) {
+      // ACP updates carry only the session ID. A cancelled prompt can still emit on this client.
+      const { client, startup, nativeId, configurationScope } = session;
+      if (client.agentCapabilities?.sessionCapabilities?.close) {
+        await client.closeSession(nativeId);
+        sessions.delete(hostSessionId);
+        // Keep the next native stream separate even while the acknowledged old process exits.
+        void client.close().catch((err) => log.warn({ err, pid: client.pid }, 'ACP process exit not confirmed'));
+      } else {
+        await release(hostSessionId);
+      }
+      const reopened = await open(
+        { hostSessionId, startup, resumeNativeSessionId: nativeId },
+        signal,
+        Boolean(configurationScope),
+      );
+      if (!reopened.ok && reopened.reason) throw new Error(reopened.reason);
+      session = sessions.get(hostSessionId);
+    }
+    if (!session) throw new Error('Native ACP session is unavailable');
+    return session;
+  }
+
+  function configuration(session: Session) {
+    if (!session.configurationScope) throw new Error('Native ACP configuration scope is unavailable');
+    return {
+      nativeSessionId: session.nativeId,
+      preferenceScope: createHash('sha256')
+        .update(JSON.stringify([session.configurationScope, session.nativeId]))
+        .digest('hex'),
+      configOptions: session.configOptions,
+    };
+  }
+
+  return {
+    open,
+    async readConfiguration(hostSessionId, signal) {
+      return configuration(await ready(hostSessionId, AbortSignal.any([activation, signal])));
+    },
+    async setConfiguration({ hostSessionId, configId, value }, signal) {
+      const scope = AbortSignal.any([activation, signal]);
+      const session = await ready(hostSessionId, scope);
+      const current = configuration(session);
+      const selected = resolveSessionOption(current, configId === 'model' ? 'model' : 'thought_level', value);
+      if (selected.configId !== configId || selected.value !== value)
+        throw new Error('Native ACP configuration request is not an exact advertised option');
+      scope.throwIfAborted();
+      const confirmed = await session.client.setSessionConfigOption(session.nativeId, configId, value);
+      scope.throwIfAborted();
+      if (Array.isArray(confirmed?.configOptions)) session.configOptions = confirmed.configOptions;
+      return { ...current, configOptions: confirmed?.configOptions };
+    },
+    async prompt(input, signal) {
+      const { hostSessionId } = input;
+      const scope = AbortSignal.any([activation, signal]);
+      return (async function* () {
+        const { client, nativeId } = await ready(hostSessionId, scope);
+        const stream = client.promptStream(nativeId, input.prompt);
+        const abort = addAbortListener(scope, () => client.cancelSession(nativeId, true));
+        try {
+          while (true) {
+            const next = await stream.next();
+            if (next.done) {
+              yield {
+                kind: 'terminal' as const,
+                stopReason: next.value,
+                finalResponse: client.hasPromptFinalResponse(nativeId),
+              };
+              return;
+            }
+            yield { kind: 'update' as const, update: next.value };
+          }
+        } finally {
+          abort[Symbol.dispose]();
+          if (!client.hasPromptFinalResponse(nativeId)) client.cancelSession(nativeId, true);
+          await stream.return('cancelled');
+        }
+      })();
+    },
+    async cancel(hostSessionId) {
+      const session = sessions.get(hostSessionId);
+      return session?.client.cancelSession(session.nativeId, true) ?? false;
+    },
+    release,
+  } satisfies AcpRuntime;
+}

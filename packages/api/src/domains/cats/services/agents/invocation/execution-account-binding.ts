@@ -31,6 +31,7 @@ import {
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
+import { dshDesktopAdapterRef } from '../../../../plugin/declared/official-dsh-adapter.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
   captureMemberExecutionPreferences,
@@ -78,6 +79,7 @@ export interface FrozenExecutionBinding {
   readonly memberRegistryRevision?: number;
   readonly catConfig?: CatConfig;
   readonly registeredAcpAgentProvider?: CatConfig['agentProvider'];
+  readonly registeredAcpLaunch?: AgentServiceOptions['registeredAcpLaunch'];
   readonly roleProfile?: RoleProfile;
   readonly executionProfile?: ExecutionProfile;
   readonly workspace: FrozenExecutionWorkspace;
@@ -240,13 +242,20 @@ export function freezeExecutionAccountBinding(input: {
   if (selection?.expectedRevision !== undefined && selection.expectedRevision !== executionAccount?.accountRevision)
     throw new Error('selected execution account revision changed');
   const projectedProfiles = catConfig ? deepFreeze(projectMemberProfiles(catConfig)) : undefined;
-  const registeredAcpAgentProvider =
-    catConfig?.clientId === 'opencode' && catConfig.carrier === 'acp' && catConfig.agentProvider === undefined
-      ? getRegisteredAcpConfig(input.catId, projectRoot, { persistMigrations: false })?.agentProvider
+  const registeredAcp =
+    catConfig?.carrier === 'acp'
+      ? getRegisteredAcpConfig(input.catId, projectRoot, { persistMigrations: false })
+      : undefined;
+  const registeredAcpAgentProvider = catConfig?.agentProvider === undefined ? registeredAcp?.agentProvider : undefined;
+  const chosenAcp = catConfig?.agentProvider === undefined ? registeredAcpAgentProvider : catConfig.agentProvider;
+  const registeredAcpLaunch =
+    registeredAcp && chosenAcp === dshDesktopAdapterRef
+      ? deepFreeze({ projectRoot, config: structuredClone(registeredAcp), environment: catConfig?.env })
       : undefined;
   return Object.freeze({
     catConfig,
     ...(registeredAcpAgentProvider === undefined ? {} : { registeredAcpAgentProvider }),
+    ...(registeredAcpLaunch === undefined ? {} : { registeredAcpLaunch }),
     ...(input.providerOptions ? { providerOptions: deepFreeze(input.providerOptions) } : {}),
     ...(provider === 'openai' ? { codexLaunchPolicy: captureCodexLaunchPolicy() } : {}),
     ...(catConfig

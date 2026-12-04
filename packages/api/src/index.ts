@@ -23,6 +23,7 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
+import { resolveDshDesktopV1Grant } from './domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
 import { declaredAgentSessionProviders } from './domains/plugin/declared/declared-agent-session-providers.js';
 import { windowsPluginAgentBindingFailure } from './domains/plugin/declared/windows-plugin-agent-binding.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './domains/plugin/host-inventory/plugin-host-layout.js';
@@ -5602,6 +5603,7 @@ async function initializeApi(
   const pluginRuntime = cloudConversations.createRuntime({
     resolveAgentAdapterV2Transport: (...args) =>
       resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveOpenCodeV2Transport(...args),
+    resolveAgentAdapterV1Grant: resolveDshDesktopV1Grant,
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({

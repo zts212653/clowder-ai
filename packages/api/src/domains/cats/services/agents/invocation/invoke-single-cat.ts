@@ -4396,6 +4396,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
       ...(service.usesSessionInstructions && params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
       ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),
+      ...(service.usesSessionInstructions && frozenExecutionBinding.registeredAcpLaunch
+        ? { registeredAcpLaunch: frozenExecutionBinding.registeredAcpLaunch }
+        : {}),
       ...(codexAccountLaunch?.authMode === 'api_key' && resolvedAccount?.baseUrl && resolvedAccount.apiKey
         ? {
             codexGatewayCredentialVersion: codexGatewayCredentialVersion(

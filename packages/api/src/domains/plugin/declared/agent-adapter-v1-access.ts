@@ -27,23 +27,30 @@ export type ResolveAgentAdapterV1Grant = (
         readonly action: V1Action;
         readonly catId: string;
         readonly lifetime: AbortSignal;
+        readonly packageRoot: string;
         readonly hostSession?: AgentAdapterSessionScope;
       }): AgentAdapterNativeRuntime | undefined;
     }
   | undefined;
 
+export type AgentAdapterV1Grant = NonNullable<ReturnType<ResolveAgentAdapterV1Grant>>['nativeRuntime'];
+
 export function registerAgentAdapterV1Session(
   admission: PluginRuntimeAdmission,
   registry: SessionImplementationRegistry,
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
-  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'invoke' | 'operationActivationSignal'>,
+  runtime: Pick<
+    ModulePluginRuntime,
+    'agentAdapterV1' | 'agentAdapterV1PackageRoot' | 'invoke' | 'operationActivationSignal'
+  >,
   resolveGrant?: ResolveAgentAdapterV1Grant,
 ): (() => void) | undefined {
   const { instance } = admission;
   const { pluginId, pluginInstanceId, packageDigest } = instance;
   const declaration = runtime.agentAdapterV1(pluginInstanceId, packageDigest);
   const lifetime = runtime.operationActivationSignal(pluginInstanceId);
-  if (!declaration || !lifetime || lifetime.aborted) return;
+  const packageRoot = runtime.agentAdapterV1PackageRoot(pluginInstanceId, packageDigest);
+  if (!declaration || !packageRoot || !lifetime || lifetime.aborted) return;
   const grant = resolveGrant?.(admission, declaration);
   if (!grant) return;
 
@@ -74,7 +81,7 @@ export function registerAgentAdapterV1Session(
           const abort = new AbortController();
           const signal = AbortSignal.any([lifetime, abort.signal, ...(callerSignal ? [callerSignal] : [])]);
           signal.throwIfAborted();
-          const nativeRuntime = grant.nativeRuntime({ action, catId, lifetime, hostSession });
+          const nativeRuntime = grant.nativeRuntime({ action, catId, lifetime, packageRoot, hostSession });
           const timer = setTimeout(
             () => abort.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
             action === 'openSession' || action === 'release' ? 60_000 : 10_000,

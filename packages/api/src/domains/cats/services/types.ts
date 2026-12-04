@@ -23,6 +23,7 @@ import type {
 } from '@cat-cafe/shared';
 import type { Span } from '@opentelemetry/api';
 import type { RuntimeProviderProfile } from '../../../config/account-resolver.js';
+import type { AcpVariantConfig } from '../../../config/cat-config-loader.js';
 import type { CodexAccountLaunchDescriptor } from '../../../config/codex-account-launch.js';
 import type { CliDiagnostics } from '../../../utils/cli-diagnostics.js';
 import type { CliSpawnOptions } from '../../../utils/cli-types.js';
@@ -1104,6 +1105,12 @@ export interface LocalSessionReadInput {
 }
 
 export interface AgentServiceOptions {
+  /** Host-only snapshot of the selected saved ACP startup. Never a Worker parameter. */
+  registeredAcpLaunch?: {
+    readonly projectRoot: string;
+    readonly config: AcpVariantConfig;
+    readonly environment?: Record<string, string>;
+  };
   /** Exit of the exact direct ACP child after the stop grace period. Host-local only. */
   onAcpCarrierLateExit?: (
     exit: Promise<{ exitedAt: number; code: number | null; signal: NodeJS.Signals | null }>,

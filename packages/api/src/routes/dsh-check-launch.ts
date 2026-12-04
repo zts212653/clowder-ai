@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
@@ -45,6 +45,51 @@ const patchSchema = z.array(
   ]),
 );
 
+/** Executable overlays admitted for the audited Desktop ACP startup only. */
+export function verifyDshDesktopStartupPatch(path: string, nativeScope: string, home: string) {
+  if (!isAbsolute(path)) return false;
+  const text = readFileSync(path, 'utf8');
+  if (text.length > 64 * 1024) return false;
+  const rows: unknown = parse(text);
+  if (!Array.isArray(rows) || stringify(rows) !== text) return false;
+  const last = rows.at(-1);
+  const guard = z
+    .object({ insert: z.tuple([z.object({ id: z.literal('clowder-check-guard'), name: z.string() }).strict()]) })
+    .strict()
+    .safeParse(last);
+  if (guard.success) {
+    const script = fileURLToPath(guard.data.insert[0].name);
+    if (resolve(script) !== resolve(home, '..', 'guard.mjs') || readFileSync(script, 'utf8') !== DSH_CHECK_GUARD)
+      return false;
+  }
+  const managed = patchSchema.safeParse(guard.success ? rows.slice(0, -1) : rows);
+  if (!managed.success) return false;
+  const bridges = managed.data.flatMap((row) => ('insert' in row ? row.insert : []));
+  const acp = managed.data.filter((row) => 'id' in row && row.id === 'acp');
+  if (bridges.length !== 1 || acp.length !== 1 || /__jsExpr/.test(text)) return false;
+  const bridge = bridges[0]!;
+  const source = z
+    .object({ nativeScope: z.string(), nativeHome: z.string(), nativeCwd: z.string(), credentialPath: z.string() })
+    .strict()
+    .safeParse(bridge.config);
+  if (!source.success || source.data.nativeScope !== nativeScope) return false;
+  const { nativeHome, nativeCwd, credentialPath } = source.data;
+  const drive = win32.parse(resolve(home)).root.toLowerCase();
+  if (
+    ![path, nativeHome, nativeCwd, credentialPath].every(
+      (p) => isAbsolute(p) && win32.parse(realpathSync(p)).root.toLowerCase() === drive,
+    ) ||
+    resolve(nativeCwd) !== resolve(nativeHome, 'profiles', 'desktop')
+  )
+    return false;
+  const script = fileURLToPath(bridge.name);
+  return (
+    lstatSync(script).isFile() &&
+    win32.parse(realpathSync(script)).root.toLowerCase() === drive &&
+    readFileSync(script, 'utf8') === DSH_DESKTOP_RUNTIME
+  );
+}
+
 /** Read the saved binding without creating a HOME or starting a model request. */
 export function readDshCheckBinding(launch: Pick<DshSetupLaunch, 'command' | 'args' | 'cwd' | 'env'>) {
   const patchIndex = launch.args.indexOf('--patch');
@@ -71,9 +116,9 @@ export function readDshCheckBinding(launch: Pick<DshSetupLaunch, 'command' | 'ar
 }
 
 /** Own a short-lived check HOME/cwd; never run the member's mutable plugin code. */
-export function createDshCheckLaunch(binding: ReturnType<typeof readDshCheckBinding>) {
+export function createDshCheckLaunch(binding: ReturnType<typeof readDshCheckBinding>, privateParent = tmpdir()) {
   const { launch, patchIndex, patch } = binding;
-  const directory = mkdtempSync(join(tmpdir(), 'dsh-connection-check-'));
+  const directory = mkdtempSync(join(privateParent, 'dsh-connection-check-'));
   const home = join(directory, 'home');
   const cwd = join(directory, 'workspace');
   mkdirSync(home);
@@ -97,7 +142,7 @@ export function createDshCheckLaunch(binding: ReturnType<typeof readDshCheckBind
   return {
     directory,
     launch: { ...launch, args, cwd, env: { ...launch.env, DSH_HOME: home } },
-    // directory is the exact absolute mkdtemp result owned by this check.
-    close: () => rmSync(directory, { recursive: true, force: true }),
+    // Windows can retain a file handle briefly after the disposable child exits.
+    close: () => rmSync(directory, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }),
   };
 }
