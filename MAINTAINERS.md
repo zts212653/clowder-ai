@@ -202,7 +202,7 @@ Before merging:
    using the author's account cannot approve the author's PR.
 4. Required CI is green, the branch meets the current up-to-date requirement, blocking findings are
    addressed, and review conversations are resolved. Recheck approval after each new commit.
-5. For changes to the retained rules, prompts and skills entering `next`, or made directly on `main`, obtain approval
+5. For changes to the retained rules, prompts, skills and plugin contract files entering `next`, or made directly on `main`, obtain approval
    from `zts212653`. Promoting changes already approved on `next` does not require a second owner approval.
 
 The existing nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
@@ -215,7 +215,7 @@ one eligible non-author code-owner approval. On `main`, GitHub requires one non-
 the required checks; it does not require that approval to be from a code owner. After the applicable
 approval and checks, a maintainer with Write or higher access may merge, including the author.
 
-**The repository-owner account retains these rules and cat instructions:**
+**The repository-owner account retains these rules, cat instructions and plugin contract files:**
 
 - Ownership and contribution rules: CODEOWNERS in any supported location, MAINTAINERS.md,
   CONTRIBUTING.md and SECURITY.md.
@@ -235,18 +235,24 @@ approval and checks, a maintainer with Write or higher access may merge, includi
   `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`;
   `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`;
   `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`.
+- Plugin contract adoption: `packages/api/src/domains/plugin/host-inventory/contract-policy.ts`;
+  `packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts`;
+  `packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts`; and the vendored
+  `packages/api/vendor/clowder-ai-plugin-contract-*` and `packages/api/vendor/clowder-ai-plugin-sdk-*`
+  packages. Other Hosts run the same catalog plugins, so the accepted protocol range, Host manifest
+  validation and the adopted contract/SDK versions are a shared interface.
 
-Changes to, or relocation of, these retained rules, prompts and skills entering `next`, and direct
+Changes to, or relocation of, these retained paths entering `next`, and direct
 changes to them on `main`, need `zts212653` approval. Promotion uses the owner review already
 performed on `next`. All other areas are reviewed and owned by the maintainer team, including memory
 and life components and their routes, custody and wait routes, cat profiles, `packages/mcp-server/`,
-the Host plugin framework, and `sync-manifest.yaml`. The repository owner and their agents participate
+the rest of the Host plugin framework, and `sync-manifest.yaml`. The repository owner and their agents participate
 in major design discussions, such as #2119 modularization and #2056 memory design; the maintainer
 team handles individual PR review and merging for these delegated areas.
 
 Releases and `next` promotion to `main` follow the same independent-review and verification
 requirements. Changes already approved on `next` can be promoted without an additional owner
-sign-off; direct changes to retained rules, prompts and skills on `main` follow the review agreement
+sign-off; direct changes to retained paths on `main` follow the review agreement
 above.
 Existing repository rulesets and the owner's documented PR-only bypass remain in force. The team's
 normal merge path uses independent approval and required checks.
@@ -531,7 +537,7 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
    猫的评论不能替代批准，另一只猫使用作者账号也不能自批。
 4. 必需 CI 全绿，分支满足当前的跟进目标分支要求，阻塞意见已处理，review 讨论全部解决。
    每次新增提交后须重新核对批准。
-5. 保留的规则、提示词与技能改动进入 `next`，或直接修改 `main` 上的对应内容时，取得 `zts212653` 批准。
+5. 保留的规则、提示词、技能与插件协议文件改动进入 `next`，或直接修改 `main` 上的对应内容时，取得 `zts212653` 批准。
    晋升已在 `next` 批过的改动，无须再次取得主账号批准。
 
 原有九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
@@ -543,7 +549,7 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 GitHub 不强制代码负责人批准。适用批准和检查满足后，当前有 Write 或以上权限的维护者即可合入，
 包括已经取得独立批准的作者本人。
 
-**仓库主账号只保留下列规则、提示词与技能：**
+**仓库主账号只保留下列规则、提示词、技能与插件协议文件：**
 
 - 名单和贡献规则：所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md、SECURITY.md。
 - 猫的 L0 与提示注入：`assets/system-prompts/`、`assets/prompt-templates/`、`assets/prompt-hooks/`、
@@ -561,14 +567,19 @@ GitHub 不强制代码负责人批准。适用批准和检查满足后，当前�
   `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`；
   `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`；
   `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`。
+- 插件协议的采用：`packages/api/src/domains/plugin/host-inventory/contract-policy.ts`；
+  `packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts`；
+  `packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts`；
+  以及打包进来的 `packages/api/vendor/clowder-ai-plugin-contract-*` 和 `packages/api/vendor/clowder-ai-plugin-sdk-*`。
+  其他 Host 也在跑同一批目录插件，所以接受的协议范围、Host 清单校验和采用的 contract/SDK 版本是共用接口。
 
-修改或迁移这些规则、提示词与技能进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
+修改或迁移这些保留路径进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
 已经在 `next` 批过的改动，晋升时无须重复批准。其余范围由维护者团队审查并负责，包括记忆与生活部件及其路由、
-托付与等待路由、猫画像、`packages/mcp-server/`、Host 插件框架和 `sync-manifest.yaml`。
+托付与等待路由、猫画像、`packages/mcp-server/`、Host 插件框架的其余部分和 `sync-manifest.yaml`。
 主账号与家里的猫参与大设计讨论，例如 #2119 的模块化和 #2056 的记忆设计；这些已移交范围的逐 PR 审查与合入由团队负责。
 
 发版和 `next` 晋升 `main` 同样遵循独立审查与验证要求，已经在 `next` 批过的改动无须额外取得主账号签字；
-直接改 `main` 上保留的规则、提示词与技能时，仍按上述约定请负责人核对。
+直接改 `main` 上的保留路径时，仍按上述约定请负责人核对。
 仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；
 团队日常合入使用独立批准和必需检查。
 
