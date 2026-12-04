@@ -22,7 +22,8 @@ export function memberRuntimeTools(
     library.clients.map((client) => ({
       id: client.ref,
       label: client.name,
-      clientId: 'acp',
+      // Preserve the account and local history routes of the OpenCode client.
+      clientId: client.ref === 'plugin:official.agent-opencode/opencode' ? 'opencode' : 'acp',
       installed: client.available,
       models: [],
       acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] },

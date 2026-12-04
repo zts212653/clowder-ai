@@ -593,3 +593,34 @@ it('uses the co-creator receipt and preserves the owner secondary color without 
   await setMemberAvailable(cats[0], false);
   expect(writes[1]).toEqual({ path: '/api/cats/codex', body: { available: false, expectedRevision: 'rev-1' } });
 });
+
+it.each([
+  ['plugin:official.agent-opencode/opencode', 'opencode'],
+  ['plugin:official.agent-opencode/other', 'acp'],
+  ['plugin:acme/agent', 'acp'],
+])('projects and saves the exact plugin runtime %s as %s', async (ref, clientId) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init) =>
+    path === '/api/agent-providers'
+      ? Promise.resolve(Response.json({ libraries: [{ clients: [{ ref, name: 'Plugin client', available: true }] }] }))
+      : base(path, init),
+  );
+
+  const settings = await readMemberSettings();
+  const runtime = settings.runtimes.find((candidate) => candidate.id === ref);
+  expect(runtime).toMatchObject({ clientId, acp: { agentProvider: ref } });
+  expect(runtime?.form).toMatchObject({ clientId, carrier: 'acp', acpAgentProvider: ref });
+  const saved = await saveMember(
+    { ...initialState(cats[0]), ...runtime?.form, catId: 'plugin-acp-member' },
+    null,
+    undefined,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    catId: 'plugin-acp-member',
+    clientId,
+    carrier: 'acp',
+    agentProvider: ref,
+    acp: { command: 'plugin-agent', startupArgs: [] },
+  });
+  expect(initialState(saved)).toMatchObject({ clientId, carrier: 'acp', acpAgentProvider: ref });
+});
