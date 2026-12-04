@@ -318,7 +318,9 @@ function bindMembers() {
   }
   const standaloneClaudeSdkAdapter = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
   function isStandaloneClaudeReadRole(form) {
-    return form.clientId === 'anthropic' && form.carrier === 'sdk' && form.acpAgentProvider === standaloneClaudeSdkAdapter;
+    return (
+      form.clientId === 'anthropic' && form.carrier === 'sdk' && form.acpAgentProvider === standaloneClaudeSdkAdapter
+    );
   }
   function selectedRuntime(form) {
     if (form.carrier !== 'acp' && form.acpAgentProvider)
@@ -1043,12 +1045,25 @@ function bindMembers() {
     const changesRuntime = key === 'clientId' || key === 'carrier';
     if (changesRuntime && state.form.carrier !== 'acp') {
       const f = state.form;
-      const dsh = key === 'clientId' && e.target.value === 'dsh'
-        ? state.dshBinding || meta.runtimes.find((row) => row.dshDesktop && row.installed && !row.acp?.agentProvider)?.form
-        : undefined;
-      const fields = ['acpAgentProvider', 'accountRef', 'accountBindingMode', 'configurationSource', 'cliEffort', 'defaultModel', ...Object.keys(dsh || {})];
+      const dsh =
+        key === 'clientId' && e.target.value === 'dsh'
+          ? state.dshBinding ||
+            meta.runtimes.find((row) => row.dshDesktop && row.installed && !row.acp?.agentProvider)?.form
+          : undefined;
+      const fields = [
+        'acpAgentProvider',
+        'accountRef',
+        'accountBindingMode',
+        'configurationSource',
+        'cliEffort',
+        'defaultModel',
+        ...Object.keys(dsh || {}),
+      ];
       state.nativeBindings ??= new Map();
-      state.nativeBindings.set(f.clientId + '/' + f.carrier, Object.fromEntries(fields.map((field) => [field, f[field]])));
+      state.nativeBindings.set(
+        f.clientId + '/' + f.carrier,
+        Object.fromEntries(fields.map((field) => [field, f[field]])),
+      );
     }
     if (key === 'clientId') {
       const f = state.form;
@@ -1579,8 +1594,11 @@ function bindMembers() {
     const state = draft();
     if (state.saveState !== 'idle') return;
     if (form().preferences && form().preferences.invalidEffort) return;
-    if (!state.pendingWrite && isStandaloneClaudeReadRole(state.form) &&
-        (!state.id || !isStandaloneClaudeReadRole(state.original))) {
+    if (
+      !state.pendingWrite &&
+      isStandaloneClaudeReadRole(state.form) &&
+      (!state.id || !isStandaloneClaudeReadRole(state.original))
+    ) {
       const previous = state.member?.executionApproval;
       state.form.executionApproval =
         state.form.standaloneClaudeReadApproval ?? (previous === 'auto' ? 'ask_user' : previous);

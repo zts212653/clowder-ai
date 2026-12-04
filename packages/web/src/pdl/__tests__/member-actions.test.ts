@@ -629,8 +629,13 @@ it('checks an uncertain create before retrying and adopts its original member wi
 
 it('recovers an unconfirmed legacy draft without replaying its lost plugin reference', async () => {
   const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
-  const form = { ...initialState(cats[0]), catId: 'returning-member', acpAgentProvider: ref,
-    accountBindingMode: 'follow' as const, mcpSupport: false };
+  const form = {
+    ...initialState(cats[0]),
+    catId: 'returning-member',
+    acpAgentProvider: ref,
+    accountBindingMode: 'follow' as const,
+    mcpSupport: false,
+  };
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/cats' && init?.method === 'POST') throw new Error('reply lost');
@@ -752,28 +757,53 @@ it.each([
 it.each([
   {
     runtime: 'a mismatched old ACP draft',
-    clientId: 'acp', carrier: 'acp', suffix: 'codex-app-server-candidate/codex-app-server',
-    accountRef: '', configurationSource: 'native_tool', mcpSupport: false, error: /载体不兼容/,
+    clientId: 'acp',
+    carrier: 'acp',
+    suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: '',
+    configurationSource: 'native_tool',
+    mcpSupport: false,
+    error: /载体不兼容/,
   },
   {
     runtime: 'Claude with MCP',
-    clientId: 'anthropic', carrier: 'sdk', suffix: 'claude-code-sdk-candidate/claude-sdk',
-    accountRef: 'api-one', configurationSource: 'managed_account', mcpSupport: true, error: /不支持已启用的 MCP/,
+    clientId: 'anthropic',
+    carrier: 'sdk',
+    suffix: 'claude-code-sdk-candidate/claude-sdk',
+    accountRef: 'api-one',
+    configurationSource: 'managed_account',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
   },
   {
     runtime: 'OpenCode with MCP',
-    clientId: 'opencode', carrier: 'cli', suffix: 'opencode-run-json-candidate/opencode-run-json',
-    accountRef: '', configurationSource: 'native_tool', mcpSupport: true, error: /不支持已启用的 MCP/,
+    clientId: 'opencode',
+    carrier: 'cli',
+    suffix: 'opencode-run-json-candidate/opencode-run-json',
+    accountRef: '',
+    configurationSource: 'native_tool',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
   },
   {
     runtime: 'OpenCode with managed configuration',
-    clientId: 'opencode', carrier: 'cli', suffix: 'opencode-run-json-candidate/opencode-run-json',
-    accountRef: '', configurationSource: 'managed_account', mcpSupport: false, error: /需要本机工具模式/,
+    clientId: 'opencode',
+    carrier: 'cli',
+    suffix: 'opencode-run-json-candidate/opencode-run-json',
+    accountRef: '',
+    configurationSource: 'managed_account',
+    mcpSupport: false,
+    error: /需要本机工具模式/,
   },
   {
     runtime: 'Codex OAuth with MCP',
-    clientId: 'openai', carrier: 'app_server', suffix: 'codex-app-server-candidate/codex-app-server',
-    accountRef: 'oauth-one', configurationSource: 'managed_account', mcpSupport: true, error: /不支持已启用的 MCP/,
+    clientId: 'openai',
+    carrier: 'app_server',
+    suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: 'oauth-one',
+    configurationSource: 'managed_account',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
   },
 ] as const)('rejects $runtime before sending a member write', async (scenario) => {
   const draft = {
@@ -807,9 +837,15 @@ it.each([
     url === '/api/accounts'
       ? Response.json({
           projectPath: '/test/project',
-          providers: [...profiles, {
-            ...profiles[1], id: 'api-codex', clientId: 'openai', baseUrl: 'https://gateway.example/v1',
-          }],
+          providers: [
+            ...profiles,
+            {
+              ...profiles[1],
+              id: 'api-codex',
+              clientId: 'openai',
+              baseUrl: 'https://gateway.example/v1',
+            },
+          ],
         })
       : base(url, init),
   );

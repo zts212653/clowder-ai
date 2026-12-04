@@ -960,8 +960,15 @@ describe('r3b36 member menus through copied controls', () => {
         installed: true,
         models: [],
       },
-      { id: 'dsh', label: 'DSH', clientId: 'acp', installed: true, models: [], dshDesktop: true,
-        acp: { command: 'dsh.cmd', startupArgs: ['--profile', 'acp'] } },
+      {
+        id: 'dsh',
+        label: 'DSH',
+        clientId: 'acp',
+        installed: true,
+        models: [],
+        dshDesktop: true,
+        acp: { command: 'dsh.cmd', startupArgs: ['--profile', 'acp'] },
+      },
     ];
     const member = {
       clientId: 'openai',
@@ -979,7 +986,11 @@ describe('r3b36 member menus through copied controls', () => {
       picker.value = ref;
       picker.dispatchEvent(new w.Event('change', { bubbles: true }));
       for (const [id, value] of [
-        ['f-via', 'cli'], ['f-via', 'app_server'], ['f-client', 'dsh'], ['f-client', 'openai'], ['f-via', 'app_server'],
+        ['f-via', 'cli'],
+        ['f-via', 'app_server'],
+        ['f-client', 'dsh'],
+        ['f-client', 'openai'],
+        ['f-via', 'app_server'],
       ]) {
         const field = w.document.getElementById(id) as HTMLSelectElement;
         field.value = value;
@@ -998,7 +1009,10 @@ describe('r3b36 member menus through copied controls', () => {
   });
   it('retains the implicit OpenCode plugin after a carrier round trip', async () => {
     const { dom, w, action } = await memberEditor('sys:1', {
-      clientId: 'opencode', carrier: 'cli', configurationSource: 'native_tool', mcpSupport: false,
+      clientId: 'opencode',
+      carrier: 'cli',
+      configurationSource: 'native_tool',
+      mcpSupport: false,
       defaultModel: 'native/model',
     });
     try {

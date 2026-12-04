@@ -222,7 +222,8 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
     : savedClaudeSdk
       ? form.executionApproval
       : (form.executionApproval ?? 'auto');
-  const previousApproval = savedClaudeSdk || firstClaudeSdk ? cat?.executionApproval : (cat?.executionApproval ?? 'auto');
+  const previousApproval =
+    savedClaudeSdk || firstClaudeSdk ? cat?.executionApproval : (cat?.executionApproval ?? 'auto');
   const changedApproval =
     (!savedClaudeSdk || keepClaudeSdk) &&
     (executionApproval !== previousApproval || (firstClaudeSdk && executionApproval === 'auto'));
