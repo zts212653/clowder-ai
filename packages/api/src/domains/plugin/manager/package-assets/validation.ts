@@ -5,7 +5,11 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { type PluginIconSpec, type PluginPdlFragment, pluginPdlSchema } from '@cat-cafe/shared';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { parse as parseYaml } from 'yaml';
-import type { VerifiedPluginConsoleFiles, VerifiedPluginPackage, VerifiedPluginStaticFile } from '../../external-runtime/types.js';
+import type {
+  VerifiedPluginConsoleFiles,
+  VerifiedPluginPackage,
+  VerifiedPluginStaticFile,
+} from '../../external-runtime/types.js';
 import type { PluginPackageRecord } from '../../host-inventory/types.js';
 import { type PluginManagerPackageAsset, PluginManagerPackageAssetError } from './contract.js';
 
