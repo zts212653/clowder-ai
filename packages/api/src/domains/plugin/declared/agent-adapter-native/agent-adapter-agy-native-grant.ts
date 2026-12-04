@@ -9,9 +9,23 @@ import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.
 import { hostAgyNativeAgentName } from '../../../cats/services/agents/providers/agy-native/launch/agy-session-compatibility.js';
 import { agyAdapter, matchesOfficialAgyNativeSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
+import { resolveSavedAgyAcpV1Grant } from './agent-adapter-agy-acp-grant.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 
-export const resolveAgyNativeV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packageRecord }, declaration) => {
+export const resolveAgyNativeV1Grant: ResolveAgentAdapterV1Grant = (admission, declaration) => {
+  const { instance, packageRecord } = admission;
+  const savedAcp = resolveSavedAgyAcpV1Grant(admission, declaration);
+  if (savedAcp) {
+    return {
+      requireExactSavedResume: true,
+      nativeRuntime(request) {
+        if (request.hostSession?.hostOptions?.registeredAcpLaunch) return savedAcp.nativeRuntime(request);
+        // The release scope does not carry launch options. Clear whichever session exists.
+        if (request.action === 'release') savedAcp.nativeRuntime(request);
+        return grantAgentAdapterAgy(request, instance.pluginInstanceId);
+      },
+    };
+  }
   if (
     instance.pluginId !== agyAdapter.pluginId ||
     packageRecord.pluginId !== agyAdapter.pluginId ||

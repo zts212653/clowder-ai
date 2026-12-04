@@ -8,6 +8,7 @@ import type { AgentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/session-contract/types.js';
 import { resolveSavedAgyAcpV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-acp-grant.js';
+import { resolveAgyNativeV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
 import type { ResolveAgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
 import { createAgentAdapterV1SessionProvider } from '../src/domains/plugin/declared/agent-adapter-v1-session-provider.js';
 import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
@@ -87,6 +88,20 @@ test(
       packageRoot: root,
     };
     assert.ok(grant.nativeRuntime({ ...request, hostSession: scope })?.acpStdio);
+    const combined = resolveAgyNativeV1Grant(admission, declaration);
+    assert.ok(combined?.nativeRuntime({ ...request, hostSession: scope })?.acpStdio);
+    assert.ok(
+      combined?.nativeRuntime({
+        ...request,
+        hostSession: {
+          ...scope,
+          hostOptions: {
+            executionAccountProjectRoot: root,
+            agyAccount: { storage: 'cli_file', credentialHome: root },
+          },
+        },
+      })?.prepare,
+    );
     assert.equal(
       grant.nativeRuntime({
         ...request,
@@ -116,7 +131,7 @@ test(
       async (fixture) => {
         assert.ok(archive);
         const registry = new SessionImplementationRegistry();
-        const { manager } = await setupAgentAdapterV1Archive(fixture, registry, resolveSavedAgyAcpV1Grant);
+        const { manager } = await setupAgentAdapterV1Archive(fixture, registry, resolveAgyNativeV1Grant);
         await manager.install({ source: { kind: 'local-archive', path: archive } });
         const installed = (await manager.get(pluginId)).plugin;
         await manager.setEnabled(pluginId, { enabled: true, expectedRevision: installed.lifecycleRevision });
