@@ -1839,6 +1839,7 @@ async function* routeParallelPrepared(
         aborted: completedSignal?.aborted === true,
         abortReason: completedSignal?.reason,
         failed: catHadProviderError.has(msg.catId) || (typeof msg.errorCode === 'string' && msg.errorCode.length > 0),
+        providerOutcome: msg.providerOutcome,
         errorCode: msg.errorCode,
         outputCommitRejected: !actionOutputCommitAllowed,
       });

@@ -331,6 +331,7 @@ export class RegisteredSessionAgentService implements AgentService {
         timestamp: Date.now(),
         metadata: { ...metadata },
         errorCode: 'cancelled',
+        providerOutcome: 'cancelled',
       };
       return;
     }

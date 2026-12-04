@@ -285,6 +285,57 @@ describe('G1: remote cancellation survives route settlement and canonical readba
     ['parallel', routeParallel],
     ['serial', routeSerial],
   ]) {
+    it(`${routeName}: a transient error before provider cancellation leaves the original response interrupted`, async () => {
+      const service = {
+        async *invoke() {
+          yield {
+            type: 'error',
+            catId: 'opus',
+            errorCode: 'retrying',
+            error: 'Transient provider error',
+            errorDisposition: 'transient',
+            timestamp: Date.now(),
+          };
+          yield {
+            type: 'done',
+            catId: 'opus',
+            providerOutcome: 'cancelled',
+            errorCode: 'role_replaced',
+            timestamp: Date.now(),
+          };
+        },
+      };
+      const result = await dispatch(route, ['opus'], { opus: service }, { canonical: true });
+      const reply = result.store.getById(result.responses.get('opus'));
+      assert.equal(reply.lifecycle.status, 'interrupted');
+      assert.equal(reply.lifecycle.reason, 'role_replaced');
+    });
+
+    it(`${routeName}: a failed done without a preceding error fails the original response`, async () => {
+      const service = {
+        async *invoke() {
+          yield { type: 'done', catId: 'opus', errorCode: 'failed', timestamp: Date.now() };
+        },
+      };
+      const result = await dispatch(route, ['opus'], { opus: service }, { canonical: true });
+      const reply = result.store.getById(result.responses.get('opus'));
+      assert.equal(reply.lifecycle.status, 'failed');
+      assert.equal(reply.lifecycle.reason, 'failed');
+      assert.ok(reply.content.trim(), 'a member failure must leave a visible explanation');
+      assert.equal(result.store.getByThread('t1').filter((row) => row.from.kind === 'agent').length, 1);
+    });
+    it(`${routeName}: a specific provider error remains the only message in its failed response`, async () => {
+      const service = {
+        async *invoke() {
+          yield { type: 'error', catId: 'opus', error: 'Session changed. Reload it.', timestamp: Date.now() };
+          yield { type: 'done', catId: 'opus', errorCode: 'failed', timestamp: Date.now() };
+        },
+      };
+      const result = await dispatch(route, ['opus'], { opus: service }, { canonical: true });
+      const reply = result.store.getById(result.responses.get('opus'));
+      assert.equal(reply.lifecycle.status, 'failed');
+      assert.equal(reply.content, 'Session changed. Reload it.');
+    });
     for (const kind of ['a2a_task', 'remote_partial']) {
       for (const reason of ['timeout', 'user_cancel']) {
         it(`${routeName} ${kind} ${reason}: same response retains uncertainty, no second error bubble`, async () => {
@@ -432,6 +483,19 @@ describe('F117 J4: how a stopped member ends', () => {
     assert.deepEqual(resolveResponseTerminal({ aborted: false, abortReason: undefined, failed: false }), {
       status: 'completed',
     });
+  });
+
+  it('keeps the caller timeout, Stop, and output commit rejection ahead of provider cancellation', () => {
+    const cancelled = { aborted: true, failed: false, providerOutcome: 'cancelled', errorCode: 'provider_cancelled' };
+    assert.deepEqual(resolveResponseTerminal({ ...cancelled, abortReason: 'timeout' }), {
+      status: 'failed',
+      reason: 'timeout',
+    });
+    assert.equal(resolveResponseTerminal({ ...cancelled, abortReason: 'user_cancel' }).status, 'canceled');
+    assert.deepEqual(
+      resolveResponseTerminal({ ...cancelled, abortReason: 'user_cancel', outputCommitRejected: true }),
+      { status: 'interrupted', reason: 'output_commit_rejected' },
+    );
   });
 
   it('routing keeps a member timeout local to its failed response', () => {

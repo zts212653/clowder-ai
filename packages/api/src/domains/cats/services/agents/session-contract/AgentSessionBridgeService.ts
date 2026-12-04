@@ -444,6 +444,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       const failure = signal.aborted && error === signal.reason ? new SessionFailure('cancelled') : this.failure(error);
       terminal = this.message('done', metadata, {
         errorCode: failure.code,
+        ...(failure.code === 'cancelled' ? { providerOutcome: 'cancelled' as const } : {}),
         ...(startMayHaveAccepted && !(error instanceof HostProviderLaunchRejected)
           ? { providerTeardown: 'unconfirmed' as const }
           : {}),
@@ -461,7 +462,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
       errorCode: 'provider_stream_ended_without_done',
       providerTeardown: 'unconfirmed',
     });
-    if (signal.aborted && !terminal.errorCode) terminal.errorCode = 'cancelled';
+    if (signal.aborted && !terminal.errorCode) {
+      terminal.errorCode = 'cancelled';
+      terminal.providerOutcome = 'cancelled';
+    }
     yield terminal;
   }
 }

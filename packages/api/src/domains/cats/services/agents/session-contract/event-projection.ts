@@ -81,6 +81,7 @@ export function projectSessionEvent(
     case 'done':
       message = {
         type: 'done',
+        providerOutcome: event.outcome,
         ...(event.outcome !== 'completed' ? { errorCode: event.errorCode ?? event.outcome } : {}),
         ...(event.providerTeardown ? { providerTeardown: event.providerTeardown } : {}),
       };

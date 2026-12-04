@@ -3169,6 +3169,7 @@ export async function* routeSerial(
             aborted: catSignal?.aborted === true,
             abortReason: catSignal?.reason,
             failed: hadProviderError,
+            providerOutcome: doneMsg?.providerOutcome,
             errorCode: doneMsg?.errorCode,
           });
           const streamMessageInput: AppendMessageInput = {
@@ -3539,6 +3540,7 @@ export async function* routeSerial(
               aborted: catSignal?.aborted === true,
               abortReason: catSignal?.reason,
               failed: hadProviderError,
+              providerOutcome: doneMsg?.providerOutcome,
               errorCode: doneMsg?.errorCode,
             });
             const lifecycleResponse =
@@ -3700,16 +3702,20 @@ export async function* routeSerial(
           };
           let storedErrorTools;
           if (lifecycleResponseMessageId && ownInvocationId) {
-            // F117 KD-22: a member stopped by its output timeout failed; any other stop interrupted it.
+            // An error before a provider cancellation can leave a response with no assistant text.
             const timedOut = stoppedByMemberTimeout(catSignal);
+            const providerCancelled = doneMsg?.providerOutcome === 'cancelled';
             const terminal = {
-              status: catSignal?.aborted && !timedOut ? ('interrupted' as const) : ('failed' as const),
+              status:
+                (catSignal?.aborted || providerCancelled) && !timedOut ? ('interrupted' as const) : ('failed' as const),
               completedAt: Math.max(Date.now(), invocationStartedAt),
               reason: timedOut
                 ? MEMBER_TIMEOUT_REASON
                 : typeof doneMsg?.errorCode === 'string' && doneMsg.errorCode.length > 0
                   ? doneMsg.errorCode
-                  : 'provider_error',
+                  : providerCancelled
+                    ? 'cancelled'
+                    : 'provider_error',
             };
             if (
               terminal.status === 'failed' &&

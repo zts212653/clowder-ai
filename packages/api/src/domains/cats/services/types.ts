@@ -314,6 +314,8 @@ export type AgentMessageType =
  * A message yielded from an agent during invocation
  */
 export interface AgentMessage {
+  /** Structured terminal outcome from a session adapter, independent of its diagnostic code. */
+  providerOutcome?: 'completed' | 'cancelled' | 'failed';
   /** Negative teardown fact: Host completion cannot attest that this provider stopped. */
   providerTeardown?: 'unconfirmed';
   /** The type of this message */
