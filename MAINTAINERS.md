@@ -218,7 +218,7 @@ a maintainer with Write or higher access may merge, including the author.
 - Ownership and contribution rules: CODEOWNERS in any supported location, MAINTAINERS.md,
   CONTRIBUTING.md and SECURITY.md.
 - Memory and life components: the dedicated memory, taste, ball-custody, growing, auto-dream,
-  home-state, world and concierge/watcher directories, plus the feature entry points listed in CODEOWNERS.
+  home-state, world, concierge and cat-profile directories, plus the dedicated entry points listed in CODEOWNERS.
 - MCP (`packages/mcp-server`), the Host plugin framework (`packages/api/src/domains/plugin`),
   and cat prompts and skills (`assets/system-prompts`, `assets/prompt-templates`,
   `assets/prompt-hooks`, `cat-cafe-skills`).
@@ -525,7 +525,7 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 
 - 名单和贡献规则：所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md、SECURITY.md。
 - 记忆与生活部件：memory、taste、ball-custody、growing、auto-dream、home-state、world、
-  concierge/watcher 专属目录，以及 CODEOWNERS 列明的对应功能入口。
+  concierge、猫画像专属目录，以及 CODEOWNERS 列明的对应功能入口。
 - MCP（`packages/mcp-server`）、Host 插件框架（`packages/api/src/domains/plugin`）、
   猫的提示词与技能（`assets/system-prompts`、`assets/prompt-templates`、`assets/prompt-hooks`、`cat-cafe-skills`）。
 - 上游同步清单（`sync-manifest.yaml`）。
