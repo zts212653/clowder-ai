@@ -2300,6 +2300,11 @@ export interface IMessageStore {
     scanLimit: number,
     options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): BoundedOwnerMessagePage | Promise<BoundedOwnerMessagePage>;
+  /** An already warmed candidate snapshot, or a receipt that preparation is underway. */
+  getRecentOwnerWorkCandidates?(
+    userId: string,
+    onReady?: () => void,
+  ): Promise<{ messages: readonly StoredMessage[]; complete: boolean }> | 'pending' | undefined;
   getByThread(
     threadId: string,
     limit?: number,

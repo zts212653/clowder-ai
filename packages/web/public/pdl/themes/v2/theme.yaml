@@ -31213,6 +31213,7 @@ pdl:
                   of: $.rw.load
                   map:
                     loading: true
+                    partial: true
                     _: false
               - type: component
                 use: v2StatusText
@@ -31234,6 +31235,7 @@ pdl:
                   of: $.rw.load
                   map:
                     error: true
+                    partial: true
                     _: false
               - type: component
                 use: v2StatusText

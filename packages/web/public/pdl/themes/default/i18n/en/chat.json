@@ -1,4 +1,7 @@
 {
+  "home": {
+    "recentWorksPartial": "Recent works have not finished loading."
+  },
   "threadSettings": {
     "reveal": {
       "title": "Reveal private messages"

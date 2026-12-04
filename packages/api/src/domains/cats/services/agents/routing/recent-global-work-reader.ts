@@ -152,6 +152,27 @@ export async function collectRecentGlobalWorkCandidates(input: {
   });
 }
 
+/** Reauthorize remembered candidate messages against the current thread and viewer snapshots. */
+export function mergeRecentWorkHistory(input: {
+  recent: RecentGlobalWorkScanResult;
+  history: { messages: readonly StoredMessage[]; complete: boolean };
+  userId: string;
+  threadTitles: ReadonlyMap<string, string>;
+}) {
+  const { recent, history, userId, threadTitles } = input;
+  const visible = history.messages.filter(
+    (message) => threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, userId),
+  );
+  return finishScan({
+    messages: [...new Map([...recent.messages, ...visible].map((message) => [message.id, message])).values()],
+    boundaryPage: undefined,
+    threadTitles,
+    artifactLimit: SCAN_ARTIFACT_LIMIT,
+    messageComplete: history.complete,
+    scannedMessages: recent.scannedMessages,
+  });
+}
+
 /** Share the raw-message budget across the most active authorized project threads. */
 export async function collectRecentProjectWorkCandidates(input: {
   store: Pick<IMessageStore, 'getByThreadBeforeBounded'>;

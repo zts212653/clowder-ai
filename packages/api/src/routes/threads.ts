@@ -1870,6 +1870,11 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threadStore,
         messageStore,
         independent: opts.artifactWorkLineage?.independent,
+        onHistoryReady: () =>
+          opts.socketManager?.emitToUser(userId, 'entrusted_work_projection_invalidated', {
+            ownerUserId: userId,
+            reason: 'works_changed',
+          }),
         resolveLineage: (artifacts) => projectGlobalArtifactWorkLineage(opts.artifactWorkLineage, userId, artifacts),
         readAccepted: (threadId, messages) =>
           readAcceptedWorkspaceArtifacts(
