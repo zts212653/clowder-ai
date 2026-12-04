@@ -6,7 +6,11 @@ import { isAbsolute, join, resolve } from 'node:path';
 import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
-import type { WindowsProviderHostScope, WindowsProviderLaunch } from '../../../../utils/windows-provider-host.js';
+import {
+  type WindowsProviderHostScope,
+  type WindowsProviderLaunch,
+  windowsWorkingDirectory,
+} from '../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { claudeSessionTranscriptPath } from '../../../cats/services/session/import/claude-transcript-path.js';
 import { claudeNativeWorkspaceSettings } from './agent-adapter-claude-native-acl.js';
@@ -217,18 +221,36 @@ export async function prepareClaudeNativeProfileLease(
     request.command === 'claude' ? undefined : request.command,
   );
   if (!native) rejected('native executable is unavailable');
+  const directory = native.version === '2.1.335' ? windowsWorkingDirectory(working) : undefined;
   const currentSettingsSources = async (checkSignal: AbortSignal) => {
     // Preserve the old strict profile boundary for other already supported CLI hashes.
     const pinnedLocalProfile = process.platform !== 'win32' || native.version === '2.1.335';
     const policy = await claudeNativeWorkspaceSettings(profile, working, pinnedLocalProfile, checkSignal);
     if (policy === 'profile_not_private') rejected('existing profile is not private');
-    if (policy === 'workspace_unsafe' || (policy === 'user' && !pinnedLocalProfile))
+    if (policy === 'workspace_unsafe' || ((policy === 'user' || policy === 'user_locked') && !pinnedLocalProfile))
       rejected('workspace settings are not protected');
     return policy;
   };
   const sources = await currentSettingsSources(signal);
+  if (sources === 'user_locked' && (!directory || !samePath(project, working)))
+    rejected('workspace identity is unavailable');
+  const lockedDirectory = sources === 'user_locked' ? directory : undefined;
+  const userOnly = sources === 'user' || sources === 'user_locked';
+  // Reserve the final SDK host during auth probes. Each probe also holds its
+  // own cwd before it can read the profile, including if the final host exits.
+  const sdkHost = lockedDirectory ? await job.take() : undefined;
+  if (lockedDirectory && sdkHost) await sdkHost.holdWorkingDirectory(lockedDirectory, signal);
   const assertSettingsSources = async (checkSignal: AbortSignal) => {
     if ((await currentSettingsSources(checkSignal)) !== sources) rejected('workspace settings changed');
+    if (lockedDirectory) {
+      const actual = windowsWorkingDirectory(working);
+      if (
+        actual.volume !== lockedDirectory.volume ||
+        actual.file !== lockedDirectory.file ||
+        actual.path !== lockedDirectory.path
+      )
+        rejected('workspace identity changed');
+    }
   };
   const baseEnv = Object.fromEntries(systemKeys.map((key) => [key, process.env[key]]));
   const env = {
@@ -244,6 +266,7 @@ export async function prepareClaudeNativeProfileLease(
   const probe = async (settingSources?: string) => {
     signal.throwIfAborted();
     const host = await job.take();
+    if (lockedDirectory) await host.holdWorkingDirectory(lockedDirectory, signal);
     await assertSettingsSources(signal);
     await request.assertCurrent();
     signal.throwIfAborted();
@@ -262,7 +285,7 @@ export async function prepareClaudeNativeProfileLease(
     );
     return !login && user ? digest(['settings:user', user, project, local]) : undefined;
   };
-  const method = await probe(sources === 'user' ? 'user' : undefined);
+  const method = await probe(userOnly ? 'user' : undefined);
   const readGeneration = method === 'claude.ai' ? () => profileFileGeneration(credentialFile) : settingsGeneration;
   if (method !== 'claude.ai' && (method !== 'oauth_token' || request.permissionMode !== 'bypassPermissions'))
     rejected('native CLI did not confirm a first-party subscription login');
@@ -271,7 +294,7 @@ export async function prepareClaudeNativeProfileLease(
   if (
     method === 'oauth_token' &&
     ((await probe('')) !== 'none' ||
-      (sources !== 'user' && ((await probe('user')) !== 'oauth_token' || (await probe('project,local')) !== 'none')) ||
+      (!userOnly && ((await probe('user')) !== 'oauth_token' || (await probe('project,local')) !== 'none')) ||
       (await readGeneration()) !== generation)
   )
     rejected('native authentication does not belong to the original user settings');
@@ -285,6 +308,7 @@ export async function prepareClaudeNativeProfileLease(
       durableSessionId,
       project.toLowerCase(),
       working.toLowerCase(),
+      ...(lockedDirectory ? [lockedDirectory.volume, lockedDirectory.file] : []),
       profile.toLowerCase(),
       generation,
       id.toLowerCase(),
@@ -322,7 +346,7 @@ export async function prepareClaudeNativeProfileLease(
     launched = true;
     const verified = await resolvePinnedClaudeExecutable(lifetime, native.executable);
     if (verified?.version !== native.version) rejected('native executable changed');
-    const host = await job.take();
+    const host = sdkHost ?? (await job.take());
     await assertSettingsSources(lifetime);
     if (
       !samePath(await realpath(cwd), working) ||
@@ -341,7 +365,7 @@ export async function prepareClaudeNativeProfileLease(
       // The Worker submits the exact frozen SDK argv. Only Host selects the
       // narrower source when the original workspace has no project/local settings.
       args:
-        sources === 'user' && request.permissionMode !== 'plan'
+        userOnly && request.permissionMode !== 'plan'
           ? frozenArgs.map((arg) => (arg === '--setting-sources=user,project,local' ? '--setting-sources=user' : arg))
           : frozenArgs,
       cwd: working,

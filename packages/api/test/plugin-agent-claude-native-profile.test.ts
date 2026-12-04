@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -28,6 +28,7 @@ import {
   createWindowsProviderHostScope,
   type WindowsProviderHostScope,
   type WindowsProviderLaunch,
+  windowsWorkingDirectory,
 } from '../src/utils/windows-provider-host.js';
 
 const nativeUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
@@ -428,6 +429,54 @@ test(
         arg === '--setting-sources=user,project,local' ? '--setting-sources=user' : arg,
       ),
     );
+  },
+);
+
+test(
+  'the pinned original Claude reserves its SDK Job in the selected cwd across auth and releases it on close',
+  { skip: process.platform !== 'win32' || !executable, timeout: 120_000 },
+  async (t) => {
+    const h = await fixture(t, 'user-settings');
+    const cwd = join(h.cwd, 'repo');
+    await mkdir(cwd);
+    grant(h.cwd, '*S-1-5-11:(DC)');
+    assert.equal(await claudeNativeWorkspaceSettings(h.profile, cwd, false, signal), 'workspace_unsafe');
+    assert.equal(await claudeNativeWorkspaceSettings(h.profile, cwd, true, signal), 'user_locked');
+    await writeFile(h.userSettings, JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'offline-fixture-only' } }));
+    const options = { ...h.options, projectRoot: cwd, cwd };
+    const scope = await createWindowsProviderHostScope({ execution, dataDir: h.state });
+    try {
+      const lease = await prepareClaudeNativeProfileLease(options, scope, signal);
+      assert.ok(lease.ok);
+      const locked = (path: string) =>
+        assert.rejects(
+          rename(path, path + '-renamed'),
+          (error: NodeJS.ErrnoException) => error.code === 'EBUSY' || error.code === 'EPERM' || error.code === 'EACCES',
+        );
+      await locked(cwd);
+      await locked(h.cwd);
+      await writeFile(join(cwd, 'role.txt'), 'ordinary workspace edit');
+      assert.equal(await readFile(join(cwd, 'role.txt'), 'utf8'), 'ordinary workspace edit');
+      const stale = await scope.take();
+      await assert.rejects(
+        stale.holdWorkingDirectory({ ...windowsWorkingDirectory(cwd), file: '0' }, signal),
+        /identity_changed/,
+      );
+      assert.throws(() => stale.launch({ command: process.execPath, args: ['--version'], cwd }), /unverified/);
+      await mkdir(join(cwd, '.claude'));
+      await writeFile(join(cwd, '.claude', 'settings.local.json'), '{}');
+      await assert.rejects(
+        lease.openProcess({ hostSessionId: execution.invocationId, args: claudeNativeProfileArgs(options) }, signal),
+        /workspace settings/,
+      );
+    } finally {
+      assert.equal(await scope.close(), true);
+      scope.clearEvidence();
+    }
+    for (const path of [cwd, h.cwd]) {
+      await rename(path, path + '-renamed');
+      await rename(path + '-renamed', path);
+    }
   },
 );
 

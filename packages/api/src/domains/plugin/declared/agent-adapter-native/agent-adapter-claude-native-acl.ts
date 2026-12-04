@@ -78,19 +78,23 @@ function Get-AclMetadata([string] $path, [bool] $directory, [bool] $optional = $
   $aclCache[$path] = $entry
   $entry
 }
-function Get-ParentMetadata([string] $path) {
+function Assert-VolumeRoot([string] $path) {
+  if (-not ('AcpVolumeIdentity' -as [type])) {
+    ${WINDOWS_VOLUME_IDENTITY_SCRIPT}
+  }
+  if (-not [AcpVolumeIdentity]::IsRoot($path)) { throw 'Volume root' }
+}
+function Get-ParentMetadata([string] $path, [bool] $workspace = $false) {
   $dir = [IO.DirectoryInfo]::new($path).Parent
   if ($null -eq $dir) { return }
-  [void](Get-ParentMetadata $dir.FullName)
+  [void](Get-ParentMetadata $dir.FullName $workspace)
   $entry = Get-AclMetadata $dir.FullName $true
-  if ($entry.owner -notin $parentOwners -or ($entry.outside -band 0xC0040)) { throw 'Ancestor ACL' }
-  if ($entry.outside -band 0x10000) {
-    if ($null -ne $dir.Parent) { throw 'Ancestor DELETE' }
-    if (-not ('AcpVolumeIdentity' -as [type])) {
-      ${WINDOWS_VOLUME_IDENTITY_SCRIPT}
-    }
-    if (-not [AcpVolumeIdentity]::IsRoot($dir.FullName)) { throw 'Volume root' }
+  if ($entry.owner -notin $parentOwners -or ($entry.outside -band 0xC0000)) { throw 'Ancestor ACL' }
+  if (($entry.outside -band 0x40) -or ($null -ne $dir.Parent -and ($entry.outside -band 0x10000))) {
+    if (-not $workspace -or -not $request.allowLocalReader) { throw 'Ancestor replacement' }
+    $script:needsLock = $true
   }
+  if ($null -eq $dir.Parent -and ($entry.outside -band 0x10000)) { Assert-VolumeRoot $dir.FullName }
   $entry
 }
 function Assert-ProfileAcl($entry, [bool] $allowExplicitGroup) {
@@ -132,12 +136,14 @@ try {
   }
   $hasSettings = $false
   $writable = $false
+  $script:needsLock = $false
   foreach ($workspace in $scopes) {
-    $parent = Get-ParentMetadata $workspace.FullName
+    $parent = Get-ParentMetadata $workspace.FullName $true
     $entry = Get-AclMetadata $workspace.FullName $true
     if ($entry.owner -notin $parentOwners -or ($entry.outside -band 0xC0000)) { throw 'Workspace ACL' }
     if ($null -ne $parent -and ($entry.outside -band 0x10000) -and ($parent.outside -band 4)) {
-      throw 'Workspace replacement'
+      if (-not $request.allowLocalReader) { throw 'Workspace replacement' }
+      $script:needsLock = $true
     }
     $configuration = [IO.Path]::Combine($workspace.FullName, '.claude')
     $dir = Get-AclMetadata $configuration $true $true
@@ -154,8 +160,9 @@ try {
       }
     }
   }
-  if ($writable -and $hasSettings) { throw 'Workspace settings' }
-  if ($writable) { [Console]::Out.Write('user') } else { [Console]::Out.Write('user,project,local') }
+  if (($writable -or $needsLock) -and $hasSettings) { throw 'Workspace settings' }
+  if ($needsLock) { Assert-VolumeRoot $working.Root.FullName; [Console]::Out.Write('user_locked') }
+  elseif ($writable) { [Console]::Out.Write('user') } else { [Console]::Out.Write('user,project,local') }
 } catch {
   [Console]::Out.Write('workspace_unsafe')
 }
@@ -281,7 +288,7 @@ export async function claudeNativeWorkspaceSettings(
   });
   signal?.throwIfAborted();
   if (policy === 'workspace_unsafe') return policy;
-  if (policy !== 'user' && policy !== 'user,project,local') return 'profile_not_private';
+  if (policy !== 'user' && policy !== 'user_locked' && policy !== 'user,project,local') return 'profile_not_private';
   try {
     const files = await Promise.all(
       profileFiles.map((file) =>
