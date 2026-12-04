@@ -31,6 +31,7 @@ type Ref = { pluginId: string; contributionId: string };
 type AccountSlot = { operator: string; ref: string; dataRoot: string };
 interface TransportInvoke
   extends Pick<HostSessionImplementation, 'sessionLifetime' | 'windowsProviderHosts' | 'usesSessionInstructions'> {
+  readonly codexWatcherModesFor?: (catId: string) => HostSessionImplementation['codexWatcherModes'];
   readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
   (
     action: AgentAdapterOperation,
@@ -49,7 +50,7 @@ export type ResolveAgentAdapterV2Transport = (
     signal: AbortSignal,
     nativeRuntime?: Pick<
       AgentAdapterNativeRuntime,
-      'openProcess' | 'inspect' | 'authorizeAccount' | 'requestInteraction'
+      'openProcess' | 'inspect' | 'authorizeAccount' | 'requestInteraction' | 'watcher'
     >,
   ) => Promise<unknown>,
 ) => TransportInvoke | undefined;
@@ -187,11 +188,13 @@ export function createAgentAdapterAccess(
           action === 'openSession' ? nativeRuntime?.authorizeAccount?.bind(nativeRuntime) : undefined;
         const requestInteraction =
           action === 'startTurn' ? nativeRuntime?.requestInteraction?.bind(nativeRuntime) : undefined;
+        const watcher = action === 'openSession' || action === 'startTurn' ? nativeRuntime?.watcher : undefined;
         const port = inspect
           ? { inspect }
-          : openProcess || authorizeAccount || requestInteraction
+          : openProcess || authorizeAccount || requestInteraction || watcher
             ? {
                 ...(openProcess ? { openProcess } : {}),
+                ...(watcher ? { watcher } : {}),
                 ...(authorizeAccount
                   ? {
                       authorizeAccount: (proof: string, requested: AbortSignal) =>
@@ -212,7 +215,13 @@ export function createAgentAdapterAccess(
       const transport: TransportInvoke =
         nativeTransport ??
         ((action, params, signal) => runtime.invoke(instance.pluginInstanceId, action, params, { signal }));
-      const { sessionLifetime, windowsProviderHosts, usesSessionInstructions, captureInvocationOptionsFor } = transport;
+      const {
+        sessionLifetime,
+        windowsProviderHosts,
+        usesSessionInstructions,
+        codexWatcherModesFor,
+        captureInvocationOptionsFor,
+      } = transport;
       const ref = { pluginId: instance.pluginId, contributionId: declaration.id };
       const providers = new Map<string, HostSessionImplementation>();
       const unregister = registry.register(
@@ -239,6 +248,9 @@ export function createAgentAdapterAccess(
             ),
             ...(sessionLifetime ? { sessionLifetime } : {}),
             ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
+            get codexWatcherModes() {
+              return codexWatcherModesFor?.(catId);
+            },
             ...(usesSessionInstructions === true ? { usesSessionInstructions } : {}),
             ...(captureInvocationOptionsFor ? { captureInvocationOptions: captureInvocationOptionsFor(catId) } : {}),
           };

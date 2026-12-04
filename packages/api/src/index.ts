@@ -4779,12 +4779,19 @@ async function initializeApi(
     }),
     isLiveConfigChangePending: (userId) => liveCompanionSessions.isChangingPreferences(userId),
   });
+  const { watcherPanelMemberSupported } = await import('./domains/concierge/watcher/panel/watcher-panel-member.js');
+  const watcherMemberService = (catId: string) => router.getStrategyDeps().services[catId];
+  const watcherSingleCapability = (catId: string) =>
+    watcherMemberService(catId)?.codexWatcherModes?.bounded
+      ? router.boundedWatcherSessionCapability(catId)
+      : ({ supported: false, reason: '此成员暂未启用支持有界守望的 Codex 插件' } as const);
   await app.register((await import('./routes/watcher.js')).watcherRoutes, {
     configStore: conciergeConfigStoreShared,
     threadStore,
     labelStore,
     turnExecutionStore,
-    capability: (catId) => router.boundedWatcherSessionCapability(catId),
+    capability: watcherSingleCapability,
+    panelCapability: (catId) => watcherPanelMemberSupported(catId, watcherMemberService(catId)),
     runtimeReady: () => watcherSupervisor?.isReady() ?? false,
     controlChanged: (threadId) => watcherSupervisor?.controlChanged(threadId),
   });
@@ -4863,7 +4870,7 @@ async function initializeApi(
     threads: threadStore,
     transcript: transcriptWriter,
     apiUrl: `http://127.0.0.1:${PORT}`,
-    service: (catId) => router.getStrategyDeps().services[catId],
+    service: watcherMemberService,
     queue: invocationQueue,
     publish: (stored) =>
       socketManager?.broadcastToRoom(`thread:${stored.threadId}`, 'connector_message', {
@@ -4899,8 +4906,11 @@ async function initializeApi(
     threads: threadStore,
     transcript: transcriptWriter,
     apiUrl: `http://127.0.0.1:${PORT}`,
-    service: (catId) => router.getStrategyDeps().services[catId],
-    capability: (catId) => router.boundedWatcherSessionCapability(catId),
+    service: (catId) => {
+      const service = watcherMemberService(catId);
+      return service?.codexWatcherModes?.bounded ? service : undefined;
+    },
+    capability: watcherSingleCapability,
     report: (error, threadId) =>
       app.log.warn({ err: error, threadId }, 'Watcher invocation failed; ordinary work remains independent'),
   });
@@ -7685,9 +7695,7 @@ async function initializeApi(
           authority?.instance.lifecycleState !== 'installed' ||
           authority.instance.activationState !== 'enabled' ||
           authority.instance.configReadiness !== 'ready' ||
-          (digest !== codexV2.codexV2ImportArchiveDigest &&
-            digest !== codexV2.codexV2OAuthArchiveDigest &&
-            digest !== codexV2.codexV2OrdinaryArchiveDigest) ||
+          !codexV2.codexV2SupportsHistoryImport(digest) ||
           authority.packageRecord?.packageDigest !== digest
         )
           throw new Error('Update the Codex adapter before importing history');

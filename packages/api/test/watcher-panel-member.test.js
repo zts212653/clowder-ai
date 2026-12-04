@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { catRegistry, createCatId } from '@cat-cafe/shared';
+import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { watcherPanelSessionChainKey } from '../dist/domains/cats/services/session/session-scope.js';
 import { runWatcherPanelMember } from '../dist/domains/concierge/watcher/panel/watcher-panel-member.js';
 import { watcherWorld } from './helpers/watcher-world.js';
 
 const OWNER = 'watcher-owner';
-const MEMBER = 'gpt52';
+const MEMBER = createCatId('watcher-panel-fixture-codex');
+const templatePath = fileURLToPath(new URL('../../../cat-template.json', import.meta.url));
+const role = toAllCatConfigs(loadResolvedCatConfig(templatePath, { persistMigrations: false })).codex;
+catRegistry.register(MEMBER, { ...role, id: MEMBER });
 
 async function memberWorld(stream = () => []) {
   const w = await watcherWorld();
@@ -13,6 +19,7 @@ async function memberWorld(stream = () => []) {
   const cutoff = await w.messages.getById(source.responseSettlement.messageId);
   const invocations = [];
   const service = {
+    codexWatcherModes: { panel: true },
     async *invoke(prompt, options) {
       invocations.push({ prompt, options });
       yield { type: 'session_init', catId: MEMBER, sessionId: 'native-1', timestamp: Date.now() };
@@ -57,6 +64,10 @@ test('a member runs as an ordinary read-only Codex turn behind the panel fence',
   assert.ok(result.context.messageCount >= 1);
 
   const [{ prompt, options }] = f.invocations;
+  assert.equal(options.toolExecutionPolicy.mode, 'watcher_panel');
+  assert.equal(typeof options.systemPrompt, 'string');
+  assert.ok(options.systemPrompt.trim().length > 0);
+  assert.equal(options.frozenCodexMcpInput, undefined);
   assert.match(prompt, /<守望猫说明>\n只在有把握时说。\n<\/守望猫说明>/);
   assert.match(prompt, new RegExp(f.cutoff.id));
   assert.match(prompt, /把 A 改成了 B/);
@@ -64,9 +75,8 @@ test('a member runs as an ordinary read-only Codex turn behind the panel fence',
   assert.equal(options.codexLaunchPolicy.sandboxMode, 'read-only');
   assert.equal(options.codexLaunchPolicy.approvalPolicy, 'never');
   assert.ok(options.frozenL0Input, 'ordinary L0, frozen like any member turn');
-  assert.equal(options.toolExecutionPolicy, undefined, 'ordinary MCP; the fence lives on the callback auth');
-
   const auth = await f.registry.peekRecord(result.invocationId);
+  assert.deepEqual(options.toolExecutionPolicy, auth.toolExecutionPolicy);
   assert.equal(auth.toolExecutionPolicy.mode, 'watcher_panel');
   assert.equal(auth.parentInvocationId, `watcher-panel:wpr:${f.source.invocationId}:${MEMBER}`);
   assert.equal(options.callbackEnv.CAT_CAFE_INVOCATION_ID, result.invocationId);
@@ -167,6 +177,31 @@ test('a cancellation racing the final transition wins over the drained-stream ou
   assert.equal(result.status, 'interrupted');
   assert.equal(result.executionStatus, 'canceled');
   assert.equal(result.failure, 'user_cancel');
+});
+
+test('an ordinary Codex service without the approved panel mode is refused before anything launches', async () => {
+  const f = await memberWorld();
+  const result = await runWatcherPanelMember(
+    {
+      ...f,
+      transcript: { appendDurableEvent: async () => {} },
+      apiUrl: 'x',
+      service: () => ({
+        async *invoke() {
+          assert.fail('unapproved panel member launched');
+        },
+      }),
+    },
+    {
+      round: { roundId: 'r', userId: OWNER, threadId: f.thread.id, workerCatId: 'codex', cutoffAt: Date.now() },
+      source: f.source,
+      cutoff: f.cutoff,
+      catId: MEMBER,
+      guidance: { text: 'g', digest: 'd' },
+      signal: new AbortController().signal,
+    },
+  );
+  assert.deepEqual(result, { status: 'failed', failure: 'watcher_panel_member_unsupported' });
 });
 
 test('a member without a local Codex session is refused before anything launches', async () => {

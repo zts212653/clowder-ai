@@ -1338,6 +1338,8 @@ export interface ProviderRequestGenerationCommitV1 {
 export interface AgentService {
   /** This implementation receives Host instructions separately from the user prompt. */
   readonly usesSessionInstructions?: boolean;
+  /** Present only for an approved Codex plugin transport. */
+  readonly codexWatcherModes?: { readonly bounded?: true; readonly panel?: true };
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */

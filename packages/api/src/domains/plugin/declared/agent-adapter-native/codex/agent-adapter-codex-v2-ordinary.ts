@@ -43,7 +43,10 @@ export function ordinaryCodexRole(catId: string | undefined) {
     : undefined;
 }
 
-export function captureOrdinaryCodexOptions(catId: string): AgentService['captureInvocationOptions'] {
+export function captureOrdinaryCodexOptions(
+  catId: string,
+  supportsWatcher = false,
+): AgentService['captureInvocationOptions'] {
   if (!ordinaryCodexRole(catId)) return;
   return async ({
     workingDirectory,
@@ -55,7 +58,15 @@ export function captureOrdinaryCodexOptions(catId: string): AgentService['captur
     liveCompanion,
     signal,
   }) => {
-    if (!ordinaryCodexRole(catId) || !workingDirectory || accountRef || toolExecutionPolicy || liveCompanion)
+    const watcher =
+      supportsWatcher && (toolExecutionPolicy?.mode === 'watcher' || toolExecutionPolicy?.mode === 'watcher_panel');
+    if (
+      !ordinaryCodexRole(catId) ||
+      !workingDirectory ||
+      accountRef ||
+      (toolExecutionPolicy && !watcher) ||
+      liveCompanion
+    )
       rejected('ordinary Codex role coordinates unavailable');
     const codexOrdinaryNativeProfile = captureCodexOrdinaryNativeProfile(workingDirectory, {
       ...process.env,
@@ -64,7 +75,7 @@ export function captureOrdinaryCodexOptions(catId: string): AgentService['captur
     signal?.throwIfAborted();
     return {
       codexOrdinaryNativeProfile,
-      ...(mcpSupport !== false
+      ...(!watcher && mcpSupport !== false
         ? { frozenCodexMcpInput: await captureCodexMcpInput(catId, workingDirectory, usesDefaultWorkspace) }
         : {}),
     };

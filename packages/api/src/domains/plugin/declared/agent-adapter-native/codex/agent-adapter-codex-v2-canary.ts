@@ -3,12 +3,14 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
+import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import {
   codexApiSharesConversationState,
   resolveCodexAccountLaunch,
 } from '../../../../../config/codex-account-launch.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
+import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
@@ -34,6 +36,9 @@ import {
   resolvePinnedExecutable,
 } from './agent-adapter-codex-v2-process.js';
 
+import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
+import { watcherOpenPort, watcherTurnPort } from './agent-adapter-codex-v2-watcher-port.js';
+
 export { pluginId as codexV2CanaryPluginId };
 const contributionId = 'codex-app-server';
 const memberRef = codexV2OAuthRoleRef;
@@ -45,11 +50,59 @@ export const codexV2OAuthArchiveDigest =
   'sha512-8li4flI5QVWQn0SbtbnfAA/tvtVmL/pRMq/tzaWR2G/kBAvT+aSM/irLZdDHJySSctDL5azm2Azr8tRT+oF2jA==';
 export const codexV2OrdinaryArchiveDigest =
   'sha512-dkecb2YtjK/EOcWMHILZjp5UY2mu3VgGX+pIMmzolqC9q6TwWK65o1gLJsJjNNW3HrQdMVXU8Wuh3IHPPOWsrA==';
+export const codexV2WatcherArchiveDigest =
+  'sha512-VDZFDSVStuuDI3Ar4qTjpGKM6IcqhWcB73d/3cSUJoCi6NpK4YgtRjyqBeJcRCrE0ypxIuvXOLvSzcICMwTPgQ==';
+export function codexV2SupportsHistoryImport(digest: string | undefined) {
+  return (
+    digest === codexV2ImportArchiveDigest ||
+    digest === codexV2OAuthArchiveDigest ||
+    digest === codexV2OrdinaryArchiveDigest ||
+    digest === codexV2WatcherArchiveDigest
+  );
+}
+
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
 type RegisteredTurns = Map<
   string,
-  { instructions: string; scopeKey: string; nativeId?: string; serverNames?: readonly string[] }
+  {
+    instructions: string;
+    scopeKey: string;
+    nativeId?: string;
+    watcherMode?: 'watcher' | 'watcher_panel';
+    serverNames?: readonly string[];
+  }
 >;
+
+function codexWatcherModesFor(catId: string) {
+  if (ordinaryCodexRole(catId)) return { bounded: true as const };
+  const role = catRegistry.tryGet(catId)?.config;
+  if (
+    role?.agentProvider !== memberRef ||
+    role.clientId !== 'openai' ||
+    role.carrier !== 'app_server' ||
+    role.configurationSource !== 'managed_account' ||
+    !role.accountRef ||
+    role.mcpSupport !== false ||
+    (role.accountBindingMode !== 'follow' && role.accountBindingMode !== 'override') ||
+    !isCatAvailable(catId)
+  )
+    return;
+  try {
+    const profile = resolveByAccountRef(resolveActiveProjectRoot(), role.accountRef);
+    if (
+      profile?.client === 'openai' &&
+      profile.authType === 'oauth' &&
+      profile.codex &&
+      !profile.syntheticNative &&
+      !profile.baseUrl &&
+      !profile.apiKey &&
+      !validateRuntimeProviderBinding('openai', profile, role.defaultModel)
+    )
+      return { bounded: true as const };
+  } catch (error) {
+    if (!(error instanceof AccountStoreVerdictError)) throw error;
+  }
+}
 
 /** Host-only. The normal transport and native import use the same saved role and gateway checks. */
 export function resolveCodexV2Gateway(context: AgentAdapterV2HostContext | undefined, model: unknown) {
@@ -215,18 +268,28 @@ async function openOAuthSession(
   const job = windowsProviderHostScopeFor(sessionId);
   if (!job) rejected('Windows invocation Job unavailable');
   const requested = context.requestedNativeSessionId;
-  const nativeScope = ordinary ? await readOrdinaryCodexScope(context, job) : undefined;
-  const scope = nativeScope ?? (await readCodexV2OAuthScope(context, params.model, job));
+  const watcher = context.nativeLaunch?.watcher;
+  const watcherScope = watcher ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
+  const nativeScope = ordinary && !watcher ? await readOrdinaryCodexScope(context, job) : undefined;
+  const scope = watcherScope ?? nativeScope ?? (await readCodexV2OAuthScope(context, params.model, job));
   if (requested && !(await codexV2OAuthReceipt(scope.key, requested, false)))
-    return { ok: false, code: 'failed', reason: 'Ownership of the saved Codex OAuth history could not be verified' };
+    return {
+      ok: false,
+      code: watcher ? 'resume_unavailable' : 'failed',
+      reason: 'Ownership of the saved Codex OAuth history could not be verified',
+    };
   const ordinaryPlan = nativeScope ? await planOrdinaryCodexProcess(nativeScope, signal) : undefined;
-  const instructions = ordinary
-    ? appendCatCafeGithubWriteRouting(
-        params.instructions,
-        nativeScope?.ordinary.interactionPort ? 'interactive' : 'unavailable',
-      )
-    : params.instructions;
-  const serverNames = ordinaryPlan?.mcpPolicy.map(({ name }) => name);
+  const watcherPlan = watcherScope ? await planCodexV2WatcherProcess(watcherScope, signal) : undefined;
+  const processPlan = watcherPlan ?? ordinaryPlan;
+  const instructions =
+    watcher?.bounded?.instructions ??
+    (ordinary && !watcher
+      ? appendCatCafeGithubWriteRouting(
+          params.instructions,
+          nativeScope?.ordinary.interactionPort ? 'interactive' : 'unavailable',
+        )
+      : params.instructions);
+  const serverNames = processPlan?.mcpPolicy.map(({ name }) => name);
   signal.throwIfAborted();
   let used = false;
   let processOpened = false;
@@ -240,17 +303,37 @@ async function openOAuthSession(
         cwd: scope.cwd,
         instructions,
         resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
-        ...(ordinaryPlan ? { nativePolicy: ordinaryPlan.nativePolicy, mcpPolicy: ordinaryPlan.mcpPolicy } : {}),
+        ...(processPlan ? { nativePolicy: processPlan.nativePolicy, mcpPolicy: processPlan.mcpPolicy } : {}),
       },
       signal,
       {
-        ...(ordinary
+        ...(watcher?.bounded && watcherPlan
+          ? {
+              watcher: watcherOpenPort(
+                watcher.bounded,
+                watcherPlan.providerInput,
+                () => accountAuthorized && !signal.aborted,
+              ),
+            }
+          : {}),
+        ...(ordinary || watcher
           ? {
               async authorizeAccount(proof: string, requestedSignal: AbortSignal) {
                 const lifetime = AbortSignal.any([signal, requestedSignal]);
                 lifetime.throwIfAborted();
                 if (!processOpened || accountScope || typeof proof !== 'string' || !/^[a-f0-9]{64}$/u.test(proof))
                   return false;
+                if (watcherScope?.account.mode === 'managed') {
+                  const identity = context.nativeLaunch?.descriptor?.identity;
+                  if (
+                    !identity ||
+                    proof !==
+                      createHash('sha256')
+                        .update(JSON.stringify([identity.userId, identity.workspaceId]))
+                        .digest('hex')
+                  )
+                    return false;
+                }
                 accountScope = createHash('sha256')
                   .update(JSON.stringify([scope.key, proof]))
                   .digest('hex');
@@ -273,12 +356,15 @@ async function openOAuthSession(
           lifetime.throwIfAborted();
           const command = await resolvePinnedExecutable(lifetime);
           if (!command) rejected('native executable unavailable');
-          const current = ordinaryPlan
-            ? { ...(await readOrdinaryCodexScope(context, job)), ...ordinaryPlan }
-            : await readCodexV2OAuthScope(context, params.model, job);
+          const current = watcherPlan
+            ? { ...(await readCodexV2WatcherScope(context, job, params.model)), ...watcherPlan }
+            : ordinaryPlan
+              ? { ...(await readOrdinaryCodexScope(context, job)), ...ordinaryPlan }
+              : await readCodexV2OAuthScope(context, params.model, job);
           if (current.key !== scope.key) rejected('managed OAuth execution scope changed');
           await context.nativeLaunch?.assertSessionBindingCurrent?.();
           await ordinaryPlan?.assertLegacyCurrent();
+          await watcherPlan?.assertCurrent();
           const host = await job.take();
           lifetime.throwIfAborted();
           const process = launchCodexV2AppServer(host, {
@@ -299,7 +385,7 @@ async function openOAuthSession(
   if (requested && nativeSessionId !== requested) rejected('managed OAuth connection changed the saved native ID');
   signal.throwIfAborted();
   if (
-    ordinary &&
+    (ordinary || watcher) &&
     (!accountAuthorized ||
       !accountScope ||
       (!requested && !(await codexV2OAuthReceipt(accountScope, nativeSessionId, true))))
@@ -307,7 +393,13 @@ async function openOAuthSession(
     rejected('the native Codex account binding could not be recorded');
   if (!requested && !(await codexV2OAuthReceipt(scope.key, nativeSessionId, true)))
     rejected('the managed OAuth native binding could not be recorded');
-  admitted.set(sessionId, { instructions, scopeKey: scope.key, nativeId: nativeSessionId, serverNames });
+  admitted.set(sessionId, {
+    instructions,
+    scopeKey: scope.key,
+    nativeId: nativeSessionId,
+    serverNames,
+    watcherMode: watcher?.mode,
+  });
   return result;
 }
 
@@ -329,11 +421,13 @@ async function startTurn(
       }
     | undefined;
   let beforeProviderLaunch: Awaited<ReturnType<typeof readCodexV2OAuthScope>>['beforeProviderLaunch'];
+  const watcher = context?.nativeLaunch?.watcher;
   if (usesOAuth) {
     const job = windowsProviderHostScopeFor(sessionId);
     if (!job) rejected('Windows invocation Job unavailable');
-    const ordinaryScope = ordinary ? await readOrdinaryCodexScope(context, job) : undefined;
-    const current = ordinaryScope ?? (await readCodexV2OAuthScope(context, params.model, job));
+    const watcherScope = watcher ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
+    const ordinaryScope = ordinary && !watcher ? await readOrdinaryCodexScope(context, job) : undefined;
+    const current = watcherScope ?? ordinaryScope ?? (await readCodexV2OAuthScope(context, params.model, job));
     if (ordinaryScope) questionScope = { job, ordinary: ordinaryScope.ordinary };
     scopeKey = current.key;
     beforeProviderLaunch = current.beforeProviderLaunch;
@@ -343,27 +437,51 @@ async function startTurn(
     beforeProviderLaunch = gateway.beforeProviderLaunch;
   }
   const prior = admitted.get(sessionId);
-  if (!prior || prior.scopeKey !== scopeKey || params.invocationId !== sessionId || typeof params.prompt !== 'string')
+  const prompt = params.prompt;
+  if (
+    !prior ||
+    prior.watcherMode !== watcher?.mode ||
+    prior.scopeKey !== scopeKey ||
+    params.invocationId !== sessionId ||
+    typeof prompt !== 'string'
+  )
     rejected('turn is not bound to the authorized session');
-  await beforeProviderLaunch?.({
-    v: 1,
-    message: { body: params.prompt },
-    nativeInstructions: prior.instructions ? [{ body: prior.instructions }] : [],
-    runtime: {
-      provider: 'openai',
-      carrier: 'app_server',
-      protocol: 'json_rpc',
-      ...(!ordinary ? { toolExecutionPolicy: 'read_only' as const } : {}),
-      ...(typeof params.model === 'string' && params.model ? { model: params.model } : {}),
-      ...(typeof params.effort === 'string' && params.effort ? { reasoningEffort: params.effort } : {}),
-    },
-    tools: {
-      finalSurface: 'declared_only',
-      declaredServerNames: prior.serverNames ?? [],
-      ...(!ordinary ? { catCafeSchemas: [] } : {}),
-    },
-    providerNativeVisibility: 'unknown',
-  });
+  const prepareTurn = () =>
+    beforeProviderLaunch?.({
+      v: 1,
+      message: { body: prompt },
+      nativeInstructions: prior.instructions ? [{ body: prior.instructions }] : [],
+      runtime: {
+        provider: 'openai',
+        carrier: 'app_server',
+        protocol: 'json_rpc',
+        ...(watcher || !ordinary ? { toolExecutionPolicy: 'read_only' as const } : {}),
+        ...(typeof params.model === 'string' && params.model ? { model: params.model } : {}),
+        ...(typeof params.effort === 'string' && params.effort ? { reasoningEffort: params.effort } : {}),
+      },
+      tools: {
+        finalSurface: 'declared_only',
+        declaredServerNames: prior.serverNames ?? [],
+        ...(!ordinary ? { catCafeSchemas: [] } : {}),
+      },
+      providerNativeVisibility: 'unknown',
+    });
+  signal.throwIfAborted();
+  if (watcher?.mode === 'watcher') {
+    if (!watcher.bounded || !prior.nativeId) rejected('watcher native binding unavailable');
+    return invokeModule('startTurn', params, signal, {
+      watcher: watcherTurnPort(
+        watcher.bounded,
+        prior.nativeId,
+        () => !signal.aborted && admitted.get(sessionId) === prior,
+        async () => {
+          await prepareTurn();
+          await context?.nativeLaunch?.assertSessionBindingCurrent?.();
+        },
+      ),
+    });
+  }
+  await prepareTurn();
   if (usesOAuth) await context?.nativeLaunch?.assertSessionBindingCurrent?.();
   signal.throwIfAborted();
   const question =
@@ -407,26 +525,28 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
       declaration.id !== contributionId ||
       declaration.protocolVersion !== 2 ||
       packageRecord.provenance?.kind !== 'local-archive' ||
-      (digest !== priorArchiveDigest &&
-        digest !== codexV2ImportArchiveDigest &&
-        digest !== codexV2OAuthArchiveDigest &&
-        digest !== codexV2OrdinaryArchiveDigest) ||
+      (digest !== priorArchiveDigest && !codexV2SupportsHistoryImport(digest)) ||
       packageRecord.packageDigest !== digest
     )
       return;
     const admitted: RegisteredTurns = new Map();
-    const supportsOrdinary = digest === codexV2OrdinaryArchiveDigest;
+    const supportsWatcher = digest === codexV2WatcherArchiveDigest;
+    const supportsOrdinary = digest === codexV2OrdinaryArchiveDigest || supportsWatcher;
     const transport: NonNullable<ReturnType<ResolveAgentAdapterV2Transport>> = async (
       action,
       params,
       signal,
       context,
     ) => {
+      const watcher = context?.nativeLaunch?.watcher;
+      if (watcher && (!supportsWatcher || watcher.mode !== 'watcher' || !watcher.bounded))
+        rejected('bounded watcher access requires the approved Codex package and Host grant');
       const ordinary =
         supportsOrdinary &&
         (context?.nativeLaunch?.codexOrdinary !== undefined ||
           ordinaryCodexRole(context?.nativeLaunch?.catId) !== undefined);
       const usesOAuth =
+        Boolean(watcher) ||
         ordinary ||
         ((supportsOrdinary || digest === codexV2OAuthArchiveDigest) && context?.executionAccount?.authType === 'oauth');
       switch (action) {
@@ -442,6 +562,8 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
         case 'startTurn':
           return startTurn(invokeModule, admitted, params, signal, context, usesOAuth, ordinary);
         case 'input':
+          if (typeof params.sessionId === 'string' && admitted.get(params.sessionId)?.watcherMode)
+            return { status: 'rejected', reason: 'invalid_input' };
           if (Array.isArray(params.images) && params.images.length)
             return { status: 'rejected', reason: 'invalid_input' };
           break;
@@ -457,7 +579,10 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
-      ...(supportsOrdinary ? { captureInvocationOptionsFor: captureOrdinaryCodexOptions } : {}),
+      ...(supportsOrdinary
+        ? { captureInvocationOptionsFor: (catId: string) => captureOrdinaryCodexOptions(catId, supportsWatcher) }
+        : {}),
+      ...(supportsWatcher ? { codexWatcherModesFor } : {}),
     });
   };
 }

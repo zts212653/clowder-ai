@@ -20,7 +20,18 @@ type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 function projectNativeLaunch(catId: string | undefined, options: HostOptions | undefined) {
   if (!catId || !options) return;
   const clientId = options.executionPreferences?.clientId;
+  const mode = options.toolExecutionPolicy?.mode;
+  const watcher =
+    mode === 'watcher' || mode === 'watcher_panel'
+      ? ({
+          mode,
+          bounded: options.boundedWatcher,
+          audit: options.auditContext,
+          callbackEnv: options.callbackEnv,
+        } as const)
+      : undefined;
   if (
+    !watcher &&
     !options.codexAccountLaunch &&
     !options.codexOrdinaryNativeProfile &&
     clientId !== 'anthropic' &&
@@ -29,6 +40,7 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
     return;
   return {
     catId,
+    ...(watcher ? { watcher } : {}),
     descriptor: options.codexAccountLaunch,
     ...(options.codexOrdinaryNativeProfile
       ? {
@@ -70,7 +82,7 @@ function projectNativeLaunch(catId: string | undefined, options: HostOptions | u
       : {}),
     unsupportedFeatures: Boolean(
       options.pluginNativeLaunch ||
-        options.boundedWatcher ||
+        (options.boundedWatcher && mode !== 'watcher') ||
         options.liveCompanion ||
         options.requiredTools?.length ||
         options.cliConfigArgs?.length ||

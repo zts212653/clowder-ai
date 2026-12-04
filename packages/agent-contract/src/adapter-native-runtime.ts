@@ -47,9 +47,33 @@ export interface AgentAdapterProcess {
   terminate(): Promise<void>;
 }
 
+interface AgentAdapterWatcherHistory {
+  read(): Promise<unknown>;
+  revert(beforeTurnId: string): Promise<unknown>;
+}
+
+interface AgentAdapterWatcherRuntime {
+  prepare?(): Promise<{
+    instructions: string;
+    tools: readonly { name: string; description?: string; inputSchema: unknown }[];
+    outputSchema: Record<string, unknown>;
+    config: Record<string, unknown>;
+  }>;
+  beforeTurn?(input: { threadId: string; history: AgentAdapterWatcherHistory }): Promise<boolean>;
+  accepted?(input: { threadId: string; turnId: string }): Promise<void>;
+  callTool?(params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  completed?(input: {
+    threadId: string;
+    turnId: string;
+    history: AgentAdapterWatcherHistory;
+    usage?: unknown;
+  }): Promise<void>;
+}
+
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   acp?: AgentAdapterAcpRuntime;
+  watcher?: AgentAdapterWatcherRuntime;
   /** The abort signal cancels launch. Activation and session release own the opened process. */
   openProcess?(
     input: { hostSessionId: string; args: readonly string[] },
@@ -86,12 +110,19 @@ export interface AgentAdapterNativeRuntime {
   ): Promise<AsyncIterable<{ kind: 'record'; value: unknown } | { kind: 'exit'; code: number | null }>>;
   /** Binds an ACP Worker to the active, verified Host session and tool authority. */
   acpStdio?: {
-    plan(input: { hostSessionId: string; capabilities?: AcpInitializeResult['agentCapabilities'] }, signal: AbortSignal):
-      Promise<{ cwd: string; model: string; resume: boolean; meta: Readonly<Record<string, unknown>> }>;
+    plan(
+      input: { hostSessionId: string; capabilities?: AcpInitializeResult['agentCapabilities'] },
+      signal: AbortSignal,
+    ): Promise<{ cwd: string; model: string; resume: boolean; meta: Readonly<Record<string, unknown>> }>;
     bind(input: { hostSessionId: string; nativeSessionId: string }, signal: AbortSignal): Promise<void>;
-    authorize?(input: { hostSessionId: string; nativeSessionId: string; prompt: string }, signal: AbortSignal): Promise<void>;
-    permission?(input: { requestId: string; params: Record<string, unknown> }, signal: AbortSignal):
-      Promise<{ outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }>;
+    authorize?(
+      input: { hostSessionId: string; nativeSessionId: string; prompt: string },
+      signal: AbortSignal,
+    ): Promise<void>;
+    permission?(
+      input: { requestId: string; params: Record<string, unknown> },
+      signal: AbortSignal,
+    ): Promise<{ outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }>;
     finish?(): Promise<void>;
   };
   terminal?: {

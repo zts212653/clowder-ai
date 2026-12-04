@@ -39,6 +39,13 @@ interface SessionBridgeLifetime {
   lifetime: AbortController;
   releasing?: Promise<void>;
 }
+const approvedBoundedWatcherCapability = () =>
+  ({
+    supported: true,
+    mechanism: 'native_revert',
+    maxWorkingContextTokens: 30000,
+    toolPolicy: 'watcher',
+  }) as const;
 
 export class RegisteredSessionAgentService implements AgentService {
   readonly cancellationMode = 'drain' as const;
@@ -86,7 +93,11 @@ export class RegisteredSessionAgentService implements AgentService {
       service?.supportsToolExecutionPolicy?.bind(service) ?? this.input.nativePreparation?.supportsToolExecutionPolicy
     );
   }
+  get codexWatcherModes(): AgentService['codexWatcherModes'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.codexWatcherModes;
+  }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
+    if (this.codexWatcherModes?.bounded) return approvedBoundedWatcherCapability;
     const service = this.hostService();
     return service?.boundedWatcherSessionCapability?.bind(service);
   }
@@ -178,7 +189,10 @@ export class RegisteredSessionAgentService implements AgentService {
       supportsToolExecutionPolicy:
         service?.supportsToolExecutionPolicy?.bind(service) ??
         this.input.nativePreparation?.supportsToolExecutionPolicy,
-      boundedWatcherSessionCapability: service?.boundedWatcherSessionCapability?.bind(service),
+      codexWatcherModes: source?.codexWatcherModes,
+      boundedWatcherSessionCapability: source?.codexWatcherModes?.bounded
+        ? approvedBoundedWatcherCapability
+        : service?.boundedWatcherSessionCapability?.bind(service),
       assertScopedMemberAccount:
         service?.assertScopedMemberAccount?.bind(service) ?? this.input.nativePreparation?.assertScopedMemberAccount,
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),
@@ -225,6 +239,10 @@ export class RegisteredSessionAgentService implements AgentService {
     const provider = binding?.provider;
     const metadata = { ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }) };
     let code: string | undefined;
+    const toolPolicy = options?.toolExecutionPolicy;
+    const watcherAuthorized =
+      (toolPolicy?.mode === 'watcher' && source?.codexWatcherModes?.bounded && options?.boundedWatcher) ||
+      (toolPolicy?.mode === 'watcher_panel' && source?.codexWatcherModes?.panel);
     const failure = this.bindingFailure(binding);
     if (failure) {
       if (failure === 'session_implementation_unavailable') await this.releaseAll('implementation_unavailable');
@@ -232,9 +250,10 @@ export class RegisteredSessionAgentService implements AgentService {
     } else if (source?.prepareHostService && !binding?.service) code = 'session_host_service_unavailable';
     else if (!provider) code = 'session_host_service_unavailable';
     else if (
-      options?.toolExecutionPolicy &&
-      (binding.service?.supportsToolExecutionPolicy?.(options.toolExecutionPolicy) ??
-        this.input.nativePreparation?.supportsToolExecutionPolicy?.(options.toolExecutionPolicy)) !== true
+      toolPolicy &&
+      !watcherAuthorized &&
+      (binding.service?.supportsToolExecutionPolicy?.(toolPolicy) ??
+        this.input.nativePreparation?.supportsToolExecutionPolicy?.(toolPolicy)) !== true
     )
       code = 'read_only_tool_policy_unavailable';
     else if (!options?.hostSessionId) code = 'host_session_unavailable';

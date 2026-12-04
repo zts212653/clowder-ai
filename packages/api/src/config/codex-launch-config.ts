@@ -160,6 +160,7 @@ export function readCodexLaunchProjection(
   requirements: Record<string, unknown>;
   hasConfiguredMcp: boolean;
   nativeMcpDefinitionDigest: string;
+  nativeMcpServerNames: readonly string[];
   shellEnvironmentExclusions: readonly string[];
 } {
   const nativeHome = options.nativeHome ?? process.env.HOME ?? homedir();
@@ -260,6 +261,7 @@ export function readCodexLaunchProjection(
       codexConfigRecord(codexConfigRecord(managed.profiles)[legacyProfile]),
     );
   const rawRequirements = readConfig(requirementsPath);
+  const effectiveNativeMcp = merge(nativeMcpConfig, codexConfigRecord(rawRequirements.mcp_servers));
   const requirements = normalizeSqliteLayer(
     codexSensitiveProjection(rawRequirements),
     dirname(requirementsPath),
@@ -279,9 +281,8 @@ export function readCodexLaunchProjection(
     layers,
     requirements,
     hasConfiguredMcp: hasConfiguredMcp || Object.keys(codexConfigRecord(rawRequirements.mcp_servers)).length > 0,
-    nativeMcpDefinitionDigest: createHash('sha256')
-      .update(JSON.stringify(merge(nativeMcpConfig, codexConfigRecord(rawRequirements.mcp_servers))))
-      .digest('hex'),
+    nativeMcpDefinitionDigest: createHash('sha256').update(JSON.stringify(effectiveNativeMcp)).digest('hex'),
+    nativeMcpServerNames: Object.keys(effectiveNativeMcp),
     shellEnvironmentExclusions,
   };
 }
