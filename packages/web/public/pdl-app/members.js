@@ -312,21 +312,21 @@ function bindMembers() {
   }
   function setAgyLogin(state, mode) {
     const f = state.form;
+    const agy = usesAgyNative(f);
     if (mode === 'local') {
-      if (f.accountRef) state.agyIsolatedAccount = f.accountRef;
+      if (f.agyLoginMode === 'isolated' && f.accountRef) state.agyIsolatedAccount = f.accountRef;
       f.accountRef = '';
       f.configurationSource = 'native_tool';
     } else {
-      const eligible = meta.accounts.filter(eligibleAgyAccount);
+      const eligible = meta.accounts.filter((a) => eligibleAgyAccount(a) && (agy || !a.agy));
       f.configurationSource = 'managed_account';
       f.accountRef =
-        state.agyIsolatedAccount ||
-        f.accountRef ||
-        eligible.find((a) => a.id === 'gemini')?.id ||
-        eligible[0]?.id ||
+        [state.agyIsolatedAccount, f.accountRef, 'gemini'].find((ref) => eligible.some((a) => a.id === ref)) ??
+        eligible[0]?.id ??
         '';
     }
-    f.agyLoginMode = mode;
+    // ACP keeps the Native login choice while using its own account binding.
+    if (agy) f.agyLoginMode = mode;
   }
   function canFollowAccount(f) {
     return (
@@ -737,7 +737,20 @@ function bindMembers() {
       });
     Object.assign(d, { cxSandbox: state.shared.sandboxMode, cxApproval: state.shared.approvalPolicy });
     const agy = usesAgyNative(f);
-    const agyLocal = agy && f.agyLoginMode === 'local';
+    if (agy) d.agyLogin = f.agyLoginMode ?? 'isolated';
+    const agyLocal = d.agyLogin === 'local' && agy;
+    const accounts = meta.accounts
+      .filter(function (a) {
+        return client && client.accounts.includes(a.id) && (!agy || eligibleAgyAccount(a));
+      })
+      .map(function (a) {
+        return {
+          id: a.id,
+          name: a.displayName,
+          kind: a.builtin ? 'builtin' : a.authType === 'api_key' ? 'key' : a.authType,
+          blocked: !!a.agy && (!agy || !['ready', 'refreshable'].includes(a.agyLoginStatus)),
+        };
+      });
     const active = {
       account: !isDsh && !agyLocal,
       provider: f.clientId === 'opencode',
@@ -809,21 +822,7 @@ function bindMembers() {
         return { value: c[0], name: c[0], type: 'name', why: '' };
       }),
       acp: f.carrier === 'acp',
-      accounts: meta.accounts
-        .filter(function (a) {
-          return client && client.accounts.includes(a.id) && (!agy || eligibleAgyAccount(a));
-        })
-        .map(function (a) {
-          return {
-            id: a.id,
-            name: a.displayName,
-            kind: a.builtin ? 'builtin' : a.authType === 'api_key' ? 'key' : a.authType,
-            blocked:
-              !!a.agy &&
-              (!(f.clientId === 'google' && f.agyNativeEnabled) ||
-                !['ready', 'refreshable'].includes(a.agyLoginStatus)),
-          };
-        }),
+      accounts: accounts,
       preferences: cloud
         ? null
         : memberPreferences(f, catalogState, runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault),
@@ -835,7 +834,7 @@ function bindMembers() {
       follow: canFollowAccount(f) && f.accountBindingMode === 'follow',
       overrideAccount: canFollowAccount(f) && f.accountBindingMode === 'override',
       required: { provider: f.clientId === 'opencode' },
-      noAccount: active.account && !meta.accounts.length,
+      noAccount: active.account && (agy ? accounts.every((a) => a.blocked) : !meta.accounts.length),
       allowNativeAccount: !agy,
       active: active,
       fromPlugin: f.acpAgentProvider,
@@ -921,6 +920,7 @@ function bindMembers() {
     if (!state) return;
     if (key === 'clientId') {
       const f = state.form;
+      if (usesAgyNative(f) && f.accountRef) state.agyIsolatedAccount = f.accountRef;
       const fromDsh = isDshDraft(state);
       if (e.target.value === 'dsh') {
         if (fromDsh) return;
@@ -967,6 +967,7 @@ function bindMembers() {
     if (strategy[key]) state.strategy[strategy[key]] = e.target.value;
     else if (key === 'cxSandbox' || key === 'cxApproval')
       state.shared[key === 'cxSandbox' ? 'sandboxMode' : 'approvalPolicy'] = e.target.value;
+    else if (key === 'agyLoginMode') setAgyLogin(state, e.target.value);
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
     else state.form[key] = e.target.value;
     if (e.type === 'change' && (key !== 'defaultModel' || listedModel(state.form))) commitModel(state.form);
@@ -974,19 +975,10 @@ function bindMembers() {
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
+      if (usesAgyNative(state.form)) state.agyIsolatedAccount = state.form.accountRef;
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
     } else if (key === 'accountRef' && !usesAgyNative(state.form)) {
       state.form.configurationSource = 'native_tool';
-    }
-    if (key === 'agyLoginMode') setAgyLogin(state, e.target.value);
-    if (
-      key === 'carrier' &&
-      state.form.clientId === 'google' &&
-      state.form.carrier === 'acp' &&
-      state.form.agyLoginMode === 'local'
-    ) {
-      setAgyLogin(state, 'isolated');
-      state.form.agyLoginMode = undefined;
     }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
@@ -996,14 +988,25 @@ function bindMembers() {
       state.form.accountRef = '';
       state.form.cliEffort = '';
     }
+    if (key === 'clientId' || key === 'carrier') {
+      const f = state.form;
+      if (usesAgyNative(f)) setAgyLogin(state, f.agyLoginMode ?? 'isolated');
+      else if (f.clientId === 'google' && f.carrier === 'acp' && f.agyLoginMode === 'local')
+        setAgyLogin(state, 'isolated');
+    }
     if (!canFollowAccount(state.form)) delete state.form.accountBindingMode;
     render(true);
   }
   SET_AFTER['ss.draft.{k}'] = function (v, d) {
     const state = draft();
     state.form[memberFields[d.k]] = v;
-    if (d.k === 'agyOn' && v && !state.form.agyLoginMode) {
-      setAgyLogin(state, state.form.accountRef ? 'isolated' : 'local');
+    if (d.k !== 'agyOn') return;
+    const { accountRef, agyLoginMode } = state.form;
+    if (v) {
+      const hasOAuth = meta.accounts.some((a) => a.id === accountRef && eligibleAgyAccount(a));
+      setAgyLogin(state, agyLoginMode ?? (hasOAuth ? 'isolated' : 'local'));
+    } else if (agyLoginMode === 'local') {
+      setAgyLogin(state, 'isolated');
     }
   };
   INPUTS.md = change;

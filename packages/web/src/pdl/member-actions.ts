@@ -21,6 +21,7 @@ import {
   agyNativeCreationIssue,
   MEMBER_SETUP_ACCOUNTS_PATH,
   restoreAgyNativeCreationBinding,
+  usesAgyNative,
 } from '@/components/hub-cat-editor.agy';
 import { uploadAvatarAsset } from '@/components/hub-cat-editor.client';
 import {
@@ -376,7 +377,14 @@ export async function saveMember(
         { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) },
         accounts.providers,
       );
-  if (!baseline || (baseline.agyProfile?.loginMode === 'local' && value.agyLoginMode === 'isolated')) {
+  const changesIsolatedBinding =
+    usesAgyNative(value) &&
+    value.agyLoginMode !== 'local' &&
+    (baseline?.agyProfile?.carrier !== 'native' ||
+      baseline.agyProfile.loginMode === 'local' ||
+      value.accountRef !== (baseline.accountRef ?? '') ||
+      (value.configurationSource ?? 'managed_account') !== (baseline.configurationSource ?? 'managed_account'));
+  if (!baseline || changesIsolatedBinding) {
     const issue = agyNativeCreationIssue(value, accounts.providers);
     if (issue) throw new Error(issue);
   }

@@ -7292,9 +7292,19 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
 it.each(['sys:1', 'pkg:v2'])('switches AGY between local login and its saved isolated account in %s', async (theme) => {
   const meta = {
     ...advancedMemberMetadata(),
-    accounts: [{ id: 'work-agy', clientId: 'google', authType: 'oauth', displayName: 'Work AGY' }],
+    accounts: [
+      {
+        id: 'work-agy',
+        clientId: 'google',
+        authType: 'oauth',
+        displayName: 'Work AGY',
+        agy: {},
+        agyLoginStatus: 'ready',
+      },
+      { id: 'gemini', clientId: 'google', authType: 'oauth', displayName: 'Gemini', builtin: true },
+    ],
   };
-  meta.clients.find((client) => client.id === 'google')!.accounts.push('work-agy');
+  meta.clients.find((client) => client.id === 'google')!.accounts.push('work-agy', 'gemini');
   const { dom, w } = await boot(
     undefined,
     (data) => {
@@ -7319,14 +7329,14 @@ it.each(['sys:1', 'pkg:v2'])('switches AGY between local login and its saved iso
   try {
     w.eval('go("member-codex")');
     await w.__settled();
-    const changeLogin = (mode: string) => {
-      const select = w.document.getElementById('f-agyLogin');
+    const change = (id: string, value: string) => {
+      const select = w.document.getElementById(id);
       expect(select).not.toBeNull();
-      select.value = mode;
+      select.value = value;
       select.dispatchEvent(new w.Event('change', { bubbles: true }));
     };
     expect(w.document.getElementById('f-agyLogin').value).toBe('isolated');
-    changeLogin('local');
+    change('f-agyLogin', 'local');
     expect(w.eval('VM.member().form')).toMatchObject({
       configurationSource: 'native_tool',
       accountRef: '',
@@ -7334,11 +7344,62 @@ it.each(['sys:1', 'pkg:v2'])('switches AGY between local login and its saved iso
     });
     expect(w.document.getElementById('f-acc')).toBeNull();
     expect(w.document.getElementById('f-agyDirs')).toBeNull();
-    changeLogin('isolated');
+    change('f-via', 'acp');
+    expect(w.document.getElementById('f-agyLogin')).toBeNull();
+    expect(w.eval('VM.member().form')).toMatchObject({ configurationSource: 'managed_account', accountRef: 'gemini' });
+    change('f-via', 'cli');
+    expect(w.document.getElementById('f-agyLogin').value).toBe('local');
+    expect(w.eval('VM.member().form')).toMatchObject({ configurationSource: 'native_tool', accountRef: '' });
+    change('f-agyLogin', 'isolated');
     expect(w.eval('VM.member().form')).toMatchObject({
       configurationSource: 'managed_account',
       accountRef: 'work-agy',
       active: { account: true, agyRoot: true },
+    });
+    change('f-client', 'openai');
+    change('f-client', 'google');
+    expect(w.document.getElementById('f-agyLogin').value).toBe('isolated');
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'managed_account',
+      accountRef: 'work-agy',
+    });
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('uses local AGY when an existing Google API key cannot be used and explains the empty isolated account list', async () => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    accounts: [
+      { id: 'google-key', clientId: 'google', authType: 'api_key', displayName: 'Google API Key' },
+      { id: 'codex-oauth', clientId: 'openai', authType: 'oauth', displayName: 'Codex OAuth' },
+    ],
+  };
+  meta.clients.find((client) => client.id === 'google')!.accounts.push('google-key');
+  const { dom, w } = await boot(
+    undefined,
+    (data) => Object.assign(data.cats[0], { clientId: 'google', carrier: 'cli', accountRef: 'google-key' }),
+    undefined,
+    {},
+    (port) => {
+      const { action } = port;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    w.document.querySelector('[data-act="toggle"][data-k="agyOn"]').click();
+    expect(w.eval('VM.member().form')).toMatchObject({ configurationSource: 'native_tool', accountRef: '' });
+    const login = w.document.getElementById('f-agyLogin');
+    login.value = 'isolated';
+    login.dispatchEvent(new w.Event('change', { bubbles: true }));
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'managed_account',
+      accountRef: '',
+      accounts: [],
+      noAccount: true,
     });
   } finally {
     dom.window.close();

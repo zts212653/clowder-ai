@@ -471,6 +471,38 @@ it('creates the probed AGY member with its chosen model and effort using the loc
   expect(writes.at(-1)?.body).not.toHaveProperty('agyProfile.trustedWorkspaces');
 });
 
+it('validates a switch from another client to isolated AGY before sending a PATCH', async () => {
+  const cat = cats[0];
+  const form = {
+    ...initialState(cat),
+    clientId: 'google' as const,
+    carrier: 'cli' as const,
+    configurationSource: 'managed_account' as const,
+    agyNativeEnabled: true,
+    agyLoginMode: 'isolated' as const,
+    accountRef: '',
+    defaultModel: 'gemini-4-neon-xhigh',
+  };
+  await expect(saveMember(form, cat, 'rev-1')).rejects.toThrow('请为 AGY Native 选择可用的 Google OAuth 连接');
+  expect(writes).toEqual([]);
+});
+
+it('preserves nickname edits for an existing isolated AGY member with an implicit binding', async () => {
+  const model = 'gemini-4-neon-xhigh';
+  const cat = {
+    ...cats[0],
+    clientId: 'google' as const,
+    carrier: 'cli' as const,
+    accountRef: undefined,
+    defaultModel: model,
+    agyProfile: { enabled: true, carrier: 'native' as const, profileId: 'isolated', model },
+  };
+  await saveMember({ ...initialState(cat), nickname: 'New AGY nickname' }, cat, 'rev-1');
+  expect(writes).toEqual([
+    expect.objectContaining({ body: { nickname: 'New AGY nickname', expectedRevision: 'rev-1' } }),
+  ]);
+});
+
 it('writes member changes with revision and account-derived service tier, without a credential setting', async () => {
   const cat = cats[0],
     form = { ...initialState(cat), nickname: 'New', codexSpeed: 'fast' as const };
