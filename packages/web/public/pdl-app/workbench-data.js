@@ -370,8 +370,10 @@ function workbenchModels() {
         slot: 'ws.changes.file',
         diff: {
           mode: ui.diffMode,
+          path: f.path,
+          load: patch?.id === workspace.worktreeId && patch.path === f.path ? patch.load : 'idle',
           hunks:
-            patch?.id === workspace.worktreeId
+            patch?.id === workspace.worktreeId && patch.path === f.path
               ? patch.parsed
                   .filter((file) => file.path === f.path)
                   .flatMap((file) =>
@@ -388,11 +390,12 @@ function workbenchModels() {
       });
 
       return {
-        load: ui.reviewOpen ? native.load || git.load : git.load,
+        load: ui.reviewOpen ? native.load : '',
+        gitLoading: !ui.reviewOpen && (git.id !== workspace.worktreeId ||
+          (git.loads ? git.loads[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]] : git.load) === 'loading'),
         gitError:
           git.id === workspace.worktreeId && git.errors
-            ? git.errors[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]] ||
-              (ui.gitView === 'status' ? git.errors.diff : '')
+            ? git.errors[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]]
             : '',
         prChanges: ui.prTarget ? prChangesVM(ui.prTarget) : null,
         nativeTargets: native.nativeTargets,
@@ -425,6 +428,7 @@ function workbenchModels() {
         }),
         wt: picker,
         branch: wt?.branch,
+        baseBranch: g?.health?.baseBranch || 'main',
         drift: drift
           ? {
               available: drift.available,

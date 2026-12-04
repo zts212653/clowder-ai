@@ -1797,6 +1797,17 @@ function bindProject() {
     return projectTeam().cafeWsTeam;
   };
   const git = VM.git;
+  const gitFold = A.fold;
+  A.fold = function (d, el) {
+    const result = gitFold(d, el);
+    if (d.f === 'row' && ['staged', 'unstaged', 'untracked'].some(function (label) { return d.l === tc('wsCode.git.listId', label); }) && rowOpen(d.l, d.k)) {
+      const model = workbenchModels().git;
+      if (model.groups.some(function (group) { return d.l === tc('wsCode.git.listId', group.label) && group.items.some(function (row) { return row.path === d.k; }); }))
+        return chatAction('gitDiff', { path: d.k });
+    }
+    return result;
+  };
+  A.gitDiff = function (d) { return chatAction('gitDiff', d); };
   VM.git = function () {
     const model = git();
     return model

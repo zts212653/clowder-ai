@@ -32,6 +32,7 @@ export interface RuntimeDrift {
 }
 
 export interface GitHealthResult {
+  baseBranch?: string;
   isGitRepository?: boolean;
   staleBranches: StaleBranch[];
   worktrees: WorktreeHealth[];
