@@ -18,9 +18,7 @@ export const HELPER_READY = 'JOB_READY_HELPER_OUTSIDE';
 export const HELPER_TIMEOUT = 'JOB_FAILED_TIMEOUT';
 
 /** Shared C# interop; the helper and the query differ only in what they do with the handle. */
-const JOB_INTEROP = String.raw`
-Add-Type -TypeDefinition @'
-using System;
+export const WINDOWS_JOB_INTEROP_SOURCE = String.raw`using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
@@ -88,8 +86,8 @@ public static class ClowderJobInterop {
     return 0;
   }
 }
-'@
 `;
+const JOB_INTEROP = `Add-Type -TypeDefinition @'\n${WINDOWS_JOB_INTEROP_SOURCE}'@`;
 
 /** PowerShell single-quoted literal: only `'` needs doubling, so no injection surface remains. */
 function psLiteral(value: string): string {
