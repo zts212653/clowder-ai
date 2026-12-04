@@ -188,7 +188,7 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
   const options = { executionAccountProjectRoot: project, agyAccount: agy, auditContext };
   const session = { ...scope, cwd, executionAccount: frozen.executionAccount, hostOptions: options };
   const initial = { ...request, activationSignal: activation.signal, hostSession: session };
-  const signal = AbortSignal.timeout(45000);
+  const operationSignal = () => AbortSignal.any([t.signal, AbortSignal.timeout(45_000)]);
   const prepare = async (overrides: Partial<typeof initial> = {}, resume?: string) => {
     const req = { ...initial, ...overrides };
     const prepare = grant({ ...req, hostSession: { ...req.hostSession, resumeNativeSessionId: resume } })?.prepare;
@@ -199,11 +199,11 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
         instructions: req.hostSession.instructions,
         resumeNativeSessionId: resume,
       },
-      signal,
+      operationSignal(),
     );
   };
   const verifiedBindings: NativeSessionBinding[] = [];
-  const start = async (prompt: string, id?: string, turnSignal = signal) => {
+  const start = async (prompt: string, id?: string, turnSignal = operationSignal()) => {
     const run = grant({
       ...initial,
       action: 'startTurn',
@@ -272,9 +272,9 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
   grant({ ...reopened, action: 'release' });
   assert.equal((await prepare({}, 'fixture-agy-id')).nativeSessionId, 'fixture-agy-id');
   const cancellation = new AbortController();
-  const cancelled = (await start('hold-fixture', 'fixture-agy-id', AbortSignal.any([signal, cancellation.signal])))[
-    Symbol.asyncIterator
-  ]();
+  const cancelled = (
+    await start('hold-fixture', 'fixture-agy-id', AbortSignal.any([operationSignal(), cancellation.signal]))
+  )[Symbol.asyncIterator]();
   assert.equal((await cancelled.next()).value?.kind, 'record');
   cancellation.abort();
   assert.deepEqual((await cancelled.next()).value, { kind: 'exit', code: null });
