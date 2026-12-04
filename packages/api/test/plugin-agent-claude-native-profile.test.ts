@@ -64,6 +64,7 @@ async function fixture(t: TestContext, login: 'none' | 'stored' | 'user-settings
   if (login === 'stored') await writeFile(credentials, '{}');
   if (login !== 'stored' && login !== 'none') await writeFile(userSettings, '{}');
   const previous = {
+    CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
     CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
     ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
@@ -443,9 +444,16 @@ test(
     assert.equal(await claudeNativeWorkspaceSettings(h.profile, cwd, false, signal), 'workspace_unsafe');
     assert.equal(await claudeNativeWorkspaceSettings(h.profile, cwd, true, signal), 'user_locked');
     await writeFile(h.userSettings, JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'offline-fixture-only' } }));
-    const options = { ...h.options, projectRoot: cwd, cwd };
+    const projectRoot = join(h.root, 'runtime-config');
+    await mkdir(projectRoot);
+    process.env.CAT_CAFE_CONFIG_ROOT = projectRoot;
+    const options = { ...h.options, projectRoot, cwd };
     const scope = await createWindowsProviderHostScope({ execution, dataDir: h.state });
     try {
+      await assert.rejects(
+        prepareClaudeNativeProfileLease({ ...options, projectRoot: h.state }, scope, signal),
+        /active account directory identity changed/,
+      );
       const lease = await prepareClaudeNativeProfileLease(options, scope, signal);
       assert.ok(lease.ok);
       const locked = (path: string) =>

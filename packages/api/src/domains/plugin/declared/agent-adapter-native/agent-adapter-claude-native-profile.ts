@@ -3,7 +3,9 @@ import { addAbortListener } from 'node:events';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
+import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import {
@@ -232,9 +234,19 @@ export async function prepareClaudeNativeProfileLease(
     return policy;
   };
   const sources = await currentSettingsSources(signal);
-  if (sources === 'user_locked' && (!directory || !samePath(project, working)))
-    rejected('workspace identity is unavailable');
+  if (sources === 'user_locked' && !directory) rejected('workspace identity is unavailable');
   const lockedDirectory = sources === 'user_locked' ? directory : undefined;
+  // The account belongs to the Host's active configuration root. A thread
+  // can work on a different volume without transferring that authority.
+  const accountDirectory =
+    lockedDirectory && !samePath(project, working) ? windowsWorkingDirectory(project) : undefined;
+  const assertAccountDirectory = () => {
+    if (!accountDirectory) return;
+    const active = resolveActiveProjectRoot();
+    if (!samePath(active, project) || !isDeepStrictEqual(windowsWorkingDirectory(active), accountDirectory))
+      rejected('active account directory identity changed');
+  };
+  assertAccountDirectory();
   const userOnly = sources === 'user' || sources === 'user_locked';
   // Reserve the final SDK host during auth probes. Each probe also holds its
   // own cwd before it can read the profile, including if the final host exits.
@@ -242,15 +254,9 @@ export async function prepareClaudeNativeProfileLease(
   if (lockedDirectory && sdkHost) await sdkHost.holdWorkingDirectory(lockedDirectory, signal);
   const assertSettingsSources = async (checkSignal: AbortSignal) => {
     if ((await currentSettingsSources(checkSignal)) !== sources) rejected('workspace settings changed');
-    if (lockedDirectory) {
-      const actual = windowsWorkingDirectory(working);
-      if (
-        actual.volume !== lockedDirectory.volume ||
-        actual.file !== lockedDirectory.file ||
-        actual.path !== lockedDirectory.path
-      )
-        rejected('workspace identity changed');
-    }
+    assertAccountDirectory();
+    if (lockedDirectory && !isDeepStrictEqual(windowsWorkingDirectory(working), lockedDirectory))
+      rejected('workspace identity changed');
   };
   const baseEnv = Object.fromEntries(systemKeys.map((key) => [key, process.env[key]]));
   const env = {
@@ -309,6 +315,7 @@ export async function prepareClaudeNativeProfileLease(
       project.toLowerCase(),
       working.toLowerCase(),
       ...(lockedDirectory ? [lockedDirectory.volume, lockedDirectory.file] : []),
+      ...(accountDirectory ? [accountDirectory.volume, accountDirectory.file] : []),
       profile.toLowerCase(),
       generation,
       id.toLowerCase(),
