@@ -46,6 +46,29 @@ test('adapter admission requires a complete, versioned executable declaration', 
   );
 });
 
+test('V1 adapter metadata is verified at admission without accepting a second session protocol', () => {
+  const runtime = { transport: 'builtin', entrypoint: 'entrypoint.mjs' };
+  const legacy = {
+    ...declaration,
+    protocolVersion: 1,
+    operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'modelCatalog'],
+  };
+  assert.equal(packageCapabilityRejection({ runtime }, undefined, '.', undefined, legacy), undefined);
+  assert.match(packageCapabilityRejection({}, undefined, '.', undefined, legacy), /executable/);
+  assert.match(
+    packageCapabilityRejection({ runtime }, undefined, '.', declaration, legacy),
+    /two agent contribution protocols/,
+  );
+  assert.match(
+    packageCapabilityRejection({ runtime }, undefined, '.', undefined, { ...legacy, protocolVersion: 2 }),
+    /Unsupported Agent adapter protocol version/,
+  );
+  assert.match(
+    packageCapabilityRejection({ runtime }, undefined, '.', undefined, { ...legacy, operations: ['describe'] }),
+    /Invalid Agent adapter declaration/,
+  );
+});
+
 test(
   'a Manager-installed adapter supplies dynamic options, account plans and a lifecycle-fenced session',
   { timeout: 90_000 },

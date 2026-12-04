@@ -1,14 +1,11 @@
 import { addAbortListener } from 'node:events';
 import {
-  AGENT_ADAPTER_DECLARATION_FILE,
   type AgentAccessDetection,
   agentAccessModelCatalogSchema,
-  parseAgentAdapterDeclaration,
   parseAgentAdapterDetection,
 } from '@clowder-ai/agent-contract';
 import { dshDesktopL0Compatibility, findDshDesktopCommands } from '../../../utils/dsh-desktop-launch.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
-import type { VerifiedPluginPackageLocator } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
@@ -38,13 +35,11 @@ async function findDesktop() {
 
 export function createOfficialDshAdapter({
   inventory,
-  packages,
   runtime,
   locateDesktop = findDesktop,
 }: {
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>;
-  packages: Pick<VerifiedPluginPackageLocator, 'readInstalledStaticFile'>;
-  runtime: Pick<ModulePluginRuntime, 'invoke' | 'operationActivationSignal'>;
+  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'invoke' | 'operationActivationSignal'>;
   locateDesktop?: typeof findDesktop;
 }) {
   async function trustedInstallation() {
@@ -89,14 +84,8 @@ export function createOfficialDshAdapter({
       );
     };
 
-    const declared = await packages.readInstalledStaticFile?.(
-      instance.packageDigest,
-      () => AGENT_ADAPTER_DECLARATION_FILE,
-    );
-    if (declared?.manifest.pluginId !== dshPluginId || !declared.bytes || !(await isCurrent()))
-      return { ownsDesktop: true } as const;
-    const declaration = parseAgentAdapterDeclaration(JSON.parse(declared.bytes.toString('utf8')));
-    if (!declaration.success || declaration.data.id !== contributionId) return { ownsDesktop: true } as const;
+    const declaration = runtime.agentAdapterV1(instance.pluginInstanceId, instance.packageDigest);
+    if (declaration?.id !== contributionId || !(await isCurrent())) return { ownsDesktop: true } as const;
     const invoke = async (
       action: 'detect' | 'modelCatalog',
       input: Readonly<Record<string, unknown>>,
@@ -168,7 +157,7 @@ export function createOfficialDshAdapter({
       },
       isCurrent,
       async modelCatalog(input: Readonly<Record<string, unknown>>, request: AbortSignal) {
-        if (!declaration.data.operations.includes('modelCatalog')) return;
+        if (!declaration.operations.includes('modelCatalog')) return;
         return agentAccessModelCatalogSchema.parse(await invoke('modelCatalog', input, request));
       },
     } as const;

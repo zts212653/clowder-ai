@@ -749,7 +749,7 @@ export function createDormantPluginRuntimeComposition(
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
     agentAdapters,
-    officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, packages, runtime: moduleRuntime }),
+    officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, runtime: moduleRuntime }),
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),

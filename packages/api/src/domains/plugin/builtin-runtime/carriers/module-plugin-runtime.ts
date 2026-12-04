@@ -1,4 +1,8 @@
 import {
+  type AgentAdapterDeclaration as AgentAdapterV1Declaration,
+  parseAgentAdapterDeclaration,
+} from '@clowder-ai/agent-contract';
+import {
   isPluginDeliveryInput,
   isPluginDeliveryReceipt,
   type PluginDeliveryInput,
@@ -56,7 +60,10 @@ import {
   type ResolvedConfigurationField,
   resolveManifestConfiguration,
 } from '../../manifest-configuration-projection.js';
-import { readPackageAgentAdapterDeclaration } from '../../read-package-capabilities.js';
+import {
+  readPackageAgentAdapterDeclaration,
+  readPackageAgentAdapterV1Declaration,
+} from '../../read-package-capabilities.js';
 import type { BundledPluginRuntime } from './bundled-runtime-carrier.js';
 import { snapshotModuleAuthority } from './module-authority-snapshot.js';
 import {
@@ -185,6 +192,7 @@ export interface ModulePluginRuntimeOptions {
 
 interface LoadedModule {
   readonly agentAdapter?: AgentAdapterDeclaration;
+  readonly agentAdapterV1?: AgentAdapterV1Declaration;
   readonly packageRecord: ExecutablePluginPackageRecord;
   readonly packageDigest: string;
   readonly manifest: PluginManifest;
@@ -324,7 +332,13 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       const { entrypoint } = await verifyPackageEntrypoint(packageRecord, located);
       // Keep executable admission adjacent to sending the verified private path to the worker.
       await located.verifyIntegrity();
-      const rawAdapter = await readPackageAgentAdapterDeclaration(located.rootDir);
+      const [rawAdapter, rawAdapterV1] = await Promise.all([
+        readPackageAgentAdapterDeclaration(located.rootDir),
+        readPackageAgentAdapterV1Declaration(located.rootDir),
+      ]);
+      const adapterV1 = rawAdapterV1 === undefined ? undefined : parseAgentAdapterDeclaration(rawAdapterV1);
+      if (adapterV1?.success === false)
+        throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Invalid Agent adapter declaration');
       const adapter = rawAdapter === undefined ? undefined : agentAdapterDeclaration.parse(rawAdapter);
       await located.verifyIntegrity();
       const loadedExecution = await loadExecutionDefinition<PluginModuleDefinitionShape>(
@@ -485,7 +499,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       }
       activation = candidate;
       assertActivation();
-      const missingOperation = adapter?.operations.find(
+      const missingOperation = (adapter ?? adapterV1?.data)?.operations.find(
         (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
       );
       if (missingOperation)
@@ -495,6 +509,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
         );
       this.#loaded.set(pluginInstanceId, {
         agentAdapter: adapter,
+        agentAdapterV1: adapterV1?.data,
         packageRecord,
         located,
         definition: plugin,
@@ -774,6 +789,11 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
   agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterDeclaration | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
     if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapter;
+  }
+
+  agentAdapterV1(pluginInstanceId: string, packageDigest: string): AgentAdapterV1Declaration | undefined {
+    const loaded = this.#loaded.get(pluginInstanceId);
+    if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapterV1;
   }
 
   completion(pluginInstanceId: string): Promise<Error | undefined> | undefined {

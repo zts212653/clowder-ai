@@ -40,6 +40,11 @@ test('a catalogue-installed V1 DSH Worker owns discovery and grants setup only w
   const entrypoint = `
     export default { create() { return { start() { return {
       actions: {
+        describe() { return { protocolVersion: 1, title: 'Fixture Desktop' }; },
+        openSession() { throw Error('unexpected fixture execution'); },
+        startTurn() { throw Error('unexpected fixture execution'); },
+        cancel() { throw Error('unexpected fixture execution'); },
+        release() { throw Error('unexpected fixture execution'); },
         async detect({ refresh }, { signal, nativeRuntime }) {
           if (nativeRuntime.openProcess || !nativeRuntime.inspect || typeof refresh !== 'boolean')
             throw Error('unexpected detection authority');
@@ -105,7 +110,6 @@ test('a catalogue-installed V1 DSH Worker owns discovery and grants setup only w
   });
   const adapter = createOfficialDshAdapter({
     inventory: runtime.inventoryStore,
-    packages: runtime.packages,
     runtime: worker,
     locateDesktop: async () => ({
       command,
