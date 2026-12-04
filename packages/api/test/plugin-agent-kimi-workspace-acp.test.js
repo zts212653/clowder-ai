@@ -8,6 +8,8 @@ import { SessionImplementationRegistry } from '../dist/domains/cats/services/age
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { resolveKimiV1Grant } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { readWindowsJobNamesLinkedTo } from '../dist/utils/windows-job-execution-links.js';
+import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../dist/utils/windows-job-owner.js';
 import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
 
 const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
@@ -18,11 +20,15 @@ const model = 'owned-kimi-model';
 
 const fixtureSource = [
   'const {createInterface}=require("node:readline");',
-  'const {writeFileSync}=require("node:fs");',
+  'const {appendFileSync,existsSync,writeFileSync}=require("node:fs");',
   'const {join}=require("node:path");',
   'const native="' + nativeId + '";',
   'const model="' + model + '";',
   'if(process.argv[2]!=="acp") process.exit(7);',
+  'if(process.platform==="win32"){',
+  '  const descendant=require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>{},90000)"],{stdio:"ignore",windowsHide:true});',
+  '  writeFileSync(join(process.env.KIMI_CODE_HOME,"descendant-pid"),String(descendant.pid));',
+  '}',
   'const send = value => process.stdout.write(JSON.stringify({jsonrpc:"2.0",...value})+"\\n");',
   'let server;',
   'createInterface({input:process.stdin}).on("line", async line => {',
@@ -31,8 +37,8 @@ const fixtureSource = [
   '  try {',
   '    if(method==="initialize"){send({id,result:{protocolVersion:1,agentCapabilities:{loadSession:true,mcpCapabilities:{http:true}}}});return;}',
   '    if(method==="session/new" || method==="session/load"){',
-  '      if(method==="session/load" && params.sessionId!==native)throw new Error("Unknown native session");',
-  '      writeFileSync(join(process.env.KIMI_CODE_HOME,"method-"+method.slice(8)), "fixture");',
+  '      if(method==="session/load" && (params.sessionId!==native || existsSync(join(process.env.KIMI_CODE_HOME,"forget-native")))) throw new Error("Unknown native session");',
+  '      appendFileSync(join(process.env.KIMI_CODE_HOME,"method-"+method.slice(8)), "fixture");',
   '      [server]=params.mcpServers;',
   '      if(server.name!=="clowder-workspace" || new URL(server.url).hostname!=="127.0.0.1")throw new Error("Unscoped tool");',
   '      send({id,result:{sessionId:native,configOptions:[{id:"model",type:"select",name:"Model",currentValue:model,options:[{value:model,name:model}]}]}});',
@@ -104,6 +110,13 @@ test(
     const member = new RegisteredSessionAgentService({ catId, ref, registry });
     t.after(() => member.releaseAll('test finished'));
     const decisions = [];
+    const windowsJobs = new Map();
+    const assertRetired = async (job) => {
+      const { record, descendantPid } = job;
+      assert.equal((await queryWindowsJobStopEvidence(record)).verdict, 'absent');
+      assert.throws(() => process.kill(descendantPid, 0), { code: 'ESRCH' });
+      assert.ok(!readWindowsJobOwnerRecords(state).records.some(({ jobName }) => jobName === record.jobName));
+    };
     let allow = false;
     const launch = {
       hostSessionId: 'durable-owned-fixture',
@@ -123,6 +136,22 @@ test(
       runtimeInteractionPort: {
         async request(prompt) {
           decisions.push({ owner: prompt.owner, data: JSON.parse(prompt.description) });
+          if (process.platform === 'win32') {
+            const { invocationId } = prompt.owner;
+            const names = readWindowsJobNamesLinkedTo(invocationId, state);
+            assert.equal(names?.length, 1);
+            const { records, invalidPaths } = readWindowsJobOwnerRecords(state);
+            assert.deepEqual(invalidPaths, []);
+            const record = records.find(({ jobName }) => jobName === names[0]);
+            assert.ok(record, 'the active execution references its durable Job owner');
+            const evidence = await queryWindowsJobStopEvidence(record);
+            assert.equal(evidence.verdict, 'present', evidence.reason);
+            assert.ok(evidence.activeProcesses >= 3, 'the Job owns the host and provider tree');
+            const descendantPid = Number(await readFile(join(home, 'descendant-pid'), 'utf8'));
+            assert.ok(descendantPid > 0);
+            assert.equal(process.kill(descendantPid, 0), true);
+            windowsJobs.set(invocationId, { record, descendantPid });
+          }
           return { kind: 'decision', decisionId: allow ? 'allow' : 'deny' };
         },
       },
@@ -130,7 +159,12 @@ test(
     const input = { path: 'created.txt', content: 'exact bytes' };
     const invoke = (invocationId, sessionId) =>
       Array.fromAsync(
-        member.invoke(JSON.stringify(input), { ...launch, invocationId, ...(sessionId ? { sessionId } : {}) }),
+        member.invoke(JSON.stringify(input), {
+          ...launch,
+          auditContext: { ...launch.auditContext, invocationId },
+          invocationId,
+          ...(sessionId ? { sessionId } : {}),
+        }),
       );
     const declined = await invoke('initial-deny');
     assert.equal(declined.at(-1)?.errorCode, undefined, declined.find(({ type }) => type === 'error')?.error);
@@ -138,32 +172,58 @@ test(
     assert.equal(oldId, nativeId);
     assert.equal(await readFile(join(home, 'method-new'), 'utf8'), 'fixture');
     await assert.rejects(readFile(join(work, input.path)), { code: 'ENOENT' });
+    const warm = await invoke('warm-deny', oldId);
+    assert.equal(warm.at(-1)?.errorCode, undefined, warm.find(({ type }) => type === 'error')?.error);
+    assert.equal(warm.at(-1)?.metadata?.sessionId, nativeId);
+    await assert.rejects(readFile(join(home, 'method-load')), { code: 'ENOENT' });
+    const originalJob = windowsJobs.get('initial-deny');
+    if (process.platform === 'win32') {
+      assert.ok(originalJob);
+      assert.deepEqual(windowsJobs.get('warm-deny'), originalJob, 'ordinary turns reuse the same resident Job');
+      assert.deepEqual(readWindowsJobNamesLinkedTo('initial-deny', state), []);
+      assert.deepEqual(readWindowsJobNamesLinkedTo('warm-deny', state), []);
+      assert.equal((await queryWindowsJobStopEvidence(originalJob.record)).verdict, 'present');
+    }
     await member.releaseAll('verify durable reopen');
+    if (originalJob) await assertRetired(originalJob);
     allow = true;
     const resumed = await invoke('exact-resume', oldId);
     assert.equal(resumed.at(-1)?.errorCode, undefined, resumed.find(({ type }) => type === 'error')?.error);
     assert.equal(resumed.at(-1)?.metadata?.sessionId, nativeId);
     assert.equal(await readFile(join(home, 'method-load'), 'utf8'), 'fixture');
     assert.equal(await readFile(join(work, input.path), 'utf8'), input.content);
+    const resumedJob = windowsJobs.get('exact-resume');
+    if (originalJob) {
+      assert.ok(resumedJob);
+      assert.notEqual(resumedJob.record.jobName, originalJob.record.jobName, 'cold resume owns a new Job');
+    }
     const afterRevocation = { path: 'revoked.txt', content: 'never write' };
     const revoked = await Array.fromAsync(
       member.invoke(JSON.stringify(afterRevocation), {
         ...launch,
         sessionId: oldId,
         invocationId: 'revoked-workspace-grant',
+        auditContext: { ...launch.auditContext, invocationId: 'revoked-workspace-grant' },
         executionPreferences: { ...launch.executionPreferences, workspaceWriteApproval: undefined },
       }),
     );
     assert.ok(revoked.at(-1)?.errorCode, 'an ACP session cannot keep approved tools after revocation');
     await assert.rejects(readFile(join(work, afterRevocation.path)), { code: 'ENOENT' });
-    assert.equal(decisions.length, 2);
-    assert.deepEqual(
-      decisions.map(({ data }) => data),
-      [
-        { target: join(work, input.path), content: input.content },
-        { target: join(work, input.path), content: input.content },
-      ],
-    );
+    assert.equal(decisions.length, 3);
+    assert.ok(decisions.every(({ data }) => data.target === join(work, input.path) && data.content === input.content));
+    await member.releaseAll('verify final resident Job retirement');
+    if (resumedJob) await assertRetired(resumedJob);
+    await writeFile(join(home, 'forget-native'), 'fixture');
+    const unavailable = await invoke('missing-exact-resume', oldId);
+    assert.ok(unavailable.at(-1)?.errorCode, 'a missing exact native ID fails closed');
+    assert.equal(await readFile(join(home, 'method-new'), 'utf8'), 'fixture', 'failure cannot create a successor');
+    if (resumedJob) {
+      assert.deepEqual(readWindowsJobNamesLinkedTo('missing-exact-resume', state), []);
+      assert.deepEqual(readWindowsJobOwnerRecords(state), { records: [], invalidPaths: [] });
+      t.diagnostic(
+        'Windows: active links covered the resident Job and live descendant; cold resume allocated a new Job; both retired with native absence.',
+      );
+    }
     assert.ok(
       decisions.every(
         ({ owner }) => owner.userId === 'owner' && owner.threadId === 'owner-thread' && owner.catId === catId,

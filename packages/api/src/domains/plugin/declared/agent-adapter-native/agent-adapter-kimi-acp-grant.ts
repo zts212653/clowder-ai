@@ -9,6 +9,8 @@ import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/AcpChildLauncher.js';
+import { createWindowsResidentAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/windows-resident-acp-client.js';
+import type { AuditContext } from '../../../cats/services/types.js';
 import { kimiAdapter } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
@@ -39,6 +41,8 @@ interface Launch {
   thread: string;
   id?: string;
   mcp: Awaited<ReturnType<typeof openKimiWorkspaceMcp>>;
+  openingAudit: AuditContext;
+  resident?: ReturnType<typeof createWindowsResidentAcpClient>;
   turn?: { options: Options; signal: AbortSignal; cancelTurn(): void };
 }
 const activations = new WeakMap<
@@ -53,6 +57,8 @@ function workspaceClientState(activation: AbortSignal) {
   const runtime = createAgentAdapterAcpRuntime(async ({ hostSessionId, resumeNativeSessionId }, signal) => {
     const launch = launches.get(hostSessionId);
     if (!launch) throw new Error('Kimi workspace session is unavailable');
+    await launch.resident?.client.close();
+    signal.throwIfAborted();
     const current = await resolveKimiAdapterAccount(launch.projectRoot, undefined, launch.model);
     if (current.authType !== 'native_tool' || current.revision !== launch.accountRevision)
       throw new Error('Kimi account has changed');
@@ -63,7 +69,7 @@ function workspaceClientState(activation: AbortSignal) {
         .filter((key) => process.env[key])
         .map((key) => [key, process.env[key]]),
     );
-    const client = new AcpClient({
+    const config: ConstructorParameters<typeof AcpClient>[0] = {
       command,
       args: ['acp'],
       cwd: launch.root,
@@ -90,7 +96,18 @@ function workspaceClientState(activation: AbortSignal) {
             : undefined;
         respond(choice ? { optionId: choice.optionId } : { cancelled: true });
       },
-    });
+    };
+    const audit = launch.turn?.options.auditContext ?? launch.openingAudit;
+    const resident =
+      process.platform === 'win32'
+        ? createWindowsResidentAcpClient(
+            config,
+            { ...audit, executionId: audit.executionId ?? audit.invocationId },
+            signal,
+          )
+        : undefined;
+    launch.resident = resident;
+    const client = resident?.client ?? new AcpClient(config);
     return {
       client,
       cwd: launch.root,
@@ -111,6 +128,7 @@ function workspaceClientState(activation: AbortSignal) {
         )
           throw new Error('Kimi workspace session or model does not match');
         launch.id = id;
+        if (!launch.turn) resident?.finishExecution(audit.invocationId);
         return { sessionId: id };
       },
     };
@@ -265,7 +283,7 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
             },
           });
         });
-        const launch = {
+        const launch: Launch = {
           root,
           projectRoot,
           workspace,
@@ -274,6 +292,7 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
           model,
           owner: audit.userId,
           thread: audit.threadId,
+          openingAudit: audit,
           mcp,
         };
         launches.set(key, launch);
@@ -327,10 +346,15 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
         return (async function* () {
           launch.turn = { options, signal: active, cancelTurn: () => turnAbort.abort('provider_cancelled') };
           try {
+            launch.resident?.linkExecution({ ...audit, executionId: audit.executionId ?? audit.invocationId });
             yield* await runtime.prompt({ hostSessionId: key, prompt: input.prompt }, active);
           } finally {
+            const cancelled = active.aborted;
             turnAbort.abort('turn_ended');
             launch.turn = undefined;
+            const resident = launch.resident;
+            if (resident && (cancelled || !resident.client.isSafeForSingleFlightReuse)) await resident.client.close();
+            else resident?.finishExecution(audit.invocationId);
           }
         })();
       },
@@ -343,6 +367,7 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
         if (action !== 'release' || id !== scope.sessionId) return;
         const launch = launches.get(key);
         launches.delete(key);
+        launch?.turn?.cancelTurn();
         launch?.mcp.close();
         await runtime.release(key);
       },
