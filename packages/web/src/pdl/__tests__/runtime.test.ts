@@ -1581,6 +1581,58 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('does not redraw a thread action that has already committed the target conversation', async () => {
+    const { dom, w, port, data, action, errors } = await boot(undefined, (data) => {
+      data.threads.push({ ...data.threads[0], id: 'other-thread' });
+    });
+    try {
+      await w.__settled();
+      const update = () => {
+        port.threadId = data.threadId;
+        port.data = { ...port.data, chat: fixtureInput(data).chat };
+        port.sidebarData = fixtureSidebar(data);
+        w.clowderChat.update(port);
+      };
+      action.mockImplementation(async (name, args) => {
+        if (name === 'thread' && data.threadId !== args.id) {
+          data.threadId = args.id;
+          update();
+        }
+        return undefined;
+      });
+      w.eval(`
+        window.threadActionRenders = [];
+        var originalThreadActionRender = render;
+        window.render = function (keep) {
+          window.threadActionRenders.push([S.thread, keep]);
+          return originalThreadActionRender(keep);
+        };
+      `);
+      await w.eval("A.thread({id: 'other-thread'})");
+      await w.__settled();
+      expect(w.threadActionRenders).toEqual([['other-thread', false]]);
+
+      const composer = w.document.getElementById('chat-input');
+      composer.focus();
+      data.messages[1] = { ...data.messages[1], content: 'Later update for the selected conversation' };
+      update();
+      await w.__settled();
+      expect(w.threadActionRenders).toEqual([
+        ['other-thread', false],
+        ['other-thread', true],
+      ]);
+      expect(w.document.querySelector('[data-mid="reply-1"]').textContent).toContain('Later update');
+      expect(w.document.activeElement).toBe(composer);
+
+      await w.eval("A.thread({id: 'other-thread'})");
+      expect(w.threadActionRenders.at(-1)).toEqual(['other-thread', true]);
+      expect(w.threadActionRenders).toHaveLength(3);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('r3b36 work more uses the held work source and ready widget HTML', async () => {
     const reviews = contentRuntimeReviews(),
       widget = {

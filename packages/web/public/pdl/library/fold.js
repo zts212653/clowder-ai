@@ -47,16 +47,29 @@ function foldLines(el) {
 }
 /* 量折叠（折叠组件自己的事）：只在折叠块出现或尺寸变化时量（ResizeObserver），不插 DOM、不每次渲染全局扫。
    新出现的折叠块由引擎的进树通知交过来（frame.js treeMatch），不扫页面。middle 量出切口位置写成 CSS 变量；bottom 只判断够不够长 */
-function foldMeasure(el) {
+function foldWriteNow(write) { write(); }
+function foldCanBatch(el) {
+  return el.dataset.open !== 'true' && !el.parentElement?.closest('[data-fold]') && !el.querySelector('[data-fold]');
+}
+function foldMeasure(el, commit = foldWriteNow) {
+  if (!el.isConnected) return;
+  /* 展开态可能临时改截断，嵌套折叠的测量可能依赖父级；两者沿用原来的同步顺序。 */
+  if (commit !== foldWriteNow && !foldCanBatch(el)) commit = foldWriteNow;
   if (el.dataset.fold === 'middle') {
     const head = el.querySelector(':scope > .fold-head'); if (!head) return;
     const lh = parseFloat(getComputedStyle(head).lineHeight) || 26, ls = foldLines(head), n = ls.length;
-    if (n < FOLD_HEAD + FOLD_TAIL + FOLD_MIN_HIDDEN) { el.dataset.foldable = '0'; return; }
+    if (n < FOLD_HEAD + FOLD_TAIL + FOLD_MIN_HIDDEN) {
+      commit(function () { if (el.dataset.foldable !== '0') el.dataset.foldable = '0'; });
+      return;
+    }
     const cut = ls[FOLD_HEAD - 1] + lh / 2, from = ls[n - FOLD_TAIL] - lh / 2, end = ls[n - 1] + lh / 2;
-    el.style.setProperty('--flh', lh + 'px'); el.style.setProperty('--fh', Math.round(cut) + 'px'); el.style.setProperty('--fs', Math.round(from) + 'px'); el.style.setProperty('--ft', Math.round(end - from) + 'px');
     const tg = el.querySelector(':scope > .fold-tg'), hid = n - FOLD_HEAD - FOLD_TAIL, lab = el.dataset.open === 'true' ? tc('fold.collapseMiddle') : tc('fold.expandMiddleN', hid);
-    if (tg && tg.getAttribute('aria-label') !== lab) { tg.setAttribute('aria-label', lab); tg.dataset.tip = lab; }
-    el.dataset.foldable = '1'; return;
+    commit(function () {
+      el.style.setProperty('--flh', lh + 'px'); el.style.setProperty('--fh', Math.round(cut) + 'px'); el.style.setProperty('--fs', Math.round(from) + 'px'); el.style.setProperty('--ft', Math.round(end - from) + 'px');
+      if (tg && tg.getAttribute('aria-label') !== lab) { tg.setAttribute('aria-label', lab); tg.dataset.tip = lab; }
+      if (el.dataset.foldable !== '1') el.dataset.foldable = '1';
+    });
+    return;
   }
   if (el.dataset.unit === 'item') return;   /* 列表：折不折在画的时候按项数定好了，不量 */
   const inner = el.querySelector(':scope > .fold-in'); if (!inner) return;
@@ -64,9 +77,11 @@ function foldMeasure(el) {
   const tmp = el.dataset.open === 'true'; if (tmp) el.setAttribute('data-measure', '');
   const f = inner.scrollHeight > inner.clientHeight + 1 ? '1' : '0';
   if (tmp) el.removeAttribute('data-measure');
-  if (el.dataset.foldable !== f) el.dataset.foldable = f;
+  commit(function () { if (el.dataset.foldable !== f) el.dataset.foldable = f; });
 }
-treeMatch('[data-fold]', foldMeasure, true);   /* 进树通知：折叠块进了文档、或尺寸变了，量一次 */
+treeMatch('[data-fold]', foldMeasure, true, function (el) {
+  return el.dataset.fold === 'bottom' && foldCanBatch(el) ? el : Symbol();
+}, true);   /* 进树通知：折叠块进了文档、或尺寸变了，量一次 */
 /* 本地更新记版本时：把折叠块上的测量结果去掉、开关换回刚画出来的样子 */
 LOCAL_NORM.push(function (root) {
   root.querySelectorAll('[data-fold]').forEach(function (f) {

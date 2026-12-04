@@ -420,11 +420,12 @@ function anchorApply(sc, a) {
 const ANCHOR_SELF = new WeakMap();
 /* 内容变了（进树、尺寸变化：引擎唯一的进树通知 treeMatch 交过来）：按变化前取的锚点还原，再取新的锚点。
    取锚点之后滚动位置被别人改过（脚本滚动还没来得及取）：那是新的位置，不按旧锚点挪，重新取 */
-function anchorKeep(sc) {
+function anchorKeep(sc, pendingCaptures) {
   if (!sc || !sc.isConnected) return;
   const a = ANCHOR.get(sc);
   if (a && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
-  ANCHOR.set(sc, anchorTake(sc));
+  if (pendingCaptures) pendingCaptures.add(sc);
+  else ANCHOR.set(sc, anchorTake(sc));
 }
 /* 用户点了一个东西（展开、打开、收起……）就是用户在操作这个区：和用户滚动一样，贴底的区不再跟着往下走，被点的节点是锚点——它不动，变化往它下面长。
    锚点是它所在滚动区里它和它带身份的祖先（它没了就由祖先接着）；用户再滚动时重新按窗口取（滚回底部就又跟着往下） */

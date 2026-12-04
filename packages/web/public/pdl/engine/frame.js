@@ -29,10 +29,27 @@ window.__settled = function () {
   }); });
 };
 /* 按选择器取进树的元素（同一个钩子的通用写法）：加进来的子树里（含它自己）匹配 sel 的元素交给 fn；resize 时再挂一个 ResizeObserver（尺寸变了再交一次）。
-   需要量自己尺寸的组件（折叠、排队胶囊）用它登记；引擎不认它们 */
-function treeMatch(sel, fn, resize) {
-  const ro = resize ? new ResizeObserver(function (es) { es.forEach(function (e) { if (e.target.isConnected) fn(e.target); }); }) : null;
-  treeIn(function (ns) { ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); fn(el); }); }); });
+   需要量自己尺寸的组件（折叠、排队胶囊）用它登记；引擎不认它们。
+   多个节点共用同一个布局目标时，可用 keyOf 在每批通知里只处理该目标一次。
+   batchWrites 让回调登记的写入在本批测量全部完成后同步执行。 */
+function treeMatch(sel, fn, resize, keyOf, batchWrites) {
+  function batch(visit) {
+    const seen = keyOf && new Set(), writes = batchWrites && [];
+    const commit = writes ? function (write) { writes.push(write); } : null;
+    visit(function (el) {
+      if (seen) { const key = keyOf(el); if (seen.has(key)) return; seen.add(key); }
+      if (commit) fn(el, commit); else fn(el);
+    });
+    if (writes) writes.forEach(function (write) { write(); });
+  }
+  const ro = resize ? new ResizeObserver(function (es) {
+    batch(function (notify) { es.forEach(function (e) { if (e.target.isConnected) notify(e.target); }); });
+  }) : null;
+  treeIn(function (ns) {
+    batch(function (notify) {
+      ns.forEach(function (n) { (n.matches(sel) ? [n] : []).concat(Array.prototype.slice.call(n.querySelectorAll(sel))).forEach(function (el) { if (ro) ro.observe(el); notify(el); }); });
+    });
+  });
 }
 /* 视口附近（数据流的时机，和 onRender 并列，规则见 core.js onRender 上面的注释）：nearView(sel, fn)——滚动区里匹配 sel 的节点
    进入 / 离开“可见区上下各 --near-rows 行”（行模数 --row-h-1）时交给 fn(el, true / false)；一开始就不在附近的不通知。
@@ -57,7 +74,8 @@ function nearView(sel, fn) {
   document.querySelectorAll(sel).forEach(watch);   /* 登记时已经在页面上的也看 */
 }
 /* 滚动区的锚点（规则见 core.js anchorTake）：滚动区里的内容进树或尺寸变了，按窗口的锚点还原——所有局部变化（一条消息重画、流式输出、展开收起、图片读完）走这一处 */
-treeMatch('.scroll > *', function (el) { anchorKeep(el.parentElement); }, true);
+let ANCHOR_CAPTURE_BATCH = null;
+treeMatch('.scroll > *', function (el) { anchorKeep(el.parentElement, ANCHOR_CAPTURE_BATCH); }, true, function (el) { return el.parentElement; });
 /* 窄栏：入口来自页面描述的“窄栏上方 / 下方”插槽（见 pdl.js） */
 let RENDERING = false;
 
@@ -617,7 +635,10 @@ function renderAll(keep) {
   if (!popFocused && pf && pf.i >= 0 && S.popOrder[S.popOrder.length - 1] === pf.k) { const host = document.querySelector('[data-pop="' + pf.k + '"]'), el = host && host.querySelectorAll(FOC)[pf.i]; if (el) el.focus(); }
   reuseApply(keep0);
   applyTheme();
-  treeFlush();   /* 先让进树钩子（折叠的测量这类会改高度的）跑完：在还没收起的高度上还原，收起后内容就挪走了（先 treeFlush 再还原） */
+  /* 先跑进树钩子（如折叠测量），这些钩子照常还原滚动位置，重取锚点留到绘制结束。 */
+  const pendingCaptures = new Set(), previousCaptures = ANCHOR_CAPTURE_BATCH;
+  ANCHOR_CAPTURE_BATCH = pendingCaptures;
+  try { treeFlush(); } finally { ANCHOR_CAPTURE_BATCH = previousCaptures; }
   const short = [];   /* 还原时内容还不够高（被截短）的滚动区：画完后的钩子补齐内容（读数、测量）后再还原一次 */
   scKeys().forEach(function (x) { const el = x[0], k = x[1]; if (sc[k] != null) { el.scrollTop = sc[k]; if (el.scrollTop < sc[k] - 1) short.push([el, sc[k]]); } });   /* 新画出来的 stick-end 本来就在底部 */
   scKeys('.scroll-x').forEach(function (x) { const o = sx[x[1]]; if (!o || sxSel(x[0]) !== o.sel) return; x[0].scrollLeft = o.l; });
@@ -628,7 +649,8 @@ function renderAll(keep) {
   RENDER_AFTER.forEach(function (f) { f(keep); });
   short.forEach(function (x) { if (x[0].isConnected) x[0].scrollTop = x[1]; });
   const restored = scKeys();
-  restored.forEach(function (x) { anchorApply(x[0], anchors[x[1]]); ANCHOR.set(x[0], anchorTake(x[0])); });
+  restored.forEach(function (x) { anchorApply(x[0], anchors[x[1]]); ANCHOR.set(x[0], anchorTake(x[0])); pendingCaptures.delete(x[0]); });
+  pendingCaptures.forEach(function (el) { if (el.isConnected) ANCHOR.set(el, anchorTake(el)); });
 }
 
 /* ───────── 投影：按容器树画每个容器的栈顶 ─────────
@@ -740,6 +762,9 @@ function renderLocal(keep, changed) {
     const tab = PV.tabKey, region = PV.region, nav = NAV_CTX, back = Object.assign({}, BACK); PV.tabKey = t.p.ctx.tab; PV.region = t.p.ctx.region; NAV_CTX = t.p.ctx.nav; Object.assign(BACK, t.p.ctx.back); CT_UP.push.apply(CT_UP, t.p.up);
     try { t.x = ctLeaf(t.k, t.p.sig, t.p.draw); } finally { PV.tabKey = tab; PV.region = region; NAV_CTX = nav; Object.assign(BACK, back); CT_UP.length = 0; }
     t.tpl = document.createElement('template'); t.tpl.innerHTML = t.x || '';
+    // 新片段已经验证为真实单根时，下次无需再解析旧片段。占位壳可能展开成多个根。
+    const next = CT_PIECE[t.k], root = t.tpl.content.firstElementChild;
+    if (next && t.tpl.content.childElementCount === 1 && root.getAttribute('data-pv') === t.k && !root.hasAttribute('data-kept')) next.one = true;
   });
   if (targets.some(function (t) { return t.tpl.content.childElementCount !== 1; })) { RENDERING = false; return false; }   /* 重画出来不是正好一个根（多了，或者空了）：换不进它原来那一个节点，走整页这一遍——空了也就地删掉的话，外层记下的那一块还是删之前的样子，之后它再出现时会被当成没变（这几块已经是新的，整页照样认它们变了） */
   const fields = popFieldsTake(), keep0 = reuseNodes();   /* 节点复用（孤岛、组件自己的节点）：和整页那一遍一样，画完内容没变就换回原节点 */

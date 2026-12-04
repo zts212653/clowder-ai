@@ -210,24 +210,32 @@ onRender(function () {
   if (!stream || !track) return;
   const keys = track.querySelectorAll('[data-message-piano-key]'), byId = {};
   stream.querySelectorAll('[data-stream] > [data-message-id]').forEach(function (m) { byId[m.dataset.messageId] = m; });   /* messages only: a quote inside a message carries the quoted id too */
-  const offset = function () { return stream.scrollHeight - stream.clientHeight + stream.scrollTop; };
   /* The viewport box: centred on what is in view, kept inside the track (upstream piano geometry). */
-  const thumb = function () {
-    const total = stream.scrollHeight, height = track.clientHeight, box = track.querySelector('[data-message-piano-thumb]'), th = Math.min(height, Math.max(18, stream.clientHeight / total * height)), center = (offset() + stream.clientHeight / 2) / total * height;
+  const thumb = function (total, height, viewport, scrollTop) {
+    const box = track.querySelector('[data-message-piano-thumb]'), th = Math.min(height, Math.max(18, viewport / total * height)), center = (total - viewport + scrollTop + viewport / 2) / total * height;
     box.style.top = Math.max(0, Math.min(center - th / 2, height - th)) + 'px'; box.style.height = th + 'px'; box.style.width = '16px';
   };
   /* Keys tile the track in content proportion: each reaches the next message, so none overlaps; ink keeps a 1px gap once a key is 3px tall. */
   const paint = function () {
-    const total = stream.scrollHeight, height = track.clientHeight, top = stream.getBoundingClientRect().top - offset();
-    /* A message the stream has not drawn yet (a long list fills in batches) has no place yet: its key waits hidden. */
-    const rows = Array.from(keys).map(function (key) { const m = byId[key.dataset.messagePianoKey]; key.style.visibility = m ? '' : 'hidden'; return m && { key: key, top: m.getBoundingClientRect().top - top, bottom: m.getBoundingClientRect().bottom - top }; }).filter(Boolean);
+    const total = stream.scrollHeight, height = track.clientHeight, viewport = stream.clientHeight, scrollTop = stream.scrollTop;
+    const top = stream.getBoundingClientRect().top - (total - viewport + scrollTop);
+    const rows = [], hidden = [];
+    /* Long lists fill in batches. Leave their unmounted keys hidden until the next paint. */
+    keys.forEach(function (key) {
+      const m = byId[key.dataset.messagePianoKey];
+      if (!m) { hidden.push(key); return; }
+      const rect = m.getBoundingClientRect();
+      rows.push({ key: key, top: rect.top - top, bottom: rect.bottom - top });
+    });
+    hidden.forEach(function (key) { key.style.visibility = 'hidden'; });
     rows.forEach(function (r, i) {
       const end = Math.min(total, Math.max(r.bottom, i + 1 < rows.length ? rows[i + 1].top : r.bottom)), kh = (end - r.top) / total * height, gap = kh >= 3 ? 1 : 0;
+      r.key.style.visibility = '';
       r.key.style.top = r.top / total * height + 'px'; r.key.style.height = kh + 'px'; r.key.style.borderBlock = gap / 2 + 'px solid transparent'; r.key.style.backgroundClip = 'padding-box';
     });
-    thumb();
+    thumb(total, height, viewport, scrollTop);
   };
-  stream.onscroll = thumb;
+  stream.onscroll = function () { thumb(stream.scrollHeight, track.clientHeight, stream.clientHeight, stream.scrollTop); };
   track.onpointerdown = function (e) {
     if (!e.target.closest('[data-message-piano-thumb]')) return;
     e.preventDefault(); const start=e.clientY, offset=stream.scrollTop, range=stream.scrollHeight-stream.clientHeight;

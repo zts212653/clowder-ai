@@ -296,19 +296,20 @@ export function PdlAppHost() {
     () => true,
     () => false,
   );
-  const exportAddress = readThreadExportAddress(new URL(browserPath, 'https://pdl.invalid'));
+  const address = new URL(browserPath, 'https://pdl.invalid');
+  const exportAddress = readThreadExportAddress(address);
   const threadId = exportAddress?.threadId ?? getThreadIdFromPathname(browserPath);
   const pendingJump = useRef<PendingThreadJump | null>(null);
   // An address that names a message (/thread/:id?message=…&block=… — links in messages, matter sources) opens that
   // thread at that message, and at that card part when it names one, through the same jump as an in-app link. Each
-  // address is taken once.
+  // path and query are taken once. Changing the PDL view hash keeps the reader at the saved offset.
   const addressJump = useRef('');
-  const addressQuery = new URL(browserPath, 'https://pdl.invalid').searchParams;
-  const addressMid = addressQuery.get('message') ?? addressQuery.get('messageId');
-  const addressBlock = addressQuery.get('block');
-  if (addressMid && addressJump.current !== browserPath) {
-    addressJump.current = browserPath;
-    pendingJump.current = { threadId, mid: addressMid, ...(addressBlock ? { block: addressBlock } : {}) };
+  const jumpAddress = address.pathname + address.search;
+  if (addressJump.current !== jumpAddress) {
+    addressJump.current = jumpAddress;
+    const mid = address.searchParams.get('message') ?? address.searchParams.get('messageId');
+    const block = address.searchParams.get('block');
+    if (mid) pendingJump.current = { threadId, mid, ...(block ? { block } : {}) };
   }
   // Where the reader is: once the conversation stops scrolling, the address names the message at the middle of the
   // view (?message=…), or nothing at the latest. A refresh reopens there through the same address jump, which puts
@@ -335,9 +336,10 @@ export function PdlAppHost() {
       url.searchParams.delete('block');
       if (mid) url.searchParams.set('message', mid);
       else url.searchParams.delete('message');
-      const next = url.pathname + url.search + url.hash;
+      const bookmark = url.pathname + url.search;
+      const next = bookmark + url.hash;
       if (next === browserLocation()) return;
-      addressJump.current = next;
+      addressJump.current = bookmark;
       window.history.replaceState(window.history.state, '', next);
     };
     const settle = (event: Event) => {
