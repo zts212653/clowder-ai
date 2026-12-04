@@ -123,7 +123,13 @@ test('same-boot AGY takeover requires confirmed absence of every Job on the prof
   t.mock.method(childProcess, 'execFile', (_command, args, _options, done) => {
     const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
     if (script.includes('Win32_Process -ErrorAction Stop')) {
-      done(null, JSON.stringify([{ pid: 0, ppid: 0, startedAt: null, commandLine: null }]));
+      done(
+        null,
+        JSON.stringify({
+          rows: [{ pid: 0, ppid: 0, startedAt: null, commandLine: null }],
+          bootedAt: '2026-01-01T00:00:00.0000000Z',
+        }),
+      );
       return;
     }
     const job = jobs.find(({ jobName }) => script.includes(jobName));
