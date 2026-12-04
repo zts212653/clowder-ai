@@ -122,6 +122,13 @@
  },
  "queue": {
    "preparing": "准备发送",
+   "handoff": {
+     "waiting": "正在核对原执行退出 · {0} 仍负责",
+     "active": "原执行仍在运行，已暂停自动核对 · {0} 仍负责",
+     "blocked": "未确认原执行退出，已暂停自动核对 · {0} 仍负责",
+     "check": "核对原执行是否退出",
+     "withdraw": "撤回交接，保留原任务和消息"
+   },
   "notifications": {
    "queuedMessageDeleted": "已删除这条排队消息"
   },

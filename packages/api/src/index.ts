@@ -3662,6 +3662,7 @@ async function initializeApi(
     controlReceipts: () => contentControlReceipts,
     threadStore,
     invocationQueue,
+    ordinaryTaskHandoffs,
     queueProcessor,
     invocationTracker,
     resolveCarrierCapability: (catId) => router.freshnessCarrierCapability(catId),
@@ -7110,6 +7111,8 @@ async function initializeApi(
   await app.register(tasksRoutes, {
     ordinaryTaskHandoffs,
     messageStore,
+    invocationQueue,
+    queueProcessor,
     taskStore,
     threadStore,
     socketManager,

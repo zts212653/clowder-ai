@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import {
   coordinate,
   scheduleBlock,
@@ -51,6 +52,14 @@ async function bootPdlEngine() {
   return { dom, w, evaluate };
 }
 
+function findHandoffQueueProps(root: unknown): Record<string, unknown> | undefined {
+  if (!root || typeof root !== 'object') return;
+  const node = root as Record<string, unknown>;
+  if (node.use === 'queue' && node.props && typeof node.props === 'object' && 'note' in node.props) {
+    return node.props as Record<string, unknown>;
+  }
+  return Object.values(node).map(findHandoffQueueProps).find(Boolean);
+}
 describe('PDL lanes, queue drag/recall, and schedule approval regressions', () => {
   afterEach(() => {
     cleanup();
@@ -285,6 +294,52 @@ describe('PDL lanes, queue drag/recall, and schedule approval regressions', () =
       const row = w.document.querySelector('.qitem');
       expect(row?.textContent).toContain('准备发送');
       expect(row?.querySelector('[data-act="cafeQueueSend"], [data-act="cafeQueue"], .lr-grip')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it.each(['default', 'v2'])('shows the blocked Task owner and offers check and withdrawal in %s', async (theme) => {
+    const data = fixtureData();
+    data.queue = [
+      {
+        id: 'task-queue',
+        threadId: data.threadId,
+        userId: 'default-user',
+        content: 'Work from the original handoff',
+        messageId: 'handoff-source',
+        mergedMessageIds: [],
+        from: { kind: 'agent', catId: 'codex' },
+        targetCats: ['opus'],
+        intent: 'execute',
+        status: 'queued',
+        createdAt: 0,
+        taskHandoff: true,
+        taskHandoffWait: { phase: 'blocked', reason: 'exit_unconfirmed', ownerCatId: 'codex', deadlineAt: 120000 },
+      },
+    ];
+    const item = chatModels(data, fixtureUi()).chatComposer.queue?.items[0];
+    const form = parse(readFileSync('public/pdl/themes/' + theme + '/theme.yaml', 'utf8')) as object;
+    const props = findHandoffQueueProps(form);
+    expect(props).toBeDefined();
+    const { dom, w, evaluate } = await bootPdlEngine();
+    try {
+      const translations = theme === 'default' ? 'library.json' : 'v2.json';
+      const labels = readFileSync('public/pdl/themes/' + theme + '/i18n/zh/' + translations, 'utf8');
+      evaluate('defineI18n("zh", ' + labels + ')');
+      w.document.body.innerHTML = evaluate(
+        'PDL_COMPONENTS.queue(' +
+          JSON.stringify({ ...props, targets: [], items: { lit: [item] }, key: 'test', label: 'Queue' }) +
+          ', {}, {})',
+      );
+      const row = w.document.querySelector('.qitem');
+      expect(row?.textContent).toContain('未确认原执行退出，已暂停自动核对');
+      expect(row?.textContent).toContain(item?.taskHandoffWait?.ownerName + ' 仍负责');
+      expect(row?.querySelector('[data-act="cafeQueueSend"]')?.getAttribute('aria-label')).toBe('核对原执行是否退出');
+      expect(row?.querySelector('[data-act="cafeQueue"][data-v="drop"]')?.getAttribute('aria-label')).toBe(
+        '撤回交接，保留原任务和消息',
+      );
+      expect(row?.querySelector('[data-act="menu"],[data-act="cafeQueue"][data-v="edit"]')).toBeNull();
     } finally {
       dom.window.close();
     }

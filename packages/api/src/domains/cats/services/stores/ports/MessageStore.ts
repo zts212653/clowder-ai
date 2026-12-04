@@ -333,6 +333,10 @@ export interface StoredMessage {
     taskHandoffInvalid?: true;
     /** Host receipt binding a previously accepted Stop to this handoff source. */
     taskHandoffStopAcceptedAt?: number;
+    /** Exact withdrawal disposition for this one handoff source. */
+    taskHandoffWithdrawn?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskHandoffWithdrawal;
+    /** Owner-confirmed recovery source and previous execution retained in history. */
+    taskManualRecovery?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskManualRecoveryRecord;
     /** Immutable parameter digest for the human Task assignment source. */
     taskAssignmentRequestDigest?: string;
     /** Read-only pre-plugin Host receipt; new admission belongs to the plugin Task controller. */

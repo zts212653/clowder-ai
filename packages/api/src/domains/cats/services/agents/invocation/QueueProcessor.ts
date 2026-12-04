@@ -4158,14 +4158,14 @@ export class QueueProcessor {
     const attemptedQueueEntryIds = [entry.id, ...claimedBatchMembers.map((candidate) => candidate.id)];
     const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
     const taskSource = taskSourceId ? await this.deps.messageStore.getById(taskSourceId) : null;
-    if (taskSource?.extra?.taskHandoff || taskSource?.extra?.taskHandoffInvalid) {
+    if (taskSource && isTaskHandoffSource(taskSource)) {
       let admission;
       try {
         const legacyStopAcceptedAt =
-          taskSource.extra.taskHandoff?.stopPrevious && taskSource.extra.taskHandoffStopAcceptedAt === undefined
+          taskSource.extra?.taskHandoff?.stopPrevious && taskSource.extra.taskHandoffStopAcceptedAt === undefined
             ? (await this.deps.queue.getDurableEntry(entry.threadId, entry.id))?.delivery.taskHandoffStopAcceptedAt
             : undefined;
-        admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id, legacyStopAcceptedAt);
+        admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id, legacyStopAcceptedAt, entry.enqueuedAt);
       } catch (error) {
         await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
         this.deps.log.warn({ err: error, taskSourceId }, 'Task start truth unavailable; preserved exact Queue source');
@@ -4854,8 +4854,8 @@ export class QueueProcessor {
       automaticAdmission,
     );
     if (started !== true) {
-      this.emitContinuationDiagnostic(threadId, entryCat, 'start_rejected', 0, entry.id);
       if (started !== false) return { started: false, waitingTaskHandoff: started };
+      this.emitContinuationDiagnostic(threadId, entryCat, 'start_rejected', 0, entry.id);
       if (
         selectedTargetCats.some((target) => automaticAdmission.stoppedTargets.has(target)) &&
         this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entry.id)?.status === 'queued'

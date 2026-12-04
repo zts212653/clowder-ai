@@ -16509,9 +16509,32 @@ pdl:
                                 unknown: true
                                 not_accepted: true
                                 _: "@dispatch"
+                        note:
+                          of: "@taskHandoffWait.phase"
+                          map:
+                            waiting:
+                              t: queue.handoff.waiting
+                              args: ["@taskHandoffWait.ownerName"]
+                            blocked:
+                              of: "@taskHandoffWait.reason"
+                              map:
+                                execution_active:
+                                  t: queue.handoff.active
+                                  args: ["@taskHandoffWait.ownerName"]
+                                _:
+                                  t: queue.handoff.blocked
+                                  args: ["@taskHandoffWait.ownerName"]
                         actions:
-                          - label: t:queue.item.label
-                            icon: send
+                          - label:
+                              of: "@taskHandoff"
+                              map:
+                                true: t:queue.handoff.check
+                                _: t:queue.item.label
+                            icon:
+                              of: "@taskHandoff"
+                              map:
+                                true: refresh
+                                _: send
                             act: cafeQueueSend
                             args:
                               i: "@index"
@@ -16523,7 +16546,11 @@ pdl:
                               v: edit
                               i: "@index"
                             when: "@recallable"
-                          - label: t:common.delete
+                          - label:
+                              of: "@taskHandoff"
+                              map:
+                                true: t:queue.handoff.withdraw
+                                _: t:common.delete
                             icon: delete
                             act: cafeQueue
                             args:
@@ -16540,6 +16567,7 @@ pdl:
                             when:
                               - "@queued"
                               - "@key"
+                              - "!@taskHandoff"
                       when: $.queue
             - type: toolbar
               when: $.input.rec

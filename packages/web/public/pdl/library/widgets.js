@@ -40,7 +40,7 @@ PDL_COMPONENTS.cards = function (p, sc, root) {
 };
 
 /* ───────── 队列：收起时只露右下角“排队中 · n”，展开时以右下角为基点向上、向左长成面板 ─────────
-   { key, items: [{ key, orderable, text, to: [成员 id] }], actions: [{ label, icon, act, args, when, items }], label, visible, order }；字段可由 PDL 绑定。 */
+   { key, items: [{ key, orderable, text, to: [成员 id] }], note, actions: [{ label, icon, act, args, when, items }], label, visible, order }；字段可由 PDL 绑定。 */
 PDL_COMPONENTS.queue = function (p, sc, root) {
   const q = pv(p.items, sc, root); if (!q.length) return '';
   const more = q.length - 1, key = 'queue:' + pv(p.key, sc, root), label = pv(p.label, sc, root), order = pv(p.order, sc, root), open = !!S.folds[key];
@@ -48,7 +48,8 @@ PDL_COMPONENTS.queue = function (p, sc, root) {
   /* 一条排队消息就是一行 lrow（小行）：正文 · 投给谁（头像叠放）· 悬停操作；行与行之间是分组的发丝线 */
   const rows = q.map(function (x) {
     const text = x.processing ? tc('queue.preparing') + ' · ' + x.text : x.text;
-    return { key: x.key, orderable: !!order && !!x.orderable, layout: 'record', hook: 'qitem', title: '<span data-tip="' + h(x.text) + '">' + h(text) + '</span>', cols: [{ w: 'ctl', v: p.targets && x.delivery ? '<span class="qto">' + x.delivery.map(function (target) { return pvParts(p.targets, target, root); }).join('') + '</span>' : x.to.length ? '<span class="qto">' + x.to.map(function (id) { return whoAva(id, { size: 'sm', tip: tc('queue.to', who(id, 'text', { handle: true })) }); }).join('') + '</span>' : '' }],
+    const note = p.note ? pv(p.note, x, root) : '';
+    return { key: x.key, orderable: !!order && !!x.orderable, layout: note ? 'two' : 'record', sub: note ? '<span data-tip="' + h(note) + '">' + h(note) + '</span>' : '', hook: 'qitem', title: '<span data-tip="' + h(x.text) + '">' + h(text) + '</span>', cols: [{ w: 'ctl', v: p.targets && x.delivery ? '<span class="qto">' + x.delivery.map(function (target) { return pvParts(p.targets, target, root); }).join('') + '</span>' : x.to.length ? '<span class="qto">' + x.to.map(function (id) { return whoAva(id, { size: 'sm', tip: tc('queue.to', who(id, 'text', { handle: true })) }); }).join('') + '</span>' : '' }],
       actsHtml: (p.actions || []).filter(function (a) { return pvOk(a.when, x, root); }).map(function (a) {
         if (a.type === 'more') return lrAct({ icon: 'more', label: pv(a.label, x, root), act: 'menu', data: argAttrs({ menu: menuLive(pvMenu(a.items, x, root)), k: x.key }) });
         return lrAct({ icon: a.icon, label: pv(a.label, x, root), act: a.act, data: pvArgs(a.args, x, root) });

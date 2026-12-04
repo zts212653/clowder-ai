@@ -1,4 +1,5 @@
-import { isTaskHandoffSource } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import { isTaskHandoffSource, OrdinaryTaskHandoffError } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
 /**
  * Queue Management API Routes (F39)
  *
@@ -99,6 +100,7 @@ export interface QueueRoutesOptions {
   threadStore: IThreadStore;
   invocationQueue: InvocationQueue;
   queueProcessor: QueueProcessor;
+  ordinaryTaskHandoffs?: Pick<OrdinaryTaskHandoffService, 'describeQueuedWait' | 'recheckQueuedHandoff'>;
   invocationTracker: InvocationTrackerLike;
   /** Exact concrete provider carrier used by active-turn delivery surfaces. */
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
@@ -1549,7 +1551,14 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           const internal = queueEntries.find((candidate) => candidate.id === entry.id);
           if (!internal || !messageStore) return entry;
           const sources = await Promise.all(queueEntryMessageIds(internal).map((id) => messageStore.getById(id)));
-          if (sources.some(isTaskHandoffSource)) return entry;
+          const taskSource = sources.find(isTaskHandoffSource);
+          if (taskSource) {
+            const wait =
+              internal.status === 'queued'
+                ? await opts.ordinaryTaskHandoffs?.describeQueuedWait(taskSource, internal.enqueuedAt)
+                : undefined;
+            return { ...entry, taskHandoff: true, ...(wait ? { taskHandoffWait: wait } : {}) };
+          }
           const projection = projectLifecycleAppendAction({
             threadId,
             userId: guard.userId,
@@ -1679,6 +1688,19 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
             if (!(await invocationQueue.restoreClaimedEntries(threadId, [entryId])))
               throw new Error('Scoped Queue withdrawal could not release its claim');
             return reply.code(409).send({ error: '该消息还对应其他目标，尚未撤回', code: 'ENTRY_SCOPE_CHANGED' });
+          }
+          if (source.extra?.taskHandoff && !source.extra.taskHandoffWithdrawn) {
+            await messageStore?.updateExtra(source.id, {
+              taskHandoffWithdrawn: {
+                v: 1,
+                sourceMessageId: source.id,
+                taskId: source.extra.taskHandoff.taskId,
+                targetCatId: expected.data.catId,
+                operatorUserId: guard.userId,
+                reason: 'user_withdrew',
+                at: Date.now(),
+              },
+            });
           }
         }
         const messageIds = queueEntryMessageIds(claimed);
@@ -1964,6 +1986,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { error: '该消息当前不可 Steer', code: 'STEER_ENTRY_UNAVAILABLE' };
       }
 
+      if (isTaskHandoffSource(source))
+        return reply.code(409).send({ error: '正式交接的接手成员由原授权指定', code: 'TASK_HANDOFF_TARGET_LOCKED' });
+
       const currentEntries = invocationQueue.list(threadId, guard.userId);
       const anchor = currentEntries.find((candidate) => candidate.id === entryId);
       if (
@@ -2208,6 +2233,29 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       }
 
       const targetCatId = parsed.data.targetCatId as CatId;
+      const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
+      const taskSource = taskSourceId ? await messageStore?.getById(taskSourceId) : null;
+      if (taskSource && isTaskHandoffSource(taskSource)) {
+        if (
+          taskSource.userId !== guard.userId ||
+          taskSource.threadId !== threadId ||
+          entry.targets.length !== 1 ||
+          entry.targets[0] !== targetCatId
+        )
+          return reply.code(409).send({ error: '交接来源或接手成员已变化', code: 'ENTRY_SCOPE_CHANGED' });
+        try {
+          if (!(await opts.ordinaryTaskHandoffs?.recheckQueuedHandoff(taskSource)))
+            return reply.code(409).send({
+              error: '尚未确认原执行已退出，交接仍在队列中',
+              code: 'TASK_HANDOFF_EXIT_UNCONFIRMED',
+            });
+        } catch (error) {
+          if (!(error instanceof OrdinaryTaskHandoffError)) throw error;
+          return reply.code(409).send({ error: '交接授权已变化', code: error.code });
+        }
+        await queueProcessor.requestDrain(threadId);
+        return { outcome: 'checked' };
+      }
       const currentTargets = queueEntryTargetCats(entry);
       if (
         !guard.thread.participants.includes(targetCatId) ||
@@ -2282,6 +2330,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         reply.status(409);
         return { error: '系统续接条目不可手动调整位置', code: 'ENTRY_POSITION_LOCKED' };
       }
+
+      const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
+      if (taskSourceId && isTaskHandoffSource(await messageStore?.getById(taskSourceId)))
+        return reply.code(409).send({ error: '正式交接请先核对原执行是否退出', code: 'TASK_HANDOFF_RECHECK_REQUIRED' });
 
       // Steer has exactly one meaning: cancel the current target invocation and
       // immediately start this same durable queue entry. Reordering remains a

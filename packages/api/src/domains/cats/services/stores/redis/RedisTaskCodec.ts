@@ -23,6 +23,7 @@ export function serializeTask(task: TaskItem): Record<string, string> {
     ownerRevision: task.ownerRevision === undefined ? '' : String(task.ownerRevision),
     ownerChangedAt: task.ownerChangedAt === undefined ? '' : String(task.ownerChangedAt),
     lastAppliedHandoffMessageRef: task.lastAppliedHandoffMessageRef ?? '',
+    lastReleasedExecutionSourceId: task.lastReleasedExecutionSourceId ?? '',
     executionRef: task.executionRef ? JSON.stringify(task.executionRef) : '',
     status: task.status,
     why: task.why,
@@ -56,6 +57,9 @@ export function hydrateTask(data: Record<string, string>): TaskItem {
     ...(data.ownerRevision ? { ownerRevision: Number(data.ownerRevision) } : {}),
     ...(data.ownerChangedAt ? { ownerChangedAt: Number(data.ownerChangedAt) } : {}),
     ...(data.lastAppliedHandoffMessageRef ? { lastAppliedHandoffMessageRef: data.lastAppliedHandoffMessageRef } : {}),
+    ...(data.lastReleasedExecutionSourceId
+      ? { lastReleasedExecutionSourceId: data.lastReleasedExecutionSourceId }
+      : {}),
     status: (data.status ?? 'todo') as TaskItem['status'],
     why: data.why ?? '',
     createdBy: (data.createdBy ?? 'user') as TaskItem['createdBy'],

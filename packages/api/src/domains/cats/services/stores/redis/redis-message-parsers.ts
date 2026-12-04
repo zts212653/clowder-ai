@@ -52,7 +52,11 @@ import {
   writeOpportunityPresentationRetryCarrierV1Schema,
   writeOpportunityReentryCarrierV1Schema,
 } from '@cat-cafe/shared';
-import { ordinaryTaskHandoffRequestSchema } from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  ordinaryTaskHandoffRequestSchema,
+  taskHandoffWithdrawnSchema,
+  taskManualRecoveryRecordSchema,
+} from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
 import { parsePersistedPluginMessageExtra } from '../../../../messaging/envelope.js';
 import { MAX_PERSISTED_SUBEXECUTION_EVENTS, type MessageMetadata } from '../../types.js';
 import { liveResultNoticeSchema, liveReturnProjectionSchema } from '../live-result-carriers.js';
@@ -271,6 +275,8 @@ type ExtraCarrierPersistence = ExtraCarrierPersistenceClassification<{
   taskHandoff: 'parsed';
   taskHandoffInvalid: 'derived';
   taskHandoffStopAcceptedAt: 'parsed';
+  taskHandoffWithdrawn: 'parsed';
+  taskManualRecovery: 'parsed';
   taskAssignmentRequestDigest: 'parsed';
   collectiveOwnerAdmissionV1: 'parsed';
   collectiveAuthorizationInvalid: 'derived';
@@ -549,6 +555,18 @@ export function safeParseExtra(raw: string | undefined): StoredMessage['extra'] 
       /^[0-9a-f]{64}$/.test(parsed.taskAssignmentRequestDigest)
     ) {
       result.taskAssignmentRequestDigest = parsed.taskAssignmentRequestDigest;
+      hasField = true;
+    }
+    if (parsed.taskManualRecovery !== undefined) {
+      const receipt = taskManualRecoveryRecordSchema.safeParse(parsed.taskManualRecovery);
+      if (receipt.success) result.taskManualRecovery = receipt.data;
+      else result.taskHandoffInvalid = true;
+      hasField = true;
+    }
+    if (parsed.taskHandoffWithdrawn !== undefined) {
+      const withdrawal = taskHandoffWithdrawnSchema.safeParse(parsed.taskHandoffWithdrawn);
+      if (withdrawal.success) result.taskHandoffWithdrawn = withdrawal.data;
+      else result.taskHandoffInvalid = true;
       hasField = true;
     }
     if (parsed.taskHandoff !== undefined || parsed.taskHandoffInvalid !== undefined) {

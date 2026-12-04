@@ -494,6 +494,21 @@ function ChatBinding({
     })),
   );
   const queue = useChatStore((s) => s.getThreadState(threadId).queue);
+  const handoffDeadline = Math.min(
+    ...queue.flatMap((entry) => (entry.taskHandoffWait?.phase === 'waiting' ? [entry.taskHandoffWait.deadlineAt] : [])),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(handoffDeadline)) return;
+    let disposed = false;
+    const timer = setTimeout(
+      () => void reconcileThreadWithServer(threadId, () => disposed, 'PdlTaskHandoffDeadline'),
+      Math.max(0, handoffDeadline - Date.now()),
+    );
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [threadId, handoffDeadline]);
   const flaggedDrafts = useChatStore(
     useShallow((s) =>
       Object.fromEntries(
@@ -1881,11 +1896,20 @@ function ChatBinding({
       }
       case 'cafeQueue': {
         const entry = current.current.queue.find((q) => q.id === args.id);
-        if (args.v === 'remove')
-          await request(`/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(args.id)}`, {
-            method: 'DELETE',
-          });
-        else if (args.v === 'recall' && entry?.messageId) {
+        if (args.v === 'remove') {
+          const scope = new URLSearchParams();
+          if (entry?.taskHandoff) {
+            if (!entry.messageId || entry.targetCats.length !== 1) throw new Error('交接范围已变化，请刷新后重试');
+            scope.set('expectedSourceMessageId', entry.messageId);
+            scope.set('expectedTargetCatId', entry.targetCats[0]);
+          }
+          await request(
+            `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(args.id)}${scope.size ? `?${scope}` : ''}`,
+            {
+              method: 'DELETE',
+            },
+          );
+        } else if (args.v === 'recall' && entry?.messageId) {
           const { input: text, images: kept, contexts: places, reply } = current.current;
           const drafted = text.trim() || kept.length || places.length || reply;
           if (drafted && !(await window.clowderChat.confirm('queueRecallAppend', {}))) return;
