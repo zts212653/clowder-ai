@@ -51,6 +51,7 @@ import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
 import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
+import { createKimiAdapterQuotaReader } from './declared/agent-adapter-kimi-quota.js';
 import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
@@ -152,6 +153,7 @@ export interface DormantPluginRuntimeCompositionOptions {
   readonly agentSessionImplementations?: SessionImplementationRegistry;
   readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly resolveAgentAdapterV1Grant?: ResolveAgentAdapterV1Grant;
+  readonly captureKimiQuotaTerminal?: Parameters<typeof createKimiAdapterQuotaReader>[2];
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -264,6 +266,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
 export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
   readonly officialDshAdapter: ReturnType<typeof createOfficialDshAdapter>;
+  readonly kimiAdapterQuota: ReturnType<typeof createKimiAdapterQuotaReader>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
   readonly configuration: PluginRuntimeConfigurationPort;
@@ -761,6 +764,7 @@ export function createDormantPluginRuntimeComposition(
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
     agentAdapters,
+    kimiAdapterQuota: createKimiAdapterQuotaReader(inventoryStore, moduleRuntime, options.captureKimiQuotaTerminal),
     officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, runtime: moduleRuntime }),
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,

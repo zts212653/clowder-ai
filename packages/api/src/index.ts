@@ -7400,7 +7400,15 @@ async function initializeApi(
     },
   });
   await app.register(featureDocDetailRoutes);
-  await app.register(accountsRoutes);
+  const { createAccountAdapterQuotaDispatch } = await import('./routes/accounts-kimi-quota.js');
+  const { resolveCatCafeDataRoot } = await import('./utils/cli-process-ownership.js');
+  await app.register(accountsRoutes, {
+    kimiQuotaDispatch: createAccountAdapterQuotaDispatch(
+      resolveCatCafeDataRoot(),
+      'kimi',
+      pluginRuntime.kimiAdapterQuota,
+    ),
+  });
   await app.register(claudeRescueRoutes);
   await app.register(auditRoutes, { threadStore });
   await app.register(capabilitiesRoutes, {
