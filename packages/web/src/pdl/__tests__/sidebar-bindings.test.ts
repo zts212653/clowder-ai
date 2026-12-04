@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useChatStore } from '@/stores/chatStore';
-import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
+import { parseSidebarSnapshotRows, useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { apiFetch } from '@/utils/api-client';
 import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
@@ -175,6 +175,22 @@ it('keeps a confirmed empty sidebar visible during a background refresh', async 
 
   await act(() => useSidebarProjectionStore.getState().setRefreshing(true));
   expect(hook.result.current.data.readState).toBe('empty');
+});
+
+it('keeps an existing sidebar failure visible until the retry succeeds', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  const data = fixtureData();
+  const rows = parseSidebarSnapshotRows(data.threads);
+  expect(rows.length).toBeGreaterThan(0);
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true, rows, readFailed: true });
+  const hook = renderHook(() => useSidebarBindings(data, true));
+  await waitFor(() => expect(hook.result.current.data.readState).toBe('stale'));
+
+  await act(() => useSidebarProjectionStore.getState().setRefreshing(true));
+  expect(hook.result.current.data.readState).toBe('stale');
+
+  await act(() => useSidebarProjectionStore.setState({ refreshing: false, readFailed: false }));
+  expect(hook.result.current.data.readState).toBe('ready');
 });
 
 it('reads Group preferences on foreground/reconnect/proposal invalidations and ignores hidden visibility changes', async () => {
