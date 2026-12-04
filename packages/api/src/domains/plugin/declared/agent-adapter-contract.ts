@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
 const required = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
-const operation = z.enum([...required, 'options', 'account']);
+const operation = z.enum([...required, 'options', 'account', 'input']);
 export const agentAdapterDeclaration = z.strictObject({
   protocolVersion: z.literal(2),
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
@@ -22,6 +22,7 @@ const applies = z.enum(['live', 'restart']);
 export const agentAdapterDescription = z.strictObject({
   title: label,
   applies: z.strictObject({ prompt: applies, tools: applies, model: applies, options: applies }).optional(),
+  input: z.strictObject({ steer: z.boolean().optional(), readReceipt: z.boolean().optional() }).optional(),
 });
 export const agentAdapterDetection = z.strictObject({
   status: z.enum(['ready', 'not-installed', 'login-required', 'unavailable']),

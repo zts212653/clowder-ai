@@ -10,11 +10,12 @@ import { agentAdapterDescription } from './agent-adapter-contract.js';
 import {
   agentAdapterCancelResultSchema,
   agentAdapterEventSchema,
+  agentAdapterInputResultSchema,
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
 } from './agent-adapter-session-wire.js';
 
-type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'cancel' | 'release';
+type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'input' | 'cancel' | 'release';
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
 export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> &
@@ -33,7 +34,11 @@ type Invoke = (
   hostContext?: AgentAdapterV2HostContext,
 ) => Promise<unknown>;
 
-export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: AbortSignal): AgentSessionProvider {
+export function createAgentAdapterSessionProvider(
+  invoke: Invoke,
+  lifetime: AbortSignal,
+  declaresInput: boolean,
+): AgentSessionProvider {
   const bindings = new Map<string, string | undefined>();
   let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
   async function* readEvents(
@@ -45,6 +50,8 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
     for await (const raw of stream) {
       lifetime.throwIfAborted();
       const event = agentAdapterEventSchema.parse(raw);
+      if (event.type === 'input_read' && !(declaresInput && description?.input?.readReceipt))
+        throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare input receipts');
       if (event.type === 'native_bound') {
         const existing = bindings.get(sessionId);
         if (existing !== undefined && existing !== event.nativeSessionId)
@@ -136,13 +143,26 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
       if (result.ok) bindings.delete(sessionId);
       return result;
     },
-    async input() {
-      return { status: 'unsupported' };
+    async input(sessionId, expected, { deliveryId, text, images, messageIds, force }) {
+      if (!declaresInput || (force && description?.input?.steer !== true)) return { status: 'unsupported' };
+      if (!bindings.has(sessionId)) return { status: 'turn_ended' };
+      return agentAdapterInputResultSchema.parse(
+        await invoke('input', {
+          sessionId,
+          invocationId: expected.invocationId,
+          deliveryId,
+          text,
+          ...(images ? { images } : {}),
+          messageIds,
+          ...(force ? { force } : {}),
+        }),
+      );
     },
     capabilities() {
       return {
-        input: 'unsupported',
-        inputReadReceipt: 'unsupported',
+        input: declaresInput ? 'supported' : 'unsupported',
+        ...(declaresInput && description?.input?.steer ? { steer: 'supported' as const } : {}),
+        inputReadReceipt: declaresInput && description?.input?.readReceipt ? 'supported' : 'unsupported',
         inspectInput: 'unsupported',
         cancelTurn: 'supported',
         compact: 'unsupported',

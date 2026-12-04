@@ -46,6 +46,7 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     textMode: z.enum(['append', 'replace']).default('append'),
   }),
   z.strictObject({ type: z.literal('status'), detail: message }),
+  z.strictObject({ type: z.literal('input_read'), deliveryId: toolId }),
   z.strictObject({ type: z.literal('tool_call'), callId: toolId, name: toolId, input: z.unknown().optional() }),
   z.strictObject({
     type: z.literal('tool_result'),
@@ -60,6 +61,11 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     errorCode: toolId.optional(),
     messageUsage: adapterUsage.optional(),
   }),
+]);
+
+export const agentAdapterInputResultSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.enum(['accepted', 'unsupported', 'turn_ended', 'unknown']) }),
+  z.strictObject({ status: z.literal('rejected'), reason: z.enum(['invalid_input', 'provider_rejected']) }),
 ]);
 
 export const agentAdapterCancelResultSchema = z.discriminatedUnion('ok', [

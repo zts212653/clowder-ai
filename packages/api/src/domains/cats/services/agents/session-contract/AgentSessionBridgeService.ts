@@ -27,7 +27,7 @@ interface LiveTurn {
   sessionId: string;
   turn: Contract.TurnRef;
   accepting: boolean;
-  receipts: Map<string, () => Promise<void>>;
+  receipts: Map<string, (() => Promise<void>) | undefined>;
   release?: () => void;
 }
 class SessionFailure extends Error {
@@ -151,7 +151,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const registration = options.activeRunDispatch;
     const capabilities = provider.capabilities(live.sessionId);
     if (!registration || capabilities.input !== 'supported') return;
-    const expected = { ...live.turn, invocationId: registration.invocationId };
+    const expected = live.turn;
+    if (registration.invocationId !== expected.invocationId) return;
+    const steer = capabilities.steer === 'supported';
     const handle: Service.AgentClientActiveRunHandle = {
       provider: 'other',
       carrier: 'other',
@@ -161,22 +163,31 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const dispatcher: Service.AgentClientActiveRunDispatcher = {
       invocationId: registration.invocationId,
       handle,
-      capabilities: { append: true, steer: false, inputReadReceipt: capabilities.inputReadReceipt === 'supported' },
+      capabilities: { append: true, steer, inputReadReceipt: capabilities.inputReadReceipt === 'supported' },
       dispatch: async (input, options) => {
         if (!live.accepting) return { accepted: false, reason: 'active_run_closed', acceptance: 'not_accepted' };
         if (options.expectedInvocationId !== expected.invocationId)
           return { accepted: false, reason: 'active_run_mismatch', acceptance: 'not_accepted' };
-        if (options.force) return { accepted: false, reason: 'provider_rejected', acceptance: 'not_accepted' };
+        if (options.force && !steer)
+          return { accepted: false, reason: 'provider_rejected', acceptance: 'not_accepted' };
         const deliveryId = input.deliveryId ?? randomUUID();
-        if (input.onInputRead) live.receipts.set(deliveryId, input.onInputRead);
+        const receipt = live.receipts.has(deliveryId) ? undefined : input.onInputRead;
+        if (receipt) live.receipts.set(deliveryId, receipt);
         try {
           const result = await provider.input(live.sessionId, expected, {
             text: input.text,
             images: input.imagePaths,
             messageIds: input.messageIds,
             deliveryId,
+            ...(options.force ? { force: true } : {}),
           });
-          if (result.status !== 'accepted' && result.status !== 'unknown') live.receipts.delete(deliveryId);
+          if (
+            receipt &&
+            live.receipts.get(deliveryId) === receipt &&
+            result.status !== 'accepted' &&
+            result.status !== 'unknown'
+          )
+            live.receipts.delete(deliveryId);
           return dispatchResult(result, handle);
         } catch {
           return dispatchResult({ status: 'unknown' }, handle);
@@ -193,16 +204,18 @@ export class AgentSessionBridgeService implements Service.AgentService {
     live.accepting = false;
     const release = live.release;
     live.release = undefined;
-    live.receipts.clear();
     release?.();
   }
   private async observe(event: Contract.AgentSessionEvent, live: LiveTurn): Promise<void> {
     if (event.type === 'input_read') {
       const receipt = live.receipts.get(event.deliveryId);
-      live.receipts.delete(event.deliveryId);
-      void Promise.resolve()
-        .then(receipt)
-        .catch(() => this.input.log?.warn('Input receipt failed'));
+      if (receipt) {
+        // Keep the consumed id through turn shutdown so a duplicate cannot install a new callback.
+        live.receipts.set(event.deliveryId, undefined);
+        void Promise.resolve()
+          .then(receipt)
+          .catch(() => this.input.log?.warn('Input receipt failed'));
+      }
     }
     if (event.type === 'continuity') this.input.log?.info('Session continuity', event.evidence);
     if (event.type === 'compaction_observed') {
@@ -371,6 +384,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       if (live) {
         this.active.delete(live.sessionId);
         this.close(live);
+        live.receipts.clear();
       }
     }
     // A synthetic terminal uses the final session context; a provider terminal keeps its own usage fact.

@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter-access.js';
+import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter-contract.js';
+
+const ref = { pluginId: 'official.fixture', contributionId: 'fixture' };
+const hostSessionId = 'host-session';
+const invocationId = 'host-invocation';
+const requiredOperations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'];
+
+async function startTurn({ declareInput, capabilities, signal, registeredInvocationId = invocationId }) {
+  const declaration = {
+    protocolVersion: 2,
+    id: ref.contributionId,
+    operations: [...requiredOperations, ...(declareInput ? ['input'] : [])],
+  };
+  const instance = {
+    ...ref,
+    pluginInstanceId: 'instance',
+    packageDigest: 'fixture-digest',
+    lifecycleRevision: 1,
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+  };
+  const activation = new AbortController();
+  const finish = Promise.withResolvers();
+  const calls = [];
+  const registrations = [];
+  let released = 0;
+  const registry = new SessionImplementationRegistry();
+  const access = createAgentAdapterAccess(
+    { readCurrentAuthority: async () => ({ instance }) },
+    {
+      agentAdapter: () => declaration,
+      operationActivationSignal: () => activation.signal,
+      async invoke(_instance, action, params, context) {
+        if (action === 'describe') return { title: 'Fixture', ...(capabilities ? { input: capabilities } : {}) };
+        if (action === 'openSession')
+          return { ok: true, binding: { state: 'bound', nativeSessionId: 'native-session' } };
+        if (action === 'startTurn') {
+          return (async function* () {
+            yield { type: 'output', text: 'working' };
+            yield* await finish.promise;
+            yield { type: 'done', outcome: 'completed' };
+          })();
+        }
+        if (action === 'input') {
+          calls.push({ params, nativeRuntime: context.nativeRuntime });
+          if (params.text === 'conflicting') return { status: 'rejected', reason: 'invalid_input' };
+          return { status: params.deliveryId === 'unknown-delivery' ? 'unknown' : 'accepted' };
+        }
+        if (action === 'cancel') return { ok: true };
+        throw new Error(`Unexpected fixture action ${action}`);
+      },
+    },
+    (_admission, _declaration, invokeModule) => invokeModule,
+  );
+  access.registerSession({ instance }, registry);
+  const provider = registry.resolve(ref, { catId: 'cat-1' });
+  const bridge = new AgentSessionBridgeService({
+    catId: 'cat-1',
+    provider,
+    resolveHostSession: () => ({ sessionId: hostSessionId }),
+  });
+  const stream = bridge
+    .invoke('hello', {
+      invocationId,
+      signal,
+      activeRunDispatch: {
+        invocationId: registeredInvocationId,
+        register(dispatcher) {
+          registrations.push(dispatcher);
+          return () => released++;
+        },
+      },
+    })
+    [Symbol.asyncIterator]();
+  assert.equal((await stream.next()).value?.type, 'text');
+  return {
+    calls,
+    registrations,
+    async close(events = []) {
+      finish.resolve(events);
+      const messages = await Array.fromAsync({ [Symbol.asyncIterator]: () => stream });
+      assert.equal(messages.at(-1)?.type, 'done');
+      return released;
+    },
+  };
+}
+
+test('V2 permits a declared optional input operation', () => {
+  assert.equal(
+    agentAdapterDeclaration.safeParse({
+      protocolVersion: 2,
+      id: ref.contributionId,
+      operations: [...requiredOperations, 'input'],
+    }).success,
+    true,
+  );
+});
+
+test('a V2 turn forwards append and opted-in force and treats the native receipt separately', async () => {
+  const turn = await startTurn({ declareInput: true, capabilities: { steer: true, readReceipt: true } });
+  const [dispatcher] = turn.registrations;
+  assert.deepEqual(dispatcher?.capabilities, { append: true, steer: true, inputReadReceipt: true });
+  let reads = 0;
+  const input = {
+    deliveryId: 'unknown-delivery',
+    text: 'supplement',
+    imagePaths: ['C:/workspace/fixture.png'],
+    messageIds: ['message-1'],
+    onInputRead: async () => {
+      reads++;
+    },
+  };
+  const options = { force: true, expectedInvocationId: invocationId };
+  assert.deepEqual(await dispatcher.dispatch(input, { ...options, expectedInvocationId: 'older-turn' }), {
+    accepted: false,
+    reason: 'active_run_mismatch',
+    acceptance: 'not_accepted',
+  });
+  assert.deepEqual(turn.calls, []);
+  assert.equal(
+    (await dispatcher.dispatch({ ...input, deliveryId: 'append-id' }, { ...options, force: false })).accepted,
+    true,
+  );
+  assert.equal((await dispatcher.dispatch(input, options)).acceptance, 'unknown');
+  assert.equal(reads, 0);
+  assert.deepEqual(
+    turn.calls.map(({ params, nativeRuntime }) => [params, nativeRuntime]),
+    [
+      [
+        {
+          sessionId: hostSessionId,
+          invocationId,
+          deliveryId: 'append-id',
+          text: input.text,
+          images: input.imagePaths,
+          messageIds: input.messageIds,
+        },
+        undefined,
+      ],
+      [
+        {
+          sessionId: hostSessionId,
+          invocationId,
+          deliveryId: input.deliveryId,
+          text: input.text,
+          images: input.imagePaths,
+          messageIds: input.messageIds,
+          force: true,
+        },
+        undefined,
+      ],
+    ],
+  );
+  assert.equal(
+    await turn.close([
+      { type: 'input_read', deliveryId: 'different-delivery' },
+      { type: 'input_read', deliveryId: input.deliveryId },
+      { type: 'input_read', deliveryId: input.deliveryId },
+    ]),
+    1,
+  );
+  assert.equal(reads, 1);
+  assert.equal((await dispatcher.dispatch(input, options)).reason, 'active_run_closed');
+  assert.equal(turn.calls.length, 2);
+});
+
+test('V2 defaults preserve unsupported input and append-only adapters never receive forced input', async () => {
+  const legacy = await startTurn({ declareInput: false });
+  assert.deepEqual(legacy.registrations, []);
+  await legacy.close();
+  const undeclared = await startTurn({ declareInput: false, capabilities: { steer: true, readReceipt: true } });
+  assert.deepEqual(undeclared.registrations, []);
+  await undeclared.close();
+  const mismatched = await startTurn({ declareInput: true, registeredInvocationId: 'previous-turn' });
+  assert.deepEqual(mismatched.registrations, []);
+  await mismatched.close();
+
+  const turn = await startTurn({ declareInput: true });
+  const [dispatcher] = turn.registrations;
+  assert.deepEqual(dispatcher?.capabilities, { append: true, steer: false, inputReadReceipt: false });
+  assert.deepEqual(
+    await dispatcher.dispatch(
+      { deliveryId: 'force-id', text: 'supplement', messageIds: [] },
+      { force: true, expectedInvocationId: invocationId },
+    ),
+    { accepted: false, reason: 'provider_rejected', acceptance: 'not_accepted' },
+  );
+  assert.deepEqual(turn.calls, []);
+  await turn.close();
+});
+
+test('Stop fences new input and drains exact read evidence to the first callback', async () => {
+  const controller = new AbortController();
+  const turn = await startTurn({
+    declareInput: true,
+    capabilities: { readReceipt: true },
+    signal: controller.signal,
+  });
+  const [dispatcher] = turn.registrations;
+  let firstReads = 0;
+  let duplicateReads = 0;
+  const options = { force: false, expectedInvocationId: invocationId };
+  const delivery = {
+    deliveryId: 'unknown-delivery',
+    text: 'supplement',
+    messageIds: ['message-1'],
+    onInputRead: async () => {
+      firstReads++;
+    },
+  };
+  assert.equal((await dispatcher.dispatch(delivery, options)).acceptance, 'unknown');
+  assert.equal(
+    (
+      await dispatcher.dispatch(
+        {
+          ...delivery,
+          text: 'conflicting',
+          onInputRead: async () => {
+            duplicateReads++;
+          },
+        },
+        options,
+      )
+    ).acceptance,
+    'not_accepted',
+  );
+  controller.abort();
+  assert.equal((await dispatcher.dispatch(delivery, options)).reason, 'active_run_closed');
+  assert.equal(turn.calls.length, 2);
+  assert.equal(await turn.close([{ type: 'input_read', deliveryId: delivery.deliveryId }]), 1);
+  assert.deepEqual([firstReads, duplicateReads], [1, 0]);
+});
