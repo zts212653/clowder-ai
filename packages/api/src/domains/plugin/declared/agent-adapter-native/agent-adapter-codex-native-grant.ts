@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, realpath, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveCliEffortOverride, resolveCodexSpeed, resolveCodexSpeedWire } from '@cat-cafe/shared';
@@ -589,6 +589,7 @@ function grantAgentAdapterCodexExec(
       '--',
       '-',
     ];
+    const temporaryDirectory = oauth ? tmpdir() : join(home, 'tmp');
     const env = finalizeCodexAccountEnvironment(launch, {
       env: {
         PATH: process.env.PATH ?? '',
@@ -597,9 +598,9 @@ function grantAgentAdapterCodexExec(
         PATHEXT: process.env.PATHEXT ?? null,
         HOME: oauth ? homedir() : dirname(home),
         USERPROFILE: oauth ? homedir() : dirname(home),
-        TEMP: oauth ? (process.env.TEMP ?? null) : join(home, 'tmp'),
-        TMP: oauth ? (process.env.TMP ?? null) : join(home, 'tmp'),
-        TMPDIR: oauth ? (process.env.TMPDIR ?? null) : join(home, 'tmp'),
+        TEMP: temporaryDirectory,
+        TMP: temporaryDirectory,
+        TMPDIR: temporaryDirectory,
         ...(oauth ? { ProgramData: process.env.ProgramData ?? null } : {}),
         ...(loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
       },
