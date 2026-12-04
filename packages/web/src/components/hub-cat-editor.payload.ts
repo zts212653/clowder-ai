@@ -1,6 +1,7 @@
 import type { CatData } from '@/hooks/useCatData';
 import { buildAgyProfilePatch, usesAgyAcp, usesAgyNative } from './hub-cat-editor.agy';
 import {
+  agyAdapterRef,
   type ClientId,
   DEFAULT_ANTIGRAVITY_COMMAND_ARGS,
   defaultAcpCommandForClient,
@@ -93,9 +94,10 @@ function preserveHiddenAcpFields(cat?: CatData | null): Record<string, unknown> 
 }
 
 function buildAcpTransportConfig(form: HubCatEditorFormState, cat?: CatData | null) {
-  if (form.acpAgentProvider) return { command: 'plugin-agent', startupArgs: [] };
-  const transport = form.acpTransport ?? 'stdio';
   const officialAgy = usesAgyAcp(form);
+  const usesSavedAgyAdapter = officialAgy && form.acpAgentProvider === agyAdapterRef;
+  if (form.acpAgentProvider && !usesSavedAgyAdapter) return { command: 'plugin-agent', startupArgs: [] };
+  const transport = form.acpTransport ?? 'stdio';
   const command =
     trimText(form.acpCommand) || (officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');

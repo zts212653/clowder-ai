@@ -6830,6 +6830,131 @@ function advancedMemberMetadata() {
   };
 }
 
+it.each([
+  { clientId: 'acp', theme: 'sys:1', scoped: true },
+  { clientId: 'google', theme: 'sys:1', scoped: true },
+  { clientId: 'acp', theme: 'pkg:v2', scoped: true },
+  { clientId: 'google', theme: 'pkg:v2', scoped: true },
+  { clientId: 'acp', theme: 'sys:1', scoped: false },
+])('shows the eligible AGY accounts for $clientId (official: $scoped) in $theme', async ({
+  clientId,
+  theme,
+  scoped,
+}) => {
+  const ref = 'plugin:official.agent-agy/agy';
+  const defaults = advancedMemberMetadata();
+  const accounts = [
+    {
+      id: 'agy-ready',
+      displayName: 'Fixture ready',
+      authType: 'oauth',
+      agy: { storage: 'cli_file' },
+      agyLoginStatus: 'ready',
+    },
+    {
+      id: 'agy-refresh',
+      displayName: 'Fixture refreshable',
+      authType: 'oauth',
+      agy: { storage: 'cli_file' },
+      agyLoginStatus: 'refreshable',
+    },
+    {
+      id: 'agy-unlogged',
+      displayName: 'Fixture offline',
+      authType: 'oauth',
+      agy: { storage: 'cli_file' },
+      agyLoginStatus: 'not_logged_in',
+    },
+    { id: 'ordinary', displayName: 'Fixture generic', authType: 'oauth' },
+  ];
+  const meta = {
+    ...defaults,
+    accounts,
+    runtimes: [
+      {
+        id: ref,
+        label: 'Official AGY',
+        installed: true,
+        form: {
+          clientId: 'acp',
+          carrier: 'acp',
+          acpAgentProvider: ref,
+          acpCommand: 'plugin-agent',
+        },
+      },
+    ],
+    clients: defaults.clients.map((client) =>
+      client.id === clientId
+        ? {
+            ...client,
+            accounts: ['ordinary'],
+            accountsByAgentProvider: { [ref]: ['agy-ready', 'agy-refresh', 'agy-unlogged'] },
+          }
+        : client,
+    ),
+  };
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        clientId,
+        carrier: 'acp',
+        configurationSource: 'native_tool',
+        agentProvider: scoped ? undefined : 'plugin:example/other',
+        defaultModel: 'fixture-model',
+        acp: { command: 'fixture-acp', startupArgs: ['acp'] },
+        ...(clientId === 'google' ? { agyProfile: { enabled: true, carrier: 'acp', profileId: 'fixture' } } : {}),
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const { action, get } = port;
+      port.get = async (path) =>
+        path === '/api/config/console-themes' ? { themes: { active: theme, customs: [] } } : get(path);
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const option = (id: string) => w.document.querySelector(`#f-acc option[value="${id}"]`) as HTMLOptionElement | null;
+    if (scoped) {
+      expect(option('agy-ready')).toBeNull();
+      const runtime = w.document.getElementById('f-runtime');
+      expect(runtime).toBeTruthy();
+      runtime.value = ref;
+      runtime.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      if (clientId === 'google') {
+        expect(w.eval('VM.member().form.d')).toMatchObject({
+          client: 'google',
+          via: 'acp',
+          acpCmd: 'fixture-acp',
+          acpArgs: 'acp',
+          model: 'fixture-model',
+        });
+      }
+      expect(option('agy-ready')?.disabled).toBe(false);
+      expect(option('agy-refresh')?.disabled).toBe(false);
+      expect(option('agy-unlogged')?.disabled).toBe(true);
+      expect(option('ordinary')).toBeNull();
+      const field = w.document.getElementById('f-acc');
+      field.value = 'agy-ready';
+      field.dispatchEvent(new w.Event('change', { bubbles: true }));
+      await w.__settled();
+      expect(w.eval('VM.member().form.d.acc')).toBe('agy-ready');
+      expect(w.eval('VM.member().form.configurationSource')).toBe('managed_account');
+    } else {
+      expect(option('agy-ready')).toBeNull();
+      expect(option('ordinary')?.disabled).toBe(false);
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('keeps the member save error and uncertain write in the declared save bar and checks before retrying', async () => {
   const meta = advancedMemberMetadata(),
     form = initialState(fixtureData().cats[0]);

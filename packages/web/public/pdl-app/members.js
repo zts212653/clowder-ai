@@ -312,7 +312,10 @@ function bindMembers() {
       !!f.accountRef
     );
   }
+  const officialAgyAdapter = 'plugin:official.agent-agy/agy';
   function selectedRuntime(form) {
+    if (form.agyAcpEnabled && form.acpAgentProvider === officialAgyAdapter)
+      return meta.runtimes.find((row) => row.form.acpAgentProvider === officialAgyAdapter);
     return meta.runtimes.find(function (row) {
       return (
         row.form.clientId === form.clientId &&
@@ -678,6 +681,7 @@ function bindMembers() {
       client = meta.clients.find(function (c) {
         return c.id === f.clientId;
       }),
+      adapterAccounts = f.carrier === 'acp' && client?.accountsByAgentProvider?.[f.acpAgentProvider],
       account = meta.accounts.find(function (a) {
         return a.id === f.accountRef;
       }),
@@ -695,7 +699,13 @@ function bindMembers() {
       savedLaunch = savedDshBinding(state) ? f : state.dshBinding,
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
-      shared = clientSettingsState();
+      shared = clientSettingsState(),
+      agyAdapter =
+        f.carrier === 'acp' &&
+        (f.clientId === 'acp' || (f.clientId === 'google' && f.agyAcpEnabled)) &&
+        meta.runtimes.find(function (row) {
+          return row.id === officialAgyAdapter && row.installed && row.form.acpAgentProvider === officialAgyAdapter;
+        });
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
         return [key, f[memberFields[key]]];
@@ -762,6 +772,14 @@ function bindMembers() {
       clientName: isDsh ? (legacyDsh ? 'DeepSeek Harness' : dshClientName) : client && client.label,
       nativeLogin: runtime && runtime.readiness,
       d: d,
+      pluginRuntimes: agyAdapter
+        ? [
+            { id: '', label: tc('memberForm.fields.pluginClientNone') },
+            { id: agyAdapter.id, label: agyAdapter.label },
+          ]
+        : [],
+      hasPluginRuntimes: !!agyAdapter,
+      runtimeChoice: f.acpAgentProvider === officialAgyAdapter ? officialAgyAdapter : '',
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
       clients: meta.clients
@@ -784,7 +802,7 @@ function bindMembers() {
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
-          return client && client.accounts.includes(a.id);
+          return (adapterAccounts || client?.accounts)?.includes(a.id);
         })
         .map(function (a) {
           return {
@@ -793,7 +811,7 @@ function bindMembers() {
             kind: a.builtin ? 'builtin' : a.authType === 'api_key' ? 'key' : a.authType,
             blocked:
               !!a.agy &&
-              (!(f.clientId === 'google' && f.agyNativeEnabled) ||
+              (!(adapterAccounts || (f.clientId === 'google' && f.agyNativeEnabled)) ||
                 !['ready', 'refreshable'].includes(a.agyLoginStatus)),
           };
         }),
@@ -993,9 +1011,25 @@ function bindMembers() {
       runtime = meta.runtimes.find(function (row) {
         return row.id === e.target.value;
       });
-    if (!runtime) return;
-    Object.assign(state.form, pdlClone(runtime.form));
-    delete state.form.accountBindingMode;
+    if (!runtime) {
+      if (!e.target.value && state.form.acpAgentProvider === officialAgyAdapter) {
+        state.form.acpAgentProvider = null;
+        if (state.form.acpCommand === 'plugin-agent') state.form.acpCommand = '';
+        render(true);
+      }
+      return;
+    }
+    if (
+      runtime.form.acpAgentProvider === officialAgyAdapter &&
+      state.form.clientId === 'google' &&
+      state.form.carrier === 'acp' &&
+      state.form.agyAcpEnabled
+    ) {
+      state.form.acpAgentProvider = runtime.form.acpAgentProvider;
+    } else {
+      Object.assign(state.form, pdlClone(runtime.form));
+      delete state.form.accountBindingMode;
+    }
     commitModel(state.form);
     render(true);
   };

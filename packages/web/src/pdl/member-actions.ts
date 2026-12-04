@@ -19,6 +19,7 @@ import type { AccountsResponse } from '@/components/hub-accounts.types';
 import { serializeCommandArgs } from '@/components/hub-cat-editor.acp';
 import { uploadAvatarAsset } from '@/components/hub-cat-editor.client';
 import {
+  agyAdapterRef,
   autoSlug,
   buildStrategyPayload,
   CLIENT_OPTIONS,
@@ -197,6 +198,15 @@ export async function readMemberSettings() {
       label: client.label,
       carriers: carrierOptionsForClient(client.value).map((mode) => [mode.value, mode.label]),
       accounts: filterAccounts(client.value, accounts.providers).map((account) => account.id),
+      ...(client.value === 'acp' || client.value === 'google'
+        ? {
+            accountsByAgentProvider: {
+              [agyAdapterRef]: filterAccounts(client.value, accounts.providers, agyAdapterRef).map(
+                (account) => account.id,
+              ),
+            },
+          }
+        : {}),
     })),
   };
 }
@@ -363,7 +373,11 @@ export async function saveMember(
   changed?: (update: MemberSaveUpdate) => void,
 ) {
   const accounts = await request<AccountsResponse>('/api/accounts');
-  const account = filterAccounts(form.clientId, accounts.providers).find((row) => row.id === form.accountRef);
+  const account = filterAccounts(
+    form.clientId,
+    accounts.providers,
+    form.carrier === 'acp' ? form.acpAgentProvider : null,
+  ).find((row) => row.id === form.accountRef);
   if (form.accountRef && !account) throw new Error('runtime.readError');
   const context = { accountAuthType: account?.authType ?? null };
   const value = baseline

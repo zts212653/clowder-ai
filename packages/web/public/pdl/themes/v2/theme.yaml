@@ -7565,6 +7565,11 @@ pdl:
               - from: $.form.accounts
                 item:
                   v: "@id"
+                  why:
+                    of: "@blocked"
+                    map:
+                      "true": t:accounts.agy.unavailable
+                      _: ""
                   label:
                     t: settingsUi.member.accountName
                     args:
@@ -7609,6 +7614,22 @@ pdl:
                       kind: acc
                       v: key
                   - scope: t:accounts.create.localLoginHelp
+      - kind: field
+        label: t:memberForm.fields.pluginClient
+        id: f-runtime
+        control:
+          type: component
+          use: v2Select
+          props:
+            id: f-runtime
+            value: $.form.runtimeChoice
+            change: memberRuntime
+            options:
+              - from: $.form.pluginRuntimes
+                item:
+                  v: "@id"
+                  label: "@label"
+        when: $.form.hasPluginRuntimes
       - kind: field
         label: t:common.source
         control:

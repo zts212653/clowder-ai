@@ -1,4 +1,4 @@
-{"pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
+{"memberForm": {"fields": {"pluginClient": "Plugin client", "pluginClientNone": "No plugin client"}}, "pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
   "accounts": {
     "kimi": {"title":"Kimi Code · OAuth"}, "nativeLogin": {"copy":"Copy login command","command":"Official login command","help":"Run this command in PowerShell on Windows or in a terminal on macOS/Linux. Finish sign-in on the official page. To cancel, press Ctrl+C. To try again, run the same command, then refresh here.","noCommand":"The official CLI or the bundled login launcher is unavailable.","refresh":"Refresh login status"},
     "googleCloud": "Google Cloud (Vertex AI · {0})",
