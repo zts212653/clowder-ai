@@ -563,6 +563,10 @@ export class CodexAppServerClient {
       });
       const initialClientId = input.activeRunDispatch && !isRecoveryTurn ? randomUUID() : undefined;
       await this.deps.onBeforeTurnStart?.({ threadId });
+      if (notificationProjection?.assertCurrent) {
+        await notificationProjection.assertCurrent();
+        assertLiveStartupActive();
+      }
       this.lifecycle.patch({ turnStartSent: true });
       const turnResult = asCodexAppServerRecord(
         await this.request('turn/start', {
@@ -873,7 +877,8 @@ export class CodexAppServerClient {
         const method = record?.method;
         const nativeCompletion =
           !!activeTurnId && isExactCodexRootTurnCompletion(envelope, { threadId, turnId: activeTurnId });
-        const matchesActiveRoot = codexAppServerNotificationMatchesActiveRoot(record, threadId, activeTurnId);
+        const matchesActiveRoot =
+          notificationProjection && codexAppServerNotificationMatchesActiveRoot(record, threadId, activeTurnId);
         const aliasMethod =
           notificationProjection &&
           typeof method === 'string' &&
@@ -896,11 +901,12 @@ export class CodexAppServerClient {
               method === 'thread/goal/updated' ||
               method === 'thread/goal/cleared' ||
               method === 'error'));
-        const mapped = nativeState
-          ? mapCodexAppServerNotification(envelope)
-          : !matchesActiveRoot || (notificationProjection && (!projected || method === 'turn/completed'))
-            ? null
-            : mapCodexAppServerNotification(aliasMethod ? { ...record, method: aliasMethod } : envelope);
+        const mapped =
+          !notificationProjection || nativeState
+            ? mapCodexAppServerNotification(envelope)
+            : !projected || method === 'turn/completed'
+              ? null
+              : mapCodexAppServerNotification(aliasMethod ? { ...record, method: aliasMethod } : envelope);
         if (!ignored && !projected) await this.observeUnsupportedNotification(envelope);
         if (mapped?.type === 'turn.completed' && latestUsage) mapped.usage = latestUsage;
         if (mapped && !(input.live && isLiveDraftEvent(mapped))) yield mapped;
