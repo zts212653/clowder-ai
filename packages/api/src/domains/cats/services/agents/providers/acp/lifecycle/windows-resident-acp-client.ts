@@ -54,7 +54,10 @@ export function createWindowsResidentAcpClient(
     return retirement;
   }
 
-  async function start(clientConfig: AcpClientConfig, captureCwd: () => void) {
+  async function start(
+    clientConfig: AcpClientConfig,
+    captureCwd: () => void,
+  ): Promise<ReturnType<typeof launchAcpChild>> {
     const signal = AbortSignal.any([openingSignal, closed.signal]);
     signal.throwIfAborted();
     const owned = await prepareWindowsProviderHost();
@@ -68,7 +71,19 @@ export function createWindowsResidentAcpClient(
       child.child.onExit(() => {
         void retire().catch((err) => log.warn({ err, pid: owned.job.apiPid }, 'ACP resident Job retirement failed'));
       });
-      return { ...child, child: { ...child.child, shutdown: retire } };
+      return {
+        ...child,
+        child: {
+          ...child.child,
+          async shutdown(graceMs, endStdin) {
+            try {
+              if (endStdin) await child.child.shutdown(graceMs, true);
+            } finally {
+              await retire();
+            }
+          },
+        },
+      };
     } catch (error) {
       await retire();
       throw error;

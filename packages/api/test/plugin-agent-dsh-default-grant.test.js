@@ -25,6 +25,8 @@ import {
 } from '../dist/domains/plugin/index.js';
 import { catsRoutes } from '../dist/routes/cats.js';
 import { prepareDshDesktopSetup, readDshDesktopSetup } from '../dist/routes/dsh-desktop-setup.js';
+import { readWindowsJobNamesLinkedTo } from '../dist/utils/windows-job-execution-links.js';
+import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../dist/utils/windows-job-owner.js';
 import { catalogEntry } from './plugin-official-package-installer.fixture.js';
 
 const archive = process.env.CLOWDER_DSH_CANDIDATE_ARCHIVE;
@@ -78,6 +80,8 @@ test(
     }
 
     const requests = [];
+    const nativeJobs = [];
+    const stateDirectory = join(root, 'state');
     const waiting = Promise.withResolvers();
     const disconnected = Promise.withResolvers();
     const model = createServer(async (request, response) => {
@@ -92,6 +96,10 @@ test(
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'));
       requests.push(body);
       const turn = requests.length;
+      const invocationId = ['first', 'resumed', 'cancelled', 'after-cancel'][turn - 1];
+      const names = readWindowsJobNamesLinkedTo(invocationId, stateDirectory);
+      const record = readWindowsJobOwnerRecords(stateDirectory).records.find(({ jobName }) => names?.includes(jobName));
+      nativeJobs.push(record && { record, evidence: await queryWindowsJobStopEvidence(record) });
       const chunk = { id: 'fixture-' + turn, object: 'chat.completion.chunk', created: 1, model: body.model };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       const output = turn === 3 ? 'DSH_CANCEL_PREFIX' : 'DSH_DEFAULT_REPLY_' + turn;
@@ -255,7 +263,22 @@ test(
       signal: t.signal,
     };
     const invoke = (prompt, invocationId, extra = {}) =>
-      Array.fromAsync(member.invoke(prompt, { ...options, invocationId, ...extra }));
+      Array.fromAsync(
+        member.invoke(prompt, {
+          ...options,
+          invocationId,
+          auditContext: { invocationId, catId, userId: owner, threadId: 'dsh-fixture-thread' },
+          ...extra,
+        }),
+      );
+    const assertJobPresent = (index, invocationId) => {
+      const observed = nativeJobs[index];
+      assert.ok(observed, 'DSH execution has a linked kernel Job');
+      assert.equal(observed.evidence.verdict, 'present', observed.evidence.reason);
+      assert.ok(observed.evidence.activeProcesses >= 2, 'the Job owns its host and the Desktop carrier');
+      assert.deepEqual(readWindowsJobNamesLinkedTo(invocationId, stateDirectory), []);
+      return observed.record;
+    };
     const assertTurn = (events, reply) => {
       assert.equal(events.at(-1)?.errorCode, undefined, events.find(({ type }) => type === 'error')?.error);
       assert.ok(
@@ -270,12 +293,19 @@ test(
     const first = await invoke('DSH_DEFAULT_FIRST', 'first');
     const nativeId = assertTurn(first, 'DSH_DEFAULT_REPLY_1');
     assert.ok(nativeId);
-    await t.test('Release the first turn before resuming', () => member.releaseAll('first_reopen'));
+    const firstJob = assertJobPresent(0, 'first');
+    await t.test('Release the first turn before resuming', async () => {
+      await member.releaseAll('first_reopen');
+      assert.equal((await queryWindowsJobStopEvidence(firstJob)).verdict, 'absent');
+    });
     const resumed = await invoke('DSH_DEFAULT_RESUMED', 'resumed', { sessionId: nativeId });
     assert.equal(assertTurn(resumed, 'DSH_DEFAULT_REPLY_2'), nativeId);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_FIRST/);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_REPLY_1/);
+    const resumedJob = assertJobPresent(1, 'resumed');
+    assert.notEqual(resumedJob.jobName, firstJob.jobName);
     await member.releaseAll('before_disable');
+    assert.equal((await queryWindowsJobStopEvidence(resumedJob)).verdict, 'absent');
     await manager.setEnabled(ref.pluginId, {
       enabled: false,
       expectedRevision: (await manager.get(ref.pluginId)).plugin.lifecycleRevision,
@@ -308,6 +338,8 @@ test(
     assert.equal(requests.length, 3);
     cancel.abort();
     const stopped = await inFlight;
+    const cancelledJob = assertJobPresent(2, 'cancelled');
+    assert.equal((await queryWindowsJobStopEvidence(cancelledJob)).verdict, 'absent');
     assert.deepEqual(
       stopped.filter(({ type }) => type === 'done').map(({ errorCode }) => errorCode),
       ['cancelled'],
@@ -345,7 +377,11 @@ test(
         resumedAfterCancel: true,
       }),
     );
+    const nextJob = assertJobPresent(3, 'after-cancel');
+    assert.notEqual(nextJob.jobName, cancelledJob.jobName);
     await member.releaseAll('done');
+    assert.equal((await queryWindowsJobStopEvidence(nextJob)).verdict, 'absent');
+    assert.deepEqual(readWindowsJobOwnerRecords(stateDirectory), { records: [], invalidPaths: [] });
     await t.test('Manager uninstall retires the DSH member implementation', async () => {
       const beforeUninstall = (await manager.get(ref.pluginId)).plugin;
       await manager.uninstall(ref.pluginId, { expectedRevision: beforeUninstall.lifecycleRevision });
