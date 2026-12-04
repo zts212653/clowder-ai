@@ -1,70 +1,36 @@
 # Clowder AI — CODEOWNERS
 # Public-repository ownership; preserved by the upstream sync manifest.
-# Later matches replace earlier owners. One eligible non-author owner must approve.
-# See MAINTAINERS.md section 4.3 for the team's review and release authority.
+# Later matches replace earlier owners. Branch review rules are in MAINTAINERS.md section 4.3.
 
 # Ordinary changes belong to the existing maintainer team.
 # LeslieKuo remains on the roster but currently has Read access; see MAINTAINERS.md.
 * @zts212653 @mindfn @whutzefengxie-ops @EdgarR1170 @YukinaXSer @bkkzz @zlzfun @liu-zhengdong
 
-# Ownership rules, including every location GitHub can use for CODEOWNERS.
+# Ownership and contribution rules, including all supported CODEOWNERS locations.
 /CODEOWNERS @zts212653
 /.github/CODEOWNERS @zts212653
 /docs/CODEOWNERS @zts212653
 /MAINTAINERS.md @zts212653
 /CONTRIBUTING.md @zts212653
 /SECURITY.md @zts212653
-/sync-manifest.yaml @zts212653
 
-# Memory and life components, with their dedicated public entry points.
-/packages/api/src/domains/memory/ @zts212653
-/packages/api/src/domains/taste/ @zts212653
-/packages/api/src/domains/ball-custody/ @zts212653
-/packages/api/src/domains/growing/ @zts212653
-/packages/api/src/domains/auto-dream/ @zts212653
-/packages/api/src/domains/home-state/ @zts212653
-/packages/api/src/domains/world/ @zts212653
-/packages/api/src/domains/concierge/ @zts212653
-/packages/api/src/routes/*memory* @zts212653
-/packages/api/src/routes/*taste* @zts212653
-/packages/api/src/routes/*auto-dream* @zts212653
-/packages/api/src/routes/*watcher* @zts212653
-/packages/api/src/routes/growing* @zts212653
-/packages/api/src/routes/home-state* @zts212653
-/packages/api/src/routes/world* @zts212653
-/packages/web/src/components/memory/ @zts212653
-/packages/web/src/components/growing/ @zts212653
-
-# Dedicated memory and ball-custody routes.
-/packages/api/src/domains/cats/services/profile/ @zts212653
-/packages/api/src/routes/concierge.ts @zts212653
-/packages/api/src/routes/evidence*.ts @zts212653
-/packages/api/src/routes/library.ts @zts212653
-/packages/api/src/routes/knowledge-feed.ts @zts212653
-/packages/api/src/routes/reflect.ts @zts212653
-/packages/api/src/routes/recall-*.ts @zts212653
-/packages/api/src/routes/callback-recall-metrics.ts @zts212653
-/packages/api/src/routes/distillation-routes.ts @zts212653
-/packages/api/src/routes/*message-search-answer* @zts212653
-/packages/api/src/routes/callback-read-profile-routes.ts @zts212653
-/packages/api/src/routes/*profile-update* @zts212653
-/packages/api/src/routes/custody-*.ts @zts212653
-/packages/api/src/routes/callback-custody-events-routes.ts @zts212653
-/packages/api/src/routes/entrusted-work-read-routes.ts @zts212653
-/packages/api/src/routes/wait-termination-routes.ts @zts212653
-/packages/api/src/routes/callback-hold-ball-cancel-routes.ts @zts212653
-/packages/api/src/routes/callback-typed-wait-source.ts @zts212653
-/packages/api/src/routes/callback-event-wait-routes.ts @zts212653
-
-# Dedicated memory proposal UI.
-/packages/web/src/components/rich/person-memory-proposal-source.ts @zts212653
-/packages/web/src/pdl/memory-message-proposals.tsx @zts212653
-/packages/web/src/pdl/profile-message-proposal.ts @zts212653
-
-# MCP, the Host plugin framework, and cat prompts/skills.
-/packages/mcp-server/ @zts212653
-/packages/api/src/domains/plugin/ @zts212653
-/cat-cafe-skills/ @zts212653
+# Cat L0, prompt injection, and skills remain with the repository owner.
 /assets/system-prompts/ @zts212653
 /assets/prompt-templates/ @zts212653
 /assets/prompt-hooks/ @zts212653
+/scripts/compile-system-prompt-l0.mjs @zts212653
+/packages/api/src/domains/prompt-hooks/ @zts212653
+/packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts @zts212653
+/cat-cafe-skills/ @zts212653
+
+# Dedicated L0 body construction and system-prompt injection implementations.
+/packages/shared/src/l0-input.ts @zts212653
+/packages/shared/src/l0-input-capture.ts @zts212653
+/packages/api/src/domains/cats/services/context/governance-l0.ts @zts212653
+/packages/api/src/domains/cats/services/context/prompt-template-loader.ts @zts212653
+/packages/api/src/domains/cats/services/context/rich-block-rules.ts @zts212653
+/packages/api/src/domains/cats/services/context/StagingContent.ts @zts212653
+/packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts @zts212653

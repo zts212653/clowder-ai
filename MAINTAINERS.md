@@ -202,7 +202,7 @@ Before merging:
    using the author's account cannot approve the author's PR.
 4. Required CI is green, the branch meets the current up-to-date requirement, blocking findings are
    addressed, and review conversations are resolved. Recheck approval after each new commit.
-5. For retained-component changes entering `next`, or made directly on `main`, obtain approval
+5. For changes to the retained rules, prompts and skills entering `next`, or made directly on `main`, obtain approval
    from `zts212653`. Promoting changes already approved on `next` does not require a second owner approval.
 
 The existing nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
@@ -210,30 +210,44 @@ The existing nine-account maintainer roster is `zts212653` (repository owner), `
 An account must have current Write or higher access before its approval can meet a code-owner gate.
 `LeslieKuo` currently has Read access and remains on the roster, but is not an eligible code owner;
 CODEOWNERS lists the other eight accounts. This update does not change anyone's repository access.
-[CODEOWNERS](CODEOWNERS) defines the reviewers for retained components. On `next`, GitHub requires
+[CODEOWNERS](CODEOWNERS) defines the eligible reviewers for each path. On `next`, GitHub requires
 one eligible non-author code-owner approval. On `main`, GitHub requires one non-author approval and
 the required checks; it does not require that approval to be from a code owner. After the applicable
 approval and checks, a maintainer with Write or higher access may merge, including the author.
 
-**The repository-owner account retains these components:**
+**The repository-owner account retains these rules and cat instructions:**
 
 - Ownership and contribution rules: CODEOWNERS in any supported location, MAINTAINERS.md,
   CONTRIBUTING.md and SECURITY.md.
-- Memory and life components: the dedicated memory, taste, ball-custody, growing, auto-dream,
-  home-state, world, concierge and cat-profile directories, plus the dedicated entry points listed in CODEOWNERS.
-- MCP (`packages/mcp-server`), the Host plugin framework (`packages/api/src/domains/plugin`),
-  and cat prompts and skills (`assets/system-prompts`, `assets/prompt-templates`,
-  `assets/prompt-hooks`, `cat-cafe-skills`).
-- The upstream synchronization manifest (`sync-manifest.yaml`).
+- Cat L0 and prompt injection: `assets/system-prompts/`, `assets/prompt-templates/`,
+  `assets/prompt-hooks/`, `scripts/compile-system-prompt-l0.mjs`,
+  `packages/api/src/domains/prompt-hooks/`, and
+  `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`.
+- Cat skills: `cat-cafe-skills/`.
+- Dedicated L0 body and injection implementations:
+  `packages/shared/src/l0-input.ts`;
+  `packages/shared/src/l0-input-capture.ts`;
+  `packages/api/src/domains/cats/services/context/governance-l0.ts`;
+  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`;
+  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`;
+  `packages/api/src/domains/cats/services/context/StagingContent.ts`;
+  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`.
 
-Changes to, or relocation of, these retained components entering `next`, and direct retained-component
-changes on `main`, need `zts212653` approval. Promotion uses the owner review already performed on
-`next`. All other areas,
-including architecture, security, storage, build/CI and release work outside these components, are
-reviewed and owned by the maintainer team. Releases and `next` promotion to `main` follow the same
-independent-review and verification requirements. Changes already approved on `next` can be promoted
-without an additional owner sign-off; direct retained-component changes on `main` follow the review
-agreement above.
+Changes to, or relocation of, these retained rules, prompts and skills entering `next`, and direct
+changes to them on `main`, need `zts212653` approval. Promotion uses the owner review already
+performed on `next`. All other areas are reviewed and owned by the maintainer team, including memory
+and life components and their routes, custody and wait routes, cat profiles, `packages/mcp-server/`,
+the Host plugin framework, and `sync-manifest.yaml`. The repository owner and their agents participate
+in major design discussions, such as #2119 modularization and #2056 memory design; the maintainer
+team handles individual PR review and merging for these delegated areas.
+
+Releases and `next` promotion to `main` follow the same independent-review and verification
+requirements. Changes already approved on `next` can be promoted without an additional owner
+sign-off; direct changes to retained rules, prompts and skills on `main` follow the review agreement
+above.
 Existing repository rulesets and the owner's documented PR-only bypass remain in force. The team's
 normal merge path uses independent approval and required checks.
 
@@ -517,31 +531,44 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
    猫的评论不能替代批准，另一只猫使用作者账号也不能自批。
 4. 必需 CI 全绿，分支满足当前的跟进目标分支要求，阻塞意见已处理，review 讨论全部解决。
    每次新增提交后须重新核对批准。
-5. 保留部件改动进入 `next`，或直接修改 `main` 上的保留部件时，取得 `zts212653` 批准。
+5. 保留的规则、提示词与技能改动进入 `next`，或直接修改 `main` 上的对应内容时，取得 `zts212653` 批准。
    晋升已在 `next` 批过的改动，无须再次取得主账号批准。
 
 原有九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
 `YukinaXSer`、`bkkzz`、`zlzfun`、`liu-zhengdong` 和 `LeslieKuo`。
 账号须有当前有效的 Write 或以上权限，才能用其批准满足代码负责人门禁。
 `LeslieKuo` 当前只有 Read 权限，仍保留在团队名单中，暂不具备代码负责人资格；CODEOWNERS 列出其余八个账号。
-本次更新不改变任何账号的仓库权限。[CODEOWNERS](CODEOWNERS) 给出保留部件的审查者。
+本次更新不改变任何账号的仓库权限。[CODEOWNERS](CODEOWNERS) 给出各路径的有效审查者。
 `next` 由 GitHub 强制至少一位非作者的代码负责人批准；`main` 要求一位非作者批准和必需检查，
 GitHub 不强制代码负责人批准。适用批准和检查满足后，当前有 Write 或以上权限的维护者即可合入，
 包括已经取得独立批准的作者本人。
 
-**仓库主账号只保留下列部件：**
+**仓库主账号只保留下列规则、提示词与技能：**
 
 - 名单和贡献规则：所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md、SECURITY.md。
-- 记忆与生活部件：memory、taste、ball-custody、growing、auto-dream、home-state、world、
-  concierge、猫画像专属目录，以及 CODEOWNERS 列明的对应功能入口。
-- MCP（`packages/mcp-server`）、Host 插件框架（`packages/api/src/domains/plugin`）、
-  猫的提示词与技能（`assets/system-prompts`、`assets/prompt-templates`、`assets/prompt-hooks`、`cat-cafe-skills`）。
-- 上游同步清单（`sync-manifest.yaml`）。
+- 猫的 L0 与提示注入：`assets/system-prompts/`、`assets/prompt-templates/`、`assets/prompt-hooks/`、
+  `scripts/compile-system-prompt-l0.mjs`、`packages/api/src/domains/prompt-hooks/`、
+  `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`。
+- 猫的技能：`cat-cafe-skills/`。
+- L0 正文生成与提示注入的专用实现：
+  `packages/shared/src/l0-input.ts`；
+  `packages/shared/src/l0-input-capture.ts`；
+  `packages/api/src/domains/cats/services/context/governance-l0.ts`；
+  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`；
+  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`；
+  `packages/api/src/domains/cats/services/context/StagingContent.ts`；
+  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`。
 
-修改或迁移这些保留部件进入 `next`，以及直接修改 `main` 上的保留部件，须取得 `zts212653` 批准；
-已经在 `next` 批过的改动，晋升时无须重复批准。其余范围，包括这些部件之外的架构、安全、存储、
-构建／CI 和发布工作，由维护者团队审查并负责。发版和 `next` 晋升 `main` 同样遵循独立审查与验证要求，
-已经在 `next` 批过的改动无须额外取得主账号签字；直接改 `main` 上保留部件时，仍按上述约定请负责人核对。
+修改或迁移这些规则、提示词与技能进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
+已经在 `next` 批过的改动，晋升时无须重复批准。其余范围由维护者团队审查并负责，包括记忆与生活部件及其路由、
+托付与等待路由、猫画像、`packages/mcp-server/`、Host 插件框架和 `sync-manifest.yaml`。
+主账号与家里的猫参与大设计讨论，例如 #2119 的模块化和 #2056 的记忆设计；这些已移交范围的逐 PR 审查与合入由团队负责。
+
+发版和 `next` 晋升 `main` 同样遵循独立审查与验证要求，已经在 `next` 批过的改动无须额外取得主账号签字；
+直接改 `main` 上保留的规则、提示词与技能时，仍按上述约定请负责人核对。
 仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；
 团队日常合入使用独立批准和必需检查。
 
