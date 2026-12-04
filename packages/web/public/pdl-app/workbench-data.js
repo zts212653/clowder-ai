@@ -391,8 +391,11 @@ function workbenchModels() {
 
       return {
         load: ui.reviewOpen ? native.load : '',
-        gitLoading: !ui.reviewOpen && (git.id !== workspace.worktreeId ||
-          (git.loads ? git.loads[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]] : git.load) === 'loading'),
+        gitLoading:
+          !ui.reviewOpen &&
+          (git.id !== workspace.worktreeId ||
+            (git.loads ? git.loads[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]] : git.load) ===
+              'loading'),
         gitError:
           git.id === workspace.worktreeId && git.errors
             ? git.errors[{ status: 'status', commits: 'log', health: 'health' }[ui.gitView]]

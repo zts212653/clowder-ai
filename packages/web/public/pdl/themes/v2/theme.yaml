@@ -26717,6 +26717,8 @@ pdl:
                   row: file.row
                   empty: t:wsGit.clean
                 when:
+                  - "!$.gitError"
+                  - "!$.gitLoading"
                   - of: $.view
                     map:
                       status: true
