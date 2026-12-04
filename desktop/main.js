@@ -279,6 +279,7 @@ app.on('ready', async () => {
     getMainWindow: getPresentableMainWindow,
     onManualUpdate: checkForUpdatesManually,
     onReloadInterface: createInterfaceReloadHandler({ dialog, MessageChannelMain: electron.MessageChannelMain }),
+    desktopLogRetention: ServiceManager.desktopLogRetention,
     onQuit: () => requestQuit('tray'),
     showAbout,
   });
