@@ -26,13 +26,10 @@ export function RecommendedTeamSetup({
   const unavailable = draft?.partners.filter((p) => !available.includes(p)) ?? [];
   const selected = available.filter((p) => p.selected);
   const pending = selected.filter((p) => !p.existingId && !draft?.created[p.id]);
-  const invalidSelection = selected.some(
-    (p) =>
-      invalid[p.id] ||
-      Boolean(setup.agyIssue(p)) ||
-      !p.form.displayName.trim() ||
-      Boolean(p.recoverable && !p.existingId),
-  );
+  const agyIssue = selected.map(setup.agyIssue).find(Boolean);
+  const invalidSelection =
+    Boolean(agyIssue) ||
+    selected.some((p) => invalid[p.id] || !p.form.displayName.trim() || Boolean(p.recoverable && !p.existingId));
   const card = (partner: NonNullable<typeof draft>['partners'][number]) => (
     <NativePartnerCard
       key={partner.id}
@@ -90,7 +87,7 @@ export function RecommendedTeamSetup({
         ) : (
           <>
             <p className="mb-5 text-sm leading-6 text-cafe-secondary">
-              模型和思考强度默认跟随工具。按工具能力检查本机登录状态，创建不会调用模型；实际连接仍需验证额度和网络。
+              多数工具沿用本机模型和思考强度。AGY Native 需要指定模型 ID。创建伙伴不会调用模型。
             </p>
             {available.length ? (
               <div className="grid gap-3 lg:grid-cols-3">{available.map(card)}</div>
@@ -120,13 +117,15 @@ export function RecommendedTeamSetup({
         )}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="text-sm">
-            <p role="status">
+            <p role="status" className={agyIssue && !busy ? 'text-conn-amber-text' : undefined}>
               {busy ||
-                (pending.length
-                  ? `已为你选好 ${pending.length} 位新伙伴`
-                  : selected.length
-                    ? '所选伙伴已加入团队'
-                    : '可以选择一位、多位，或暂不创建')}
+                (agyIssue
+                  ? `${agyIssue} 请在 AGY Native 卡片完成配置，或取消勾选后创建其他伙伴。`
+                  : pending.length
+                    ? `已为你选好 ${pending.length} 位新伙伴`
+                    : selected.length
+                      ? '所选伙伴已加入团队'
+                      : '可以选择一位、多位，或暂不创建')}
             </p>
             <button type="button" disabled={Boolean(busy)} onClick={onManual} className="mt-2 min-h-8 text-cafe-accent">
               手动创建单个伙伴

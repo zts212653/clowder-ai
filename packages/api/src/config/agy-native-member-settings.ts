@@ -8,6 +8,7 @@ export const agyNativeMemberSettingsSchema = z
   .object({
     enabled: z.boolean(),
     carrier: z.enum(['native', 'acp']),
+    loginMode: z.enum(['local', 'isolated']).optional(),
     profileId: z
       .string()
       .trim()
@@ -40,12 +41,15 @@ export function resolveAgyNativeMemberPatch(input: {
   carrier?: string;
   model: string;
   accountRef?: string;
+  configurationSource?: 'native_tool' | 'managed_account' | null;
   previousAccountRef?: string;
   cliConfigArgs?: readonly string[];
 }): AgyProfileConfig | null | undefined {
   if (input.requested === null) return null;
   const proposed = input.requested ?? input.current;
   const selectedAcp = input.carrier === 'acp' || (input.carrier === undefined && input.acp != null);
+  if (input.requested?.loginMode === 'local' && input.requested.carrier !== 'native')
+    throw new Error('Local AGY login requires AGY Native');
   if (input.requested?.carrier === 'acp' && (!selectedAcp || !input.acp))
     throw new Error('AGY ACP requires carrier=acp and an ACP launch configuration');
   if (proposed?.carrier === 'acp' && input.clientId === 'google' && selectedAcp && input.acp) {
@@ -65,9 +69,15 @@ export function resolveAgyNativeMemberPatch(input: {
     return input.current?.carrier === 'native' || input.current?.carrier === 'acp' ? null : undefined;
   const next: AgyProfileConfig | undefined = input.requested ?? input.current;
   if (next?.carrier !== 'native') return undefined;
-  const account = resolveByAccountRef(input.projectRoot, input.accountRef ?? 'gemini');
-  if (account?.client !== 'google' || account.authType !== 'oauth' || Object.keys(account.envVars ?? {}).length) {
-    throw new Error('AGY Native requires Gemini OAuth with no account environment overrides');
+  if (next.loginMode === 'local') {
+    if (input.configurationSource !== 'native_tool' || input.accountRef || next.homeRoot) {
+      throw new Error('Local AGY login uses native_tool without an account binding or custom Profile root');
+    }
+  } else {
+    const account = resolveByAccountRef(input.projectRoot, input.accountRef ?? 'gemini');
+    if (account?.client !== 'google' || account.authType !== 'oauth' || Object.keys(account.envVars ?? {}).length) {
+      throw new Error('AGY Native requires Gemini OAuth with no account environment overrides');
+    }
   }
   if (input.cliConfigArgs?.length) throw new Error('AGY Native does not accept CLI extension arguments');
   if (next.model !== input.model) throw new Error('AGY Native profile model must match the member model ID');

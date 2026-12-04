@@ -34,6 +34,7 @@ const fields: Record<FormKey, MemberFieldLabels> = {
   agyAcpEnabled: ['启用官方 ACP', 'Enable official ACP'],
   agyProfileEnabled: ['启用 Native', 'Enable Native'],
   agyAutoApprove: ['执行权限', 'Execution permissions'],
+  agyLoginMode: ['AGY 登录方式', 'AGY sign-in'],
   agyProfileId: ['隔离 Profile ID', 'Isolated Profile ID'],
   agyHomeRoot: ['Profile 根目录', 'Profile root directory'],
   acpTransport: ['ACP 传输', 'ACP transport'],

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '../hub-cat-editor.agy';
 import { RecommendedTeamSetup } from '../settings/members/RecommendedTeamSetup';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
@@ -11,6 +12,7 @@ let root: Root, host: HTMLDivElement;
 let installed = true;
 let failed = false;
 let loginRequired = false;
+let agyInstalled = false;
 let existing: CatData[] = [];
 const created = vi.fn(),
   manual = vi.fn(),
@@ -23,11 +25,16 @@ beforeEach(() => {
   installed = true;
   failed = false;
   loginRequired = false;
+  agyInstalled = false;
   existing = [];
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === MEMBER_SETUP_ACCOUNTS_PATH)
+      return json({ providers: [{ id: 'gemini', clientId: 'google', authType: 'oauth', models: ['fixture-model'] }] });
+    if (path === '/api/cats/runtime-models')
+      return json({ status: 'configured', models: [{ value: 'fixture-model', label: 'fixture-model' }] });
     if (path === '/api/session') return json({ userId: 'first-team-owner' });
     if (path === '/api/config/onboarding/entry') return json({ status: 'pending' });
     if (path === '/api/cat-templates')
@@ -60,6 +67,18 @@ beforeEach(() => {
                   : undefined,
               },
               { id: 'codex', label: 'Codex', clientId: 'openai', installed, models: [] },
+              ...(agyInstalled
+                ? [
+                    {
+                      id: 'agy-native',
+                      label: 'AGY Native',
+                      clientId: 'google',
+                      agyCarrier: 'native',
+                      installed,
+                      models: ['fixture-model'],
+                    },
+                  ]
+                : []),
               {
                 id: 'dsh',
                 label: 'DSH',
@@ -224,4 +243,42 @@ it('keeps partial one-click save errors visible inside the sticky footer action 
   expect(alert?.textContent).toContain('已经加入的伙伴已保留');
   expect(button('继续创建 2 位伙伴')).toBeDefined();
   expect(created).not.toHaveBeenCalled();
+});
+
+it.each([
+  'choose a model',
+  'skip AGY',
+] as const)('explains blocked batch creation and lets the user %s', async (action) => {
+  agyInstalled = true;
+  await mount();
+  const agy = host.querySelector<HTMLInputElement>('input[aria-label="加入 AGY Native 伙伴"]')!;
+  expect(agy.checked).toBe(false);
+  await act(async () => agy.click());
+  expect(button('一键创建 4 位伙伴').disabled).toBe(true);
+  const footer = host.querySelector('footer')!;
+  expect(footer.textContent).toContain('AGY Native 模型需填写实际模型 ID');
+  expect(footer.textContent).toContain('取消勾选');
+  expect(footer.textContent).not.toContain('已为你选好 4 位新伙伴');
+  expect(agy.closest('article')?.querySelector('fieldset')).not.toBeNull();
+  expect(vi.mocked(apiFetch).mock.calls.some(([path, init]) => path === '/api/cats' && init?.method === 'POST')).toBe(
+    false,
+  );
+  if (action === 'choose a model') {
+    await act(async () => agy.closest('article')?.querySelector<HTMLButtonElement>('button[role="combobox"]')?.click());
+    await act(async () => button('fixture-model').click());
+  } else {
+    await act(async () => agy.click());
+  }
+  const create = button(action === 'choose a model' ? '一键创建 4 位伙伴' : '一键创建 3 位伙伴');
+  expect(create.disabled).toBe(false);
+  await act(async () => create.click());
+  expect(created).toHaveBeenCalledOnce();
+  const agySave = vi
+    .mocked(apiFetch)
+    .mock.calls.find(
+      ([path, init]) =>
+        path === '/api/cats' && init?.method === 'POST' && JSON.parse(String(init.body)).clientId === 'google',
+    );
+  if (action === 'choose a model') expect(JSON.parse(String(agySave?.[1]?.body)).defaultModel).toBe('fixture-model');
+  else expect(agySave).toBeUndefined();
 });

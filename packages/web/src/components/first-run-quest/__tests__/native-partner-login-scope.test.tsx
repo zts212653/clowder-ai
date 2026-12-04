@@ -24,7 +24,7 @@ afterEach(() => {
 function mount(
   status: 'configured' | 'login_required' | 'unknown',
   change: Partial<HubCatEditorFormState> = {},
-  clientId: 'anthropic' | 'openai' | 'opencode' | 'kimi' | 'acp' = 'anthropic',
+  clientId: 'anthropic' | 'openai' | 'opencode' | 'kimi' | 'acp' | 'google' = 'anthropic',
   runtimeChange: Partial<RuntimeChoice> = {},
   created = true,
 ) {
@@ -171,4 +171,17 @@ it('does not project the detected ACP model onto a separate account', () => {
       acp: { command: 'node', startupArgs: ['bridge.js'] },
     }),
   ).not.toContain('model-x');
+});
+
+it('shows the missing AGY account without claiming there is a connection to check', () => {
+  const text = mount(
+    'unknown',
+    { agyLoginMode: 'isolated', configurationSource: 'managed_account' },
+    'google',
+    { id: 'agy-native', label: 'AGY Native', agyCarrier: 'native' },
+    false,
+  );
+  expect(text).toContain('请选择实际模型 ID');
+  expect(text).toContain('选择可用的 Google OAuth 连接');
+  expect(text).not.toContain('此连接的登录状态尚未检查');
 });

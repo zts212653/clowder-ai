@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { AgyProfileConfig, CatId, NativeSessionBinding } from '@cat-cafe/shared';
 import { resolveCliCommand } from '../../../../../../utils/cli-resolve.js';
@@ -102,12 +103,19 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     autoApprove: input.profileConfig.autoApprove,
     readOnly: options?.toolExecutionPolicy?.mode === 'read_only',
   });
+  const localLogin = input.profileConfig.loginMode === 'local';
   const profile = resolveAgyProfile({
     materializeSettings: false,
     catId: input.catId,
     expectedModel: input.model,
     workingDirectory: policy.workspaceRoot,
-    config: input.profileConfig,
+    config: localLogin
+      ? {
+          ...input.profileConfig,
+          profileId: input.catId,
+          homeRoot: join(process.env.CAT_CAFE_DATA_DIR?.trim() || join(homedir(), '.cat-cafe'), 'agy-local-login'),
+        }
+      : input.profileConfig,
   });
   if (!profile) throw new Error('AGY native isolated profile is disabled');
   const home = realpathSync(profile.homePath);
@@ -145,7 +153,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
   try {
     validateAgyNativeAccountMcp(home, findMonorepoRoot(process.cwd()));
     // Transport overrides own their synthetic process/authentication boundary.
-    if (!options?.spawnCliOverride) await prepareAgyNativeKeychain({ profileHome: home });
+    if (!localLogin && !options?.spawnCliOverride) await prepareAgyNativeKeychain({ profileHome: home });
     // Shared settings are an account baseline, never the current turn's policy.
     // CLI flags, the selected agent and this run's hook/MCP config own each turn.
     materializeAgyNativeSettings({
@@ -189,6 +197,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       prior.agentName === agent.agentName &&
       prior.workspaceRoot === policy.workspaceRoot &&
       prior.profileHome === home &&
+      (prior.agyLoginMode === 'local') === localLogin &&
       prior.model === input.model &&
       prior.permissionMode === policy.permissionMode;
     if (options?.sessionId && !resume) {
@@ -258,7 +267,9 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       tools: Object.freeze({ finalSurface: 'unknown' as const }),
       providerNativeVisibility: 'unknown',
     });
-    const env = { ...isolatedOAuthEnv(home), ...executionOwnerEnv(options) };
+    // HOME selects AGY's own login. The explicit CLI roots above keep its
+    // settings, projects and conversations in Clowder-owned storage.
+    const env = { ...isolatedOAuthEnv(localLogin ? homedir() : home), ...executionOwnerEnv(options) };
     const cliOptions: CliSpawnOptions & { readonly cwd: string } = {
       command,
       args,
@@ -295,6 +306,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
         carrier: 'agy_stream_json',
         model: input.model,
         profileHome: home,
+        ...(localLogin ? { agyLoginMode: 'local' as const } : {}),
         l0Hash: agent.l0Hash,
         workspaceRoot: policy.workspaceRoot,
         permissionMode: policy.permissionMode,

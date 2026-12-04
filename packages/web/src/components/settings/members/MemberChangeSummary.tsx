@@ -9,6 +9,7 @@ const labels: Record<keyof HubCatEditorFormState, [string, string]> = {
   agyAcpEnabled: ['启用官方 ACP', 'Enable official ACP'],
   agyAutoApprove: ['Antigravity 自动审批', 'Antigravity automatic approval'],
   agyProfileEnabled: ['Antigravity 配置档', 'Antigravity profile'],
+  agyLoginMode: ['AGY 登录方式', 'AGY sign-in'],
   agyProfileId: ['Antigravity 配置档 ID', 'Antigravity profile ID'],
   agyHomeRoot: ['Antigravity 用户目录', 'Antigravity home directory'],
   catId: ['成员标识', 'Member ID'],

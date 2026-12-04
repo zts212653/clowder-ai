@@ -3,6 +3,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '../hub-cat-editor.agy';
+import { initialState } from '../hub-cat-editor.model';
 import { MemberSettingsPage } from '../settings/members/MemberSettingsPage';
 import type { RuntimeChoice } from '../settings/members/member-runtime-draft';
 import { writeShellLanguage } from '../shell/shell-language';
@@ -66,7 +68,7 @@ beforeEach(() => {
     }
     expect(init?.method ?? 'GET').toBe('GET');
     return Response.json(
-      path === '/api/accounts'
+      path === MEMBER_SETUP_ACCOUNTS_PATH
         ? { providers, projectPath: '/isolated' }
         : path === '/api/session'
           ? { userId: 'fixture' }
@@ -82,7 +84,10 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-it('creates a manual AGY Native member using the eligible OAuth account and an explicit model', async () => {
+it.each([
+  ['custom-login', []],
+  ['gemini', [{ id: 'gemini', clientId: 'google', authType: 'oauth', models: [profile.model] }]],
+])('creates a manual AGY Native member using %s and an explicit model', async (accountRef, builtins) => {
   providers = [
     { id: 'overrides', clientId: 'google', authType: 'oauth', envVars: { EXAMPLE: 'fixture' } },
     {
@@ -92,6 +97,7 @@ it('creates a manual AGY Native member using the eligible OAuth account and an e
       displayName: 'Personal login',
       models: [profile.model],
     },
+    ...builtins,
   ];
   await render(null);
   const name = Array.from(host.querySelectorAll('label'))
@@ -103,7 +109,13 @@ it('creates a manual AGY Native member using the eligible OAuth account and an e
     name?.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await select('使用工具', 'manual:google');
-  expect(host.querySelector('select[aria-label="使用连接"]')).toHaveProperty('value', 'custom-login');
+  expect(host.querySelector('select[aria-label="AGY 登录方式"]')).toHaveProperty('value', 'local');
+  await select('AGY 登录方式', 'isolated');
+  const connection = host.querySelector<HTMLSelectElement>('select[aria-label="使用连接"]');
+  expect(connection).toHaveProperty('value', accountRef);
+  if (accountRef === 'gemini') {
+    expect(connection?.selectedOptions[0]?.textContent).toBe('使用隔离 Profile 的个人登录');
+  }
   expect(host.querySelector('option[value="overrides"]')).toBeNull();
   expect(host.textContent).toContain('思考强度可留空');
   await click('添加伙伴');
@@ -117,12 +129,82 @@ it('creates a manual AGY Native member using the eligible OAuth account and an e
     clientId: 'google',
     carrier: 'cli',
     configurationSource: 'managed_account',
-    accountRef: 'custom-login',
+    accountRef,
     defaultModel: profile.model,
     agyProfile: { carrier: 'native', model: profile.model, autoApprove: false },
   });
   expect(writes[0].agyProfile).not.toHaveProperty('trustedWorkspaces');
   expect(writes[0]).not.toHaveProperty('cli.effort');
+});
+
+it.each([
+  'native_tool',
+  'managed_account',
+] as const)('restores an unbound %s AGY Native draft with the default login and its saved model', async (configurationSource) => {
+  providers = [{ id: 'gemini', clientId: 'google', authType: 'oauth', models: [profile.model] }];
+  sessionStorage.setItem(
+    'member-draft:v1:isolated-agy-settings:fixture:/isolated:new',
+    JSON.stringify({
+      version: 1,
+      baseline: null,
+      templateId: null,
+      section: 'runtime',
+      form: {
+        ...initialState(),
+        name: 'Draft AGY',
+        catId: 'draft-agy',
+        clientId: 'google',
+        carrier: 'cli',
+        agyNativeEnabled: true,
+        configurationSource,
+        accountRef: '',
+        defaultModel: profile.model,
+      },
+    }),
+  );
+  await render(null);
+  expect(host.querySelector('select[aria-label="AGY 登录方式"]')).toHaveProperty('value', 'local');
+  expect(host.querySelector('select[aria-label="使用连接"]')).toBeNull();
+  await click('添加伙伴');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    name: 'Draft AGY',
+    configurationSource: 'native_tool',
+    defaultModel: profile.model,
+    agyProfile: { loginMode: 'local' },
+  });
+  expect(writes[0]).not.toHaveProperty('accountRef');
+});
+
+it.each([
+  'gemini',
+  'personal-login',
+])('restores a saved isolated login using %s after toggling back', async (accountRef) => {
+  providers = ['gemini', 'personal-login'].map((id) => ({ id, clientId: 'google', authType: 'oauth' }));
+  stored = { ...nativeCat, configurationSource: 'managed_account', accountRef };
+  await render();
+  await select('AGY 登录方式', 'local');
+  expect(host.querySelector('select[aria-label="使用连接"]')).toBeNull();
+  await select('AGY 登录方式', 'isolated');
+  expect(host.querySelector('select[aria-label="使用连接"]')).toHaveProperty('value', accountRef);
+  expect(host.querySelector('[data-testid="member-save-bar"]')?.textContent).toContain('没有改动');
+  expect(writes).toHaveLength(0);
+});
+
+it('shows and validates the missing connection when editing a local member to use an isolated login', async () => {
+  stored = {
+    ...nativeCat,
+    agyProfile: { enabled: true, carrier: 'native', loginMode: 'local', model: profile.model },
+  };
+  providers = [{ id: 'gemini', clientId: 'google', authType: 'api_key' }];
+  await render();
+  await select('AGY 登录方式', 'isolated');
+  expect(host.querySelector('select[aria-label="使用连接"]')).toHaveProperty('value', '');
+  await click('保存');
+  expect(host.querySelector('[data-testid="member-save-bar"]')?.textContent).toContain(
+    '请为 AGY Native 选择可用的 Google OAuth 连接。',
+  );
+  expect(writes).toHaveLength(0);
 });
 
 it('selects the detected AGY Native tool and never offers retired Gemini/IDE entries', async () => {

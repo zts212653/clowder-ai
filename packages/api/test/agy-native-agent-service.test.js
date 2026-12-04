@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,32 @@ async function collect(iterable) {
 }
 
 describe('F325 one-turn native AGY carrier', () => {
+  test('local login uses the CLI home while keeping run configuration and app data separate', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined });
+    const previousData = process.env.CAT_CAFE_DATA_DIR;
+    const appRoot = join(realpathSync(f.base), 'state');
+    process.env.CAT_CAFE_DATA_DIR = appRoot;
+    t.after(() => {
+      if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousData;
+      f.cleanup();
+    });
+    const seen = await collect(
+      f.service.invoke('Reply.', {
+        workingDirectory: f.workspace,
+        spawnCliOverride: async function* (launch) {
+          assert.equal(launch.env.HOME, homedir());
+          assert.equal(launch.env.GEMINI_HOME, join(homedir(), '.gemini'));
+          assert.equal(launch.env.GOOGLE_API_KEY, null);
+          assert.ok(geminiDir(launch).startsWith(join(appRoot, 'agy-local-login', 'gemini38')));
+          assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
+          yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
+        },
+      }),
+    );
+    assert.equal(seen.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.agyLoginMode, 'local');
+  });
+
   test('normal MCP discovery uses project capabilities, identity env and per-turn credentials', async () => {
     const f = fixture();
     mkdirSync(join(f.workspace, '.cat-cafe'));

@@ -27,12 +27,14 @@ export function NativePartnerCard({
   patch: (change: Partial<NativePartner>) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const { runtime, form } = partner;
   const available = runtime.installed && (runtime.clientId !== 'acp' || Boolean(runtime.acp));
   const agyNative = usesAgyNative(form);
   const agyIssue = !created && agyNative ? agyNativeCreationIssue(form, agyAccounts) : undefined;
-  const selectable = nativeRuntimeSelectable(runtime, form) && (!agyNative || created || agyAccounts.length > 0);
+  const [expanded, setExpanded] = useState(() => partner.selected && Boolean(agyIssue));
+  const selectable =
+    nativeRuntimeSelectable(runtime, form) &&
+    (!agyNative || created || form.agyLoginMode === 'local' || agyAccounts.length > 0);
   const detectedConfiguration = usesDetectedRuntimeConfiguration(form, runtime);
   const defaultIdentity = usesDefaultNativeIdentity(form) && detectedConfiguration;
   const model = nativeModelLabel(
@@ -52,7 +54,11 @@ export function NativePartnerCard({
           aria-label={`加入 ${runtime.label} 伙伴`}
           checked={partner.selected}
           disabled={disabled || (!selectable && !(agyNative && partner.selected))}
-          onChange={(e) => patch({ selected: e.target.checked })}
+          onChange={(event) => {
+            const selected = event.target.checked;
+            if (selected && agyIssue) setExpanded(true);
+            patch({ selected });
+          }}
           className="h-5 w-5 shrink-0 accent-[var(--color-cafe-accent)]"
         />
         <div
@@ -156,7 +162,7 @@ export function NativePartnerCard({
       {available && defaultIdentity && runtime.readiness?.status === 'configured' && (
         <p className="mt-3 text-sm text-cafe-secondary">已检测登录 · 实际连接待验证</p>
       )}
-      {available && !defaultIdentity && (
+      {available && !defaultIdentity && !agyNative && (
         <p className="mt-3 text-sm text-cafe-secondary">此连接的登录状态尚未检查 · 实际连接待验证</p>
       )}
       {available && runtime.clientId === 'opencode' && (

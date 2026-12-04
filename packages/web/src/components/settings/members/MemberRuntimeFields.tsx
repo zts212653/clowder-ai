@@ -4,7 +4,12 @@ import { useEffect, useState } from 'react';
 import { useAgentClientLibraries } from '@/hooks/useAgentClientLibraries';
 import { apiFetch } from '@/utils/api-client';
 import type { ProfileItem } from '../../hub-accounts.types';
-import { eligibleAgyNativeAccounts, usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
+import {
+  defaultAgyNativeAccountRef,
+  eligibleAgyNativeAccounts,
+  usesAgyAcp,
+  usesAgyNative,
+} from '../../hub-cat-editor.agy';
 import { builtinAccountIdForClient, filterAccounts, type HubCatEditorFormState } from '../../hub-cat-editor.model';
 import { SelectField } from '../../hub-cat-editor-fields';
 import { MemberChoicePicker } from './MemberChoicePicker';
@@ -79,7 +84,8 @@ export function MemberRuntimeFields({
           ? 'ACP'
           : form.clientId);
   const native = form.configurationSource === 'native_tool';
-  const agyManagedBinding = agyNative && (!editing || !native);
+  const agyLocalLogin = agyNative && form.agyLoginMode === 'local';
+  const agyManagedBinding = agyNative && !agyLocalLogin && (!editing || !native);
   const availableAccounts = agyManagedBinding
     ? eligibleAgyNativeAccounts(accounts)
     : filterAccounts(form.clientId, accounts);
@@ -135,7 +141,10 @@ export function MemberRuntimeFields({
     },
     ...availableAccounts.map((item) => ({
       value: item.id,
-      label: item.displayName || item.name,
+      label:
+        agyManagedBinding && item.id === builtinAccountIdForClient('google')
+          ? t('使用隔离 Profile 的个人登录', 'Use personal sign-in in the isolated Profile')
+          : item.displayName || item.name,
       disabled:
         (agy && item.authType === 'api_key') ||
         (native && item.authType === 'oauth' && item.id !== builtinAccountIdForClient(form.clientId)),
@@ -325,7 +334,7 @@ export function MemberRuntimeFields({
           </p>
         )}
       </div>
-      {!nativeSetup && agy && (
+      {!nativeSetup && agy && !agyLocalLogin && (
         <p className="text-sm text-cafe-secondary">
           {t(
             '身份使用“高级接入”中的隔离 Profile；个人登录与执行权限也在那里配置。保存不会登录或调用模型。',
@@ -335,7 +344,28 @@ export function MemberRuntimeFields({
       )}
       {(!nativeSetup || agyNative) && (
         <div className="border-t border-[var(--console-border-soft)] pt-4">
-          {(agyNative && !editing) || accountOptions.length > 1 ? (
+          {agyNative && (
+            <SelectField
+              label={t('AGY 登录方式', 'AGY sign-in')}
+              value={agyLocalLogin ? 'local' : 'isolated'}
+              options={[
+                { value: 'local', label: t('使用本机 AGY 登录', 'Use local AGY sign-in') },
+                { value: 'isolated', label: t('使用隔离 Profile', 'Use an isolated Profile') },
+              ]}
+              onChange={(mode) =>
+                patch(
+                  mode === 'local'
+                    ? { agyLoginMode: 'local', configurationSource: 'native_tool', accountRef: '' }
+                    : {
+                        agyLoginMode: 'isolated',
+                        configurationSource: 'managed_account',
+                        accountRef: defaultAgyNativeAccountRef(accounts),
+                      },
+                )
+              }
+            />
+          )}
+          {!agyLocalLogin && (agyManagedBinding || accountOptions.length > 1) ? (
             <SelectField
               label={t('使用连接', 'Connection')}
               value={form.accountRef}
@@ -350,14 +380,14 @@ export function MemberRuntimeFields({
               {t(`使用 ${tool} 当前配置`, `Using current ${tool} configuration`)}
             </p>
           ) : null}
-          {(!agy || agyNative) && (
+          {(!agy || (agyNative && !agyLocalLogin)) && (
             <Link href={accountHref} className="mt-1 inline-flex min-h-10 items-center text-sm text-cafe-accent">
               {t('管理连接', 'Manage connections')} →
             </Link>
           )}
         </div>
       )}
-      {!nativeSetup && !agyManagedBinding && (
+      {!nativeSetup && !agyManagedBinding && !agyLocalLogin && (
         <MemberConfigurationDetails
           form={form}
           patch={patch}

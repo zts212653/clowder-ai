@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '../hub-cat-editor.agy';
 import { MemberSettingsPage } from '../settings/members/MemberSettingsPage';
 
 vi.mock('@/utils/api-client', () => ({
@@ -36,7 +37,7 @@ beforeEach(async () => {
     async (path) =>
       new Response(
         JSON.stringify(
-          path === '/api/accounts'
+          path === MEMBER_SETUP_ACCOUNTS_PATH
             ? { providers: [], projectPath: '/test' }
             : path === '/api/session'
               ? { userId: 'test' }

@@ -3,7 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { type CatData, useCatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
 import type { AccountsResponse, ProfileItem } from '../hub-accounts.types';
-import { agyNativeCreationIssue, eligibleAgyNativeAccounts } from '../hub-cat-editor.agy';
+import {
+  agyNativeCreationIssue,
+  eligibleAgyNativeAccounts,
+  MEMBER_SETUP_ACCOUNTS_PATH,
+  restoreAgyNativeCreationBinding,
+} from '../hub-cat-editor.agy';
 import { initialState } from '../hub-cat-editor.model';
 import type { RuntimeChoice } from '../settings/members/member-runtime-draft';
 import { matchesRuntime } from '../settings/members/member-runtime-draft';
@@ -103,7 +108,9 @@ export function useNativeOnboarding(
         const accountContext = discovered.runtimes.some(
           (runtime) => runtime.agyCarrier === 'native' && runtime.installed,
         )
-          ? await readJson<AccountsResponse>('/api/accounts', { signal: controller.signal }).catch(() => undefined)
+          ? await readJson<AccountsResponse>(MEMBER_SETUP_ACCOUNTS_PATH, { signal: controller.signal }).catch(
+              () => undefined,
+            )
           : undefined;
         if (controller.signal.aborted) return;
         setAgyAccounts(eligibleAgyNativeAccounts(accountContext?.providers ?? []));
@@ -148,20 +155,11 @@ export function useNativeOnboarding(
             confirmed || !savedMember
               ? repairLegacyNativeIdentityFields(restoredForm, partner.form, partner.runtime)
               : {};
-          const outdatedAgyDraft =
-            partner.runtime.agyCarrier === 'native' &&
-            (restoredForm.configurationSource === 'native_tool' ||
-              (!restoredForm.accountRef && Boolean(partner.form.accountRef)));
-          const agyRepair =
-            outdatedAgyDraft && !savedMember
-              ? {
-                  configurationSource: partner.form.configurationSource,
-                  accountRef: restoredForm.accountRef || partner.form.accountRef,
-                }
-              : {};
-          const repair = { ...identityRepair, ...agyRepair };
-          const draftChanged = Object.keys(repair).length > 0;
-          const form = draftChanged ? { ...restoredForm, ...repair } : restoredForm;
+          const withBinding = savedMember
+            ? restoredForm
+            : restoreAgyNativeCreationBinding(restoredForm, accountContext?.providers ?? []);
+          const draftChanged = withBinding !== restoredForm || Object.keys(identityRepair).length > 0;
+          const form = draftChanged ? { ...withBinding, ...identityRepair } : withBinding;
           return {
             ...partner,
             // A repaired form is a new request: its old key may belong to a

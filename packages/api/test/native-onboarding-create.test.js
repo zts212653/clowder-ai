@@ -95,7 +95,39 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
     const headers = { 'x-cat-cafe-user': 'default-user', 'x-cat-cafe-onboarding-journey': randomUUID() };
     const templates = (await app.inject({ url: '/api/cat-templates', headers })).json().templates;
     assert.ok(templates.length > 0);
-    const partners = recommendNativePartners(runtimes, templates, [], headers['x-cat-cafe-onboarding-journey']);
+    const regularAccounts = await app.inject({ url: '/api/accounts', headers });
+    assert.equal(regularAccounts.statusCode, 200, regularAccounts.body);
+    assert.equal(
+      regularAccounts.json().providers.some((account) => account.id === 'gemini'),
+      false,
+    );
+    const accountsForAgy = '/api/accounts?includeAgyNativeDefault=1';
+    const cleanAccounts = await app.inject({ url: accountsForAgy, headers });
+    assert.equal(cleanAccounts.statusCode, 200, cleanAccounts.body);
+    const defaultGoogle = cleanAccounts.json().providers.find((account) => account.id === 'gemini');
+    assert.equal(
+      defaultGoogle?.authType,
+      'oauth',
+      'a new roster can bind its first AGY member without creating an account',
+    );
+    process.env.GOOGLE_API_KEY = 'fixture-api-key';
+    try {
+      const keyAccounts = await app.inject({ url: accountsForAgy, headers });
+      assert.equal(keyAccounts.statusCode, 200, keyAccounts.body);
+      assert.equal(
+        keyAccounts.json().providers.some((account) => account.id === 'gemini'),
+        false,
+      );
+    } finally {
+      delete process.env.GOOGLE_API_KEY;
+    }
+    const partners = recommendNativePartners(
+      runtimes,
+      templates,
+      [],
+      headers['x-cat-cafe-onboarding-journey'],
+      cleanAccounts.json(),
+    );
     const selected = partners.filter((partner) => partner.selected);
     assert.deepEqual(
       selected.map((p) => p.runtime.clientId),
@@ -231,17 +263,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
       5,
     );
     const discovery = (await app.inject({ url: '/api/cats/native-runtimes', headers })).json();
-    const newAccount = await app.inject({
-      method: 'POST',
-      url: '/api/accounts',
-      headers: manualHeaders,
-      payload: { clientId: 'google', authType: 'oauth', displayName: 'Fixture AGY login' },
-    });
-    assert.equal(newAccount.statusCode, 200, newAccount.body);
-    const account = newAccount.json().profile;
-    const accountsResponse = await app.inject({ url: '/api/accounts', headers });
-    assert.equal(accountsResponse.statusCode, 200, accountsResponse.body);
-    const accounts = accountsResponse.json();
+    const accounts = cleanAccounts.json();
     const agy = recommendNativePartners(discovery.runtimes, templates, [], 'agy', accounts).find(
       (partner) => partner.id === 'agy-native',
     );
@@ -257,8 +279,22 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
       payload: agyRequest,
     });
     assert.equal(createdAgy.statusCode, 201, createdAgy.body);
-    assert.equal(agyRequest.configurationSource, 'managed_account');
-    assert.equal(agyRequest.accountRef, account.id);
+    assert.equal(agyRequest.configurationSource, 'native_tool');
+    assert.equal(agyRequest.accountRef, undefined);
+    assert.equal(agyRequest.agyProfile.loginMode, 'local');
+    const localWithAccount = await app.inject({
+      method: 'POST',
+      url: '/api/cats',
+      headers: manualHeaders,
+      payload: {
+        ...agyRequest,
+        catId: 'invalid-local-binding',
+        mentionPatterns: ['@invalid-local-binding'],
+        accountRef: defaultGoogle.id,
+      },
+    });
+    assert.equal(localWithAccount.statusCode, 400, localWithAccount.body);
+    assert.match(localWithAccount.json().error, /Local AGY login/);
     assert.equal(agyRequest.agyProfile.trustedWorkspaces, undefined);
     assert.equal(agyRequest.agyProfile.autoApprove, false);
     assert.equal(agyRequest.cli?.effort, undefined);
@@ -274,6 +310,26 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
       ).existingId,
       agyReadback.id,
     );
+    const lostBinding = await app.inject({
+      method: 'PATCH',
+      url: `/api/cats/${agyReadback.id}`,
+      headers: manualHeaders,
+      payload: { agyProfile: { ...agyRequest.agyProfile, loginMode: 'isolated' } },
+    });
+    assert.equal(lostBinding.statusCode, 400, lostBinding.body);
+    const migrated = await app.inject({
+      method: 'PATCH',
+      url: `/api/cats/${agyReadback.id}`,
+      headers: manualHeaders,
+      payload: {
+        configurationSource: 'managed_account',
+        accountRef: defaultGoogle.id,
+        agyProfile: { ...agyRequest.agyProfile, loginMode: 'isolated' },
+      },
+    });
+    assert.equal(migrated.statusCode, 200, migrated.body);
+    assert.equal(migrated.json().cat.agyProfile.loginMode, 'isolated');
+    assert.equal(migrated.json().cat.accountRef, defaultGoogle.id);
   } finally {
     await app.close();
     process.chdir(cwd);

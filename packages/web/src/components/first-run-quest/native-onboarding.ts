@@ -36,7 +36,7 @@ export const newNativeRequestKey = () =>
  */
 export function nativeRuntimeSelectable(runtime: RuntimeChoice, form?: HubCatEditorFormState): boolean {
   if (!runtime.installed || (runtime.clientId === 'acp' && !runtime.acp)) return false;
-  if (runtime.agyCarrier === 'native') return Boolean(form?.accountRef);
+  if (runtime.agyCarrier === 'native') return form?.agyLoginMode === 'local' || Boolean(form?.accountRef);
   if (form && !usesDetectedRuntimeConfiguration(form, runtime)) return true;
   if (['openai', 'anthropic'].includes(runtime.clientId) && runtime.readiness) {
     return runtime.readiness.status === 'configured';

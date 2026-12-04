@@ -34,7 +34,7 @@ const runtimes = [
 ];
 
 describe('native onboarding recommendations', () => {
-  it('offers AGY Native as a managed connection and waits for an explicit model choice', () => {
+  it('offers AGY Native with local sign-in and waits for an explicit model choice', () => {
     const runtime = {
       id: 'agy-native',
       label: 'AGY Native',
@@ -44,8 +44,12 @@ describe('native onboarding recommendations', () => {
       models: [],
     };
     const [withoutAccount] = recommendNativePartners([runtime], templates, [], 'agy');
-    expect(withoutAccount.form.configurationSource).toBe('managed_account');
-    expect(nativeRuntimeSelectable(runtime, withoutAccount.form)).toBe(false);
+    expect(withoutAccount.form).toMatchObject({
+      configurationSource: 'native_tool',
+      agyLoginMode: 'local',
+      accountRef: '',
+    });
+    expect(nativeRuntimeSelectable(runtime, withoutAccount.form)).toBe(true);
     expect(withoutAccount.selected).toBe(false);
   });
   it('keeps distinct tools needing ACP setup visible instead of deduplicating absent descriptors', () => {

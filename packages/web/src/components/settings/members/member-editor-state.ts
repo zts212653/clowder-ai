@@ -64,7 +64,7 @@ export function readMemberDraft(key: string): MemberDraft | null {
       ? {
           ...draft,
           baseline: normalizeMemberDraftBaseline(draft.baseline),
-          form: normalizeMemberDraftForm(draft.form),
+          form: normalizeMemberDraftForm(draft.form, draft.baseline),
           ...(draft.runtimeDrafts ? { runtimeDrafts: normalizeRuntimeDrafts(draft.runtimeDrafts) } : {}),
         }
       : null;

@@ -18,6 +18,7 @@ export function AgyNativeFields({
   const translated = useShellCopy(agyNativeCopy);
   const page = useMemberEditorPresentation();
   const copy = language ? agyNativeCopy[language] : page ? translated : agyNativeCopy.zh;
+  const localLogin = !form.agyAcpEnabled && form.agyLoginMode === 'local';
   return (
     <div className="space-y-2" data-testid="agy-native-settings">
       <SelectField
@@ -38,25 +39,31 @@ export function AgyNativeFields({
         ]}
         onChange={(value) => onChange({ agyAutoApprove: value === 'auto' })}
       />
-      <TextField
-        label={t('隔离 Profile ID')}
-        value={form.agyProfileId ?? form.catId}
-        onChange={(value) => onChange({ agyProfileId: value })}
-        required
-        placeholder="gemini38"
-      />
-      <TextField
-        label={t('Profile 根目录')}
-        value={form.agyHomeRoot ?? ''}
-        onChange={(value) => onChange({ agyHomeRoot: value })}
-        placeholder={t('留空使用 ~/.cat-cafe/agy-profiles')}
-      />
+      {!localLogin && (
+        <>
+          <TextField
+            label={t('隔离 Profile ID')}
+            value={form.agyProfileId ?? form.catId}
+            onChange={(value) => onChange({ agyProfileId: value })}
+            required
+            placeholder="gemini38"
+          />
+          <TextField
+            label={t('Profile 根目录')}
+            value={form.agyHomeRoot ?? ''}
+            onChange={(value) => onChange({ agyHomeRoot: value })}
+            placeholder={t('留空使用 ~/.cat-cafe/agy-profiles')}
+          />
+        </>
+      )}
       <p className="text-xs leading-5 text-cafe-secondary">
         {form.agyAcpEnabled
           ? copy.acpLogin
-          : t(
-              '使用此隔离 Profile 中已登录的个人 OAuth。Model 填实际 ID（如 gemini-3.8-flash-high）。首次使用前需完成该 Profile 的登录；保存设置不会启动模型。',
-            )}
+          : localLogin
+            ? copy.localLogin
+            : t(
+                '使用此隔离 Profile 中已登录的个人 OAuth。Model 填实际 ID（如 gemini-3.8-flash-high）。首次使用前需完成该 Profile 的登录；保存设置不会启动模型。',
+              )}
       </p>
       <p className="text-xs leading-5 text-cafe-muted">
         {form.agyAutoApprove
