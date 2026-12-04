@@ -22,7 +22,7 @@ const profile = {
 };
 const headers = { 'x-cat-cafe-user': 'default-user' };
 
-async function fixture(initialProfile) {
+async function fixture(initialProfile, variant = {}) {
   const root = mkdtempSync(join(tmpdir(), 'f325-cats-native-'));
   const keys = [
     'CAT_TEMPLATE_PATH',
@@ -58,6 +58,7 @@ async function fixture(initialProfile) {
             mcpSupport: true,
             cli: { command: 'agy', outputFormat: 'plainText' },
             ...(initialProfile ? { agyProfile: initialProfile } : {}),
+            ...variant,
           },
         ],
       },
@@ -145,6 +146,73 @@ test('member PATCH persists official ACP, returns it after refresh and preserves
     await f.close();
   }
 });
+
+for (const { clientId, agentProvider, preservesEffort } of [
+  { clientId: 'acp', agentProvider: 'plugin:official.agent-agy/agy', preservesEffort: true },
+  { clientId: 'google', agentProvider: 'plugin:official.agent-agy/agy', preservesEffort: true },
+  { clientId: 'acp', agentProvider: 'plugin:example.agent/acp', preservesEffort: false },
+]) {
+  test(`member PATCH resolves configured effort during the ${clientId} binding to ${agentProvider}`, async () => {
+    const agyProfile = clientId === 'google' ? { ...profile, carrier: 'acp' } : undefined;
+    const acp =
+      clientId === 'google' ? { command: 'agy', startupArgs: ['acp'] } : { command: 'plugin-agent', startupArgs: [] };
+    const f = await fixture(agyProfile, {
+      clientId,
+      carrier: 'acp',
+      configurationSource: 'native_tool',
+      defaultModel: profile.model,
+      cli: { command: 'agy', outputFormat: 'stream-json', effort: 'high' },
+      acp,
+    });
+    try {
+      const body = { agentProvider, accountRef: 'gemini', configurationSource: 'managed_account' };
+      const patch = await f.patch(body);
+      assert.equal(patch.statusCode, 200, patch.body);
+      const expectedEffort = preservesEffort ? 'high' : undefined;
+      assert.equal(patch.json().cat.cli.effort, expectedEffort);
+      assert.equal(f.persisted().cli.effort, expectedEffort);
+      const reread = await f.app.inject({ method: 'GET', url: '/api/cats' });
+      assert.equal(reread.json().cats.find((cat) => cat.id === 'gemini38').cli.effort, expectedEffort);
+      assert.deepEqual(f.persisted().acp, acp);
+      assert.deepEqual(f.persisted().agyProfile, agyProfile);
+      if (preservesEffort) {
+        const changed = await f.patch({ cli: { effort: 'medium' } });
+        assert.equal(changed.statusCode, 200, changed.body);
+        assert.equal(f.persisted().cli.effort, 'medium');
+        const cleared = await f.patch({ cli: { effort: null } });
+        assert.equal(cleared.statusCode, 200, cleared.body);
+        assert.equal(f.persisted().cli.effort, undefined);
+      }
+
+      const created = await f.app.inject({
+        method: 'POST',
+        url: '/api/cats',
+        headers,
+        payload: {
+          catId: 'new-agy',
+          name: 'New AGY',
+          displayName: 'New AGY',
+          color: { primary: '#123456', secondary: '#abcdef' },
+          mentionPatterns: ['@new-agy'],
+          roleDescription: 'test',
+          clientId,
+          carrier: 'acp',
+          configurationSource: 'managed_account',
+          agentProvider,
+          accountRef: 'gemini',
+          defaultModel: profile.model,
+          acp,
+          ...(agyProfile ? { agyProfile: { ...agyProfile, profileId: 'new-agy' } } : {}),
+          cli: { effort: 'high' },
+        },
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      assert.equal(created.json().cat.cli.effort, expectedEffort);
+    } finally {
+      await f.close();
+    }
+  });
+}
 
 test('Native profile mutation rejects unsafe or conflicting settings before persistence', async () => {
   const f = await fixture();

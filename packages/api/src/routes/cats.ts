@@ -1,6 +1,7 @@
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { auditL0Budget } from '../domains/cats/services/context/l0-budget-audit.js';
 import type { MemberCanonService } from '../domains/collaborative-content/asset-canon/member-service.js';
+import { agyAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import { withTargetAliasMutation } from '../domains/plugin/manager/addressing/target-alias-mutation.js';
 import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
@@ -540,6 +541,19 @@ function defaultCliForClient(client: ClientId): { command: string; outputFormat:
 
 type CliPatch = z.infer<typeof cliSchema>;
 
+function usesOfficialAgyAcp(
+  client: ClientId,
+  carrier: CatCarrier,
+  adapter: CatConfig['agentProvider'],
+  profile?: CatConfig['agyProfile'] | null,
+): boolean {
+  return (
+    carrier === 'acp' &&
+    adapter === agyAdapterRef &&
+    (client === 'acp' || (client === 'google' && profile?.carrier === 'acp'))
+  );
+}
+
 /**
  * #1208 canonical migration: on any save, promote legacy `cli.contextWindow`
  * to top-level `contextWindow` and strip both `cli.contextWindow` and
@@ -564,7 +578,7 @@ function buildResolvedCliConfig(
   defaultModel: string,
   baseCli: CliConfig,
   patch?: CliPatch,
-  nativeTool = false,
+  preservesMemberEffort = false,
 ): CliConfig {
   const defaultArgs =
     patch?.defaultArgs !== undefined
@@ -580,7 +594,7 @@ function buildResolvedCliConfig(
   if (
     nextEffort !== undefined &&
     nextEffort !== null &&
-    !nativeTool &&
+    !preservesMemberEffort &&
     !getCliEffortOptionsForProvider(client, defaultModel)
   ) {
     throw new Error(`client "${client}" does not support cli.effort`);
@@ -600,16 +614,16 @@ function buildResolvedCliConfig(
   };
 }
 
-function stripCliTransportExtensions(cli: CliConfig): CliConfig {
+function stripCliTransportExtensions(cli: CliConfig, preservesMemberEffort = false): CliConfig {
   const raw = cli as unknown as Record<string, unknown>;
   const {
-    effort: _effort,
+    effort,
     carrier: _carrier,
     contextWindow: _contextWindow,
     autoCompactTokenLimit: _autoCompactTokenLimit,
     ...base
   } = raw;
-  return base as unknown as CliConfig;
+  return { ...base, ...(preservesMemberEffort && effort != null ? { effort } : {}) } as unknown as CliConfig;
 }
 
 function buildCliForModelSwitch(client: ClientId, defaultModel: string, currentCli: CliConfig): CliConfig {
@@ -647,14 +661,17 @@ function resolveNextCli(params: {
   effectiveDefaultModel: string;
   hasCommandArgsPatch: boolean;
   nextCommandArgs: string[];
+  agyAcp: boolean;
 }): CliConfig | null | undefined {
-  const { body, currentCat, effectiveClient, effectiveDefaultModel, hasCommandArgsPatch, nextCommandArgs } = params;
+  const { body, currentCat, effectiveClient, effectiveDefaultModel, hasCommandArgsPatch, nextCommandArgs, agyAcp } =
+    params;
   const isClientSwitch = body.clientId !== undefined && body.clientId !== currentCat.clientId;
   const isModelSwitch = body.defaultModel !== undefined && body.defaultModel !== currentCat.defaultModel;
   const defaultCli = defaultCliForClient(effectiveClient);
   const nativeTool =
     (body.configurationSource === undefined ? currentCat.configurationSource : body.configurationSource) ===
     'native_tool';
+  const preservesMemberEffort = nativeTool || agyAcp;
   const defaultEffort = nativeTool ? undefined : getDefaultCliEffortForProvider(effectiveClient);
 
   if (body.cli !== undefined) {
@@ -668,11 +685,11 @@ function resolveNextCli(params: {
           ...(defaultEffort ? { effort: defaultEffort } : {}),
         };
       }
-      if (isModelSwitch && !nativeTool)
+      if (isModelSwitch && !preservesMemberEffort)
         return buildCliForModelSwitch(effectiveClient, effectiveDefaultModel, currentCat.cli);
       return currentCat.cli;
     })();
-    return buildResolvedCliConfig(effectiveClient, effectiveDefaultModel, baseCli, body.cli, nativeTool);
+    return buildResolvedCliConfig(effectiveClient, effectiveDefaultModel, baseCli, body.cli, preservesMemberEffort);
   }
 
   if (isClientSwitch) {
@@ -692,7 +709,7 @@ function resolveNextCli(params: {
     };
   }
 
-  if (isModelSwitch && currentCat.cli && !nativeTool) {
+  if (isModelSwitch && currentCat.cli && !preservesMemberEffort) {
     return buildCliForModelSwitch(effectiveClient, effectiveDefaultModel, currentCat.cli);
   }
 
@@ -1280,7 +1297,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             ...(body.voiceConfig ? { voiceConfig: body.voiceConfig } : {}),
           });
         } else if (body.clientId === 'acp') {
-          // F161: Generic ACP client — no CLI config, ACP section is the transport.
+          const agyAcp = usesOfficialAgyAcp(body.clientId, requestedCarrier, body.agentProvider);
           await createRuntimeCatSerialized({
             catId: body.catId,
             ...(body.env ? { env: body.env } : {}),
@@ -1308,8 +1325,14 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             defaultModel: body.defaultModel,
             mcpSupport: resolveGenericAcpMcpSupport(body.mcpSupport, body.acp) ?? false,
             cli:
-              body.configurationSource === 'native_tool'
-                ? buildResolvedCliConfig('acp', body.defaultModel, defaultCliForClient('acp'), body.cli, true)
+              body.configurationSource === 'native_tool' || agyAcp
+                ? buildResolvedCliConfig(
+                    'acp',
+                    body.defaultModel,
+                    defaultCliForClient('acp'),
+                    body.configurationSource === 'native_tool' ? body.cli : { effort: body.cli?.effort },
+                    true,
+                  )
                 : defaultCliForClient('acp'),
             // F161 AC-A5 / KD-1: generic ACP never carries provider (already stripped by schema).
             ...(body.voiceConfig ? { voiceConfig: body.voiceConfig } : {}),
@@ -1331,6 +1354,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           const explicitProviderForCloud = 'provider' in body ? body.provider : undefined;
           const isCloudOnlyProvider = explicitProviderForCloud === 'openai-chatgpt-pro';
           const usesAcpTransport = requestedCarrier === 'acp';
+          const agyAcp = usesOfficialAgyAcp(body.clientId, requestedCarrier, body.agentProvider, agyProfile);
           const resolvedCli = isCloudOnlyProvider
             ? undefined
             : (() => {
@@ -1339,10 +1363,10 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
                   body.defaultModel,
                   defaultCliForClient(body.clientId),
                   body.cli,
-                  body.configurationSource === 'native_tool',
+                  body.configurationSource === 'native_tool' || agyAcp,
                 );
                 return usesAcpTransport && body.configurationSource !== 'native_tool'
-                  ? stripCliTransportExtensions(cli)
+                  ? stripCliTransportExtensions(cli, agyAcp)
                   : cli;
               })();
           await createRuntimeCatSerialized({
@@ -1766,6 +1790,12 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           previousAccountRef: currentEffectiveAccountRef,
           cliConfigArgs: body.cliConfigArgs ?? currentCat.cliConfigArgs,
         });
+        const agyAcp = usesOfficialAgyAcp(
+          effectiveClient,
+          effectiveCarrier,
+          patchOrCurrent(body.agentProvider, currentCat.agentProvider),
+          agyProfilePatch === undefined ? currentCat.agyProfile : agyProfilePatch,
+        );
         const hasCommandArgsPatch = body.commandArgs !== undefined;
         const nextCommandArgs = body.commandArgs ?? [];
         const nextCli = resolveNextCli({
@@ -1775,6 +1805,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           effectiveDefaultModel,
           hasCommandArgsPatch,
           nextCommandArgs,
+          agyAcp,
         });
         const nextGenericAcpMcpSupport =
           effectiveClient === 'acp'
@@ -1795,11 +1826,11 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           if (!cli) return undefined; // no cli to strip
           const raw = cli as unknown as Record<string, unknown>;
           const hasLegacyWindowFields = raw.contextWindow != null || raw.autoCompactTokenLimit != null;
-          const hasCliOnlyFields = usesAcpTransport && (raw.effort != null || raw.carrier != null);
+          const hasCliOnlyFields = usesAcpTransport && ((!agyAcp && raw.effort != null) || raw.carrier != null);
           if (nextCli === undefined && !hasLegacyWindowFields && !hasCliOnlyFields) {
             return undefined; // nothing to strip
           }
-          if (usesAcpTransport && !nativeTool) return stripCliTransportExtensions(cli);
+          if (usesAcpTransport && !nativeTool) return stripCliTransportExtensions(cli, agyAcp);
           const { contextWindow: _cw, autoCompactTokenLimit: _acl, ...base } = raw;
           return base as unknown as CliConfig;
         })();
