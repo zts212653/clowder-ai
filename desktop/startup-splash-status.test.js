@@ -54,7 +54,11 @@ test('replays the latest service states after the local splash loads', () => {
   window = createStartupSplash(
     function SplashWindow() {
       return Object.assign(new EventEmitter(), {
-        webContents: contents, isDestroyed: () => false, async loadFile() {}, center() {}, show() {},
+        webContents: contents,
+        isDestroyed: () => false,
+        async loadFile() {},
+        center() {},
+        show() {},
       });
     },
     'http://localhost:19304',

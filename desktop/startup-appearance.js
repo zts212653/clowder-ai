@@ -4,7 +4,12 @@ const { isTrustedSender, isTrustedWindow } = require('./update-prompt-controller
 const STARTUP_THEME_CHANNEL = 'desktop-startup:theme';
 
 function installStartupAppearance(
-  { app, ipcMain, nativeTheme }, userDataRoot, getMainWindow, trustedOrigin, dbg, platform = process.platform,
+  { app, ipcMain, nativeTheme },
+  userDataRoot,
+  getMainWindow,
+  trustedOrigin,
+  dbg,
+  platform = process.platform,
 ) {
   if (platform !== 'win32') return;
   const settingsPath = desktopSettingsPath(userDataRoot);

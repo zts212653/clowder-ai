@@ -20,12 +20,23 @@ function fixture(t, root, dark) {
   let adopted = false;
   const appearance = installStartupAppearance(
     { app, ipcMain, nativeTheme: { shouldUseDarkColors: dark } },
-    root, () => adopted ? window : null, origin, () => {}, 'win32',
+    root,
+    () => (adopted ? window : null),
+    origin,
+    () => {},
+    'win32',
   );
   t.after(() => app.emit('quit'));
   return {
-    event: { sender: contents, senderFrame: mainFrame }, appearance, ipcMain, sent, app,
-    adopt: () => { adopted = true; appearance.requestSavedMode(); },
+    event: { sender: contents, senderFrame: mainFrame },
+    appearance,
+    ipcMain,
+    sent,
+    app,
+    adopt: () => {
+      adopted = true;
+      appearance.requestSavedMode();
+    },
     write: (event, mode) => ipcMain.emit(STARTUP_THEME_CHANNEL, event, mode),
   };
 }
@@ -103,14 +114,21 @@ function renderer({ appWindow = true, top = true, raw, onSend }) {
       if (raw instanceof Error) throw raw;
       return raw;
     },
-    setItem() { assert.fail('the theme preload must only read the existing preference'); },
+    setItem() {
+      assert.fail('the theme preload must only read the existing preference');
+    },
   };
   const window = { localStorage, location: { origin: appWindow ? origin : 'file://' } };
   window.top = top ? window : {};
   let bridge;
-  const contextBridge = { exposeInMainWorld: (_name, value) => { bridge = value; } };
+  const contextBridge = {
+    exposeInMainWorld: (_name, value) => {
+      bridge = value;
+    },
+  };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8'), {
-    window, require: () => ({ ipcRenderer, contextBridge }),
+    window,
+    require: () => ({ ipcRenderer, contextBridge }),
     process: { platform: 'win32', argv: [`--cat-cafe-app-origin=${origin}`] },
     console: { info() {}, warn() {} },
   });
@@ -120,7 +138,10 @@ function renderer({ appWindow = true, top = true, raw, onSend }) {
 test('trusted preload migrates a saved choice only on the adoption signal', (t) => {
   const root = dataRoot(t);
   const f = fixture(t, root, false);
-  const r = renderer({ raw: '{"theme":"dark","compact":true}', onSend: (...args) => f.ipcMain.emit(args[0], f.event, args[1]) });
+  const r = renderer({
+    raw: '{"theme":"dark","compact":true}',
+    onSend: (...args) => f.ipcMain.emit(args[0], f.event, args[1]),
+  });
   assert.equal(f.appearance.colorMode(), 'light');
   assert.equal(fs.existsSync(desktopSettingsPath(root)), false);
   f.adopt();
@@ -150,8 +171,9 @@ test('both existing appearance actions mirror only after a successful preference
   const pdlRoot = path.join(__dirname, '../packages/web/public');
   const core = fs.readFileSync(path.join(pdlRoot, 'pdl/engine/core.js'), 'utf8');
   const settings = fs.readFileSync(path.join(pdlRoot, 'pdl-app/appearance.js'), 'utf8');
-  const source = core.match(/^const store = \{[\s\S]+?^\};/m)[0]
-    + settings.slice(settings.indexOf('function saveTheme()'), settings.indexOf('  CHANGES.layoutPick'));
+  const source =
+    core.match(/^const store = \{[\s\S]+?^\};/m)[0] +
+    settings.slice(settings.indexOf('function saveTheme()'), settings.indexOf('  CHANGES.layoutPick'));
   const writes = [];
   const pushed = [];
   const S = { tweaks: { theme: 'system' } };
@@ -167,8 +189,12 @@ test('both existing appearance actions mirror only after a successful preference
         writes.push(JSON.parse(value).theme);
       },
     },
-    S, SET_AFTER: hooks, A: actions,
-    stIsDark: () => false, applyThemeVals() {}, render() {},
+    S,
+    SET_AFTER: hooks,
+    A: actions,
+    stIsDark: () => false,
+    applyThemeVals() {},
+    render() {},
   });
   hooks['s.tweaks.theme']();
   actions.themeFlip();

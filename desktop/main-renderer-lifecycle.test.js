@@ -143,9 +143,7 @@ function mainWindowFixture({
     mainWindow: null,
     mainWindowPresentable: false,
     startupAppearance: { colorMode: () => 'dark', requestSavedMode: () => events.push({ name: 'theme-requested' }) },
-    splashWindow: withSplash
-      ? { isDestroyed: () => false, close: () => events.push({ name: 'splash-closed' }) }
-      : null,
+    splashWindow: withSplash ? { isDestroyed: () => false, close: () => events.push({ name: 'splash-closed' }) } : null,
     getWindowRecoveryState: () => ({
       phase: ready ? 'ready' : 'starting',
       isQuitting,
@@ -232,10 +230,16 @@ test('keeps the startup surface until the owned main window is shown', async () 
   const fixture = mainWindowFixture({ useVisibleRenderer: true, withSplash: true });
   const started = fixture.start();
   await new Promise(setImmediate);
-  assert.deepEqual(fixture.events.map(({ name }) => name), ['loadURL']);
+  assert.deepEqual(
+    fixture.events.map(({ name }) => name),
+    ['loadURL'],
+  );
   fixture.signalFirstFrame();
   await started;
-  assert.deepEqual(fixture.events.map(({ name }) => name), ['loadURL', 'show', 'splash-closed', 'theme-requested']);
+  assert.deepEqual(
+    fixture.events.map(({ name }) => name),
+    ['loadURL', 'show', 'splash-closed', 'theme-requested'],
+  );
 });
 
 test('the actual main window invalidates update readiness when its renderer exits', async () => {

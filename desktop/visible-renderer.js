@@ -195,7 +195,7 @@ const splashFallbackUrl = `data:text/html;charset=utf-8,${encodeURIComponent(`<!
   });
 </script></html>`)}`;
 
-const splashBackground = (colorMode) => colorMode === 'dark' ? '#181715' : '#fffbf6';
+const splashBackground = (colorMode) => (colorMode === 'dark' ? '#181715' : '#fffbf6');
 
 function createStartupSplash(
   BrowserWindow,
@@ -268,11 +268,14 @@ function createStartupSplash(
     painted = true;
     if (loaded && !recovering) present();
   });
-  void window.loadFile(path.join(__dirname, 'splash.html'), { hash: colorMode }).then(() => {
-    onMilestone?.('splash-local-load-complete');
-    loaded = true;
-    if (painted && !recovering) present();
-  }, recover).catch(fatal);
+  void window
+    .loadFile(path.join(__dirname, 'splash.html'), { hash: colorMode })
+    .then(() => {
+      onMilestone?.('splash-local-load-complete');
+      loaded = true;
+      if (painted && !recovering) present();
+    }, recover)
+    .catch(fatal);
   return window;
 }
 

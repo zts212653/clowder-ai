@@ -6,7 +6,12 @@ const { installationIdentity, isInstallationShutdownRequest } = require('./insta
 const { createServiceFailureHandler } = require('./service-failure-handler');
 const { createStartupReporter, createNativeStartupRecovery } = require('./startup-state');
 const { createStartupTimeline } = require('./startup-timing');
-const { createHiddenMainWindow, createStartupSplash, showVisibleRenderer, waitForStartupSplash } = require('./visible-renderer');
+const {
+  createHiddenMainWindow,
+  createStartupSplash,
+  showVisibleRenderer,
+  waitForStartupSplash,
+} = require('./visible-renderer');
 const { installRendererNavigation } = require('./renderer-navigation');
 const { prepareDesktopLaunch, initializeDesktopInstance, createDesktopLogger } = require('./runtime-config');
 const {
@@ -187,9 +192,7 @@ const serviceOptions = {
   onUnexpectedExit: createServiceFailureHandler({ dialog, getState: getLifecycleState, requestQuit, dbg, recovery }),
 };
 appLifecycle.installAppLifecycleDiagnostics({ app, lifecycle, requestQuit, shutdown, getState: getLifecycleState });
-
 const splashStatus = createStartupSplashStatus(() => splashWindow, desktopRuntime, recovery.diagnostics);
-
 const handleStartupFailure = createStartupFailureHandler({
   isQuitting: () => isQuitting,
   setPhase: (phase) => (startupPhase = phase),
@@ -206,7 +209,6 @@ const handleStartupFailure = createStartupFailureHandler({
   showFailure: recovery.showFailure,
   quitApp,
 });
-
 const getWindowRecoveryState = () => ({
   ...getLifecycleState(),
   phase: startupPhase,
