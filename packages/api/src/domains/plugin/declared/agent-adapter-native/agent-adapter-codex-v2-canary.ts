@@ -270,12 +270,13 @@ async function openOAuthSession(
           lifetime.throwIfAborted();
           const command = await resolvePinnedExecutable(lifetime);
           if (!command) rejected('native executable unavailable');
-          const host = await job.take();
           const current = ordinaryPlan
             ? { ...(await readOrdinaryCodexScope(context, job)), ...ordinaryPlan }
             : await readCodexV2OAuthScope(context, params.model, job);
           if (current.key !== scope.key) rejected('managed OAuth execution scope changed');
           await context.nativeLaunch?.assertSessionBindingCurrent?.();
+          await ordinaryPlan?.assertLegacyCurrent();
+          const host = await job.take();
           lifetime.throwIfAborted();
           const process = launchCodexV2AppServer(host, {
             command,

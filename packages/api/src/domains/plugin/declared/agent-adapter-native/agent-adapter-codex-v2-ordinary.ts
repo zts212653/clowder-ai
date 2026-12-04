@@ -24,7 +24,9 @@ import type { AgentService } from '../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
+import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
 import { approvedCodexNativeMcpInventory } from './codex-v2-ordinary-approved-inventory.js';
+import { projectLegacyCodexNodeRepl } from './codex-v2-ordinary-legacy-node-repl.js';
 import { projectCodexV2OrdinaryHttpMcp } from './codex-v2-ordinary-mcp.js';
 
 export function ordinaryCodexRole(catId: string | undefined) {
@@ -92,6 +94,7 @@ export async function readOrdinaryCodexScope(
   const profile = captureCodexOrdinaryNativeProfile(cwd, inherited);
   if (profile.revision !== ordinary.profile.revision) rejected('ordinary Codex login or native MCP scope changed');
   assertNoWindowsCodexManagedPolicies(profile.credentialHome);
+  const projectRoot = await realpath(launch.projectRoot);
   const key = createHash('sha256')
     .update(
       JSON.stringify([
@@ -100,13 +103,23 @@ export async function readOrdinaryCodexScope(
         job.execution.threadId,
         launch.catId,
         launch.durableSessionId,
-        await realpath(launch.projectRoot),
+        projectRoot,
         cwd,
         profile.revision,
       ]),
     )
     .digest('hex');
-  return { key, cwd, ordinary, role, profile, inherited, beforeProviderLaunch: launch.beforeProviderLaunch };
+  return {
+    key,
+    cwd,
+    ordinary,
+    role,
+    profile,
+    inherited,
+    projectRoot,
+    execution: job.execution,
+    beforeProviderLaunch: launch.beforeProviderLaunch,
+  };
 }
 
 export async function planOrdinaryCodexProcess(
@@ -123,9 +136,52 @@ export async function planOrdinaryCodexProcess(
     rejected('ordinary Codex native MCP inventory has not been authorized for this role');
   if (role.mcpSupport !== false && (!mcp?.available || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared'))
     rejected('ordinary Codex requires an admitted shared MCP scope');
+  const legacy = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
+  if (legacy && !ambient?.some(({ name }) => name === legacy.name))
+    rejected('legacy Node REPL lacks the approved native tool inventory');
+  const legacyProjection = legacy ? await projectLegacyCodexNodeRepl(legacy, cwd) : undefined;
+  const assertLegacyCurrent = async () => {
+    if (!legacyProjection) return;
+    const catId = scope.execution.catId;
+    if (!ordinaryCodexRole(catId)) rejected('ordinary Codex role is no longer active');
+    const current = await captureCodexMcpInput(catId, cwd);
+    const currentLegacy = current.servers.find((server) => server.enabled && server.name === 'node_repl');
+    if (
+      !currentLegacy ||
+      (await projectLegacyCodexNodeRepl(currentLegacy, cwd)).fingerprint !== legacyProjection.fingerprint
+    )
+      rejected('the approved legacy Node REPL configuration changed before launch');
+  };
+  if (legacyProjection) {
+    const { audit, interactionPort } = ordinary;
+    const { execution, projectRoot } = scope;
+    if (
+      !audit ||
+      audit.userId !== execution.userId ||
+      audit.threadId !== execution.threadId ||
+      audit.invocationId !== execution.invocationId ||
+      audit.catId !== execution.catId
+    )
+      rejected('legacy Node REPL owner coordinates are unavailable');
+    await requireLegacyNodeReplConsent({
+      owner: { userId: audit.userId, threadId: audit.threadId, catId: audit.catId, invocationId: audit.invocationId },
+      projectRoot,
+      cwd,
+      profileRevision: profile.revision,
+      fingerprint: legacyProjection.fingerprint,
+      binaryDigest: legacyProjection.binaryDigest,
+      port: interactionPort,
+      signal,
+      assertCurrent: assertLegacyCurrent,
+    });
+  }
   let servers: Record<string, Record<string, unknown>> = {};
   if (mcp && callback) {
-    const projected = await buildCodexMcpLaunch(callback, cwd, mcp);
+    const projected = await buildCodexMcpLaunch(
+      callback,
+      cwd,
+      legacy ? { ...mcp, servers: mcp.servers.filter((server) => server !== legacy) } : mcp,
+    );
     const materialized = await codexNativeMcpThreadConfig(projected.args, callback, projected.privateServers);
     if (Object.keys(projected.bearerEnv).length) rejected('external bearer MCP is outside the current grant');
     servers = Object.fromEntries(
@@ -175,7 +231,13 @@ export async function planOrdinaryCodexProcess(
   const { shellEnvironmentExclusions } = readCodexLaunchProjection(profile.credentialHome, cwd, [], {
     nativeHome: inherited.HOME,
   });
-  const projected = projectCodexV2OrdinaryHttpMcp(servers, shellEnvironmentExclusions);
+  const projected = projectCodexV2OrdinaryHttpMcp(servers, [
+    ...shellEnvironmentExclusions,
+    ...Object.keys(legacyProjection?.env ?? {}),
+  ]);
+  const mcpConfig = legacyProjection
+    ? { ...projected.config, mcp_servers: { ...projected.config.mcp_servers, node_repl: legacyProjection.server } }
+    : projected.config;
   const args = [
     'app-server',
     '--stdio',
@@ -188,7 +250,7 @@ export async function planOrdinaryCodexProcess(
       cli_auth_credentials_store: 'file',
       approval_policy: nativePolicy.approvalPolicy,
       sandbox_mode: nativePolicy.sandbox,
-      ...(Object.keys(servers).length ? projected.config : {}),
+      ...(Object.keys(servers).length || legacyProjection ? mcpConfig : {}),
     }).flatMap(([key, value]) => ['--config', `${key}=${inlineToml(value)}`]),
   ];
   const nativeLaunch = resolveCodexAccountLaunch(
@@ -220,13 +282,14 @@ export async function planOrdinaryCodexProcess(
     env: {
       ...Object.fromEntries(allowedEnv.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
       ...projected.env,
+      ...legacyProjection?.env,
       ...(active.length ? codexLoopbackProxyEnvironment(inherited, inherited) : {}),
     },
   });
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
-  return { args, env: childEnv, nativePolicy, mcpPolicy };
+  return { args, env: childEnv, nativePolicy, mcpPolicy, assertLegacyCurrent };
 }
 
 /** A pinned native caller can present a question only on its admitted Host invocation and native thread. */

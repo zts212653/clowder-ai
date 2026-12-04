@@ -29,11 +29,17 @@ import { resolveEnvReferences } from '../../../../../utils/env-references.js';
 import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
 import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../../../browser/shared-browser-descriptor.js';
 
+type CapturedCodexMcpServer = McpServerDescriptor & {
+  readonly catCafe: boolean;
+  readonly plugin: boolean;
+  readonly legacyCodexDiscovery?: true;
+};
+
 export interface CodexMcpInputPlan {
   readonly available: boolean;
   readonly resolved: boolean;
   readonly allowedWorkspaceDirs: string;
-  readonly servers: ReadonlyArray<McpServerDescriptor & { readonly catCafe: boolean; readonly plugin: boolean }>;
+  readonly servers: ReadonlyArray<CapturedCodexMcpServer>;
 }
 
 /** Capture existing Codex resolution rules; one-shot wrappers and callback credentials belong to launch. */
@@ -52,11 +58,19 @@ export async function captureCodexMcpInput(catId?: string, workingDirectory?: st
   const binaryRoot = resolve(mcpDistDir, '../../..');
   const capabilityRoot = await resolveInvokeCapabilityRoot(binaryRoot);
   const allowedWorkspaceDirs = resolveWorkspaceRoot(workingDirectory);
-  const servers: Array<McpServerDescriptor & { catCafe: boolean; plugin: boolean }> = [];
+  const servers: CapturedCodexMcpServer[] = [];
   let resolved = false;
   try {
     const { config, configSourceRoot, accessScope } = readInvocationMcpConfig(capabilityRoot, workingDirectory);
     if (config && catId) {
+      const legacyNodeRepl = config.capabilities.find((cap) => cap.id === 'node_repl' && cap.type === 'mcp');
+      const legacyCodexDiscovery =
+        legacyNodeRepl?.source === 'external' &&
+        legacyNodeRepl.discoveredFrom === 'codex' &&
+        !legacyNodeRepl.mcpServerOverride &&
+        !legacyNodeRepl.allowCrossCarrier &&
+        !legacyNodeRepl.discoveredFromAliases?.length &&
+        !legacyNodeRepl.sourceVariants?.length;
       for (const server of resolveServersForCat(config, catId, { accessScope })) {
         if (!server.enabled) {
           servers.push({ ...server, env: undefined, headers: undefined, catCafe: false, plugin: false });
@@ -123,6 +137,7 @@ export async function captureCodexMcpInput(catId?: string, workingDirectory?: st
             env,
             catCafe: false,
             plugin: server.source === 'plugin' && Boolean(env?.CLOWDER_PLUGIN_ACTION_TOKEN),
+            ...(legacyCodexDiscovery && server.capabilityId === 'node_repl' ? { legacyCodexDiscovery: true } : {}),
           });
         }
       }
