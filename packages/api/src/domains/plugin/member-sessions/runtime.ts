@@ -1,4 +1,6 @@
-import type { CatConfig } from '@cat-cafe/shared';
+import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
+import type { CatConfig, ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import {
   type FrozenExecutionBinding,
   freezeExecutionAccountBinding,
@@ -10,6 +12,30 @@ import { captureInvocationL0Input } from '../../cats/services/agents/providers/l
 import { agentServiceGeneration } from '../../cats/services/agents/registry/AgentRegistry.js';
 import type { AgentService } from '../../cats/services/types.js';
 import type { MemberRuntimeSnapshot, MemberSessionGrant, MemberSessionScope, PrepareMemberSession } from './types.js';
+
+const AGY_LOCAL_LOGIN_REF = 'native:agy:local';
+
+/** The local CLI owns sign-in. Pin its host login source without reading any credentials. */
+export function scopedAgyLocalAccount(config: CatConfig, carrier?: string): ExecutionAccountSnapshot | undefined {
+  if (
+    config.clientId !== 'google' ||
+    config.configurationSource !== 'native_tool' ||
+    config.accountRef ||
+    config.agyProfile?.carrier !== 'native' ||
+    config.agyProfile.loginMode !== 'local' ||
+    config.agyProfile.enabled !== true ||
+    carrier !== 'agy_stream_json'
+  )
+    return undefined;
+  return Object.freeze({
+    accountRef: AGY_LOCAL_LOGIN_REF,
+    displayName: 'AGY local sign-in',
+    authType: 'oauth',
+    accountRevision: createHash('sha256')
+      .update(JSON.stringify([AGY_LOCAL_LOGIN_REF, homedir()]))
+      .digest('hex'),
+  });
+}
 
 type Input = PrepareMemberSession | MemberSessionGrant;
 export interface MemberRuntimeFrame {
@@ -47,28 +73,40 @@ export function createMemberRuntime(deps: {
       const workspace = await deps.workspace(input, scope, config);
       await scope.assertCurrent();
       if (!workspace.workingDirectory) throw new Error('member_thread_workspace_unavailable');
+      const capability = service.freshnessCarrierCapability?.();
+      const carrier = service.contextCapability?.().carrier === 'acp' ? 'acp' : capability?.carrier;
+      const localAccount = scopedAgyLocalAccount(config, carrier);
       const stored = 'schema' in input && input.schema === 'host.member-session.v1' ? input.runtime : undefined;
+      if (
+        stored &&
+        ((stored.account.accountRef === AGY_LOCAL_LOGIN_REF) !== Boolean(localAccount) ||
+          (localAccount &&
+            (stored.account.accountRevision !== localAccount.accountRevision ||
+              stored.account.authType !== localAccount.authType)))
+      )
+        throw new Error('member_session_runtime_changed');
       const binding = freezeExecutionAccountBinding({
         catId: input.catId,
         catConfig: config,
         model: config.defaultModel,
         workspace,
-        nativeAccount: await service.resolveScopedNativeAccount?.({
-          workingDirectory: workspace.workingDirectory,
-          accountRef: stored?.account.accountRef ?? input.accountSelection?.accountRef,
-        }),
-        accountSelection: stored
-          ? {
-              accountRef: stored.account.accountRef,
-              authType: stored.account.authType,
-              expectedRevision: stored.account.accountRevision,
-            }
-          : input.accountSelection,
+        nativeAccount: localAccount
+          ? undefined
+          : await service.resolveScopedNativeAccount?.({
+              workingDirectory: workspace.workingDirectory,
+              accountRef: stored?.account.accountRef ?? input.accountSelection?.accountRef,
+            }),
+        accountSelection:
+          stored && !localAccount
+            ? {
+                accountRef: stored.account.accountRef,
+                authType: stored.account.authType,
+                expectedRevision: stored.account.accountRevision,
+              }
+            : input.accountSelection,
       });
-      const account = binding.executionAccount;
+      const account = localAccount ?? binding.executionAccount;
       if (account) service.assertScopedMemberAccount?.(account);
-      const capability = service.freshnessCarrierCapability?.();
-      const carrier = service.contextCapability?.().carrier === 'acp' ? 'acp' : capability?.carrier;
       if (!account || !carrier || !config.clientId || !config.defaultModel)
         throw new Error('member_runtime_snapshot_unavailable');
       const executionCarrier = capability?.carrier ?? carrier;
@@ -88,6 +126,7 @@ export function createMemberRuntime(deps: {
       };
       const captured = {
         ...binding,
+        executionAccount: account,
         ...(providerOptions ? { providerOptions: Object.freeze(providerOptions) } : {}),
         implementation: Object.freeze({ ...implementation }),
         sharedMcpLaunch: Object.freeze({ transport: 'stdio' }),

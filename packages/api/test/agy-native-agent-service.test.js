@@ -577,7 +577,7 @@ describe('F325 one-turn native AGY carrier', () => {
   test('uses the existing agy login without a member workspace list and resumes with separate app state', async (t) => {
     const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
     const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
-    const dataRoot = join(realpathSync(f.base), 'state');
+    const dataRoot = join(realpathSync(f.workspace), '.cat-cafe');
     process.env.CAT_CAFE_DATA_DIR = dataRoot;
     t.after(() => {
       if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
@@ -588,7 +588,7 @@ describe('F325 one-turn native AGY carrier', () => {
       assert.equal(launch.env.HOME, homedir());
       assert.equal(launch.env.GEMINI_HOME, join(homedir(), '.gemini'));
       assert.equal(launch.env.GOOGLE_API_KEY, null);
-      assert.ok(geminiDir(launch).startsWith(join(dataRoot, 'agy-local-login', 'gemini38')));
+      assert.ok(!geminiDir(launch).startsWith(realpathSync(f.workspace)));
       assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
       yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
     };
@@ -599,11 +599,14 @@ describe('F325 one-turn native AGY carrier', () => {
     const resumed = await collect(
       f.service.invoke('Continue.', {
         ...options,
+        workingDirectory: join(f.workspace, 'src'),
         sessionId: 'local-session',
         nativeSessionBinding: binding,
       }),
     );
-    assert.equal(resumed.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.agyLoginMode, 'local');
+    const resumedBinding = resumed.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.equal(resumedBinding?.profileHome, binding.profileHome, JSON.stringify(resumed));
+    assert.equal(resumedBinding.agyLoginMode, 'local');
   });
 
   test('refuses an OAuth profile overlapping the model-readable workspace', async () => {

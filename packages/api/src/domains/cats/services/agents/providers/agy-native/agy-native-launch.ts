@@ -12,6 +12,7 @@ import {
 } from '@cat-cafe/shared';
 import { inspectAgyLogin } from '../../../../../../config/agy-account.js';
 import { buildCliNotFoundDiagnostic } from '../../../../../../utils/cli-diagnostics.js';
+import { resolveCatCafeDataRoot } from '../../../../../../utils/cli-process-ownership.js';
 import { formatCliNotFoundError, resolveCliCommand } from '../../../../../../utils/cli-resolve.js';
 import type { CliSpawnOptions } from '../../../../../../utils/cli-types.js';
 import { findMonorepoRoot } from '../../../../../../utils/monorepo-root.js';
@@ -153,15 +154,16 @@ function canonicalPath(path: string): string {
   }
 }
 
-function localLoginProfileRoot(workspaceRoot: string): string {
-  const defaultDataRoot = join(homedir(), '.cat-cafe');
-  const dataRoot = canonicalPath(resolve(process.env.CAT_CAFE_DATA_DIR?.trim() || defaultDataRoot));
-  const homeRoot = canonicalPath(join(dataRoot, 'agy-local-login'));
-  if (!containsDirectoryPath(workspaceRoot, homeRoot)) return homeRoot;
-  // Linked checkouts can store host data in the selected project. Keep their
-  // profile state private and separate even when two checkouts share cat IDs.
+function localLoginProfileRoot(catId: string, resume?: NativeSessionBinding): string {
+  const dataRoot = canonicalPath(resolveCatCafeDataRoot());
+  const legacyRoot = join(dataRoot, 'agy-local-login');
+  // Existing local sessions may still be stored under the stable release's data root.
+  if (resume?.agyLoginMode === 'local' && resume.profileHome === canonicalPath(join(legacyRoot, catId))) {
+    return legacyRoot;
+  }
+  // Keep a single location for this instance across all selected workspaces.
   const instance = createHash('sha256').update(dataRoot).digest('hex');
-  return join(defaultDataRoot, 'agy-local-login-by-instance', instance);
+  return join(homedir(), '.cat-cafe', 'agy-local-login-by-instance', instance);
 }
 
 /** Missing AGY binary: same structured diagnostic surface as other startup failures. */
@@ -200,6 +202,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     ...(member ? { pluginServerName: member.server.name } : {}),
   });
   const localLogin = input.profileConfig.loginMode === 'local';
+  const prior = options?.nativeSessionBinding;
   const profile = resolveAgyProfile({
     materializeSettings: false,
     catId: input.catId,
@@ -208,7 +211,15 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
     config: {
       ...input.profileConfig,
       model: effectiveModel,
-      ...(localLogin ? { profileId: input.catId, homeRoot: localLoginProfileRoot(policy.workspaceRoot) } : {}),
+      ...(localLogin
+        ? {
+            profileId: input.catId,
+            homeRoot: localLoginProfileRoot(
+              input.catId,
+              options?.sessionId && prior?.cliSessionId === options.sessionId ? prior : undefined,
+            ),
+          }
+        : {}),
     },
   });
   if (!profile) throw new Error('AGY native isolated profile is disabled');
@@ -284,7 +295,6 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       model: effectiveModel,
       policy,
     });
-    const prior = options?.nativeSessionBinding;
     const priorAgentMatch = prior ? matchesCatAgyAgentName(prior.agentName, input.catId) : null;
     const allowWorkspaceExecutableConfig =
       !readOnly && !member && input.profileConfig.allowWorkspaceExecutableConfig === true;
