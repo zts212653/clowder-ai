@@ -3702,20 +3702,15 @@ export async function* routeSerial(
           };
           let storedErrorTools;
           if (lifecycleResponseMessageId && ownInvocationId) {
-            // An error before a provider cancellation can leave a response with no assistant text.
-            const timedOut = stoppedByMemberTimeout(catSignal);
-            const providerCancelled = doneMsg?.providerOutcome === 'cancelled';
             const terminal = {
-              status:
-                (catSignal?.aborted || providerCancelled) && !timedOut ? ('interrupted' as const) : ('failed' as const),
+              ...resolveResponseTerminal({
+                aborted: catSignal?.aborted === true,
+                abortReason: catSignal?.reason,
+                failed: true,
+                providerOutcome: doneMsg?.providerOutcome,
+                errorCode: doneMsg?.errorCode,
+              }),
               completedAt: Math.max(Date.now(), invocationStartedAt),
-              reason: timedOut
-                ? MEMBER_TIMEOUT_REASON
-                : typeof doneMsg?.errorCode === 'string' && doneMsg.errorCode.length > 0
-                  ? doneMsg.errorCode
-                  : providerCancelled
-                    ? 'cancelled'
-                    : 'provider_error',
             };
             if (
               terminal.status === 'failed' &&

@@ -285,31 +285,46 @@ describe('G1: remote cancellation survives route settlement and canonical readba
     ['parallel', routeParallel],
     ['serial', routeSerial],
   ]) {
-    it(`${routeName}: a transient error before provider cancellation leaves the original response interrupted`, async () => {
-      const service = {
-        async *invoke() {
-          yield {
-            type: 'error',
-            catId: 'opus',
-            errorCode: 'retrying',
-            error: 'Transient provider error',
-            errorDisposition: 'transient',
-            timestamp: Date.now(),
-          };
-          yield {
-            type: 'done',
-            catId: 'opus',
-            providerOutcome: 'cancelled',
-            errorCode: 'role_replaced',
-            timestamp: Date.now(),
-          };
-        },
-      };
-      const result = await dispatch(route, ['opus'], { opus: service }, { canonical: true });
-      const reply = result.store.getById(result.responses.get('opus'));
-      assert.equal(reply.lifecycle.status, 'interrupted');
-      assert.equal(reply.lifecycle.reason, 'role_replaced');
-    });
+    for (const stopByUser of [false, true]) {
+      const scenario = stopByUser ? 'user Stop' : 'provider cancellation';
+      it(`${routeName}: a transient error with no output retains the ${scenario} terminal`, async () => {
+        let stop;
+        const service = {
+          async *invoke() {
+            yield {
+              type: 'error',
+              catId: 'opus',
+              errorCode: 'retrying',
+              error: 'Transient provider error',
+              errorDisposition: 'transient',
+              timestamp: Date.now(),
+            };
+            if (stopByUser) stop();
+            yield {
+              type: 'done',
+              catId: 'opus',
+              providerOutcome: 'cancelled',
+              errorCode: 'role_replaced',
+              timestamp: Date.now(),
+            };
+          },
+        };
+        const result = await dispatch(
+          route,
+          ['opus'],
+          { opus: service },
+          {
+            canonical: true,
+            onTrackerReady(tracker) {
+              stop = () => tracker.cancel('t1', 'opus', 'user1', 'user_cancel');
+            },
+          },
+        );
+        const reply = result.store.getById(result.responses.get('opus'));
+        assert.equal(reply.lifecycle.status, stopByUser ? 'canceled' : 'interrupted');
+        assert.equal(reply.lifecycle.reason, stopByUser ? 'user_cancel' : 'role_replaced');
+      });
+    }
 
     it(`${routeName}: a failed done without a preceding error fails the original response`, async () => {
       const service = {
