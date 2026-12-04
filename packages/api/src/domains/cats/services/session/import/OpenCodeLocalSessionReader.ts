@@ -1,7 +1,9 @@
 import { runModuleWorker } from '../../../../../utils/run-module-worker.js';
 import type { LocalSessionList } from '../../types.js';
 
-export type OpenCodeLocalSelection = ({ sessionId: string } | { limit: number }) & { path?: string };
+export type OpenCodeLocalSelection = ({ sessionId: string; expectedProjectPath?: string } | { limit: number }) & {
+  path?: string;
+};
 export type OpenCodeLocalReadResult =
   | { ok: true; listing: LocalSessionList }
   | { ok: false; code: 'SESSION_ACTIVE_WRITER' | 'SESSION_NOT_TOP_LEVEL' | 'SESSION_RESUME_FAILED' };

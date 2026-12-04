@@ -101,6 +101,16 @@ export type PromptSource =
 
 export type PreSendFacts = Parameters<Service.ProviderContinuityPreflight['settle']>[0];
 
+/** A Host session failure whose code and public message survive the bridge. */
+export class SessionFailure extends Error {
+  constructor(
+    readonly code: string,
+    reason?: string,
+  ) {
+    super(reason ?? code);
+  }
+}
+
 /** Host proof that the exact turn can no longer launch its native provider. */
 export class HostProviderLaunchRejected extends Error {}
 

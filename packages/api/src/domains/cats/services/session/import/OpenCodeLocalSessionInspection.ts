@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
+import { relative } from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
@@ -83,8 +85,10 @@ export async function assertOpenCodeSessionProcessInactive(sessionId: string): P
   if (active) throw Object.assign(new Error('This session is running in OpenCode'), { code: 'SESSION_ACTIVE_WRITER' });
 }
 
-export async function inspectOpenCodeLocalSession(path: string, sessionId: string) {
+export async function inspectOpenCodeLocalSession(path: string, sessionId: string, expectedProjectPath?: string) {
   const session = readOpenCodeLocalSessions(path, { sessionId }).sessions[0];
+  if (expectedProjectPath && relative(expectedProjectPath, await realpath(session.projectPath)))
+    throw new Error('OpenCode session belongs to a different workspace');
   await assertOpenCodeSessionProcessInactive(sessionId);
   // A Desktop/server writer has no --session argv. V2 tracks busy/idle at the session level.
   // The legacy format uses unfinished assistant metadata. Both markers can outlive a crashed process.

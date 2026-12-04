@@ -14,7 +14,7 @@ import {
   OPENCODE_AUTO_APPROVE_FLAG,
   probeOpenCodeAutoApproveSupport,
 } from '../../../cats/services/agents/providers/opencode-auto-approval.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import { HostProviderLaunchRejected, SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
@@ -159,16 +159,17 @@ async function readScope(
   };
 }
 
-async function canResume(scope: Awaited<ReturnType<typeof readScope>>, id: string, deps: Dependencies) {
-  if (!nativeId.test(id)) return false;
+async function checkResume(scope: Awaited<ReturnType<typeof readScope>>, id: string, deps: Dependencies) {
+  if (!nativeId.test(id)) return 'unavailable';
   const database = join(scope.dataHome, 'opencode', 'opencode.db');
   try {
-    if (relative(database, await realpath(database)) || !(await lstat(database)).isFile()) return false;
-    const { sessions } = await deps.inspectResume({ path: database, sessionId: id });
-    return sessions[0]?.sessionId === id && !relative(scope.cwd, await realpath(sessions[0].projectPath));
-  } catch {
-    // The reader fails closed for missing, unreadable, busy and non-top-level sessions.
-    return false;
+    if (relative(database, await realpath(database)) || !(await lstat(database)).isFile()) return 'unavailable';
+    const { sessions } = await deps.inspectResume({ path: database, sessionId: id, expectedProjectPath: scope.cwd });
+    return sessions[0]?.sessionId === id && !relative(scope.cwd, await realpath(sessions[0].projectPath))
+      ? 'ready'
+      : 'unavailable';
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'SESSION_ACTIVE_WRITER' ? 'busy' : 'unavailable';
   }
 }
 
@@ -256,9 +257,14 @@ export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies>
           )
         )
           rejected('open request is outside the frozen role');
-        const available = resume === undefined || (await canResume(scope, resume, deps));
+        const resumeState = resume === undefined ? 'ready' : await checkResume(scope, resume, deps);
         signal.throwIfAborted();
-        if (!available) return resumeUnavailable;
+        if (resumeState === 'busy')
+          throw new SessionFailure(
+            'session_busy',
+            'OpenCode 会话仍有写入占用记录。请确认当前运行已结束，再在原会话重试。',
+          );
+        if (resumeState === 'unavailable') return resumeUnavailable;
         const result = agentAdapterOpenResultSchema.parse(await invokeModule(action, params, signal));
         if (result.ok) admitted.set(invocationId, { key, resume });
         return result;

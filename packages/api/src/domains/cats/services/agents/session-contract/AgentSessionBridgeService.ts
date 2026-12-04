@@ -4,7 +4,7 @@ import type * as Service from '../../types.js';
 import type { AgentMessage, AgentServiceOptions as InvokeOptions, MessageMetadata } from '../../types.js';
 import { projectSessionEvent } from './event-projection.js';
 import type * as Contract from './types.js';
-import { HostProviderLaunchRejected } from './types.js';
+import { HostProviderLaunchRejected, SessionFailure } from './types.js';
 
 export interface BridgeHostSession {
   sessionId: string;
@@ -31,14 +31,6 @@ interface LiveTurn {
   accepting: boolean;
   receipts: Map<string, (() => Promise<void>) | undefined>;
   release?: () => void;
-}
-class SessionFailure extends Error {
-  constructor(
-    readonly code: string,
-    reason?: string,
-  ) {
-    super(reason ?? code);
-  }
 }
 function dispatchResult(
   result: Contract.InputResult,

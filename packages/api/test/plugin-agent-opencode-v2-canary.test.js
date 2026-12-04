@@ -6,11 +6,14 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
+import { readOpenCodeLocalSessionOperation } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionWorker.js';
 import {
   createOpenCodeV2CanaryTransport,
   openCodeV2CanaryRoleRef,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-v2-canary.js';
+import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter-v2-session-provider.js';
 import { bindWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 
 const pluginId = 'local.agent-opencode-run-json-candidate';
@@ -45,7 +48,12 @@ const model = 'qa/fixture';
 const nativeId = 'ses_realFixture1';
 const signal = new AbortController().signal;
 
-async function fixture({ ambient = false, existing = true, nativeDefault = false } = {}) {
+async function fixture({
+  ambient = false,
+  existing = true,
+  nativeDefault = false,
+  inspectResume = async ({ sessionId, path }) => readOpenCodeLocalSessions(path, { sessionId }),
+} = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'opencv2-')));
   const cwd = join(root, 'project');
   const profile = join(root, 'profile');
@@ -77,7 +85,7 @@ async function fixture({ ambient = false, existing = true, nativeDefault = false
   const resolve = createOpenCodeV2CanaryTransport({
     readEnvironment: () => env,
     readRole: () => currentRole,
-    inspectResume: ({ sessionId, path }) => Promise.resolve(readOpenCodeLocalSessions(path, { sessionId })),
+    inspectResume,
     resolveExecutable: async () => 'C:/fixture/opencode.exe',
     probe: async (...args) => {
       probes.push(args);
@@ -234,6 +242,85 @@ test(
       [['openSession', undefined]],
     );
     assert.deepEqual(await readFile(f.database), before);
+  },
+);
+
+test(
+  'OpenCode busy resume fails before prompt or replacement and can retry the same ID after idle',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const f = await fixture({
+      inspectResume: async (input) => {
+        const result = await readOpenCodeLocalSessionOperation(input);
+        if (!result.ok) throw Object.assign(new Error('fixture read refused'), { code: result.code });
+        return result.listing;
+      },
+    });
+    const updateDatabase = (sql) => {
+      const db = new DatabaseSync(f.database);
+      try {
+        db.exec(sql);
+      } finally {
+        db.close();
+      }
+    };
+    updateDatabase(
+      'ALTER TABLE session_v2 ADD COLUMN time_busy INTEGER; ALTER TABLE session_v2 ADD COLUMN time_idle INTEGER;',
+    );
+    updateDatabase(`UPDATE session_v2 SET time_busy = 1796354610305`);
+    const before = await readFile(f.database);
+    const provider = createAgentAdapterV2SessionProvider(
+      async (action, ...args) => (action === 'describe' ? { title: 'Fixture OpenCode' } : f.transport(action, ...args)),
+      signal,
+      false,
+      catId,
+    );
+    const launch = f.openContext(nativeId).nativeLaunch;
+    const bridge = new AgentSessionBridgeService({
+      catId,
+      provider,
+      requireExactResume: true,
+      passHostOptions: true,
+      resolveHostSession: () => ({ sessionId: invocationId, resumeNativeSessionId: nativeId }),
+    });
+    const events = await Array.fromAsync(
+      bridge.invoke('fixture prompt', {
+        invocationId,
+        workingDirectory: f.cwd,
+        hostSessionId: launch.durableSessionId,
+        executionAccountProjectRoot: launch.projectRoot,
+        executionPreferences: launch.executionPreferences,
+        callbackEnv: { CAT_CAFE_OC_INSTRUCTIONS_ONLY: '1', OPENCODE_CONFIG: f.config },
+      }),
+    );
+    assert.deepEqual(
+      events.map(({ type, errorCode }) => [type, errorCode]),
+      [
+        ['error', 'session_busy'],
+        ['done', 'session_busy'],
+      ],
+    );
+    assert.match(events[0].error, /OpenCode.*重试/u);
+
+    const other = join(f.root, 'other');
+    await mkdir(other);
+    const context = f.openContext(nativeId);
+    context.cwd = other;
+    context.nativeLaunch = { ...context.nativeLaunch, workingDirectory: other };
+    assert.equal(
+      (await f.transport('openSession', { ...f.resumeParams(), cwd: other }, signal, context)).code,
+      'resume_unavailable',
+    );
+    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.launches, []);
+    assert.deepEqual(f.probes, []);
+    assert.deepEqual(await readFile(f.database), before);
+
+    updateDatabase('UPDATE session_v2 SET time_idle = time_busy');
+    assert.equal(
+      (await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId))).binding.nativeSessionId,
+      nativeId,
+    );
   },
 );
 
