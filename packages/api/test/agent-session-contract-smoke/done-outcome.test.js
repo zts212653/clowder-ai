@@ -4,8 +4,8 @@
 // Every call ends with exactly one `done`, and nothing follows it.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { resolveResponseTerminal } from '../../dist/domains/cats/services/agents/routing/response-terminal.js';
+import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { collect, createFakeProvider } from './fake-provider.js';
 
 const HOST_SESSION_ID = 'host-session-1';

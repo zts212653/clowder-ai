@@ -86,8 +86,12 @@ describe('#774 CLI timeout retry on session resume', () => {
 
   const savedAcp = { projectRoot: '/fixture', config: { command: 'fixture-dsh', startupArgs: ['--profile', 'acp'] } };
   for (const [policy, scenario] of [
-    ['always', 'overflow'], ['always', 'watchdog'], ['always', 'manual seal'],
-    ['saved ACP', 'overflow'], ['saved ACP', 'watchdog'], ['saved ACP', 'manual seal'],
+    ['always', 'overflow'],
+    ['always', 'watchdog'],
+    ['always', 'manual seal'],
+    ['saved ACP', 'overflow'],
+    ['saved ACP', 'watchdog'],
+    ['saved ACP', 'manual seal'],
   ]) {
     it(`honors a pinned ${policy} strict-resume policy during ${scenario}`, async () => {
       const threadId = 't-strict-resume';
@@ -111,29 +115,34 @@ describe('#774 CLI timeout retry on session resume', () => {
         },
       });
       const messages = await collect(
-        invokeSingleCat(deps, {
-          catId: 'codex',
-          userId: 'u1',
-          threadId,
-          prompt: 'continue the current session',
-          service: {
-            requiresExactSavedResume: ({ registeredAcpLaunch }) => policy === 'always' || Boolean(registeredAcpLaunch),
-            async *invoke(_prompt, options) {
-              attempts.push([options.sessionId, options.requireExactResume]);
-              if (scenario === 'watchdog' && options.sessionId) {
-                yield {
-                  type: 'error',
-                  catId: 'codex',
-                  error: '缅因猫 CLI 响应超时 (300s, 未收到首帧)',
-                  timestamp: Date.now(),
-                };
-              } else {
-                yield { type: 'text', catId: 'codex', content: 'response', timestamp: Date.now() };
-              }
-              yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+        invokeSingleCat(
+          deps,
+          {
+            catId: 'codex',
+            userId: 'u1',
+            threadId,
+            prompt: 'continue the current session',
+            service: {
+              requiresExactSavedResume: ({ registeredAcpLaunch }) =>
+                policy === 'always' || Boolean(registeredAcpLaunch),
+              async *invoke(_prompt, options) {
+                attempts.push([options.sessionId, options.requireExactResume]);
+                if (scenario === 'watchdog' && options.sessionId) {
+                  yield {
+                    type: 'error',
+                    catId: 'codex',
+                    error: '缅因猫 CLI 响应超时 (300s, 未收到首帧)',
+                    timestamp: Date.now(),
+                  };
+                } else {
+                  yield { type: 'text', catId: 'codex', content: 'response', timestamp: Date.now() };
+                }
+                yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+              },
             },
           },
-        }, policy === 'saved ACP' ? savedAcp : undefined),
+          policy === 'saved ACP' ? savedAcp : undefined,
+        ),
       );
 
       assert.deepEqual(automaticSeals, [], 'automatic recovery must never seal an exact saved session');

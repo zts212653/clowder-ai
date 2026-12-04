@@ -1354,7 +1354,9 @@ export interface AgentService {
    */
   readonly windowsProviderHosts?: boolean;
   /** The pinned Host provider's policy for the selected saved launch. */
-  requiresExactSavedResume?(options: Pick<AgentServiceOptions, 'registeredAcpLaunch' | 'executionPreferences'>): boolean;
+  requiresExactSavedResume?(
+    options: Pick<AgentServiceOptions, 'registeredAcpLaunch' | 'executionPreferences'>,
+  ): boolean;
   /** Host-owned implementation identity; a pinned registered view rejects a replaced generation. */
   implementationSnapshot?(): Readonly<{
     key: string;

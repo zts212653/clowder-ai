@@ -86,7 +86,10 @@ test('Kimi reload conflict writes only its fixed diagnostic even with verbose st
   assert.deepEqual(matched.reports, ['kimi_session_updated']);
   const exit = matched.logs.find(({ message }) => message === 'CLI abnormal exit');
   assert.equal(exit?.payload.reasonCode, 'kimi_session_updated');
-  assert.equal(matched.logs.some(({ payload }) => 'stderr' in payload), false);
+  assert.equal(
+    matched.logs.some(({ payload }) => 'stderr' in payload),
+    false,
+  );
 
   const other = await run('session_11111111-1111-4111-8111-111111111111');
   assert.deepEqual(other.reports, []);

@@ -9,8 +9,8 @@ import { sessionImplementationKey } from '../domains/cats/services/agents/sessio
 import { parsePluginAgentRef } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import type {
-  createOfficialNativeAdapterDetection,
   createOfficialAgyMemberReader,
+  createOfficialNativeAdapterDetection,
 } from '../domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
 import { dshDesktopAdapterRef, type OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';

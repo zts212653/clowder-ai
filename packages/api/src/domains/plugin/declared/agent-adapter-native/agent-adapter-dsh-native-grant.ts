@@ -15,13 +15,13 @@ import {
 } from '../../../../utils/windows-job-execution-links.js';
 import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
 import { prepareWindowsProviderHost, type WindowsProviderHost } from '../../../../utils/windows-provider-host.js';
-import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import {
   resolveAcpBootstrap,
   verifyAcpBootstrap,
 } from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
 import { describeDshResumeFailure } from '../../../cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
+import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { createWindowsResidentAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/windows-resident-acp-client.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions, AuditContext } from '../../../cats/services/types.js';

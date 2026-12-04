@@ -25,7 +25,9 @@ for (const options of [[{ value: 'duplicate' }, { value: 'duplicate' }], []])
         route.fulfill({
           json: {
             readiness: { state: 'ready' },
-            candidates: [{ id: 'acp:fixture', label: 'Fixture ACP', clientId: 'acp', installed: true, models: [], acp }],
+            candidates: [
+              { id: 'acp:fixture', label: 'Fixture ACP', clientId: 'acp', installed: true, models: [], acp },
+            ],
           },
         }),
       );

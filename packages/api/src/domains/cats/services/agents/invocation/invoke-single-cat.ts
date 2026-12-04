@@ -77,9 +77,8 @@ import {
   withInvocationPluginMcpView,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { captureInvocationMcpSources } from '../../../../../config/capabilities/invoke-mcp-config.js';
-import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
-import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
+import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
@@ -149,6 +148,7 @@ import {
   type AsrPersonMemoryPresentationEnvelope,
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
+import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   classifyRoutingDispatchFailure,
   type RoutingDispatchFailureClass,
@@ -3073,7 +3073,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       } catch (error) {
         signal.throwIfAborted();
         if (requiresStrictSavedResume)
-          throw new Error('Cannot verify the saved native session; no replacement session was created.', { cause: error });
+          throw new Error('Cannot verify the saved native session; no replacement session was created.', {
+            cause: error,
+          });
         if (usesOpenCodeRunJson && sessionId)
           throw new Error('Cannot verify the existing OpenCode session; no replacement session was created.');
         // R9 P1: Fail-closed — if chain store read fails, discard sessionId.
@@ -6064,17 +6066,21 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       const logicalSessionId = invocationPolicyRecordId;
       const targetSession = activeSessionRecordForResume;
       const expectedCliSessionId = targetSession?.id === logicalSessionId ? targetSession?.cliSessionId : undefined;
-      const assertSessionBindingCurrent = providerSessionStore && logicalSessionId
-        ? async () => {
-            signal.throwIfAborted();
-            const identityHolds = await preflightRace(
-              Promise.resolve().then(() => providerSessionStore.isActiveOwnerSession(logicalSessionId, expectedCliSessionId)),
-              'sessionIdentity.providerEntry',
-              signal,
-            );
-            if (!identityHolds) throw new HostProviderLaunchRejected('session_identity_changed_before_provider_entry');
-          }
-        : undefined;
+      const assertSessionBindingCurrent =
+        providerSessionStore && logicalSessionId
+          ? async () => {
+              signal.throwIfAborted();
+              const identityHolds = await preflightRace(
+                Promise.resolve().then(() =>
+                  providerSessionStore.isActiveOwnerSession(logicalSessionId, expectedCliSessionId),
+                ),
+                'sessionIdentity.providerEntry',
+                signal,
+              );
+              if (!identityHolds)
+                throw new HostProviderLaunchRejected('session_identity_changed_before_provider_entry');
+            }
+          : undefined;
       const options: AgentServiceOptions = {
         hostSessionId: activeSessionRecordForResume?.id,
         ...(sessionId ? { sessionId } : {}),

@@ -149,9 +149,9 @@ const commit = (previewToken: string, includeOverrides = false, ref = 'next') =>
 const patch = async (id: string, payload: object) => {
   const listing = await server.inject({ method: 'GET', url: '/api/cats', headers });
   assert.equal(listing.statusCode, 200, listing.body);
-  const role = listing.json<{ cats: { id: string; configurationRevision?: string }[] }>().cats.find(
-    (row) => row.id === id,
-  );
+  const role = listing
+    .json<{ cats: { id: string; configurationRevision?: string }[] }>()
+    .cats.find((row) => row.id === id);
   assert.ok(role?.configurationRevision, `Missing configuration revision for ${id}`);
   return server.inject({
     method: 'PATCH',

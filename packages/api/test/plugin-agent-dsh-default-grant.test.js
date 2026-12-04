@@ -98,7 +98,9 @@ test(
       const turn = requests.length;
       const invocationId = ['first', 'resumed', 'cancelled', 'after-cancel'][turn - 1];
       const names = await readWindowsJobNamesLinkedTo(invocationId, stateDirectory);
-      const record = (await readWindowsJobOwnerRecords(stateDirectory)).records.find(({ jobName }) => names?.includes(jobName));
+      const record = (await readWindowsJobOwnerRecords(stateDirectory)).records.find(({ jobName }) =>
+        names?.includes(jobName),
+      );
       nativeJobs.push(record && { record, evidence: await queryWindowsJobStopEvidence(record) });
       const chunk = { id: 'fixture-' + turn, object: 'chat.completion.chunk', created: 1, model: body.model };
       response.writeHead(200, { 'content-type': 'text/event-stream' });

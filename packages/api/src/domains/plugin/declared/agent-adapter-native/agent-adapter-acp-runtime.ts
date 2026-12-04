@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
+import { type AcpClient, AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
-import { type AcpClient, AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');

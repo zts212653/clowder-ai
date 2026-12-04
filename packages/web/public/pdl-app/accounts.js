@@ -231,14 +231,16 @@ function bindAccounts() {
             ? 'key'
             : 'nokey'
           : nativeLogin
-            ? nativeReady ? 'ready' : 'not_logged_in'
+            ? nativeReady
+              ? 'ready'
+              : 'not_logged_in'
             : p.clientId === 'anthropic' && p.builtin
-            ? 'cliManaged'
-            : attempt
-              ? attempt.state
-              : p.codex
-                ? p.codex.status
-                : p.codexLoginStatus || p.claudeTokenStatus || p.kind;
+              ? 'cliManaged'
+              : attempt
+                ? attempt.state
+                : p.codex
+                  ? p.codex.status
+                  : p.codexLoginStatus || p.claudeTokenStatus || p.kind;
     const open = !!st.accOpen[p.id],
       busy = attempt && ['preparing', 'queued', 'waiting'].indexOf(attempt.state) >= 0,
       kind = p.authType === 'api_key' ? 'key' : p.authType;
@@ -479,7 +481,11 @@ function bindAccounts() {
           const result = await api.post(
             '/api/accounts',
             {},
-            Object.assign(body, { clientId: agent === 'agy' ? 'google' : 'kimi', authType: 'oauth', [agent + 'OAuth']: true }),
+            Object.assign(body, {
+              clientId: agent === 'agy' ? 'google' : 'kimi',
+              authType: 'oauth',
+              [agent + 'OAuth']: true,
+            }),
           );
           st.accOpen[result.profile.id] = true;
         }
