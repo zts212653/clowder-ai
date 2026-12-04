@@ -2,7 +2,7 @@ import { builtinAccountIdForClient, type CatCafeConfig, type CatConfig, type Cli
 import { toAllCatConfigs } from './cat-config-loader.js';
 
 export function isLocalAccountMember(cat: CatConfig, clientId: string): boolean {
-  return cat.id !== 'gpt-pro' && cat.clientId === clientId && !!cat.cli;
+  return cat.id !== 'gpt-pro' && cat.clientId === clientId && !!cat.cli && cat.agyProfile?.loginMode !== 'local';
 }
 
 /** Read-only legacy consensus; only a confirmed write persists a tool selection. */

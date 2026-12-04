@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isUnderAllowedRoot } from '../../../../../../../utils/project-path.js';
 import { AGY_NATIVE_READ_TOOLS } from '../agy-native-tools.js';
 
 const LEGACY_READ_ONLY_TOOL_HASH = createHash('sha256')
@@ -89,15 +90,13 @@ function resolveGitCommonDir(startDir: string): string | null {
  * AGY retains prior workspace directories inside the resumed conversation's active
  * workspace list. Allow continuing across the same workspace, subdirectories, or
  * sibling git worktrees of the same repository (provided prior workspace remains
- * valid and trusted when !autoApprove), while rotating to a fresh session when
+ * under the host’s allowed roots), while rotating to a fresh session when
  * switching to an unrelated repository.
  */
 export function canResumeAgyWorkspaceScope(input: {
   readonly priorWorkspaceRoot: string;
   readonly nextWorkspaceRoot: string;
   readonly profileHome: string;
-  readonly autoApprove: boolean;
-  readonly trustedWorkspaces?: readonly string[];
 }): boolean {
   let priorReal: string;
   try {
@@ -109,18 +108,7 @@ export function canResumeAgyWorkspaceScope(input: {
   if (containsDirectoryPath(input.profileHome, priorReal) || containsDirectoryPath(priorReal, input.profileHome)) {
     return false;
   }
-  if (!input.autoApprove) {
-    const priorTrusted =
-      input.trustedWorkspaces?.some((entry) => {
-        if (!isAbsolute(entry)) return false;
-        try {
-          return realpathSync(entry) === priorReal;
-        } catch {
-          return false;
-        }
-      }) === true;
-    if (!priorTrusted) return false;
-  }
+  if (!isUnderAllowedRoot(priorReal)) return false;
   if (priorReal === input.nextWorkspaceRoot) return true;
   if (
     containsDirectoryPath(priorReal, input.nextWorkspaceRoot) ||

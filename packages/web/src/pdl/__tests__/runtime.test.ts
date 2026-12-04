@@ -6822,7 +6822,7 @@ function advancedMemberMetadata() {
       id: client.value,
       label: client.label,
       carriers: carrierOptionsForClient(client.value).map((row) => [row.value, row.label]),
-      accounts: [],
+      accounts: [] as string[],
     })),
     strategies: [] as unknown[],
     runtimes: [] as unknown[],
@@ -7289,15 +7289,78 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
   }
 });
 
+it.each(['sys:1', 'pkg:v2'])('switches AGY between local login and its saved isolated account in %s', async (theme) => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    accounts: [{ id: 'work-agy', clientId: 'google', authType: 'oauth', displayName: 'Work AGY' }],
+  };
+  meta.clients.find((client) => client.id === 'google')!.accounts.push('work-agy');
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        clientId: 'google',
+        carrier: 'cli',
+        configurationSource: 'managed_account',
+        accountRef: 'work-agy',
+        defaultModel: 'gemini-4-neon-xhigh',
+        agyProfile: { enabled: true, carrier: 'native', profileId: 'isolated', model: 'gemini-4-neon-xhigh' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const { action, get } = port;
+      port.get = async (path) =>
+        path === '/api/config/console-themes' ? { themes: { active: theme, customs: [] } } : get(path);
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const changeLogin = (mode: string) => {
+      const select = w.document.getElementById('f-agyLogin');
+      expect(select).not.toBeNull();
+      select.value = mode;
+      select.dispatchEvent(new w.Event('change', { bubbles: true }));
+    };
+    expect(w.document.getElementById('f-agyLogin').value).toBe('isolated');
+    changeLogin('local');
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'native_tool',
+      accountRef: '',
+      active: { account: false, agyRoot: false },
+    });
+    expect(w.document.getElementById('f-acc')).toBeNull();
+    expect(w.document.getElementById('f-agyDirs')).toBeNull();
+    changeLogin('isolated');
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'managed_account',
+      accountRef: 'work-agy',
+      active: { account: true, agyRoot: true },
+    });
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('creates only pending selected native partners and retains adjusted preferences and the same second request after an owner rejection', async () => {
   const meta = advancedMemberMetadata();
   const partners = ['first', 'second', 'third'].map((id) => ({
     id,
     selected: true,
     selectable: true,
-    creationRequestKey: 'request-' + id,
+    creationRequestKey: `request-${id}`,
     form: { ...initialState(), displayName: id },
-    runtime: { id, installed: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
+    runtime: {
+      id,
+      installed: true,
+      acpMaxDefault: 20,
+      label: id,
+      readiness: { status: 'unknown' },
+      ...(id === 'second' ? { agyCarrier: 'native' } : {}),
+    },
   }));
   let reject = true;
   const creates: Record<string, string>[] = [];
@@ -7323,7 +7386,14 @@ it('creates only pending selected native partners and retains adjusted preferenc
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").runtime.readiness.status')).toBe('unknown');
-    w.eval("A.nativeAdjust({id:'second'})");
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
+    expect(w.document.body.textContent).toContain('请填写 AGY Native 模型 ID');
+    await w.eval('A.nativeCreate()');
+    expect(creates).toEqual([]);
+    w.eval("A.nativeSelect({id:'second'})");
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
+    w.eval("A.nativeSelect({id:'second'})");
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
     const model = w.document.getElementById('probe-second-model');
     model.value = 'chosen-model';
     model.dispatchEvent(new w.Event('input', { bubbles: true }));

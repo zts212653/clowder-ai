@@ -49,6 +49,8 @@ export interface AgyProfileConfig {
   readonly enabled?: boolean;
   /** F325 staged migration: each profile has exactly one selected execution carrier. */
   readonly carrier?: 'legacy' | 'native' | 'acp';
+  /** Omitted on older members, which use their existing isolated login. */
+  readonly loginMode?: 'local' | 'isolated';
   readonly profileId?: string;
   readonly homeRoot?: string;
   readonly model?: string;

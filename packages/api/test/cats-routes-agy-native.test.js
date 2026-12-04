@@ -231,6 +231,37 @@ test('creation supports Native and client/ACP transitions mask template Native s
   }
 });
 
+test('local AGY can save and edit without a binding, and needs one when switching to isolated', async () => {
+  const f = await fixture(profile);
+  try {
+    const localProfile = {
+      enabled: true,
+      carrier: 'native',
+      loginMode: 'local',
+      profileId: 'gemini38',
+      model: profile.model,
+      autoApprove: false,
+    };
+    const local = await f.patch({ configurationSource: 'native_tool', accountRef: null, agyProfile: localProfile });
+    assert.equal(local.statusCode, 200, local.body);
+    assert.deepEqual(f.persisted().agyProfile, localProfile);
+    assert.equal(f.persisted().accountRef, undefined);
+    const edit = await f.patch({ nickname: 'Local AGY' });
+    assert.equal(edit.statusCode, 200, edit.body);
+    const invalid = await f.patch({ agyProfile: { ...localProfile, loginMode: 'isolated' } });
+    assert.equal(invalid.statusCode, 400, invalid.body);
+    const isolated = await f.patch({
+      configurationSource: 'managed_account',
+      accountRef: 'gemini',
+      agyProfile: { ...localProfile, loginMode: 'isolated' },
+    });
+    assert.equal(isolated.statusCode, 200, isolated.body);
+    assert.equal(f.persisted().accountRef, 'gemini');
+  } finally {
+    await f.close();
+  }
+});
+
 test('member PATCH explicitly opts into AGY automatic approval and reads the choice back', async () => {
   const f = await fixture();
   try {

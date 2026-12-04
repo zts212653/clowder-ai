@@ -304,6 +304,30 @@ function bindMembers() {
     return chatAction('memberAvailable', { id: data.id, v: String(next) }).then(read);
   };
 
+  function usesAgyNative(f) {
+    return f.clientId === 'google' && f.carrier !== 'acp' && f.agyNativeEnabled;
+  }
+  function eligibleAgyAccount(a) {
+    return a.clientId === 'google' && a.authType === 'oauth' && !Object.keys(a.envVars || {}).length;
+  }
+  function setAgyLogin(state, mode) {
+    const f = state.form;
+    if (mode === 'local') {
+      if (f.accountRef) state.agyIsolatedAccount = f.accountRef;
+      f.accountRef = '';
+      f.configurationSource = 'native_tool';
+    } else {
+      const eligible = meta.accounts.filter(eligibleAgyAccount);
+      f.configurationSource = 'managed_account';
+      f.accountRef =
+        state.agyIsolatedAccount ||
+        f.accountRef ||
+        eligible.find((a) => a.id === 'gemini')?.id ||
+        eligible[0]?.id ||
+        '';
+    }
+    f.agyLoginMode = mode;
+  }
   function canFollowAccount(f) {
     return (
       ['openai', 'anthropic'].includes(f.clientId) &&
@@ -604,7 +628,7 @@ function bindMembers() {
     agyPerm: 'agyAutoApprove',
     agyProfile: 'agyProfileId',
     agyRoot: 'agyHomeRoot',
-    agyDirs: 'agyTrustedWorkspaces',
+    agyLogin: 'agyLoginMode',
     ctxWin: 'contextWindow',
     vLang: 'voiceLangCode',
     vVoice: 'voiceVoice',
@@ -712,7 +736,10 @@ function bindMembers() {
         ctxMax: state.strategy.maxCompressions,
       });
     Object.assign(d, { cxSandbox: state.shared.sandboxMode, cxApproval: state.shared.approvalPolicy });
+    const agy = usesAgyNative(f);
+    const agyLocal = agy && f.agyLoginMode === 'local';
     const active = {
+      account: !isDsh && !agyLocal,
       provider: f.clientId === 'opencode',
       acpCmd: f.carrier === 'acp',
       acpArgs: f.carrier === 'acp',
@@ -722,10 +749,10 @@ function bindMembers() {
       cxSandbox: f.clientId === 'openai',
       cxApproval: f.clientId === 'openai',
       agyOn: f.clientId === 'google' && f.carrier !== 'acp',
-      agyPerm: f.clientId === 'google' && f.carrier !== 'acp',
-      agyProfile: f.clientId === 'google' && f.carrier !== 'acp',
-      agyRoot: f.clientId === 'google' && f.carrier !== 'acp',
-      agyDirs: f.clientId === 'google' && f.carrier !== 'acp',
+      agyPerm: agy,
+      agyLogin: agy,
+      agyProfile: agy && !agyLocal,
+      agyRoot: agy && !agyLocal,
     };
     const n =
       Object.keys(f).filter(function (key) {
@@ -784,7 +811,7 @@ function bindMembers() {
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
-          return client && client.accounts.includes(a.id);
+          return client && client.accounts.includes(a.id) && (!agy || eligibleAgyAccount(a));
         })
         .map(function (a) {
           return {
@@ -808,7 +835,8 @@ function bindMembers() {
       follow: canFollowAccount(f) && f.accountBindingMode === 'follow',
       overrideAccount: canFollowAccount(f) && f.accountBindingMode === 'override',
       required: { provider: f.clientId === 'opencode' },
-      noAccount: !isDsh && !meta.accounts.length,
+      noAccount: active.account && !meta.accounts.length,
+      allowNativeAccount: !agy,
       active: active,
       fromPlugin: f.acpAgentProvider,
       model: { provider: providerVM(), plugin: null },
@@ -947,7 +975,19 @@ function bindMembers() {
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
-    } else if (key === 'accountRef') state.form.configurationSource = 'native_tool'; // the client's own login and configuration
+    } else if (key === 'accountRef' && !usesAgyNative(state.form)) {
+      state.form.configurationSource = 'native_tool';
+    }
+    if (key === 'agyLoginMode') setAgyLogin(state, e.target.value);
+    if (
+      key === 'carrier' &&
+      state.form.clientId === 'google' &&
+      state.form.carrier === 'acp' &&
+      state.form.agyLoginMode === 'local'
+    ) {
+      setAgyLogin(state, 'isolated');
+      state.form.agyLoginMode = undefined;
+    }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
         return row.id === state.form.clientId;
@@ -960,7 +1000,11 @@ function bindMembers() {
     render(true);
   }
   SET_AFTER['ss.draft.{k}'] = function (v, d) {
-    draft().form[memberFields[d.k]] = v;
+    const state = draft();
+    state.form[memberFields[d.k]] = v;
+    if (d.k === 'agyOn' && v && !state.form.agyLoginMode) {
+      setAgyLogin(state, state.form.accountRef ? 'isolated' : 'local');
+    }
   };
   INPUTS.md = change;
   CHANGES.md = change;
@@ -995,6 +1039,7 @@ function bindMembers() {
       });
     if (!runtime) return;
     Object.assign(state.form, pdlClone(runtime.form));
+    delete state.agyIsolatedAccount;
     delete state.form.accountBindingMode;
     commitModel(state.form);
     render(true);
@@ -1550,9 +1595,20 @@ function bindMembers() {
         }),
     );
   };
+  function canCreateNativePartner(partner) {
+    return partner.selected && partner.selectable && !partner.existingId && !partner.identityConflict;
+  }
+  function missingAgyModel(partner) {
+    return (
+      partner.runtime.agyCarrier === 'native' &&
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(partner.form.defaultModel.trim())
+    );
+  }
   VM.nativeSetup = function () {
     const g = S.nativeSetup;
     if (!g) return null;
+    const selected = g.partners.filter(canCreateNativePartner);
+    const modelRequired = selected.some(missingAgyModel);
     return {
       items: g.partners.map(function (p) {
         return {
@@ -1569,6 +1625,7 @@ function bindMembers() {
             effort: 'probe-' + p.id + '-effort',
           },
           adjusting: !!p.adjusting,
+          explicitModel: p.runtime.agyCarrier === 'native',
           get preferences() {
             return memberPreferences(p.form, runtimeCatalogState(p.form, '', p.runtime), p.runtime.acpMaxDefault);
           },
@@ -1583,11 +1640,8 @@ function bindMembers() {
                 : 'unavailable',
         };
       }),
-      createDisabled:
-        g.busy ||
-        !g.partners.some(function (p) {
-          return p.selected && p.selectable && !p.existingId && !p.identityConflict;
-        }),
+      createDisabled: g.busy || !selected.length || modelRequired,
+      modelRequired: modelRequired,
       hasMembers: cats().length > 0,
       submitError: g.submitError,
       failedPartner: g.failedPartner,
@@ -1600,6 +1654,7 @@ function bindMembers() {
       return row.id === data.id;
     });
     partner.selected = !partner.selected;
+    if (partner.selected && missingAgyModel(partner)) partner.adjusting = true;
     render(true);
   };
   A.nativeAdjust = function (d) {
@@ -1627,17 +1682,18 @@ function bindMembers() {
     render(true);
     let selected;
     try {
-      for (const partner of setup.partners.filter(function (row) {
-        return row.selected && row.selectable && !row.existingId && !row.identityConflict;
-      })) {
+      const partners = setup.partners.filter(canCreateNativePartner);
+      for (const partner of partners) {
         selected = partner;
         const preference = memberPreferences(
           partner.form,
           runtimeCatalogState(partner.form, '', partner.runtime),
           partner.runtime.acpMaxDefault,
         );
-        if ((partner.runtime.agyCarrier === 'native' && !partner.form.defaultModel.trim()) || preference.invalidEffort)
-          throw new Error('runtime_preference_required');
+        if (missingAgyModel(partner) || preference.invalidEffort) throw new Error('runtime_preference_required');
+      }
+      for (const partner of partners) {
+        selected = partner;
         if (partner.runtime.dshDesktop && !partner.creationForm)
           partner.creationForm = await act('nativePrepare', { value: JSON.stringify(partner) });
         const cat = await act('nativeCreate', { journeyId: setup.journeyId, value: JSON.stringify(partner) });
@@ -1646,7 +1702,7 @@ function bindMembers() {
       await read();
     } catch (error) {
       setup.submitError = error.message;
-      setup.failedPartner = { name: selected.form.displayName, client: selected.runtime.label };
+      setup.failedPartner = selected ? { name: selected.form.displayName, client: selected.runtime.label } : null;
     } finally {
       setup.busy = false;
       render(true);

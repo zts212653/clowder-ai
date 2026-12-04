@@ -7544,7 +7544,7 @@ pdl:
           gte: 2
       - kind: field
         label: t:memberForm.fields.account
-        when: "!$.form.dsh"
+        when: $.form.active.account
         id: f-acc
         control:
           type: component
@@ -7562,6 +7562,7 @@ pdl:
                   t: memberForm.fields.clientOwn
                   args:
                     - $.form.clientName
+                when: $.form.allowNativeAccount
               - from: $.form.accounts
                 item:
                   v: "@id"
@@ -7688,6 +7689,24 @@ pdl:
             when: $.form.invalid.agyPerm
         when: $.form.active.agyPerm
       - kind: field
+        label: t:memberForm.fields.agyLogin
+        id: f-agyLogin
+        control:
+          type: component
+          use: v2Select
+          props:
+            id: f-agyLogin
+            value: $.form.d.agyLogin
+            change: md
+            args:
+              k: agyLogin
+            options:
+              - v: local
+                label: t:memberForm.fields.agyLoginLocal
+              - v: isolated
+                label: t:memberForm.fields.agyLoginIsolated
+        when: $.form.active.agyLogin
+      - kind: field
         label: t:memberForm.fields.isolatedProfileId
         id: f-agyProfile
         control:
@@ -7727,27 +7746,6 @@ pdl:
             tone: danger
             when: $.form.invalid.agyRoot
         when: $.form.active.agyRoot
-      - kind: field
-        label: t:memberForm.fields.approvedWorkspaces
-        id: f-agyDirs
-        control:
-          type: component
-          use: v2Input
-          props:
-            id: f-agyDirs
-            value: $.form.d.agyDirs
-            placeholder: t:memberForm.fields.absolutePath
-            input: md
-            args:
-              k: agyDirs
-            mono: true
-            invalid: $.form.invalid.agyDirs
-            rows: true
-        foot:
-          - text: t:memberForm.access.text
-            tone: danger
-            when: $.form.invalid.agyDirs
-        when: $.form.active.agyDirs
       - kind: field
         label: t:memberForm.runtime.executionApproval
         id: f-executionApproval
@@ -30996,6 +30994,13 @@ pdl:
                 when: $.hasMembers
             blocks:
               - type: component
+                use: v2Notice
+                props:
+                  tone: warn
+                  parts:
+                    - text: t:memberForm.fields.agyModelRequired
+                when: $.modelRequired
+              - type: component
                 use: v2List
                 props:
                   id: native-partners
@@ -31065,9 +31070,14 @@ pdl:
                                       k: model
                                       id: "@id"
                                     mono: true
-                                    placeholder: t:memberForm.runtime.follow
+                                    placeholder:
+                                      of: "@explicitModel"
+                                      map:
+                                        "true": t:memberForm.fields.agyModelPlaceholder
+                                        _: t:memberForm.runtime.follow
                                     listFrom:
                                       - v: ""
+                                        when: "!@explicitModel"
                                         label: t:memberForm.runtime.follow
                                         sub:
                                           of: "@preferences.catalog.defaultModelLabel.length"

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -574,44 +574,36 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   });
 
-  test('refuses a workspace outside the operator trusted list before AGY starts', async () => {
-    const f = fixture();
-    try {
-      const other = join(f.base, 'other');
-      mkdirSync(other);
-      for (const trustedWorkspaces of [[], [other]]) {
-        const service = new AgyNativeAgentService({
-          catId: 'gemini38',
-          profile: {
-            enabled: true,
-            profileId: 'gemini38',
-            homeRoot: join(f.base, 'profiles'),
-            model: 'gemini-3.8-flash-high',
-            trustedWorkspaces,
-          },
-          command: '/usr/bin/true',
-          l0CompilerFn: async () => '# Identity\nF325.\n',
-        });
-        for (const toolExecutionPolicy of [undefined, { mode: 'read_only' }]) {
-          let spawned = false;
-          const events = await collect(
-            service.invoke('Read.', {
-              workingDirectory: f.workspace,
-              systemPrompt: '# Identity\nF325.\n',
-              ...(toolExecutionPolicy ? { toolExecutionPolicy } : {}),
-              spawnCliOverride: async function* () {
-                spawned = true;
-                yield* [];
-              },
-            }),
-          );
-          assert.equal(spawned, false);
-          assert.match(events[0].error, /trusted workspace/i);
-        }
-      }
-    } finally {
+  test('uses the existing agy login without a member workspace list and resumes with separate app state', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+    const dataRoot = join(realpathSync(f.base), 'state');
+    process.env.CAT_CAFE_DATA_DIR = dataRoot;
+    t.after(() => {
+      if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
       f.cleanup();
-    }
+    });
+    const spawnCliOverride = async function* (launch) {
+      assert.equal(launch.env.HOME, homedir());
+      assert.equal(launch.env.GEMINI_HOME, join(homedir(), '.gemini'));
+      assert.equal(launch.env.GOOGLE_API_KEY, null);
+      assert.ok(geminiDir(launch).startsWith(join(dataRoot, 'agy-local-login', 'gemini38')));
+      assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
+      yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
+    };
+    const options = { workingDirectory: f.workspace, spawnCliOverride };
+    const first = await collect(f.service.invoke('Read.', options));
+    const binding = first.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.equal(binding?.agyLoginMode, 'local', JSON.stringify(first));
+    const resumed = await collect(
+      f.service.invoke('Continue.', {
+        ...options,
+        sessionId: 'local-session',
+        nativeSessionBinding: binding,
+      }),
+    );
+    assert.equal(resumed.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.agyLoginMode, 'local');
   });
 
   test('refuses an OAuth profile overlapping the model-readable workspace', async () => {

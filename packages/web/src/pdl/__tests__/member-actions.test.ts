@@ -90,7 +90,8 @@ beforeEach(() => {
         url === '/api/config/co-creator' ? { config: { coCreator: body } } : { cat: { ...cats[0], ...body } },
       );
     }
-    if (url === '/api/accounts') return Response.json({ providers: profiles, projectPath: '/test/project' });
+    if (url === '/api/accounts?includeAgyNativeDefault=1')
+      return Response.json({ providers: profiles, projectPath: '/test/project' });
     if (url === '/api/cats') return Response.json({ cats });
     if (url === '/api/cat-templates') return Response.json({ templates: [template] });
     if (url === '/api/config/session-strategy') return Response.json({ cats: [] });
@@ -104,7 +105,7 @@ beforeEach(() => {
         },
         revisions: { 'cli.codexSandboxMode': 'sandbox-1', 'cli.codexApprovalPolicy': 'approval-1' },
       });
-    throw new Error('unhandled ' + url);
+    throw new Error(`unhandled ${url}`);
   });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -325,7 +326,8 @@ it('uses native readiness and preserves the original create body and idempotency
         : Response.json({ cat: { ...cats[0], id: 'native-codex' } });
     }
     if (String(path).startsWith('/api/cats/native-runtimes')) return Response.json({ runtimes });
-    if (path === '/api/accounts') return Response.json({ providers: profiles, projectPath: '/test/project' });
+    if (path === '/api/accounts?includeAgyNativeDefault=1')
+      return Response.json({ providers: profiles, projectPath: '/test/project' });
     if (path === '/api/cat-templates') return Response.json({ templates: [template] });
     if (path === '/api/cats') return Response.json({ cats: [] });
     throw new Error(String(path));
@@ -430,7 +432,7 @@ it('derives account options from real account families and exposes only actual c
   expect(data.clients.find((client) => client.id === 'acp')?.acpMaxDefault).toBe(20);
 });
 
-it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {
+it('creates the probed AGY member with its chosen model and effort using the local agy login', async () => {
   const read = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>
     path === '/api/cats/native-runtimes'
@@ -454,6 +456,7 @@ it('creates the probed AGY member with its chosen model and effort and the curre
   const partners = await readNativeMembers('journey', false),
     partner = partners[0];
   expect(partner.selectable).toBe(true);
+  expect(partner.selected).toBe(false);
   expect(partner.form.defaultModel).toBe('');
   partner.form.defaultModel = 'gemini-native';
   partner.form.cliEffort = 'high';
@@ -461,8 +464,11 @@ it('creates the probed AGY member with its chosen model and effort and the curre
   expect(writes.at(-1)?.body).toMatchObject({
     defaultModel: 'gemini-native',
     cli: { effort: 'high' },
-    agyProfile: { carrier: 'native', model: 'gemini-native', autoApprove: false, trustedWorkspaces: ['/test/project'] },
+    configurationSource: 'native_tool',
+    agyProfile: { carrier: 'native', loginMode: 'local', model: 'gemini-native', autoApprove: false },
   });
+  expect(writes.at(-1)?.body).not.toHaveProperty('accountRef');
+  expect(writes.at(-1)?.body).not.toHaveProperty('agyProfile.trustedWorkspaces');
 });
 
 it('writes member changes with revision and account-derived service tier, without a credential setting', async () => {
