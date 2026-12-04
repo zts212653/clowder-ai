@@ -58,6 +58,7 @@ import type { CloudConversationHostRegistry } from './declared/cloud-conversatio
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
 import type { DeclaredScheduleTaskRunner } from './declared/declared-runtime-contributions.js';
 import { createOfficialDshAdapter } from './declared/official-dsh-adapter.js';
+import { createOfficialNativeAdapterDetection } from './declared/official-native-adapter-detection.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { OwnerDesktop } from './desktop-window-runtime/owner-desktop.js';
 import { validateHostPluginManifest as validateManifest } from './desktop-window-runtime/presentation-manifest.js';
@@ -266,6 +267,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
 export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
   readonly officialDshAdapter: ReturnType<typeof createOfficialDshAdapter>;
+  readonly detectOfficialNativeAdapter: ReturnType<typeof createOfficialNativeAdapterDetection>;
   readonly kimiAdapterQuota: ReturnType<typeof createKimiAdapterQuotaReader>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
@@ -766,6 +768,7 @@ export function createDormantPluginRuntimeComposition(
     agentAdapters,
     kimiAdapterQuota: createKimiAdapterQuotaReader(inventoryStore, moduleRuntime, options.captureKimiQuotaTerminal),
     officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, runtime: moduleRuntime }),
+    detectOfficialNativeAdapter: createOfficialNativeAdapterDetection(inventoryStore, moduleRuntime),
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),

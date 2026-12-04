@@ -9,6 +9,7 @@ import { sessionImplementationKey } from '../domains/cats/services/agents/sessio
 import { parsePluginAgentRef } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter-access.js';
 import { dshDesktopAdapterRef, type OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
+import type { createOfficialNativeAdapterDetection } from '../domains/plugin/declared/official-native-adapter-detection.js';
 import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';
 import type { PluginInstanceRecord } from '../domains/plugin/host-inventory/types.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
@@ -18,6 +19,7 @@ import { pluginAccessError, requirePluginReadAccess } from './plugin-access-guar
 
 type AdapterRef = NonNullable<ReturnType<typeof parsePluginAgentRef>>;
 type AdapterObservation = Awaited<ReturnType<ReturnType<typeof createAgentAdapterAccess>['detectRegistered']>>;
+type OfficialObservation = Awaited<ReturnType<ReturnType<typeof createOfficialNativeAdapterDetection>>>;
 
 const detectionRequest = agentAccessDetectRequestSchema.extend({
   adapterRef: z.string().max(200).optional(),
@@ -29,6 +31,7 @@ export function registerAgentAccessDetectionRoutes(
   discover = discoverNativeRuntimesWithReadiness,
   adapters?: {
     inventory: Pick<PluginInventoryStore, 'snapshot'>;
+    observeOfficial?: ReturnType<typeof createOfficialNativeAdapterDetection>;
     access: Pick<ReturnType<typeof createAgentAdapterAccess>, 'declaration' | 'detectRegistered'>;
   },
 ) {
@@ -54,7 +57,18 @@ export function registerAgentAccessDetectionRoutes(
 
     try {
       return await (target
-        ? detectSelected(adapterRef === dshDesktopAdapterRef, target, reply, observeDsh, observeV2)
+        ? detectSelected(
+            adapterRef === dshDesktopAdapterRef,
+            target,
+            reply,
+            observeDsh,
+            async (ref) =>
+              (await observeV2(ref)) ??
+              adapters?.observeOfficial?.(ref, lifetime.signal, refresh).catch(() => {
+                request.log.warn({ ref }, 'Official Agent adapter inspection unavailable');
+                return undefined;
+              }),
+          )
         : detectForMembers(
             discover(resolveActiveProjectRoot(), refresh).catch(() => {
               request.log.warn('Native runtime detection unavailable');
@@ -124,7 +138,7 @@ async function detectSelected(
   target: AdapterRef,
   reply: FastifyReply,
   observeDsh: () => Promise<Awaited<ReturnType<OfficialDshAdapter['observe']>> | undefined>,
-  observeV2: (ref: AdapterRef) => Promise<AdapterObservation>,
+  observe: (ref: AdapterRef) => Promise<AdapterObservation | OfficialObservation>,
 ) {
   if (isDshDesktop) {
     const observed = await observeDsh();
@@ -136,7 +150,7 @@ async function detectSelected(
         }
       : reply.code(503).send({ readiness: { state: 'unavailable' }, candidates: [] });
   }
-  const observed = await observeV2(target);
+  const observed = await observe(target);
   const ready = observed?.candidates.some(({ state }) => state.status !== 'unavailable');
   return reply.code(ready ? 200 : 503).send({
     readiness: { state: ready ? 'ready' : 'unavailable' },

@@ -6092,6 +6092,7 @@ async function initializeApi(
   const { registerAgentAccessDetectionRoutes } = await import('./routes/agent-access-detection-routes.js');
   registerAgentAccessDetectionRoutes(app, pluginRuntime.officialDshAdapter, undefined, {
     inventory: pluginRuntime.inventoryStore,
+    observeOfficial: pluginRuntime.detectOfficialNativeAdapter,
     access: pluginRuntime.agentAdapters,
   });
   registerAgentClientLibraryRoutes(app, {
