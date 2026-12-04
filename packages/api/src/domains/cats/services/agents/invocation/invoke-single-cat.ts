@@ -73,6 +73,7 @@ import { captureInvocationMcpSources } from '../../../../../config/capabilities/
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
+import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
 import { parseOpenCodeModel, resolveEffectiveOpenCodeModel } from '../../../../../config/opencode-model.js';
 import { shouldTakeAction } from '../../../../../config/session-strategy.js';
 import { assertSafeTestConfigRoot } from '../../../../../config/test-config-write-guard.js';
@@ -4373,6 +4374,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(resolvedAccount?.agy ? { agyAccount: resolvedAccount.agy } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
       ...(service.usesSessionInstructions && params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
+      ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),
+      ...(codexAccountLaunch?.authMode === 'api_key' && resolvedAccount?.baseUrl && resolvedAccount.apiKey
+        ? {
+            codexGatewayCredentialVersion: codexGatewayCredentialVersion(
+              resolvedAccount.baseUrl,
+              resolvedAccount.apiKey,
+            ),
+          }
+        : {}),
       auditContext: {
         invocationId,
         executionId: params.parentInvocationId ?? invocationId,

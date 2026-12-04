@@ -17,10 +17,43 @@ import {
 
 type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'input' | 'cancel' | 'release';
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
+function projectNativeLaunch(catId: string | undefined, options: HostOptions | undefined) {
+  if (!catId || !options) return;
+  const clientId = options.executionPreferences?.clientId;
+  if (!options.codexAccountLaunch && clientId !== 'anthropic' && clientId !== 'opencode') return;
+  return {
+    catId,
+    descriptor: options.codexAccountLaunch,
+    durableSessionId: options.hostSessionId,
+    projectRoot: options.executionAccountProjectRoot,
+    credentialVersion: options.codexGatewayCredentialVersion,
+    workingDirectory: options.workingDirectory,
+    executionPreferences: options.executionPreferences,
+    ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'
+      ? { openCodeInstructionsConfig: options.callbackEnv.OPENCODE_CONFIG }
+      : {}),
+    reasoningEffortOverride: options.reasoningEffortOverride,
+    beforeProviderLaunch: options.beforeProviderLaunch,
+    unsupportedFeatures: Boolean(
+      options.pluginNativeLaunch ||
+        options.boundedWatcher ||
+        options.liveCompanion ||
+        options.requiredTools?.length ||
+        options.cliConfigArgs?.length ||
+        options.contentBlocks?.some((block) => block.type !== 'text'),
+    ),
+  };
+}
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
-export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> &
-  (
-    | { action: 'openSession'; cwd: OpenSessionInput['cwd']; invocationId?: HostOptions['invocationId'] }
+export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
+  nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+} & (
+    | {
+        action: 'openSession';
+        cwd: OpenSessionInput['cwd'];
+        invocationId?: HostOptions['invocationId'];
+        requestedNativeSessionId?: string;
+      }
     | {
         action: 'startTurn';
         cwd?: HostOptions['workingDirectory'];
@@ -38,6 +71,7 @@ export function createAgentAdapterSessionProvider(
   invoke: Invoke,
   lifetime: AbortSignal,
   declaresInput: boolean,
+  catId?: string,
 ): AgentSessionProvider {
   const bindings = new Map<string, string | undefined>();
   let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
@@ -74,6 +108,7 @@ export function createAgentAdapterSessionProvider(
     },
     async openSession({ sessionId, cwd, instructions, model, config, resume, hostOptions }, signal) {
       description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
+      const nativeLaunch = projectNativeLaunch(catId, hostOptions);
       const result = agentAdapterOpenResultSchema.parse(
         await invoke(
           'openSession',
@@ -90,9 +125,11 @@ export function createAgentAdapterSessionProvider(
             action: 'openSession',
             cwd,
             invocationId: hostOptions?.invocationId,
+            ...(resume ? { requestedNativeSessionId: resume.nativeSessionId } : {}),
             executionAccount: hostOptions?.executionAccount,
             accountEnv: hostOptions?.accountEnv,
             toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
+            ...(nativeLaunch ? { nativeLaunch } : {}),
           },
         ),
       );
@@ -109,6 +146,7 @@ export function createAgentAdapterSessionProvider(
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
       const { hostOptions } = input;
+      const nativeLaunch = projectNativeLaunch(catId, hostOptions);
       const preferences = hostOptions?.executionPreferences;
       const stream = (await invoke(
         'startTurn',
@@ -127,6 +165,7 @@ export function createAgentAdapterSessionProvider(
           executionAccount: hostOptions?.executionAccount,
           accountEnv: hostOptions?.accountEnv,
           toolExecutionPolicy: input.invocation.toolExecutionPolicy,
+          ...(nativeLaunch ? { nativeLaunch } : {}),
         },
       )) as AsyncIterable<unknown> | undefined;
       if (typeof stream?.[Symbol.asyncIterator] !== 'function')

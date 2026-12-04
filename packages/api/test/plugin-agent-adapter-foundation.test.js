@@ -125,7 +125,7 @@ test(
         release(input) { active.delete(input.sessionId); return { ok: true }; },
       }, stop() { for (const end of turns.values()) end(); turns.clear(); active.clear(); } };
       function requireFields(input, context, allowed) {
-        if (context.hostContext || context.nativeRuntime || Object.keys(input).some((key) => !allowed.includes(key))) {
+        if (context.hostContext || context.nativeRuntime || context.nativeLaunch || Object.keys(input).some((key) => !allowed.includes(key))) {
           throw Error('private Host data leaked');
         }
       }
@@ -210,10 +210,14 @@ test(
     assert.deepEqual(transportCalls, []);
     const account = { accountRef: 'fixture-account', authType: 'api_key', accountRevision: 'fixture-revision' };
     const accountEnv = { FIXTURE_ACCOUNT_SECRET: 'synthetic-account-secret' };
+    const descriptor = { authMode: 'api_key', accountRef: 'fixture-account', managed: false };
     const first = await Array.fromAsync(
       invoke('first', {
         executionAccount: account,
         accountEnv,
+        codexAccountLaunch: descriptor,
+        codexGatewayCredentialVersion: 'fixture-gateway-version',
+        executionAccountProjectRoot: projectRoot,
         callbackEnv: { FIXTURE_CALLBACK_SECRET: 'synthetic-callback-secret' },
       }),
     );
@@ -225,6 +229,18 @@ test(
       executionAccount: account,
       accountEnv,
       toolExecutionPolicy: undefined,
+      nativeLaunch: {
+        catId: 'fixture',
+        descriptor,
+        durableSessionId: 'host-session',
+        projectRoot,
+        credentialVersion: 'fixture-gateway-version',
+        workingDirectory: projectRoot,
+        executionPreferences: { model: 'saved-model', effort: 'high' },
+        reasoningEffortOverride: undefined,
+        beforeProviderLaunch: undefined,
+        unsupportedFeatures: false,
+      },
     };
     assert.deepEqual(transportCalls, [
       { action: 'describe', hostContext: undefined },
