@@ -6885,6 +6885,12 @@ it.each([
           carrier: 'acp',
           acpAgentProvider: ref,
           acpCommand: 'plugin-agent',
+          acpStartupArgs: '',
+          acpTransport: 'stdio',
+          configurationSource: 'native_tool',
+          accountRef: '',
+          defaultModel: '',
+          cliEffort: '',
         },
       },
     ],
@@ -6906,9 +6912,13 @@ it.each([
       Object.assign(data.cats[0], {
         clientId,
         carrier: 'acp',
-        configurationSource: 'native_tool',
+        configurationSource: clientId === 'acp' ? 'managed_account' : 'native_tool',
+        accountRef: clientId === 'acp' ? 'ordinary' : undefined,
         agentProvider: undefined,
         defaultModel: 'fixture-model',
+        roleDescription: 'Existing role description',
+        executionApproval: 'ask_user',
+        cli: { effort: 'high' },
         acp: { command: 'fixture-acp', startupArgs: ['acp'] },
         ...(clientId === 'google' ? { agyProfile: { enabled: true, carrier: 'acp', profileId: 'fixture' } } : {}),
       });
@@ -6934,14 +6944,19 @@ it.each([
       runtime.value = ref;
       runtime.dispatchEvent(new w.Event('change', { bubbles: true }));
       await w.__settled();
-      if (clientId === 'google') {
-        expect(w.eval('VM.member().form.d')).toMatchObject({
-          client: 'google',
-          via: 'acp',
-          acpCmd: 'fixture-acp',
-          acpArgs: 'acp',
-          model: 'fixture-model',
-        });
+      expect(w.eval('VM.member().form.d')).toMatchObject({
+        client: clientId,
+        via: 'acp',
+        acpCmd: clientId === 'google' ? 'fixture-acp' : 'plugin-agent',
+        acpArgs: clientId === 'google' ? 'acp' : '',
+        model: 'fixture-model',
+        role: 'Existing role description',
+        effort: 'high',
+        executionApproval: 'ask_user',
+      });
+      if (clientId === 'acp') {
+        expect(w.eval('VM.member().form.d.acc')).toBe('');
+        expect(w.eval('VM.member().form.configurationSource')).toBe('native_tool');
       }
       const selected = clientId === 'google' ? 'agy-personal' : 'agy-ready';
       expect(option(selected)?.disabled).toBe(false);

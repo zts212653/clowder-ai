@@ -1030,8 +1030,22 @@ function bindMembers() {
       (!agyCarrier || !runtime.installed || !runtime.agyCarriers?.includes(agyCarrier))
     )
       return;
-    if (runtime.id === officialAgyAdapter && agyCarrier === 'acp') {
-      state.form.acpAgentProvider = runtime.form.acpAgentProvider;
+    if (runtime.id === officialAgyAdapter) {
+      const form = state.form;
+      form.acpAgentProvider = runtime.form.acpAgentProvider;
+      if (agyCarrier === 'native') {
+        form.acpCommand = runtime.form.acpCommand;
+        form.acpStartupArgs = runtime.form.acpStartupArgs;
+        form.acpTransport = runtime.form.acpTransport;
+        const accounts = meta.clients.find((client) => client.id === form.clientId)?.accountsByAgentProvider?.[
+          officialAgyAdapter
+        ];
+        if (form.accountRef && !accounts?.includes(form.accountRef)) {
+          form.accountRef = '';
+          form.configurationSource = 'native_tool';
+        }
+        delete form.accountBindingMode;
+      }
     } else {
       Object.assign(state.form, pdlClone(runtime.form));
       delete state.form.accountBindingMode;
