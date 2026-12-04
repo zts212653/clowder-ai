@@ -40,6 +40,7 @@ import {
 } from './AcpClient.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import { observeAcpStderr } from './acp-stderr.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
@@ -66,8 +67,6 @@ const PORT_DISCOVERY_TIMEOUT_MS = 30_000;
 /** Regex to discover the HTTP port from process stdout.
  *  Matches common patterns: "Listening on port 12345", "port: 12345", '{"port":12345}' */
 const PORT_RE = /(?:port[:\s]+|"port"\s*:\s*)(\d{4,5})/i;
-
-const CAPACITY_RE = /MODEL_CAPACITY_EXHAUSTED|No capacity available|status 429.*Retrying/i;
 
 // ─── HTTP streaming client config ────────────────────────────
 
@@ -173,11 +172,9 @@ export class AcpHttpStreamClient {
     this.cwdIdentityTracker.capture();
     this.child = doSpawn(command, args, spawnOpts) as ChildProcess;
 
-    // Stderr: capacity detection (shared with stdio client)
-    this.child.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString().trimEnd();
+    observeAcpStderr(this.child.stderr, childEnv, (text, capacity) => {
       log.warn({ pid: this.child?.pid }, '[acp-http stderr] %s', text);
-      if (CAPACITY_RE.test(text)) {
+      if (capacity) {
         const signal: AcpCapacitySignal = { message: text.slice(0, 300), timestamp: Date.now() };
         this._recentCapacitySignal = signal;
         for (const fn of this.capacityListeners) fn(signal);

@@ -27,7 +27,9 @@ import type { WindowsProviderHost } from '../../../../../../utils/windows-provid
 import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from '../pi/pi-bridge-contract.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
+import { observeAcpStderr } from './acp-stderr.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
+import { describeDshResumeFailure } from './dsh/dsh-resume-failure.js';
 import {
   DSH_TURN_METHODS,
   type DshTurnBridgeCapability,
@@ -176,23 +178,6 @@ export class AcpProtocolError extends Error {
   }
 }
 
-function dshResumeFailure(error: AcpProtocolError, servers: AcpMcpServer[]): string {
-  const data = error.data;
-  const detail =
-    data && typeof data === 'object' && 'details' in data && typeof data.details === 'string' ? data.details : '';
-  const mcp = /^mcp-client\(([A-Za-z0-9_-]{1,32})\): initial connection or tool synchronization failed\b/.exec(detail);
-  if (mcp) {
-    const name = servers.find((server) => server.name === mcp[1])?.name;
-    return `dsh_resume_mcp_startup: 恢复会话时工具服务启动失败${name ? `（${name}）` : ''}`;
-  }
-  if (/^session "[^"\r\n]{1,128}" is already owned by an active write handle$/.test(detail)) {
-    return 'dsh_resume_write_lease: 原会话仍有写入者';
-  }
-  const access = /^(EACCES|EPERM|EBUSY):/.exec(detail);
-  if (access) return `dsh_resume_file_access: 无法打开原会话文件（${access[1]}）`;
-  return 'dsh_resume_unclassified: 原会话恢复失败';
-}
-
 export class AcpTimeoutError extends Error {
   constructor(
     public readonly method: string,
@@ -235,8 +220,6 @@ export interface AcpCapacitySignal {
   message: string;
   timestamp: number;
 }
-
-const CAPACITY_RE = /MODEL_CAPACITY_EXHAUSTED|No capacity available|status 429.*Retrying/i;
 
 interface PendingAcpRequest {
   resolve: (response: AcpResponse) => void;
@@ -498,8 +481,8 @@ export class AcpClient {
       hostGeneration: `api:${Math.trunc(performance.timeOrigin)}:${process.pid}`,
     };
 
-    this.child.stderr?.on('data', (chunk: Buffer) => {
-      if (this.config.antigravityDiagnostics) {
+    if (this.config.antigravityDiagnostics) {
+      this.child.stderr?.on('data', (chunk: Buffer) => {
         this.providerDiagnosticTail = (this.providerDiagnosticTail + chunk.toString()).slice(-8192);
         const lines = this.providerDiagnosticTail.split('\n');
         this.providerDiagnosticTail = lines.pop() ?? '';
@@ -510,10 +493,11 @@ export class AcpClient {
             )?.[1];
           if (session && this.sessionPromptPendingIds.has(session)) this.failedProviderSessions.add(session);
         }
-      }
-      const text = chunk.toString().trimEnd();
+      });
+    }
+    observeAcpStderr(this.child.stderr, childEnv, (text, capacity) => {
       log.warn({ pid: this.child?.pid }, '[acp stderr] %s', text);
-      if (CAPACITY_RE.test(text)) {
+      if (capacity) {
         const signal: AcpCapacitySignal = { message: text.slice(0, 300), timestamp: Date.now() };
         this._recentCapacitySignal = signal;
         for (const fn of this.capacityListeners) fn(signal);
@@ -670,12 +654,11 @@ export class AcpClient {
     }).catch((error: unknown) => {
       if (this.isDsh) {
         // The old binding remains authoritative when the resume outcome is unknown.
-        let reason = 'dsh_resume_unclassified: 原会话恢复失败';
-        if (error instanceof AcpTimeoutError) reason = 'dsh_resume_timeout: 等待恢复原会话超时';
-        else if (error instanceof AcpProtocolError && error.code === -32603)
-          reason = dshResumeFailure(error, compatible);
-        // Never forward the RPC message or data, which may contain paths or secrets.
-        throw new AcpSessionBindingError(`${reason}，已保留原历史。`);
+        const reason =
+          error instanceof AcpTimeoutError
+            ? 'dsh_resume_timeout: 等待恢复原会话超时，已保留原历史。'
+            : describeDshResumeFailure(error instanceof AcpProtocolError && error.code === -32603 ? error.data : undefined, compatible);
+        throw new AcpSessionBindingError(reason);
       }
       if (
         this.initResult?.agentInfo?.name === PI_BRIDGE_NAME &&
