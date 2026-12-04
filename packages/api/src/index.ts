@@ -5588,7 +5588,16 @@ async function initializeApi(
     {};
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
+  const [{ createCodexV2CanaryTransport }, { createClaudeV2CanaryTransport }] = await Promise.all([
+    import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-canary.js'),
+    import('./domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js'),
+  ]);
+  const resolveCodexV2Transport = createCodexV2CanaryTransport();
+  const resolveClaudeV2Transport = createClaudeV2CanaryTransport(
+    'sha512-XJPSTnyDDEtLcdSkMgtWcVmb/haiS4urW2iwy4nE9HV0DAN6nHsYSkRHKL3ARLYk2nZPNu8k98ApNzK6vFgTdA==',
+  );
   const pluginRuntime = cloudConversations.createRuntime({
+    resolveAgentAdapterV2Transport: (...args) => resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args),
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({

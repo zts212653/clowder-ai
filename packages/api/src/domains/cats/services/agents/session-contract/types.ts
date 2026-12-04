@@ -92,6 +92,9 @@ export type PromptSource =
 
 export type PreSendFacts = Parameters<Service.ProviderContinuityPreflight['settle']>[0];
 
+/** Host proof that the exact turn can no longer launch its native provider. */
+export class HostProviderLaunchRejected extends Error {}
+
 export type StartTurnResult =
   | { ok: true; turn: TurnRef; events: AsyncIterable<AgentSessionEvent> }
   | { ok: false; code: 'busy' | 'session_unavailable' | 'failed'; reason?: string };
