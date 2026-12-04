@@ -207,7 +207,7 @@ test(
         executionPreferences: { model: 'saved-model', effort: 'high' },
         ...options,
       });
-    assert.deepEqual(transportCalls, []);
+    assert.deepEqual(transportCalls, [{ action: 'detect', hostContext: undefined }]);
     const account = { accountRef: 'fixture-account', authType: 'api_key', accountRevision: 'fixture-revision' };
     const accountEnv = { FIXTURE_ACCOUNT_SECRET: 'synthetic-account-secret' };
     const descriptor = { authMode: 'api_key', accountRef: 'fixture-account', managed: false };
@@ -243,6 +243,7 @@ test(
       },
     };
     assert.deepEqual(transportCalls, [
+      { action: 'detect', hostContext: undefined },
       { action: 'describe', hostContext: undefined },
       { action: 'openSession', hostContext: { action: 'openSession', ...expectedContext } },
       { action: 'startTurn', hostContext: { action: 'startTurn', ...expectedContext } },
