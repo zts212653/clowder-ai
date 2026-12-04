@@ -299,7 +299,6 @@ app.on('ready', async () => {
       .catch((error) => lifecycle('tray-failure-notice-failed', { message: safeErrorMessage(error) }));
   }
   installMacApplicationMenu({ app, Menu, onManualUpdate: checkForUpdatesManually, showAbout });
-
   services = new ServiceManager(PROJECT_ROOT, { ...serviceOptions, ...splashStatus.serviceCallbacks });
   ({ updater, updatePrompt } = createDesktopUpdateRuntime({
     app,
