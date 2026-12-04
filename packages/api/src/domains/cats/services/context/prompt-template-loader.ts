@@ -16,11 +16,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolvePromptTemplateVariables } from '@cat-cafe/shared';
 import YAML from 'yaml';
-import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
+import { findMonorepoRoot, resolveRuntimeAssetRoot } from '../../../../utils/monorepo-root.js';
 
 // ── Path resolution ──────────────────────────────────────────
 
-export const TEMPLATES_DIR = join(findMonorepoRoot(), 'assets', 'prompt-templates');
+export const TEMPLATES_DIR = join(resolveRuntimeAssetRoot(), 'assets', 'prompt-templates');
 export const TEMPLATE_OVERLAYS_DIR = join(findMonorepoRoot(), '.cat-cafe', 'prompt-overlays');
 
 function templatePath(filename: string): string {
