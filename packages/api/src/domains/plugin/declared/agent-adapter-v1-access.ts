@@ -26,6 +26,13 @@ export type ResolveAgentAdapterV1Grant = (
       readonly restoreHistoryOnIdentityChange?: boolean;
       readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
       readonly windowsProviderHosts?: true;
+      readonly nativeDshPreferences?: true;
+      finishNativeTurn?(request: {
+        readonly catId: string;
+        readonly lifetime: AbortSignal;
+        readonly hostSession: AgentAdapterSessionScope;
+        readonly signal: AbortSignal;
+      }): Promise<void> | void;
       nativeRuntime(request: {
         readonly action: V1Action;
         readonly catId: string;
@@ -86,6 +93,15 @@ export function registerAgentAdapterV1Session(
           const signal = AbortSignal.any([lifetime, abort.signal, ...(callerSignal ? [callerSignal] : [])]);
           signal.throwIfAborted();
           const nativeRuntime = grant.nativeRuntime({ action, catId, lifetime, packageRoot, hostSession });
+          const options = hostSession?.hostOptions;
+          const saved = options?.executionPreferences;
+          const input =
+            action === 'startTurn' && grant.nativeDshPreferences && saved?.configurationSource === 'native_tool'
+              ? {
+                  ...params,
+                  preferences: { model: saved.model, effort: options?.reasoningEffortOverride ?? saved.effort },
+                }
+              : params;
           const timer = setTimeout(
             () => abort.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
             action === 'openSession' || action === 'release' ? 60_000 : 10_000,
@@ -96,7 +112,7 @@ export function registerAgentAdapterV1Session(
             listener = addAbortListener(signal, () => reject(signal.reason));
           });
           const response = await Promise.race([
-            runtime.invoke(pluginInstanceId, action, params, { signal, nativeRuntime }),
+            runtime.invoke(pluginInstanceId, action, input, { signal, nativeRuntime }),
             cancellation,
           ]).finally(() => {
             clearTimeout(timer);
@@ -105,6 +121,23 @@ export function registerAgentAdapterV1Session(
           signal.throwIfAborted();
           if ((await assertCurrent()) !== lifecycleRevision)
             throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
+          const finish = grant.finishNativeTurn;
+          if (
+            action === 'startTurn' &&
+            finish &&
+            hostSession &&
+            response &&
+            typeof response === 'object' &&
+            Symbol.asyncIterator in response
+          ) {
+            return (async function* () {
+              try {
+                yield* response as AsyncIterable<unknown>;
+              } finally {
+                await finish({ catId, lifetime, hostSession, signal });
+              }
+            })();
+          }
           return response;
         },
         lifetime,

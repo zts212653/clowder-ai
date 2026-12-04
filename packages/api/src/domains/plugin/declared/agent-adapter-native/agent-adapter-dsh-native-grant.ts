@@ -1,12 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readDshCheckBinding } from '../../../../routes/dsh-check-launch.js';
 import { DSH_DESKTOP_RUNTIME } from '../../../../routes/dsh-desktop-runtime.js';
 import { dshDesktopL0Compatibility, resolveDshDesktopLaunch } from '../../../../utils/dsh-desktop-launch.js';
+import {
+  clearWindowsJobExecutionLink,
+  recordWindowsJobExecutionLink,
+} from '../../../../utils/windows-job-execution-links.js';
+import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
+import { prepareWindowsProviderHost, type WindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/AcpChildLauncher.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import {
@@ -20,6 +28,7 @@ import type { AgentServiceOptions, AuditContext } from '../../../cats/services/t
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
 import { dshPluginId, dshStdioArchiveDigest, matchesOfficialDshSource } from '../official-dsh-adapter.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { launchWindowsAgentAdapterProcess } from './agent-adapter-claude-v2-process.js';
 
 type Acp = ReturnType<typeof createAgentAdapterAcpRuntime>;
 type SavedLaunch = NonNullable<AgentServiceOptions['registeredAcpLaunch']>;
@@ -262,12 +271,25 @@ export const resolveDshDesktopV1Grant: ResolveAgentAdapterV1Grant = ({ instance,
     instance.pluginId !== dshPluginId ||
     packageRecord.pluginId !== dshPluginId ||
     packageRecord.packageDigest !== instance.packageDigest ||
-    instance.packageDigest === dshStdioArchiveDigest ||
     declaration.id !== 'dsh' ||
     !matchesOfficialDshSource(packageRecord.provenance, instance.packageDigest)
   )
     return;
-  return { requireExactSavedResume: true, nativeRuntime: grantAgentAdapterDshDesktop };
+  if (instance.packageDigest === dshStdioArchiveDigest) {
+    if (process.platform !== 'win32') return;
+    return {
+      requireExactSavedResume: true,
+      nativeDshPreferences: true,
+      nativeRuntime: grantAgentAdapterDshDesktopStdio,
+      async finishNativeTurn({ catId, lifetime, hostSession, signal }) {
+        const record = stdioActivations.get(lifetime)?.get(JSON.stringify([catId, hostSession.sessionId]));
+        if (!record || record.execution?.invocationId !== hostSession.hostOptions?.auditContext?.invocationId) return;
+        if (signal.aborted) await (await record.writer)?.terminate();
+        clearExecution(record);
+      },
+    };
+  }
+  return { requireExactSavedResume: true, nativeDshPreferences: true, nativeRuntime: grantAgentAdapterDshDesktop };
 };
 
 /** Start only a saved Desktop member under the catalog adapter's activation. */
@@ -425,5 +447,204 @@ export const grantAgentAdapterDshDesktop: AgentAdapterV1Grant = (request) => {
         await acp.release(key);
       },
     },
+  };
+};
+
+type StdioSession = {
+  launch: SessionLaunch;
+  host?: WindowsProviderHost;
+  writer?: Promise<AgentAdapterProcess>;
+  released?: boolean;
+  execution?: { invocationId: string; path: string };
+};
+const stdioActivations = new WeakMap<AbortSignal, Map<string, StdioSession>>();
+
+function clearExecution(record: StdioSession) {
+  if (!record.execution) return;
+  clearWindowsJobExecutionLink(record.execution.path);
+  record.execution = undefined;
+}
+
+function linkStdioExecution(record: StdioSession, audit: AuditContext) {
+  const { host } = record;
+  if (!host || record.execution?.invocationId === audit.invocationId) return;
+  clearExecution(record);
+  const link = recordWindowsJobExecutionLink({
+    dataDir: host.dataDir,
+    jobName: host.job.jobName,
+    execution: { ...audit, executionId: audit.executionId ?? audit.invocationId },
+  });
+  record.execution = { invocationId: audit.invocationId, path: link.path };
+}
+
+/** Only the verified alpha.6 package owns ACP framing; the Host owns the entire native process. */
+const grantAgentAdapterDshDesktopStdio: AgentAdapterV1Grant = ({
+  action,
+  catId,
+  lifetime,
+  hostSession: scope,
+  packageRoot,
+}) => {
+  if (!scope || lifetime.aborted) return;
+  const key = JSON.stringify([catId, scope.sessionId]);
+  const current = stdioActivations.get(lifetime);
+  if (action === 'release') {
+    const record = current?.get(key);
+    if (record) {
+      record.released = true;
+      if (!record.writer) current?.delete(key);
+    }
+    return;
+  }
+  if (action !== 'openSession' && action !== 'startTurn') return;
+  const options = scope.hostOptions;
+  const saved = options?.registeredAcpLaunch;
+  const audit = options?.auditContext;
+  if (
+    !saved ||
+    !audit ||
+    !isAbsolute(scope.cwd) ||
+    scope.executionAccount ||
+    options.pluginNativeLaunch ||
+    options.toolExecutionPolicy ||
+    options.boundedWatcher ||
+    options.liveCompanion ||
+    options.requiredTools?.length ||
+    options.cliConfigArgs?.length ||
+    saved.config.transport === 'httpstream' ||
+    (scope.resumeNativeSessionId && scope.resumePolicy !== 'fail')
+  )
+    return;
+  if (options.contentBlocks?.some((block) => block.type !== 'text'))
+    throw new HostProviderLaunchRejected('DeepSeek Harness 仅支持文本输入，本次请求未送出。');
+
+  const launches = current ?? new Map<string, StdioSession>();
+  stdioActivations.set(lifetime, launches);
+  const existing = launches.get(key);
+  const expectedId = action === 'startTurn' ? scope.nativeSessionId : scope.resumeNativeSessionId;
+  if (
+    action === 'startTurn' &&
+    (!existing ||
+      existing.released ||
+      !expectedId ||
+      scope.cwd !== existing.launch.cwd ||
+      !isDeepStrictEqual(saved, existing.launch.saved))
+  )
+    return;
+  const record =
+    action === 'startTurn' && existing
+      ? existing
+      : { launch: { saved, cwd: scope.cwd, instructions: scope.instructions, catId, packageRoot } };
+  linkStdioExecution(record, audit);
+  let prepared: Promise<Awaited<ReturnType<typeof prepareDshDesktop>>> | undefined;
+  return {
+    async prepare(input, signal) {
+      if (
+        input.hostSessionId !== scope.sessionId ||
+        input.resumeNativeSessionId !== expectedId ||
+        input.instructions !== record.launch.instructions ||
+        launches.get(key)?.writer
+      )
+        throw new Error('DSH ACP process preparation is outside the Host grant');
+      const active = AbortSignal.any([lifetime, signal]);
+      active.throwIfAborted();
+      const { cwd, configurationScope } = await (prepared ??= prepareDshDesktop(record.launch));
+      active.throwIfAborted();
+      return { cwd, configurationScope };
+    },
+    async openProcess(input, signal) {
+      if (!prepared || input.hostSessionId !== scope.sessionId || input.args.length || launches.get(key)?.writer)
+        throw new Error('DSH ACP process launch is outside the Host grant');
+      const active = AbortSignal.any([lifetime, signal]);
+      active.throwIfAborted();
+      launches.set(key, record);
+      const writer = prepared.then(async (desktop) => {
+        let host: WindowsProviderHost | undefined;
+        let stopping: Promise<void> | undefined;
+        let retirement: Promise<void> | undefined;
+        const retire = () =>
+          (retirement ??= (async () => {
+            if (host) {
+              while ((await host.close().catch(() => undefined))?.verdict !== 'absent')
+                await delay(300, undefined, { ref: false });
+              clearExecution(record);
+              clearWindowsJobOwner(host.job.path);
+              if (record.host === host) record.host = undefined;
+            }
+            await desktop.cleanup();
+            if (record.writer === writer) record.writer = undefined;
+            if (record.released && launches.get(key) === record) launches.delete(key);
+          })());
+        try {
+          await desktop.materialize();
+          active.throwIfAborted();
+          host = await prepareWindowsProviderHost();
+          record.host = host;
+          active.throwIfAborted();
+          linkStdioExecution(record, audit);
+          desktop.verifyBootstrapCwd();
+          const child = launchWindowsAgentAdapterProcess(host, desktop.plan);
+          const exited = (async () => {
+            for await (const status of child.exit) {
+              await retire();
+              return status;
+            }
+            throw new Error('DSH ACP process did not report its exit');
+          })();
+          void exited.catch(() => {});
+          return {
+            ...child,
+            exit: (async function* () {
+              yield await exited;
+            })(),
+            terminate() {
+              return (stopping ??= (async () => {
+                const timer = new AbortController();
+                try {
+                  await child.endInput().catch(() => {});
+                  await Promise.race([exited, delay(45_000, undefined, { signal: timer.signal, ref: false })]);
+                } finally {
+                  timer.abort();
+                  await retire();
+                }
+              })());
+            },
+          };
+        } catch (error) {
+          await retire();
+          throw error;
+        }
+      });
+      record.writer = writer;
+      return writer.catch((error) => {
+        if (record.writer === writer) record.writer = undefined;
+        throw error;
+      });
+    },
+    ...(action === 'startTurn'
+      ? {
+          async authorizeTurn(input, signal) {
+            if (
+              !record.writer ||
+              record.released ||
+              input.hostSessionId !== scope.sessionId ||
+              input.nativeSessionId !== expectedId ||
+              input.prompt !== scope.prompt
+            )
+              throw new Error('DSH ACP turn is outside the Host grant');
+            await options.beforeProviderLaunch?.({
+              v: 1,
+              message: { body: input.prompt },
+              nativeInstructions: [{ body: record.launch.instructions, injectionDecision: 'native_l0_compiled' }],
+              runtime: { provider: 'acp', carrier: 'acp', protocol: 'acp' },
+              tools: { finalSurface: 'unknown' },
+              providerNativeVisibility: 'unknown',
+            });
+            signal.throwIfAborted();
+            lifetime.throwIfAborted();
+            return { ok: true as const };
+          },
+        }
+      : {}),
   };
 };

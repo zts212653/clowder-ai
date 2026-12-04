@@ -153,7 +153,14 @@ test(
                 api: 'openai-completions',
                 baseURL: 'http://127.0.0.1:' + model.address().port + '/v1',
                 apiKeyEnv: 'DSH_DEFAULT_GRANT_FIXTURE',
-                models: [{ id: 'selected-model', contextWindow: 131072, maxTokens: 2048 }],
+                reasoning: 'high',
+                compat: { supportsReasoningEffort: true },
+                models: ['selected-model', 'override-model'].map((id) => ({
+                  id,
+                  contextWindow: 131072,
+                  maxTokens: 2048,
+                  reasoningEfforts: { low: 'low', high: 'high' },
+                })),
               },
             },
           },
@@ -290,7 +297,20 @@ test(
       );
       return events.at(-1)?.metadata?.sessionId;
     };
-    const first = await invoke('DSH_DEFAULT_FIRST', 'first');
+    const workerStdio = manifest.version === '0.1.0-alpha.6';
+    const first = await invoke(
+      'DSH_DEFAULT_FIRST',
+      'first',
+      workerStdio
+        ? {
+            executionPreferences: {
+              ...binding.executionPreferences,
+              model: JSON.stringify(['fixture', 'override-model']),
+              effort: 'low',
+            },
+          }
+        : {},
+    );
     const nativeId = assertTurn(first, 'DSH_DEFAULT_REPLY_1');
     assert.ok(nativeId);
     const firstJob = assertJobPresent(0, 'first');
@@ -298,7 +318,10 @@ test(
       await member.releaseAll('first_reopen');
       assert.equal((await queryWindowsJobStopEvidence(firstJob)).verdict, 'absent');
     });
-    const resumed = await invoke('DSH_DEFAULT_RESUMED', 'resumed', { sessionId: nativeId });
+    const resumed = await invoke('DSH_DEFAULT_RESUMED', 'resumed', {
+      sessionId: nativeId,
+      ...(workerStdio ? { executionPreferences: { ...binding.executionPreferences, model: '', effort: '' } } : {}),
+    });
     assert.equal(assertTurn(resumed, 'DSH_DEFAULT_REPLY_2'), nativeId);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_FIRST/);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_REPLY_1/);
@@ -363,9 +386,27 @@ test(
     assert.match(afterCancelHistory, /DSH_DEFAULT_REPLY_1/);
     assert.match(afterCancelHistory, /DSH_DEFAULT_RESUMED/);
     assert.match(afterCancelHistory, /DSH_DEFAULT_REPLY_2/);
-    for (const body of requests) {
-      assert.equal(body.model, 'selected-model');
-      assert.match(JSON.stringify(body.messages.filter(({ role }) => role === 'system')), /DSH_DEFAULT_ROLE/);
+    assert.deepEqual(
+      requests.map(({ model, reasoning_effort, reasoning }) => [model, reasoning_effort ?? reasoning?.effort]),
+      workerStdio
+        ? [
+            ['override-model', 'low'],
+            ['selected-model', 'high'],
+            ['selected-model', 'high'],
+            ['selected-model', 'high'],
+          ]
+        : Array.from({ length: 4 }, () => ['selected-model', 'high']),
+    );
+    for (const [index, body] of requests.entries()) {
+      const roles = body.messages.map(({ role, content }) => [
+        role,
+        JSON.stringify(content).includes('DSH_DEFAULT_ROLE'),
+      ]);
+      assert.match(
+        JSON.stringify(body.messages.filter(({ role }) => role === 'system' || role === 'developer')),
+        /DSH_DEFAULT_ROLE/,
+        JSON.stringify({ index, model: body.model, roles }),
+      );
       assert.doesNotMatch(JSON.stringify(body.messages.filter(({ role }) => role === 'user')), /DSH_DEFAULT_ROLE/);
     }
     t.diagnostic(
