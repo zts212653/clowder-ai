@@ -17,6 +17,9 @@ export async function copyBundledBuildDependencies(root, fromSource = false) {
       join(root, mode, 'domains/plugin', `${name}.${extension}`),
     );
   }
+  const declaration = join('domains/plugin/declared', `agent-adapter-contract.${extension}`);
+  await mkdir(dirname(join(root, mode, declaration)), { recursive: true });
+  await cp(join(api, mode, declaration), join(root, mode, declaration));
   await symlink(
     join(api, mode, 'domains/cats'),
     join(root, mode, 'domains/cats'),
@@ -92,7 +95,7 @@ export async function bundledBuildFixture(t, description, fromSource = false, { 
       `bundled-plugin-definitions.${fromSource ? 'ts' : 'js'}`,
     );
     const script = await readFile(scriptPath, 'utf8');
-    const prebuiltDefinition = /\s*prebuilt: \{ sha256: '[a-f0-9]{64}' \},\n/gm;
+    const prebuiltDefinition = /\s*prebuilt: \{ sha256: '[a-f0-9]{64}' \},\r?\n/gm;
     assert.equal([...script.matchAll(prebuiltDefinition)].length, 1);
     await writeFile(
       scriptPath,
