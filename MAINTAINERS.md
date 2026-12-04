@@ -224,6 +224,18 @@ approval and checks, a maintainer with Write or higher access may merge, includi
   `packages/api/src/domains/prompt-hooks/`, and
   `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`.
 - Cat skills: `cat-cafe-skills/`.
+- Dedicated L0 body and injection implementations:
+  `packages/shared/src/l0-input.ts`;
+  `packages/shared/src/l0-input-capture.ts`;
+  `packages/api/src/domains/cats/services/context/governance-l0.ts`;
+  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`;
+  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`;
+  `packages/api/src/domains/cats/services/context/StagingContent.ts`;
+  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/l0-compiler.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`.
 
 Changes to, or relocation of, these retained rules, prompts and skills entering `next`, and direct
 changes to them on `main`, need `zts212653` approval. Promotion uses the owner review already
@@ -539,6 +551,18 @@ GitHub 不强制代码负责人批准。适用批准和检查满足后，当前�
   `scripts/compile-system-prompt-l0.mjs`、`packages/api/src/domains/prompt-hooks/`、
   `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`。
 - 猫的技能：`cat-cafe-skills/`。
+- L0 正文生成与提示注入的专用实现：
+  `packages/shared/src/l0-input.ts`；
+  `packages/shared/src/l0-input-capture.ts`；
+  `packages/api/src/domains/cats/services/context/governance-l0.ts`；
+  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`；
+  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`；
+  `packages/api/src/domains/cats/services/context/StagingContent.ts`；
+  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/l0-compiler.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`。
 
 修改或迁移这些规则、提示词与技能进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
 已经在 `next` 批过的改动，晋升时无须重复批准。其余范围由维护者团队审查并负责，包括记忆与生活部件及其路由、
