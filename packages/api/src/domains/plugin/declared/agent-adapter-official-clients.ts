@@ -59,14 +59,18 @@ export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
   openCodeV2CanaryRole.pluginId,
 ]);
 
-export const codexAdapter = { pluginId: 'official.agent-codex', contributionId: 'codex' } as const;
+export const codexAdapter = {
+  pluginId: 'official.agent-codex',
+  contributionId: 'codex',
+  packageName: '@clowder-ai/agent-codex',
+} as const;
 export const scopedCodexExecDigest =
   'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==';
 
 export function matchesScopedCodexSource(source: PluginPackageProvenance | undefined, digest: string) {
   return (
     digest === scopedCodexExecDigest &&
-    source?.packageName === '@clowder-ai/agent-codex' &&
+    source?.packageName === codexAdapter.packageName &&
     ((source.kind === 'catalog' && source.catalogId === codexAdapter.pluginId) || source.kind === 'local-archive')
   );
 }

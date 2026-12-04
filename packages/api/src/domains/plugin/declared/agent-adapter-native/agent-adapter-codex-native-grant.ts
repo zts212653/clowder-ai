@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveCliEffortOverride, resolveCodexSpeed, resolveCodexSpeedWire } from '@cat-cafe/shared';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import type { AgentAdapterDeclaration, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
 import { deriveAutoCompactTokenLimit } from '../../../../config/cat-config-loader.js';
 import { finalizeCodexAccountEnvironment } from '../../../../config/codex-account-environment.js';
@@ -27,6 +27,7 @@ import {
 import { codexLoopbackProxyEnvironment } from '../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import { buildCodexModelCatalogArgs } from '../../../cats/services/agents/providers/codex-model-catalog.js';
 import { prepareCodexNativeLaunch } from '../../../cats/services/agents/providers/codex-plugin-native-launch.js';
+import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { codexAdapter, matchesScopedCodexSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
@@ -34,15 +35,24 @@ import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const activations = new WeakMap<AbortSignal, Map<string, { cwd: string; home: string; credentialVersion: string }>>();
 
-export const resolveCodexScopedV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packageRecord }, declaration) => {
+export const resolveCodexScopedV1Grant = ((
+  {
+    instance,
+    packageRecord,
+  }: {
+    instance: Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest'>;
+    packageRecord: Pick<PluginRuntimeAdmission['packageRecord'], 'provenance'>;
+  },
+  declaration: Pick<AgentAdapterDeclaration, 'id'>,
+) => {
   if (
     instance.pluginId === codexAdapter.pluginId &&
     declaration.id === codexAdapter.contributionId &&
     matchesScopedCodexSource(packageRecord.provenance, instance.packageDigest)
   ) {
-    return { windowsProviderHosts: true, nativeRuntime: grantAgentAdapterCodexExec };
+    return { windowsProviderHosts: true, nativeRuntime: grantAgentAdapterCodexExec } as const;
   }
-};
+}) satisfies ResolveAgentAdapterV1Grant;
 
 function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): AgentAdapterNativeRuntime | undefined {
   const { hostSession: scope, catId, lifetime: activationSignal } = request;
@@ -272,23 +282,23 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
             providerNativeVisibility: 'unknown',
           });
           const semanticCompletion = new AbortController();
-          const run = createAgentAdapterNativeProcess(async () => {
-            await native.assertLaunchCurrent();
-            assertAccount();
-            return {
-              semanticCompletionSignal: semanticCompletion.signal,
-              command,
-              cwd: native.options.workingDirectory,
-              env: loopback ? { ...native.env, ...codexLoopbackProxyEnvironment({}, {}) } : native.env,
-              args,
-              stdinInput: prompt,
-              invocationId: options.invocationId,
-              ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
-              ...(options.livenessProbe
-                ? { livenessProbe: { ...options.livenessProbe, stallTerminationMode: 'interrupt-first' as const } }
-                : {}),
-            };
-          });
+          const run = createAgentAdapterNativeProcess(() => ({
+            semanticCompletionSignal: semanticCompletion.signal,
+            command,
+            cwd: native.options.workingDirectory,
+            env: loopback ? { ...native.env, ...codexLoopbackProxyEnvironment({}, {}) } : native.env,
+            args,
+            stdinInput: prompt,
+            invocationId: options.invocationId,
+            ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
+            ...(options.livenessProbe
+              ? { livenessProbe: { ...options.livenessProbe, stallTerminationMode: 'interrupt-first' as const } }
+              : {}),
+            async assertLaunchCurrent() {
+              await native.assertLaunchCurrent();
+              assertAccount();
+            },
+          }));
           for await (const frame of await run(input, active)) {
             if (!active.aborted) await native.assertCurrent();
             if (frame.kind === 'record' && (frame.value as { type?: unknown } | null)?.type === 'turn.completed')
@@ -592,9 +602,6 @@ function grantAgentAdapterCodexExec(
       tools: { finalSurface: 'unknown' },
       providerNativeVisibility: 'unknown',
     });
-    request.lifetime.throwIfAborted();
-    if (readAccount().credentialVersion !== credentialVersion || codexCanonicalPath(scope.cwd, scope.cwd) !== cwd)
-      throw new Error('Codex execution account or workspace changed');
     return {
       command,
       cwd,
@@ -602,6 +609,11 @@ function grantAgentAdapterCodexExec(
       args: hostArgs,
       stdinInput: stdin,
       invocationId: options.invocationId,
+      async assertLaunchCurrent() {
+        request.lifetime.throwIfAborted();
+        if (readAccount().credentialVersion !== credentialVersion || codexCanonicalPath(scope.cwd, scope.cwd) !== cwd)
+          throw new Error('Codex execution account or workspace changed');
+      },
     };
   });
   return {

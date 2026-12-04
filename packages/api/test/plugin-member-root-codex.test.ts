@@ -11,9 +11,9 @@ import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-acc
 import { writeCredential } from '../src/config/credentials.js';
 import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
-import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
-import { grantAgentAdapterNativeRuntime } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { resolveCodexScopedV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-native-grant.js';
 import { codexAdapter, scopedCodexExecDigest } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
+import type { AgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
 import { invalidateCliCommand, resolveCliCommand } from '../src/utils/cli-resolve.js';
 import { findMonorepoRoot } from '../src/utils/monorepo-root.js';
 
@@ -140,49 +140,62 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
       return { requestGenerationId: 'fixture-request', generationOrdinal: 1, sessionId: invocationId };
     },
   } satisfies AgentServiceOptions;
+  const admission = {
+    instance: { pluginId: codexAdapter.pluginId, packageDigest: scopedCodexExecDigest },
+    packageRecord: {
+      provenance: { kind: 'local-archive', packageName: codexAdapter.packageName },
+    },
+  } satisfies Parameters<typeof resolveCodexScopedV1Grant>[0];
+  const adapter = { id: codexAdapter.contributionId };
+  const grant = resolveCodexScopedV1Grant(admission, adapter);
+  assert.ok(grant);
   const request = {
-    ...codexAdapter,
-    pluginInstanceId: 'reviewed-codex',
-    packageDigest: scopedCodexExecDigest,
-    packageProvenance: { kind: 'local-archive', packageName: codexAdapter.packageName },
-    activationSignal: t.signal,
+    lifetime: t.signal,
+    packageRoot: root,
     catId: 'codex',
     action: 'openSession',
     hostSession: { sessionId: invocationId, cwd: workspace, instructions, executionAccount, hostOptions },
-  } satisfies Parameters<AgentAdapterRuntimeGrant>[0];
+  } satisfies Parameters<AgentAdapterV1Grant>[0];
   const plan = {
     hostSessionId: invocationId,
     args: ['exec', '--json', '-c', 'developer_instructions=' + JSON.stringify(instructions), '--', '-'],
     stdin: prompt,
   };
-  const open = grantAgentAdapterNativeRuntime(request);
+  const open = grant.nativeRuntime(request);
   assert.ok(open?.prepare);
   assert.deepEqual(await open.prepare({ hostSessionId: invocationId, instructions }, t.signal), {
     scopedMcpServer: 'game',
   });
   assert.equal(
-    grantAgentAdapterNativeRuntime({
-      ...request,
-      packageDigest: 'sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==',
-    }),
+    resolveCodexScopedV1Grant(
+      {
+        ...admission,
+        instance: {
+          ...admission.instance,
+          packageDigest:
+            'sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==',
+        },
+      },
+      adapter,
+    ),
     undefined,
   );
   assert.equal(
-    grantAgentAdapterNativeRuntime({
+    grant.nativeRuntime({
       ...request,
       hostSession: { ...request.hostSession, resumeNativeSessionId: 'ordinary-native-id' },
     }),
     undefined,
   );
   assert.equal(
-    grantAgentAdapterNativeRuntime({
+    grant.nativeRuntime({
       ...request,
       hostSession: { ...request.hostSession, cwd: bin },
     }),
     undefined,
   );
   assert.equal(
-    grantAgentAdapterNativeRuntime({
+    grant.nativeRuntime({
       ...request,
       hostSession: {
         ...request.hostSession,
@@ -202,7 +215,7 @@ test('scoped Codex grants one private exec with only the approved MCP and frozen
   );
 
   const start = (options: AgentServiceOptions = hostOptions) =>
-    grantAgentAdapterNativeRuntime({
+    grant.nativeRuntime({
       ...request,
       action: 'startTurn',
       hostSession: { ...request.hostSession, prompt, hostOptions: options },
