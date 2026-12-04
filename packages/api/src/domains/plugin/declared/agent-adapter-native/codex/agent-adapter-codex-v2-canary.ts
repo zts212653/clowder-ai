@@ -321,6 +321,7 @@ async function openOAuthSession(
                 watcher.bounded,
                 watcherPlan.providerInput,
                 () => accountAuthorized && !signal.aborted,
+                watcherPlan.disabledMcpServers,
               ),
             }
           : {}),

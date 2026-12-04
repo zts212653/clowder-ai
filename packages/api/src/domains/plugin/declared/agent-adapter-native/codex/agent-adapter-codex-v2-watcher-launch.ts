@@ -148,7 +148,9 @@ export async function planCodexV2WatcherProcess(
         }).nativeMcpServerNames
       : [];
   // An empty table merges rather than clearing Codex's inherited MCP servers.
-  const mcpServers = Object.fromEntries(ambientServers.map((name) => [name, { enabled: false }]));
+  const mcpServers: Record<string, { enabled: false }> = Object.fromEntries(
+    ambientServers.map((name) => [name, { enabled: false }] as const),
+  );
   const guardArgs = [
     ...buildCodexNativeEffectGuardArgs(),
     ...[...CODEX_LIVE_DISABLED_FEATURES, 'hooks', 'multi_agent'].flatMap((feature) => ['--disable', feature]),
@@ -209,5 +211,5 @@ export async function planCodexV2WatcherProcess(
     transportEnv: Object.fromEntries(proxyKeys.flatMap((name) => (env[name] ? [[name, env[name]]] : []))),
   };
   signal.throwIfAborted();
-  return { args, env, nativePolicy, mcpPolicy, providerInput, assertCurrent: scope.assertCurrent };
+  return { args, env, nativePolicy, mcpPolicy, disabledMcpServers: mcpServers, providerInput, assertCurrent: scope.assertCurrent };
 }

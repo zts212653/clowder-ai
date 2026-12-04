@@ -191,3 +191,25 @@ test('an idle recovery probe reads the saved thread without preparing a model re
   await assert.rejects(port.accepted({ threadId: 'original', turnId: 'unopened' }), /no longer active/);
   assert.deepEqual(trace, ['bound', 'read']);
 });
+
+test('opening a watcher preserves disabled ambient native MCP servers in thread config', async () => {
+  const port = watcherOpenPort(
+    {
+      instructions: 'Observe this selected thread',
+      tools: [],
+      outputSchema: {},
+      config: { model_context_window: 30000, mcp_servers: {}, features: { hooks: false } },
+      async configureProvider() {
+        return { features: { enable_request_compression: false } };
+      },
+    },
+    { config: {}, account: { type: 'chatgpt' }, transportEnv: {} },
+    () => true,
+    { 'magpie-memory': { enabled: false }, node_repl: { enabled: false } },
+  );
+  const actual = await port.prepare();
+  assert.deepEqual(actual.config.mcp_servers, {
+    'magpie-memory': { enabled: false },
+    node_repl: { enabled: false },
+  });
+});

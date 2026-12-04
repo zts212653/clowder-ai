@@ -27,6 +27,7 @@ export function watcherOpenPort(
   owner: BoundedWatcherRunPort,
   provider: Parameters<BoundedWatcherRunPort['configureProvider']>[0],
   authorized: () => boolean,
+  disabledMcpServers: Record<string, { enabled: false }> = {},
 ): Watcher {
   let prepared = false;
   return {
@@ -42,6 +43,10 @@ export function watcherOpenPort(
         config: {
           ...owner.config,
           ...overrides,
+          mcp_servers: {
+            ...asCodexAppServerRecord(owner.config.mcp_servers),
+            ...disabledMcpServers,
+          },
           features: { ...asCodexAppServerRecord(owner.config.features), ...asCodexAppServerRecord(overrides.features) },
         },
       };
