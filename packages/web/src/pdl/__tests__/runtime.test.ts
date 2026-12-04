@@ -5135,6 +5135,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(page()).not.toBeNull();
       expect(page().querySelector('img')?.getAttribute('src')).toBe(media.src);
       expect(page().querySelector('pre')).toBeNull();
+      await w.eval("A.wsFile({ p:'owner.pptx',w:'wt'})");
       w.clowderChat.pushProject({
         workbench: {
           ...bench,
