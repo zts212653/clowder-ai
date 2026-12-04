@@ -123,3 +123,56 @@ export function rankChineseDocumentRows<T extends RecallRow>(rows: T[], words: s
   }
   return result;
 }
+
+/** Add the document lane without dropping legacy candidates or imposing a kind-first order. */
+export function rankChineseDocumentBackfillRows<T extends RecallRow>(
+  rows: T[],
+  literalWords: string[],
+  documentWords: string[],
+  literalAnchors: ReadonlySet<string>,
+): T[] {
+  const literal = rankLexicalBackfillRows(
+    rows.filter((row) => literalAnchors.has(row.anchor)),
+    literalWords,
+  );
+  const isConversation = (row: T) => row.kind === 'thread' || row.kind === 'session';
+  const rankedDocuments = rankChineseDocumentRows(
+    rows.filter((row) => !isConversation(row)),
+    documentWords,
+  );
+  const rankedAnchors = new Set(rankedDocuments.map((row) => row.anchor));
+  // Whole-word relevance is preferred, while old substring candidates remain eligible.
+  const documents = [
+    ...rankedDocuments,
+    ...literal.rows.filter((row) => !isConversation(row) && !rankedAnchors.has(row.anchor)),
+  ];
+  const conversations = literal.rows.filter(isConversation);
+  const documentSignals = rankLexicalBackfillRows(documents, documentWords).signals;
+  const literalOrder = new Map(literal.rows.map((row, index) => [row.anchor, index]));
+  const strength = (row: T) =>
+    Math.max(literal.signals.get(row.anchor)?.textHits ?? 0, documentSignals.get(row.anchor)?.textHits ?? 0);
+  const originalPosition = (row: T) => literalOrder.get(row.anchor) ?? Number.POSITIVE_INFINITY;
+  const result: T[] = [];
+  let docIndex = 0;
+  let conversationIndex = 0;
+  // Merge two internally ranked lanes by independent clue coverage. This is a total output
+  // order, unlike a comparator that changes its scoring rule depending on the pair's kinds.
+  while (docIndex < documents.length || conversationIndex < conversations.length) {
+    const document = documents[docIndex];
+    const conversation = conversations[conversationIndex];
+    const documentFirst =
+      !conversation ||
+      (document &&
+        (strength(document) > strength(conversation) ||
+          (strength(document) === strength(conversation) &&
+            originalPosition(document) < originalPosition(conversation))));
+    if (documentFirst) {
+      if (document) result.push(document);
+      docIndex++;
+    } else {
+      result.push(conversation);
+      conversationIndex++;
+    }
+  }
+  return result;
+}

@@ -6,7 +6,7 @@ import type { EntityConflictContext, EntityConflictResolutionRequest } from '@ca
 import { type ReadRef, readRefFromDrillDown } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import { computeConsumptionPrior } from './consumption-prior.js';
-import { chineseDocumentWords, rankChineseDocumentRows } from './document-lexical-recall.js';
+import { chineseDocumentWords, rankChineseDocumentBackfillRows } from './document-lexical-recall.js';
 import { type EntityMentionPassageHit, EntityRegistryStore, normalizeEntityAlias } from './EntityRegistry.js';
 import { EvidenceWriteQueue } from './evidence-write-queue.js';
 import { ContradictionDetector } from './f163-contradiction-detector.js';
@@ -1051,8 +1051,11 @@ export class SqliteEvidenceStore implements IEvidenceStore {
         // Mixed scopes retain literal conversation matching; only document rows get extra clues.
         return index < lexicalBackfillWords.length ? match : `(kind != 'session' AND kind != 'thread' AND ${match})`;
       });
-      let containsSql = `SELECT * FROM evidence_docs WHERE (${containsConditions.join(' OR ')})`;
-      const containsParams: unknown[] = backfillWords.flatMap((word) => {
+      const literalCondition = containsConditions.slice(0, lexicalBackfillWords.length).join(' OR ');
+      const literalProjection = documentWords ? `, (${literalCondition}) AS literal_backfill_match` : '';
+      let containsSql = `SELECT *${literalProjection} FROM evidence_docs WHERE (${containsConditions.join(' OR ')})`;
+      const predicateWords = documentWords ? [...lexicalBackfillWords, ...backfillWords] : backfillWords;
+      const containsParams: unknown[] = predicateWords.flatMap((word) => {
         const pattern = `%${word}%`;
         return [pattern, pattern, pattern];
       });
@@ -1106,19 +1109,20 @@ export class SqliteEvidenceStore implements IEvidenceStore {
         containsSql += " AND activation != 'pull_only'";
       }
       try {
-        const containsRows = (this.db?.prepare(containsSql).all(...containsParams) as RowShape[]).filter((row) =>
-          evidenceRowMatchesAllTerms(row, residualEntityTerms),
-        );
-        const { rows: literalRows, signals } = rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
-        const rankedRows = documentWords
-          ? [
-              ...rankChineseDocumentRows(
-                containsRows.filter((row) => row.kind !== 'thread' && row.kind !== 'session'),
+        const containsRows = (
+          this.db?.prepare(containsSql).all(...containsParams) as Array<RowShape & { literal_backfill_match?: number }>
+        ).filter((row) => evidenceRowMatchesAllTerms(row, residualEntityTerms));
+        const { rows: rankedRows, signals } = documentWords
+          ? {
+              rows: rankChineseDocumentBackfillRows(
+                containsRows,
+                lexicalBackfillWords,
                 documentWords,
+                new Set(containsRows.filter((row) => row.literal_backfill_match === 1).map((row) => row.anchor)),
               ),
-              ...literalRows.filter((row) => row.kind === 'thread' || row.kind === 'session'),
-            ]
-          : literalRows;
+              signals: undefined,
+            }
+          : rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
         for (const row of rankedRows) {
           if (!seenAnchors.has(row.anchor)) {
             results.push(rowToItem(row));
