@@ -26,7 +26,7 @@ import { createWindowsResidentAcpClient } from '../../../cats/services/agents/pr
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions, AuditContext } from '../../../cats/services/types.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
-import { dshPluginId, dshStdioArchiveDigest, matchesOfficialDshSource } from '../official-dsh-adapter.js';
+import { dshPluginId, dshStdioArchiveDigests, matchesOfficialDshSource } from '../official-dsh-adapter.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
 import { launchWindowsAgentAdapterProcess } from './agent-adapter-claude-v2-process.js';
 
@@ -275,7 +275,7 @@ export const resolveDshDesktopV1Grant: ResolveAgentAdapterV1Grant = ({ instance,
     !matchesOfficialDshSource(packageRecord.provenance, instance.packageDigest)
   )
     return;
-  if (instance.packageDigest === dshStdioArchiveDigest) {
+  if (dshStdioArchiveDigests.has(instance.packageDigest)) {
     if (process.platform !== 'win32') return;
     return {
       requireExactSavedResume: true,

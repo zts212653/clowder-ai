@@ -297,7 +297,7 @@ test(
       );
       return events.at(-1)?.metadata?.sessionId;
     };
-    const workerStdio = manifest.version === '0.1.0-alpha.6';
+    const workerStdio = ['0.1.0-alpha.6', '0.1.0-alpha.7'].includes(manifest.version);
     const first = await invoke(
       'DSH_DEFAULT_FIRST',
       'first',
