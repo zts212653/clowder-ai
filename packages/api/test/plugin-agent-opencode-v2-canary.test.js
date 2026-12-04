@@ -86,7 +86,7 @@ async function fixture({
     readEnvironment: () => env,
     readRole: () => currentRole,
     inspectResume,
-    resolveExecutable: async () => 'C:/fixture/opencode.exe',
+    resolveExecutable: async () => ({ path: 'C:/fixture/opencode.exe', version: '2.4.4' }),
     probe: async (...args) => {
       probes.push(args);
       return probe;
@@ -178,6 +178,18 @@ async function fixture({
     },
   };
 }
+
+test('OpenCode detection reports the verified executable version', { skip: process.platform !== 'win32' }, async () => {
+  for (const version of ['2.4.3', '2.4.4']) {
+    const resolve = createOpenCodeV2CanaryTransport({
+      resolveExecutable: async () => ({ path: 'C:/fixture/opencode.exe', version }),
+    });
+    const transport = resolve({ instance, packageRecord }, declaration, (_action, _params, signal, grant) =>
+      grant.inspect(signal),
+    );
+    assert.deepEqual(await transport('detect', {}, signal), { status: 'ready', version });
+  }
+});
 
 test('only the exact admitted OpenCode V2 archive and manifest resolve', { skip: process.platform !== 'win32' }, () => {
   const resolve = createOpenCodeV2CanaryTransport();

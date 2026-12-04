@@ -252,7 +252,9 @@ export function createAgentAdapterAccess(
               return codexWatcherModesFor?.(catId);
             },
             ...(usesSessionInstructions === true ? { usesSessionInstructions } : {}),
-            ...(captureInvocationOptionsFor ? { captureInvocationOptions: captureInvocationOptionsFor(catId) } : {}),
+            get captureInvocationOptions() {
+              return captureInvocationOptionsFor?.(catId);
+            },
           };
           providers.set(catId, provider);
           return provider;

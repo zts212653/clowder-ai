@@ -36,7 +36,10 @@ const packageName = '@clowder-ai/agent-opencode-run-json-candidate';
 const version = '0.1.0-alpha.1';
 const contractVersion = '0.4.0-candidate.2';
 const packageDigest = 'sha512-TL49D8APoD4fGpUW21dXrP37S9THNCbCikYNLnNm0nlrj6CU/jKAbnGNmbjv8eNXuPi7WfsGW35L6yQrk1hqYg==';
-const cliDigest = 'fe1f4ea81aae4936aa0c0a8f83c921fe8284aedc50ab23e64c987e2c65b00f1a';
+const cliVersions = new Map([
+  ['fe1f4ea81aae4936aa0c0a8f83c921fe8284aedc50ab23e64c987e2c65b00f1a', '2.4.3'],
+  ['09325decbff4915a45a2ec626b32eccfdee5579db088a6e8271c3d3ec11db824', '2.4.4'],
+]);
 const operations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'];
 const nativeId = /^ses_[a-zA-Z0-9]+$/;
 const resumeUnavailable = {
@@ -61,8 +64,9 @@ async function resolvePinnedExecutable(signal: AbortSignal) {
   const executable = await realpath(plan.command);
   const sha = createHash('sha256');
   for await (const chunk of createReadStream(executable, { signal })) sha.update(chunk);
-  if (sha.digest('hex') !== cliDigest) rejected('native executable is not verified');
-  return executable;
+  const cliVersion = cliVersions.get(sha.digest('hex'));
+  if (!cliVersion) rejected('native executable is not verified');
+  return { path: executable, version: cliVersion };
 }
 
 interface Dependencies {
@@ -227,9 +231,8 @@ export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies>
         return invokeModule(action, params, signal, {
           inspect: async (probeSignal) => {
             try {
-              return (await deps.resolveExecutable(probeSignal))
-                ? { status: 'ready', version: '2.4.3' }
-                : { status: 'not-installed' };
+              const executable = await deps.resolveExecutable(probeSignal);
+              return executable ? { status: 'ready', version: executable.version } : { status: 'not-installed' };
             } catch {
               probeSignal.throwIfAborted();
               return { status: 'unavailable', reason: 'opencode_v2_native_pin_unavailable' };
@@ -296,7 +299,7 @@ export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies>
         const nativeInstructions = await readNativeInstructions(scope);
         const executable = await deps.resolveExecutable(launchSignal);
         if (!executable) rejected('native executable is unavailable');
-        const capabilities = await deps.probe(executable, cwd, {
+        const capabilities = await deps.probe(executable.path, cwd, {
           OPENCODE_CONFIG: scope.config,
           XDG_DATA_HOME: scope.dataHome,
         });
@@ -330,7 +333,7 @@ export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies>
         );
         // The pinned CLI retains explicit denies with --auto, preserving the original headless default.
         const args = [...flags, OPENCODE_AUTO_APPROVE_FLAG, '--', prompt];
-        return launchWindowsAgentAdapterProcess(host, { command: executable, args, cwd, env });
+        return launchWindowsAgentAdapterProcess(host, { command: executable.path, args, cwd, env });
       };
       return invokeModule(action, params, signal, { openProcess });
     };
