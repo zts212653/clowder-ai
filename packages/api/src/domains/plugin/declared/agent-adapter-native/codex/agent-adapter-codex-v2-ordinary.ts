@@ -195,7 +195,10 @@ export async function planOrdinaryCodexProcess(
   const mcp = role.mcpSupport === false ? undefined : ordinary.mcp;
   const callback = ordinary.callbackEnv;
   const legacy = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
-  const projectOnly = projectNodeReplMcp(profile.nativeMcpDefinitionDigest, !!legacy);
+  const projection = readCodexLaunchProjection(profile.credentialHome, cwd, [], { nativeHome: inherited.HOME });
+  if (profile.nativeMcpDefinitionDigest !== projection.nativeMcpDefinitionDigest)
+    rejected('ordinary Codex native MCP inventory changed');
+  const projectOnly = projectNodeReplMcp(profile.nativeMcpDefinitionDigest, !!legacy, projection.nativeMcpDefinitions);
   const ambient = projectOnly?.inventory ?? approvedCodexNativeMcpInventory(profile.nativeMcpDefinitionDigest);
   if (profile.hasConfiguredMcp && (!ambient || (!projectOnly && role.mcpSupport === false)))
     rejected('ordinary Codex native MCP inventory has not been authorized for this role');
@@ -297,9 +300,7 @@ export async function planOrdinaryCodexProcess(
     rejected('ordinary Codex cannot replace an approved native MCP server');
   const mcpPolicy = [...sharedMcpPolicy, ...(ambient ?? [])];
 
-  const { shellEnvironmentExclusions } = readCodexLaunchProjection(profile.credentialHome, cwd, [], {
-    nativeHome: inherited.HOME,
-  });
+  const { shellEnvironmentExclusions } = projection;
   const projected = projectCodexV2OrdinaryHttpMcp(servers, [
     ...shellEnvironmentExclusions,
     ...Object.keys(legacyProjection?.env ?? {}),

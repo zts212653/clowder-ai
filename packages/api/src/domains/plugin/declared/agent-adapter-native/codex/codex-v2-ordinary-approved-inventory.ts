@@ -11,11 +11,26 @@ const toolDigests = {
 };
 
 /** Suppress the measured profile's commands. A separately approved project binary can supply node_repl. */
-export function projectNodeReplMcp(profileDigest: string, hasProjectNodeRepl: boolean) {
-  if (profileDigest !== 'b9f0f5a0cbc7b1f2310bde88bdc4431f62e7a9a1e13414038c45bb1593c2ecf5') return;
+export function projectNodeReplMcp(
+  profileDigest: string,
+  hasProjectNodeRepl: boolean,
+  definitions: readonly { name: string; digest: string; commandAndArgsOnly: boolean }[],
+) {
+  if (profileDigest === approvedProfile) return;
+  const projectNodeProfile = definitions.find(({ name }) => name === 'node_repl');
+  if (
+    projectNodeProfile?.digest !== 'de6ed57e33adb097d382fee198577ec95e14d0547004d4f2b3e5163f4236d4b2' ||
+    definitions.some(
+      ({ name, commandAndArgsOnly }) =>
+        name !== 'node_repl' && (!['magpie-artifacts', 'magpie-memory'].includes(name) || !commandAndArgsOnly),
+    )
+  )
+    return;
   return {
     inventory: hasProjectNodeRepl ? [{ name: 'node_repl', toolInventorySha256: toolDigests.node_repl }] : [],
-    disabled: Object.keys(toolDigests).filter((name) => !hasProjectNodeRepl || name !== 'node_repl'),
+    disabled: [...Object.keys(toolDigests), 'magpie-memory'].filter(
+      (name) => !hasProjectNodeRepl || name !== 'node_repl',
+    ),
   };
 }
 

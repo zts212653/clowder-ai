@@ -161,6 +161,7 @@ export function readCodexLaunchProjection(
   hasConfiguredMcp: boolean;
   nativeMcpDefinitionDigest: string;
   nativeMcpServerNames: readonly string[];
+  nativeMcpDefinitions: readonly { name: string; digest: string; commandAndArgsOnly: boolean }[];
   shellEnvironmentExclusions: readonly string[];
 } {
   const nativeHome = options.nativeHome ?? process.env.HOME ?? homedir();
@@ -283,6 +284,18 @@ export function readCodexLaunchProjection(
     hasConfiguredMcp: hasConfiguredMcp || Object.keys(codexConfigRecord(rawRequirements.mcp_servers)).length > 0,
     nativeMcpDefinitionDigest: createHash('sha256').update(JSON.stringify(effectiveNativeMcp)).digest('hex'),
     nativeMcpServerNames: Object.keys(effectiveNativeMcp),
+    nativeMcpDefinitions: Object.entries(effectiveNativeMcp).map(([name, value]) => {
+      const server = codexConfigRecord(value);
+      return {
+        name,
+        digest: createHash('sha256').update(JSON.stringify(value)).digest('hex'),
+        commandAndArgsOnly:
+          typeof server.command === 'string' &&
+          Array.isArray(server.args) &&
+          server.args.every((arg) => typeof arg === 'string') &&
+          Object.keys(server).every((key) => key === 'command' || key === 'args'),
+      };
+    }),
     shellEnvironmentExclusions,
   };
 }
