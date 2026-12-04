@@ -69,6 +69,6 @@ it.each(['inspect', 'prepare'] as const)('lets DSH %s finish the Host desktop se
   await dshSetupRequest(action, { runtimeId: 'plugin:official.agent-dsh/dsh' });
 
   expect(fetch).toHaveBeenCalledWith('/api/cats/dsh-setup/' + action, expect.objectContaining({ method: 'POST' }), {
-    mutationTimeoutMs: 45_000,
+    mutationTimeoutMs: 90_000,
   });
 });
