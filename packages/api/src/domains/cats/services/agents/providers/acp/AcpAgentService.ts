@@ -674,6 +674,8 @@ export class AcpAgentService implements AgentService {
       readonly promptCapabilities?: AcpPromptCapabilities;
     };
     const cwd = options?.workingDirectory ?? this.projectRoot;
+    const requireExactResume = options?.requireExactResume === true;
+    const exactResumeUnavailable = '原 ACP 会话不可用，历史已保留。';
     let sessionId: string | undefined;
     let promptPhase: PromptPhase = 'not_started';
     let sessionSetupComplete = false;
@@ -844,6 +846,7 @@ export class AcpAgentService implements AgentService {
           : 'resume_requested'
         : 'fresh_without_resume';
       const resumeSessionId = resumeDisposition === 'resume_requested' ? options?.sessionId : undefined;
+      if (requireExactResume && !resumeSessionId) throw new AcpSessionBindingError(exactResumeUnavailable);
       if (resumeDisposition === 'sealed_fresh') {
         log.warn(
           { ...ctx, sealedSessionId: options?.sessionId },
@@ -864,7 +867,7 @@ export class AcpAgentService implements AgentService {
       ];
 
       let nativeDefaults: { model?: string; effort?: string } = {};
-      if (nativeTool && resumeSessionId) {
+      if (nativeTool && resumeSessionId && !requireExactResume) {
         nativeDefaults = await defaultsForNativeResume(client, cwd, preferences, () => client.newSession(cwd, []));
       }
       const configureNative = async (session: AcpNewSessionResult, fresh = false) => {
@@ -903,8 +906,8 @@ export class AcpAgentService implements AgentService {
           const session = agy?.resume
             ? await client.resumeSession(resumeSessionId, cwd, resumeOverlayServers, agy.meta)
             : await client.loadSession(resumeSessionId, cwd, resumeOverlayServers, agy?.meta);
-          if (agy && session.sessionId && session.sessionId !== resumeSessionId)
-            throw new Error('AGY ACP restored a different session ID');
+          if ((agy || requireExactResume) && session.sessionId && session.sessionId !== resumeSessionId)
+            throw new Error(agy ? 'AGY ACP restored a different session ID' : 'ACP restored a different session ID');
           if (agy) await selectAgyAcpModel(client, session, resumeSessionId, this.modelName);
           resumedSession = session;
           sessionId = session.sessionId || resumeSessionId;
@@ -932,7 +935,9 @@ export class AcpAgentService implements AgentService {
             }
           }
         } catch (err) {
-          if (agy || err instanceof AcpSessionBindingError || options?.signal?.aborted) throw err;
+          if (err instanceof AcpSessionBindingError || options?.signal?.aborted) throw err;
+          if (requireExactResume) throw new AcpSessionBindingError(exactResumeUnavailable, { cause: err });
+          if (agy) throw err;
           // The existing resume -> fresh fallback uses the same one-shot budget.
           initializationRecoveryUsed = true;
           const unavailable = removeUnavailablePluginMcp();
@@ -1295,7 +1300,12 @@ export class AcpAgentService implements AgentService {
       const promptElapsedMs = Date.now() - promptStreamStartedAt;
       const RESUME_EMPTY_THRESHOLD_MS = 3_000;
       if (agy && eventCount === 0) throw new Error('AGY ACP returned an empty turn; no automatic replay was attempted');
-      if (resumeDisposition === 'resumed' && eventCount === 0 && promptElapsedMs < RESUME_EMPTY_THRESHOLD_MS) {
+      if (
+        !requireExactResume &&
+        resumeDisposition === 'resumed' &&
+        eventCount === 0 &&
+        promptElapsedMs < RESUME_EMPTY_THRESHOLD_MS
+      ) {
         log.warn(
           { ...ctx, sessionId, promptElapsedMs },
           '#1091: ACP resumed session produced zero events in <3s — retrying with fresh session',
@@ -1549,7 +1559,10 @@ export class AcpAgentService implements AgentService {
       const pendingThinking = flushAcpThinking(acpState, this.catId, metadata);
       if (pendingThinking) yield pendingThinking;
 
-      const classified = classifyError(err, capacitySignal, client.recentCapacitySignal);
+      const classified =
+        requireExactResume && err instanceof AcpSessionBindingError
+          ? { errorCode: 'resume_unavailable', errorMsg: err.message }
+          : classifyError(err, capacitySignal, client.recentCapacitySignal);
       const errorCode =
         !sessionSetupComplete && classified.errorCode === 'prompt_failure' ? 'init_failure' : classified.errorCode;
       const { errorMsg } = classified;

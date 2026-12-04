@@ -214,6 +214,7 @@ test('EOF without done supplies a terminal errorCode', async () => {
 
 test('allowlisted DTOs, resume once, default fields, credentials are not logged', async () => {
   const { bridge, provider, logs, warnings } = fixture({ resolveMcpServers: () => [{ name: 'tools', opaque: true }] });
+  provider.binding = { state: 'bound', nativeSessionId: 'old' };
   const callbackEnv = { CAT_CAFE_CALLBACK_TOKEN: 'secret' };
   const toolExecutionPolicy = { mode: 'read_only', replayDeniedToolNames: ['write'] };
   const requiredTools = ['tools::read'];
@@ -237,7 +238,7 @@ test('allowlisted DTOs, resume once, default fields, credentials are not logged'
     sessionId: 'host',
     instructions: 'instructions',
     cwd: '/project',
-    resume: { nativeSessionId: 'old', onUnavailable: 'start_new' },
+    resume: { nativeSessionId: 'old', onUnavailable: 'fail' },
   });
   const input = provider.calls.start[0].input;
   assert.deepEqual(Object.keys(input).sort(), ['invocation', 'prompt']);

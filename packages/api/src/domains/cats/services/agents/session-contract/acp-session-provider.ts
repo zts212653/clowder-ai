@@ -10,9 +10,11 @@ export type AcpService = AgentService & {
 };
 interface Session {
   nativeId?: string;
+  exactResumeId?: string;
   active?: ActiveTurn;
 }
 export class AcpSessionProvider implements Contract.AgentSessionProvider {
+  readonly checksExactResumeBeforeInput = true;
   private readonly sessions = new Map<string, Session>();
   constructor(
     private readonly deps: {
@@ -51,7 +53,8 @@ export class AcpSessionProvider implements Contract.AgentSessionProvider {
   }
   async openSession(input: Contract.OpenSessionInput): Promise<Contract.OpenSessionResult> {
     const session = this.sessions.get(input.sessionId) ?? {};
-    if (input.resume) session.nativeId = input.resume.nativeSessionId;
+    session.exactResumeId = input.resume?.onUnavailable === 'fail' ? input.resume.nativeSessionId : undefined;
+    if (input.resume && !session.exactResumeId) session.nativeId = input.resume.nativeSessionId;
     this.sessions.set(input.sessionId, session);
     return { ok: true, binding: { state: 'pending_first_input' } };
   }
@@ -77,7 +80,9 @@ export class AcpSessionProvider implements Contract.AgentSessionProvider {
       callbackEnv: input.invocation.callbackEnv,
       signal: controller.signal,
     };
-    const resumeId = options.requireExactResume ? options.sessionId : session.nativeId;
+    const resumeId = options.requireExactResume ? options.sessionId : (session.exactResumeId ?? session.nativeId);
+    if (session.exactResumeId) options.requireExactResume = true;
+    session.exactResumeId = undefined;
     if (resumeId) options.sessionId = resumeId;
     else delete options.sessionId;
     const cleanup = () => {

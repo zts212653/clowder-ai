@@ -30,6 +30,8 @@ export interface AgentSessionCapabilities {
 export interface AgentSessionProvider {
   readonly revalidateInstructions?: boolean;
   readonly restoresHistoryOnIdentityChange?: boolean;
+  /** A Host adapter can load and verify the requested exact session before sending any input. */
+  readonly checksExactResumeBeforeInput?: boolean;
   requiresExactSavedResume?(options: Service.AgentServiceOptions): boolean;
   readonly usesSessionInstructions?: boolean;
   readonly usesExecutionPreferences?: boolean;

@@ -211,11 +211,12 @@ test('reference package has no code/runtime; generated script path stays outside
   assert.deepEqual((await readdir(dir)).sort(), ['agent-provider.json', 'manifest.json']);
   assert.equal(JSON.parse(await readFile(new URL('manifest.json', dir), 'utf8')).runtime, undefined);
   const source = await readFile(new URL('../../src/index.ts', import.meta.url), 'utf8');
-  assert.ok(
-    source.indexOf('sessionContractSettings.bindings.get(id)') <
-      source.indexOf("const acpConfig = config.carrier === 'acp'"),
-  );
-  assert.ok(source.indexOf('sessionContractSettings.bindings.get(id)') < source.indexOf('switch (config.clientId)'));
+  const binding = source.indexOf('sessionContractSettings.bindings.get(id)');
+  const selection = source.indexOf('await selectSessionAgentService<', binding);
+  const legacyAcp = source.indexOf('await createAcpServiceForConfig({', selection);
+  const legacyCli = source.indexOf('switch (config.clientId)', selection);
+  assert.ok(binding >= 0 && selection > binding);
+  assert.ok(legacyAcp > selection && legacyCli > legacyAcp);
   const invocation = await readFile(
     new URL('../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts', import.meta.url),
     'utf8',

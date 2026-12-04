@@ -6,7 +6,7 @@ import {
   openCodeV2CanaryRole,
   usesDefaultOpenCodeRunJson,
 } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
-import { kimiAdapter } from '../../../../plugin/declared/agent-adapter-official-clients.js';
+import { defaultKimiNativeAdapter } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { isExplicitAcpBootstrapRoot } from '../providers/acp/bootstrap/acp-bootstrap-root.js';
 import type { SessionImplementationRef } from './implementation-registry.js';
 export const AGENT_PROVIDER_DECLARATION_FILE = 'agent-provider.json';
@@ -182,6 +182,7 @@ export function resolveRuntimeMemberSessionRef(
 ): SessionImplementationRef | undefined {
   const saved = resolveMemberSessionRef(member.agentProvider, legacy, nested);
   if (saved !== undefined) return saved;
-  if (member.clientId === 'kimi' && member.carrier !== 'acp') return kimiAdapter;
+  const nativeAdapter = defaultKimiNativeAdapter(member);
+  if (nativeAdapter) return nativeAdapter;
   if (nested === undefined && usesDefaultOpenCodeRunJson(member)) return openCodeV2CanaryRole;
 }

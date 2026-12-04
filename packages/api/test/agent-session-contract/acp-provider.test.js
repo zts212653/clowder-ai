@@ -69,6 +69,7 @@ test('an exact Host resume uses the requested ID after a cached ACP turn', async
     async *invoke(_text, opts) {
       seen.push(opts.sessionId);
       if (opts.sessionId === 'missing') {
+        assert.equal(opts.requireExactResume, true);
         yield message('error', { errorCode: 'resume_unavailable', error: 'Exact native session is unavailable' });
         yield message('done', { errorCode: 'resume_unavailable' });
         return;
@@ -83,8 +84,9 @@ test('an exact Host resume uses the requested ID after a cached ACP turn', async
   const resumed = await collect(
     bridge.invoke('strict resume', options({ invocationId: 'strict', sessionId: 'missing', requireExactResume: true })),
   );
+  await collect(bridge.invoke('ordinary again', options({ invocationId: 'ordinary-again' })));
 
-  assert.deepEqual(seen, [undefined, 'bound', 'missing']);
+  assert.deepEqual(seen, [undefined, 'bound', 'missing', 'bound']);
   assert.deepEqual(
     resumed.map(({ type, errorCode }) => [type, errorCode]),
     [

@@ -359,12 +359,16 @@ export class AgentSessionBridgeService implements Service.AgentService {
       entry.pendingTurns -= 1;
     }
     if (!session.ok) throw new SessionFailure(session.code, session.reason);
+    const requiresExactResume =
+      this.input.requireExactResume ||
+      options.requireExactResume ||
+      this.input.provider.requiresExactSavedResume?.(options);
+    const requestedResume = requiresExactResume ? host.resumeNativeSessionId : undefined;
+    const checksResumeAtStart = this.input.passHostOptions && this.input.provider.checksExactResumeBeforeInput;
     if (
-      (this.input.requireExactResume ||
-        options.requireExactResume ||
-        this.input.provider.requiresExactSavedResume?.(options)) &&
-      host.resumeNativeSessionId &&
-      (session.binding.state !== 'bound' || session.binding.nativeSessionId !== host.resumeNativeSessionId)
+      requestedResume &&
+      !checksResumeAtStart &&
+      (session.binding.state !== 'bound' || session.binding.nativeSessionId !== requestedResume)
     )
       throw new SessionFailure('resume_unavailable');
     const invocation = {
@@ -389,7 +393,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
       accepting: true,
       receipts: new Map(),
     };
-    return { host, entry, session, invocation, live, effectiveOptions };
+    const startOptions =
+      requestedResume && checksResumeAtStart
+        ? { ...effectiveOptions, requireExactResume: true, sessionId: requestedResume }
+        : effectiveOptions;
+    return { host, entry, session, invocation, live, startOptions };
   }
   private failure(error: unknown): SessionFailure {
     if (error instanceof SessionFailure) return error;
@@ -406,7 +414,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     try {
       const prepared = await this.prepare(options, signal, prompt, metadata);
       live = prepared.live;
-      const { host, entry, session, invocation, effectiveOptions } = prepared;
+      const { host, entry, session, invocation, startOptions } = prepared;
       const usesExecutionPreferences = this.input.provider.usesExecutionPreferences;
       const fallback = session.resumeFallback;
       if (fallback) {
@@ -421,7 +429,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       startMayHaveAccepted = true;
       const started = await this.input.provider.startTurn(
         host.sessionId,
-        { invocation, prompt, ...(this.input.passHostOptions ? { hostOptions: effectiveOptions } : {}) },
+        { invocation, prompt, ...(this.input.passHostOptions ? { hostOptions: startOptions } : {}) },
         signal,
       );
       if (!started.ok) {
