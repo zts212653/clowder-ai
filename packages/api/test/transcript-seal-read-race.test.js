@@ -127,7 +127,10 @@ test('failed atomic publication preserves the previous archive and durable live 
     await assert.rejects(writer.flush(info), /fixture publication unavailable/);
     assert.equal(await fs.readFile(canonical, 'utf8'), original);
     assert.match(await fs.readFile(join(directory, 'events.live.jsonl'), 'utf8'), /durable recovery/);
-    assert.equal((await writer.readBufferedSnapshot(info)).events.length, 1);
+    assert.deepEqual(
+      (await writer.readActiveEvents(info)).map((entry) => entry.event.content),
+      ['durable recovery'],
+    );
     assert.equal(
       (await fs.readdir(directory)).some((name) => name.startsWith('.events.')),
       false,

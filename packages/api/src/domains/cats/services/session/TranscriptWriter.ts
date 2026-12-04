@@ -1,20 +1,26 @@
 /**
  * TranscriptWriter — F24 Phase C
- * Collects invocation events in memory, flushes to JSONL on seal.
+ * Appends invocation events to the active session's live JSONL, publishes them as JSONL on seal.
  *
  * File structure per session:
  *   <dataDir>/threads/<threadId>/<catId>/sessions/<sessionId>/
  *     events.jsonl           — NDJSON events with envelope (canonical, written at seal)
- *     events.live.jsonl      — incremental crash-recovery copy (active sessions only)
+ *     events.live.jsonl      — every appended event of the active session, in append order
  *     index.json             — sparse byte-offset index for pagination
  *     digest.extractive.json — rule-based extractive digest
+ *
+ * An event stays in memory only until its live line is written. Appends that are
+ * still in flight or failed are kept, and later lines wait behind them, so the
+ * live file plus those events is always the session's complete ordered record.
+ * Seal publishes that record and, before forgetting the session, also what was
+ * appended while it ran (see `flush`).
  *
  * events.jsonl envelope:
  *   { v:1, t:number, threadId, catId, sessionId, cliSessionId?, invocationId?, eventNo, event }
  */
 
 import { createHmac, randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { createTranscriptReadDiagnostics } from '../../../../infrastructure/transcript-read-diagnostics.js';
@@ -24,12 +30,26 @@ import {
   extractContinuityCapsuleFromSystemInfo,
 } from '../agents/invocation/CollaborationContinuityCapsule.js';
 import { stripLeakedToolCallPayload } from '../agents/routing/route-helpers.js';
-import { normalizeTranscriptEvent, transcriptEventFingerprint } from './TranscriptEventEnvelope.js';
+import { normalizeTranscriptEvent } from './TranscriptEventEnvelope.js';
 import { type TranscriptEvent, TranscriptReader } from './TranscriptReader.js';
 import { materializeFilesTouched, recordFilesTouched } from './transcript-file-touches.js';
 import { TranscriptInvocationReader } from './transcript-index/TranscriptInvocationReader.js';
 import { compactTranscriptEvent } from './transcript-index/transcript-invocation-compact-event.js';
 import type { CompactTranscriptEvent } from './transcript-index/transcript-invocation-index-types.js';
+import {
+  appendUnwrittenEvents,
+  type BufferedEvent,
+  bufferedEvent,
+  LiveAppendLog,
+  type PendingEvent,
+} from './transcript-live-append.js';
+
+/**
+ * Seal republishes from memory when appends arrive during a round (they are
+ * few: lifecycle events that fall back to the sealing session, in-flight output).
+ * After this many rounds it stops and keeps the live file and append state.
+ */
+const MAX_SEAL_ROUNDS = 3;
 
 export interface TranscriptSessionInfo {
   sessionId: string;
@@ -38,48 +58,6 @@ export interface TranscriptSessionInfo {
   /** Provider runtime ID, absent for a logical session that has not been late-bound. */
   cliSessionId?: string;
   seq: number;
-}
-
-interface BufferedEvent {
-  eventNo: number;
-  timestamp: number;
-  invocationId?: string;
-  event: Record<string, unknown>;
-}
-
-function bufferedEventFingerprint(event: BufferedEvent): string {
-  return transcriptEventFingerprint({
-    t: event.timestamp,
-    ...(event.invocationId !== undefined ? { invocationId: event.invocationId } : {}),
-    event: event.event,
-  });
-}
-
-/**
- * Merge crash-recovered disk events with the authoritative in-memory suffix.
- * Counts matter: identical events can legitimately occur more than once, and
- * invocation identity is part of the canonical event identity.
- */
-function mergeLiveAndBufferedEvents(liveEvents: BufferedEvent[], bufferedEvents: BufferedEvent[]): BufferedEvent[] {
-  const bufferedCounts = new Map<string, number>();
-  for (const event of bufferedEvents) {
-    const key = bufferedEventFingerprint(event);
-    bufferedCounts.set(key, (bufferedCounts.get(key) ?? 0) + 1);
-  }
-
-  const diskOnly: BufferedEvent[] = [];
-  for (const event of liveEvents) {
-    const key = bufferedEventFingerprint(event);
-    const remaining = bufferedCounts.get(key) ?? 0;
-    if (remaining > 0) {
-      if (remaining === 1) bufferedCounts.delete(key);
-      else bufferedCounts.set(key, remaining - 1);
-    } else {
-      diskOnly.push(event);
-    }
-  }
-
-  return [...diskOnly, ...bufferedEvents].map((event, eventNo) => ({ ...event, eventNo }));
 }
 
 export interface ExtractiveDigestV1 {
@@ -154,13 +132,10 @@ export interface TranscriptWriterOptions {
 
 export class TranscriptWriter {
   private filesReadDiagnostics?: ReturnType<typeof createTranscriptReadDiagnostics>;
-  private readonly readProjections = new WeakMap<BufferedEvent, CompactTranscriptEvent>();
   private readonly dataDir: string;
   private readonly indexStride: number;
-  /** sessionId → buffered events */
-  private buffers = new Map<string, BufferedEvent[]>();
-  /** Serialized disk write chains per session for incremental crash-recovery append. */
-  private diskWriteQueue = new Map<string, Promise<void>>();
+  /** sessionId → append order and the events whose live lines are not written yet. */
+  private readonly appendLogs = new Map<string, LiveAppendLog>();
   private contentDigestKey?: Promise<Buffer>;
 
   constructor(opts: TranscriptWriterOptions) {
@@ -197,48 +172,34 @@ export class TranscriptWriter {
     return `hmac-sha256:${createHmac('sha256', key).update(content).digest('hex')}`;
   }
 
-  private bufferEvent(
-    session: TranscriptSessionInfo,
-    event: Record<string, unknown>,
-    invocationId?: string,
-  ): BufferedEvent {
-    let buf = this.buffers.get(session.sessionId);
-    if (!buf) {
-      buf = [];
-      this.buffers.set(session.sessionId, buf);
+  private appendLog(sessionId: string): LiveAppendLog {
+    let log = this.appendLogs.get(sessionId);
+    if (!log) {
+      log = new LiveAppendLog();
+      this.appendLogs.set(sessionId, log);
     }
-    const entry: BufferedEvent = {
-      eventNo: buf.length,
-      timestamp: Date.now(),
-      ...(invocationId !== undefined ? { invocationId } : {}),
-      event,
-    };
-    buf.push(entry);
-    return entry;
+    return log;
   }
 
-  private rollbackBufferedEvent(sessionId: string, entry: BufferedEvent): void {
-    const buf = this.buffers.get(sessionId);
-    if (!buf) return;
-    const index = buf.indexOf(entry);
-    if (index < 0) return;
-    buf.splice(index, 1);
-    for (let cursor = index; cursor < buf.length; cursor += 1) {
-      const buffered = buf[cursor];
-      if (buffered) buffered.eventNo = cursor;
-    }
-    if (buf.length === 0) this.buffers.delete(sessionId);
-  }
-
-  /** Append a raw event to the in-memory buffer for a session. */
+  /** Append a raw event to the session's live transcript (best-effort). */
   appendEvent(session: TranscriptSessionInfo, event: Record<string, unknown>, invocationId?: string): void {
-    const entry = this.bufferEvent(session, event, invocationId);
+    const log = this.appendLog(session.sessionId);
+    let entry: PendingEvent;
+    try {
+      entry = log.reserve(session, event, invocationId);
+    } catch (error) {
+      // Such an event could never be written or sealed; keep the rest of the session flowing.
+      createModuleLogger('transcript-writer').error(
+        { err: error, sessionId: session.sessionId, type: event.type },
+        'transcript event cannot be built into a live line; skipped',
+      );
+      return;
+    }
 
-    // Incremental disk append for crash recovery (F232 disk fallback).
-    // Fire-and-forget: buffer is the primary source during normal operation;
-    // disk copy only matters when the process restarts and buffer is lost.
-    void this.enqueueDiskAppend(session, entry).catch(() => {
-      // Best-effort: buffer is the primary source for ordinary transcript events.
+    // Incremental disk append (F232 disk fallback). The event stays in memory
+    // until its line is written; a failed write is retried before later lines.
+    void log.write(this.sessionDir(session), entry).catch(() => {
+      // Best-effort: the unwritten event stays pending for reads and seal.
     });
   }
 
@@ -246,81 +207,65 @@ export class TranscriptWriter {
    * Append an event only after its active-session JSONL record is durable.
    *
    * F299 request generations call this before provider launch. The event is
-   * reserved in the buffer to preserve process-local ordering, but a failed
-   * disk write rolls that reservation back and rejects the caller. Unlike
-   * ordinary transcript output, this path must never degrade to best-effort.
+   * reserved in append order, but a failed disk write rolls that reservation
+   * back and rejects the caller. Unlike ordinary transcript output, this path
+   * must never degrade to best-effort.
    */
   async appendDurableEvent(
     session: TranscriptSessionInfo,
     event: Record<string, unknown>,
     invocationId?: string,
   ): Promise<void> {
-    const entry = this.bufferEvent(session, event, invocationId);
+    const log = this.appendLog(session.sessionId);
+    const entry = log.reserve(session, event, invocationId);
     try {
-      await this.enqueueDiskAppend(session, entry);
+      await log.write(this.sessionDir(session), entry);
     } catch (error) {
-      this.rollbackBufferedEvent(session.sessionId, entry);
+      log.rollback(entry);
       throw error;
     }
   }
 
-  /** Get buffered events for a session (for testing). */
-  getBufferedEvents(sessionId: string): BufferedEvent[] {
-    return this.buffers.get(sessionId) ?? [];
-  }
-
-  /** Get buffered event count for a session. */
+  /** Events this process appended to the session since it was last sealed. */
   getEventCount(sessionId: string): number {
-    return this.buffers.get(sessionId)?.length ?? 0;
-  }
-
-  /** Enqueue a single event append to disk. Writes are serialized per session. */
-  private enqueueDiskAppend(session: TranscriptSessionInfo, entry: BufferedEvent): Promise<void> {
-    const prev = this.diskWriteQueue.get(session.sessionId) ?? Promise.resolve();
-    const attempt = prev.then(async () => {
-      const dir = this.sessionDir(session);
-      const envelope = {
-        v: 1,
-        t: entry.timestamp,
-        threadId: session.threadId,
-        catId: session.catId,
-        sessionId: session.sessionId,
-        ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
-        invocationId: entry.invocationId,
-        eventNo: entry.eventNo,
-        event: entry.event,
-      };
-      this.readProjections.set(entry, compactTranscriptEvent(envelope));
-      await mkdir(dir, { recursive: true });
-      await appendFile(join(dir, 'events.live.jsonl'), `${JSON.stringify(envelope)}\n`, 'utf-8');
-    });
-    // Keep the queue usable after a failed durable append. Individual callers
-    // still receive the original rejection through `attempt`.
-    this.diskWriteQueue.set(
-      session.sessionId,
-      attempt.catch(() => {}),
-    );
-    return attempt;
+    return this.appendLogs.get(sessionId)?.eventCount ?? 0;
   }
 
   /** Wait for all pending incremental disk writes to complete. Primarily for testing. */
   async drainPendingWrites(sessionId?: string): Promise<void> {
     if (sessionId) {
-      await this.diskWriteQueue.get(sessionId);
+      await this.appendLogs.get(sessionId)?.drained();
     } else {
-      await Promise.all([...this.diskWriteQueue.values()]);
+      await Promise.all([...this.appendLogs.values()].map((log) => log.drained()));
     }
   }
 
-  /** Capture references and their already-computed compact metadata, never the full live file. */
+  /**
+   * The session's complete record: its live file plus the appends whose lines
+   * that read did not see. The watch holds the unwritten appends, and those
+   * arriving during the read, by reference (12-02 review F1/F2).
+   */
+  private async readSessionEvents(session: TranscriptSessionInfo): Promise<BufferedEvent[]> {
+    const log = this.appendLogs.get(session.sessionId);
+    await log?.drained();
+    const watch = log?.watch();
+    try {
+      return appendUnwrittenEvents(await this.readEventsFromLiveFile(this.sessionDir(session)), watch?.entries ?? []);
+    } finally {
+      watch?.close();
+    }
+  }
+
+  /** Events not yet written to the live file, with compact metadata for the invocation index. */
   async readBufferedSnapshot(session: TranscriptSessionInfo): Promise<{
     events: TranscriptEvent[];
     compact: CompactTranscriptEvent[];
   }> {
-    await this.drainPendingWrites(session.sessionId);
+    const log = this.appendLogs.get(session.sessionId);
+    await log?.drained();
     const events: TranscriptEvent[] = [];
     const compact: CompactTranscriptEvent[] = [];
-    for (const entry of this.buffers.get(session.sessionId) ?? []) {
+    for (const entry of log?.unwritten() ?? []) {
       const envelope: TranscriptEvent = {
         v: 1,
         t: entry.timestamp,
@@ -328,17 +273,21 @@ export class TranscriptWriter {
         catId: session.catId,
         sessionId: session.sessionId,
         eventNo: entry.eventNo,
-        event: entry.event,
+        event: bufferedEvent(entry).event,
         ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
         ...(entry.invocationId !== undefined ? { invocationId: entry.invocationId } : {}),
       };
-      events.push(envelope);
-      let projection = this.readProjections.get(entry);
-      if (!projection) {
-        projection = compactTranscriptEvent(envelope);
-        this.readProjections.set(entry, projection);
+      // During a disk outage every index read sees the same backlog: decode and hash each entry once.
+      if (!entry.compact) {
+        const { hash, projection, filesTouched } = compactTranscriptEvent(envelope);
+        entry.compact = { hash, event: projection.event, filesTouched };
       }
-      compact.push(projection);
+      events.push(envelope);
+      compact.push({
+        hash: entry.compact.hash,
+        projection: { ...envelope, event: entry.compact.event },
+        filesTouched: entry.compact.filesTouched,
+      });
     }
     return { events, compact };
   }
@@ -346,16 +295,13 @@ export class TranscriptWriter {
   /**
    * Read an active session through the same merge rule used by seal.
    *
-   * The in-memory buffer remains primary; `events.live.jsonl` contributes only
-   * crash-recovered events which are no longer present in memory. This is a
-   * read projection — it neither clears the buffer nor promotes the live file
-   * into a second canonical transcript.
+   * `events.live.jsonl` holds every written event, including those from before
+   * a restart; appends whose lines are not written yet complete it. This is a
+   * read projection — it does not promote the live file into a second
+   * canonical transcript.
    */
   async readActiveEvents(session: TranscriptSessionInfo): Promise<TranscriptEvent[]> {
-    await this.drainPendingWrites(session.sessionId);
-    const liveEvents = await this.readEventsFromLiveFile(this.sessionDir(session));
-    const bufferedEvents = [...(this.buffers.get(session.sessionId) ?? [])];
-    return mergeLiveAndBufferedEvents(liveEvents, bufferedEvents).map((entry) => ({
+    return (await this.readSessionEvents(session)).map((entry) => ({
       v: 1,
       t: entry.timestamp,
       threadId: session.threadId,
@@ -369,37 +315,23 @@ export class TranscriptWriter {
   }
 
   /**
-   * Get the current session's touched files.
-   * Merges events from both disk (events.live.jsonl — has pre-restart events)
-   * and in-memory buffer (has current events including not-yet-flushed writes).
+   * Get the current session's touched files: the live file (including
+   * pre-restart events) plus appends whose lines are not written yet.
    * The merge is idempotent on file paths via Map key deduplication.
    */
   async getFilesTouched(
     sessionId: string,
-    sessionMeta?: { threadId: string; catId: string },
+    sessionMeta: { threadId: string; catId: string },
   ): Promise<ExtractiveDigestV1['filesTouched']> {
-    const filePaths = new Map<string, Set<string>>();
-
-    if (sessionMeta) {
-      this.filesReadDiagnostics ??= createTranscriptReadDiagnostics({
-        operation: 'TranscriptWriter.getFilesTouched',
-        onEvent: (event) => createModuleLogger('transcript-files').info(event, 'Transcript file projection'),
-      });
-      return new TranscriptInvocationReader(new TranscriptReader({ dataDir: this.dataDir }), this).readFiles(
-        { id: sessionId, ...sessionMeta, seq: 0, status: 'active' },
-        undefined,
-        this.filesReadDiagnostics.beginRead(sessionId, 'files'),
-      );
-    }
-
-    // Overlay in-memory buffer: has current events + not-yet-flushed writes
-    const buf = this.buffers.get(sessionId) ?? [];
-    for (const entry of buf) {
-      const evt = entry.event;
-      recordFilesTouched(filePaths, evt, (evt.toolName ?? evt.name) as string | undefined);
-    }
-
-    return materializeFilesTouched(filePaths);
+    this.filesReadDiagnostics ??= createTranscriptReadDiagnostics({
+      operation: 'TranscriptWriter.getFilesTouched',
+      onEvent: (event) => createModuleLogger('transcript-files').info(event, 'Transcript file projection'),
+    });
+    return new TranscriptInvocationReader(new TranscriptReader({ dataDir: this.dataDir }), this).readFiles(
+      { id: sessionId, ...sessionMeta, seq: 0, status: 'active' },
+      undefined,
+      this.filesReadDiagnostics.beginRead(sessionId, 'files'),
+    );
   }
 
   /** Read raw events from the incremental live file. Returns [] if file doesn't exist. */
@@ -413,7 +345,8 @@ export class TranscriptWriter {
           const envelope = normalizeTranscriptEvent(JSON.parse(line));
           if (!envelope) continue;
           events.push({
-            eventNo: events.length,
+            // The number recorded with the line; appendUnwrittenEvents matches on it, then renumbers.
+            eventNo: envelope.eventNo,
             timestamp: envelope.t,
             ...(envelope.invocationId !== undefined ? { invocationId: envelope.invocationId } : {}),
             event: envelope.event,
@@ -429,36 +362,72 @@ export class TranscriptWriter {
   }
 
   /**
-   * Flush buffered events to disk + generate index + extractive digest.
-   * Clears the buffer after successful write.
+   * Publish the session's events as events.jsonl + generate index + extractive digest,
+   * then remove the live file and forget the session's append state.
+   *
+   * Appends can still arrive for a session being sealed (request-generation
+   * lifecycle events fall back to it; PreCompact and unseal replacement do not
+   * wait for the invocation), and a durable append in flight can be given back.
+   * The watch holds those entries by reference, so a round that saw either
+   * publishes again from memory, without reading the live file again. The live
+   * file is removed only after a round that saw no change; appends that arrive
+   * during the removal are written after it, to a new live file, like any
+   * append after the seal.
    */
   async flush(
     session: TranscriptSessionInfo,
     sealTimestamps?: { createdAt: number; sealedAt: number; sealReason?: string },
   ): Promise<void> {
-    let buf = this.buffers.get(session.sessionId) ?? [];
-
-    // Drain pending incremental writes before reading the live file.
-    await this.drainPendingWrites(session.sessionId);
-
     const sessionDir = this.sessionDir(session);
-
-    // Recover pre-restart events from live file, merging with the in-memory
-    // buffer instead of replacing. The buffer is authoritative for post-restart
-    // events — it may include events whose disk append silently failed
-    // (enqueueDiskAppend is best-effort, catch swallows errors).
-    // This also covers the zero-post-restart seal case: buffer is empty but
-    // events.live.jsonl has all pre-restart events.
-    const liveEvents = await this.readEventsFromLiveFile(sessionDir);
-    if (liveEvents.length > 0) {
-      buf = mergeLiveAndBufferedEvents(liveEvents, buf);
-      this.buffers.set(session.sessionId, buf);
+    const log = this.appendLog(session.sessionId);
+    await log.drained();
+    const watch = log.watch();
+    try {
+      // The live file holds every written event, pre-restart ones included; the
+      // watch holds the appends that were not written before this read.
+      const liveEvents = await this.readEventsFromLiveFile(sessionDir);
+      for (let round = 1; ; round += 1) {
+        const revision = log.revision;
+        const buf = appendUnwrittenEvents(liveEvents, watch.entries);
+        if (buf.length === 0) {
+          this.forgetAppendLog(session.sessionId, log);
+          return;
+        }
+        await this.publish(session, sessionDir, buf, sealTimestamps);
+        // Let the writes in flight finish: a durable append whose write fails is given back.
+        await log.drained();
+        if (log.revision === revision) {
+          await log.removeLiveFile(sessionDir);
+          // An append that arrived during the removal is written after it, to a new live file;
+          // this log keeps owning that file, so a later append cannot start a second writer of it.
+          if (log.revision === revision) this.forgetAppendLog(session.sessionId, log);
+          return;
+        }
+        if (round === MAX_SEAL_ROUNDS) {
+          // The live file was not removed: with the unwritten appends it is still the complete record.
+          createModuleLogger('transcript-writer').warn(
+            { sessionId: session.sessionId, rounds: round, published: buf.length },
+            'transcript seal kept seeing new appends; kept the live file and append state',
+          );
+          return;
+        }
+      }
+    } finally {
+      watch.close();
     }
+  }
 
-    if (buf.length === 0) {
-      return;
-    }
+  private forgetAppendLog(sessionId: string, log: LiveAppendLog): void {
+    if (this.appendLogs.get(sessionId) === log) this.appendLogs.delete(sessionId);
+  }
 
+  /** Write events.jsonl (atomically), index.json and, when sealing, digest.extractive.json. */
+  private async publish(
+    session: TranscriptSessionInfo,
+    sessionDir: string,
+    buf: readonly BufferedEvent[],
+    sealTimestamps?: { createdAt: number; sealedAt: number; sealReason?: string },
+  ): Promise<void> {
     await mkdir(sessionDir, { recursive: true });
 
     // 1. Write events.jsonl
@@ -508,29 +477,27 @@ export class TranscriptWriter {
 
     // 3. Write digest.extractive.json (if seal timestamps provided)
     if (sealTimestamps) {
-      const digest = this.generateExtractiveDigest(session, sealTimestamps);
+      const digest = this.extractDigest(session, sealTimestamps, buf);
       await writeFile(join(sessionDir, 'digest.extractive.json'), JSON.stringify(digest, null, 2), 'utf-8');
     }
-
-    // Clear buffer + disk write queue
-    this.buffers.delete(session.sessionId);
-    this.diskWriteQueue.delete(session.sessionId);
-
-    // Remove the incremental crash-recovery file — the canonical events.jsonl is now the source.
-    // Best-effort: file may not exist if no incremental writes happened.
-    await unlink(join(sessionDir, 'events.live.jsonl')).catch(() => {});
   }
 
   /**
-   * Generate extractive digest from buffered events.
+   * Generate the extractive digest of the session's current events, as seal would.
    * Rule-based extraction: no LLM, deterministic, zero cost.
    */
-  generateExtractiveDigest(
+  async generateExtractiveDigest(
     session: TranscriptSessionInfo,
     sealTimestamps: { createdAt: number; sealedAt: number; sealReason?: string },
-  ): ExtractiveDigestV1 {
-    const buf = this.buffers.get(session.sessionId) ?? [];
+  ): Promise<ExtractiveDigestV1> {
+    return this.extractDigest(session, sealTimestamps, await this.readSessionEvents(session));
+  }
 
+  private extractDigest(
+    session: TranscriptSessionInfo,
+    sealTimestamps: { createdAt: number; sealedAt: number; sealReason?: string },
+    buf: readonly BufferedEvent[],
+  ): ExtractiveDigestV1 {
     // Extract tool names (deduplicated per invocation group)
     const toolNames = new Set<string>();
     const filePaths = new Map<string, Set<string>>(); // path → ops
