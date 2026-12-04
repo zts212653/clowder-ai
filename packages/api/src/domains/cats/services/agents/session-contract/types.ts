@@ -10,6 +10,7 @@ export interface McpServerDescriptor {
 export type HostSessionId = string;
 
 export type HostInvocationId = string;
+type ExecutionPreferences = Pick<NonNullable<Service.AgentServiceOptions['executionPreferences']>, 'model' | 'effort'>;
 
 export interface AgentSessionCapabilities {
   input: Support;
@@ -23,6 +24,11 @@ export interface AgentSessionCapabilities {
 }
 
 export interface AgentSessionProvider {
+  readonly usesExecutionPreferences?: boolean;
+  requiresReopenForExecutionPreferences?(
+    previous: ExecutionPreferences | undefined,
+    next: ExecutionPreferences | undefined,
+  ): boolean;
   openSession(input: OpenSessionInput, signal: AbortSignal): Promise<OpenSessionResult>;
   startTurn(sessionId: HostSessionId, input: TurnInput, signal: AbortSignal): Promise<StartTurnResult>;
   input(sessionId: HostSessionId, expected: TurnRef, message: SupplementInput): Promise<InputResult>;
