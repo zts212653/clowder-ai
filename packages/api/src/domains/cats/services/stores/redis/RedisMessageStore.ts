@@ -3190,13 +3190,27 @@ export class RedisMessageStore {
     );
   }
 
-  /** Batch form used by Sidebar unread projection to preserve its O(1) round trips. */
+  /** Use the backfill script's durable completion markers to avoid running it for warm threads. */
   private async ensureVisibilityMigratedBatch(threadIds: readonly string[]): Promise<void> {
     const uniqueThreadIds = [...new Set(threadIds)];
     if (uniqueThreadIds.length === 0) return;
 
-    const pipeline = this.redis.pipeline();
+    const markerRead = this.redis.pipeline();
     for (const threadId of uniqueThreadIds) {
+      markerRead.hmget(MessageKeys.threadVisibilityMeta(threadId), 'migrated', 'terminalResponseRepair');
+    }
+    const markers = await markerRead.exec();
+    if (!markers) throw new Error('Visibility migration marker pipeline returned no results');
+    const pending = uniqueThreadIds.filter((_, index) => {
+      const [error, values] = markers[index]!;
+      if (error) throw error;
+      const [migrated, terminalRepair] = values as [string | null, string | null];
+      return migrated === null || terminalRepair === null;
+    });
+    if (pending.length === 0) return;
+
+    const pipeline = this.redis.pipeline();
+    for (const threadId of pending) {
       pipeline.eval(
         ENSURE_VISIBILITY_MIGRATED_LUA,
         1,

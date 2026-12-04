@@ -37,9 +37,10 @@ it('keeps unchanged idle and pending routing data while the draft changes', asyn
 it('retains an identical routing receipt while still asking the router about the complete draft', async () => {
   vi.useFakeTimers();
   let text = '',
-    cats = ['codex'];
+    cats = ['codex'],
+    requiresConfirmation = false;
   vi.mocked(apiFetch).mockImplementation(async () =>
-    Response.json({ targetCats: cats, reason: { kind: 'default_cat' } }),
+    Response.json({ targetCats: cats, reason: { kind: 'default_cat' }, requiresConfirmation }),
   );
   const hook = renderHook(() =>
     useRoutingPreview({ enabled: true, content: text, scope: { scope: 'thread', threadId: 'thread' } }),
@@ -63,4 +64,41 @@ it('retains an identical routing receipt while still asking the router about the
   await act(async () => vi.advanceTimersByTimeAsync(150));
   expect(hook.result.current).not.toBe(base);
   expect(hook.result.current.targetCats).toEqual(['other']);
+  requiresConfirmation = true;
+  text += '!';
+  await act(hook.rerender);
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(hook.result.current).toMatchObject({ status: 'ready', targetCats: ['other'], requiresConfirmation: true });
+});
+
+it('clears a confirmed home route when switching projects and waits for the new receipt', async () => {
+  vi.useFakeTimers();
+  let project = '/first';
+  const next = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch)
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ targetCats: ['codex'], reason: { kind: 'default_cat' } }))
+    .mockReturnValueOnce(next.promise);
+  const hook = renderHook(() =>
+    useRoutingPreview({
+      enabled: true,
+      content: '',
+      scope: { scope: 'new-thread', preferredCats: [] },
+      refreshKey: project,
+    }),
+  );
+  expect(hook.result.current.status).toBe('loading');
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(hook.result.current.targetCats).toEqual(['codex']);
+
+  project = '/next';
+  await act(hook.rerender);
+  expect(hook.result.current).toMatchObject({ status: 'loading', targetCats: [] });
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(apiFetch).toHaveBeenLastCalledWith(
+    '/api/routing/preview',
+    expect.objectContaining({ body: JSON.stringify({ scope: 'new-thread', preferredCats: [], content: '' }) }),
+  );
+  await act(() => next.resolve(Response.json({ targetCats: ['owner-target'], reason: { kind: 'default_cat' } })));
+  expect(hook.result.current).toMatchObject({ status: 'ready', targetCats: ['owner-target'] });
 });

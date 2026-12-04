@@ -23,7 +23,10 @@ export type RoutingPreviewState =
       targetCats: RoutingPreviewResponse['targetCats'];
       reason: ComposerRoutingPreviewReason;
       unavailableTargets?: RoutingPreviewResponse['unavailableTargets'];
+      requiresConfirmation?: boolean;
     };
+
+const pendingPreview: RoutingPreviewState = { status: 'loading', targetCats: [], reason: null };
 
 function sameTargets(left: readonly string[] | undefined, right: readonly string[] | undefined) {
   return (
@@ -54,7 +57,12 @@ export function useRoutingPreview({
   const scopeKind = scope?.scope;
   const threadId = scope?.scope === 'thread' ? scope.threadId : '';
   const preferredCatsKey = scope?.scope === 'new-thread' ? scope.preferredCats.join('\u0000') : '';
-  const scopeKey = scopeKind === 'thread' ? `thread:${threadId}` : scopeKind === 'new-thread' ? 'new-thread' : '';
+  const scopeKey =
+    scopeKind === 'thread'
+      ? `thread:${threadId}`
+      : scopeKind === 'new-thread'
+        ? JSON.stringify(['new-thread', refreshKey, preferredCatsKey])
+        : '';
   const previousScopeKey = useRef('');
 
   // `refreshKey` is an event identity rather than request payload: a reply or a
@@ -74,10 +82,7 @@ export function useRoutingPreview({
     }
     const scopeChanged = previousScopeKey.current !== scopeKey;
     previousScopeKey.current = scopeKey;
-    if (scopeChanged)
-      setState((previous) =>
-        previous.status === 'loading' ? previous : { status: 'loading', targetCats: [], reason: null },
-      );
+    if (scopeChanged) setState((previous) => (previous.status === 'loading' ? previous : pendingPreview));
     if (suspended) return;
     const controller = new AbortController();
     let current = true;
@@ -85,7 +90,7 @@ export function useRoutingPreview({
       scopeChanged || previous.status !== 'ready'
         ? previous.status === 'loading'
           ? previous
-          : { status: 'loading', targetCats: [], reason: null }
+          : pendingPreview
         : previous,
     );
     const timer = window.setTimeout(() => {
@@ -115,6 +120,7 @@ export function useRoutingPreview({
                 (parsed.data.reason.kind === 'thread_policy' &&
                   previous.reason.baseKind === parsed.data.reason.baseKind)) &&
               sameTargets(previous.targetCats, parsed.data.targetCats) &&
+              previous.requiresConfirmation === parsed.data.requiresConfirmation &&
               sameTargets(previous.unavailableTargets, parsed.data.unavailableTargets)
                 ? previous
                 : { status: 'ready', ...parsed.data },
@@ -135,5 +141,5 @@ export function useRoutingPreview({
     };
   }, [content, enabled, pluginRevision, preferredCatsKey, refreshKey, scopeKey, scopeKind, suspended, threadId]);
 
-  return state;
+  return enabled && scopeKind === 'new-thread' && previousScopeKey.current !== scopeKey ? pendingPreview : state;
 }

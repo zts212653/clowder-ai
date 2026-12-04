@@ -67,14 +67,14 @@ it('loads global works in the lobby and keeps explicit project results scoped', 
   );
   await waitFor(() => expect(hook.result.current.project().recentWorkOwners[0]?.threadId).toBe('source'));
 });
-it('uses the existing list error/retry state for both an error envelope and an incomplete owner read', async () => {
+it('keeps a failed request retryable and distinguishes partial from verified empty', async () => {
   vi.mocked(apiFetch).mockResolvedValue(Response.json({ error: 'owner refused' }));
   const hook = renderHook(() => useOwnerProjection('recentWorks', useRecentWorks(fixtureData(), true)));
   await waitFor(() => expect(hook.result.current.project().recentWorks.rw.load).toBe('error'));
   expect(hook.result.current.project().recentWorks.rw.works.items).toEqual([]);
   vi.mocked(apiFetch).mockResolvedValue(Response.json({ artifacts: [], workLineage: 'unavailable', complete: false }));
   await act(() => hook.result.current.action('cafeRwRetry'));
-  await waitFor(() => expect(hook.result.current.project().recentWorks.rw.load).toBe('error'));
+  await waitFor(() => expect(hook.result.current.project().recentWorks.rw.load).toBe('partial'));
   vi.mocked(apiFetch).mockResolvedValue(Response.json({ artifacts: [], workLineage: 'resolved', complete: true }));
   await act(() => hook.result.current.action('cafeRwRetry'));
   await waitFor(() => expect(hook.result.current.project().recentWorks.rw.load).toBe('empty'));

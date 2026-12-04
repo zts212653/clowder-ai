@@ -77,18 +77,23 @@ textarea[data-grow] { field-sizing: content; box-sizing: content-box; width: -we
 .send[disabled] { background: var(--bg-field); color: var(--fg-faint); cursor: default; }
 .send.stop { background: var(--fg-strong); color: var(--bg-group); }
 
+[data-view="cafe.home"] .composer { container: home-composer / inline-size; }
 [data-view="cafe.home"] [data-cells="composer.bar"]:not(:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))) { flex-wrap: nowrap; }
 [data-view="cafe.home"] [data-cells="composer.bar"]::before { content: none; }
 [data-view="cafe.home"] [data-cells="composer.bar"] > .cells-flex { flex: none; margin-inline-start: auto; }
-/* 项目准备按钮另起一行，发送和选人仍在原工具栏。 */
-[data-view="cafe.home"] [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))::after { content: ''; order: 1; flex-basis: 100%; }
-[data-view="cafe.home"] [data-cells="composer.bar"] > :is([data-ckey="bar.git"], [data-ckey="bar.index"]) { display: inline-flex; order: 2; }
+[data-view="cafe.home"] [data-cells="composer.bar"] > :is([data-ckey="bar.git"], [data-ckey="bar.index"]) { display: inline-flex; }
 [data-view="cafe.home"] [data-cells="composer.bar"] .target { white-space: nowrap; }
 [data-view="cafe.home"] [data-ckey="bar.pin"] > .target { flex-shrink: 0; }
 [data-view="cafe.home"] :is([data-ckey="bar.proj"], [data-ckey="bar.target"]) > .target { min-width: 0; }
 [data-view="cafe.home"] [data-ckey="bar.proj"] > .target { max-width: 25%; }
 [data-view="cafe.home"] [data-ckey="bar.target"] > .target { flex: 1 1 0; max-width: max-content; }
 [data-view="cafe.home"] [data-ckey="bar.target"] .picker-value { display: block; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+
+@container home-composer (max-width: 480px) {
+  [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"])) { flex-wrap: wrap; }
+  [data-cells="composer.bar"]:has(> :is([data-ckey="bar.git"], [data-ckey="bar.index"]))::after { content: ''; order: 1; flex-basis: 100%; }
+  [data-cells="composer.bar"] > :is([data-ckey="bar.git"], [data-ckey="bar.index"]) { order: 2; }
+}
 
 @media (width > 640px) {
   [data-view="cafe.home"] [data-ckey="bar.target"] .target > .hide-sm:not(.picker-value) { display: block; flex-shrink: 0; }

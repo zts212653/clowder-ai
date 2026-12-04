@@ -314,6 +314,12 @@
       "": "无项目"
     },
     "memberName": "{0} {1}",
+    "routingRecipient": {
+      "loading": "待确认",
+      "confirmation": "需确认",
+      "error": "读取失败",
+      "empty": "未分配"
+    },
     "routeReason": {
       "auto": "自动：{0} {1}",
       "whisper": "悄悄话会发给 {2}",

@@ -17034,7 +17034,14 @@ pdl:
                   who: $.target.who
                   keepValue: $.home
                   parts:
-                    - text: $.target.name
+                    - text:
+                        of: $.target.routingStatus
+                        map:
+                          loading: t:chat.routingRecipient.loading
+                          confirmation: t:chat.routingRecipient.confirmation
+                          error: t:chat.routingRecipient.error
+                          ready: t:chat.routingRecipient.empty
+                          _: $.target.name
                     - text: $.target.handle
                       variant: meta
                   tip:

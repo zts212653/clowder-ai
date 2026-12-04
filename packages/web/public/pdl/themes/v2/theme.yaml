@@ -17268,7 +17268,14 @@ pdl:
                 props:
                   label: t:v2a.sendTo
                   who: $.target.who
-                  name: $.target.name
+                  name:
+                    of: $.target.routingStatus
+                    map:
+                      loading: t:chat.routingRecipient.loading
+                      confirmation: t:chat.routingRecipient.confirmation
+                      error: t:chat.routingRecipient.error
+                      ready: t:chat.routingRecipient.empty
+                      _: $.target.name
                   act: popOpen
                   args:
                     pop: target
@@ -31223,6 +31230,15 @@ pdl:
                   of: $.rw.load
                   map:
                     error: true
+                    _: false
+              - type: component
+                use: v2StatusText
+                props:
+                  text: t:home.recentWorksPartial
+                when:
+                  of: $.rw.load
+                  map:
+                    partial: true
                     _: false
               - type: component
                 use: v2Button

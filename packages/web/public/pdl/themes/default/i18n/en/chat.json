@@ -52,6 +52,12 @@
     }
   },
   "chat": {
+    "routingRecipient": {
+      "loading": "Pending",
+      "confirmation": "Confirm",
+      "error": "Read failed",
+      "empty": "Unassigned"
+    },
     "legacyDraftRestore": {
       "title": "Restore a local draft",
       "text": "Your account owns this conversation. Restore the draft only if you wrote it. The original copy stays on this device.",

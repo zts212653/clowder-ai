@@ -296,6 +296,44 @@ describe('chat contract projections', () => {
     data.connected = false;
     expect(chatModels(data, fixtureUi()).cafeHome.state).toBe('disconnected');
   });
+  it('exposes only the current home routing receipt or its actual pending, failure and empty state', () => {
+    const data = fixtureData(),
+      ui = fixtureUi();
+    data.threadId = 'default';
+    for (const status of ['idle', 'loading', 'error'] as const) {
+      data.routingPreview = { status, targetCats: [], reason: null };
+      expect(chatModels(data, ui).chatComposer.target).toMatchObject({
+        routingStatus: status === 'idle' ? 'loading' : status,
+        name: '',
+        who: null,
+      });
+    }
+    data.routingPreview = { status: 'ready', targetCats: [], reason: { kind: 'default_cat' } };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({ routingStatus: 'ready', name: '', who: null });
+    data.routingPreview = {
+      status: 'ready',
+      targetCats: [createCatId('codex'), createCatId('unlisted-owner')],
+      reason: { kind: 'default_cat' },
+    };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({ name: 'Codex、unlisted-owner', who: null });
+    expect(chatModels(data, ui).chatComposer.target.routingStatus).toBeUndefined();
+    data.routingPreview = {
+      status: 'ready',
+      targetCats: [createCatId('codex')],
+      reason: { kind: 'default_cat' },
+      requiresConfirmation: true,
+    };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({
+      routingStatus: 'confirmation',
+      name: '',
+      who: null,
+      route: { names: [] },
+    });
+    ui.target = 'codex';
+    data.routingPreview = { status: 'error', targetCats: [], reason: null };
+    expect(chatModels(data, ui).chatComposer.target).toMatchObject({ name: 'Codex', who: 'codex' });
+    expect(chatModels(data, ui).chatComposer.target.routingStatus).toBeUndefined();
+  });
   it('keeps Queue previews out of History and retains the real queue entry/target identity', () => {
     const data = fixtureData();
     data.messages.push({
