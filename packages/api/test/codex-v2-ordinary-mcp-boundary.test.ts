@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {
+  approvedCodexNativeMcpInventory,
+  projectNodeReplMcp,
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-approved-inventory.js';
 import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-mcp.js';
+
+test('the measured replacement profile can retain only the separately verified project Node REPL', () => {
+  const reviewed = '93e2234a41e30298f0de2ec495124b2b2ba4ed7b68fd4bde0db7bb2247676314';
+  const replaced = 'b9f0f5a0cbc7b1f2310bde88bdc4431f62e7a9a1e13414038c45bb1593c2ecf5';
+  assert.equal(approvedCodexNativeMcpInventory(replaced), undefined);
+  assert.equal(projectNodeReplMcp(replaced, false), undefined);
+  assert.equal(projectNodeReplMcp('0'.repeat(64), true), undefined);
+  assert.deepEqual(projectNodeReplMcp(replaced, true), {
+    inventory: approvedCodexNativeMcpInventory(reviewed)?.filter(({ name }) => name === 'node_repl'),
+    disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts'],
+  });
+});
 
 test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
   const credential = 'fixture-private-host-token';

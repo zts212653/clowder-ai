@@ -27,7 +27,7 @@ import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapte
 import { codexV2OAuthNativeId, codexV2OAuthReceipt, codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
-import { approvedCodexNativeMcpInventory } from './codex-v2-ordinary-approved-inventory.js';
+import { approvedCodexNativeMcpInventory, projectNodeReplMcp } from './codex-v2-ordinary-approved-inventory.js';
 import { projectLegacyCodexNodeRepl } from './codex-v2-ordinary-legacy-node-repl.js';
 import { projectCodexV2OrdinaryHttpMcp } from './codex-v2-ordinary-mcp.js';
 
@@ -194,12 +194,13 @@ export async function planOrdinaryCodexProcess(
   const nativePolicy = { sandbox: policy.sandboxMode, approvalPolicy: policy.approvalPolicy };
   const mcp = ordinary.mcp;
   const callback = ordinary.callbackEnv;
-  const ambient = approvedCodexNativeMcpInventory(profile.nativeMcpDefinitionDigest);
+  const legacy = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
+  const projectOnly = projectNodeReplMcp(profile.nativeMcpDefinitionDigest, !!legacy);
+  const ambient = projectOnly?.inventory ?? approvedCodexNativeMcpInventory(profile.nativeMcpDefinitionDigest);
   if (profile.hasConfiguredMcp && (!ambient || role.mcpSupport === false))
     rejected('ordinary Codex native MCP inventory has not been authorized for this role');
   if (role.mcpSupport !== false && (!mcp?.available || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared'))
     rejected('ordinary Codex requires an admitted shared MCP scope');
-  const legacy = mcp?.servers.find((server) => server.enabled && server.name === 'node_repl');
   if (legacy && !ambient?.some(({ name }) => name === legacy.name))
     rejected('legacy Node REPL lacks the approved native tool inventory');
   const legacyProjection = legacy ? await projectLegacyCodexNodeRepl(legacy, cwd) : undefined;
@@ -300,13 +301,22 @@ export async function planOrdinaryCodexProcess(
     ...shellEnvironmentExclusions,
     ...Object.keys(legacyProjection?.env ?? {}),
   ]);
+  const disabledNative = projectOnly
+    ? Object.fromEntries(
+        projectOnly.disabled.map((name) => [name, { command: 'echo', args: ['disabled'], enabled: false }]),
+      )
+    : {};
   const mcpConfig = legacyProjection
-    ? { ...projected.config, mcp_servers: { ...projected.config.mcp_servers, node_repl: legacyProjection.server } }
+    ? {
+        ...projected.config,
+        mcp_servers: { ...projected.config.mcp_servers, ...disabledNative, node_repl: legacyProjection.server },
+      }
     : projected.config;
   const args = [
     'app-server',
     '--stdio',
     ...CODEX_APPS_WRITE_APPROVAL_ARGS,
+    ...(projectOnly ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin'] : []),
     ...buildCodexNativeEffectGuardArgs(),
     ...Object.entries({
       model_provider: profile.provider,
