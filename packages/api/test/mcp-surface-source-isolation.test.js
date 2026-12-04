@@ -6,13 +6,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   bootstrapCapabilities,
-  CORE_REQUIRED_SPLIT_IDS,
   ensureCoreManagedMcps,
   healCatCafeMcpTopology,
   isExternalMcpServerAllowedForCarrier,
-  isOptionalModuleSplitId,
   mergeDiscoveryProvenance,
-  OPTIONAL_MODULE_SPLIT_IDS,
   resolveServersForCat,
 } from '../dist/config/capabilities/capability-orchestrator.js';
 import {
@@ -54,50 +51,42 @@ async function tempRoot(t) {
   return root;
 }
 
-test('core and optional managed splits are classified separately', () => {
-  assert.deepEqual([...CORE_REQUIRED_SPLIT_IDS], ['cat-cafe-collab', 'cat-cafe-memory']);
-  assert.deepEqual(
-    [...OPTIONAL_MODULE_SPLIT_IDS],
-    ['cat-cafe-signals', 'cat-cafe-limb', 'cat-cafe-audio', 'cat-cafe-finance'],
-  );
-  for (const id of CORE_REQUIRED_SPLIT_IDS) assert.equal(isOptionalModuleSplitId(id), false);
-  for (const id of OPTIONAL_MODULE_SPLIT_IDS) assert.equal(isOptionalModuleSplitId(id), true);
-});
+const managedSplitIds = [
+  'cat-cafe-collab',
+  'cat-cafe-memory',
+  'cat-cafe-signals',
+  'cat-cafe-limb',
+  'cat-cafe-audio',
+  'cat-cafe-finance',
+];
 
-test('healing an empty config enables only the core collaboration surface', () => {
+test('healing an empty config preserves the public managed-server defaults', () => {
   const result = ensureCoreManagedMcps(configOf([]), { catCafeRepoRoot: '/fake/root' });
   assert.equal(result.migrated, true);
-  assert.equal(result.config.capabilities.length, 6);
-  for (const id of CORE_REQUIRED_SPLIT_IDS) {
+  assert.equal(result.config.capabilities.length, managedSplitIds.length);
+  for (const id of managedSplitIds) {
     const cap = result.config.capabilities.find((candidate) => candidate.id === id);
     assert.ok(cap, `${id} must be materialized`);
-    assert.equal(cap.enabled, true, `${id} is part of the always-on core`);
-    // Fresh entries may omit globalEnabled; readCapabilitiesConfig fills it from enabled.
-    assert.equal(cap.globalEnabled ?? cap.enabled, true, `${id} global switch follows the core default`);
-  }
-  for (const id of OPTIONAL_MODULE_SPLIT_IDS) {
-    const cap = result.config.capabilities.find((candidate) => candidate.id === id);
-    assert.ok(cap, `${id} must be materialized so enabling never needs a reinstall`);
-    assert.equal(cap.enabled, false, `${id} must start dark`);
-    assert.equal(cap.globalEnabled, false, `${id} must not inherit collab's enabled state`);
+    assert.equal(cap.enabled, true, id);
+    assert.equal(cap.globalEnabled ?? cap.enabled, true, id);
   }
 });
 
-test('healing preserves an explicit switch on an existing optional module', () => {
+test('healing preserves an explicitly disabled server and enables missing servers', () => {
   const config = configOf([
     entry({ id: 'cat-cafe-collab' }),
     entry({ id: 'cat-cafe-memory' }),
-    entry({ id: 'cat-cafe-signals', enabled: true, globalEnabled: true }),
+    entry({ id: 'cat-cafe-signals', enabled: false, globalEnabled: false }),
   ]);
   const result = ensureCoreManagedMcps(config, { catCafeRepoRoot: '/fake/root' });
   assert.equal(result.migrated, true);
   assert.equal(
     result.config.capabilities.find((candidate) => candidate.id === 'cat-cafe-signals')?.enabled,
-    true,
-    'an owner-enabled module stays enabled',
+    false,
+    'an owner-disabled server stays disabled',
   );
   for (const id of ['cat-cafe-limb', 'cat-cafe-audio', 'cat-cafe-finance']) {
-    assert.equal(result.config.capabilities.find((candidate) => candidate.id === id)?.enabled, false);
+    assert.equal(result.config.capabilities.find((candidate) => candidate.id === id)?.enabled, true);
   }
 });
 
@@ -346,7 +335,7 @@ test('partial legacy migration keeps the legacy all-in-one intent for optional m
     undefined,
     'legacy main is removed',
   );
-  for (const id of [...CORE_REQUIRED_SPLIT_IDS, ...OPTIONAL_MODULE_SPLIT_IDS]) {
+  for (const id of managedSplitIds) {
     assert.equal(
       healed.config.capabilities.find((candidate) => candidate.id === id)?.enabled,
       true,

@@ -1077,28 +1077,14 @@ export function buildCatCafeMcpDescriptor(projectRoot: string): McpServerDescrip
 // `cat-cafe` server only via registerFullToolset). F207 Phase B0 adds the
 // finance read-only data plane as its own split server. The split servers
 // replace the legacy all-in-one topology for fresh managed installs.
-//
-// F286/F333 MCP context governance: the six managed splits are NOT one tier.
-// `cat-cafe-collab` + `cat-cafe-memory` are the always-present collaboration
-// core. The remaining four are optional domain modules: their servers are
-// materialized (so enabling the module never needs a reinstall) but start dark
-// until the owner or the module explicitly enables them. This is what keeps
-// 30 rarely-used tool schemas out of every ordinary conversation.
-export const CORE_REQUIRED_SPLIT_IDS = ['cat-cafe-collab', 'cat-cafe-memory'] as const;
-export const OPTIONAL_MODULE_SPLIT_IDS = [
+const CAT_CAFE_SPLIT_SERVER_IDS = [
+  'cat-cafe-collab',
+  'cat-cafe-memory',
   'cat-cafe-signals',
   'cat-cafe-limb',
   'cat-cafe-audio',
   'cat-cafe-finance',
 ] as const;
-const CAT_CAFE_SPLIT_SERVER_IDS = [...CORE_REQUIRED_SPLIT_IDS, ...OPTIONAL_MODULE_SPLIT_IDS] as const;
-
-const OPTIONAL_MODULE_SPLIT_ID_SET: ReadonlySet<string> = new Set(OPTIONAL_MODULE_SPLIT_IDS);
-
-/** True when `id` is an optional domain module rather than the always-on core. */
-export function isOptionalModuleSplitId(id: string): boolean {
-  return OPTIONAL_MODULE_SPLIT_ID_SET.has(id);
-}
 
 // Discovered-from labels are written by `discoverExternalMcpServersTagged`.
 // They name the CLI whose config file carried the server, so the owner carrier
@@ -1220,8 +1206,7 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-signals',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/signals.js')],
-      // Optional module: materialized but dark until explicitly enabled.
-      enabled: false,
+      enabled: true,
       source: 'cat-cafe',
     },
     {
@@ -1229,8 +1214,7 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-limb',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/limb.js')],
-      // Optional module: materialized but dark until explicitly enabled.
-      enabled: false,
+      enabled: true,
       source: 'cat-cafe',
     },
     {
@@ -1238,8 +1222,7 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-audio',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/audio.js')],
-      // Optional module: materialized but dark until explicitly enabled.
-      enabled: false,
+      enabled: true,
       source: 'cat-cafe',
     },
     {
@@ -1247,8 +1230,7 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       name: 'cat-cafe-finance',
       command: 'node',
       args: [resolve(binaryRoot, 'packages/mcp-server/dist/finance.js')],
-      // Optional module: materialized but dark until explicitly enabled.
-      enabled: false,
+      enabled: true,
       source: 'cat-cafe',
     },
   ];
@@ -1286,10 +1268,6 @@ function buildSplitCapabilityEntries(projectRoot: string, legacySeed?: LegacyCat
   const entries = descriptors.map((descriptor) => {
     const entry = toCapabilityEntry(descriptor);
     if (legacySeed) {
-      // Legacy migration only: the all-in-one `cat-cafe` server really did
-      // expose these tools, so its enabled state is the user's existing intent
-      // for ALL splits (including optional modules). Fresh bootstrap has no
-      // seed and therefore keeps optional modules dark.
       entry.enabled = legacySeed.enabled;
       entry.globalEnabled = legacySeed.enabled;
       if (legacySeed.overrides) {
@@ -1674,12 +1652,8 @@ export async function bootstrapCapabilities(
  * `ensureCatCafeMainServer` (requires core 3 splits to already exist), this
  * function unconditionally ensures all 6 managed split servers are present.
  *
- * F286/F333: presence is not the same as being switched on. Missing CORE
- * splits inherit enabled/blockedCats from the first existing managed split or
- * the legacy main (maintaining user intent). Missing OPTIONAL module splits are
- * always added disabled — a fresh or partially healed config must not gain
- * signals/limb/audio/finance schemas just because `cat-cafe-collab` is enabled.
- * Existing optional entries keep whatever explicit switch the user set.
+ * Newly added entries inherit enabled/blockedCats from the first existing
+ * managed split (if any), maintaining user intent for the managed MCP surface.
  */
 export function ensureCoreManagedMcps(
   config: CapabilitiesConfig,
@@ -1761,16 +1735,6 @@ export function ensureCoreManagedMcps(
       if (inheritFrom.mcpServer?.workingDir) {
         entry.mcpServer!.workingDir = inheritFrom.mcpServer.workingDir;
       }
-    }
-
-    // Optional domain modules never inherit an enabled state from another
-    // managed split: they require an explicit owner/module switch. The legacy
-    // all-in-one server is different — it really did expose these tools, so its
-    // effective switch is inherited above to avoid silently removing them
-    // during a partial migration.
-    if (isOptionalModuleSplitId(descriptor.name) && legacyMain === undefined) {
-      entry.enabled = false;
-      entry.globalEnabled = false;
     }
 
     // Legacy overrides→blockedCats take precedence over inherited blockedCats
