@@ -20,6 +20,7 @@ import { codexGatewayCredentialVersion } from '../../../../config/codex-executio
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
+import { bindWindowsProviderHostScope, windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import {
   CODEX_DESKTOP_ISOLATION_ARGS,
   CODEX_RESTRICTED_APPS_ARGS,
@@ -27,6 +28,7 @@ import {
 import { codexLoopbackProxyEnvironment } from '../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import { buildCodexModelCatalogArgs } from '../../../cats/services/agents/providers/codex-model-catalog.js';
 import { prepareCodexNativeLaunch } from '../../../cats/services/agents/providers/codex-plugin-native-launch.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { codexAdapter, matchesScopedCodexSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
@@ -50,7 +52,25 @@ export const resolveCodexScopedV1Grant = ((
     declaration.id === codexAdapter.contributionId &&
     matchesScopedCodexSource(packageRecord.provenance, instance.packageDigest)
   ) {
-    return { windowsProviderHosts: true, nativeRuntime: grantAgentAdapterCodexExec } as const;
+    return {
+      windowsProviderHosts: true,
+      nativeRuntime(request: Parameters<AgentAdapterV1Grant>[0]) {
+        const runtime = grantAgentAdapterCodexExec(request);
+        if (process.platform !== 'win32' || !runtime?.run) return runtime;
+        const scope = windowsProviderHostScopeFor(request.hostSession?.hostOptions?.invocationId);
+        if (!scope) throw new HostProviderLaunchRejected('Codex exec requires its Windows provider Job');
+        const run = runtime.run;
+        return {
+          ...runtime,
+          async run(input, signal) {
+            const stream = await run(input, signal);
+            return {
+              [Symbol.asyncIterator]: () => bindWindowsProviderHostScope(() => stream[Symbol.asyncIterator](), scope),
+            };
+          },
+        } satisfies AgentAdapterNativeRuntime;
+      },
+    } as const;
   }
 }) satisfies ResolveAgentAdapterV1Grant;
 
