@@ -756,6 +756,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             userId,
             kind: 'conversation_input' as const,
             ownerAuthProvenance,
+            ownerOpening: ownerAuthProvenance === 'strict',
             idempotencyKey: resolvedIdempotencyKey,
             content,
             targetCats,

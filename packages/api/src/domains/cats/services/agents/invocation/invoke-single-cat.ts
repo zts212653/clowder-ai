@@ -2085,6 +2085,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let memoryCuePresentationEnvelopes: readonly InvocationPresentationEnvelope[] = [];
   let omittedMemoryCueOpportunityIds: readonly string[] = [];
   let entityNudgePromptPresentation: EntityNudgePromptPresentation | undefined;
+  let queuedOpeningChecked = false;
   const resolveInvocationMemoryCues = async (): Promise<void> => {
     invocationPromptAdditions.length = 0;
     if (isScopedMember) return;
@@ -2175,9 +2176,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // Live admission stores a Host bootstrap message, not the owner's first
       // spoken request. Do not run the opening librarian before RTC is ready.
       !params.liveCompanion &&
-      params.invocationOrigin === 'interactive' &&
-      params.ownerAuthProvenance === 'strict'
+      params.ownerAuthProvenance === 'strict' &&
+      (params.invocationOrigin === 'interactive' ||
+        (!queuedOpeningChecked &&
+          params.contextSourceIngress?.kind === 'owner' &&
+          params.contextSourceIngress.freshOwnerOpening &&
+          params.contextSourceIngress.sourceMessageId === params.executionCausal?.triggerMessageId))
     ) {
+      if (params.contextSourceIngress?.freshOwnerOpening) queuedOpeningChecked = true;
       try {
         const seed = await deps.threadOverviewOpportunitySource.prepareOpportunity({
           ownerUserId: userId,

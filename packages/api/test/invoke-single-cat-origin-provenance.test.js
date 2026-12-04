@@ -53,14 +53,20 @@ test('invokeSingleCat persists the exact turn trigger separately from A2A reply 
   assert.equal(createArgs[6], 'msg-user-direct', 'exact turn origin must reach callback auth storage');
 });
 
-for (const [origin, provenance, expected, live = false, explicitSeed = false] of [
+const ownerOpening = { kind: 'owner', freshOwnerOpening: true, sourceMessageId: 'first-owner-message' };
+for (const [origin, provenance, expected, live = false, explicitSeed = false, ingress] of [
   ['interactive', 'strict', true],
   ['interactive', 'legacy_fallback', false],
   ['a2a', 'strict', false],
+  ['unknown', 'strict', true, false, false, ownerOpening],
+  ['unknown', 'strict', false, false, false, { kind: 'owner', sourceMessageId: 'first-owner-message' }],
+  ['unknown', 'strict', false, false, false, { ...ownerOpening, sourceMessageId: 'other-message' }],
+  ['unknown', 'strict', false, false, false, { ...ownerOpening, kind: 'queue_agent' }],
+  ['unknown', 'compatibility_fallback', false, false, false, ownerOpening],
   ['interactive', 'strict', false, true],
   ['interactive', 'strict', false, true, true],
 ]) {
-  test(`F321 opening hook: ${origin}/${provenance}, Live=${live}, explicit cue=${explicitSeed}`, async () => {
+  test(`F321 opening hook: ${origin}/${provenance}, Live=${live}, explicit cue=${explicitSeed}, ingress=${JSON.stringify(ingress)}`, async () => {
     const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
     const prepared = [];
     const resolved = [];
@@ -115,6 +121,7 @@ for (const [origin, provenance, expected, live = false, explicitSeed = false] of
       threadId: 'new',
       isLastCat: true,
       invocationOrigin: origin,
+      ...(ingress ? { contextSourceIngress: ingress } : {}),
       ownerAuthProvenance: provenance,
       executionCausal: { triggerMessageId: 'first-owner-message' },
       ...(live
