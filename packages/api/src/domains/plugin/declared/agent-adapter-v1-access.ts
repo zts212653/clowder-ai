@@ -1,0 +1,106 @@
+import { addAbortListener } from 'node:events';
+import type { AgentAdapterDeclaration, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import {
+  type HostSessionImplementation,
+  type SessionImplementationRegistry,
+  sessionImplementationKey,
+} from '../../cats/services/agents/session-contract/implementation-registry.js';
+import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
+import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
+import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import type { PluginInventoryStore } from '../host-inventory/ports.js';
+import {
+  type AgentAdapterSessionInvocation,
+  type AgentAdapterSessionScope,
+  createAgentAdapterV1SessionProvider,
+} from './agent-adapter-v1-session-provider.js';
+
+type V1Action = Parameters<AgentAdapterSessionInvocation>[0];
+export type ResolveAgentAdapterV1Grant = (
+  admission: PluginRuntimeAdmission,
+  declaration: AgentAdapterDeclaration,
+) =>
+  | {
+      readonly requireExactSavedResume?: boolean;
+      readonly restoreHistoryOnIdentityChange?: boolean;
+      nativeRuntime(request: {
+        readonly action: V1Action;
+        readonly catId: string;
+        readonly lifetime: AbortSignal;
+        readonly hostSession?: AgentAdapterSessionScope;
+      }): AgentAdapterNativeRuntime | undefined;
+    }
+  | undefined;
+
+export function registerAgentAdapterV1Session(
+  admission: PluginRuntimeAdmission,
+  registry: SessionImplementationRegistry,
+  inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
+  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'invoke' | 'operationActivationSignal'>,
+  resolveGrant?: ResolveAgentAdapterV1Grant,
+): (() => void) | undefined {
+  const { instance } = admission;
+  const { pluginId, pluginInstanceId, packageDigest } = instance;
+  const declaration = runtime.agentAdapterV1(pluginInstanceId, packageDigest);
+  const lifetime = runtime.operationActivationSignal(pluginInstanceId);
+  if (!declaration || !lifetime || lifetime.aborted) return;
+  const grant = resolveGrant?.(admission, declaration);
+  if (!grant) return;
+
+  const assertCurrent = async () => {
+    const active = (await inventory.readCurrentAuthority(pluginId))?.instance;
+    lifetime.throwIfAborted();
+    if (
+      active?.pluginInstanceId !== pluginInstanceId ||
+      active.packageDigest !== packageDigest ||
+      active.lifecycleState !== 'installed' ||
+      active.activationState !== 'enabled' ||
+      active.runtimeState !== 'healthy' ||
+      runtime.operationActivationSignal(pluginInstanceId) !== lifetime
+    )
+      throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
+  };
+
+  const ref = { pluginId, contributionId: declaration.id };
+  const providers = new Map<string, HostSessionImplementation>();
+  return registry.register(
+    ref,
+    ({ catId }) => {
+      const current = providers.get(catId);
+      if (current) return current;
+      const provider = createAgentAdapterV1SessionProvider(
+        async (action, params, callerSignal, hostSession) => {
+          await assertCurrent();
+          const abort = new AbortController();
+          const signal = AbortSignal.any([lifetime, abort.signal, ...(callerSignal ? [callerSignal] : [])]);
+          signal.throwIfAborted();
+          const nativeRuntime = grant.nativeRuntime({ action, catId, lifetime, hostSession });
+          const timer = setTimeout(
+            () => abort.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
+            action === 'openSession' || action === 'release' ? 60_000 : 10_000,
+          );
+          timer.unref();
+          let listener: ReturnType<typeof addAbortListener> | undefined;
+          const cancellation = new Promise<never>((_, reject) => {
+            listener = addAbortListener(signal, () => reject(signal.reason));
+          });
+          const response = await Promise.race([
+            runtime.invoke(pluginInstanceId, action, params, { signal, nativeRuntime }),
+            cancellation,
+          ]).finally(() => {
+            clearTimeout(timer);
+            listener?.[Symbol.dispose]();
+          });
+          signal.throwIfAborted();
+          await assertCurrent();
+          return response;
+        },
+        lifetime,
+        grant,
+      );
+      providers.set(catId, provider);
+      return provider;
+    },
+    JSON.stringify([sessionImplementationKey(ref), declaration.protocolVersion]),
+  );
+}

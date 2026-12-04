@@ -19,6 +19,7 @@
  * call itself, never an error code: the action can throw anything, a Host error included.
  */
 
+import { Readable } from 'node:stream';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
   attemptPluginAction,
@@ -38,6 +39,7 @@ import {
   withCurrentOwnerOperation,
 } from '../../carrier/plugin-owner-operation-context.js';
 import { snapshotPluginProtocolData } from '../../carrier/plugin-protocol-data.js';
+import { RetainedRemoteValue } from '../../execution-worker/protocol.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import { projectAgentAdapterProcess } from './project-agent-adapter-process.js';
 
@@ -53,7 +55,7 @@ export type ModuleActionControl =
   | AbortSignal
   | {
       readonly signal: AbortSignal;
-      readonly nativeRuntime?: Pick<AgentAdapterNativeRuntime, 'openProcess' | 'inspect'>;
+      readonly nativeRuntime?: AgentAdapterNativeRuntime;
     };
 
 export interface ModuleHostInvocation extends Pick<HostPluginInvocationPort, 'invoke'> {
@@ -147,7 +149,13 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
             deps.runtime.operationActivationSignal?.(targetId),
           )
         : undefined;
-    const nativeInspect = nativeRuntime?.inspect;
+    const {
+      openProcess: _nativeOpen,
+      inspect: nativeInspect,
+      run: _nativeRun,
+      acp,
+      ...otherRuntime
+    } = nativeRuntime ?? {};
     const inspect =
       nativeInspect && signal
         ? async (caller: unknown) => {
@@ -162,14 +170,32 @@ export function createModuleHostInvocation(deps: ModuleHostInvocationDeps): Modu
             return result;
           }
         : undefined;
+    const run = nativeRuntime?.run?.bind(nativeRuntime);
+    const port =
+      nativeRuntime && signal
+        ? Object.freeze({
+            ...otherRuntime,
+            ...(openProcess ? { openProcess } : {}),
+            ...(inspect ? { inspect } : {}),
+            ...(run
+              ? {
+                  run: async (...args: Parameters<typeof run>) =>
+                    new RetainedRemoteValue(Readable.from(await run(...args))),
+                }
+              : {}),
+            ...(acp
+              ? {
+                  acp: {
+                    ...acp,
+                    prompt: async (...args: Parameters<typeof acp.prompt>) =>
+                      new RetainedRemoteValue(Readable.from(await acp.prompt(...args))),
+                  },
+                }
+              : {}),
+          })
+        : undefined;
     const publicContext = signal
-      ? Object.freeze({
-          ...context,
-          signal,
-          ...(openProcess || inspect
-            ? { nativeRuntime: Object.freeze({ ...(openProcess && { openProcess }), ...(inspect && { inspect }) }) }
-            : {}),
-        })
+      ? Object.freeze({ ...context, signal, ...(port ? { nativeRuntime: port } : {}) })
       : context;
     const ownerHttpContext = projectOwnerHttpContext(targetId);
     return attemptPluginAction(() =>

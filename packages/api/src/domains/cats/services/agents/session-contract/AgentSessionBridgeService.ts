@@ -4,6 +4,7 @@ import type * as Service from '../../types.js';
 import type { AgentMessage, AgentServiceOptions as InvokeOptions, MessageMetadata } from '../../types.js';
 import { projectSessionEvent } from './event-projection.js';
 import type * as Contract from './types.js';
+import { HostProviderLaunchRejected } from './types.js';
 
 export interface BridgeHostSession {
   sessionId: string;
@@ -58,6 +59,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     string,
     {
       preferences: InvokeOptions['executionPreferences'];
+      instructions: string;
       opened: Promise<Contract.OpenSessionResult>;
       pendingTurns: number;
       released: boolean;
@@ -93,9 +95,13 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
     const preferences = provider.usesExecutionPreferences ? options.executionPreferences : undefined;
+    const instructions = options.systemPrompt ?? '';
+    const requireExactResume =
+      this.input.requireExactResume || options.requireExactResume || provider.requiresExactSavedResume?.(options);
     if (
       cached &&
       !cached.released &&
+      (!provider.revalidateInstructions || cached.instructions === instructions) &&
       !provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences)
     )
       return cached;
@@ -118,15 +124,15 @@ export class AgentSessionBridgeService implements Service.AgentService {
       return provider.openSession(
         {
           sessionId: host.sessionId,
-          instructions: options.systemPrompt ?? '',
+          instructions,
           cwd: options.workingDirectory ?? process.cwd(),
-          ...(this.input.passHostOptions ? { hostOptions: options } : {}),
+          ...(this.input.passHostOptions ? { hostOptions: options, executionAccount: options.executionAccount } : {}),
           ...(preferences ? { model: preferences.model, config: { effort: preferences.effort } } : {}),
           ...(nativeSessionId
             ? {
                 resume: {
                   nativeSessionId,
-                  onUnavailable: cached || this.input.requireExactResume ? 'fail' : 'start_new',
+                  onUnavailable: cached || requireExactResume ? 'fail' : 'start_new',
                 },
               }
             : {}),
@@ -134,7 +140,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
         signal,
       );
     });
-    const entry = { preferences, opened, pendingTurns: 0, released: false };
+    const entry = { preferences, instructions, opened, pendingTurns: 0, released: false };
     this.sessions.set(host.sessionId, entry);
     const forget = () => {
       if (this.sessions.get(host.sessionId) !== entry) return;
@@ -309,7 +315,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
     }
     if (!session.ok) throw new SessionFailure(session.code, session.reason);
     if (
-      this.input.requireExactResume &&
+      (this.input.requireExactResume ||
+        options.requireExactResume ||
+        this.input.provider.requiresExactSavedResume?.(options)) &&
       host.resumeNativeSessionId &&
       (session.binding.state !== 'bound' || session.binding.nativeSessionId !== host.resumeNativeSessionId)
     )
@@ -354,6 +362,16 @@ export class AgentSessionBridgeService implements Service.AgentService {
       const prepared = await this.prepare(options, signal, prompt, metadata);
       live = prepared.live;
       const { host, session, invocation, effectiveOptions } = prepared;
+      const fallback = session.resumeFallback;
+      if (fallback) {
+        delete session.resumeFallback;
+        yield this.message('system_info', metadata, {
+          content: JSON.stringify({
+            type: fallback.reason === 'unavailable' ? 'session_resume_fresh_start' : 'l0_resume_fresh_start',
+            ...fallback,
+          }),
+        });
+      }
       startMayHaveAccepted = true;
       const started = await this.input.provider.startTurn(
         host.sessionId,
@@ -377,7 +395,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
       const failure = signal.aborted && error === signal.reason ? new SessionFailure('cancelled') : this.failure(error);
       terminal = this.message('done', metadata, {
         errorCode: failure.code,
-        ...(startMayHaveAccepted ? { providerTeardown: 'unconfirmed' as const } : {}),
+        ...(startMayHaveAccepted && !(error instanceof HostProviderLaunchRejected)
+          ? { providerTeardown: 'unconfirmed' as const }
+          : {}),
       });
       if (!signal.aborted) yield this.message('error', metadata, { errorCode: failure.code, error: failure.message });
     } finally {

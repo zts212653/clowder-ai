@@ -51,6 +51,7 @@ import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
 import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
+import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -150,6 +151,7 @@ export interface PluginRuntimePersistencePaths {
 export interface DormantPluginRuntimeCompositionOptions {
   readonly agentSessionImplementations?: SessionImplementationRegistry;
   readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
+  readonly resolveAgentAdapterV1Grant?: ResolveAgentAdapterV1Grant;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -672,7 +674,17 @@ export function createDormantPluginRuntimeComposition(
       packages,
       configuration,
       agentSessionProviders: options.agentSessionProviders?.(packages, configuration),
-      registerAgentAdapter: registry ? (admission) => agentAdapters.registerSession(admission, registry) : undefined,
+      registerAgentAdapter: registry
+        ? (admission) =>
+            agentAdapters.registerSession(admission, registry) ??
+            registerAgentAdapterV1Session(
+              admission,
+              registry,
+              inventoryStore,
+              moduleRuntime,
+              options.resolveAgentAdapterV1Grant,
+            )
+        : undefined,
       ...(options.cloudConversationHosts === undefined
         ? {}
         : { cloudConversationHosts: options.cloudConversationHosts }),

@@ -25,6 +25,8 @@ export interface AgentSessionCapabilities {
 }
 
 export interface AgentSessionProvider {
+  readonly revalidateInstructions?: boolean;
+  requiresExactSavedResume?(options: Service.AgentServiceOptions): boolean;
   readonly usesSessionInstructions?: boolean;
   readonly usesExecutionPreferences?: boolean;
   requiresReopenForExecutionPreferences?(
@@ -49,6 +51,8 @@ export interface AgentSessionProvider {
 }
 
 export interface OpenSessionInput {
+  /** Host-admitted account snapshot. It is never a Worker parameter. */
+  executionAccount?: Service.AgentServiceOptions['executionAccount'];
   sessionId: HostSessionId;
   hostOptions?: Service.AgentServiceOptions;
   resume?: { nativeSessionId: string; onUnavailable: 'fail' | 'start_new' };
@@ -59,8 +63,12 @@ export interface OpenSessionInput {
 }
 
 export type OpenSessionResult =
-  | { ok: true; binding: NativeBinding }
-  | { ok: false; code: 'resume_unavailable' | 'failed'; reason: string };
+  | {
+      ok: true;
+      binding: NativeBinding;
+      resumeFallback?: { previousSessionId: string; reason: 'stale' | 'unverifiable' | 'unavailable' };
+    }
+  | { ok: false; code: 'resume_unavailable' | 'resume_requires_history' | 'failed'; reason: string };
 
 export type NativeBinding = { state: 'bound'; nativeSessionId: string } | { state: 'pending_first_input' };
 
