@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import type {
   PluginManagerCatalogProjection,
   PluginManagerConfigField,
@@ -21,6 +20,7 @@ import {
   type PluginDeliveryReceipt,
   type PluginMessageDelivery,
 } from '@clowder-ai/plugin-contract';
+import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
 import type { PluginAddressedTargets } from './addressing/plugin-addressed-targets.js';
