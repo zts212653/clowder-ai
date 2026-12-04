@@ -16996,7 +16996,7 @@ pdl:
                       cast: bool
                     tone: danger
     chat.ticks:
-      vm: chatTicks
+      vm: chatTickMarkers
       bare: true
       blocks:
         - type: component

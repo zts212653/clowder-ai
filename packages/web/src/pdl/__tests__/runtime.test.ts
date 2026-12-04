@@ -1153,6 +1153,38 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('defers only streamed text and promotes a pending frame when the reply finishes', async () => {
+    const { dom, w, data, errors } = await boot(undefined, (data) => {
+      data.messages[1] = { ...data.messages[1], content: 'Starting reply', isStreaming: true };
+    });
+    try {
+      const tasks: Array<() => void> = [];
+      const postTask = vi.fn((draw: () => void) => {
+        tasks.push(draw);
+        return Promise.resolve();
+      });
+      Object.defineProperty(w, 'scheduler', { value: { postTask } });
+      const field = w.document.getElementById('chat-input');
+      field.focus();
+      const running = { ...data.messages[1], content: 'Starting reply and a new chunk' };
+      data.messages[1] = running;
+      w.clowderChat.pushChat(fixtureInput(data).chat);
+      await vi.waitFor(() => expect(postTask).toHaveBeenCalledWith(expect.any(Function), { priority: 'background' }));
+      expect(w.document.querySelector('[data-mid="reply-1"]').textContent).not.toContain('new chunk');
+
+      data.messages[1] = { ...running, content: 'Finished reply', isStreaming: false };
+      w.clowderChat.pushChat(fixtureInput(data).chat);
+      await w.__settled();
+      expect(w.document.querySelector('[data-mid="reply-1"]').textContent).toContain('Finished reply');
+      for (const task of tasks) task();
+      expect(postTask).toHaveBeenCalledTimes(1);
+      expect(w.document.activeElement).toBe(field);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('coalesces chat, sidebar and owner arrivals into one frame, while actions stay synchronous', async ({
     onTestFinished,
   }) => {
