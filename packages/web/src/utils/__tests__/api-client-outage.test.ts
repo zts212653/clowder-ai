@@ -101,7 +101,9 @@ describe('API outage notification lifecycle (#1881)', () => {
   });
 
   it.each([
+    { method: 'POST', path: '/api/concierge/home/clients/11111111-1111-4111-8111-111111111111' },
     { method: 'PATCH', path: '/api/concierge/home/clients/11111111-1111-4111-8111-111111111111' },
+    { method: 'DELETE', path: '/api/concierge/home/clients' },
     { method: 'DELETE', path: '/api/threads/11111111-1111-4111-8111-111111111111' },
   ])('still reports unknown write outcome for $method $path', async ({ method, path }) => {
     vi.stubGlobal(

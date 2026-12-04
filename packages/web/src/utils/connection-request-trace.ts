@@ -92,12 +92,14 @@ export async function diagnosticFetch(
         (path === '/api/plugin-manager/pdl' ||
           (pathname === '/api/artifacts' && query.get('view') === 'recent-works') ||
           (pathname === '/api/memory/recall' && query.get('days') === '0' && query.has('threadId')));
-      // A home window releases this lease automatically on disconnect or cleanup.
-      const releasesHomeLease = method === 'DELETE' && /^\/api\/concierge\/home\/clients\/[^/]+$/.test(pathname ?? '');
+      // The home window registers and releases its connection lease automatically.
+      const homeLeaseMaintenance =
+        (method === 'POST' && pathname === '/api/concierge/home/clients') ||
+        (method === 'DELETE' && /^\/api\/concierge\/home\/clients\/[^/]+$/.test(pathname ?? ''));
       failures.set(error, {
         coordinate,
         localTimeout,
-        unconfirmedWrite: !releasesHomeLease && !['GET', 'HEAD', 'OPTIONS'].includes(method),
+        unconfirmedWrite: !homeLeaseMaintenance && !['GET', 'HEAD', 'OPTIONS'].includes(method),
       });
     }
     recordConnectionDiagnostic({

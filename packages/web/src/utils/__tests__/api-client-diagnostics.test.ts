@@ -78,8 +78,18 @@ describe('request and notification diagnostic correlation', () => {
     );
   });
 
-  it('reports lost home lease cleanup as a connection failure and keeps the diagnostic request ID', async () => {
-    const leasePath = '/api/concierge/home/clients/11111111-1111-4111-8111-111111111111';
+  it.each([
+    {
+      kind: 'cleanup',
+      leasePath: '/api/concierge/home/clients/11111111-1111-4111-8111-111111111111',
+      init: { method: 'DELETE', keepalive: true, body: '{"clientToken":"fixture-client-token"}' },
+    },
+    {
+      kind: 'registration',
+      leasePath: '/api/concierge/home/clients',
+      init: { method: 'POST', body: '{"clientId":"11111111-1111-4111-8111-111111111111","socketId":"command-socket"}' },
+    },
+  ])('reports lost home lease $kind as a connection failure and keeps its request ID', async ({ leasePath, init }) => {
     const fetchMock = vi.fn<typeof fetch>(async (url) => {
       if (String(url).endsWith('/api/session')) return Response.json({ csrfToken: 'fixture-csrf' });
       if (String(url).endsWith('/api/diagnostics/connection')) return new Response(null, { status: 204 });
@@ -88,9 +98,7 @@ describe('request and notification diagnostic correlation', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { apiFetch } = await import('../api-client');
     const { useToastStore } = await import('../../stores/toastStore');
-    await expect(
-      apiFetch(leasePath, { method: 'DELETE', keepalive: true, body: '{"clientToken":"fixture-client-token"}' }),
-    ).rejects.toThrow('offline');
+    await expect(apiFetch(leasePath, init)).rejects.toThrow('offline');
     const first = useToastStore.getState().toasts[0];
     expect(first).toMatchObject({ title: '后端连接异常', message: '暂时未能读取数据，请检查服务并重试。' });
 
@@ -108,7 +116,7 @@ describe('request and notification diagnostic correlation', () => {
       expect.arrayContaining([
         expect.objectContaining({
           kind: 'http',
-          method: 'DELETE',
+          method: init.method,
           state: 'failed',
           errorKind: 'network',
           clientRequestId,
