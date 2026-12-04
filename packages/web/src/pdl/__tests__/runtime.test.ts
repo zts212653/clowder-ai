@@ -9488,14 +9488,15 @@ it.each([
     };
   });
   try {
+    const browserDocument: Document = w.document;
     const click = (selector: string) => {
-      const target = w.document.querySelector<HTMLButtonElement>(selector);
+      const target = browserDocument.querySelector<HTMLButtonElement>(selector);
       expect(target, selector).not.toBeNull();
       target?.click();
     };
     const openMenu = () => {
       if (theme === 'pkg:v2') {
-        const menu = w.document.querySelector<HTMLDetailsElement>('.account-add');
+        const menu = browserDocument.querySelector<HTMLDetailsElement>('.account-add');
         expect(menu).not.toBeNull();
         if (menu && !menu.open) click('.account-add summary');
       } else {
