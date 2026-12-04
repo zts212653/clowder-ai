@@ -1772,7 +1772,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const usesOpenCodeRunJson = !isScopedMember && frozenExecutionBinding.implementation?.key === openCodeV2CanaryRoleRef;
   const requiresStrictSavedResume =
     !isScopedMember &&
-    service.requiresExactSavedResume?.({ registeredAcpLaunch: frozenExecutionBinding.registeredAcpLaunch }) === true;
+    service.requiresExactSavedResume?.({
+      registeredAcpLaunch: frozenExecutionBinding.registeredAcpLaunch,
+      executionPreferences: frozenExecutionBinding.executionPreferences,
+    }) === true;
   await scopedMemberLaunch?.assertCurrent();
   const isAgyNative = usesAgyNativeCarrier(service);
   assertToolExecutionPolicySupported(service, effectiveToolExecutionPolicy);
