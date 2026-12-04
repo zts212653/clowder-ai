@@ -232,7 +232,6 @@ approval and checks, a maintainer with Write or higher access may merge, includi
   `packages/api/src/domains/cats/services/context/rich-block-rules.ts`;
   `packages/api/src/domains/cats/services/context/StagingContent.ts`;
   `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`;
-  `packages/api/src/domains/cats/services/agents/providers/l0-compiler.ts`;
   `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`;
   `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`;
   `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`.
@@ -559,7 +558,6 @@ GitHub 不强制代码负责人批准。适用批准和检查满足后，当前�
   `packages/api/src/domains/cats/services/context/rich-block-rules.ts`；
   `packages/api/src/domains/cats/services/context/StagingContent.ts`；
   `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`；
-  `packages/api/src/domains/cats/services/agents/providers/l0-compiler.ts`；
   `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`；
   `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`；
   `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`。
