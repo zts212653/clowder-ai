@@ -285,7 +285,11 @@ export class OrdinaryTaskHandoffService {
       turn.parentInvocationId !== ref.parentInvocationId
     )
       return false;
-    if (task.userId && (await this.deps.providerIsStopped?.(ref, task.userId))) {
+    if (
+      (turn.status === 'running' || turn.providerTeardownAt === undefined) &&
+      task.userId &&
+      (await this.deps.providerIsStopped?.(ref, task.userId))
+    ) {
       await this.deps.turns.recordProviderTeardown?.(ref.invocationId, Date.now());
       if (turn.status === 'running')
         await this.deps.turns.transitionTerminal?.(ref.invocationId, {
