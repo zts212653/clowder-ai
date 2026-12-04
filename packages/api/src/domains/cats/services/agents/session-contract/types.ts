@@ -50,7 +50,7 @@ export interface AgentSessionProvider {
   release(
     sessionId: HostSessionId,
     reason: string,
-  ): Promise<{ ok: true } | { ok: false; code: 'failed'; reason: string }>;
+  ): Promise<{ ok: true } | { ok: false; code: 'unsupported' | 'failed'; reason: string }>;
   capabilities(sessionId: HostSessionId): AgentSessionCapabilities;
 }
 

@@ -96,26 +96,31 @@ test('live V2 options resolve the frozen thread override against each turn model
   );
 });
 
-function restartFixture({ beforeOpen, beforeTurnDone, release } = {}) {
+function restartFixture({ beforeOpen, beforeTurnDone, release, modelMode = 'live' } = {}) {
   const calls = [];
   const ref = { pluginId: 'local.fixture-adapter', contributionId: 'fixture' };
   const registry = new SessionImplementationRegistry();
-  const provider = createAgentAdapterSessionProvider(async (action, params) => {
-    calls.push({ action, params });
-    if (action === 'describe')
-      return { title: 'Fixture', applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'restart' } };
-    if (action === 'openSession') {
-      await beforeOpen?.();
-      return { ok: true, binding: { state: 'bound', nativeSessionId: 'exact-native' } };
-    }
-    if (action === 'release') return release?.() ?? { ok: true };
-    if (action === 'startTurn')
-      return (async function* () {
-        await beforeTurnDone?.(params.invocationId);
-        yield { type: 'done', outcome: 'completed' };
-      })();
-    assert.fail(`Unexpected operation: ${action}`);
-  }, new AbortController().signal);
+  const provider = createAgentAdapterSessionProvider(
+    async (action, params) => {
+      calls.push({ action, params });
+      if (action === 'describe')
+        return {
+          title: 'Fixture',
+          applies: { prompt: 'live', tools: 'restart', model: modelMode, options: 'restart' },
+        };
+      if (action === 'openSession')
+        return (await beforeOpen?.()) ?? { ok: true, binding: { state: 'bound', nativeSessionId: 'exact-native' } };
+      if (action === 'release') return release?.() ?? { ok: true };
+      if (action === 'startTurn')
+        return (async function* () {
+          const terminal = await beforeTurnDone?.(params.invocationId);
+          yield terminal ?? { type: 'done', outcome: 'completed' };
+        })();
+      assert.fail(`Unexpected operation: ${action}`);
+    },
+    new AbortController().signal,
+    false,
+  );
   registry.register(ref, () => provider);
   const service = new RegisteredSessionAgentService({ catId: 'fixture', ref, registry });
   const executionPreferences = captureMemberExecutionPreferences(
@@ -125,12 +130,18 @@ function restartFixture({ beforeOpen, beforeTurnDone, release } = {}) {
   );
   return {
     calls,
-    send: (invocationId, reasoningEffortOverride, effort = executionPreferences.effort) =>
+    send: (invocationId, reasoningEffortOverride, effort = executionPreferences.effort, selection = {}) =>
       Array.fromAsync(
         service.invoke('hello', {
           hostSessionId: 'exact-host',
           invocationId,
-          executionPreferences: { ...executionPreferences, effort },
+          executionPreferences: {
+            ...executionPreferences,
+            effort,
+            model: selection.model ?? executionPreferences.model,
+          },
+          ...(selection.nativeId ? { sessionId: selection.nativeId } : {}),
+          ...(selection.signal ? { signal: selection.signal } : {}),
           reasoningEffortOverride,
         }),
       ),
@@ -152,7 +163,9 @@ test('restart options open the same native session with the effective thread eff
 });
 
 test('a refused release leaves the original configuration usable', async () => {
-  const { calls, send } = restartFixture({ release: () => ({ ok: false, code: 'failed', reason: 'fixture refusal' }) });
+  const { calls, send } = restartFixture({
+    release: () => ({ ok: false, code: 'unsupported', reason: 'fixture refusal' }),
+  });
   assert.equal((await send('first')).at(-1).errorCode, undefined);
   assert.equal((await send('refused', undefined, 'low')).at(-1).errorCode, 'session_release_failed');
   const restored = (await send('restored')).at(-1);
@@ -160,6 +173,101 @@ test('a refused release leaves the original configuration usable', async () => {
   assert.equal(restored.metadata.sessionId, 'exact-native');
   assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
   assert.equal(calls.filter(({ action }) => action === 'startTurn').length, 2);
+});
+
+test('failed teardown without a retained binding opens the exact native ID before the next turn', async () => {
+  let available = false;
+  const { calls, send } = restartFixture({
+    beforeOpen: () => {
+      available = true;
+    },
+    beforeTurnDone: () => {
+      if (!available) throw new Error('fixture session was removed during release');
+    },
+    release: () => {
+      available = false;
+      return { ok: false, code: 'failed', reason: 'fixture teardown could not be confirmed' };
+    },
+  });
+  const saved = { nativeId: 'exact-native' };
+  assert.equal((await send('first', undefined, undefined, saved)).at(-1).errorCode, undefined);
+  const refused = await send('failed-release', 'low', 'low', saved);
+  assert.equal(refused.at(-1).errorCode, 'session_release_failed');
+  assert.ok(refused.some(({ error }) => error === 'fixture teardown could not be confirmed'));
+  assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
+
+  const next = (await send('next', undefined, undefined, saved)).at(-1);
+  assert.equal(next.errorCode, undefined);
+  assert.equal(next.metadata.sessionId, 'exact-native');
+  const opened = calls.filter(({ action }) => action === 'openSession').map(({ params }) => params);
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[1].resume, { nativeSessionId: 'exact-native', onUnavailable: 'fail' });
+  assert.deepEqual(
+    calls.filter(({ action }) => action === 'startTurn').map(({ params }) => params.invocationId),
+    ['first', 'next'],
+  );
+});
+
+test('an unknown release outcome reopens the exact saved native session on retry', async () => {
+  const { calls, send } = restartFixture({
+    release: () => {
+      throw new Error('fixture transport stopped responding');
+    },
+  });
+  const saved = { nativeId: 'exact-native' };
+  assert.equal((await send('first', undefined, undefined, saved)).at(-1).errorCode, undefined);
+  assert.equal((await send('changed', undefined, 'low', saved)).at(-1).errorCode, 'session_contract_failed');
+
+  const restored = (await send('restored', undefined, undefined, saved)).at(-1);
+  assert.equal(restored.errorCode, undefined);
+  assert.equal(restored.metadata.sessionId, 'exact-native');
+  const opened = calls.filter(({ action }) => action === 'openSession').map(({ params }) => params);
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[1].resume, { nativeSessionId: 'exact-native', onUnavailable: 'fail' });
+});
+
+test('an already cancelled preference change does not release the current session', async () => {
+  const { calls, send } = restartFixture();
+  const saved = { nativeId: 'exact-native' };
+  assert.equal((await send('first', undefined, undefined, saved)).at(-1).errorCode, undefined);
+
+  const stopped = { ...saved, signal: AbortSignal.abort() };
+  assert.equal((await send('cancelled', 'low', 'low', stopped)).at(-1).errorCode, 'cancelled');
+  assert.equal((await send('next', undefined, undefined, saved)).at(-1).metadata.sessionId, 'exact-native');
+  assert.deepEqual(
+    calls.filter(({ action }) => action !== 'describe').map(({ action }) => action),
+    ['openSession', 'startTurn', 'startTurn'],
+  );
+});
+
+test('an unavailable session after refused release reopens only for a new turn', async () => {
+  let available = false;
+  const { calls, send } = restartFixture({
+    beforeOpen: () => {
+      available = true;
+    },
+    beforeTurnDone: () =>
+      available ? undefined : { type: 'done', outcome: 'failed', errorCode: 'session_unavailable' },
+    release: () => ({ ok: false, code: 'unsupported', reason: 'fixture keeps session' }),
+  });
+  const saved = { nativeId: 'exact-native' };
+  assert.equal((await send('first', undefined, undefined, saved)).at(-1).errorCode, undefined);
+  assert.equal((await send('changed', 'low', 'low', saved)).at(-1).errorCode, 'session_release_failed');
+  available = false;
+  assert.equal((await send('unavailable', undefined, undefined, saved)).at(-1).errorCode, 'session_unavailable');
+  assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
+
+  const next = (await send('next', undefined, undefined, saved)).at(-1);
+  assert.equal(next.errorCode, undefined);
+  assert.equal(next.metadata.sessionId, 'exact-native');
+  const opened = calls.filter(({ action }) => action === 'openSession').map(({ params }) => params);
+  assert.equal(opened.length, 2);
+  assert.deepEqual(opened[1].resume, { nativeSessionId: 'exact-native', onUnavailable: 'fail' });
+  assert.deepEqual(
+    calls.filter(({ action }) => action === 'startTurn').map(({ params }) => params.invocationId),
+    ['first', 'unavailable', 'next'],
+  );
+  assert.equal(calls.filter(({ action }) => action === 'release').length, 1);
 });
 
 test('a later preference change cannot replace the session while its first turn is opening', async () => {
@@ -215,5 +323,66 @@ test('a busy preference change leaves the reused native binding intact', async (
   assert.equal(changed.metadata.sessionId, 'exact-native');
   const opened = calls.filter(({ action }) => action === 'openSession').map(({ params }) => params);
   assert.equal(opened[1].effort, 'low');
+  assert.deepEqual(opened[1].resume, { nativeSessionId: 'exact-native', onUnavailable: 'fail' });
+});
+
+test('same-preference callers share the initial open result', async () => {
+  for (const rejected of [false, true]) {
+    const entered = Promise.withResolvers();
+    const allowed = Promise.withResolvers();
+    const { calls, send } = restartFixture({
+      beforeOpen: async () => {
+        entered.resolve();
+        await allowed.promise;
+        if (rejected) return { ok: false, code: 'resume_unavailable', reason: 'fixture unavailable' };
+      },
+    });
+    const first = send('first');
+    await entered.promise;
+    const second = send('second');
+    await new Promise((resolve) => setImmediate(resolve));
+    allowed.resolve();
+
+    const [firstTurn, secondTurn] = await Promise.all([first, second]);
+    assert.deepEqual(
+      [firstTurn.at(-1).errorCode, secondTurn.at(-1).errorCode],
+      rejected ? ['resume_unavailable', 'resume_unavailable'] : [undefined, 'session_busy'],
+    );
+    assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
+    assert.equal(calls.filter(({ action }) => action === 'startTurn').length, rejected ? 0 : 1);
+    assert.equal(
+      calls.some(({ action }) => action === 'release'),
+      false,
+    );
+  }
+});
+
+test('a concurrent model change cannot release a reused exact native session', async () => {
+  const finishReusedTurn = Promise.withResolvers();
+  const { calls, send } = restartFixture({
+    modelMode: 'restart',
+    beforeTurnDone: (id) => (id === 'reused' ? finishReusedTurn.promise : undefined),
+  });
+  const saved = { nativeId: 'exact-native' };
+  const changed = { ...saved, model: 'gpt-5.6' };
+  assert.equal((await send('warm', undefined, undefined, saved)).at(-1).metadata.sessionId, 'exact-native');
+
+  const reused = send('reused', undefined, undefined, saved);
+  const overlapping = await send('overlapping', undefined, undefined, changed);
+  finishReusedTurn.resolve();
+
+  assert.equal((await reused).at(-1).metadata.sessionId, 'exact-native');
+  assert.equal(overlapping.at(-1).errorCode, 'session_busy');
+  assert.equal(
+    calls.some(({ action }) => action === 'release'),
+    false,
+  );
+  assert.equal(calls.filter(({ action }) => action === 'openSession').length, 1);
+
+  const next = (await send('after', undefined, undefined, changed)).at(-1);
+  assert.equal(next.errorCode, undefined);
+  assert.equal(next.metadata.sessionId, 'exact-native');
+  const opened = calls.filter(({ action }) => action === 'openSession').map(({ params }) => params);
+  assert.equal(opened[1].model, 'gpt-5.6');
   assert.deepEqual(opened[1].resume, { nativeSessionId: 'exact-native', onUnavailable: 'fail' });
 });

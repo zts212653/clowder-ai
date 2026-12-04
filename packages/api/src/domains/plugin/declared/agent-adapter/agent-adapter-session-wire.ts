@@ -75,5 +75,6 @@ export const agentAdapterCancelResultSchema = z.discriminatedUnion('ok', [
 
 export const agentAdapterReleaseResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true) }),
-  z.strictObject({ ok: z.literal(false), code: z.literal('failed'), reason: message }),
+  // Unsupported means the adapter did not change the existing binding.
+  z.strictObject({ ok: z.literal(false), code: z.enum(['unsupported', 'failed']), reason: message }),
 ]);
