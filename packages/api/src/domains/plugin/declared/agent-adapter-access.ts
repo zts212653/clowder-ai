@@ -18,7 +18,7 @@ import {
   agentAdapterDetection,
   agentAdapterOptions,
 } from './agent-adapter-contract.js';
-import { createAgentAdapterSessionProvider } from './agent-adapter-session-provider.js';
+import { type AgentAdapterV2HostContext, createAgentAdapterSessionProvider } from './agent-adapter-session-provider.js';
 
 type Ref = { pluginId: string; contributionId: string };
 type AccountSlot = { operator: string; ref: string; dataRoot: string };
@@ -26,6 +26,7 @@ type TransportInvoke = (
   action: AgentAdapterOperation,
   params: Record<string, unknown>,
   signal: AbortSignal,
+  hostContext?: AgentAdapterV2HostContext,
 ) => Promise<unknown>;
 
 export type ResolveAgentAdapterV2Transport = (
@@ -39,7 +40,12 @@ export type ResolveAgentAdapterV2Transport = (
   ) => Promise<unknown>,
 ) => TransportInvoke | undefined;
 
-type CallOptions = { lifetime?: AbortSignal; signal?: AbortSignal; transport?: TransportInvoke };
+type CallOptions = {
+  lifetime?: AbortSignal;
+  signal?: AbortSignal;
+  transport?: TransportInvoke;
+  hostContext?: AgentAdapterV2HostContext;
+};
 
 export function createAgentAdapterAccess(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
@@ -95,7 +101,7 @@ export function createAgentAdapterAccess(
     });
     const response = await Promise.race([
       options?.transport
-        ? options.transport(action, params, signal)
+        ? options.transport(action, params, signal, options.hostContext)
         : runtime.invoke(current.instance.pluginInstanceId, action, params, signal),
       aborted,
     ]).finally(() => {
@@ -130,7 +136,8 @@ export function createAgentAdapterAccess(
           const provider =
             providers.get(catId) ??
             createAgentAdapterSessionProvider(
-              (action, params, signal) => invoke(ref, action, params, { signal, lifetime, transport }),
+              (action, params, signal, hostContext) =>
+                invoke(ref, action, params, { signal, lifetime, transport, hostContext }),
               lifetime,
             );
           providers.set(catId, provider);

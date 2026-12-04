@@ -119,6 +119,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
           sessionId: host.sessionId,
           instructions: options.systemPrompt ?? '',
           cwd: options.workingDirectory ?? process.cwd(),
+          ...(this.input.passHostOptions ? { hostOptions: options } : {}),
           ...(preferences ? { model: preferences.model, config: { effort: preferences.effort } } : {}),
           ...(nativeSessionId ? { resume: { nativeSessionId, onUnavailable: cached ? 'fail' : 'start_new' } } : {}),
         },

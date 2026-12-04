@@ -48,6 +48,7 @@ export interface AgentSessionProvider {
 
 export interface OpenSessionInput {
   sessionId: HostSessionId;
+  hostOptions?: Service.AgentServiceOptions;
   resume?: { nativeSessionId: string; onUnavailable: 'fail' | 'start_new' };
   instructions: string;
   model?: string;

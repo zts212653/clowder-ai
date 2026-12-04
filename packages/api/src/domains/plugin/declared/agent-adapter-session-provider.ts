@@ -1,6 +1,8 @@
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
+  OpenSessionInput,
+  TurnInput,
   TurnRef,
 } from '../../cats/services/agents/session-contract/types.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
@@ -13,7 +15,23 @@ import {
 } from './agent-adapter-session-wire.js';
 
 type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'cancel' | 'release';
-type Invoke = (action: SessionOperation, params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
+/** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
+export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> &
+  (
+    | { action: 'openSession'; cwd: OpenSessionInput['cwd']; invocationId?: HostOptions['invocationId'] }
+    | {
+        action: 'startTurn';
+        cwd?: HostOptions['workingDirectory'];
+        invocationId: TurnInput['invocation']['invocationId'];
+      }
+  );
+type Invoke = (
+  action: SessionOperation,
+  params: Record<string, unknown>,
+  signal?: AbortSignal,
+  hostContext?: AgentAdapterV2HostContext,
+) => Promise<unknown>;
 
 export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: AbortSignal): AgentSessionProvider {
   const bindings = new Map<string, string | undefined>();
@@ -47,7 +65,7 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
         (previous?.effort !== next?.effort && description?.applies?.options !== 'live')
       );
     },
-    async openSession({ sessionId, cwd, instructions, model, config, resume }, signal) {
+    async openSession({ sessionId, cwd, instructions, model, config, resume, hostOptions }, signal) {
       description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
       const result = agentAdapterOpenResultSchema.parse(
         await invoke(
@@ -61,6 +79,14 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
             ...(resume ? { resume: { ...resume, onUnavailable: 'fail' } } : {}),
           },
           signal,
+          {
+            action: 'openSession',
+            cwd,
+            invocationId: hostOptions?.invocationId,
+            executionAccount: hostOptions?.executionAccount,
+            accountEnv: hostOptions?.accountEnv,
+            toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
+          },
         ),
       );
       if (!result.ok) return result;
@@ -75,7 +101,8 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
       if (input.prompt.kind !== 'frozen')
         return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
-      const preferences = input.hostOptions?.executionPreferences;
+      const { hostOptions } = input;
+      const preferences = hostOptions?.executionPreferences;
       const stream = (await invoke(
         'startTurn',
         {
@@ -86,6 +113,14 @@ export function createAgentAdapterSessionProvider(invoke: Invoke, lifetime: Abor
           ...(description?.applies?.options === 'live' ? { effort: preferences?.effort } : {}),
         },
         signal,
+        {
+          action: 'startTurn',
+          cwd: hostOptions?.workingDirectory,
+          invocationId: turn.invocationId,
+          executionAccount: hostOptions?.executionAccount,
+          accountEnv: hostOptions?.accountEnv,
+          toolExecutionPolicy: input.invocation.toolExecutionPolicy,
+        },
       )) as AsyncIterable<unknown> | undefined;
       if (typeof stream?.[Symbol.asyncIterator] !== 'function')
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter must return an event stream');

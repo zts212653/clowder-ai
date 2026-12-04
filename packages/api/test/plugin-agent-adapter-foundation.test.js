@@ -51,12 +51,18 @@ test(
   { timeout: 90_000 },
   async (t) => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'adapter-foundation-'));
+    const transportCalls = [];
     const registry = new SessionImplementationRegistry();
     const runtime = createDormantPluginRuntimeComposition({
       projectRoot,
       agentSessionImplementations: registry,
-      resolveAgentAdapterV2Transport: ({ instance }, candidate, invokeModule) =>
-        instance.pluginId === ref.pluginId && candidate.id === ref.contributionId ? invokeModule : undefined,
+      resolveAgentAdapterV2Transport: ({ instance }, candidate, invokeModule) => {
+        if (instance.pluginId !== ref.pluginId || candidate.id !== ref.contributionId) return;
+        return (action, params, signal, hostContext) => {
+          transportCalls.push({ action, hostContext });
+          return invokeModule(action, params, signal, hostContext);
+        };
+      },
       messageStore: new MessageStore(),
       contract: { manifestContractRange: '0.4.0-candidate.2', validateManifest },
     });
@@ -95,14 +101,16 @@ test(
             credentialFiles: [input.accountRef === 'invalid' ? '../outside' : 'auth/token.json'],
             login: { command: 'fixture-cli', args: ['login', input.accountHome] } };
         },
-        openSession(input) {
-          if ('callbackEnv' in input || 'executionAccount' in input) throw Error('private Host data leaked');
+        openSession(input, context) {
+          requireFields(input, context, ['sessionId', 'cwd', 'instructions', 'model', 'effort', 'resume']);
           if (opens && input.resume?.nativeSessionId !== 'older-id') throw Error('native resume was lost');
           const id = input.resume?.nativeSessionId ?? 'older-id';
           active.set(input.sessionId, { id, model: input.model, effort: input.effort, openNumber: ++opens });
           return { ok: true, binding: input.resume ? { state: 'bound', nativeSessionId: id } : { state: 'pending_first_input' } };
         },
-        async startTurn(input, { signal }) {
+        async startTurn(input, context) {
+          requireFields(input, context, ['sessionId', 'invocationId', 'prompt', 'model', 'effort']);
+          const { signal } = context;
           if (input.prompt === 'stop-before-stream') {
             startup = 'starting';
             await new Promise((_, reject) => {
@@ -116,6 +124,11 @@ test(
         cancel(input) { turns.get(input.invocationId)?.(); return { ok: true }; },
         release(input) { active.delete(input.sessionId); return { ok: true }; },
       }, stop() { for (const end of turns.values()) end(); turns.clear(); active.clear(); } };
+      function requireFields(input, context, allowed) {
+        if (context.hostContext || context.nativeRuntime || Object.keys(input).some((key) => !allowed.includes(key))) {
+          throw Error('private Host data leaked');
+        }
+      }
       async function* events(input) {
           const facts = active.get(input.sessionId);
           if (input.prompt === 'first') yield { type: 'native_bound', nativeSessionId: facts.id };
@@ -194,9 +207,30 @@ test(
         executionPreferences: { model: 'saved-model', effort: 'high' },
         ...options,
       });
-    const first = await Array.fromAsync(invoke('first'));
+    assert.deepEqual(transportCalls, []);
+    const account = { accountRef: 'fixture-account', authType: 'api_key', accountRevision: 'fixture-revision' };
+    const accountEnv = { FIXTURE_ACCOUNT_SECRET: 'synthetic-account-secret' };
+    const first = await Array.fromAsync(
+      invoke('first', {
+        executionAccount: account,
+        accountEnv,
+        callbackEnv: { FIXTURE_CALLBACK_SECRET: 'synthetic-callback-secret' },
+      }),
+    );
     assert.equal(first.find(({ type }) => type === 'text')?.content, 'older-id:saved-model:high:first');
     assert.equal(first.at(-1).metadata.sessionId, 'older-id');
+    const expectedContext = {
+      cwd: projectRoot,
+      invocationId: 'turn-first',
+      executionAccount: account,
+      accountEnv,
+      toolExecutionPolicy: undefined,
+    };
+    assert.deepEqual(transportCalls, [
+      { action: 'describe', hostContext: undefined },
+      { action: 'openSession', hostContext: { action: 'openSession', ...expectedContext } },
+      { action: 'startTurn', hostContext: { action: 'startTurn', ...expectedContext } },
+    ]);
     const liveModel = await Array.fromAsync(
       invoke('preferences-model', { executionPreferences: { model: 'new-model', effort: 'high' } }),
     );
@@ -236,6 +270,12 @@ test(
       stopped.find(({ type }) => type === 'text'),
       undefined,
     );
+    await cat.releaseAll('fixture-boundary');
+    for (const action of ['cancel', 'release']) {
+      const calls = transportCalls.filter((entry) => entry.action === action);
+      assert.ok(calls.length > 0);
+      assert.ok(calls.every(({ hostContext }) => hostContext === undefined));
+    }
     await toggle(false);
     assert.equal(registry.has(ref), false);
     assert.equal((await Array.fromAsync(invoke('unavailable'))).at(-1).errorCode, 'session_implementation_unavailable');
