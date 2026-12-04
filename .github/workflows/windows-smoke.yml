@@ -94,6 +94,14 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --test --test-timeout=60000
           test/windows-job-execution-link-lifecycle.test.js
+      - name: Task handoff queue progress and Stop on Windows
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-concurrency=1 --test-timeout=60000
+          test/task-handoff-queue-liveness.test.js
+          test/stop-private-backlog.test.js
+          test/stop-private-boundaries.test.js
       - name: Codex final environment regressions
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
