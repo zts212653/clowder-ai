@@ -502,6 +502,53 @@ async function boot(
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
 
+it('dismisses the update notice for this document while keeping the chat read-only', async () => {
+  const { dom, w, data, action, push } = await boot();
+  const document: Document = w.document;
+  const reload = () => document.querySelector<HTMLButtonElement>('button[data-act="runtimeReload"]');
+  try {
+    expect(reload()).toBeNull();
+    data.updateRequired = true;
+    data.readonly = true;
+    data.forwardingBlocked = true;
+    push();
+    await w.__settled();
+    const notice = reload()?.closest('.notice');
+    expect(notice?.textContent).toContain('页面需要更新');
+    const close = notice?.querySelector<HTMLButtonElement>('button[aria-label="关闭版本更新提示"]');
+    expect(close).toBeInstanceOf(w.HTMLButtonElement);
+    reload()?.click();
+    await vi.waitFor(() =>
+      expect(action).toHaveBeenCalledWith(
+        'runtimeReload',
+        expect.objectContaining({ act: 'runtimeReload' }),
+        undefined,
+      ),
+    );
+
+    action.mockClear();
+    close?.click();
+    await w.__settled();
+    expect(reload()).toBeNull();
+    expect(action).not.toHaveBeenCalledWith('runtimeReload', expect.anything(), undefined);
+    expect(w.eval('VM.runtimeConnection()')).toMatchObject({
+      updateRequired: true,
+      canReload: true,
+      isReadonly: true,
+      forwardingBlocked: true,
+    });
+    expect(w.eval('VM.chatComposer().send')).toMatchObject({ disabled: true, reason: 'readonly' });
+
+    w.eval("go('members'); go('chat')");
+    push();
+    await w.__settled();
+    expect(document.querySelector('#stream')).toBeTruthy();
+    expect(reload()).toBeNull();
+  } finally {
+    dom.window.close();
+  }
+});
+
 it.each([
   { label: 'missing from the catalog', status: null, missing: true },
   { label: 'removed between listing and loading', status: 404, missing: true },

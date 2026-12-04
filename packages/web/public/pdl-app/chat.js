@@ -1126,6 +1126,7 @@ window.clowderChat = {
         reading = owner && owner.vote,
         vote = reading && reading.threadId === chatPort.threadId && reading.value;
       return Object.assign({}, chatRead('chatPage'), {
+        updateNoticeDismissed: !!S.runtimeUpdateDismissed,
         find: n ? { q: n.q, index: n.i + 1, count: n.list.length } : null,
         vote:
           vote && vote.status === 'active'

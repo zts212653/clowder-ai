@@ -19192,12 +19192,23 @@ pdl:
             - type: notice
               tone: warn
               text: t:runtime.updateRequired
-              when: $.connection.updateRequired
+              when:
+                - $.connection.updateRequired
+                - '!$.updateNoticeDismissed'
               action:
-                type: button
-                label: t:runtime.reload
-                act: runtimeReload
-                when: $.connection.canReload
+                - type: button
+                  label: t:runtime.reload
+                  act: runtimeReload
+                  when: $.connection.canReload
+                - type: button
+                  label: t:runtime.dismissUpdateNotice
+                  icon: close
+                  iconOnly: true
+                  act: set
+                  args:
+                    path: s.runtimeUpdateDismissed
+                    v: 'true'
+                    cast: bool
           bar:
             - type: toolbar
               variant: float
