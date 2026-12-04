@@ -11,9 +11,20 @@ import { fixtureRedis, hash } from './helpers/recall-reply-fixture.js';
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 
 test('recall events reads 500 reply positions without fetching message bodies, including cursor continuation', async () => {
-  const { store, calls } = fixtureRedis(
-    Array.from({ length: 1000 }, (_, i) => hash(`m-${String(i).padStart(4, '0')}`, i)),
-  );
+  const rows = Array.from({ length: 1000 }, (_, i) => hash(`m-${String(i).padStart(4, '0')}`, i));
+  const legacyHidden = {
+    source: JSON.stringify({
+      connector: 'hold-ball',
+      label: 'hold',
+      icon: 'link',
+      meta: { managedHold: true, phase: 'wake', taskId: 'legacy', threadId: 'thread-owned', catId: 'sonnet' },
+    }),
+    extra: JSON.stringify({ scheduler: { hiddenTrigger: true } }),
+    lifecycle: JSON.stringify({ from: { kind: 'system', service: 'hold-ball' } }),
+  };
+  rows.push(hash('legacy-hidden-head', 750, legacyHidden));
+  rows.push(hash('legacy-hidden-continuation', 250, { ...legacyHidden, from: 'invalid' }));
+  const { store, calls } = fixtureRedis(rows);
   const db = new Database(':memory:');
   db.exec(SCHEMA_V1);
   db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(1, new Date().toISOString());
