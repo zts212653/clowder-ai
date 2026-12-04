@@ -313,6 +313,11 @@ function bindMembers() {
     );
   }
   const officialAgyAdapter = 'plugin:official.agent-agy/agy';
+  function requestedAgyAdapterCarrier(form) {
+    if (form.carrier !== 'acp') return;
+    if (form.clientId === 'acp') return 'native';
+    if (form.clientId === 'google' && form.agyAcpEnabled) return 'acp';
+  }
   function selectedRuntime(form) {
     if (form.agyAcpEnabled && form.acpAgentProvider === officialAgyAdapter)
       return meta.runtimes.find((row) => row.form.acpAgentProvider === officialAgyAdapter);
@@ -366,7 +371,7 @@ function bindMembers() {
   // A typed model the catalog doesn't list has no catalog of its own: only following the tool or a listed model re-reads.
   function listedModel(f, id, runtime) {
     const resolvedRuntime = runtime || selectedRuntime(f);
-    if (resolvedRuntime && resolvedRuntime.agyCarrier) return true;
+    if (resolvedRuntime?.agyCarrier || resolvedRuntime?.agyCarriers?.includes(requestedAgyAdapterCarrier(f))) return true;
     const state = runtimeCatalogState(f, id, resolvedRuntime),
       catalog = state && state.value;
     return (
@@ -700,11 +705,11 @@ function bindMembers() {
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
       shared = clientSettingsState(),
+      agyCarrier = requestedAgyAdapterCarrier(f),
       agyAdapter =
-        f.carrier === 'acp' &&
-        (f.clientId === 'acp' || (f.clientId === 'google' && f.agyAcpEnabled)) &&
+        agyCarrier &&
         meta.runtimes.find(function (row) {
-          return row.id === officialAgyAdapter && row.installed && row.form.acpAgentProvider === officialAgyAdapter;
+          return row.id === officialAgyAdapter && row.installed && row.agyCarriers?.includes(agyCarrier);
         });
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
@@ -1019,12 +1024,13 @@ function bindMembers() {
       }
       return;
     }
+    const agyCarrier = requestedAgyAdapterCarrier(state.form);
     if (
-      runtime.form.acpAgentProvider === officialAgyAdapter &&
-      state.form.clientId === 'google' &&
-      state.form.carrier === 'acp' &&
-      state.form.agyAcpEnabled
-    ) {
+      runtime.id === officialAgyAdapter &&
+      (!agyCarrier || !runtime.installed || !runtime.agyCarriers?.includes(agyCarrier))
+    )
+      return;
+    if (runtime.id === officialAgyAdapter && agyCarrier === 'acp') {
       state.form.acpAgentProvider = runtime.form.acpAgentProvider;
     } else {
       Object.assign(state.form, pdlClone(runtime.form));

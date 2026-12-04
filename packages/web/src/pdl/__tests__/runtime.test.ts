@@ -6832,15 +6832,17 @@ function advancedMemberMetadata() {
 }
 
 it.each([
-  { clientId: 'acp', theme: 'sys:1', scoped: true },
-  { clientId: 'google', theme: 'sys:1', scoped: true },
-  { clientId: 'acp', theme: 'pkg:v2', scoped: true },
-  { clientId: 'google', theme: 'pkg:v2', scoped: true },
-  { clientId: 'acp', theme: 'sys:1', scoped: false },
-])('shows the eligible AGY accounts for $clientId (official: $scoped) in $theme', async ({
+  { clientId: 'acp', theme: 'sys:1', carriers: ['native'], selectable: true },
+  { clientId: 'google', theme: 'sys:1', carriers: ['native', 'acp'], selectable: true },
+  { clientId: 'acp', theme: 'pkg:v2', carriers: ['native'], selectable: true },
+  { clientId: 'google', theme: 'pkg:v2', carriers: ['native', 'acp'], selectable: true },
+  { clientId: 'google', theme: 'pkg:v2', carriers: ['native'], selectable: false },
+  { clientId: 'acp', theme: 'sys:1', carriers: [], selectable: false },
+])('shows the eligible AGY accounts for $clientId (carriers: $carriers) in $theme', async ({
   clientId,
   theme,
-  scoped,
+  carriers,
+  selectable,
 }) => {
   const ref = 'plugin:official.agent-agy/agy';
   const defaults = advancedMemberMetadata();
@@ -6867,6 +6869,7 @@ it.each([
       agyLoginStatus: 'not_logged_in',
     },
     { id: 'ordinary', displayName: 'Fixture generic', authType: 'oauth' },
+    { id: 'agy-personal', displayName: 'Fixture personal OAuth', authType: 'oauth' },
   ];
   const meta = {
     ...defaults,
@@ -6876,6 +6879,7 @@ it.each([
         id: ref,
         label: 'Official AGY',
         installed: true,
+        agyCarriers: carriers,
         form: {
           clientId: 'acp',
           carrier: 'acp',
@@ -6889,7 +6893,9 @@ it.each([
         ? {
             ...client,
             accounts: ['ordinary'],
-            accountsByAgentProvider: { [ref]: ['agy-ready', 'agy-refresh', 'agy-unlogged'] },
+            accountsByAgentProvider: {
+              [ref]: clientId === 'google' ? ['agy-personal'] : ['agy-ready', 'agy-refresh', 'agy-unlogged'],
+            },
           }
         : client,
     ),
@@ -6901,7 +6907,7 @@ it.each([
         clientId,
         carrier: 'acp',
         configurationSource: 'native_tool',
-        agentProvider: scoped ? undefined : 'plugin:example/other',
+        agentProvider: undefined,
         defaultModel: 'fixture-model',
         acp: { command: 'fixture-acp', startupArgs: ['acp'] },
         ...(clientId === 'google' ? { agyProfile: { enabled: true, carrier: 'acp', profileId: 'fixture' } } : {}),
@@ -6921,7 +6927,7 @@ it.each([
     w.eval('go("member-codex")');
     await w.__settled();
     const option = (id: string) => w.document.querySelector(`#f-acc option[value="${id}"]`) as HTMLOptionElement | null;
-    if (scoped) {
+    if (selectable) {
       expect(option('agy-ready')).toBeNull();
       const runtime = w.document.getElementById('f-runtime');
       expect(runtime).toBeTruthy();
@@ -6937,17 +6943,24 @@ it.each([
           model: 'fixture-model',
         });
       }
-      expect(option('agy-ready')?.disabled).toBe(false);
-      expect(option('agy-refresh')?.disabled).toBe(false);
-      expect(option('agy-unlogged')?.disabled).toBe(true);
+      const selected = clientId === 'google' ? 'agy-personal' : 'agy-ready';
+      expect(option(selected)?.disabled).toBe(false);
+      if (clientId === 'google') {
+        expect(option('agy-ready')).toBeNull();
+      } else {
+        expect(option('agy-refresh')?.disabled).toBe(false);
+        expect(option('agy-unlogged')?.disabled).toBe(true);
+        expect(option('agy-personal')).toBeNull();
+      }
       expect(option('ordinary')).toBeNull();
       const field = w.document.getElementById('f-acc');
-      field.value = 'agy-ready';
+      field.value = selected;
       field.dispatchEvent(new w.Event('change', { bubbles: true }));
       await w.__settled();
-      expect(w.eval('VM.member().form.d.acc')).toBe('agy-ready');
+      expect(w.eval('VM.member().form.d.acc')).toBe(selected);
       expect(w.eval('VM.member().form.configurationSource')).toBe('managed_account');
     } else {
+      expect(w.document.getElementById('f-runtime')).toBeNull();
       expect(option('agy-ready')).toBeNull();
       expect(option('ordinary')?.disabled).toBe(false);
     }

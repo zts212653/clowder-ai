@@ -6093,6 +6093,7 @@ async function initializeApi(
   registerAgentAccessDetectionRoutes(app, pluginRuntime.officialDshAdapter, undefined, {
     inventory: pluginRuntime.inventoryStore,
     observeOfficial: pluginRuntime.detectOfficialNativeAdapter,
+    readOfficialAgyMemberAdapter: pluginRuntime.readOfficialAgyMemberAdapter,
     access: pluginRuntime.agentAdapters,
   });
   registerAgentClientLibraryRoutes(app, {
@@ -6101,6 +6102,7 @@ async function initializeApi(
     registry: sessionImplementations,
     agentAdapters: pluginRuntime.agentAdapters,
     configuration: pluginRuntime.configuration,
+    readOfficialAgyMemberAdapter: pluginRuntime.readOfficialAgyMemberAdapter,
   });
   registerPluginMarketplaceRoutes(app, marketplaceSources);
   const { PluginManagerBindings } = await import('./domains/plugin/manager/plugin-manager-bindings.js');

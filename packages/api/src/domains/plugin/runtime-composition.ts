@@ -54,7 +54,10 @@ import {
   createAgentAdapterAccess,
   type ResolveAgentAdapterV2Transport,
 } from './declared/agent-adapter/agent-adapter-access.js';
-import { createOfficialNativeAdapterDetection } from './declared/agent-adapter/official-native-adapter-detection.js';
+import {
+  createOfficialNativeAdapterDetection,
+  createOfficialAgyMemberReader,
+} from './declared/agent-adapter/official-native-adapter-detection.js';
 import { createKimiAdapterQuotaReader } from './declared/agent-adapter-kimi-quota.js';
 import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
@@ -271,6 +274,7 @@ export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
   readonly officialDshAdapter: ReturnType<typeof createOfficialDshAdapter>;
   readonly detectOfficialNativeAdapter: ReturnType<typeof createOfficialNativeAdapterDetection>;
+  readonly readOfficialAgyMemberAdapter: ReturnType<typeof createOfficialAgyMemberReader>;
   readonly kimiAdapterQuota: ReturnType<typeof createKimiAdapterQuotaReader>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
@@ -772,6 +776,7 @@ export function createDormantPluginRuntimeComposition(
     kimiAdapterQuota: createKimiAdapterQuotaReader(inventoryStore, moduleRuntime, options.captureKimiQuotaTerminal),
     officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, runtime: moduleRuntime }),
     detectOfficialNativeAdapter: createOfficialNativeAdapterDetection(inventoryStore, moduleRuntime),
+    readOfficialAgyMemberAdapter: createOfficialAgyMemberReader(inventoryStore, moduleRuntime, registry),
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),

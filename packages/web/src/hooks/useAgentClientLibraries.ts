@@ -16,7 +16,13 @@ export interface AgentClientLibrary {
   configurationKey: string | null;
   configurationMode?: 'single';
   defaultClient?: AgentClientProfile;
-  clients: { id: string; name: string; ref: string; available: boolean }[];
+  clients: {
+    id: string;
+    name: string;
+    ref: string;
+    available: boolean;
+    agyCarriers?: readonly ('native' | 'acp')[];
+  }[];
   error?: string;
   presets?: AgentClientProfile[];
 }

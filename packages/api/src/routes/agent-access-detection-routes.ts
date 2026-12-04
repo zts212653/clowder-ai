@@ -8,7 +8,10 @@ import { z } from 'zod';
 import { sessionImplementationKey } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
 import { parsePluginAgentRef } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import type { createOfficialNativeAdapterDetection } from '../domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
+import type {
+  createOfficialNativeAdapterDetection,
+  createOfficialAgyMemberReader,
+} from '../domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
 import { dshDesktopAdapterRef, type OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';
 import type { PluginInstanceRecord } from '../domains/plugin/host-inventory/types.js';
@@ -32,6 +35,7 @@ export function registerAgentAccessDetectionRoutes(
   adapters?: {
     inventory: Pick<PluginInventoryStore, 'snapshot'>;
     observeOfficial?: ReturnType<typeof createOfficialNativeAdapterDetection>;
+    readOfficialAgyMemberAdapter?: ReturnType<typeof createOfficialAgyMemberReader>;
     access: Pick<ReturnType<typeof createAgentAdapterAccess>, 'declaration' | 'detectRegistered'>;
   },
 ) {
@@ -55,6 +59,11 @@ export function registerAgentAccessDetectionRoutes(
         return undefined;
       });
 
+    const observeOfficial = async (ref: AdapterRef) =>
+      adapters?.observeOfficial?.(ref, lifetime.signal, refresh).catch(() => {
+        request.log.warn({ ref }, 'Official Agent adapter inspection unavailable');
+        return undefined;
+      });
     try {
       return await (target
         ? detectSelected(
@@ -62,12 +71,7 @@ export function registerAgentAccessDetectionRoutes(
             target,
             reply,
             observeDsh,
-            async (ref) =>
-              (await observeV2(ref)) ??
-              adapters?.observeOfficial?.(ref, lifetime.signal, refresh).catch(() => {
-                request.log.warn({ ref }, 'Official Agent adapter inspection unavailable');
-                return undefined;
-              }),
+            async (ref) => (await observeV2(ref)) ?? observeOfficial(ref),
           )
         : detectForMembers(
             discover(resolveActiveProjectRoot(), refresh).catch(() => {
@@ -77,6 +81,7 @@ export function registerAgentAccessDetectionRoutes(
             observeDsh(),
             adapters?.inventory.snapshot({ currentOnly: true }),
             observeV2,
+            observeOfficial,
           ));
     } finally {
       lifetime.close();
@@ -88,16 +93,31 @@ export function registerAgentAccessDetectionRoutes(
     dshDiscovery: Promise<Awaited<ReturnType<OfficialDshAdapter['observe']>> | undefined>,
     inventory: ReturnType<PluginInventoryStore['snapshot']> | undefined,
     observeV2: (ref: AdapterRef) => Promise<AdapterObservation>,
+    observeOfficial: (ref: AdapterRef) => Promise<OfficialObservation>,
   ) {
-    const [native, observed, snapshot] = await Promise.all([nativeDiscovery, dshDiscovery, inventory]);
+    const [native, observed, snapshot, agy] = await Promise.all([
+      nativeDiscovery,
+      dshDiscovery,
+      inventory,
+      adapters?.readOfficialAgyMemberAdapter?.(),
+    ]);
+    const agyObservation = agy && (await observeOfficial(agy));
+    const agyCurrent =
+      agy &&
+      agyObservation &&
+      agyObservation.binding.pluginInstanceId === agy.binding.pluginInstanceId &&
+      agyObservation.binding.packageDigest === agy.binding.packageDigest &&
+      agyObservation.binding.lifecycleRevision === agy.binding.lifecycleRevision;
+
     const ownsDesktop = observed?.ownsDesktop ?? (await adapter.ownsDesktop());
     const nativeCandidates = (native?.runtimes ?? []).filter(
       (item) => !ownsDesktop || !('dshDesktop' in item && item.dshDesktop),
     );
     const refs = adapters && snapshot ? registeredRefs(adapters.access, snapshot.instances) : [];
-    const probes = await Promise.all(
+    const probes: { id: string; result: AdapterObservation | OfficialObservation }[] = await Promise.all(
       refs.map(async (ref) => ({ id: sessionImplementationKey(ref), result: await observeV2(ref) })),
     );
+    if (agy && agyCurrent) probes.push({ id: agy.ref, result: agyObservation });
     const partialFailures: { id: string }[] = ownsDesktop && !observed?.candidate ? [{ id: dshDesktopAdapterRef }] : [];
     const adapterCandidates = probes.flatMap(({ id, result }) => {
       const row = result?.candidates[0];
@@ -108,7 +128,8 @@ export function registerAgentAccessDetectionRoutes(
       return [
         {
           id,
-          label: row.label,
+          label: id === agy?.ref ? agy.name : row.label,
+          ...(id === agy?.ref ? { agyCarriers: agy.agyCarriers } : {}),
           clientId: 'acp',
           installed: row.state.status !== 'not-installed',
           models: [],

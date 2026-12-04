@@ -19,15 +19,18 @@ export function memberRuntimeTools(
   form?: HubCatEditorFormState,
 ): RuntimeChoice[] {
   const pluginTools: RuntimeChoice[] = libraries.flatMap((library) =>
-    library.clients.map((client) => ({
-      id: client.ref,
-      label: client.name,
-      // Preserve the account and local history routes of the OpenCode client.
-      clientId: client.ref === 'plugin:official.agent-opencode/opencode' ? 'opencode' : 'acp',
-      installed: client.available,
-      models: [],
-      acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] },
-    })),
+    library.clients
+      .filter((client) => !client.agyCarriers || !runtimes.some(({ id }) => id === client.ref))
+      .map((client) => ({
+        id: client.ref,
+        label: client.name,
+        // Preserve the account and local history routes of the OpenCode client.
+        clientId: client.ref === 'plugin:official.agent-opencode/opencode' ? 'opencode' : 'acp',
+        installed: client.available,
+        models: [],
+        ...(client.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
+        acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] },
+      })),
   );
   const tools = [
     ...runtimes,

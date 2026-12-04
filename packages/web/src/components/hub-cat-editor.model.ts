@@ -338,7 +338,10 @@ export function filterAccounts(
         profile.clientId === 'google' &&
         profile.authType === 'oauth' &&
         !profile.syntheticNative &&
-        profile.agy?.storage === 'cli_file',
+        !profile.baseUrl &&
+        (client === 'acp'
+          ? profile.agy?.storage === 'cli_file'
+          : !profile.agy && !Object.keys(profile.envVars ?? {}).length),
     );
   // F161: Generic ACP is a transport, not tied to any provider family.
   // Any account (oauth or api_key, any client family) can supply credentials to the ACP carrier.

@@ -5,11 +5,13 @@ import { join, resolve } from 'node:path';
 import { parseAgentAdapterDetection } from '@clowder-ai/agent-contract';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
+import type { SessionImplementationRegistry } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import type { ModulePluginRuntime } from '../../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { PluginPackageProvenance } from '../../host-inventory/types.js';
 import {
   agyAdapter,
+  agyAdapterRef,
   codexAdapter,
   kimiAdapter,
   matchesOfficialAgyNativeSource,
@@ -183,5 +185,46 @@ export function createOfficialNativeAdapterDetection(
     if (!detection.success) return;
     const candidates = detection.data.candidates.filter(({ id }) => id === ref.contributionId);
     return { candidates, binding: { ...ref, pluginInstanceId, packageDigest, lifecycleRevision } };
+  };
+}
+
+/** Expose only the AGY carriers the current, verified package can execute. */
+export function createOfficialAgyMemberReader(
+  inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
+  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'operationActivationSignal'>,
+  registry: Pick<SessionImplementationRegistry, 'has'> | undefined,
+) {
+  return async () => {
+    if (!registry?.has(agyAdapter)) return;
+    const authority = await inventory.readCurrentAuthority(agyAdapter.pluginId);
+    const instance = authority?.instance;
+    const record = authority?.packageRecord;
+    if (
+      instance?.lifecycleState !== 'installed' ||
+      instance.activationState !== 'enabled' ||
+      instance.runtimeState !== 'healthy' ||
+      record?.pluginId !== agyAdapter.pluginId ||
+      record.packageDigest !== instance.packageDigest
+    )
+      return;
+    const { pluginInstanceId, packageDigest, lifecycleRevision } = instance;
+    const officialAcp =
+      process.platform === 'win32' && matchesOfficialSavedAgyAcpSource(record.provenance, packageDigest);
+    if (!officialAcp && !matchesOfficialAgyNativeSource(record.provenance, packageDigest)) return;
+    if (
+      runtime.agentAdapterV1(pluginInstanceId, packageDigest)?.id !== agyAdapter.contributionId ||
+      runtime.operationActivationSignal(pluginInstanceId)?.aborted !== false ||
+      !registry.has(agyAdapter)
+    )
+      return;
+    return {
+      ...agyAdapter,
+      id: agyAdapter.contributionId,
+      ref: agyAdapterRef,
+      name: record.manifest?.name ?? 'AGY',
+      available: true,
+      agyCarriers: officialAcp ? (['native', 'acp'] as const) : (['native'] as const),
+      binding: { pluginInstanceId, packageDigest, lifecycleRevision },
+    } as const;
   };
 }

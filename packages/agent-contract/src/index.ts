@@ -471,6 +471,7 @@ export const agentAccessDetectionSchema = z.object({
       command: z.string().optional(),
       startupArgs: z.array(z.string()).optional(),
       agyCarrier: z.enum(['native', 'acp']).optional(),
+      agyCarriers: z.array(z.enum(['native', 'acp'])).optional(),
       readiness: z
         .object({
           status: z.enum(['login_required', 'configured', 'unknown', 'not_installed']),

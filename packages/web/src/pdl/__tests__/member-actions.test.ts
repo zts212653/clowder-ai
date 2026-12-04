@@ -524,7 +524,7 @@ it('writes member changes with revision and account-derived service tier, withou
   expect(writes).toEqual([]);
 });
 
-it('selects only managed Google AGY OAuth for the exact adapter and reads the saved Owner binding back', async () => {
+it('separates managed Native OAuth from personal ACP OAuth and reads the saved Owner binding back', async () => {
   const ref = 'plugin:official.agent-agy/agy';
   const managed = {
     ...profiles[0],
@@ -537,7 +537,7 @@ it('selects only managed Google AGY OAuth for the exact adapter and reads the sa
   const native = { ...managed, id: 'agy-native', syntheticNative: true };
   const wrongClient = { ...managed, id: 'agy-wrong-client', clientId: 'openai' };
   const wrongAuth = { ...managed, id: 'agy-key', authType: 'api_key' };
-  const google = { ...profiles[0], id: 'google-native', clientId: 'google' };
+  const google = { ...profiles[0], id: 'google-personal', clientId: 'google', builtin: false };
   const original = vi.mocked(apiFetch).getMockImplementation();
   if (!original) throw new Error('Missing Owner fixture');
   vi.mocked(apiFetch).mockImplementation((url, init) =>
@@ -557,7 +557,7 @@ it('selects only managed Google AGY OAuth for the exact adapter and reads the sa
   expect(client?.accounts).not.toContain(managed.id);
   const googleClient = meta.clients.find((row) => row.id === 'google');
   expect(googleClient?.accounts).toContain(managed.id);
-  expect(googleClient).toHaveProperty(['accountsByAgentProvider', ref], [managed.id]);
+  expect(googleClient).toHaveProperty(['accountsByAgentProvider', ref], [google.id]);
   const form = {
     ...initialState(cats[0]),
     catId: 'agy-fixture',

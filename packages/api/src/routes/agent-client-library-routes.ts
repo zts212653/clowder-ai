@@ -16,6 +16,7 @@ import {
   readAgentProviderConfiguration,
 } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import type { createOfficialAgyMemberReader } from '../domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
 import {
   readAgentClientLibraryConfiguration,
   resolveAgentClientLibrary,
@@ -54,6 +55,7 @@ export function registerAgentClientLibraryRoutes(
     configuration: Pick<PluginRuntimeConfigurationPort, 'readConfig'>;
     registry: SessionImplementationRegistry;
     agentAdapters?: ReturnType<typeof createAgentAdapterAccess>;
+    readOfficialAgyMemberAdapter?: ReturnType<typeof createOfficialAgyMemberReader>;
     projectRoot?: () => string;
     probe?: typeof probeRuntimeCatalog;
   },
@@ -198,9 +200,27 @@ export function registerAgentClientLibraryRoutes(
   app.get('/api/agent-providers', async (request, reply) => {
     const access = requirePluginOwnerLocalAccess(request, 'read');
     if ('error' in access) return pluginAccessError(reply, access);
-    const snapshot = await input.inventory.snapshot({ currentOnly: true });
+    const [snapshot, agy] = await Promise.all([
+      input.inventory.snapshot({ currentOnly: true }),
+      input.readOfficialAgyMemberAdapter?.(),
+    ]);
     const libraries = [];
     for (const instance of snapshot.instances.filter((instance) => instance.lifecycleState === 'installed')) {
+      if (
+        agy?.binding.pluginInstanceId === instance.pluginInstanceId &&
+        agy.binding.packageDigest === instance.packageDigest &&
+        agy.binding.lifecycleRevision === instance.lifecycleRevision
+      ) {
+        libraries.push({
+          pluginId: agy.pluginId,
+          presets: [],
+          configurationKey: null,
+          clients: [
+            { id: agy.id, name: agy.name, ref: agy.ref, available: agy.available, agyCarriers: agy.agyCarriers },
+          ],
+        });
+        continue;
+      }
       const record = snapshot.packages.find((record) => record.packageDigest === instance.packageDigest);
       if (!record?.manifest) continue;
       const pluginName = record.manifest.name;
