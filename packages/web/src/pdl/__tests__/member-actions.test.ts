@@ -599,6 +599,57 @@ it('separates managed Native OAuth from personal ACP OAuth and reads the saved O
     acpAgentProvider: ref,
     accountRef: managed.id,
   });
+
+  const unbound = {
+    ...cats[0],
+    clientId: 'acp',
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    accountRef: undefined,
+    defaultModel: 'gemini-native',
+    cli: { command: 'agy', outputFormat: 'stream-json' as const, effort: 'high' },
+    acp: { command: 'plugin-agent', startupArgs: [], transport: 'stdio' as const },
+  };
+  await saveMember(
+    { ...initialState(unbound), configurationSource: 'managed_account', acpAgentProvider: ref, accountRef: managed.id },
+    unbound,
+    unbound.configurationRevision,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    accountRef: managed.id,
+    agentProvider: ref,
+    configurationSource: 'managed_account',
+  });
+  expect(writes.at(-1)?.body).not.toHaveProperty('cli');
+  expect(writes.at(-1)?.body).not.toHaveProperty('defaultModel');
+
+  const savedGoogle = {
+    ...unbound,
+    clientId: 'google',
+    agyProfile: {
+      enabled: true,
+      carrier: 'acp' as const,
+      profileId: 'browser-fixture',
+      model: unbound.defaultModel,
+      trustedWorkspaces: ['/test/project'],
+      autoApprove: false,
+    },
+    acp: { command: 'agy', startupArgs: ['acp'], transport: 'stdio' as const },
+  };
+  await saveMember(
+    {
+      ...initialState(savedGoogle),
+      configurationSource: 'managed_account',
+      acpAgentProvider: ref,
+      accountRef: google.id,
+    },
+    savedGoogle,
+    savedGoogle.configurationRevision,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({ accountRef: google.id, agentProvider: ref });
+  expect(writes.at(-1)?.body).not.toHaveProperty('cli');
+  expect(writes.at(-1)?.body).not.toHaveProperty('acp');
+  expect(writes.at(-1)?.body).not.toHaveProperty('agyProfile');
 });
 
 it('does not advance the member revision when client settings fail, and does not rewrite the member for client-only changes', async () => {

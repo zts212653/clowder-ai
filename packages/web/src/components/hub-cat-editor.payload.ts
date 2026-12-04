@@ -203,9 +203,11 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
   const mcpSupportPatch = { mcpSupport: form.mcpSupport };
   const cliCarrier = usesCliCarrier(form);
   const agyNativeCarrier = usesAgyNative(form);
+  const officialAgyAdapter =
+    form.carrier === 'acp' && form.acpAgentProvider === agyAdapterRef && (form.clientId === 'acp' || usesAgyAcp(form));
   const trimmedCliEffort = trimText(form.cliEffort);
   const cliFields: Record<string, unknown> = {};
-  if ((cliCarrier || agyNativeCarrier || nativeTool) && trimmedCliEffort.length > 0) {
+  if ((cliCarrier || agyNativeCarrier || officialAgyAdapter || nativeTool) && trimmedCliEffort.length > 0) {
     cliFields.effort = trimmedCliEffort;
   } else if (cat?.cli?.effort) {
     cliFields.effort = null as null;
