@@ -296,7 +296,6 @@ async function ensureAcpPool(
     },
     spawn.antigravity ? { ...acpConfig, supportsMultiplexing: false, rejectActiveSessionLease: true } : acpConfig,
     () => {
-      const agyProfileHome = process.platform === 'win32' ? spawn.antigravity?.profileHome : undefined;
       const clientCfg = {
         command: bootstrap.command,
         args: bootstrap.args,
