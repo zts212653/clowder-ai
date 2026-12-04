@@ -1708,8 +1708,8 @@
       "label": "改动",
       "health": "健康",
       "driftHint": {
-        "true": "runtime 领先 main {0} · 落后 {1}\nruntime {2} · main {3}",
-        "false": "与 main 的偏离未知"
+        "true": "runtime 领先基准 {0} · 落后 {1}\nruntime {2} · 基准 {3}",
+        "false": "与基准分支的偏离未知"
       },
       "group": {
         "staged": "已暂存",
