@@ -1514,18 +1514,21 @@ export class RedisMessageStore {
     if (!(ledgerStore instanceof RedisQueueLedgerStore) || !ledgerStore.usesRedisClient(this.redisAdmissionIdentity)) {
       throw new Error('Redis message admission requires the matching Redis Queue ledger');
     }
+    const threadId = input.threadId ?? DEFAULT_THREAD_ID;
     const messageId = input.reservedId ?? generateSortableId(input.timestamp);
     const entries = [...buildAdmission(messageId)];
     for (const entry of entries) {
       assertQueueLedgerEntry(entry);
       if (
-        entry.threadId !== (input.threadId ?? DEFAULT_THREAD_ID) ||
+        entry.threadId !== threadId ||
         entry.payload.sourceRecordId !== messageId ||
         entry.payload.messageId !== messageId
       ) {
         throw new Error('Queue admission row must be bound to its exact message identity');
       }
     }
+    // Initialize the thread ledger before its first v2 row can enter the legacy migration.
+    await ledgerStore.ensureThreadMigrated(threadId);
     const result = await this.appendWithReservedId(
       prepareQueueLedgerMessageAdmission(input, messageId, entries),
       messageId,
