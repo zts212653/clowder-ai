@@ -10,7 +10,7 @@
 
 import { createReadStream } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { sliceUnicodeSafe } from '../../../../utils/unicode-safe-slice.js';
 import { normalizeTranscriptEvent } from './TranscriptEventEnvelope.js';
@@ -75,12 +75,13 @@ export interface HandoffDigestResult {
 
 export interface TranscriptReaderOptions {
   dataDir: string;
+  recoverPendingSeal?: (sessionId: string) => Promise<boolean>;
 }
 
 export class TranscriptReader {
   private readonly dataDir: string;
 
-  constructor(opts: TranscriptReaderOptions) {
+  constructor(private readonly opts: TranscriptReaderOptions) {
     this.dataDir = opts.dataDir;
   }
 
@@ -299,9 +300,10 @@ export class TranscriptReader {
         // Search digests
         if (scope === 'digests' || scope === 'both') {
           try {
-            const digestContent = await readFile(join(sessionDir, 'digest.extractive.json'), 'utf-8');
-            const digestText = digestContent.toLowerCase();
-            if (digestText.includes(needle) && !(await this.hasPendingSeal(sessionDir))) {
+            const digestContent = (await this.hasPendingSeal(sessionDir))
+              ? ''
+              : await readFile(join(sessionDir, 'digest.extractive.json'), 'utf-8');
+            if (digestContent.toLowerCase().includes(needle)) {
               const digest = JSON.parse(digestContent);
               hits.push({
                 score: 1.0,
@@ -544,18 +546,19 @@ export class TranscriptReader {
 
   /** A pending reseal reads the published prefix together with its accepted live suffix. */
   async hasCompleteArchive(sessionId: string, threadId: string, catId: string): Promise<boolean> {
-    if (!(await this.hasTranscript(sessionId, threadId, catId))) return false;
-    return !(await this.hasPendingSeal(this.sessionDir(threadId, catId, sessionId)));
+    if (await this.hasPendingSeal(this.sessionDir(threadId, catId, sessionId))) return false;
+    return this.hasTranscript(sessionId, threadId, catId);
   }
 
   private async hasPendingSeal(directory: string): Promise<boolean> {
     try {
       await stat(join(directory, '.seal-pending'));
-      return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw error;
     }
+    if (!this.opts.recoverPendingSeal) return true;
+    return !(await this.opts.recoverPendingSeal(basename(directory)).catch(() => false));
   }
 
   private async readIndex(sessionDir: string): Promise<TranscriptIndex | null> {

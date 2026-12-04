@@ -21,7 +21,7 @@
 
 import { createHmac, randomBytes } from 'node:crypto';
 import { renameSync, rmSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { createTranscriptReadDiagnostics } from '../../../../infrastructure/transcript-read-diagnostics.js';
@@ -52,6 +52,34 @@ import {
  * After this many rounds it stops and keeps the live file and append state.
  */
 const MAX_SEAL_ROUNDS = 3;
+
+interface SealTailLine {
+  offset: number;
+  line: string;
+}
+
+/** Restore the failed tail at its original byte boundaries, consuming any copies subsequently written to live. */
+function restoreSealTail(bytes: Buffer, tail: SealTailLine[]): string[] {
+  const lines: string[] = [];
+  const restored = new Map<string, number>();
+  let offset = 0;
+  const copyDisk = (end: number) => {
+    for (const line of bytes.subarray(offset, end).toString('utf8').split('\n')) {
+      if (!line) continue;
+      const count = restored.get(line) ?? 0;
+      if (count) restored.set(line, count - 1);
+      else lines.push(line);
+    }
+    offset = end;
+  };
+  for (const entry of [...tail].sort((a, b) => a.offset - b.offset)) {
+    copyDisk(Math.min(entry.offset, bytes.length));
+    lines.push(entry.line);
+    restored.set(entry.line, (restored.get(entry.line) ?? 0) + 1);
+  }
+  copyDisk(bytes.length);
+  return lines;
+}
 
 export interface TranscriptSessionInfo {
   sessionId: string;
@@ -138,6 +166,7 @@ export class TranscriptWriter {
   private readonly indexStride: number;
   /** sessionId → append order and the events whose live lines are not written yet. */
   private readonly appendLogs = new Map<string, LiveAppendLog>();
+  private readonly sealing = new Map<string, Promise<void>>();
   private contentDigestKey?: Promise<Buffer>;
 
   constructor(opts: TranscriptWriterOptions) {
@@ -340,31 +369,38 @@ export class TranscriptWriter {
   }
 
   /** Read a transcript source in append order. A missing file has no events. */
-  private async readEventsFromFile(sessionDir: string, name: string): Promise<BufferedEvent[] | undefined> {
+  private async readEventsFromFile(
+    sessionDir: string,
+    name: string,
+    tail?: SealTailLine[],
+  ): Promise<BufferedEvent[] | undefined> {
+    let lines: string[];
     try {
-      const content = await readFile(join(sessionDir, name), 'utf-8');
-      const events: BufferedEvent[] = [];
-      for (const line of content.split('\n')) {
-        if (!line.trim()) continue;
-        try {
-          const envelope = normalizeTranscriptEvent(JSON.parse(line));
-          if (!envelope) continue;
-          events.push({
-            // The number recorded with the line; appendUnwrittenEvents matches on it, then renumbers.
-            eventNo: envelope.eventNo,
-            timestamp: envelope.t,
-            ...(envelope.invocationId !== undefined ? { invocationId: envelope.invocationId } : {}),
-            event: envelope.event,
-          });
-        } catch {
-          // Skip malformed lines
-        }
-      }
-      return events;
+      const path = join(sessionDir, name);
+      lines = tail?.length ? restoreSealTail(await readFile(path), tail) : (await readFile(path, 'utf-8')).split('\n');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!tail?.length) return undefined;
+      lines = restoreSealTail(Buffer.alloc(0), tail);
     }
+    const events: BufferedEvent[] = [];
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const envelope = normalizeTranscriptEvent(JSON.parse(line));
+        if (!envelope) continue;
+        events.push({
+          // The number recorded with the line; appendUnwrittenEvents matches on it, then renumbers.
+          eventNo: envelope.eventNo,
+          timestamp: envelope.t,
+          ...(envelope.invocationId !== undefined ? { invocationId: envelope.invocationId } : {}),
+          event: envelope.event,
+        });
+      } catch {
+        // Skip malformed lines
+      }
+    }
+    return events;
   }
 
   /**
@@ -377,7 +413,18 @@ export class TranscriptWriter {
    * Prepare all files asynchronously. Only a stable revision becomes canonical.
    * When appends keep arriving, readers recover from disk until seal is retried.
    */
-  async flush(
+  flush(
+    session: TranscriptSessionInfo,
+    sealTimestamps?: { createdAt: number; sealedAt: number; sealReason?: string },
+  ): Promise<void> {
+    const current = this.sealing.get(session.sessionId);
+    if (current) return current;
+    const operation = this.flushOnce(session, sealTimestamps).finally(() => this.sealing.delete(session.sessionId));
+    this.sealing.set(session.sessionId, operation);
+    return operation;
+  }
+
+  private async flushOnce(
     session: TranscriptSessionInfo,
     sealTimestamps?: { createdAt: number; sealedAt: number; sealReason?: string },
   ): Promise<void> {
@@ -389,27 +436,60 @@ export class TranscriptWriter {
       // Establish the read boundary before opening either source: even a transient
       // read error on a reopened session must leave its durable live suffix visible.
       await mkdir(sessionDir, { recursive: true });
-      await writeFile(join(sessionDir, '.seal-pending'), '');
-      // The live file holds every written event, pre-restart ones included; the
-      // watch holds the appends that were not written before this read.
-      const [liveEvents, previous] = await Promise.all([
-        this.readEventsFromFile(sessionDir, 'events.live.jsonl'),
-        this.readEventsFromFile(sessionDir, 'events.jsonl'),
-      ]);
-      for (let round = 0; round < MAX_SEAL_ROUNDS; round += 1) {
-        const revision = log.revision;
-        const active = appendUnwrittenEvents(liveEvents ?? [], watch.entries);
-        if (active.length === 0) {
-          rmSync(join(sessionDir, '.seal-pending'), { force: true });
-          this.forgetAppendLog(session.sessionId, log);
-          return;
-        }
-        // Restoring an already sealed session reuses its ID. A retry can also see
-        // the same line in both files, so preserve counted overlaps in order.
-        const events = previous?.length ? appendAfterPublishedEvents(previous, active) : active;
-        if (await this.publish(session, sessionDir, events, log, revision, sealTimestamps)) return;
+      const marker = join(sessionDir, '.seal-pending');
+      let saved: SealTailLine[] = [];
+      try {
+        await writeFile(marker, '', { flag: 'wx' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const content = await readFile(marker, 'utf8');
+        if (content) saved = JSON.parse(content) as SealTailLine[];
       }
-      throw new Error('Transcript seal is still receiving appends');
+      try {
+        const [liveEvents, previous] = await Promise.all([
+          this.readEventsFromFile(sessionDir, 'events.live.jsonl', saved),
+          this.readEventsFromFile(sessionDir, 'events.jsonl'),
+        ]);
+        for (let round = 0; round < MAX_SEAL_ROUNDS; round += 1) {
+          const revision = log.revision;
+          const active = appendUnwrittenEvents(liveEvents ?? [], watch.entries);
+          if (active.length === 0) {
+            rmSync(join(sessionDir, '.seal-pending'), { force: true });
+            this.forgetAppendLog(session.sessionId, log);
+            return;
+          }
+          // Restoring an already sealed session reuses its ID. A retry can also see
+          // the same line in both files, so preserve counted overlaps in order.
+          const events = previous?.length ? appendAfterPublishedEvents(previous, active) : active;
+          if (await this.publish(session, sessionDir, events, log, revision, sealTimestamps)) return;
+        }
+        throw new Error('Transcript seal is still receiving appends');
+      } catch (error) {
+        // A partial seal is terminal in the session store. Keep the unwritten tail
+        // with its marker so a new process can reconstruct it after the live lock clears.
+        await log.drained();
+        const known = new Set(saved.map((row) => row.line));
+        const missing = log.unwritten().filter((entry) => !known.has(entry.line));
+        if (missing.length) {
+          const offset =
+            missing[0].retryFrom?.size ??
+            (await stat(join(sessionDir, 'events.live.jsonl')).then(
+              (entry) => entry.size,
+              (err: NodeJS.ErrnoException) => {
+                if (err.code === 'ENOENT') return 0;
+                throw err;
+              },
+            ));
+          const staged = `${marker}.${randomBytes(8).toString('hex')}.tmp`;
+          try {
+            await writeFile(staged, JSON.stringify([...saved, ...missing.map(({ line }) => ({ offset, line }))]));
+            renameSync(staged, marker);
+          } finally {
+            await unlink(staged).catch(() => {});
+          }
+        }
+        throw error;
+      }
     } finally {
       watch.close();
     }
@@ -477,7 +557,13 @@ export class TranscriptWriter {
       renameSync(index, join(sessionDir, 'index.json'));
       renameSync(archive, join(sessionDir, 'events.jsonl'));
       if (sealTimestamps) renameSync(digest, join(sessionDir, 'digest.extractive.json'));
-      rmSync(join(sessionDir, 'events.live.jsonl'), { force: true });
+      // Once all three sealed artifacts exist, a leftover live copy is retired.
+      // A Windows handle may still deny delete after permitting the entire publication.
+      try {
+        rmSync(join(sessionDir, 'events.live.jsonl'), { force: true });
+      } catch (error) {
+        if (!sealTimestamps) throw error;
+      }
       rmSync(join(sessionDir, '.seal-pending'), { force: true });
       this.forgetAppendLog(session.sessionId, log);
       committed = true;

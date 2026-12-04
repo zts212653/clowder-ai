@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import nativeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -6,9 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { getEventAuditLog } from '../dist/domains/cats/services/orchestration/EventAuditLog.js';
+import { SessionSealer } from '../dist/domains/cats/services/session/SessionSealer.js';
 import { TranscriptReader } from '../dist/domains/cats/services/session/TranscriptReader.js';
 import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
 import { TranscriptInvocationReader } from '../dist/domains/cats/services/session/transcript-index/TranscriptInvocationReader.js';
+
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 
 // Appends for a session that is being sealed: request-generation lifecycle events fall back to
 // the sealing session, and PreCompact / unseal replacement seals do not wait for the invocation.
@@ -297,3 +303,180 @@ test('a restart keeps the full published prefix and only appends excess live cop
     [0, 1, 2, 3, 4, 5],
   );
 });
+
+for (const share of ['Delete', 'ReadWrite']) {
+  test(
+    `Windows partial seal recovers through a normal reader with ${share} sharing`,
+    { skip: process.platform !== 'win32' },
+    async (t) => {
+      const { root, writer } = await setUp(t, 'partial-seal');
+      const store = new SessionChainStore();
+      const record = store.create({ threadId: 'thread', catId: 'cat', userId: 'user', cliSessionId: 'cli' });
+      const session = { ...info, sessionId: record.id };
+      const args = [record.id, record.threadId, record.catId];
+      const sealer = new SessionSealer(store, writer);
+      t.mock.method(getEventAuditLog(), 'append', async () => {});
+      let hooks = 0;
+      sealer.registerPostSealHook(async () => {
+        hooks++;
+      });
+      writer.appendEvent(session, { type: 'text', content: 'A' }, 'inv');
+      await writer.drainPendingWrites(record.id);
+      const directory = join(root, 'threads', session.threadId, session.catId, 'sessions', record.id);
+      const holder = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "$ErrorActionPreference='Stop'; $f=[IO.File]::Open($env:TRANSCRIPT_LOCK_FILE,'Open','Read',$env:TRANSCRIPT_SHARE); " +
+            "[Console]::WriteLine('locked'); [void][Console]::ReadLine(); $f.Dispose()",
+        ],
+        {
+          env: { ...process.env, TRANSCRIPT_LOCK_FILE: join(directory, 'events.live.jsonl'), TRANSCRIPT_SHARE: share },
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'inherit'],
+        },
+      );
+      const closed = once(holder, 'close');
+      // A fresh writer has none of the first owner's buffered events.
+      const restartedSealer = new SessionSealer(store, new TranscriptWriter({ dataDir: root }));
+      const reader = new TranscriptReader({
+        dataDir: root,
+        recoverPendingSeal: (id) => restartedSealer.recoverPendingTranscript(id),
+      });
+      try {
+        assert.equal(
+          await Promise.race([once(holder.stdout, 'data').then(([s]) => String(s).trim()), closed]),
+          'locked',
+        );
+        writer.appendEvent(session, { type: 'text', content: 'B' }, 'inv');
+        await writer.drainPendingWrites(record.id);
+        assert.equal((await sealer.requestSeal({ sessionId: record.id, reason: 'manual' })).accepted, true);
+        const sealed = await sealer.finalize({ sessionId: record.id });
+        assert.deepEqual(sealed, { sealed: true, clean: share === 'ReadWrite' });
+        assert.equal(store.get(record.id).status, 'sealed');
+        if (share === 'ReadWrite') {
+          // Archive, index and digest published successfully even while live cannot be deleted.
+          assert.ok(await reader.readDigest(...args));
+        } else {
+          assert.equal(await reader.readDigest(...args), null);
+        }
+      } finally {
+        holder.stdin.end('\n');
+        await closed;
+      }
+      const [events, digest] = await Promise.all([reader.readAllEvents(...args), reader.readDigest(...args)]);
+      assert.deepEqual(
+        events.map((e) => e.event.content),
+        ['A', 'B'],
+      );
+      assert.equal(digest.time.sealedAt, store.get(record.id).sealedAt);
+      assert.equal(JSON.parse(await fs.readFile(join(directory, 'index.json'), 'utf8')).eventCount, 2);
+      assert.equal(hooks, 1);
+      await assert.rejects(fs.stat(join(directory, '.seal-pending')), { code: 'ENOENT' });
+    },
+  );
+}
+
+test('a reader shares the in-flight transcript publication after finalize times out', async (t) => {
+  const { root, writer } = await setUp(t, 'timed-out-publish');
+  const store = new SessionChainStore();
+  const record = store.create({ threadId: 'thread', catId: 'cat', userId: 'user', cliSessionId: 'cli' });
+  const session = { ...info, sessionId: record.id };
+  t.mock.method(getEventAuditLog(), 'append', async () => {});
+  const sealer = new SessionSealer(store, writer, undefined, undefined, undefined, { finalizeTimeoutMs: 100 });
+  const reader = new TranscriptReader({
+    dataDir: root,
+    recoverPendingSeal: (id) => sealer.recoverPendingTranscript(id),
+  });
+  writer.appendEvent(session, { type: 'text', content: 'A' }, 'inv');
+  await writer.drainPendingWrites(record.id);
+  await sealer.requestSeal({ sessionId: record.id, reason: 'manual' });
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const joined = Promise.withResolvers();
+  const operations = [];
+  const originalFlush = writer.flush.bind(writer);
+  t.mock.method(writer, 'flush', (...args) => {
+    const operation = originalFlush(...args);
+    operations.push(operation);
+    if (operations.length === 2) joined.resolve();
+    return operation;
+  });
+  const writing = t.mock.method(fs, 'writeFile', async (path, ...rest) => {
+    if (String(path).includes('.events.')) {
+      entered.resolve();
+      await release.promise;
+    }
+    return original.writeFile(path, ...rest);
+  });
+  syncBuiltinESMExports();
+  try {
+    const sealing = sealer.finalize({ sessionId: record.id });
+    await entered.promise;
+    assert.deepEqual(await sealing, { sealed: true, clean: false });
+    const whileStuck = reader.readDigest(record.id, record.threadId, record.catId);
+    await joined.promise;
+    assert.equal(await whileStuck, null);
+    release.resolve();
+    await operations[0];
+    assert.ok(await reader.readDigest(record.id, record.threadId, record.catId));
+    assert.equal(operations[0], operations[1]);
+  } finally {
+    release.resolve();
+    writing.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const firstLanded of ['partial UTF-8', 'complete line']) {
+  test(`restarted seal restores two failure boundaries in order after a ${firstLanded}`, async (t) => {
+    const { root, writer } = await setUp(t, 'two-tail-boundaries');
+    const store = new SessionChainStore();
+    const record = store.create({ threadId: 'thread', catId: 'cat', userId: 'user', cliSessionId: 'cli' });
+    store.update(record.id, { status: 'sealed', sealedAt: 2 });
+    const sealer = new SessionSealer(store, writer);
+    const reader = new TranscriptReader({
+      dataDir: root,
+      recoverPendingSeal: (id) => sealer.recoverPendingTranscript(id),
+    });
+    const directory = reader.getSessionDir(record.threadId, record.catId, record.id);
+    await fs.mkdir(directory, { recursive: true });
+    const line = (content, eventNo) =>
+      JSON.stringify({
+        v: 1,
+        t: 1,
+        threadId: record.threadId,
+        catId: record.catId,
+        sessionId: record.id,
+        invocationId: 'inv',
+        eventNo,
+        event: { type: 'text', content },
+      });
+    const a = Buffer.from(line('A', 0) + '\n');
+    const b = Buffer.from(line('B猫', 1));
+    const landed = firstLanded === 'partial UTF-8' ? b.subarray(0, b.indexOf('猫') + 1) : b;
+    // After the first restart D was written in full, before E and F hit the second lock.
+    const live = Buffer.concat([a, landed, Buffer.from('\n' + line('D', 0) + '\n')]);
+    await fs.writeFile(join(directory, 'events.live.jsonl'), live);
+    await fs.writeFile(
+      join(directory, '.seal-pending'),
+      JSON.stringify([
+        { offset: a.length, line: b.toString() },
+        { offset: a.length, line: line('C', 2) },
+        { offset: live.length, line: line('E', 1) },
+        { offset: live.length, line: line('F', 2) },
+      ]),
+    );
+    const events = await reader.readAllEvents(record.id, record.threadId, record.catId);
+    assert.deepEqual(
+      events.map((row) => row.event.content),
+      ['A', 'B猫', 'C', 'D', 'E', 'F'],
+    );
+    assert.deepEqual(
+      events.map((row) => row.eventNo),
+      [0, 1, 2, 3, 4, 5],
+    );
+  });
+}
