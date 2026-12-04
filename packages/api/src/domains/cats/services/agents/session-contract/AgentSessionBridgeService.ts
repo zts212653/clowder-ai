@@ -113,6 +113,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
           }
         }
       }
+      if (signal.aborted) throw new SessionFailure('cancelled');
       return provider.openSession(
         {
           sessionId: host.sessionId,

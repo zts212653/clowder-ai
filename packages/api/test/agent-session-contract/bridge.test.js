@@ -285,6 +285,18 @@ test('pending native binding projects session_init, preserves frozen prompt, and
   assert.equal(provider.calls.open.length, 1);
 });
 
+test('abort before dispatch opens no provider session', async () => {
+  const { bridge, provider } = fixture();
+  const controller = new AbortController();
+  const run = collect(bridge.invoke('stop', options({ signal: controller.signal })));
+  controller.abort();
+  assert.deepEqual(
+    (await run).map(({ type, errorCode }) => [type, errorCode]),
+    [['done', 'cancelled']],
+  );
+  assert.equal(provider.calls.open.length, 0);
+});
+
 test('simultaneous first calls share open; active turn is busy without second start', async () => {
   const { bridge, provider } = fixture();
   provider.openGate = deferred();
