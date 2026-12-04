@@ -276,10 +276,18 @@ test('a cached Codex member reads its current preparation after hot enable', (t)
   const transport = Object.assign(async () => assert.fail('preparation does not launch the worker'), {
     captureInvocationOptionsFor: (role) => (enabled && role === 'astra' ? capture : undefined),
   });
-  const access = createAgentAdapterAccess({}, {
-    agentAdapter: () => ({ id: ref.contributionId, protocolVersion: 2, operations: ['openSession', 'startTurn', 'release'] }),
-    operationActivationSignal: () => new AbortController().signal,
-  }, () => transport);
+  const access = createAgentAdapterAccess(
+    {},
+    {
+      agentAdapter: () => ({
+        id: ref.contributionId,
+        protocolVersion: 2,
+        operations: ['openSession', 'startTurn', 'release'],
+      }),
+      operationActivationSignal: () => new AbortController().signal,
+    },
+    () => transport,
+  );
   t.after(access.registerSession({ instance }, registry));
   const provider = registry.resolve(ref, { catId: 'astra' });
   assert.equal(provider.captureInvocationOptions, undefined);
