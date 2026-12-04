@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -60,6 +62,22 @@ function createDeps(overrides = {}) {
         ],
     },
   };
+}
+
+/** Make live appends of the given tool paths fail, as a full disk would. */
+function failLiveAppendsFor(t, paths) {
+  const originalAppend = fsPromises.appendFile;
+  t.mock.method(fsPromises, 'appendFile', async (target, data, ...rest) => {
+    if (String(target).endsWith('events.live.jsonl') && paths.some((path) => String(data).includes(`"${path}"`))) {
+      throw Object.assign(new Error('fixture disk full'), { code: 'ENOSPC' });
+    }
+    return originalAppend(target, data, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
 }
 
 function appendToolUse(transcriptWriter, session, toolName, path) {
@@ -210,7 +228,10 @@ describe('F232 live recent artifacts for active work in incremental context', ()
 
     appendToolUse(transcriptWriter, session, 'CustomEditTool', 'src/custom-op.ts');
 
-    assert.deepEqual(await transcriptWriter.getFilesTouched(session.id), [{ path: 'src/custom-op.ts', ops: [] }]);
+    assert.deepEqual(
+      await transcriptWriter.getFilesTouched(session.id, { threadId: session.threadId, catId: session.catId }),
+      [{ path: 'src/custom-op.ts', ops: [] }],
+    );
   });
 
   it('falls back to the caller-owned active session when another user owns the global active index', async () => {
@@ -380,8 +401,8 @@ describe('F232 live recent artifacts for active work in incremental context', ()
     assert.ok(paths.includes('src/after-restart.ts'), 'post-restart file in canonical transcript');
   });
 
-  it('flush preserves buffer events when live file is shorter due to failed disk writes', async () => {
-    const { readFile: fsReadFile, writeFile: fsWriteFile } = await import('node:fs/promises');
+  it('flush preserves events whose live append failed after a restart', async (t) => {
+    const { readFile: fsReadFile } = await import('node:fs/promises');
 
     const dataDir = mkdtempSync(join(tmpdir(), 'f232-flush-diskfail-'));
     tempDirs.push(dataDir);
@@ -399,28 +420,16 @@ describe('F232 live recent artifacts for active work in incremental context', ()
     appendToolUse(writer1, session, 'Edit', 'src/pre2.ts');
     await writer1.drainPendingWrites(session.id);
 
-    // Simulate restart
+    // Simulate restart; post2's live append fails (the best-effort caller swallows it).
     const writer2 = new TranscriptWriter({ dataDir });
-
-    // Post-restart: 2 events (both go to buffer + disk)
+    failLiveAppendsFor(t, ['src/post2.ts']);
     appendToolUse(writer2, session, 'Edit', 'src/post1.ts');
     appendToolUse(writer2, session, 'Edit', 'src/post2.ts');
     await writer2.drainPendingWrites(session.id);
 
-    // Simulate disk write failure: truncate last line from events.live.jsonl
-    // This mimics post2's disk append failing (best-effort catch swallowed the error)
-    // while the event remains in the in-memory buffer.
     const sessionDir = join(dataDir, 'threads', session.threadId, session.catId, 'sessions', session.id);
-    const liveFilePath = join(sessionDir, 'events.live.jsonl');
-    const content = await fsReadFile(liveFilePath, 'utf-8');
-    const lines = content.split('\n').filter((l) => l.trim());
-    assert.equal(lines.length, 4, 'live file should have 4 events before truncation');
-    // Remove last line (post2) — simulates its disk write having failed
-    await fsWriteFile(liveFilePath, `${lines.slice(0, 3).join('\n')}\n`, 'utf-8');
-
-    // State: liveEvents=3 [pre1, pre2, post1], buf=2 [post1, post2]
-    // Bug: liveEvents(3) > buf(2) → buf = liveEvents → loses post2
-    // Fix: merge → preserves post2 from buffer
+    const live = (await fsReadFile(join(sessionDir, 'events.live.jsonl'), 'utf-8')).split('\n').filter((l) => l.trim());
+    assert.equal(live.length, 3, 'post2 is not on disk');
 
     await writer2.flush(
       {
@@ -433,24 +442,14 @@ describe('F232 live recent artifacts for active work in incremental context', ()
       { createdAt: Date.now() - 1000, sealedAt: Date.now() },
     );
 
-    const eventsPath = join(sessionDir, 'events.jsonl');
-    const canonical = await fsReadFile(eventsPath, 'utf-8');
+    const canonical = await fsReadFile(join(sessionDir, 'events.jsonl'), 'utf-8');
     const eventLines = canonical.split('\n').filter((l) => l.trim());
-    const paths = eventLines.map((l) => JSON.parse(l).event?.toolInput?.path).filter(Boolean);
-
-    // All 4 events must be present in canonical transcript
-    assert.ok(paths.includes('src/pre1.ts'), 'pre-restart event 1 preserved');
-    assert.ok(paths.includes('src/pre2.ts'), 'pre-restart event 2 preserved');
-    assert.ok(paths.includes('src/post1.ts'), 'post-restart event 1 preserved');
-    assert.ok(
-      paths.includes('src/post2.ts'),
-      'post-restart event 2 (buffer-only after simulated disk failure) preserved',
-    );
-    assert.equal(eventLines.length, 4, 'exactly 4 events in canonical transcript');
+    const paths = eventLines.map((l) => JSON.parse(l).event?.toolInput?.path);
+    assert.deepEqual(paths, ['src/pre1.ts', 'src/pre2.ts', 'src/post1.ts', 'src/post2.ts']);
   });
 
-  it('flush merges pre-restart events even when buffer is longer than live file', async () => {
-    const { readFile: fsReadFile, writeFile: fsWriteFile } = await import('node:fs/promises');
+  it('flush keeps pre-restart lines when more post-restart appends failed than were written', async (t) => {
+    const { readFile: fsReadFile } = await import('node:fs/promises');
 
     const dataDir = mkdtempSync(join(tmpdir(), 'f232-flush-buf-longer-'));
     tempDirs.push(dataDir);
@@ -467,26 +466,17 @@ describe('F232 live recent artifacts for active work in incremental context', ()
     appendToolUse(writer1, session, 'Edit', 'src/pre-restart.ts');
     await writer1.drainPendingWrites(session.id);
 
-    // Simulate restart
+    // Simulate restart; post2 and post3 never reach the live file.
     const writer2 = new TranscriptWriter({ dataDir });
-
-    // Post-restart: 3 events (all go to buffer + disk)
+    failLiveAppendsFor(t, ['src/post2.ts', 'src/post3.ts']);
     appendToolUse(writer2, session, 'Edit', 'src/post1.ts');
     appendToolUse(writer2, session, 'Edit', 'src/post2.ts');
     appendToolUse(writer2, session, 'Edit', 'src/post3.ts');
     await writer2.drainPendingWrites(session.id);
 
-    // Simulate 2 disk write failures: truncate last 2 lines from events.live.jsonl
-    // Live file: [pre-restart, post1, post2, post3] → truncate to [pre-restart, post1]
-    // Buffer: [post1, post2, post3] (3 events)
-    // Now liveEvents(2) < buf(3) — row-count guard would skip merge entirely,
-    // losing pre-restart event even though it's on disk.
     const sessionDir = join(dataDir, 'threads', session.threadId, session.catId, 'sessions', session.id);
-    const liveFilePath = join(sessionDir, 'events.live.jsonl');
-    const content = await fsReadFile(liveFilePath, 'utf-8');
-    const lines = content.split('\n').filter((l) => l.trim());
-    assert.equal(lines.length, 4, 'live file should have 4 events before truncation');
-    await fsWriteFile(liveFilePath, `${lines.slice(0, 2).join('\n')}\n`, 'utf-8');
+    const live = (await fsReadFile(join(sessionDir, 'events.live.jsonl'), 'utf-8')).split('\n').filter((l) => l.trim());
+    assert.equal(live.length, 2, 'only pre-restart and post1 are on disk');
 
     await writer2.flush(
       {
@@ -499,17 +489,10 @@ describe('F232 live recent artifacts for active work in incremental context', ()
       { createdAt: Date.now() - 1000, sealedAt: Date.now() },
     );
 
-    const eventsPath = join(sessionDir, 'events.jsonl');
-    const canonical = await fsReadFile(eventsPath, 'utf-8');
+    const canonical = await fsReadFile(join(sessionDir, 'events.jsonl'), 'utf-8');
     const eventLines = canonical.split('\n').filter((l) => l.trim());
-    const paths = eventLines.map((l) => JSON.parse(l).event?.toolInput?.path).filter(Boolean);
-
-    // All 4 events must be present — pre-restart from disk, all post-restart from buffer
-    assert.ok(paths.includes('src/pre-restart.ts'), 'pre-restart event preserved from disk');
-    assert.ok(paths.includes('src/post1.ts'), 'post-restart event 1 preserved');
-    assert.ok(paths.includes('src/post2.ts'), 'post-restart event 2 preserved (buffer-only)');
-    assert.ok(paths.includes('src/post3.ts'), 'post-restart event 3 preserved (buffer-only)');
-    assert.equal(eventLines.length, 4, 'exactly 4 events in canonical transcript');
+    const paths = eventLines.map((l) => JSON.parse(l).event?.toolInput?.path);
+    assert.deepEqual(paths, ['src/pre-restart.ts', 'src/post1.ts', 'src/post2.ts', 'src/post3.ts']);
   });
 
   it('flush after restart with zero post-restart events still produces canonical transcript', async () => {

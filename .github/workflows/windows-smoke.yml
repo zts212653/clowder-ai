@@ -141,6 +141,15 @@ jobs:
           packages/api/test/memory/secret-scanner-review.test.js
           packages/api/test/memory/secret-scanner-collection.test.js
           packages/api/test/memory/collection-index-builder-security.test.js
+      - name: Windows transcript retention, file sharing and sealing
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          node --test --test-concurrency=1 --test-timeout=180000
+          test/transcript-live-append.test.js
+          test/transcript-live-append-failures.test.js
+          test/transcript-reader.test.js
+          test/transcript-seal-late-appends.test.js
+          test/transcript-seal-read-race.test.js
       - name: Managed Codex layout link diagnostic
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
