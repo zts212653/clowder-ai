@@ -77,7 +77,7 @@ import {
   withInvocationPluginMcpView,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { captureInvocationMcpSources } from '../../../../../config/capabilities/invoke-mcp-config.js';
-import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-codex-v2-oauth.js';
+import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
