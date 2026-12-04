@@ -407,6 +407,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const metadata: MessageMetadata = {
       ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }),
     };
+    if (this.input.provider.usesExecutionPreferences) {
+      metadata.model = options?.executionPreferences?.model || 'unknown';
+    }
     const signal = options?.signal ?? new AbortController().signal;
     let live: LiveTurn | undefined;
     let startMayHaveAccepted = false;

@@ -266,3 +266,26 @@ test('activation can retry cleanup if a cancelled launch failed to retire its ch
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(terminations, 2);
 });
+
+test('a cached Codex member reads its current preparation after hot enable', (t) => {
+  const ref = { pluginId: 'local.agent-codex-app-server-candidate', contributionId: 'codex-app-server' };
+  const instance = { pluginId: ref.pluginId, pluginInstanceId: 'codex-instance', packageDigest: 'fixture-digest' };
+  const registry = new SessionImplementationRegistry();
+  let enabled = false;
+  const capture = async () => ({ model: 'astra' });
+  const transport = Object.assign(async () => assert.fail('preparation does not launch the worker'), {
+    captureInvocationOptionsFor: (role) => (enabled && role === 'astra' ? capture : undefined),
+  });
+  const access = createAgentAdapterAccess({}, {
+    agentAdapter: () => ({ id: ref.contributionId, protocolVersion: 2, operations: ['openSession', 'startTurn', 'release'] }),
+    operationActivationSignal: () => new AbortController().signal,
+  }, () => transport);
+  t.after(access.registerSession({ instance }, registry));
+  const provider = registry.resolve(ref, { catId: 'astra' });
+  assert.equal(provider.captureInvocationOptions, undefined);
+  enabled = true;
+  assert.equal(registry.resolve(ref, { catId: 'astra' }), provider);
+  assert.equal(provider.captureInvocationOptions, capture);
+  enabled = false;
+  assert.equal(provider.captureInvocationOptions, undefined);
+});
