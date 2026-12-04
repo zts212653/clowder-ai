@@ -628,7 +628,10 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(saved['test.wb.condMulti#barB']).toEqual({ x: 130, y: 90 });
     });
 
-    it(`hands off dragging from the primary toolbar to .back-head when all multi-head toolbars disappear while preserving toolbar records (${themeId})`, async () => {
+    it.each([
+      'cover',
+      'main and cover',
+    ])(`keeps the drag on the foreground .back-head when all toolbars disappear (mounted in %s, ${themeId})`, async (mounts) => {
       const { w, evalIn, port, data } = await bootTheme(themeId);
       const pushVote = async (active: boolean) => {
         const project = (port.data.project ?? {}) as Record<string, unknown>;
@@ -658,12 +661,19 @@ describe('generic page: full layout contract across all PDL containers', () => {
             { type: 'frame', key: 'wb-cond-all-off', title: 'Cond All Off', src: 'https://example.invalid/app', tall: true },
           ],
         };
-        navOpen({ f: 'node:test.wb.condAllOff', into: 'shell', push: true, backLabel: true });
       `);
       await pushVote(true);
+      if (mounts === 'main and cover') {
+        evalIn(`navOpen({ f: 'node:test.wb.condAllOff', into: 'main', push: true, backLabel: true });`);
+      }
+      evalIn(`navOpen({ f: 'node:test.wb.condAllOff', into: 'shell', push: true, backLabel: true });`);
+      const coveredPrimary = w.document.querySelector(
+        '.layer-covered [data-view="test.wb.condAllOff"] > .chat-head',
+      ) as HTMLElement | null;
+      if (mounts === 'main and cover') expect(coveredPrimary).not.toBeNull();
 
-      const barA = w.document.getElementById('multiA') as HTMLElement | null;
-      const barB = w.document.getElementById('multiB') as HTMLElement | null;
+      const barA = w.document.querySelector('.cover-in #multiA') as HTMLElement | null;
+      const barB = w.document.querySelector('.cover-in #multiB') as HTMLElement | null;
       expect(barA).not.toBeNull();
       expect(barB).not.toBeNull();
 
@@ -679,8 +689,8 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(barA?.style.getPropertyValue('--drag-y')).toBe('20px');
 
       await pushVote(false);
-      expect(w.document.getElementById('multiA')).toBeNull();
-      expect(w.document.getElementById('multiB')).toBeNull();
+      expect(w.document.querySelector('.cover-in #multiA')).toBeNull();
+      expect(w.document.querySelector('.cover-in #multiB')).toBeNull();
       const backHead = w.document.querySelector('.cover-in > .back-head') as HTMLElement | null;
       expect(backHead).not.toBeNull();
       expect(backHead?.style.getPropertyValue('--drag-x')).toBe('30px');
@@ -691,6 +701,14 @@ describe('generic page: full layout contract across all PDL containers', () => {
       w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 120, clientY: 90 }));
       expect(backHead?.style.getPropertyValue('--drag-x')).toBe('110px');
       expect(backHead?.style.getPropertyValue('--drag-y')).toBe('80px');
+
+      if (coveredPrimary) {
+        expect(coveredPrimary.isConnected).toBe(true);
+        expect([
+          coveredPrimary.style.getPropertyValue('--drag-x'),
+          coveredPrimary.style.getPropertyValue('--drag-y'),
+        ]).not.toEqual(['110px', '80px']);
+      }
 
       const saved = JSON.parse(evalIn(`JSON.stringify(store.get('fullFloatPos', {}))`) as string);
       expect(saved['test.wb.condAllOff']).toEqual({ x: 110, y: 80 });

@@ -1024,25 +1024,22 @@ function clampFullFloat(el, p) {
   const minY = pad - baseT, maxY = Math.max(minY, hr.height - r.height - pad - baseT);
   return { x: Math.round(Math.min(maxX, Math.max(minX, p.x))), y: Math.round(Math.min(maxY, Math.max(minY, p.y))) };
 }
-function liveFullFloat(el, k, base) {
-  if (el && el.isConnected && !el.hidden) return { el: el, key: k };
-  if (!k && !base) return null;
+function ownsFullFloat(vw, drag) {
+  if (!vw || vw.dataset.view !== drag.base || vw.closest('.layer-covered, [inert]')) return false;
+  // A render can replace the whole view. A replacement in the same navigation container can resume the drag.
+  return vw === drag.view || (!drag.view?.isConnected && drag.container && vw.closest('[data-lc]')?.dataset.lc === drag.container);
+}
+function liveFullFloat(el, k, drag) {
+  if (el.isConnected && !el.hidden && ownsFullFloat(fullFloatView(el), drag)) return { el: el, key: k };
   const all = document.querySelectorAll(FULL_FLOAT_SEL);
-  for (let i = 0; i < all.length; i++) {
-    if (!all[i].hidden && fullFloatKey(all[i]) === k) return { el: all[i], key: k };
-  }
-  if (!base) return null;
-  /* 多栏全部隐藏/移除后退化出同一视图的返回栏时，允许把本次拖动交接给返回栏并切到视图键 base，保留各工具栏原记录 */
   let fallback = null;
   for (let i = 0; i < all.length; i++) {
-    const c = all[i];
-    if (c.hidden) continue;
-    const vw = fullFloatView(c);
-    if (!vw || vw.dataset.view !== base) continue;
-    if (c.classList.contains('chat-head')) return null;
-    if (c.classList.contains('back-head')) fallback = c;
+    const c = all[i], vw = fullFloatView(c);
+    if (c.hidden || !ownsFullFloat(vw, drag)) continue;
+    if (fullFloatKey(c) === k) return { el: c, key: k };
+    if (c.classList.contains('back-head') && !vw.querySelector(':scope > .chat-head:not([hidden])')) fallback = c;
   }
-  return fallback ? { el: fallback, key: base } : null;
+  return fallback ? { el: fallback, key: drag.base } : null;
 }
 function clearFullFloatStack(el) {
   el.style.removeProperty('--float-stack-x');
@@ -1164,19 +1161,20 @@ EDGE_DRAG.push({
       if (ox || oy) dragOffset(el, cur);
     }
     let last = cur;
-    FULL_FLOAT_ACTIVE = { base: base, key: activeKey, last: last };
+    const drag = { view: vw, base: base, container: vw?.closest('[data-lc]')?.dataset.lc, last: last };
+    FULL_FLOAT_ACTIVE = drag;
     return {
       move: function (e) {
-        const res = liveFullFloat(active, activeKey, base);
+        const res = liveFullFloat(active, activeKey, drag);
         if (!res) return;
         active = res.el; activeKey = res.key;
         last = clampFullFloat(active, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy });
         if (activeKey) FULL_FLOAT_POS[activeKey] = last;
-        FULL_FLOAT_ACTIVE = { base: base, key: activeKey, last: last };
+        drag.last = last;
         dragOffset(active, last);
       },
       end: function () {
-        const res = liveFullFloat(active, activeKey, base);
+        const res = liveFullFloat(active, activeKey, drag);
         FULL_FLOAT_ACTIVE = null;
         if (res) {
           active = res.el; activeKey = res.key;
@@ -1194,7 +1192,7 @@ function restoreFullFloat(el) {
   let p = k && FULL_FLOAT_POS[k];
   if (FULL_FLOAT_ACTIVE && el.classList.contains('back-head')) {
     const vw = fullFloatView(el);
-    if (vw && vw.dataset.view === FULL_FLOAT_ACTIVE.base && !vw.querySelector(':scope > .chat-head:not([hidden])')) p = FULL_FLOAT_ACTIVE.last;
+    if (ownsFullFloat(vw, FULL_FLOAT_ACTIVE) && !vw.querySelector(':scope > .chat-head:not([hidden])')) p = FULL_FLOAT_ACTIVE.last;
   }
   if (p) dragOffset(el, clampFullFloat(el, p));
 }
