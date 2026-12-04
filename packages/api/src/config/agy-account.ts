@@ -2,13 +2,11 @@ import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { AccountConfig } from '@cat-cafe/shared';
-import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveAccountWriteRoot } from './account-store-topology.js';
 import {
   areWin32DirectoriesAclPrivate,
   canonicalWin32Path,
-  escapePowerShellSingleQuotedLiteral,
   hardenWin32PrivateDirectoryAcl,
   hasOnlyControlledWin32Hardlinks,
   isControlledAgyOAuthAlias,
@@ -98,17 +96,4 @@ export function inspectAgyLogin(home: string): AgyLoginStatus {
   } catch {
     return 'unreadable';
   }
-}
-
-function shellQuote(value: string): string {
-  return process.platform === 'win32'
-    ? escapePowerShellSingleQuotedLiteral(value)
-    : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-/** Official remote/SSH auth selects the CLI's file store. No OS keychain setup or token transport. */
-export function agyLoginCommand(home: string): string | undefined {
-  const command = resolveCliCommand('agy');
-  if (!command) return undefined;
-  return `pnpm --dir ${shellQuote(findMonorepoRoot())} agy:account:login --home ${shellQuote(home)}`;
 }

@@ -3452,6 +3452,9 @@
     "add": "Add member"
   },
   "accounts": {
+    "agy": {"title": "AGY · Google OAuth"},
+    "kimi": {"title": "Kimi Code · OAuth"},
+    "nativeLogin": {"copy": "Copy login command", "command": "Official login command", "help": "Run this command in PowerShell on Windows or in a terminal on macOS/Linux. Finish sign-in on the official page. To cancel, press Ctrl+C. To try again, run the same command, then refresh here.", "noCommand": "The official CLI or the bundled login launcher is unavailable.", "refresh": "Refresh login status"},
     "editNote": "Edit account note",
     "detail": {
       "label": "Cats using this account",

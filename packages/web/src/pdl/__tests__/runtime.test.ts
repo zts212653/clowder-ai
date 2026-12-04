@@ -9325,3 +9325,91 @@ describe('console sidebar thread drops', () => {
     }
   });
 });
+
+it.each([
+  'sys:1',
+  'pkg:v2',
+])('opens and resumes official AGY and Kimi account login from settings in %s', async (theme) => {
+  const profiles: Record<string, unknown>[] = [];
+  const commandFor = (agent: string) =>
+    `& 'G:/fake app/node/node.exe' 'G:/fake app/scripts/${agent}-account-login.js' --home 'G:/fake data/${agent} owner'`;
+  const posts: unknown[] = [];
+  const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const { get, post } = port;
+    port.get = async (path, params) => {
+      if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+      if (path === '/api/accounts') return { providers: profiles.slice() };
+      if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+      return get(path, params);
+    };
+    port.post = async (path, params, body) => {
+      if (path !== '/api/accounts') return post(path, params, body);
+      posts.push(body);
+      const fields = body as { kimiOAuth?: boolean; displayName: string; clientId: string };
+      const kimi = fields.kimiOAuth === true;
+      const command = commandFor(kimi ? 'kimi' : 'agy');
+      const profile = {
+        id: kimi ? 'kimi-fixture' : 'agy-fixture',
+        displayName: fields.displayName,
+        clientId: fields.clientId,
+        authType: 'oauth',
+        models: [],
+        ...(kimi
+          ? { kimiManagedOAuth: true, kimiLoginReady: false, kimiLoginCommand: command }
+          : { agy: { storage: 'cli_file' }, agyLoginStatus: 'not_logged_in', agyLoginCommand: command }),
+      };
+      profiles.push(profile);
+      return { profile };
+    };
+  });
+  try {
+    const click = (selector: string) => {
+      const target = w.document.querySelector<HTMLButtonElement>(selector);
+      expect(target, selector).not.toBeNull();
+      target?.click();
+    };
+    const openMenu = () => {
+      if (theme === 'pkg:v2') {
+        const menu = w.document.querySelector<HTMLDetailsElement>('.account-add');
+        expect(menu).not.toBeNull();
+        if (menu && !menu.open) click('.account-add summary');
+      } else {
+        const label = w.eval("tc('accounts.add')");
+        click('button[aria-label="' + label + '"]');
+      }
+    };
+    w.eval('go("accounts")');
+    await w.__settled();
+    await vi.waitFor(() => expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null));
+    for (const agent of ['agy', 'kimi']) {
+      openMenu();
+      click('[data-act="' + agent + 'Open"]');
+      expect(w.document.getElementById(agent + '-note')).not.toBeNull();
+      w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.__settled();
+      expect(posts).toHaveLength(agent === 'agy' ? 0 : 1);
+      openMenu();
+      click('[data-act="' + agent + 'Open"]');
+      const input = w.document.getElementById(agent + '-note') as HTMLInputElement;
+      input.value = agent + ' QA';
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      click('form[data-form="dialog"] button[type="submit"]');
+      await w.__settled();
+      await vi.waitFor(() =>
+        expect(posts.at(-1)).toEqual({
+          displayName: agent + ' QA',
+          clientId: agent === 'agy' ? 'google' : 'kimi',
+          authType: 'oauth',
+          [agent + 'OAuth']: true,
+        }),
+      );
+      await vi.waitFor(() => expect(w.document.body.textContent).toContain(commandFor(agent)));
+      click('[data-act="nativeLoginRefresh"]');
+      await w.__settled();
+      expect(w.document.body.textContent).toContain(commandFor(agent));
+    }
+    expect(posts).toHaveLength(2);
+  } finally {
+    dom.window.close();
+  }
+}, 60_000);
