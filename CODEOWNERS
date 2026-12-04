@@ -31,7 +31,6 @@
 /packages/api/src/domains/cats/services/context/rich-block-rules.ts @zts212653
 /packages/api/src/domains/cats/services/context/StagingContent.ts @zts212653
 /packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts @zts212653
-/packages/api/src/domains/cats/services/agents/providers/l0-compiler.ts @zts212653
 /packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts @zts212653
 /packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts @zts212653
 /packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts @zts212653
