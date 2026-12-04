@@ -12,5 +12,9 @@ export function describeDshResumeFailure(data: unknown, servers: readonly { name
   }
   const access = /^(EACCES|EPERM|EBUSY):/.exec(detail);
   if (access) return `dsh_resume_file_access: 无法打开原会话文件（${access[1]}），已保留原历史。`;
+  if (/^no adapter registered for provider "[^"\r\n]{1,128}"$/.test(detail))
+    return 'dsh_resume_provider_unavailable: 原会话所用模型提供方未在当前成员启用，已保留原历史。';
+  if (/^pi-ai provider "[^"\r\n]{1,128}" has no configured model "[^"\r\n]{1,128}"$/.test(detail))
+    return 'dsh_resume_model_unavailable: 原会话所用模型未在当前成员配置，已保留原历史。';
   return 'dsh_resume_unclassified: 原会话恢复失败，已保留原历史。';
 }

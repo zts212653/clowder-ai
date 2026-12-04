@@ -93,7 +93,7 @@ export function registerQueueRoutingRecovery(
         lifecycle.reason === 'execution_binding_conflict'
       ) {
         const member = catRegistry.tryGet(targetCatId)?.config;
-        const adapter = member && resolveMemberSessionRef(member.agentProvider);
+        const adapter = member && resolveMemberSessionRef(member.agentProvider, undefined);
         if (adapter && 'pluginId' in adapter) remediation = { kind: 'check_session_plugin', pluginId: adapter.pluginId };
       } else if (
         lifecycle?.kind === 'response' && lifecycle.status === 'failed' &&
