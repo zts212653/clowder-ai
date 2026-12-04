@@ -1,10 +1,12 @@
 import { addAbortListener } from 'node:events';
+import { normalize } from 'node:path';
 import {
   type AgentAccessDetection,
   agentAccessModelCatalogSchema,
   parseAgentAdapterDetection,
 } from '@clowder-ai/agent-contract';
 import { dshDesktopL0Compatibility, findDshDesktopCommands } from '../../../utils/dsh-desktop-launch.js';
+import { pathsEqual } from '../../../utils/project-path.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
@@ -68,13 +70,14 @@ export function createOfficialDshAdapter({
       return instance;
   }
 
-  async function observe(signal: AbortSignal, refresh = false) {
+  async function observe(signal: AbortSignal, refresh = false, expectedCommand?: string) {
     signal.throwIfAborted();
     const instance = await trustedInstallation();
     if (!instance) return { ownsDesktop: false } as const;
     const desktop = await locateDesktop();
     signal.throwIfAborted();
-    if (!desktop.command) return { ownsDesktop: false } as const;
+    if (!desktop.command || (expectedCommand && !pathsEqual(normalize(desktop.command), normalize(expectedCommand))))
+      return { ownsDesktop: false } as const;
     if (instance.activationState !== 'enabled' || instance.runtimeState !== 'healthy')
       return { ownsDesktop: true } as const;
     const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);

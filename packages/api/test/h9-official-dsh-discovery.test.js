@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import Fastify from 'fastify';
@@ -190,6 +190,11 @@ test('a catalogue-installed V1 DSH Worker owns discovery and grants setup only w
     expectedDigest: digest,
   });
   await toggle(true);
+  const signal = new AbortController().signal;
+  const otherLauncher = await adapter.observe(signal, false, join(root, 'another-desktop', 'dsh.cmd'));
+  assert.deepEqual(otherLauncher, { ownsDesktop: false });
+  const normalizedLauncher = await adapter.observe(signal, false, dirname(command) + '/./dsh.cmd');
+  assert.equal(normalizedLauncher.candidate?.id, dshDesktopAdapterRef);
   const binding = await post(detect, { adapterRef: dshDesktopAdapterRef, refresh: true });
   assert.equal(binding.statusCode, 200, binding.payload);
   assert.equal(binding.json().adapterOrigin.packageDigest, digest);

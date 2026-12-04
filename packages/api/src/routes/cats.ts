@@ -3,11 +3,13 @@ import { auditL0Budget } from '../domains/cats/services/context/l0-budget-audit.
 import type { MemberCanonService } from '../domains/collaborative-content/asset-canon/member-service.js';
 import type { OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import { withTargetAliasMutation } from '../domains/plugin/manager/addressing/target-alias-mutation.js';
+import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
 import { registerDshSetupRoutes } from './dsh-setup-route.js';
 import { registerMemberCanonResponse } from './member-canon-response.js';
 import { registerDshMemberConnectionChecks } from './member-connection-check.js';
 import { dshLauncherProfileState, InvalidDshProfile } from './native-dsh-profile.js';
 import { discoverNativeRuntimesWithReadiness } from './native-runtimes.js';
+import { requestLifetime } from './plugin/plugin-webhook-forwarding-routes.js';
 import { registerRuntimeCatalogRoute } from './runtime-catalog-route.js';
 /**
  * Cats API Routes
@@ -1185,15 +1187,32 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
       try {
         const createRuntimeCatSerialized = async (input: Parameters<typeof createRuntimeCat>[1]) => {
           const result = await withRuntimeCatMutationLock(projectRoot, () =>
-            createOwnedRuntimeCat(projectRoot, { ...input, agentProvider: body.agentProvider }, receipt, () => {
+            createOwnedRuntimeCat(projectRoot, { ...input, agentProvider: body.agentProvider }, receipt, async () => {
+              if (body.configurationSource !== 'native_tool' || !('acp' in body) || !body.acp) return;
+              const acp = body.acp;
               if (
-                body.configurationSource === 'native_tool' &&
-                'acp' in body &&
-                body.acp &&
-                dshLauncherProfileState(body.acp.command, body.acp.startupArgs, projectRoot, body.env?.DSH_HOME) ===
-                  'acp_profile_invalid'
+                dshLauncherProfileState(acp.command, acp.startupArgs, projectRoot, body.env?.DSH_HOME) ===
+                'acp_profile_invalid'
               )
                 throw new InvalidDshProfile('DSH 的现有 ACP profile 无效，请先在客户端修复配置。');
+              const agentProvider = body.agentProvider === undefined ? acp.agentProvider : body.agentProvider;
+              if (
+                !opts.dshAdapter ||
+                agentProvider ||
+                acp.transport === 'httpstream' ||
+                !isDshLauncher(acp.command, acp.startupArgs) ||
+                !(await isManagedDshDesktopAcpStartup(projectRoot, acp.startupArgs, body.env?.DSH_HOME))
+              )
+                return;
+              const lifetime = requestLifetime(request, reply);
+              try {
+                const desktop = await opts.dshAdapter().observe(lifetime.signal, false, acp.command);
+                if (desktop.candidate && (await desktop.isCurrent()))
+                  throw new MemberCreateConflict('请重新检测客户端，选择 DSH Desktop 插件后再创建成员。');
+                lifetime.signal.throwIfAborted();
+              } finally {
+                lifetime.close();
+              }
             }),
           );
           body.catId = result.id;

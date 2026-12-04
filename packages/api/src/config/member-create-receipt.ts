@@ -48,12 +48,12 @@ function reserve(base: string, occupied: Set<string>, limit: number): string {
 const alias = (value: string) => `@${value.trim().replace(/^@/, '').toLowerCase()}`;
 
 /** Must run inside the catalog mutation/file lock. Member + receipt share one atomic rename. */
-export function createOwnedRuntimeCat(
+export async function createOwnedRuntimeCat(
   projectRoot: string,
   input: RuntimeCatInput,
   receipt?: Receipt,
-  validateNew?: () => void,
-): { id: string; replayed: boolean } {
+  validateNew?: () => Promise<void>,
+): Promise<{ id: string; replayed: boolean }> {
   const catalog = readRuntimeCatCatalog(projectRoot);
   const members = catalog.breeds.flatMap((b) => b.variants.map((v) => ({ id: v.catId ?? b.catId, variant: v })));
   const owned = receipt && members.find((m) => m.variant.creationReceipt?.requestHash === receipt.requestHash);
@@ -62,7 +62,7 @@ export function createOwnedRuntimeCat(
       throw new MemberCreateConflict('This creation request already belongs to a different configuration');
     return { id: String(owned.id), replayed: true };
   }
-  validateNew?.();
+  await validateNew?.();
   const registry = Object.values(catRegistry.getAllConfigs());
   const ids = new Set(
     [

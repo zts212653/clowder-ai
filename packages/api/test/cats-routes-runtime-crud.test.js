@@ -3825,6 +3825,90 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     assert.equal(reloaded.cats.find((cat) => cat.id === 'acp-deepseek').executionApproval, 'auto');
   });
 
+  it('POST /api/cats requires the ready official DSH Desktop adapter for managed startup', async () => {
+    const projectRoot = createMonorepoProjectRoot();
+    process.env.CAT_CAFE_CONFIG_ROOT = projectRoot;
+    process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
+    const command = join(projectRoot, 'desktop', 'dsh.cmd');
+    const memberId = '11111111-1111-4111-8111-111111111111';
+    const managedHome = join(projectRoot, '.cat-cafe', 'dsh-desktop', memberId);
+    const customHome = join(projectRoot, 'custom', memberId);
+    const bareHome = join(projectRoot, 'bare');
+    const observations = [];
+    let ready = false;
+
+    const app = (await import('fastify')).default();
+    await app.register((await import('../dist/routes/cats.js')).catsRoutes, {
+      dshAdapter: () => ({
+        async observe(_signal, _refresh, expectedCommand) {
+          observations.push(expectedCommand);
+          const ownsDesktop = expectedCommand === command;
+          if (!ready || !ownsDesktop) return { ownsDesktop };
+          return { ownsDesktop, candidate: { command }, isCurrent: async () => ready };
+        },
+      }),
+    });
+
+    const create = (catId, home, startupArgs, launcher = command) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/cats',
+        headers: {
+          'x-cat-cafe-user': 'codex',
+          'x-cat-cafe-onboarding-journey': 'dsh-route',
+          'idempotency-key': 'onboarding:dsh-route:cat:' + catId,
+        },
+        payload: {
+          catId,
+          name: catId,
+          displayName: catId,
+          roleDescription: 'ACP member',
+          color: { primary: '#0f172a', secondary: '#e2e8f0' },
+          mentionPatterns: ['@' + catId],
+          configurationSource: 'native_tool',
+          clientId: 'acp',
+          defaultModel: 'dsh',
+          env: { DSH_HOME: home },
+          acp: { command: launcher, startupArgs },
+        },
+      });
+    const startup = (home) => ['--profile', 'acp', '--patch', join(home, 'member-' + memberId + '.patch.yml')];
+    const profile = ['--profile', 'acp'];
+
+    try {
+      const first = await create('dsh-replayed-creation', bareHome, profile);
+      assert.equal(first.statusCode, 201, first.payload);
+      assert.deepEqual(observations, [command]);
+      ready = true;
+
+      const replay = await create('dsh-replayed-creation', bareHome, profile);
+      assert.equal(replay.statusCode, 200, replay.payload);
+      assert.equal(replay.json().idempotent, true);
+      assert.deepEqual(observations, [command]);
+
+      const before = readFileSync(join(projectRoot, '.cat-cafe', 'cat-catalog.json'), 'utf8');
+      const raw = await create('dsh-bare-creation', bareHome, profile);
+      const managed = await create('dsh-managed-creation', managedHome, startup(managedHome));
+      for (const rejection of [raw, managed]) {
+        assert.equal(rejection.statusCode, 409, rejection.payload);
+        assert.equal(rejection.json().code, 'member_creation_conflict');
+        assert.match(rejection.json().error, /DSH Desktop/);
+      }
+      assert.equal(readFileSync(join(projectRoot, '.cat-cafe', 'cat-catalog.json'), 'utf8'), before);
+      assert.deepEqual(observations, [command, command, command]);
+
+      const custom = await create('dsh-custom-creation', customHome, startup(customHome));
+      assert.equal(custom.statusCode, 201, custom.payload);
+      assert.deepEqual(observations, [command, command, command]);
+
+      const other = join(projectRoot, 'other', 'dsh.cmd');
+      const native = await create('dsh-other-creation', bareHome, profile, other);
+      assert.equal(native.statusCode, 201, native.payload);
+      assert.deepEqual(observations, [command, command, command, other]);
+    } finally {
+      await app.close();
+    }
+  });
   it('GET/PATCH /api/cats resolves ACP config from active project root, not CAT_TEMPLATE_PATH', async () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_CAFE_CONFIG_ROOT = projectRoot;

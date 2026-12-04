@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { stringify } from 'yaml';
@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { resolveInvokeCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
 import { buildChildEnv } from '../utils/cli-spawn.js';
 import { resolveDshDesktopLaunch } from '../utils/dsh-desktop-launch.js';
+import { pathsEqual } from '../utils/project-path.js';
 import { DSH_DESKTOP_RUNTIME } from './dsh-desktop-runtime.js';
 import { assertDshCopyPolicy } from './dsh-setup-copy-policy.js';
 
@@ -39,11 +40,36 @@ const stateSchema = z.object({
 });
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
+async function managedDesktopRoot(projectRoot: string) {
+  return join(await resolveInvokeCapabilityRoot(projectRoot), '.cat-cafe', 'dsh-desktop');
+}
+
+export async function isManagedDshDesktopAcpStartup(
+  projectRoot: string,
+  startupArgs: readonly string[],
+  home?: string,
+): Promise<boolean> {
+  const [flag, profile, patchFlag, patch] = startupArgs;
+  if (flag !== '--profile' || profile !== 'acp') return false;
+  if (startupArgs.length === 2) return true;
+  return Boolean(
+    startupArgs.length === 4 &&
+      patchFlag === '--patch' &&
+      patch &&
+      isAbsolute(patch) &&
+      home &&
+      isAbsolute(home) &&
+      /^member-[0-9a-f-]{36}\.patch\.yml$/i.test(basename(patch)) &&
+      z.string().uuid().safeParse(basename(home)).success &&
+      pathsEqual(dirname(resolve(patch)), resolve(home)) &&
+      pathsEqual(dirname(resolve(home)), await managedDesktopRoot(projectRoot)),
+  );
+}
+
 async function runtimeFile(source: DshDesktopSource) {
   const plan = resolveDshDesktopLaunch(source.command, []);
   if (!plan) throw Error('dsh_setup_custom_startup');
-  const root = await resolveInvokeCapabilityRoot(source.cwd);
-  const directory = join(root, '.cat-cafe', 'dsh-desktop');
+  const directory = await managedDesktopRoot(source.cwd);
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (lstatSync(directory).isSymbolicLink() || !lstatSync(directory).isDirectory())
     throw Error('dsh_setup_storage_invalid');
