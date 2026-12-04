@@ -35,6 +35,34 @@
 /packages/web/src/components/memory/ @zts212653
 /packages/web/src/components/growing/ @zts212653
 
+# Dedicated memory/life UI and shared contracts.
+/packages/web/src/components/rich/person-memory-proposal-source.ts @zts212653
+/packages/web/src/pdl/memory-message-proposals.tsx @zts212653
+/packages/web/src/pdl/profile-message-proposal.ts @zts212653
+/packages/web/src/hooks/matter-memory-events.ts @zts212653
+/packages/web/src/hooks/memory-changed.ts @zts212653
+/packages/web/src/hooks/useWatcher.ts @zts212653
+/packages/web/public/pdl-app/watcher.js @zts212653
+/packages/shared/src/types/*memory* @zts212653
+/packages/shared/src/types/*taste* @zts212653
+/packages/shared/src/types/growing* @zts212653
+/packages/shared/src/types/*auto-dream* @zts212653
+/packages/shared/src/types/*ball-custody* @zts212653
+/packages/shared/src/types/home-state* @zts212653
+/packages/shared/src/types/world* @zts212653
+
+# Dedicated MCP configuration, delivery and exposure contracts.
+/packages/api/src/config/capabilities/ @zts212653
+/packages/api/src/routes/capabilities.ts @zts212653
+/packages/api/src/routes/capabilities-mcp-write.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/acp/*mcp* @zts212653
+/packages/api/src/domains/cats/services/agents/providers/*mcp* @zts212653
+/packages/api/src/domains/cats/services/agents/invocation/tool-surface-telemetry.ts @zts212653
+/packages/shared/src/tool-surface-digest.ts @zts212653
+/packages/shared/src/types/capability.ts @zts212653
+/packages/shared/src/types/tool-surface-telemetry.ts @zts212653
+/packages/shared/src/types/plugin* @zts212653
+
 # MCP, the Host plugin framework, and cat prompts/skills.
 /packages/mcp-server/ @zts212653
 /packages/api/src/domains/plugin/ @zts212653
