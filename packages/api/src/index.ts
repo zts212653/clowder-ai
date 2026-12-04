@@ -5902,7 +5902,9 @@ async function initializeApi(
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Initial plugin shutdown failed');
   });
-  const { OFFICIAL_BUNDLED_MANIFESTS } = await import('./domains/plugin/official-catalog.js');
+  const { OFFICIAL_BUNDLED_CATALOG_ENTRIES, OFFICIAL_BUNDLED_MANIFESTS } = await import(
+    './domains/plugin/official-catalog.js'
+  );
   const { createHostOfficialPluginCatalog } = await import('./domains/plugin/manager/host-official-catalog.js');
   const { GitMarketplaceRepository } = await import(
     './domains/plugin/manager/marketplace/git-marketplace-repository.js'
@@ -6078,6 +6080,7 @@ async function initializeApi(
     runtime: pluginRuntime,
     managerRuntime: pluginManagerRuntime,
     catalog: pluginManagerCatalog,
+    bundledDefault: OFFICIAL_BUNDLED_CATALOG_ENTRIES.find(({ catalogId }) => catalogId === 'agent-access'),
     onFailure: (pluginId, error) => app.log.warn({ pluginId, err: error }, '[api] Initial plugin setup pending'),
   })
     .then((prepared) => prepared.activate())

@@ -97,6 +97,11 @@ import {
   runModuleTeardown,
 } from './module-plugin-teardown.js';
 
+// Exact bundled Agent Access 1.1.0 from the Windows Runtime frozen build (f4f14350b).
+// Existing installation records keep this digest; only the current build can be newly installed.
+const FROZEN_WINDOWS_AGENT_ACCESS_DIGEST =
+  'sha512-uSVrNVYdcdaZ1hk/QnPO+3/sy8RUmDu7q/xDWVkxQTHFcsAfH8lirTUJNi3Shxqw4EXQg1WoddjcSnLEktfodw==';
+
 /**
  * What the module at `runtime.entrypoint` must export by default.
  *
@@ -325,13 +330,16 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     const legacyAccess = packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID ? this.options.legacyAgentAccess : undefined;
     if (packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID) {
       const archive = BUNDLED_PACKAGE_ARCHIVES['agent-access'];
+      const acceptedDigest =
+        (packageRecord.packageDigest === archive?.packageDigest && packageRecord.version === archive.version) ||
+        (packageRecord.packageDigest === FROZEN_WINDOWS_AGENT_ACCESS_DIGEST && packageRecord.version === '1.1.0');
       if (
         !legacyAccess ||
         !archive ||
-        packageRecord.packageDigest !== archive.packageDigest ||
-        packageRecord.version !== archive.version ||
+        !acceptedDigest ||
         packageRecord.provenance?.kind !== 'catalog' ||
         packageRecord.provenance.catalogId !== archive.catalogId ||
+        packageRecord.provenance.dependencyClosure !== 'shipped' ||
         packageRecord.provenance.packageName !== '@clowder-ai/agent-access'
       )
         throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Agent Access requires the verified Host archive');
