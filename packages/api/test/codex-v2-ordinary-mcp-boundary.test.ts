@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex-v2-ordinary-mcp.js';
+
+test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
+  const credential = 'fixture-private-host-token';
+  const launch = projectCodexV2OrdinaryHttpMcp(
+    {
+      'cat-cafe-collab': {
+        url: 'http://127.0.0.1:8080/mcp/collab',
+        enabled: true,
+        http_headers: { 'x-invocation-id': 'fixture-invocation', 'x-callback-token': credential },
+        default_tools_approval_mode: 'approve',
+      },
+      'cat-cafe': { command: 'echo', args: ['disabled'], enabled: false },
+    },
+    ['EXISTING_EXCLUSION'],
+  );
+  assert.ok(!JSON.stringify(launch.config).includes(credential));
+  assert.deepEqual(launch.config.mcp_servers['cat-cafe-collab'], {
+    url: 'http://127.0.0.1:8080/mcp/collab',
+    enabled: true,
+    env_http_headers: {
+      'x-invocation-id': 'CLOWDER_CODEX_V2_MCP_HEADER_0',
+      'x-callback-token': 'CLOWDER_CODEX_V2_MCP_HEADER_1',
+    },
+    default_tools_approval_mode: 'approve',
+  });
+  assert.deepEqual(launch.env, {
+    CLOWDER_CODEX_V2_MCP_HEADER_0: 'fixture-invocation',
+    CLOWDER_CODEX_V2_MCP_HEADER_1: credential,
+  });
+  assert.deepEqual(launch.config.shell_environment_policy.exclude, [
+    'EXISTING_EXCLUSION',
+    'CLOWDER_CODEX_V2_MCP_HEADER_0',
+    'CLOWDER_CODEX_V2_MCP_HEADER_1',
+  ]);
+});
+
+test('refuses a materialization that needs to hand a private stdio environment or unowned env to the package', () => {
+  assert.throws(() =>
+    projectCodexV2OrdinaryHttpMcp({ external: { command: 'external-child', env: { SECRET: 'private' } } }, []),
+  );
+  assert.throws(() =>
+    projectCodexV2OrdinaryHttpMcp(
+      { external: { url: 'https://example.invalid', env_http_headers: { authorization: 'OPENAI_API_KEY' } } },
+      [],
+    ),
+  );
+});

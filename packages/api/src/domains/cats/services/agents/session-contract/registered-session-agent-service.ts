@@ -73,7 +73,12 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get captureInvocationOptions(): AgentService['captureInvocationOptions'] {
     const service = this.hostService();
-    return service?.captureInvocationOptions?.bind(service) ?? this.input.nativePreparation?.captureInvocationOptions;
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    return (
+      service?.captureInvocationOptions?.bind(service) ??
+      source?.captureInvocationOptions ??
+      this.input.nativePreparation?.captureInvocationOptions
+    );
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
     const service = this.hostService();
@@ -167,7 +172,9 @@ export class RegisteredSessionAgentService implements AgentService {
       implementationSnapshot: () => this.snapshot(binding),
       injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,
       captureInvocationOptions:
-        service?.captureInvocationOptions?.bind(service) ?? this.input.nativePreparation?.captureInvocationOptions,
+        service?.captureInvocationOptions?.bind(service) ??
+        source?.captureInvocationOptions ??
+        this.input.nativePreparation?.captureInvocationOptions,
       supportsToolExecutionPolicy:
         service?.supportsToolExecutionPolicy?.bind(service) ??
         this.input.nativePreparation?.supportsToolExecutionPolicy,

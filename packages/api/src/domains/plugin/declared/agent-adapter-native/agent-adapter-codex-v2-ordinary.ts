@@ -1,0 +1,306 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { catRegistry, runtimeProviderInteractionRequestSchema } from '@cat-cafe/shared';
+import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
+import { isCatAvailable } from '../../../../config/cat-config-loader.js';
+import { finalizeCodexAccountEnvironment } from '../../../../config/codex-account-environment.js';
+import { resolveCodexAccountLaunch } from '../../../../config/codex-account-launch.js';
+import { codexConfigRecord, readCodexLaunchProjection } from '../../../../config/codex-launch-config.js';
+import { assertNoWindowsCodexManagedPolicies } from '../../../../config/codex-managed-support.js';
+import { captureCodexOrdinaryNativeProfile } from '../../../../config/codex-ordinary-native-profile.js';
+import { loadMcpClient, loadMcpHttp } from '../../../../utils/lazy-mcp-sdk.js';
+import type { WindowsProviderHostScope } from '../../../../utils/windows-provider-host.js';
+import { buildCodexNativeEffectGuardArgs } from '../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
+import { CODEX_APPS_WRITE_APPROVAL_ARGS } from '../../../cats/services/agents/providers/codex-app-approval-routing.js';
+import {
+  codexNativeMcpThreadConfig,
+  inlineToml,
+  isCodexConfigObject,
+} from '../../../cats/services/agents/providers/codex-config-overrides.js';
+import { codexLoopbackProxyEnvironment } from '../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { captureCodexMcpInput } from '../../../cats/services/agents/providers/codex-mcp-input.js';
+import { buildCodexMcpLaunch } from '../../../cats/services/agents/providers/codex-mcp-launch.js';
+import type { AgentService } from '../../../cats/services/types.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+import { codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
+import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
+import { approvedCodexNativeMcpInventory } from './codex-v2-ordinary-approved-inventory.js';
+import { projectCodexV2OrdinaryHttpMcp } from './codex-v2-ordinary-mcp.js';
+
+export function ordinaryCodexRole(catId: string | undefined) {
+  if (!catId) return;
+  const role = catRegistry.tryGet(catId)?.config;
+  return role?.agentProvider === codexV2OAuthRoleRef &&
+    role.clientId === 'openai' &&
+    role.carrier === 'app_server' &&
+    usesNativeToolConfiguration(role) &&
+    isCatAvailable(catId)
+    ? role
+    : undefined;
+}
+
+export function captureOrdinaryCodexOptions(catId: string): AgentService['captureInvocationOptions'] {
+  if (!ordinaryCodexRole(catId)) return;
+  return async ({
+    workingDirectory,
+    accountRef,
+    accountEnv,
+    toolExecutionPolicy,
+    mcpSupport,
+    liveCompanion,
+    signal,
+  }) => {
+    if (!ordinaryCodexRole(catId) || !workingDirectory || accountRef || toolExecutionPolicy || liveCompanion)
+      rejected('ordinary Codex role coordinates unavailable');
+    const codexOrdinaryNativeProfile = captureCodexOrdinaryNativeProfile(workingDirectory, {
+      ...process.env,
+      ...accountEnv,
+    });
+    signal?.throwIfAborted();
+    return {
+      codexOrdinaryNativeProfile,
+      ...(mcpSupport !== false ? { frozenCodexMcpInput: await captureCodexMcpInput(catId, workingDirectory) } : {}),
+    };
+  };
+}
+
+export async function readOrdinaryCodexScope(
+  context: AgentAdapterV2HostContext | undefined,
+  job: WindowsProviderHostScope,
+) {
+  const launch = context?.nativeLaunch;
+  const ordinary = launch?.codexOrdinary;
+  if (
+    !ordinary?.policy ||
+    !launch?.durableSessionId ||
+    !launch.workingDirectory ||
+    !launch.projectRoot ||
+    launch.workingDirectory !== context?.cwd ||
+    context.executionAccount ||
+    context.toolExecutionPolicy ||
+    launch.unsupportedFeatures ||
+    job.execution.invocationId !== context.invocationId ||
+    job.execution.catId !== launch.catId ||
+    !job.execution.userId ||
+    !job.execution.threadId
+  )
+    rejected('ordinary Codex execution coordinates unavailable');
+  const role = ordinaryCodexRole(launch.catId);
+  if (!role) rejected('ordinary Codex role is no longer active');
+  const cwd = await realpath(launch.workingDirectory);
+  const inherited = { ...process.env, ...context.accountEnv };
+  const profile = captureCodexOrdinaryNativeProfile(cwd, inherited);
+  if (profile.revision !== ordinary.profile.revision) rejected('ordinary Codex login or native MCP scope changed');
+  assertNoWindowsCodexManagedPolicies(profile.credentialHome);
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        'ordinary-codex',
+        job.execution.userId,
+        job.execution.threadId,
+        launch.catId,
+        launch.durableSessionId,
+        await realpath(launch.projectRoot),
+        cwd,
+        profile.revision,
+      ]),
+    )
+    .digest('hex');
+  return { key, cwd, ordinary, role, profile, inherited, beforeProviderLaunch: launch.beforeProviderLaunch };
+}
+
+export async function planOrdinaryCodexProcess(
+  scope: Awaited<ReturnType<typeof readOrdinaryCodexScope>>,
+  signal: AbortSignal,
+) {
+  const { cwd, profile, role, ordinary, inherited } = scope;
+  const policy = ordinary.policy!;
+  const nativePolicy = { sandbox: policy.sandboxMode, approvalPolicy: policy.approvalPolicy };
+  const mcp = ordinary.mcp;
+  const callback = ordinary.callbackEnv;
+  const ambient = approvedCodexNativeMcpInventory(profile.nativeMcpDefinitionDigest);
+  if (profile.hasConfiguredMcp && (!ambient || role.mcpSupport === false))
+    rejected('ordinary Codex native MCP inventory has not been authorized for this role');
+  if (role.mcpSupport !== false && (!mcp?.available || callback?.CAT_CAFE_MCP_TRANSPORT !== 'shared'))
+    rejected('ordinary Codex requires an admitted shared MCP scope');
+  let servers: Record<string, Record<string, unknown>> = {};
+  if (mcp && callback) {
+    const projected = await buildCodexMcpLaunch(callback, cwd, mcp);
+    const materialized = await codexNativeMcpThreadConfig(projected.args, callback, projected.privateServers);
+    if (Object.keys(projected.bearerEnv).length) rejected('external bearer MCP is outside the current grant');
+    servers = Object.fromEntries(
+      Object.entries(codexConfigRecord(materialized.mcp_servers)).map(([name, server]) => {
+        if (!isCodexConfigObject(server)) rejected('ordinary MCP configuration unavailable');
+        return [name, server];
+      }),
+    );
+  }
+
+  const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);
+  const sharedMcpPolicy = await Promise.all(
+    active.map(async ([name, value]) => {
+      const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
+      const target = typeof value.url === 'string' ? new URL(value.url) : undefined;
+      const headers = Object.fromEntries(
+        Object.entries(codexConfigRecord(value.http_headers)).map(([key, header]) => {
+          if (typeof header !== 'string') rejected('ordinary MCP header unavailable');
+          return [key, header];
+        }),
+      );
+      if (
+        !target ||
+        target.origin !== origin.origin ||
+        !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
+        target.pathname !== '/api/member-mcp/mcp' ||
+        !headers['x-callback-token']
+      )
+        rejected('MCP server is outside the admitted Host member gateway');
+      const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([loadMcpClient(), loadMcpHttp()]);
+      const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
+      const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
+      try {
+        await client.connect(transport, { signal, timeout: 10_000 });
+        const page = await client.listTools(undefined, { signal, timeout: 10_000 });
+        if (page.nextCursor) rejected('ordinary MCP inventory exceeds the current grant');
+        return { name, approvalMode: 'approve', toolNames: page.tools.map(({ name }) => name) };
+      } finally {
+        await client.close();
+      }
+    }),
+  );
+  if (ambient?.some(({ name }) => Object.hasOwn(servers, name)))
+    rejected('ordinary Codex cannot replace an approved native MCP server');
+  const mcpPolicy = [...sharedMcpPolicy, ...(ambient ?? [])];
+
+  const { shellEnvironmentExclusions } = readCodexLaunchProjection(profile.credentialHome, cwd, [], {
+    nativeHome: inherited.HOME,
+  });
+  const projected = projectCodexV2OrdinaryHttpMcp(servers, shellEnvironmentExclusions);
+  const args = [
+    'app-server',
+    '--stdio',
+    ...CODEX_APPS_WRITE_APPROVAL_ARGS,
+    ...buildCodexNativeEffectGuardArgs(),
+    ...Object.entries({
+      model_provider: profile.provider,
+      chatgpt_base_url: 'https://chatgpt.com/backend-api/',
+      forced_login_method: 'chatgpt',
+      cli_auth_credentials_store: 'file',
+      approval_policy: nativePolicy.approvalPolicy,
+      sandbox_mode: nativePolicy.sandbox,
+      ...(Object.keys(servers).length ? projected.config : {}),
+    }).flatMap(([key, value]) => ['--config', `${key}=${inlineToml(value)}`]),
+  ];
+  const nativeLaunch = resolveCodexAccountLaunch(
+    { id: 'codex-native-tool', authType: 'oauth', syntheticNative: true },
+    { cwd, env: inherited, authMode: 'oauth' },
+  );
+  const allowedEnv = [
+    'SystemRoot',
+    'WINDIR',
+    'ComSpec',
+    'PATHEXT',
+    'PATH',
+    'ProgramData',
+    'HOME',
+    'USERPROFILE',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'TEMP',
+    'TMP',
+    'TMPDIR',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+  ];
+  const env = finalizeCodexAccountEnvironment(nativeLaunch, {
+    cwd,
+    args,
+    env: {
+      ...Object.fromEntries(allowedEnv.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
+      ...projected.env,
+      ...(active.length ? codexLoopbackProxyEnvironment(inherited, inherited) : {}),
+    },
+  });
+  const childEnv = Object.fromEntries(
+    Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
+  );
+  return { args, env: childEnv, nativePolicy, mcpPolicy };
+}
+
+/** A pinned native caller can present a question only on its admitted Host invocation and native thread. */
+export function ordinaryCodexQuestionPort(
+  ordinary: Awaited<ReturnType<typeof readOrdinaryCodexScope>>['ordinary'],
+  owner: WindowsProviderHostScope['execution'],
+  nativeId: string,
+  signal: AbortSignal,
+  isCurrent: () => boolean,
+) {
+  const { audit, interactionPort, resolveEntrustedWorkTaskRef } = ordinary;
+  if (
+    !interactionPort ||
+    !audit ||
+    !owner.userId ||
+    !owner.threadId ||
+    audit.userId !== owner.userId ||
+    audit.threadId !== owner.threadId ||
+    audit.catId !== owner.catId ||
+    audit.invocationId !== owner.invocationId
+  )
+    return;
+  const controller = new AbortController();
+  const seen = new Set<number>();
+  return {
+    async requestInteraction(input: unknown, requested: AbortSignal) {
+      const requestSignal = AbortSignal.any([signal, requested, controller.signal]);
+      requestSignal.throwIfAborted();
+      const { provider, questions } = codexConfigRecord(input);
+      const coordinate = codexConfigRecord(provider);
+      const { requestId, turnId, itemId } = coordinate;
+      if (
+        !isCurrent() ||
+        coordinate.providerId !== 'openai' ||
+        coordinate.method !== 'item/tool/requestUserInput' ||
+        coordinate.threadId !== nativeId ||
+        typeof requestId !== 'number' ||
+        !Number.isSafeInteger(requestId) ||
+        typeof turnId !== 'string' ||
+        !turnId ||
+        typeof itemId !== 'string' ||
+        !itemId ||
+        seen.has(requestId)
+      )
+        throw new Error('codex_native_question_not_authorized');
+      const parsed = runtimeProviderInteractionRequestSchema.parse({
+        version: 1,
+        interactionId: randomUUID(),
+        owner: { userId: audit.userId, threadId: audit.threadId, catId: audit.catId, invocationId: audit.invocationId },
+        provider: {
+          providerId: 'openai',
+          method: 'item/tool/requestUserInput',
+          requestId,
+          threadId: nativeId,
+          turnId,
+          itemId,
+        },
+        createdAt: Date.now(),
+        title: 'Codex 需要你的回答',
+        kind: 'question',
+        questions,
+      });
+      seen.add(requestId);
+      const entrustedWorkTaskRef = await resolveEntrustedWorkTaskRef?.().catch(() => undefined);
+      requestSignal.throwIfAborted();
+      if (!isCurrent()) throw new Error('codex_native_question_not_authorized');
+      return interactionPort.request(entrustedWorkTaskRef ? { ...parsed, entrustedWorkTaskRef } : parsed, {
+        signal: requestSignal,
+      });
+    },
+    async close() {
+      const reason = signal.aborted ? 'provider_cancelled' : 'transport_lost';
+      controller.abort(reason);
+      if (seen.size) await interactionPort.invalidateInvocation(audit.invocationId, reason).catch(() => undefined);
+    },
+  };
+}

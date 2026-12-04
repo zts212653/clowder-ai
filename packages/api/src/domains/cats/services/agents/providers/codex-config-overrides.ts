@@ -81,6 +81,30 @@ export function withoutCodexMcpAssignments(args: readonly string[]): string[] {
   return result;
 }
 
+export function toTomlString(value: string): string {
+  const escaped = value.replace(/[\u0000-\u001f\u007f"\\]/g, (char) => {
+    switch (char) {
+      case '\\':
+        return '\\\\';
+      case '"':
+        return '\\"';
+      case '\b':
+        return '\\b';
+      case '\t':
+        return '\\t';
+      case '\n':
+        return '\\n';
+      case '\f':
+        return '\\f';
+      case '\r':
+        return '\\r';
+      default:
+        return `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`;
+    }
+  });
+  return `"${escaped}"`;
+}
+
 /** Convert generated CLI assignments into the same config used by app-server. */
 export function codexConfigObjectFromArgs(args: readonly string[]): Record<string, unknown> {
   let config: Record<string, unknown> = {};
@@ -166,7 +190,7 @@ function transformCodexMcpConfig(
   return [...retained, '--config', `mcp_servers=${inlineToml(bound)}`];
 }
 
-function inlineToml(value: unknown): string {
+export function inlineToml(value: unknown): string {
   if (typeof value === 'string') return JSON.stringify(value);
   if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return String(value);
   if (Array.isArray(value)) return `[${value.map(inlineToml).join(',')}]`;

@@ -20,10 +20,29 @@ type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 function projectNativeLaunch(catId: string | undefined, options: HostOptions | undefined) {
   if (!catId || !options) return;
   const clientId = options.executionPreferences?.clientId;
-  if (!options.codexAccountLaunch && clientId !== 'anthropic' && clientId !== 'opencode') return;
+  if (
+    !options.codexAccountLaunch &&
+    !options.codexOrdinaryNativeProfile &&
+    clientId !== 'anthropic' &&
+    clientId !== 'opencode'
+  )
+    return;
   return {
     catId,
     descriptor: options.codexAccountLaunch,
+    ...(options.codexOrdinaryNativeProfile
+      ? {
+          codexOrdinary: {
+            profile: options.codexOrdinaryNativeProfile,
+            mcp: options.frozenCodexMcpInput,
+            policy: options.codexLaunchPolicy,
+            callbackEnv: options.callbackEnv,
+            audit: options.auditContext,
+            interactionPort: options.runtimeInteractionPort,
+            resolveEntrustedWorkTaskRef: options.resolveEntrustedWorkTaskRef,
+          },
+        }
+      : {}),
     durableSessionId: options.hostSessionId,
     projectRoot: options.executionAccountProjectRoot,
     credentialVersion: options.codexGatewayCredentialVersion,

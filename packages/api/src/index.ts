@@ -7636,10 +7636,25 @@ async function initializeApi(
         metadata.clientId === 'openai' &&
         binding.catConfig?.agentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
       ) {
+        const codexV2 = await import('./domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-canary.js');
+        const authority = await pluginRuntime.inventoryStore.readCurrentAuthority(codexV2.codexV2CanaryPluginId);
+        const digest = authority?.instance.packageDigest;
+        if (
+          authority?.instance.lifecycleState !== 'installed' ||
+          authority.instance.activationState !== 'enabled' ||
+          authority.instance.configReadiness !== 'ready' ||
+          (digest !== codexV2.codexV2ImportArchiveDigest &&
+            digest !== codexV2.codexV2OAuthArchiveDigest &&
+            digest !== codexV2.codexV2OrdinaryArchiveDigest) ||
+          authority.packageRecord?.packageDigest !== digest
+        )
+          throw new Error('Update the Codex adapter before importing history');
         const { prepareCodexV2F322Import } = await import(
           './domains/plugin/declared/agent-adapter-native/agent-adapter-codex-v2-f322.js'
         );
-        return prepareCodexV2F322Import(binding, metadata, () => agentRegistry.get(input.catId).implementationSnapshot?.());
+        return prepareCodexV2F322Import(binding, metadata, () =>
+          agentRegistry.get(input.catId).implementationSnapshot?.(),
+        );
       }
       return binding.hostExecutionBoundary;
     },

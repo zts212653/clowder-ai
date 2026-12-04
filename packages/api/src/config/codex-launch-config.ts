@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -158,6 +159,8 @@ export function readCodexLaunchProjection(
   layers: CodexLaunchConfigLayer[];
   requirements: Record<string, unknown>;
   hasConfiguredMcp: boolean;
+  nativeMcpDefinitionDigest: string;
+  shellEnvironmentExclusions: readonly string[];
 } {
   const nativeHome = options.nativeHome ?? process.env.HOME ?? homedir();
   let nativeProfile: string | undefined;
@@ -192,8 +195,15 @@ export function readCodexLaunchProjection(
   const legacyProfile = typeof selection.profile === 'string' ? selection.profile : undefined;
   const layers: CodexLaunchConfigLayer[] = [];
   let hasConfiguredMcp = false;
+  let nativeMcpConfig: Record<string, unknown> = {};
+  let shellEnvironmentExclusions: string[] = [];
   const add = (kind: CodexLaunchConfigLayer['kind'], source: string, baseDir: string, raw: Record<string, unknown>) => {
-    hasConfiguredMcp ||= Object.keys(codexConfigRecord(raw.mcp_servers)).length > 0;
+    const mcp = codexConfigRecord(raw.mcp_servers);
+    hasConfiguredMcp ||= Object.keys(mcp).length > 0;
+    nativeMcpConfig = merge(nativeMcpConfig, mcp);
+    const exclude = codexConfigRecord(raw.shell_environment_policy).exclude;
+    if (Array.isArray(exclude) && exclude.every((name) => typeof name === 'string'))
+      shellEnvironmentExclusions = exclude;
     const selected = codexSensitiveProjection(raw);
     layers.push({ kind, source, baseDir, config: normalizeSqliteLayer(selected, baseDir, nativeHome) });
   };
@@ -269,6 +279,10 @@ export function readCodexLaunchProjection(
     layers,
     requirements,
     hasConfiguredMcp: hasConfiguredMcp || Object.keys(codexConfigRecord(rawRequirements.mcp_servers)).length > 0,
+    nativeMcpDefinitionDigest: createHash('sha256')
+      .update(JSON.stringify(merge(nativeMcpConfig, codexConfigRecord(rawRequirements.mcp_servers))))
+      .digest('hex'),
+    shellEnvironmentExclusions,
   };
 }
 export function readCodexLaunchConfig(

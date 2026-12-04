@@ -25,6 +25,7 @@ type Ref = { pluginId: string; contributionId: string };
 type AccountSlot = { operator: string; ref: string; dataRoot: string };
 interface TransportInvoke
   extends Pick<HostSessionImplementation, 'sessionLifetime' | 'windowsProviderHosts' | 'usesSessionInstructions'> {
+  readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
   (
     action: AgentAdapterOperation,
     params: Record<string, unknown>,
@@ -40,7 +41,10 @@ export type ResolveAgentAdapterV2Transport = (
     action: AgentAdapterOperation,
     params: Record<string, unknown>,
     signal: AbortSignal,
-    nativeRuntime?: Pick<AgentAdapterNativeRuntime, 'openProcess' | 'inspect'>,
+    nativeRuntime?: Pick<
+      AgentAdapterNativeRuntime,
+      'openProcess' | 'inspect' | 'authorizeAccount' | 'requestInteraction'
+    >,
   ) => Promise<unknown>,
 ) => TransportInvoke | undefined;
 type DiscoveryTransport = { transport: TransportInvoke; signal: AbortSignal };
@@ -140,13 +144,33 @@ export function createAgentAdapterAccess(
           action === 'openSession' || action === 'startTurn'
             ? nativeRuntime?.openProcess?.bind(nativeRuntime)
             : undefined;
-        return runtime.invoke(instance.pluginInstanceId, action, params, {
-          signal,
-          nativeRuntime: inspect ? { inspect } : openProcess ? { openProcess } : undefined,
-        });
+        const authorizeAccount =
+          action === 'openSession' ? nativeRuntime?.authorizeAccount?.bind(nativeRuntime) : undefined;
+        const requestInteraction =
+          action === 'startTurn' ? nativeRuntime?.requestInteraction?.bind(nativeRuntime) : undefined;
+        const port = inspect
+          ? { inspect }
+          : openProcess || authorizeAccount || requestInteraction
+            ? {
+                ...(openProcess ? { openProcess } : {}),
+                ...(authorizeAccount
+                  ? {
+                      authorizeAccount: (proof: string, requested: AbortSignal) =>
+                        authorizeAccount(proof, AbortSignal.any([signal, requested])),
+                    }
+                  : {}),
+                ...(requestInteraction
+                  ? {
+                      requestInteraction: (request: unknown, requested: AbortSignal) =>
+                        requestInteraction(request, AbortSignal.any([signal, requested])),
+                    }
+                  : {}),
+              }
+            : undefined;
+        return runtime.invoke(instance.pluginInstanceId, action, params, { signal, nativeRuntime: port });
       });
       if (!transport) return;
-      const { sessionLifetime, windowsProviderHosts, usesSessionInstructions } = transport;
+      const { sessionLifetime, windowsProviderHosts, usesSessionInstructions, captureInvocationOptionsFor } = transport;
       const ref = { pluginId: instance.pluginId, contributionId: declaration.id };
       const providers = new Map<string, HostSessionImplementation>();
       const unregister = registry.register(
@@ -163,6 +187,7 @@ export function createAgentAdapterAccess(
             ...(sessionLifetime ? { sessionLifetime } : {}),
             ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
             ...(usesSessionInstructions === true ? { usesSessionInstructions } : {}),
+            ...(captureInvocationOptionsFor ? { captureInvocationOptions: captureInvocationOptionsFor(catId) } : {}),
           };
           providers.set(catId, provider);
           return provider;
