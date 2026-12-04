@@ -3,8 +3,25 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { scene, screenshots } from './f322-members-fixture.mjs';
 
-// Real Settings/Members editor and browser. HTTP is an isolated fixture; API persistence has its own Fastify test.
-test('Gemini Native entry saves an explicit isolated profile, survives reload, and keeps legacy CLI retired', async () => {
+const openFixtureA = (page) => page.locator('tr[data-cat-id="fixture-a"] button.member-name').click();
+const backToList = async (page) => {
+  await page.getByRole('button', { name: /^← (成员|Members)/ }).click();
+  await page.getByTestId('member-list-page').waitFor();
+};
+const sectionButton = (page, en, zh, label) => page.getByRole('button', { name: en ? label : zh, exact: true }).click();
+const saveButton = (page, en) =>
+  page.getByTestId('member-save-bar').getByRole('button', { name: en ? 'Save' : '保存', exact: true });
+
+async function setCustomModel(page, value, en = false) {
+  await page.getByRole('combobox', { name: en ? 'Model' : '模型', exact: true }).click();
+  await page.getByRole('button', { name: en ? 'Specify model…' : '手动指定模型…', exact: true }).click();
+  await page.getByRole('textbox', { name: en ? 'Custom model' : '自定义模型', exact: true }).fill(value);
+  await page.getByRole('button', { name: en ? 'Use' : '使用', exact: true }).click();
+}
+
+// Real SettingsShell, MemberListPage, MemberSettingsPage and browser.
+// HTTP is an isolated fixture; API persistence has its own Fastify test.
+test('Gemini Native entry saves an explicit isolated profile without trustedWorkspaces, survives reload, and keeps legacy CLI retired', async () => {
   const { context, page, state } = await scene(1440, false, false, false, {
     accounts: [
       {
@@ -21,26 +38,19 @@ test('Gemini Native entry saves an explicit isolated profile, survives reload, a
   try {
     Object.assign(state.cats[0], { clientId: 'google', accountRef: 'gemini', defaultModel: 'Gemini 3.8 Flash (High)' });
     await page.reload();
-    await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
-    await page.getByLabel('Transport', { exact: true }).selectOption('agy-native');
+    await openFixtureA(page);
+    await setCustomModel(page, 'gemini-3.8-flash-high');
+    await sectionButton(page, false, '高级接入', 'Advanced connection');
+    await page.getByLabel('接入方式', { exact: true }).selectOption('agy-native');
     await page.getByTestId('agy-native-settings').waitFor();
-    await page.getByLabel('Model', { exact: true }).fill('gemini-3.8-flash-high');
     await page.getByLabel('隔离 Profile ID', { exact: true }).fill('gemini38');
     await page.getByLabel('Profile 根目录', { exact: true }).fill('/isolated/profiles');
-    await page.getByRole('button', { name: /^(保存|重新保存)$/, exact: true }).click();
-    await page
-      .getByRole('alert')
-      .filter({ hasText: /批准工作区/ })
-      .waitFor();
-    assert.equal(state.writes.filter((write) => write.path.startsWith('/api/cats/')).length, 0);
-    if (screenshots) await page.screenshot({ path: path.join(screenshots, 'native-workspace-required.png') });
-    await page.getByLabel('批准工作区', { exact: true }).fill('/approved/workspace');
+    assert.equal(await page.getByLabel('批准工作区', { exact: true }).count(), 0);
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'native-ready.png') });
-    await page.getByRole('button', { name: /^(保存|重新保存)$/, exact: true }).click();
+    await saveButton(page, false).click();
     await page
-      .getByTestId('member-save-feedback')
       .getByRole('status')
-      .filter({ hasText: /^(已保存|Saved) ·/ })
+      .filter({ hasText: /已保存/ })
       .waitFor();
     const writes = state.writes.filter((write) => write.path === '/api/cats/fixture-a');
     assert.equal(writes.length, 1);
@@ -51,17 +61,19 @@ test('Gemini Native entry saves an explicit isolated profile, survives reload, a
       homeRoot: '/isolated/profiles',
       model: 'gemini-3.8-flash-high',
       autoApprove: false,
-      trustedWorkspaces: ['/approved/workspace'],
     });
     assert.equal(writes[0].body.agyProfile.nativeCodingGrant, undefined);
+    await backToList(page);
     await page.reload();
-    await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
-    assert.equal(await page.getByLabel('Transport', { exact: true }).inputValue(), 'agy-native');
-    assert.equal(await page.getByLabel('批准工作区', { exact: true }).inputValue(), '/approved/workspace');
+    await openFixtureA(page);
+    await sectionButton(page, false, '高级接入', 'Advanced connection');
+    assert.equal(await page.getByLabel('接入方式', { exact: true }).inputValue(), 'agy-native');
+    assert.equal(await page.getByLabel('隔离 Profile ID', { exact: true }).inputValue(), 'gemini38');
+    assert.equal(await page.getByLabel('批准工作区', { exact: true }).count(), 0);
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'native-saved.png') });
     assert.deepEqual(
       await page
-        .getByLabel('Transport', { exact: true })
+        .getByLabel('接入方式', { exact: true })
         .locator('option')
         .evaluateAll((options) => options.map((option) => option.value)),
       ['agy-native', 'agy-acp'],
@@ -71,7 +83,7 @@ test('Gemini Native entry saves an explicit isolated profile, survives reload, a
   }
 });
 
-test('official ACP is selectable with an isolated personal profile, accepts empty args and survives reload', async () => {
+test('official ACP is selectable with an isolated personal profile, saves without trustedWorkspaces, and survives reload', async () => {
   const { context, page, state } = await scene(1440, false, false, false, {
     accounts: [
       {
@@ -88,33 +100,27 @@ test('official ACP is selectable with an isolated personal profile, accepts empt
   try {
     Object.assign(state.cats[0], { clientId: 'google', accountRef: 'gemini', defaultModel: 'gemini-4-argon-high' });
     await page.reload();
-    await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
-    await page.getByLabel('Transport', { exact: true }).selectOption('agy-acp');
-    await page.getByLabel('ACP Command', { exact: true }).fill('/installed/agy_acp_server.par');
-    assert.equal(await page.getByLabel('ACP Startup Args', { exact: true }).inputValue(), '');
-    await page.getByRole('button', { name: /^(保存|重新保存)$/, exact: true }).click();
-    await page
-      .getByRole('alert')
-      .filter({ hasText: /批准工作区/ })
-      .waitFor();
-    assert.equal(state.writes.filter((write) => write.path.startsWith('/api/cats/')).length, 0);
-    await page.getByLabel('批准工作区', { exact: true }).fill('/approved/workspace');
+    await openFixtureA(page);
+    await sectionButton(page, false, '高级接入', 'Advanced connection');
+    await page.getByLabel('接入方式', { exact: true }).selectOption('agy-acp');
+    assert.equal(await page.getByLabel('批准工作区', { exact: true }).count(), 0);
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'official-acp-ready.png'), fullPage: true });
-    await page.getByRole('button', { name: /^(保存|重新保存)$/, exact: true }).click();
+    await saveButton(page, false).click();
     await page
-      .getByTestId('member-save-feedback')
       .getByRole('status')
-      .filter({ hasText: /^(已保存|Saved) ·/ })
+      .filter({ hasText: /已保存/ })
       .waitFor();
     const write = state.writes.find((write) => write.path === '/api/cats/fixture-a');
     assert.equal(write.body.carrier, 'acp');
     assert.equal(write.body.agyProfile.carrier, 'acp');
     assert.equal(write.body.agyProfile.autoApprove, false);
-    assert.deepEqual(write.body.acp.startupArgs, []);
+    assert.equal(write.body.agyProfile.trustedWorkspaces, undefined);
+    assert.deepEqual(write.body.acp, { command: 'agy_acp_server.par', startupArgs: [] });
+    await backToList(page);
     await page.reload();
-    await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
-    assert.equal(await page.getByLabel('Transport', { exact: true }).inputValue(), 'agy-acp');
-    assert.equal(await page.getByLabel('ACP Command', { exact: true }).inputValue(), '/installed/agy_acp_server.par');
+    await openFixtureA(page);
+    await sectionButton(page, false, '高级接入', 'Advanced connection');
+    assert.equal(await page.getByLabel('接入方式', { exact: true }).inputValue(), 'agy-acp');
     await page
       .locator('details')
       .filter({ hasText: /首次登录/ })
@@ -126,20 +132,23 @@ test('official ACP is selectable with an isolated personal profile, accepts empt
       ),
     );
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'official-acp-saved.png'), fullPage: true });
-    await page.evaluate(() => localStorage.setItem('cat-cafe:shell-language', 'en'));
+    await backToList(page);
+    await page.evaluate(() => window.f322MemberFixture.writeLanguage('en'));
     await page.reload();
-    await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
+    await openFixtureA(page);
+    await sectionButton(page, true, '高级接入', 'Advanced connection');
     assert.ok(
       (await page.locator('[data-testid="agy-native-settings"]').innerText()).includes('personal subscription'),
     );
-    assert.equal(await page.getByLabel('Transport', { exact: true }).inputValue(), 'agy-acp');
+    assert.equal(await page.getByLabel('Adapter', { exact: true }).inputValue(), 'agy-acp');
   } finally {
     await context.close();
   }
 });
 
 for (const language of ['zh', 'en']) {
-  test(`Native automatic approval saves without a workspace list and survives reload (${language})`, async () => {
+  test(`Native automatic approval and restricted mode save without a workspace list and survive reload (${language})`, async () => {
+    const en = language === 'en';
     const { context, page, state } = await scene(1024, false, false, false, {
       accounts: [
         {
@@ -153,47 +162,53 @@ for (const language of ['zh', 'en']) {
         },
       ],
     });
-    const permission = language === 'zh' ? '执行权限' : 'Execution permissions';
-    const workspace = language === 'zh' ? '批准工作区' : 'Approved workspaces';
-    const save = language === 'zh' ? '保存' : 'Save';
+    const adapter = en ? 'Adapter' : '接入方式';
+    const permission = en ? 'Execution permissions' : '执行权限';
+    const workspace = en ? 'Approved workspaces' : '批准工作区';
     try {
       Object.assign(state.cats[0], {
         clientId: 'google',
         accountRef: 'gemini',
         defaultModel: 'Gemini 3.8 Flash (High)',
       });
-      await page.evaluate((value) => localStorage.setItem('cat-cafe:shell-language', value), language);
+      await page.evaluate((value) => window.f322MemberFixture.writeLanguage(value), language);
       await page.reload();
-      await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
-      await page.getByLabel('Transport', { exact: true }).selectOption('agy-native');
-      await page.getByLabel('Model', { exact: true }).fill('gemini-3.8-flash-high');
+      await openFixtureA(page);
+      await setCustomModel(page, 'gemini-3.8-flash-high', en);
+      await sectionButton(page, en, '高级接入', 'Advanced connection');
+      await page.getByLabel(adapter, { exact: true }).selectOption('agy-native');
       await page.getByLabel(permission, { exact: true }).selectOption('auto');
       assert.equal(await page.getByLabel(workspace, { exact: true }).count(), 0);
-      await page.getByRole('button', { name: save, exact: true }).click();
+      await saveButton(page, en).click();
       await page
-        .getByTestId('member-save-feedback')
         .getByRole('status')
-        .filter({ hasText: /^(已保存|Saved) ·/ })
+        .filter({ hasText: /已保存/ })
         .waitFor();
       const writes = state.writes.filter((write) => write.path === '/api/cats/fixture-a');
       assert.equal(writes.length, 1);
       assert.equal(writes[0].body.agyProfile.autoApprove, true);
-      assert.deepEqual(writes[0].body.agyProfile.trustedWorkspaces, []);
+      assert.equal(writes[0].body.agyProfile.trustedWorkspaces, undefined);
       assert.equal(writes[0].body.agyProfile.nativeCodingGrant, undefined);
+      await backToList(page);
       await page.reload();
-      await page.getByRole('button', { name: /测试甲.*fixture-a/ }).click();
+      await page.evaluate((value) => window.f322MemberFixture.writeLanguage(value), language);
+      await openFixtureA(page);
+      await sectionButton(page, en, '高级接入', 'Advanced connection');
       assert.equal(await page.getByLabel(permission, { exact: true }).inputValue(), 'auto');
       assert.equal(await page.getByLabel(workspace, { exact: true }).count(), 0);
       if (screenshots)
         await page.screenshot({ path: path.join(screenshots, `native-automatic-saved-${language}.png`) });
       await page.getByLabel(permission, { exact: true }).selectOption('restricted');
-      await page.getByLabel(workspace, { exact: true }).waitFor();
-      await page.getByRole('button', { name: save, exact: true }).click();
+      assert.equal(await page.getByLabel(workspace, { exact: true }).count(), 0);
+      await saveButton(page, en).click();
       await page
-        .getByRole('alert')
-        .filter({ hasText: language === 'zh' ? /工作区/ : /approved workspace/i })
+        .getByRole('status')
+        .filter({ hasText: /已保存/ })
         .waitFor();
-      assert.equal(state.writes.filter((write) => write.path === '/api/cats/fixture-a').length, 1);
+      const afterRestricted = state.writes.filter((write) => write.path === '/api/cats/fixture-a');
+      assert.equal(afterRestricted.length, 2);
+      assert.equal(afterRestricted[1].body.agyProfile.autoApprove, false);
+      assert.equal(afterRestricted[1].body.agyProfile.trustedWorkspaces, undefined);
     } finally {
       await context.close();
     }

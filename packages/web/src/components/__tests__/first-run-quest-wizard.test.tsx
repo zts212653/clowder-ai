@@ -25,6 +25,8 @@ function makeSetup(goal = '小目标') {
     busy: '',
     patch: vi.fn(),
     patchPartner: vi.fn(),
+    agyAccounts: [],
+    agyIssue: () => undefined,
     start: vi.fn(),
     reload: vi.fn(),
   } as unknown as ReturnType<typeof useNativeOnboarding>;

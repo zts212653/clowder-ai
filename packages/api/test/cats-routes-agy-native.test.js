@@ -208,6 +208,32 @@ test('creation supports Native and client/ACP transitions mask template Native s
     });
     assert.equal(response.statusCode, 201, response.body);
     assert.equal(response.json().cat.agyProfile.profileId, 'new-gemini');
+    const restrictedCreate = await f.app.inject({
+      method: 'POST',
+      url: '/api/cats',
+      headers,
+      payload: {
+        catId: 'new-gemini-no-allowlist',
+        name: 'New Gemini Restricted',
+        displayName: 'New Gemini Restricted',
+        color: { primary: '#123456', secondary: '#abcdef' },
+        mentionPatterns: ['@new-gemini-restricted'],
+        roleDescription: 'test',
+        clientId: 'google',
+        accountRef: 'gemini',
+        defaultModel: profile.model,
+        agyProfile: {
+          enabled: true,
+          carrier: 'native',
+          profileId: 'new-gemini-no-allowlist',
+          model: profile.model,
+          autoApprove: false,
+        },
+      },
+    });
+    assert.equal(restrictedCreate.statusCode, 201, restrictedCreate.body);
+    assert.equal(restrictedCreate.json().cat.agyProfile.autoApprove, false);
+    assert.equal(restrictedCreate.json().cat.agyProfile.trustedWorkspaces, undefined);
     const acp = await f.patch({ acp: { command: 'gemini', startupArgs: ['--acp'] } });
     assert.equal(acp.statusCode, 200, acp.body);
     assert.deepEqual(acp.json().cat.acp, { command: 'gemini', startupArgs: ['--acp'] });
@@ -236,6 +262,20 @@ test('member PATCH explicitly opts into AGY automatic approval and reads the cho
     const restricted = await f.patch({ agyProfile: profile });
     assert.equal(restricted.statusCode, 200, restricted.body);
     assert.equal(f.persisted().agyProfile.autoApprove, false);
+    const restrictedWithoutWorkspaces = {
+      enabled: true,
+      carrier: 'native',
+      profileId: 'gemini38',
+      homeRoot: '/isolated/profiles',
+      model: profile.model,
+      autoApprove: false,
+    };
+    const withoutList = await f.patch({ agyProfile: restrictedWithoutWorkspaces });
+    assert.equal(withoutList.statusCode, 200, withoutList.body);
+    assert.deepEqual(f.persisted().agyProfile, restrictedWithoutWorkspaces);
+    const withEmptyList = await f.patch({ agyProfile: { ...restrictedWithoutWorkspaces, trustedWorkspaces: [] } });
+    assert.equal(withEmptyList.statusCode, 200, withEmptyList.body);
+    assert.deepEqual(f.persisted().agyProfile.trustedWorkspaces, []);
   } finally {
     await f.close();
   }

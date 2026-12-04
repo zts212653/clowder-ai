@@ -4,6 +4,7 @@ import { initialState } from '../hub-cat-editor.model';
 import { buildMemberPatchPayload } from '../hub-cat-editor.payload';
 import { commitMemberAvatar } from '../settings/members/member-avatar-draft';
 import {
+  changedFields,
   type MemberDraft,
   persistMemberDraft,
   readMemberDraft,
@@ -162,6 +163,46 @@ describe('member drafts survive navigation and concurrent edits', () => {
     const rebased = rebaseMemberDraft(draft, latest);
     expect(rebased.form).toMatchObject({ nickname: 'local nickname', carrier: 'cli' });
     expect(buildMemberPatchPayload(rebased.form, latest)).toEqual({ nickname: 'local nickname' });
+  });
+  it('strips retired agyTrustedWorkspaces from legacy drafts without losing real edits', () => {
+    for (const legacyWorkspaces of ['', '/approved/workspace']) {
+      sessionStorage.setItem(
+        `legacy-agy-clean-${legacyWorkspaces}`,
+        JSON.stringify({
+          version: 1,
+          baseline: original,
+          form: { ...initialState(original), agyTrustedWorkspaces: legacyWorkspaces },
+          runtimeDrafts: {
+            '["google",null]': {
+              ...initialState(original),
+              clientId: 'google',
+              agyTrustedWorkspaces: legacyWorkspaces,
+            },
+          },
+          section: 'runtime',
+          templateId: null,
+        }),
+      );
+      const clean = readMemberDraft(`legacy-agy-clean-${legacyWorkspaces}`)!;
+      expect('agyTrustedWorkspaces' in clean.form).toBe(false);
+      expect('agyTrustedWorkspaces' in (clean.runtimeDrafts?.['["google",null]'] ?? {})).toBe(false);
+      expect(changedFields(clean.form, clean.baseline)).toBe(0);
+    }
+    sessionStorage.setItem(
+      'legacy-agy-edited',
+      JSON.stringify({
+        version: 1,
+        baseline: original,
+        form: { ...initialState(original), nickname: '保留的编辑', agyTrustedWorkspaces: '' },
+        section: 'identity',
+        templateId: null,
+      }),
+    );
+    const edited = readMemberDraft('legacy-agy-edited')!;
+    expect(edited.form.nickname).toBe('保留的编辑');
+    expect('agyTrustedWorkspaces' in edited.form).toBe(false);
+    expect(changedFields(edited.form, edited.baseline)).toBe(1);
+    expect(buildMemberPatchPayload(edited.form, original)).toEqual({ nickname: '保留的编辑' });
   });
 });
 

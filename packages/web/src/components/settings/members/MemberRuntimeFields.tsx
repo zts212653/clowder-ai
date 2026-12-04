@@ -4,7 +4,12 @@ import { useEffect, useState } from 'react';
 import { useAgentClientLibraries } from '@/hooks/useAgentClientLibraries';
 import { apiFetch } from '@/utils/api-client';
 import type { ProfileItem } from '../../hub-accounts.types';
-import { usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
+import {
+  defaultAgyNativeAccountRef,
+  eligibleAgyNativeAccounts,
+  usesAgyAcp,
+  usesAgyNative,
+} from '../../hub-cat-editor.agy';
 import { builtinAccountIdForClient, filterAccounts, type HubCatEditorFormState } from '../../hub-cat-editor.model';
 import { SelectField } from '../../hub-cat-editor-fields';
 import { MemberChoicePicker } from './MemberChoicePicker';
@@ -67,9 +72,10 @@ export function MemberRuntimeFields({
   }, [refresh]);
   const tools = memberRuntimeTools(runtimes, clientLibraries, runtimeDrafts);
   const selected = tools.find((item) => matchesRuntime(form, item));
-  const agy = usesAgyNative(form) || usesAgyAcp(form);
+  const agyNative = usesAgyNative(form);
+  const agy = agyNative || usesAgyAcp(form);
   const tool =
-    (usesAgyAcp(form) ? t('AGY 官方 ACP', 'AGY official ACP') : usesAgyNative(form) ? 'AGY Native' : selected?.label) ??
+    (usesAgyAcp(form) ? t('AGY 官方 ACP', 'AGY official ACP') : agyNative ? 'AGY Native' : selected?.label) ??
     (form.clientId === 'openai'
       ? 'Codex'
       : form.clientId === 'anthropic'
@@ -78,8 +84,12 @@ export function MemberRuntimeFields({
           ? 'ACP'
           : form.clientId);
   const native = form.configurationSource === 'native_tool';
-  const availableAccounts = filterAccounts(form.clientId, accounts),
-    identity = availableAccounts.find((item) => item.id === form.accountRef);
+  const agyLocalLogin = agyNative && form.agyLoginMode === 'local';
+  const agyManagedBinding = agyNative && !agyLocalLogin && (!editing || !native);
+  const availableAccounts = agyManagedBinding
+    ? eligibleAgyNativeAccounts(accounts)
+    : filterAccounts(form.clientId, accounts);
+  const identity = availableAccounts.find((item) => item.id === form.accountRef);
   const defaultIdentity = usesDefaultNativeIdentity(form);
   const needsLogin = defaultIdentity && selected?.readiness?.status === 'login_required';
   const { catalog, loading: catalogLoading } = useRuntimeCatalog(
@@ -102,7 +112,7 @@ export function MemberRuntimeFields({
   const models = catalog?.models.length
     ? catalog.models
     : (form.accountRef ? (identity?.models ?? []) : (selected?.models ?? [])).map((value) => ({ value, label: value }));
-  const model = form.defaultModel || defaultModel;
+  const model = agyNative ? form.defaultModel : form.defaultModel || defaultModel;
   const capabilityModel = form.clientId === 'anthropic' ? (model || 'default').replace(/\[1m\]$/, '') : model;
   const activeModel =
     catalog?.models.find((item) => item.value === model) ??
@@ -122,14 +132,19 @@ export function MemberRuntimeFields({
   const accountOptions = [
     {
       value: '',
-      label: agy
-        ? t('使用隔离 Profile 的个人登录', 'Use personal sign-in in the isolated Profile')
-        : t(`使用 ${tool} 当前配置`, `Use current ${tool} configuration`),
-      disabled: false,
+      label: agyManagedBinding
+        ? t('选择 Google OAuth 连接', 'Choose a Google OAuth connection')
+        : agy
+          ? t('使用隔离 Profile 的个人登录', 'Use personal sign-in in the isolated Profile')
+          : t(`使用 ${tool} 当前配置`, `Use current ${tool} configuration`),
+      disabled: agyManagedBinding,
     },
     ...availableAccounts.map((item) => ({
       value: item.id,
-      label: item.displayName || item.name,
+      label:
+        agyManagedBinding && item.id === builtinAccountIdForClient('google')
+          ? t('使用隔离 Profile 的个人登录', 'Use personal sign-in in the isolated Profile')
+          : item.displayName || item.name,
       disabled:
         (agy && item.authType === 'api_key') ||
         (native && item.authType === 'oauth' && item.id !== builtinAccountIdForClient(form.clientId)),
@@ -236,8 +251,10 @@ export function MemberRuntimeFields({
           value={form.defaultModel}
           options={models}
           onChange={(defaultModel) => patch({ defaultModel })}
-          inheritLabel={follow}
-          inheritDetail={defaultModel ? t(`配置：${defaultModelLabel}`, `Configured: ${defaultModelLabel}`) : undefined}
+          inheritLabel={agyNative ? t('选择实际模型 ID', 'Choose a model ID') : follow}
+          inheritDetail={
+            !agyNative && defaultModel ? t(`配置：${defaultModelLabel}`, `Configured: ${defaultModelLabel}`) : undefined
+          }
           searchable
           allowCustom
           english={t('zh', 'en') === 'en'}
@@ -259,6 +276,13 @@ export function MemberRuntimeFields({
             {t(
               '默认使用客户端当前模型；也可手动填写该客户端支持的模型 ID。',
               'Uses the client model by default. You can also enter a model ID supported by that client.',
+            )}
+          </p>
+        ) : agyNative ? (
+          <p>
+            {t(
+              'AGY Native 需要实际模型 ID。思考强度可留空。',
+              'AGY Native requires a model ID. Reasoning effort is optional.',
             )}
           </p>
         ) : needsLogin ? (
@@ -310,7 +334,7 @@ export function MemberRuntimeFields({
           </p>
         )}
       </div>
-      {!nativeSetup && agy && (
+      {!nativeSetup && agy && !agyLocalLogin && (
         <p className="text-sm text-cafe-secondary">
           {t(
             '身份使用“高级接入”中的隔离 Profile；个人登录与执行权限也在那里配置。保存不会登录或调用模型。',
@@ -318,28 +342,52 @@ export function MemberRuntimeFields({
           )}
         </p>
       )}
-      {!nativeSetup && (
+      {(!nativeSetup || agyNative) && (
         <div className="border-t border-[var(--console-border-soft)] pt-4">
-          {accountOptions.length > 1 ? (
+          {agyNative && (
+            <SelectField
+              label={t('AGY 登录方式', 'AGY sign-in')}
+              value={agyLocalLogin ? 'local' : 'isolated'}
+              options={[
+                { value: 'local', label: t('使用本机 AGY 登录', 'Use local AGY sign-in') },
+                { value: 'isolated', label: t('使用隔离 Profile', 'Use an isolated Profile') },
+              ]}
+              onChange={(mode) =>
+                patch(
+                  mode === 'local'
+                    ? { agyLoginMode: 'local', configurationSource: 'native_tool', accountRef: '' }
+                    : {
+                        agyLoginMode: 'isolated',
+                        configurationSource: 'managed_account',
+                        accountRef: defaultAgyNativeAccountRef(accounts),
+                      },
+                )
+              }
+            />
+          )}
+          {!agyLocalLogin && (agyManagedBinding || accountOptions.length > 1) ? (
             <SelectField
               label={t('使用连接', 'Connection')}
               value={form.accountRef}
               options={accountOptions}
-              onChange={(accountRef) => patch({ accountRef })}
+              required={agyManagedBinding}
+              onChange={(accountRef) =>
+                patch(agyNative && accountRef ? { accountRef, configurationSource: 'managed_account' } : { accountRef })
+              }
             />
           ) : !agy ? (
             <p className="text-sm text-cafe-secondary">
               {t(`使用 ${tool} 当前配置`, `Using current ${tool} configuration`)}
             </p>
           ) : null}
-          {!agy && (
+          {(!agy || (agyNative && !agyLocalLogin)) && (
             <Link href={accountHref} className="mt-1 inline-flex min-h-10 items-center text-sm text-cafe-accent">
               {t('管理连接', 'Manage connections')} →
             </Link>
           )}
         </div>
       )}
-      {!nativeSetup && (
+      {!nativeSetup && !agyManagedBinding && !agyLocalLogin && (
         <MemberConfigurationDetails
           form={form}
           patch={patch}

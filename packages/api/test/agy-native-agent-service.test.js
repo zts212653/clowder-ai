@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,75 @@ async function collect(iterable) {
 }
 
 describe('F325 one-turn native AGY carrier', () => {
+  test('local login uses the CLI home while keeping run configuration and app data separate', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined });
+    const previousData = process.env.CAT_CAFE_DATA_DIR;
+    const appRoot = join(realpathSync(f.base), 'state');
+    process.env.CAT_CAFE_DATA_DIR = appRoot;
+    t.after(() => {
+      if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousData;
+      f.cleanup();
+    });
+    const seen = await collect(
+      f.service.invoke('Reply.', {
+        workingDirectory: f.workspace,
+        spawnCliOverride: async function* (launch) {
+          assert.equal(launch.env.HOME, homedir());
+          assert.equal(launch.env.GEMINI_HOME, join(homedir(), '.gemini'));
+          assert.equal(launch.env.GOOGLE_API_KEY, null);
+          assert.ok(geminiDir(launch).startsWith(join(appRoot, 'agy-local-login', 'gemini38')));
+          assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
+          yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
+        },
+      }),
+    );
+    assert.equal(seen.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.agyLoginMode, 'local');
+  });
+
+  test('local login stores profiles outside a checkout-local data directory and resumes there', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined });
+    const toolHome = join(realpathSync(f.base), 'home');
+    const dataDir = join(f.workspace, '.cat-cafe');
+    mkdirSync(toolHome);
+    mkdirSync(dataDir);
+    for (const [key, value] of Object.entries({ HOME: toolHome, USERPROFILE: toolHome, CAT_CAFE_DATA_DIR: dataDir })) {
+      const previous = process.env[key];
+      process.env[key] = value;
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+    }
+    t.after(f.cleanup);
+    let configDir;
+    const spawnCliOverride = async function* (launch) {
+      assert.equal(launch.env.HOME, toolHome);
+      configDir = geminiDir(launch);
+      assert.ok(configDir.startsWith(toolHome));
+      yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-worktree', 'Done.');
+    };
+    const first = await collect(f.service.invoke('Reply.', { workingDirectory: f.workspace, spawnCliOverride }));
+    const binding = first.find((message) => message.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, 'the first turn should start and bind its session');
+    assert.ok(binding.profileHome.startsWith(toolHome));
+    assert.ok(!existsSync(join(dataDir, 'agy-local-login')));
+    const firstConfigDir = configDir;
+    const second = await collect(
+      f.service.invoke('Continue.', {
+        workingDirectory: f.workspace,
+        spawnCliOverride,
+        sessionId: 'local-worktree',
+        nativeSessionBinding: binding,
+      }),
+    );
+    assert.equal(
+      second.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.profileHome,
+      binding.profileHome,
+    );
+    assert.notEqual(configDir, firstConfigDir, 'each turn gets a separate configuration under the same profile');
+  });
+
   test('normal MCP discovery uses project capabilities, identity env and per-turn credentials', async () => {
     const f = fixture();
     mkdirSync(join(f.workspace, '.cat-cafe'));
@@ -488,12 +557,12 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   });
 
-  test('refuses a workspace outside the operator trusted list before AGY starts', async () => {
+  test('allows restricted AGY Native in the validated session workspace without a member trustedWorkspaces list', async () => {
     const f = fixture();
     try {
       const other = join(f.base, 'other');
       mkdirSync(other);
-      for (const trustedWorkspaces of [[], [other]]) {
+      for (const trustedWorkspaces of [undefined, [], [other]]) {
         const service = new AgyNativeAgentService({
           catId: 'gemini38',
           profile: {
@@ -501,26 +570,37 @@ describe('F325 one-turn native AGY carrier', () => {
             profileId: 'gemini38',
             homeRoot: join(f.base, 'profiles'),
             model: 'gemini-3.8-flash-high',
-            trustedWorkspaces,
+            autoApprove: false,
+            ...(trustedWorkspaces !== undefined ? { trustedWorkspaces } : {}),
           },
           command: '/usr/bin/true',
           l0CompilerFn: async () => '# Identity\nF325.\n',
         });
         for (const toolExecutionPolicy of [undefined, { mode: 'read_only' }]) {
-          let spawned = false;
+          let seenArgs;
           const events = await collect(
             service.invoke('Read.', {
               workingDirectory: f.workspace,
               systemPrompt: '# Identity\nF325.\n',
               ...(toolExecutionPolicy ? { toolExecutionPolicy } : {}),
-              spawnCliOverride: async function* () {
-                spawned = true;
-                yield* [];
+              spawnCliOverride: async function* (launch) {
+                seenArgs = launch.args;
+                yield* fakeEvents(
+                  launch.args[launch.args.indexOf('--agent') + 1],
+                  launch.cwd,
+                  'conv-restricted-no-allowlist',
+                  'ok',
+                );
               },
             }),
           );
-          assert.equal(spawned, false);
-          assert.match(events[0].error, /trusted workspace/i);
+          assert.ok(seenArgs?.includes('--sandbox'), 'restricted mode must still enforce --sandbox');
+          assert.equal(seenArgs?.includes('--dangerously-skip-permissions'), false);
+          assert.equal(
+            events.some((event) => event.type === 'error'),
+            false,
+            JSON.stringify(events),
+          );
         }
       }
     } finally {

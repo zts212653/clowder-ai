@@ -10,15 +10,23 @@ import { inspectCodexLogin } from '../config/codex-account-identity.js';
 import { codexCanonicalPath, resolveCodexAccountLaunch } from '../config/codex-account-launch.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 
-/** Defaults already used by configured local tools, without registration/bootstrap side effects. */
-export function listNativeAccountDefaults(projectRoot: string): Array<[string, AccountConfig]> {
+/** Defaults available to local tools, without registration or login side effects. */
+export function listNativeAccountDefaults(
+  projectRoot: string,
+  includeAgyNativeDefault = false,
+): Array<[string, AccountConfig]> {
   const path = resolveCatCatalogPath(resolveActiveProjectRoot());
-  if (!existsSync(path)) return [];
+  const hasCatalog = existsSync(path);
+  if (!hasCatalog && !includeAgyNativeDefault) return [];
   const clients = new Set(
-    Object.values(toAllCatConfigs(loadCatConfig(path)))
-      .filter((cat) => cat.id !== 'gpt-pro' && cat.cli)
-      .map((cat) => cat.clientId),
+    hasCatalog
+      ? Object.values(toAllCatConfigs(loadCatConfig(path)))
+          .filter((cat) => cat.id !== 'gpt-pro' && cat.cli)
+          .map((cat) => cat.clientId)
+      : [],
   );
+  // The first AGY Native member needs the built-in Google binding before there is a Google member.
+  if (includeAgyNativeDefault) clients.add('google');
   const store = readAccountStoreSnapshot(projectRoot);
   return [...clients].flatMap((client) => {
     const id = builtinAccountIdForClient(client as ClientId);
@@ -27,15 +35,23 @@ export function listNativeAccountDefaults(projectRoot: string): Array<[string, A
     // it, or let that one ref hide healthy defaults from other configured tools.
     const verdict = store.inspect(id);
     if (verdict.state === 'rejected') return [];
+    if (
+      includeAgyNativeDefault &&
+      client === 'google' &&
+      !verdict.entry.account &&
+      resolveByAccountRef(projectRoot, id)?.authType !== 'oauth'
+    ) {
+      return [];
+    }
     return !verdict.entry.account || verdict.entry.account.authType === 'oauth'
       ? [[id, { authType: 'oauth' as const, clientId: client as ClientId }] as [string, AccountConfig]]
       : [];
   });
 }
 
-export function inspectNativeAccountDefaults(projectRoot: string) {
+export function inspectNativeAccountDefaults(projectRoot: string, includeAgyNativeDefault = false) {
   try {
-    return { defaults: listNativeAccountDefaults(projectRoot) };
+    return { defaults: listNativeAccountDefaults(projectRoot, includeAgyNativeDefault) };
   } catch {
     return { defaults: [], error: '运行成员信息读不到，本机默认账号列表未能补全' };
   }

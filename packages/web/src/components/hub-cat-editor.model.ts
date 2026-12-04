@@ -50,10 +50,10 @@ export interface HubCatEditorFormState {
   agyNativeEnabled?: boolean;
   agyAcpEnabled?: boolean;
   agyProfileEnabled?: boolean;
+  agyLoginMode?: 'local' | 'isolated';
   agyAutoApprove?: boolean;
   agyProfileId?: string;
   agyHomeRoot?: string;
-  agyTrustedWorkspaces?: string;
   acpTransport: 'stdio' | 'httpstream';
   acpCommand: string;
   acpAgentProvider?: string | null;
@@ -414,12 +414,12 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     agyNativeEnabled: cat?.clientId === 'google' && cat?.agyProfile?.carrier === 'native',
     agyAcpEnabled: cat?.clientId === 'google' && cat?.agyProfile?.carrier === 'acp',
     agyProfileEnabled: cat?.agyProfile ? cat.agyProfile.enabled === true : true,
+    agyLoginMode: cat?.agyProfile?.carrier === 'native' ? (cat.agyProfile.loginMode ?? 'isolated') : undefined,
     agyProfileId: cat?.agyProfile?.profileId ?? catId,
     agyAutoApprove:
       (cat?.agyProfile?.carrier === 'native' || cat?.agyProfile?.carrier === 'acp') &&
       cat.agyProfile.autoApprove === true,
     agyHomeRoot: cat?.agyProfile?.homeRoot ?? '',
-    agyTrustedWorkspaces: cat?.agyProfile?.trustedWorkspaces?.join('\n') ?? '',
     acpTransport: (acpConfig?.transport as 'stdio' | 'httpstream' | undefined) ?? 'stdio',
     acpAgentProvider: cat?.agentProvider !== undefined ? cat.agentProvider : acpConfig?.agentProvider,
     acpCommand: acpConfig?.command ?? defaultAcpCommandForClient(clientId),

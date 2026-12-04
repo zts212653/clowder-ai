@@ -1,5 +1,11 @@
+import type { ProfileItem } from '../../hub-accounts.types';
 import { serializeCommandArgs } from '../../hub-cat-editor.acp';
-import { usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
+import {
+  defaultAgyNativeAccountRef,
+  restoreAgyNativeCreationBinding,
+  usesAgyAcp,
+  usesAgyNative,
+} from '../../hub-cat-editor.agy';
 import { type HubCatEditorFormState, initialState, splitCommandArgs } from '../../hub-cat-editor.model';
 import { resolveDraftCarrier } from './member-carrier-compat';
 import type { MemberDraft } from './member-editor-state';
@@ -42,10 +48,10 @@ const runtimeFields = [
   'agyNativeEnabled',
   'agyAcpEnabled',
   'agyProfileEnabled',
+  'agyLoginMode',
   'agyAutoApprove',
   'agyProfileId',
   'agyHomeRoot',
-  'agyTrustedWorkspaces',
 ] as const;
 type RuntimeFields = Pick<HubCatEditorFormState, (typeof runtimeFields)[number]>;
 export type RuntimeDrafts = Record<string, RuntimeFields>;
@@ -96,13 +102,14 @@ export function rememberedRuntimes(drafts: RuntimeDrafts = {}): RuntimeChoice[] 
   }));
 }
 
-export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
+export function runtimeDefaults(next: RuntimeChoice, accounts: ProfileItem[] = []): RuntimeFields {
   const defaults = initialState();
+  const agyNative = next.agyCarrier === 'native';
   return {
     ...pickRuntime(defaults),
     clientId: next.clientId,
-    configurationSource: 'native_tool',
-    accountRef: '',
+    configurationSource: next.agyCarrier === 'acp' ? 'managed_account' : 'native_tool',
+    accountRef: next.agyCarrier === 'acp' ? defaultAgyNativeAccountRef(accounts) : '',
     defaultModel: '',
     cliEffort: '',
     cliConfigArgs: [],
@@ -116,7 +123,8 @@ export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
     acpTransport: next.acp?.transport ?? 'stdio',
     acpMaxLiveProcesses: '',
     acpIdleTtlMinutes: '',
-    agyNativeEnabled: next.agyCarrier === 'native',
+    agyNativeEnabled: agyNative,
+    agyLoginMode: agyNative ? 'local' : undefined,
     agyAcpEnabled: next.agyCarrier === 'acp',
   };
 }
@@ -129,8 +137,22 @@ function pickRuntime(form: RuntimeFields): RuntimeFields {
 }
 
 /** Advanced adapter changes share the tool picker's existing draft history. */
-export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEditorFormState>): MemberDraft {
+export function patchMemberRuntime(
+  draft: MemberDraft,
+  change: Partial<HubCatEditorFormState>,
+  accounts: ProfileItem[] = [],
+): MemberDraft {
   const form = { ...draft.form, ...change };
+  if (
+    change.agyLoginMode === 'isolated' &&
+    draft.baseline?.agyProfile?.carrier === 'native' &&
+    draft.baseline.agyProfile.loginMode !== 'local'
+  ) {
+    // Restore the saved connection when returning to the original sign-in mode.
+    const { accountRef, configurationSource } = initialState(draft.baseline);
+    form.accountRef = accountRef;
+    form.configurationSource = configurationSource;
+  }
   if (resolveDraftCarrier(form) === resolveDraftCarrier(draft.form)) return { ...draft, form };
   const runtimeDrafts = { ...draft.runtimeDrafts, [runtimeKey(draft.form)]: pickRuntime(draft.form) };
   // The adapter picker supplies startup defaults. Prefer the exact binding
@@ -142,6 +164,13 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
     runtimeDrafts,
     form: {
       ...form,
+      ...(form.agyAcpEnabled && form.agyLoginMode === 'local'
+        ? {
+            agyLoginMode: undefined,
+            configurationSource: 'managed_account' as const,
+            accountRef: defaultAgyNativeAccountRef(accounts),
+          }
+        : {}),
       ...(restored ? pickRuntime(restored) : {}),
       carrier: form.carrier,
       agyNativeEnabled: form.agyNativeEnabled,
@@ -151,8 +180,12 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
 }
 
 /** Switching changes only the draft. Returning to a tool restores its exact binding and overrides. */
-export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): MemberDraft {
-  const defaults = runtimeDefaults(next);
+export function switchMemberRuntime(
+  draft: MemberDraft,
+  next: RuntimeChoice,
+  accounts: ProfileItem[] = [],
+): MemberDraft {
+  const defaults = runtimeDefaults(next, accounts);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });
   const currentKey = runtimeKey(draft.form);
   if (nextKey === currentKey) {
@@ -161,12 +194,28 @@ export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): Me
     // its existing model, account or profile fields, or changing draft keys.
     return {
       ...draft,
-      form: { ...draft.form, agyNativeEnabled: defaults.agyNativeEnabled, agyAcpEnabled: defaults.agyAcpEnabled },
+      form: {
+        ...draft.form,
+        ...(next.agyCarrier === 'native'
+          ? {
+              ...(draft.form.accountRef
+                ? { configurationSource: 'managed_account' as const }
+                : { configurationSource: 'native_tool' as const, agyLoginMode: 'local' as const }),
+            }
+          : {}),
+        agyNativeEnabled: defaults.agyNativeEnabled,
+        agyAcpEnabled: defaults.agyAcpEnabled,
+      },
     };
   }
   const runtimeDrafts = { ...draft.runtimeDrafts, [currentKey]: pickRuntime(draft.form) };
   const restored = runtimeDrafts[nextKey];
   // Fill every key, including optional undefined values omitted by JSON draft storage.
   const fields = restored ? pickRuntime(restored) : defaults;
-  return { ...draft, runtimeDrafts, form: { ...draft.form, ...fields } };
+  const form = { ...draft.form, ...fields };
+  return {
+    ...draft,
+    runtimeDrafts,
+    form: restored && !draft.baseline ? restoreAgyNativeCreationBinding(form, accounts) : form,
+  };
 }

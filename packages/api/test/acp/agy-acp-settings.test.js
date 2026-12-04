@@ -19,6 +19,16 @@ test('official AGY ACP settings persist the isolated profile and require matchin
     trustedWorkspaces: [],
   };
   assert.equal(agyNativeMemberSettingsSchema.safeParse(profile).success, true);
+  assert.equal(
+    agyNativeMemberSettingsSchema.safeParse({
+      carrier: 'acp',
+      enabled: true,
+      profileId: 'argon',
+      model: 'gemini-4-argon-high',
+      autoApprove: false,
+    }).success,
+    true,
+  );
   const root = mkdtempSync(join(tmpdir(), 'agy-acp-settings-'));
   try {
     const input = {

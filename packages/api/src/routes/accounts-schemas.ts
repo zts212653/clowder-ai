@@ -48,6 +48,10 @@ export const projectQuerySchema = z.object({
   projectPath: z.string().optional(),
 });
 
+export const listAccountsQuerySchema = projectQuerySchema.extend({
+  includeAgyNativeDefault: z.literal('1').optional(),
+});
+
 export const createBodySchema = z
   .object({
     projectPath: z.string().optional(),

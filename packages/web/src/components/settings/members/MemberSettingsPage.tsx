@@ -250,82 +250,84 @@ export function MemberSettingsPage({
               )}
             </fieldset>
           </div>
-          {editor.error && (
-            <div role="alert" className="mt-4 rounded-xl bg-conn-red-bg p-4 text-sm text-conn-red-text">
-              {editor.error}
-            </div>
-          )}
-          {editor.conflicted && (
-            <button
-              type="button"
-              onClick={() => void editor.refreshBaseline()}
-              className="mt-3 min-h-11 rounded-lg border px-4 text-sm"
-            >
-              {t('重新读取，保留我的修改并核对', 'Reload latest and keep my edits for review')}
-            </button>
-          )}
-          {editor.notice && (
-            <p role="status" className="mt-4 text-sm text-cafe-secondary">
-              {editor.notice}
-            </p>
-          )}
-          {editor.storageWarning && (
-            <p role="alert" className="mt-4 text-sm">
-              {t('浏览器无法保留草稿，请保存后再离开。', 'Draft storage is unavailable; save before leaving.')}
-            </p>
-          )}
           <div
-            className="sticky bottom-0 z-40 mt-5 flex w-full flex-wrap items-center justify-between gap-3 border-t border-[var(--console-border-soft)] bg-[var(--console-card-bg)] px-5 py-4"
+            className="sticky bottom-0 z-40 mt-5 w-full space-y-3 border-t border-[var(--console-border-soft)] bg-[var(--console-card-bg)] px-5 py-4"
             data-testid="member-save-bar"
           >
-            {cat && dirtyCount > 0 ? (
-              <MemberChangeSummary draft={draft} count={dirtyCount} t={t} />
-            ) : (
-              <span className="text-sm" role="status">
-                {cat
-                  ? unchangedSave
-                    ? saveCopy.noChangesToSave
-                    : saveCopy.noChanges
-                  : t('准备好就可以添加伙伴', 'Ready to add your teammate')}
-              </span>
+            {editor.error && (
+              <div role="alert" className="rounded-xl bg-conn-red-bg px-4 py-3 text-sm text-conn-red-text">
+                {editor.error}
+              </div>
             )}
-            <div className="flex gap-3">
-              {dirtyCount > 0 && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    setUnchangedSave(false);
-                    editor.discard();
-                  }}
-                  className="min-h-11 rounded-lg px-4 text-sm"
-                >
-                  {saveCopy.discard}
-                </button>
-              )}
+            {editor.conflicted && (
               <button
                 type="button"
-                disabled={
-                  saving ||
-                  uploading ||
-                  !form.name.trim() ||
-                  (!runtimeValid &&
-                    (!baseline ||
-                      form.defaultModel !== baseline.defaultModel ||
-                      form.cliEffort !== (baseline.cli?.effort ?? '')))
-                }
-                onClick={() => {
-                  if (cat && dirtyCount === 0) {
-                    setUnchangedSave(true);
-                    return;
-                  }
-                  setUnchangedSave(false);
-                  void editor.save();
-                }}
-                className="min-h-11 rounded-lg bg-cafe-accent px-5 text-sm font-semibold text-[var(--cafe-surface)] disabled:opacity-50"
+                onClick={() => void editor.refreshBaseline()}
+                className="min-h-11 rounded-lg border px-4 text-sm"
               >
-                {saving ? t('保存中…', 'Saving…') : cat ? t('保存', 'Save') : t('添加伙伴', 'Add teammate')}
+                {t('重新读取，保留我的修改并核对', 'Reload latest and keep my edits for review')}
               </button>
+            )}
+            {editor.notice && (
+              <p role="status" className="text-sm text-cafe-secondary">
+                {editor.notice}
+              </p>
+            )}
+            {editor.storageWarning && (
+              <p role="alert" className="text-sm">
+                {t('浏览器无法保留草稿，请保存后再离开。', 'Draft storage is unavailable; save before leaving.')}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {cat && dirtyCount > 0 ? (
+                <MemberChangeSummary draft={draft} count={dirtyCount} t={t} />
+              ) : (
+                <span className="text-sm" role="status">
+                  {cat
+                    ? unchangedSave
+                      ? saveCopy.noChangesToSave
+                      : saveCopy.noChanges
+                    : t('准备好就可以添加伙伴', 'Ready to add your teammate')}
+                </span>
+              )}
+              <div className="flex gap-3">
+                {dirtyCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      setUnchangedSave(false);
+                      editor.discard();
+                    }}
+                    className="min-h-11 rounded-lg px-4 text-sm"
+                  >
+                    {saveCopy.discard}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    saving ||
+                    uploading ||
+                    !form.name.trim() ||
+                    (!runtimeValid &&
+                      (!baseline ||
+                        form.defaultModel !== baseline.defaultModel ||
+                        form.cliEffort !== (baseline.cli?.effort ?? '')))
+                  }
+                  onClick={() => {
+                    if (cat && dirtyCount === 0) {
+                      setUnchangedSave(true);
+                      return;
+                    }
+                    setUnchangedSave(false);
+                    void editor.save();
+                  }}
+                  className="min-h-11 rounded-lg bg-cafe-accent px-5 text-sm font-semibold text-[var(--cafe-surface)] disabled:opacity-50"
+                >
+                  {saving ? t('保存中…', 'Saving…') : cat ? t('保存', 'Save') : t('添加伙伴', 'Add teammate')}
+                </button>
+              </div>
             </div>
           </div>
         </>
