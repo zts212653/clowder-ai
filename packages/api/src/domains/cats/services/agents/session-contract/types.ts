@@ -26,6 +26,7 @@ export interface AgentSessionCapabilities {
 
 export interface AgentSessionProvider {
   readonly revalidateInstructions?: boolean;
+  readonly restoresHistoryOnIdentityChange?: boolean;
   requiresExactSavedResume?(options: Service.AgentServiceOptions): boolean;
   readonly usesSessionInstructions?: boolean;
   readonly usesExecutionPreferences?: boolean;

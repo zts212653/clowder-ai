@@ -144,6 +144,7 @@ export function createAgentAdapterV1SessionProvider(
   const requiresExactSavedResume = options.requireExactSavedResume ? () => true : undefined;
   return {
     revalidateInstructions: true,
+    restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
     usesSessionInstructions: true,
     requiresExactSavedResume,
     async openSession(input, signal) {

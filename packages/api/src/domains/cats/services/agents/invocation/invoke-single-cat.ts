@@ -9,6 +9,7 @@ import type {
 } from '../../../../memory/cue/ContextSourceAdmission.js';
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
 import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
+import { kimiAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
 import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
@@ -1323,10 +1324,12 @@ export interface InvocationParams {
   readonly contextPromptFactory?: (input: {
     readonly handshake: ContextContinuityHandshake;
     readonly decision: Awaited<ReturnType<ContextEpochOwner['resolve']>>;
-    readonly replayManuallySealedHistory?: boolean;
+    readonly replaySealedHistory?: boolean;
+    readonly deferSeenUntilPromptExposure?: boolean;
   }) => Promise<{
     readonly prompt: string;
     readonly promptMessageIds?: readonly string[];
+    readonly acknowledgeSeenCursor?: () => Promise<void>;
     /** Existing F296 surface shape; telemetry forwards it without recomputing delta size. */
     readonly deltaSize?: import('../../session/context/context-surface-projection.js').ContextSurfaceProjection['deltaSize'];
   }>;
@@ -1759,6 +1762,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   };
   let invocationCapacitySnapshot = params.capacitySnapshot;
   const isAgyAcp = freshnessCarrierCapability.carrier === 'agy_acp';
+  const isRegisteredKimiPrint =
+    freshnessCarrierCapability.carrier === 'kimi_stream_json' &&
+    frozenExecutionBinding.implementation?.key === kimiAdapterRef &&
+    !frozenExecutionBinding.registeredAcpLaunch;
+  const deferKimiPromptCoverage = isRegisteredKimiPrint && Boolean(params.contextPromptFactory);
 
   // F247 KD-17: cloud-only cats skip provider CLI dispatch, but still own a
   // normal durable child invocation. The bounded Host transport branch runs
@@ -1887,6 +1895,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     anchorPromptMessageIds.length = 0;
     anchorPromptMessageIds.push(...promptMessageIds);
   };
+  const bindCurrentPromptCoverage = async () => {
+    if (!deps.turnExecutionStore || promptMessageIds.length === 0) return;
+    const bound = await deps.turnExecutionStore.bindCoveredMessageIds(invocationId, promptMessageIds);
+    if (bound.outcome === 'conflict' || bound.outcome === 'not_found')
+      throw new Error(`turn_execution_prompt_coverage_${bound.outcome}:${invocationId}`);
+  };
+  let awaitingKimiPromptExposure = deferKimiPromptCoverage;
+  let acknowledgeProjectedSeenCursor: (() => Promise<void>) | undefined;
   const recordedPromptMessageIds = new Set<string>();
   const exposeCurrentPromptMessages = async (): Promise<void> => {
     if (!params.onPromptMessagesExposed) return;
@@ -3884,14 +3900,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       };
     };
     let nativeAuthContinuation: NativeAuthContinuation | undefined;
+    let replayNativeReplacementHistory = false;
     const applyContextPromptFactory = async (): Promise<boolean> => {
       if (!params.contextPromptFactory) return false;
       if (!contextContinuityHandshake || !contextEpochDecision) {
         throw new Error('context_prompt_factory_decision_unavailable');
       }
-      let replayManuallySealedHistory = false;
+      let replaySealedHistory = replayNativeReplacementHistory;
       const record = activeSessionRecordForResume;
       if (
+        !replaySealedHistory &&
         contextEpochDecision.transition === 'unknown' &&
         isReborn === false &&
         !sessionId &&
@@ -3909,25 +3927,27 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           signal,
         );
         const previous = chain.filter((item) => isHomeSession(item) && item.seq < record.seq).at(-1);
-        replayManuallySealedHistory =
-          previous?.status === 'sealed' && previous.sealReason === 'manual' && Boolean(previous.cliSessionId);
+        replaySealedHistory =
+          previous?.status === 'sealed' &&
+          Boolean(previous.cliSessionId) &&
+          (previous.sealReason === 'manual' ||
+            (isRegisteredKimiPrint && previous.sealReason === 'native_binding_changed'));
       }
       const projection = await params.contextPromptFactory({
         handshake: contextContinuityHandshake,
         decision: contextEpochDecision,
-        ...(replayManuallySealedHistory ? { replayManuallySealedHistory } : {}),
+        ...(replaySealedHistory ? { replaySealedHistory } : {}),
+        ...(deferKimiPromptCoverage ? { deferSeenUntilPromptExposure: true } : {}),
       });
+      acknowledgeProjectedSeenCursor = projection.acknowledgeSeenCursor;
       prompt = projection.prompt;
       promptMessageIds = [...new Set(projection.promptMessageIds ?? [])];
       projectionDeltaSize = projection.deltaSize;
       syncAnchorPromptMessageIds();
-      if (deps.turnExecutionStore && promptMessageIds.length > 0) {
-        const bound = await deps.turnExecutionStore.bindCoveredMessageIds(invocationId, promptMessageIds);
-        if (bound.outcome === 'conflict' || bound.outcome === 'not_found') {
-          throw new Error(`turn_execution_prompt_coverage_${bound.outcome}:${invocationId}`);
-        }
+      if (!deferKimiPromptCoverage) {
+        await bindCurrentPromptCoverage();
+        await exposeCurrentPromptMessages();
       }
-      await exposeCurrentPromptMessages();
       return true;
     };
     let routingContextPrepend = '';
@@ -5988,7 +6008,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               },
             }
           : {}),
-        ...(generationRecorder || entityNudgePromptPresentation || deps.memoryCuePromptService
+        ...(generationRecorder ||
+        entityNudgePromptPresentation ||
+        deps.memoryCuePromptService ||
+        deferKimiPromptCoverage
           ? {
               beforeProviderLaunch: async (prepared) => {
                 signal?.throwIfAborted();
@@ -6098,6 +6121,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   }
                   confirmEntityNudgePresentation('body' in prepared.message ? prepared.message.body : undefined);
                 }
+                if (deferKimiPromptCoverage) await bindCurrentPromptCoverage();
                 return committed;
               },
             }
@@ -6291,6 +6315,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           msg = projected;
         }
         if (currentRequestGenerationCommit) await observeCurrentRequestGeneration(msg);
+        if (awaitingKimiPromptExposure && isUserVisibleSessionOutput(msg)) {
+          await exposeCurrentPromptMessages();
+          await acknowledgeProjectedSeenCursor?.();
+          awaitingKimiPromptExposure = false;
+        }
         if (suppressedNativeAuthError && msg.type === 'done') break;
         if (
           isAgyNative &&
@@ -6398,9 +6427,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           msg.type === 'error' &&
           (isMissingClaudeSessionError(msg.error) ||
             isSessionNotFoundDiagnostic(msg.metadata) ||
-            (isAgyNative &&
+            (((isAgyNative && msg.errorCode === 'AGY_NATIVE_RESUME_MISMATCH') ||
+              (isRegisteredKimiPrint && msg.errorCode === 'resume_requires_history')) &&
               !attemptHasContentOutput &&
-              msg.errorCode === 'AGY_NATIVE_RESUME_MISMATCH' &&
               deps.sessionChainStore &&
               deps.sessionSealer &&
               (params.contextPromptFactory || params.rebuildPromptAfterSessionSeal)))
@@ -6765,7 +6794,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
       if (shouldRetryWithoutSession && !exactResumeId && attempt + 1 < maxAttempts) {
         await presentationDelivery?.release('provider_generation_replaced');
-        const nativeBindingChanged = suppressedMissingSessionError?.errorCode === 'AGY_NATIVE_RESUME_MISMATCH';
+        const nativeBindingChanged =
+          suppressedMissingSessionError?.errorCode === 'AGY_NATIVE_RESUME_MISMATCH' ||
+          suppressedMissingSessionError?.errorCode === 'resume_requires_history';
         const currentRetryFreshReason: 'resume_rejected' | 'resume_failed' = nativeBindingChanged
           ? 'resume_rejected'
           : 'resume_failed';
@@ -6808,6 +6839,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           if (!seal.accepted) throw new Error('native_resume_boundary_seal_rejected');
           const finalized = await deps.sessionSealer.finalize({ sessionId: prior.id });
           if (!finalized.sealed) throw new Error('native_resume_boundary_finalize_failed');
+          replayNativeReplacementHistory = suppressedMissingSessionError?.errorCode === 'resume_requires_history';
           const notice: AgentMessage = {
             type: 'system_info',
             catId,

@@ -1451,9 +1451,7 @@ export async function* routeSerial(
               invocationInputMessageIds: isOriginalTarget ? options.persistedPromptMessageIds : undefined,
               nowMs: Date.now(),
               ...(contextProjection ? { contextProjection } : {}),
-              ...(epochInput?.replayManuallySealedHistory && !isSerialReborn
-                ? { replayManuallySealedHistory: true }
-                : {}),
+              ...(epochInput?.replaySealedHistory && !isSerialReborn ? { replaySealedHistory: true } : {}),
             },
           );
           deliveryBoundaryId = inc.boundaryId;
@@ -1461,13 +1459,16 @@ export async function* routeSerial(
           if (inc.pushRecallPresentations?.length) {
             currentPushRecallPresentations.push(...inc.pushRecallPresentations);
           }
-          if (deliveryBoundaryId && deps.deliveryCursorStore) {
+          const seenBoundary = inc.boundaryId;
+          const acknowledgeSeenCursor = async () => {
+            if (!seenBoundary || !deps.deliveryCursorStore) return;
             try {
-              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, deliveryBoundaryId);
+              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, seenBoundary);
             } catch (err) {
               log.warn({ catId: catId as string, err }, '[F254] seenCursor seed failed');
             }
-          }
+          };
+          if (!epochInput?.deferSeenUntilPromptExposure) await acknowledgeSeenCursor();
           if (inc.degradation) {
             pendingContextProjectionMessages.enqueue(`degradation:${inc.degradation}`, {
               type: 'system_info' as AgentMessageType,
@@ -1517,6 +1518,7 @@ export async function* routeSerial(
           return {
             prompt: projectedPrompt,
             promptMessageIds: exactPromptMessageIds,
+            ...(epochInput?.deferSeenUntilPromptExposure ? { acknowledgeSeenCursor } : {}),
             ...(inc.surfaceProjection ? { deltaSize: inc.surfaceProjection.deltaSize } : {}),
           };
         };

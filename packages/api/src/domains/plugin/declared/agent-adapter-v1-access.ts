@@ -66,6 +66,7 @@ export function registerAgentAdapterV1Session(
       runtime.operationActivationSignal(pluginInstanceId) !== lifetime
     )
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
+    return active.lifecycleRevision;
   };
 
   const ref = { pluginId, contributionId: declaration.id };
@@ -77,7 +78,7 @@ export function registerAgentAdapterV1Session(
       if (current) return current;
       const provider = createAgentAdapterV1SessionProvider(
         async (action, params, callerSignal, hostSession) => {
-          await assertCurrent();
+          const lifecycleRevision = await assertCurrent();
           const abort = new AbortController();
           const signal = AbortSignal.any([lifetime, abort.signal, ...(callerSignal ? [callerSignal] : [])]);
           signal.throwIfAborted();
@@ -99,7 +100,8 @@ export function registerAgentAdapterV1Session(
             listener?.[Symbol.dispose]();
           });
           signal.throwIfAborted();
-          await assertCurrent();
+          if ((await assertCurrent()) !== lifecycleRevision)
+            throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter activation changed');
           return response;
         },
         lifetime,

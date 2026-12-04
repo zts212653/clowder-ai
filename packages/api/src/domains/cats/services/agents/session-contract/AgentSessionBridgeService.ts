@@ -21,6 +21,7 @@ interface BridgeInput {
   ): void | Promise<void>;
   passHostOptions?: boolean;
   requireExactResume?: boolean;
+  resolveInstructions?(options: InvokeOptions): Promise<string>;
   metadata?: { provider: string; model: string };
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
 }
@@ -91,11 +92,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
       }),
     );
   }
-  private open(host: BridgeHostSession, options: InvokeOptions, signal: AbortSignal) {
+  private open(host: BridgeHostSession, options: InvokeOptions, signal: AbortSignal, instructions: string) {
     const { provider } = this.input;
     const cached = this.sessions.get(host.sessionId);
     const preferences = provider.usesExecutionPreferences ? options.executionPreferences : undefined;
-    const instructions = options.systemPrompt ?? '';
     const requireExactResume =
       this.input.requireExactResume || options.requireExactResume || provider.requiresExactSavedResume?.(options);
     if (
@@ -132,7 +132,8 @@ export class AgentSessionBridgeService implements Service.AgentService {
             ? {
                 resume: {
                   nativeSessionId,
-                  onUnavailable: cached || requireExactResume ? 'fail' : 'start_new',
+                  onUnavailable:
+                    requireExactResume || (cached && !provider.restoresHistoryOnIdentityChange) ? 'fail' : 'start_new',
                 },
               }
             : {}),
@@ -304,7 +305,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
             },
           }
         : options;
-    const entry = this.open(host, effectiveOptions, signal);
+    const instructions = this.input.resolveInstructions
+      ? await this.input.resolveInstructions(effectiveOptions)
+      : (effectiveOptions.systemPrompt ?? '');
+    signal.throwIfAborted();
+    const entry = this.open(host, effectiveOptions, signal, instructions);
     // Even a cache hit yields before turn admission.
     entry.pendingTurns += 1;
     let session: Contract.OpenSessionResult;

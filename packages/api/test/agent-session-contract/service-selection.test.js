@@ -110,3 +110,47 @@ test('syncAgentRegistry checks the startup policy before selecting either servic
   assert.ok(source.indexOf('selectSessionAgentService<') < source.indexOf('let acpService:'));
   assert.match(source, /if \(service\) agentRegistry.register\(id, service\)/);
 });
+
+test('ordinary Kimi uses its official adapter while explicit provider choices retain priority', async () => {
+  const { resolveRuntimeMemberSessionRef } = await import(
+    '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js'
+  );
+  const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
+  const role = Object.freeze({ id: 'old-kimi', clientId: 'kimi', carrier: 'cli', accountRef: 'saved-profile' });
+  assert.deepEqual(resolveRuntimeMemberSessionRef(role), ref);
+  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...role, agentProvider: 'plugin:alternate.worker/kimi' }), {
+    pluginId: 'alternate.worker',
+    contributionId: 'kimi',
+  });
+  assert.equal(resolveRuntimeMemberSessionRef({ ...role, carrier: 'acp' }), undefined);
+  assert.equal(role.accountRef, 'saved-profile');
+  const registry = new SessionImplementationRegistry();
+  const service = selectSessionAgentService(
+    resolveRuntimeMemberSessionRef(role),
+    (selected) => new RegisteredSessionAgentService({ catId: role.id, registry, ref: selected }),
+    () => assert.fail('A missing official adapter must leave the native Kimi role unavailable'),
+  );
+  const errors = await collect(service.invoke('x', options({ hostSessionId: 'missing-plugin' })));
+  assert.equal(errors[0].errorCode, 'session_implementation_unavailable');
+});
+
+test('the registered Kimi carrier preserves scoped account admission on its invocation view', async () => {
+  const { kimiNativeMemberPreparation } = await import(
+    '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js'
+  );
+  const service = new RegisteredSessionAgentService({
+    catId: 'kimi',
+    ref: { pluginId: 'official.agent-kimi', contributionId: 'kimi' },
+    registry: new SessionImplementationRegistry(),
+    ...kimiNativeMemberPreparation('kimi'),
+  });
+  for (const carrier of [service, service.forInvocation()]) {
+    const account = { accountRef: 'fixture', accountRevision: 'fixture', displayName: 'Test account' };
+    assert.throws(() => carrier.assertScopedMemberAccount(undefined), /kimi_scoped_account_required/);
+    assert.throws(
+      () => carrier.assertScopedMemberAccount({ ...account, authType: 'oauth' }),
+      /kimi_scoped_oauth_unavailable/,
+    );
+    assert.doesNotThrow(() => carrier.assertScopedMemberAccount({ ...account, authType: 'api_key' }));
+  }
+});

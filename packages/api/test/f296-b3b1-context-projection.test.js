@@ -232,7 +232,7 @@ test('an unbound successor after a manual seal recovers the visible acknowledged
   assert.ok(!ordinary.contextText.includes(oldTask));
   const recovered = await assembleIncrementalContext(deps, 'user-1', 'thread-b3b1', 'opus', undefined, 'play', {
     ...options,
-    replayManuallySealedHistory: true,
+    replaySealedHistory: true,
   });
   assert.equal(recovered.contextText.split(oldTask).length - 1, 1);
   assert.ok(!recovered.exposedMessageIds.includes(previous.id));

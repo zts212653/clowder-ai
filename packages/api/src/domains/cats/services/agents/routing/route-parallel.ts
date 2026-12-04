@@ -938,7 +938,7 @@ async function* routeParallelPrepared(
                 : {}),
               ...(currentUserMessageId ? { sameUserWaveTriggerMessageId: currentUserMessageId } : {}),
               ...(contextProjection ? { contextProjection } : {}),
-              ...(epochInput?.replayManuallySealedHistory && !isParReborn ? { replayManuallySealedHistory: true } : {}),
+              ...(epochInput?.replaySealedHistory && !isParReborn ? { replaySealedHistory: true } : {}),
             },
           );
           boundaryByCat.set(catId, inc.boundaryId);
@@ -950,14 +950,16 @@ async function* routeParallelPrepared(
             ]);
           }
 
-          // F254 Phase A (AC-A3 seed): Initialize seenCursor from delivery boundary.
-          if (inc.boundaryId && deps.deliveryCursorStore) {
+          const seenBoundary = inc.boundaryId;
+          const acknowledgeSeenCursor = async () => {
+            if (!seenBoundary || !deps.deliveryCursorStore) return;
             try {
-              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, inc.boundaryId);
+              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, seenBoundary);
             } catch (err) {
               log.warn({ catId: catId as string, err }, '[F254] seenCursor seed failed');
             }
-          }
+          };
+          if (!epochInput?.deferSeenUntilPromptExposure) await acknowledgeSeenCursor();
 
           if (inc.degradation) {
             pendingContextProjectionMessages.enqueue(`degradation:${inc.degradation}`, {
@@ -1012,6 +1014,7 @@ async function* routeParallelPrepared(
           return {
             prompt: projectedPrompt,
             promptMessageIds: exactPromptMessageIds,
+            ...(epochInput?.deferSeenUntilPromptExposure ? { acknowledgeSeenCursor } : {}),
             ...(inc.surfaceProjection ? { deltaSize: inc.surfaceProjection.deltaSize } : {}),
           };
         };
