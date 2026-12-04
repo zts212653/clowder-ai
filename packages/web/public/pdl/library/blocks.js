@@ -991,38 +991,87 @@ const FULL_FLOAT_SEL = '.vw-page-full.page > .chat-head, :is(.cover-in, .main-co
 const FULL_FLOAT_POS = store.get('fullFloatPos', {}) || {};
 function fullFloatKey(el) {
   const vw = el.closest('.vw-page-full') || (el.parentElement && el.parentElement.querySelector(':scope > .vw-page-full, :scope > .page > .vw-page-full'));
-  return vw && vw.dataset.view ? vw.dataset.view : '';
+  const base = vw && vw.dataset.view ? vw.dataset.view : '';
+  if (!base || !el.classList.contains('chat-head')) return base;
+  const heads = Array.prototype.slice.call(vw.querySelectorAll(':scope > .chat-head'));
+  const idx = heads.indexOf(el);
+  return idx > 0 ? base + ':head:' + idx : base;
+}
+function fullFloatPad() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sp-xs')) || 4;
 }
 function clampFullFloat(el, p) {
   const host = el.offsetParent; if (!host) return p;
   const hr = host.getBoundingClientRect(), r = el.getBoundingClientRect();
   if (!hr.width || !hr.height) return p;
   const cx = parseFloat(el.style.getPropertyValue('--drag-x')) || 0, cy = parseFloat(el.style.getPropertyValue('--drag-y')) || 0;
-  const baseL = r.left - cx - hr.left, baseT = r.top - cy - hr.top, pad = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sp-xs')) || 4;
+  const baseL = r.left - cx - hr.left, baseT = r.top - cy - hr.top, pad = fullFloatPad();
   const minX = pad - baseL, maxX = Math.max(minX, hr.width - r.width - pad - baseL);
   const minY = pad - baseT, maxY = Math.max(minY, hr.height - r.height - pad - baseT);
   return { x: Math.round(Math.min(maxX, Math.max(minX, p.x))), y: Math.round(Math.min(maxY, Math.max(minY, p.y))) };
 }
+function liveFullFloat(el, k) {
+  if (el && el.isConnected && !el.hidden) return el;
+  if (!k) return null;
+  const all = document.querySelectorAll(FULL_FLOAT_SEL);
+  for (let i = 0; i < all.length; i++) {
+    if (!all[i].hidden && fullFloatKey(all[i]) === k) return all[i];
+  }
+  return null;
+}
+function stackFullFloats() {
+  const gap = fullFloatPad();
+  document.querySelectorAll('.vw-page-full.page').forEach(function (vw) {
+    let y = 0;
+    vw.querySelectorAll(':scope > .chat-head').forEach(function (el) {
+      if (el.hidden) { el.style.removeProperty('--float-stack-y'); return; }
+      if (y > 0) el.style.setProperty('--float-stack-y', y + 'px');
+      else el.style.removeProperty('--float-stack-y');
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) y += Math.ceil(h) + gap;
+    });
+  });
+}
 EDGE_DRAG.push({
-  find: function (t) {
+  find: function (t, e) {
     if (!t || !t.closest || t.closest('input, textarea, select, label, [contenteditable]:not([contenteditable="false"])')) return null;
     const el = t.closest(FULL_FLOAT_SEL);
-    return el ? { el: el, whole: true } : null;
+    if (!el || el.hidden) return null;
+    if (e && el.scrollHeight > el.clientHeight) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX >= r.left + el.clientLeft + el.clientWidth) return null;
+    }
+    return { el: el, whole: true };
   },
   start: function (el, e0) {
     const k = fullFloatKey(el), cur = clampFullFloat(el, FULL_FLOAT_POS[k] || { x: 0, y: 0 }), sx = e0.clientX, sy = e0.clientY;
-    let last = cur;
+    let active = el, last = cur;
     return {
-      move: function (e) { last = clampFullFloat(el, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy }); if (k) FULL_FLOAT_POS[k] = last; dragOffset(el, last); },
-      end: function () { if (k) { FULL_FLOAT_POS[k] = last; store.set('fullFloatPos', FULL_FLOAT_POS); } }
+      move: function (e) {
+        active = liveFullFloat(active, k);
+        if (!active) return;
+        last = clampFullFloat(active, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy });
+        if (k) FULL_FLOAT_POS[k] = last;
+        dragOffset(active, last);
+      },
+      end: function () {
+        active = liveFullFloat(active, k);
+        if (active) {
+          last = clampFullFloat(active, last);
+          dragOffset(active, last);
+        }
+        if (k) { FULL_FLOAT_POS[k] = last; store.set('fullFloatPos', FULL_FLOAT_POS); }
+      }
     };
   }
 });
 function restoreFullFloat(el) {
+  if (el.hidden) return;
   const k = fullFloatKey(el), p = k && FULL_FLOAT_POS[k];
   if (p) dragOffset(el, clampFullFloat(el, p));
 }
 function restoreFullFloatPos() {
+  stackFullFloats();
   document.querySelectorAll(FULL_FLOAT_SEL).forEach(restoreFullFloat);
 }
 onRender(restoreFullFloatPos);

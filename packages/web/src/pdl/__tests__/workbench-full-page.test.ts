@@ -141,8 +141,10 @@ describe('generic page: full layout contract across all PDL containers', () => {
       '.vw-page-full.page { position: relative; flex: 1 1 0; min-block-size: 0; block-size: 100%; inline-size: 100%; max-inline-size: none; margin: 0; padding: 0; gap: 0; display: flex; flex-direction: column; }',
     );
     expect(blocksCss).toContain('.vw-page-full.page > .chat-head { position: absolute; z-index: var(--z-raised);');
+    expect(blocksCss).toContain('top: calc(var(--page-gap) + var(--float-stack-y, 0px));');
     expect(blocksCss).toContain('max-width: calc(100% - 2 * var(--page-gap));');
-    expect(blocksCss).toContain('flex-wrap: wrap; }');
+    expect(blocksCss).toContain('max-height: calc(100% - 2 * var(--page-gap));');
+    expect(blocksCss).toContain('flex-wrap: wrap; overflow-y: auto; overscroll-behavior: contain; }');
     expect(blocksCss).toContain('.vw-page-full.page > .chat-head > .grow { display: none; }');
     expect(blocksCss).toContain(
       ':is(.back-head, .vw-page-full.page > .chat-head)[data-dragged] { translate: var(--drag-x) var(--drag-y); }',
@@ -389,6 +391,159 @@ describe('generic page: full layout contract across all PDL containers', () => {
       w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 110, clientY: 70 }));
       expect(backHead?.hasAttribute('data-dragged')).toBe(true);
       expect(backHead?.style.getPropertyValue('--drag-x')).toBe('80px');
+      expect(backHead?.style.getPropertyValue('--drag-y')).toBe('40px');
+    });
+
+    it(`stacks multiple visible head toolbars with independent persisted keys and keeps scrollbar clicks unblocked (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      evalIn(`
+        VM.testMultiHead = () => ({});
+        PDL_VIEWS['test.wb.multiHead'] = {
+          vm: 'testMultiHead',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', items: [{ type: 'button', label: 'First', act: 'noop' }] },
+            { type: 'toolbar', variant: 'head', items: [{ type: 'button', label: 'Second', act: 'noop' }] },
+            { type: 'frame', key: 'wb-multi-head', title: 'Multi Head', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        const origView = REGION_TABS.panel.view.bind(REGION_TABS.panel);
+        REGION_TABS.panel.view = (k) => (k === 'board' ? pdlView('test.wb.multiHead') : origView(k));
+        ENGINE_PARTS.openTab('panel', 'board');
+        render(true);
+      `);
+
+      const heads = Array.from(
+        w.document.querySelectorAll('aside.panel .vw-page-full.page > .chat-head'),
+      ) as HTMLElement[];
+      expect(heads).toHaveLength(2);
+      const [first, second] = heads;
+      first.getBoundingClientRect = () =>
+        ({ left: 12, top: 12, right: 92, bottom: 48, width: 80, height: 36, x: 12, y: 12, toJSON() {} }) as DOMRect;
+      evalIn(`restoreFullFloatPos();`);
+      expect(first.style.getPropertyValue('--float-stack-y')).toBe('');
+      expect(second.style.getPropertyValue('--float-stack-y')).toBe('40px');
+
+      // Drag first and second independently; keys must not collide
+      first.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 20, clientY: 20 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 60, clientY: 35 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 60, clientY: 35 }));
+
+      second.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 20, clientY: 60 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 110, clientY: 100 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 110, clientY: 100 }));
+
+      expect(first.style.getPropertyValue('--drag-x')).toBe('40px');
+      expect(first.style.getPropertyValue('--drag-y')).toBe('15px');
+      expect(second.style.getPropertyValue('--drag-x')).toBe('90px');
+      expect(second.style.getPropertyValue('--drag-y')).toBe('40px');
+
+      // Re-render preserves both independent saved offsets
+      evalIn(`render(true);`);
+      const after = Array.from(
+        w.document.querySelectorAll('aside.panel .vw-page-full.page > .chat-head'),
+      ) as HTMLElement[];
+      expect(after[0]?.style.getPropertyValue('--drag-x')).toBe('40px');
+      expect(after[0]?.style.getPropertyValue('--drag-y')).toBe('15px');
+      expect(after[1]?.style.getPropertyValue('--drag-x')).toBe('90px');
+      expect(after[1]?.style.getPropertyValue('--drag-y')).toBe('40px');
+
+      // Clicking the vertical scrollbar track of an overflowing capsule must not start EDGE_DRAG
+      const bar = after[0];
+      if (bar) {
+        Object.defineProperty(bar, 'scrollHeight', { configurable: true, get: () => 242 });
+        Object.defineProperty(bar, 'clientHeight', { configurable: true, get: () => 130 });
+        Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => 100 });
+        Object.defineProperty(bar, 'clientLeft', { configurable: true, get: () => 0 });
+        bar.getBoundingClientRect = () =>
+          ({
+            left: 10,
+            top: 10,
+            right: 126,
+            bottom: 140,
+            width: 116,
+            height: 130,
+            x: 10,
+            y: 10,
+            toJSON() {},
+          }) as DOMRect;
+        const sbEvt = new w.MouseEvent('mousedown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 120,
+          clientY: 50,
+        });
+        bar.dispatchEvent(sbEvt);
+        expect(sbEvt.defaultPrevented).toBe(false);
+      }
+    });
+
+    it(`hands off an active drag when a conditional head toolbar is replaced by .back-head (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      evalIn(`
+        S.testCondHeadVisible = true;
+        VM.testCondHead = () => ({ showHead: S.testCondHeadVisible });
+        PDL_VIEWS['test.wb.condHead'] = {
+          vm: 'testCondHead',
+          page: 'full',
+          blocks: [
+            { type: 'toolbar', variant: 'head', when: '$.showHead', right: [{ type: 'button', icon: 'refresh', iconOnly: true, label: 'Refresh', act: 'noop' }] },
+            { type: 'frame', key: 'wb-cond-head', title: 'Cond Head', src: 'https://example.invalid/app', tall: true },
+          ],
+        };
+        navOpen({ f: 'node:test.wb.condHead', into: 'shell', push: true, backLabel: true });
+      `);
+
+      const capsule = w.document.querySelector('.cover-in .vw-page-full.page > .chat-head') as HTMLElement | null;
+      expect(capsule).not.toBeNull();
+      capsule?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 40, clientY: 30 }));
+      expect(capsule?.style.getPropertyValue('--drag-x')).toBe('30px');
+      expect(capsule?.style.getPropertyValue('--drag-y')).toBe('20px');
+
+      // Hide conditional toolbar mid-drag: runtime replaces it with .back-head
+      evalIn(`S.testCondHeadVisible = false; render(true);`);
+      expect(w.document.querySelector('.cover-in .vw-page-full.page > .chat-head')).toBeNull();
+      const replacement = w.document.querySelector('.cover-in > .back-head') as HTMLElement | null;
+      expect(replacement).not.toBeNull();
+      expect(replacement?.style.getPropertyValue('--drag-x')).toBe('30px');
+      expect(replacement?.style.getPropertyValue('--drag-y')).toBe('20px');
+
+      // Continuing the drag to (110, 80) and releasing must move the live .back-head and persist matching coordinates
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 120, clientY: 90 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 120, clientY: 90 }));
+      expect(replacement?.style.getPropertyValue('--drag-x')).toBe('110px');
+      expect(replacement?.style.getPropertyValue('--drag-y')).toBe('80px');
+
+      evalIn(`navBack('shell'); navOpen({ f: 'node:test.wb.condHead', into: 'shell', push: true, backLabel: true });`);
+      const reopenedBack = w.document.querySelector('.cover-in > .back-head') as HTMLElement | null;
+      expect(reopenedBack?.style.getPropertyValue('--drag-x')).toBe('110px');
+      expect(reopenedBack?.style.getPropertyValue('--drag-y')).toBe('80px');
+    });
+
+    it(`wires the packaged builtin.starry view to full-page floating .back-head drag (${themeId})`, async () => {
+      const { w, evalIn } = await bootTheme(themeId);
+      evalIn(`
+        VM.starryFrame = () => ({ src: '/frames/starry' });
+        navOpen({ f: 'node:builtin.starry', into: 'shell', push: true, backLabel: true });
+      `);
+
+      const cover = w.document.querySelector('.cover-in');
+      const vw = cover?.querySelector('.vw-page-full.page[data-view="builtin.starry"]');
+      expect(vw).not.toBeNull();
+      if (themeId === 'v2') {
+        expect(vw?.querySelector('.v2-starry-page > iframe.v2-frame')).not.toBeNull();
+      } else {
+        expect(vw?.querySelector('iframe.vw-widget')).not.toBeNull();
+      }
+      const backHead = cover?.querySelector(':scope > .back-head') as HTMLElement | null;
+      expect(backHead).not.toBeNull();
+      backHead?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 25, clientY: 25 }));
+      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 95, clientY: 65 }));
+      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 95, clientY: 65 }));
+      expect(backHead?.hasAttribute('data-dragged')).toBe(true);
+      expect(backHead?.style.getPropertyValue('--drag-x')).toBe('70px');
       expect(backHead?.style.getPropertyValue('--drag-y')).toBe('40px');
     });
   }

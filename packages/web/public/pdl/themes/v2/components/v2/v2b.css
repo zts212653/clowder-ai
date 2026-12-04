@@ -60,6 +60,7 @@
   [data-shell="v2"] .v2-confirm-dialog:is(.v2-dialog-fill,.v2-dialog-full) .v2-frame[src].tall { min-height:0; height:100%; }
 }
 .vw-page-full.page .v2-frame[src].tall { flex:1 1 0; min-height:0; height:auto; }
+.v2-starry-page { display:flex; flex-direction:column; flex:1 1 0; min-height:0; }
 .v2-starry-page > .v2-frame { height:100%; min-height:0; }
 .v2-shell .annotation-quote { color:inherit; background:var(--opus-bg); border-bottom:1px solid var(--opus-light); }
 .v2-shell .annotation-mark { vertical-align:middle; margin-left:4px; }
