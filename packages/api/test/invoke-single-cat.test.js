@@ -1771,6 +1771,77 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(sessionChainStore.getChain('opus', 'default', 'user-b').length, 1);
   });
 
+  it('keeps an approved sealed history separate when the first replacement launch fails before assigning a native ID', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const sessionChainStore = new SessionChainStore();
+    const owner = { catId: 'codex', userId: 'owner', threadId: 'thread-recovered' };
+    const old = sessionChainStore.create({ ...owner, cliSessionId: 'sealed-native' });
+    sessionChainStore.transitionToSealing(old.id, 'codex_legacy_history_recovery:original-failed-message');
+    sessionChainStore.update(old.id, { status: 'sealed' });
+    const { watcherSessionChainKey } = await import('../dist/domains/cats/services/session/session-scope.js');
+    const watcher = sessionChainStore.create({
+      ...owner,
+      sessionPurpose: 'watcher',
+      chainKey: watcherSessionChainKey(owner.userId, owner.catId, owner.threadId),
+    });
+    let pointer = old.cliSessionId;
+    const observed = [];
+    const deps = {
+      ...makeDeps(),
+      sessionChainStore,
+      sessionManager: {
+        get: async () => pointer,
+        store: async (_user, _cat, _thread, id) => {
+          pointer = id;
+        },
+        delete: async () => assert.fail('Recovery must preserve the prior runtime pointer until replacement'),
+      },
+    };
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      requiresExactSavedResume: () => true,
+      async *invoke(_prompt, options) {
+        observed.push(options.cliSessionId);
+        if (observed.length === 1) {
+          yield {
+            type: 'error',
+            catId: owner.catId,
+            error: 'plugin unavailable before native start',
+            timestamp: Date.now(),
+          };
+        } else {
+          yield { type: 'session_init', catId: owner.catId, sessionId: 'recovered-native', timestamp: Date.now() };
+        }
+        yield { type: 'done', catId: owner.catId, timestamp: Date.now() };
+      },
+    };
+    const run = () => collect(invokeSingleCat(deps, { ...owner, service, prompt: 'read progress', isLastCat: true }));
+    const initial = await run();
+    assert.ok(initial.some((event) => event.error === 'plugin unavailable before native start'));
+    const fresh = sessionChainStore.getActive(owner.catId, owner.threadId, owner.userId);
+    assert.ok(fresh && fresh.id !== old.id);
+    assert.equal(fresh.cliSessionId, undefined);
+    assert.equal(pointer, old.cliSessionId);
+
+    const foreign = sessionChainStore.create({ ...owner, threadId: 'unrelated', cliSessionId: 'unrelated-native' });
+    pointer = foreign.cliSessionId;
+    assert.ok((await run()).some((event) => event.error?.includes('session_runtime_id_binding_conflict')));
+    assert.deepEqual(observed, [undefined]);
+    pointer = old.cliSessionId;
+
+    const retry = await run();
+    assert.deepEqual(retry.filter((event) => event.type === 'error'), []);
+    assert.deepEqual(observed, [undefined, undefined]);
+    assert.equal(sessionChainStore.get(fresh.id).cliSessionId, 'recovered-native');
+    assert.equal(sessionChainStore.getByCliSessionId('sealed-native').id, old.id);
+    assert.equal(sessionChainStore.get(old.id).status, 'sealed');
+    assert.equal(sessionChainStore.get(watcher.id).cliSessionId, undefined);
+    assert.equal(sessionChainStore.getByCliSessionId('unrelated-native').id, foreign.id);
+    assert.equal(pointer, 'recovered-native');
+    assert.ok(!(await run()).some((event) => event.type === 'error'));
+    assert.deepEqual(observed, [undefined, undefined, 'recovered-native']);
+  });
+
   it('#1329 never resumes a runtime ID owned by another logical session', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const sessionChainStore = new SessionChainStore();

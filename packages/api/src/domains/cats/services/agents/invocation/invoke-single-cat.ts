@@ -3116,8 +3116,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         );
         if (chain.length > 0) {
           const activeRec = chain.find((s) => isHomeSession(s) && s.status === 'active');
-          if (!activeRec) {
-            // Chain exists but no active session → previous was sealed; don't resume
+          if (
+            !activeRec ||
+            (!activeRec.cliSessionId &&
+              sessionId &&
+              chain.some(
+                (entry) =>
+                  isHomeSession(entry) &&
+                  entry.status === 'sealed' &&
+                  entry.seq < activeRec.seq &&
+                  entry.cliSessionId === sessionId,
+              ))
+          ) {
+            // A failed first launch can leave the new node empty while the legacy pointer still names its sealed predecessor.
             sessionId = undefined;
           } else if (activeRec.cliSessionId) {
             activeSessionRecordForResume = activeRec;
