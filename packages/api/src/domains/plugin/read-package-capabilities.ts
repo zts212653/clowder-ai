@@ -1,4 +1,10 @@
-import { AGENT_ADAPTER_DECLARATION_FILE } from '@clowder-ai/agent-contract';
+import {
+  AGENT_ACCESS_DECLARATION_FILE,
+  AGENT_ACCESS_PLUGIN_ID,
+  AGENT_ADAPTER_DECLARATION_FILE,
+  OFFICIAL_AGENT_ACCESS_OPERATIONS,
+  parseAgentAccessDeclaration,
+} from '@clowder-ai/agent-contract';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { AGENT_PROVIDER_DECLARATION_FILE } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
 import { AGENT_ADAPTER_FILE } from './declared/agent-adapter/agent-adapter-contract.js';
@@ -28,6 +34,18 @@ export async function readPackageCapabilityRejection(
   manifest: PluginManifest,
   root: string,
 ): Promise<string | undefined> {
+  if (manifest.pluginId === AGENT_ACCESS_PLUGIN_ID) {
+    const rawAccess = await readAdapterDeclaration(root, AGENT_ACCESS_DECLARATION_FILE);
+    const access = parseAgentAccessDeclaration(rawAccess);
+    if (
+      !access.success ||
+      !OFFICIAL_AGENT_ACCESS_OPERATIONS.every((operation) => access.data.operations.includes(operation)) ||
+      manifest.runtime?.transport !== 'builtin' ||
+      !manifest.runtime.entrypoint
+    )
+      return 'Invalid official Agent Access declaration';
+  }
+
   let declaration: unknown;
   try {
     declaration = await readDeclaration(

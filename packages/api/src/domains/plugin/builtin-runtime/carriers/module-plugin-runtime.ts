@@ -1,5 +1,9 @@
 import {
+  AGENT_ACCESS_PLUGIN_ID,
+  type AgentAccessDiscoveryHost,
+  type AgentAccessRoleStore,
   type AgentAdapterDeclaration as AgentAdapterV1Declaration,
+  OFFICIAL_AGENT_ACCESS_OPERATIONS,
   parseAgentAdapterDeclaration,
 } from '@clowder-ai/agent-contract';
 import {
@@ -15,6 +19,9 @@ import type { IThreadStore } from '../../../cats/services/stores/ports/ThreadSto
 import type { EntrustedWorkChangeReason } from '../../../growing/EntrustedWorkLifecycleService.js';
 import type { MessagingService } from '../../../messaging/messaging-service.js';
 import type { SubscriptionDelivery } from '../../../messaging/subscription-delivery.js';
+import { createAgentAccessDiscoveryHost } from '../../agent-access/discovery-host.js';
+import { createAgentAccessRoleStore, type DeclaredAgentProviderAvailability } from '../../agent-access/role-store.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
 import {
   type AgentAdapterDeclaration,
@@ -111,6 +118,8 @@ export interface ModulePluginHostShape {
   readonly secrets: { get(key: string): Promise<string | undefined> };
   readonly storage: PluginStorageHost;
   readonly tasks: PluginTaskHost;
+  readonly agentAccess?: AgentAccessDiscoveryHost;
+  readonly agentRoleStore?: AgentAccessRoleStore;
   readonly members?: PluginNeutralHost['members'];
   readonly memberSessions?: PluginNeutralHost['memberSessions'];
   readonly collectiveArtifactOwner?: PluginNeutralHost['collectiveArtifactOwner'];
@@ -149,6 +158,10 @@ export interface PluginModuleDefinitionShape extends ModulePluginSettingsFactory
 }
 
 export interface ModulePluginRuntimeOptions {
+  readonly legacyAgentAccess?: {
+    readonly projectRoot: string;
+    readonly isDeclaredAgentProviderAvailable: DeclaredAgentProviderAvailability;
+  };
   readonly taskArtifactReader?: import('../../../growing/ports/PreparedArtifactReader.js').PreparedArtifactReader;
   readonly onTaskDataChanged?: (task: import('@cat-cafe/shared').TaskItem, reason?: EntrustedWorkChangeReason) => void;
   readonly packages: VerifiedPluginPackageLocator;
@@ -309,6 +322,20 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     // These are Host-owned authority values, never the caller's or the module's mutable objects.
     // Capture before package resolution yields, and retain them through every admission phase.
     const packageRecord = snapshotModuleAuthority(admittedPackage);
+    const legacyAccess = packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID ? this.options.legacyAgentAccess : undefined;
+    if (packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID) {
+      const archive = BUNDLED_PACKAGE_ARCHIVES['agent-access'];
+      if (
+        !legacyAccess ||
+        !archive ||
+        packageRecord.packageDigest !== archive.packageDigest ||
+        packageRecord.version !== archive.version ||
+        packageRecord.provenance?.kind !== 'catalog' ||
+        packageRecord.provenance.catalogId !== archive.catalogId ||
+        packageRecord.provenance.packageName !== '@clowder-ai/agent-access'
+      )
+        throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Agent Access requires the verified Host archive');
+    }
     const originalLocated = await this.#resolvePackage(pluginInstanceId, packageRecord);
     let execution: ModuleExecutionLease | undefined;
     let ownsExecution = () => false;
@@ -430,6 +457,17 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       assertActivation();
       const host: ModulePluginHostShape = {
         ...neutral,
+        ...(legacyAccess
+          ? {
+              agentAccess: createAgentAccessDiscoveryHost(legacyAccess.projectRoot, pluginInstanceId, assertActivation),
+              agentRoleStore: createAgentAccessRoleStore(
+                legacyAccess.projectRoot,
+                pluginInstanceId,
+                assertActivation,
+                legacyAccess.isDeclaredAgentProviderAvailable,
+              ),
+            }
+          : {}),
         pluginInstanceId,
         config: settingsHost.config,
         secrets: settingsHost.secrets,
@@ -502,6 +540,13 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       }
       activation = candidate;
       assertActivation();
+      if (
+        legacyAccess &&
+        OFFICIAL_AGENT_ACCESS_OPERATIONS.some(
+          (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
+        )
+      )
+        throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Agent Access lacks a required protocol operation');
       const missingOperation = (adapter ?? adapterV1?.data)?.operations.find(
         (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
       );

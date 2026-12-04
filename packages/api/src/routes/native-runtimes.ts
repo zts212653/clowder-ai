@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { catRegistry, getCliEffortOptionsForProvider, inferGoogleModelEffort, isDshLauncher } from '@cat-cafe/shared';
+import type { AgentAccessDetectionContext } from '@clowder-ai/agent-contract';
 import { parse } from 'smol-toml';
 import { AGY_NATIVE_KNOWN_MODELS } from '../config/agy-gemini-models.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
@@ -39,6 +41,37 @@ export function safeNativeStartup(command: string, startupArgs: readonly string[
     /(?:api[_-]?key|token|password|secret|authorization|https?:\/\/)/i.test(arg),
   );
 }
+export function nativeRuntimeDetectionContext(projectRoot: string, redactStartup = false): AgentAccessDetectionContext {
+  return {
+    projectRoot,
+    piBridgeEntry: fileURLToPath(
+      new URL('../domains/cats/services/agents/providers/pi/pi-acp-bridge.js', import.meta.url),
+    ),
+    members: Object.values(catRegistry.getAllConfigs()).map((cat) => {
+      const acp = getRegisteredAcpConfig(cat.id, projectRoot, { persistMigrations: false });
+      return {
+        id: cat.id,
+        clientId: cat.clientId,
+        displayName: cat.displayName,
+        defaultModel: cat.defaultModel,
+        agentProvider: cat.agentProvider,
+        agyProfile: cat.agyProfile && {
+          carrier: cat.agyProfile.carrier,
+          enabled: cat.agyProfile.enabled,
+          model: cat.agyProfile.model,
+        },
+        env: cat.env?.DSH_HOME ? { DSH_HOME: cat.env.DSH_HOME } : undefined,
+        acp: acp && {
+          command: redactStartup && !safeNativeStartup(acp.command, []) ? '' : acp.command,
+          startupArgs: !redactStartup || safeNativeStartup(acp.command, acp.startupArgs) ? acp.startupArgs : ['token'],
+          agentProvider: acp.agentProvider,
+          transport: acp.transport,
+        },
+      };
+    }),
+  };
+}
+
 /** Discovery is read-only. No auth files, full agent launches, prompts or login probes. */
 export async function discoverNativeRuntimes(projectRoot: string, commandFor = resolveCliCommand) {
   const home = homedir();

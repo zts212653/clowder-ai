@@ -208,7 +208,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function findTemplateVariantTombstoneInput(projectRoot: string, catId: string): TemplateVariantTombstoneInput | null {
+export function findTemplateVariantTombstoneInput(
+  projectRoot: string,
+  catId: string,
+): TemplateVariantTombstoneInput | null {
   let templateRaw: string;
   try {
     templateRaw = readFileSync(resolveProjectTemplatePath(projectRoot), 'utf-8');

@@ -17,7 +17,7 @@ export async function copyBundledBuildDependencies(root, fromSource = false) {
       join(root, mode, 'domains/plugin', `${name}.${extension}`),
     );
   }
-  const declaration = join('domains/plugin/declared', `agent-adapter-contract.${extension}`);
+  const declaration = join('domains/plugin/declared/agent-adapter', `agent-adapter-contract.${extension}`);
   await mkdir(dirname(join(root, mode, declaration)), { recursive: true });
   await cp(join(api, mode, declaration), join(root, mode, declaration));
   await symlink(
@@ -47,6 +47,9 @@ export async function bundledBuildFixture(t, description, fromSource = false, { 
   );
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
   await copyBundledBuildDependencies(root, fromSource);
+  const agentArchive = join(workspace, 'packages/agent-access-plugin/dist/plugin/package.tgz');
+  await mkdir(dirname(agentArchive), { recursive: true });
+  await cp(join(api, '../agent-access-plugin/dist/plugin/package.tgz'), agentArchive);
   const producer = await readFile(
     join(
       api,

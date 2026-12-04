@@ -1,7 +1,15 @@
+import agentAccess from '@clowder-ai/agent-access/manifest.json' with { type: 'json' };
+import { validateManifest } from '@clowder-ai/plugin-contract';
 import { CHATGPT_DOT_PLUGIN_MANIFEST } from './chatgpt-dot-manifest.js';
 
 /** A distribution selects packages here; generic admission never selects client names. */
+const validatedAgentAccess = validateManifest(agentAccess);
+if (!validatedAgentAccess.valid || !validatedAgentAccess.manifest)
+  throw new Error('Invalid Agent Access package manifest');
+export const AGENT_ACCESS_MANIFEST = validatedAgentAccess.manifest;
+
 export const BUNDLED_PLUGIN_DEFINITIONS = [
+  { catalogId: 'agent-access', manifest: AGENT_ACCESS_MANIFEST },
   {
     catalogId: 'chatgpt-dot',
     manifest: CHATGPT_DOT_PLUGIN_MANIFEST,

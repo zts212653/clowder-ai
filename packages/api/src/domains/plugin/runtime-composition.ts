@@ -55,8 +55,8 @@ import {
   type ResolveAgentAdapterV2Transport,
 } from './declared/agent-adapter/agent-adapter-access.js';
 import {
-  createOfficialNativeAdapterDetection,
   createOfficialAgyMemberReader,
+  createOfficialNativeAdapterDetection,
 } from './declared/agent-adapter/official-native-adapter-detection.js';
 import { createKimiAdapterQuotaReader } from './declared/agent-adapter-kimi-quota.js';
 import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
@@ -556,6 +556,10 @@ export function createDormantPluginRuntimeComposition(
       ? { threads: options.threadStore, ownerUserId: options.threadOwnerUserId }
       : undefined;
   const moduleRuntime = new ModulePluginRuntime({
+    legacyAgentAccess: {
+      projectRoot: options.projectRoot,
+      isDeclaredAgentProviderAvailable: (reference) => options.agentSessionImplementations?.has(reference) === true,
+    },
     ...(options.taskArtifactReader ? { taskArtifactReader: options.taskArtifactReader } : {}),
     ...(options.onTaskDataChanged ? { onTaskDataChanged: options.onTaskDataChanged } : {}),
     taskAdmission: (pluginInstanceId, packageDigest, assertActivation) =>
