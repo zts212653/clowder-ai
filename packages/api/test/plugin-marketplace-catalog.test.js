@@ -165,7 +165,7 @@ test('repository metadata, icon, directory install and later pull share the exis
   assert.deepEqual(await f.store.snapshot(), inventory, 'removing a source keeps installed packages and data');
 });
 
-test('ordinary version update resolves the repository internally and retains instance identity', async (t) => {
+test('ordinary Git update stays on the installed repository and retains instance identity', async (t) => {
   const f = await fixture(t);
   const initial = (await f.catalog.snapshot()).candidates[0];
   await f.catalog.install(f.url, initial.directorySource.marketplace);
@@ -180,10 +180,29 @@ test('ordinary version update resolves the repository internally and retains ins
       },
     },
   });
-  assert.equal((await manager.get(initial.pluginId)).plugin.actions.install, false);
+  const foreign = await fixture(t);
+  await foreign.publish('2.0.0');
+  await f.sources.add(foreign.url);
+  const foreignRelease = (await f.catalog.snapshot()).candidates.find(
+    ({ directorySource }) => directorySource.url === foreign.url,
+  );
+  assert.equal(foreignRelease.version, '2.0.0');
+  const current = (await manager.get(initial.pluginId)).plugin;
+  assert.equal(current.actions.install, false);
+  assert.equal(current.availableVersion, '1.0.0');
+  await assert.rejects(
+    manager.update(initial.pluginId, {
+      expectedVersion: foreignRelease.version,
+      expectedRevision: current.lifecycleRevision,
+    }),
+    (error) => error.code === 'ACTION_NOT_ALLOWED',
+  );
+  assert.equal((await f.store.snapshot()).instances[0].packageDigest, current.packageDigest);
+
   await f.publish('1.1.0');
   await f.sources.refresh();
   const newer = (await manager.get(initial.pluginId)).plugin;
+  assert.equal(newer.availableVersion, '1.1.0');
   assert.equal(newer.actions.install, true);
   assert.equal(newer.source.url, f.url);
   assert.equal(Object.hasOwn(newer, 'installSources'), false);
@@ -195,8 +214,18 @@ test('ordinary version update resolves the repository internally and retains ins
     expectedRevision: newer.lifecycleRevision,
   });
   assert.equal(updated.pluginInstanceId, 'pi_repo');
-  assert.equal((await manager.get(initial.pluginId)).plugin.installedVersion, '1.1.0');
-  assert.equal((await manager.get(initial.pluginId)).plugin.actions.install, false);
+  const currentAfterUpdate = (await manager.get(initial.pluginId)).plugin;
+  assert.equal(currentAfterUpdate.installedVersion, '1.1.0');
+  assert.equal(currentAfterUpdate.source.url, f.url);
+  assert.equal(currentAfterUpdate.actions.install, false);
+
+  await manager.install({
+    source: { kind: 'git', url: foreign.url, marketplace: foreignRelease.directorySource.marketplace },
+  });
+  const explicit = (await manager.get(initial.pluginId)).plugin;
+  assert.equal(explicit.installedVersion, '2.0.0');
+  assert.equal(explicit.pluginInstanceId, 'pi_repo');
+  assert.equal(explicit.source.url, foreign.url);
 });
 
 test('repository API requires the existing owner/local boundary and only refresh mutates the checkout', async (t) => {
