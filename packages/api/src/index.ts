@@ -3503,11 +3503,12 @@ async function initializeApi(
     childResponses: {
       listChildTurns: (executionId) => turnExecutionStore.listByParent(executionId),
       settle: (turn) =>
-        settleTurnResponse(turn, {
-          status: 'interrupted',
-          reason: 'zombie_record_detected',
-          endedAt: turn.endedAt ?? Date.now(),
-        }),
+        settleTurnResponse(
+          turn,
+          turn.status === 'running'
+            ? { status: 'interrupted', reason: 'zombie_record_detected', endedAt: Date.now() }
+            : responseOutcomeForEndedTurn(turn),
+        ),
     },
   });
   const invocationOwnerSocketManager = socketManager;
@@ -5573,6 +5574,7 @@ async function initializeApi(
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
   const pluginRuntime = cloudConversations.createRuntime({
+    agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({
         configuration,
@@ -6037,6 +6039,7 @@ async function initializeApi(
     inventory: pluginRuntime.inventoryStore,
     packages: pluginRuntime.packages,
     registry: sessionImplementations,
+    agentAdapters: pluginRuntime.agentAdapters,
     configuration: pluginRuntime.configuration,
   });
   registerPluginMarketplaceRoutes(app, marketplaceSources);
