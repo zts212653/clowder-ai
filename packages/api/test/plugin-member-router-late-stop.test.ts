@@ -46,6 +46,8 @@ test('a controlled member forwards its original Windows Job proof and completes 
   const stop = pendingProviderStops.get(pending);
   assert.ok(stop, 'the Queue must receive the non-wire proof on the forwarded event');
   assert.equal(checks, 1);
+  const keepAlive = setTimeout(() => {}, 7_000);
+  t.after(() => clearTimeout(keepAlive));
   const confirmedAt = await stop.confirmation();
   assert.ok(confirmedAt);
   const turn = await stop.settle(confirmedAt);
@@ -60,7 +62,15 @@ test('a controlled member forwards its original Windows Job proof and completes 
     content: 'the original response',
     mentions: [],
   });
-  await stop.settleMemberReceipt?.();
+  const readReceipt = () => f.store.journal.execution(f.row, 'event-1');
+  await stop.settleMemberReceipt?.('unrelated-response');
+  assert.notEqual((await readReceipt())?.phase, 'succeeded');
+  await stop.settleMemberReceipt?.(running.responseMessageId!);
+  const receipt = await readReceipt();
+  assert.equal(receipt?.phase, 'succeeded');
+  assert.equal(receipt.invocationId, stop.invocationId);
+  await stop.settleMemberReceipt?.(running.responseMessageId!);
+  assert.deepEqual(await readReceipt(), receipt);
   const settled = await f.port.execute({
     sessionId: f.row.sessionId,
     generation: 1,

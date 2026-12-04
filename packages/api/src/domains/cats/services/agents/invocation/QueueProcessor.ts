@@ -7336,8 +7336,8 @@ export class QueueProcessor {
                   turn.userId !== userId
                 )
                   return undefined;
-                const response = await retrySettlement(childId, async () => {
-                  const settled = await settleOnlineProviderResponseFromDraft(
+                const response = await retrySettlement(childId, () =>
+                  settleOnlineProviderResponseFromDraft(
                     {
                       messageStore,
                       ...(this.deps.draftStore ? { draftStore: this.deps.draftStore } : {}),
@@ -7352,10 +7352,23 @@ export class QueueProcessor {
                       emit: (recipient, message) => this.emitLifecycleMessageUpdated(recipient, message),
                     },
                     turn,
-                  );
-                  await stop.settleMemberReceipt?.();
-                  return settled;
-                });
+                  ),
+                );
+                const { settleMemberReceipt } = stop;
+                if (response.kind !== 'no_response' && settleMemberReceipt) {
+                  const responseMessageId = response.message.id;
+                  await settleMemberReceipt(responseMessageId)
+                    .catch(async () => {
+                      await delay(250, undefined, { ref: false });
+                      await settleMemberReceipt(responseMessageId);
+                    })
+                    .catch((err) =>
+                      log.warn(
+                        { err, threadId, invocationId: childId, catId, responseMessageId },
+                        '[QueueProcessor] Late Windows Stop member receipt remains pending',
+                      ),
+                    );
+                }
                 const status =
                   response.kind === 'no_response'
                     ? turn.status
