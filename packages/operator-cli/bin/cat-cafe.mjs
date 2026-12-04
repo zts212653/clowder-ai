@@ -52,6 +52,7 @@ function parse(args) {
     options[name] = rest[++i];
   }
   if (command.startsWith('messages ') && !options.thread?.trim()) fail('--thread is required');
+  if (options.thread?.length > 100) fail('--thread must be at most 100 characters');
   if (command === 'messages send' && !options.text?.trim()) fail('--text is required');
   if (options.mention !== undefined && !options.mention.trim()) fail('--mention must not be empty');
   if (

@@ -4,8 +4,9 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const bin = new URL('../bin/cat-cafe.mjs', import.meta.url).pathname;
+const bin = fileURLToPath(new URL('../bin/cat-cafe.mjs', import.meta.url));
 async function fixture(fn, hostname = '127.0.0.1') {
   const requests = [];
   const server = createServer(async (req, res) => {
@@ -138,6 +139,25 @@ test('validation and transport errors have stable exit codes', async () =>
     assert.equal((await run(base, ['cats', 'list', '--typo'])).code, 2);
     assert.equal(requests.length, 0);
     assert.equal((await run('http://127.0.0.1:1', ['cats', 'list'])).code, 4);
+  }));
+
+test('message commands reject thread IDs over the Host limit before making a request', async () =>
+  fixture(async (base, requests) => {
+    const thread = 't'.repeat(100);
+    for (const [command, options] of [
+      ['list', []],
+      ['send', ['--text', 'hello']],
+    ]) {
+      const result = await run(base, ['messages', command, '--thread', `${thread}t`, ...options]);
+      assert.equal(result.code, 2);
+      assert.equal(result.out, '');
+      assert.match(result.err, /--thread must be at most 100 characters/);
+    }
+    assert.equal(requests.length, 0);
+
+    const result = await run(base, ['messages', 'list', '--thread', thread]);
+    assert.equal(result.code, 0, result.err);
+    assert.equal(requests[0].url, `/api/messages?threadId=${thread}`);
   }));
 
 test('rejects expired sessions before a write and reports HTTP failures', async () =>

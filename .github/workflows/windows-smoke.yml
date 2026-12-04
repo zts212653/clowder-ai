@@ -34,6 +34,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Operator CLI tests on Windows
+        run: pnpm --filter @cat-cafe/operator-cli test
       - name: Worktree quarantine, private archive and restore on Windows
         run: >-
           node --test --test-timeout=120000
