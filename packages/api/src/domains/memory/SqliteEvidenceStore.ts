@@ -871,10 +871,17 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     if (!trimmed) return { items: [], meta: { degraded: false } };
     await coverageSearchCheckpoint(options);
     const documentWords =
-      options?.scope === 'threads' || options?.scope === 'sessions' || options?.threadId
+      options?.scope === 'threads' ||
+      options?.scope === 'sessions' ||
+      options?.kind === 'thread' ||
+      options?.kind === 'session' ||
+      options?.threadId
         ? undefined
         : chineseDocumentWords(trimmed);
-    const lexicalBackfillWords = documentWords ?? splitLexicalBackfillWords(trimmed);
+    const lexicalBackfillWords = splitLexicalBackfillWords(trimmed);
+    const backfillWords = documentWords
+      ? [...lexicalBackfillWords, ...documentWords.filter((word) => !lexicalBackfillWords.includes(word))]
+      : lexicalBackfillWords;
     const queryEntityMatches = this.entityRegistry?.resolveQuery(trimmed) ?? [];
     const residualEntityTerms = entityResidualQueryTerms(trimmed, queryEntityMatches);
 
@@ -1037,12 +1044,15 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     }
 
     // ── Lexical contains backfill: recover substring hits that unicode61 FTS misses ──
-    if (lexicalBackfillWords.length > 0) {
-      const containsConditions = lexicalBackfillWords.map(
-        () => "(LOWER(title) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ? OR LOWER(COALESCE(keywords, '')) LIKE ?)",
-      );
+    if (backfillWords.length > 0) {
+      const containsConditions = backfillWords.map((_, index) => {
+        const match =
+          "(LOWER(title) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ? OR LOWER(COALESCE(keywords, '')) LIKE ?)";
+        // Mixed scopes retain literal conversation matching; only document rows get extra clues.
+        return index < lexicalBackfillWords.length ? match : `(kind != 'session' AND kind != 'thread' AND ${match})`;
+      });
       let containsSql = `SELECT * FROM evidence_docs WHERE (${containsConditions.join(' OR ')})`;
-      const containsParams: unknown[] = lexicalBackfillWords.flatMap((word) => {
+      const containsParams: unknown[] = backfillWords.flatMap((word) => {
         const pattern = `%${word}%`;
         return [pattern, pattern, pattern];
       });
@@ -1099,9 +1109,16 @@ export class SqliteEvidenceStore implements IEvidenceStore {
         const containsRows = (this.db?.prepare(containsSql).all(...containsParams) as RowShape[]).filter((row) =>
           evidenceRowMatchesAllTerms(row, residualEntityTerms),
         );
-        const { rows: rankedRows, signals } = documentWords
-          ? { rows: rankChineseDocumentRows(containsRows, documentWords), signals: undefined }
-          : rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
+        const { rows: literalRows, signals } = rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
+        const rankedRows = documentWords
+          ? [
+              ...rankChineseDocumentRows(
+                containsRows.filter((row) => row.kind !== 'thread' && row.kind !== 'session'),
+                documentWords,
+              ),
+              ...literalRows.filter((row) => row.kind === 'thread' || row.kind === 'session'),
+            ]
+          : literalRows;
         for (const row of rankedRows) {
           if (!seenAnchors.has(row.anchor)) {
             results.push(rowToItem(row));
@@ -3019,11 +3036,11 @@ export function applyConsumptionRerank(
 function findExactLexicalProtectedAnchors(results: EvidenceItem[], query: string): Set<string> {
   const trimmed = query.trim();
   if (!trimmed) return new Set();
+  const protectedAnchors = new Set(
+    results.filter((item) => item.anchor.toLowerCase() === trimmed.toLowerCase()).map((item) => item.anchor),
+  );
   const words = splitLexicalBackfillWords(trimmed);
-  if (words.length === 0) return new Set();
-  if (words.length < 2 && !hasCJKCharacters(trimmed)) return new Set();
-
-  const protectedAnchors = new Set<string>();
+  if (words.length < 2 && !hasCJKCharacters(trimmed)) return protectedAnchors;
   for (const item of results) {
     if (isExactLexicalMatch(item, words)) protectedAnchors.add(item.anchor);
   }
