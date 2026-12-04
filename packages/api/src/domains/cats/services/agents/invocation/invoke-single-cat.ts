@@ -76,6 +76,8 @@ import {
   withInvocationPluginMcpView,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { captureInvocationMcpSources } from '../../../../../config/capabilities/invoke-mcp-config.js';
+import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-codex-v2-oauth.js';
+import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
@@ -1510,6 +1512,15 @@ export async function prepareInvocationExecutionBinding(
       provider: catConfig?.clientId,
       ...(input.signal ? { signal: input.signal } : {}),
       requiresAgyWorkspace: Boolean(input.service && requiresAgyThreadWorkspace(input.service)),
+      requiresAppServerWorkspace: Boolean(
+        catConfig?.clientId === 'openai' &&
+          catConfig.carrier === 'app_server' &&
+          usesNativeToolConfiguration(catConfig) &&
+          declaredImplementation?.key === codexV2OAuthRoleRef &&
+          catConfig.agentProvider === codexV2OAuthRoleRef &&
+          !input.toolExecutionPolicy &&
+          !input.liveCompanion,
+      ),
     });
     input.signal?.throwIfAborted();
     const [effort, speed] = await Promise.allSettled([
@@ -1562,7 +1573,10 @@ export async function prepareInvocationExecutionBinding(
           ...(workspace.workingDirectory ? { allowedWorkspaceDirs: resolve(workspace.workingDirectory) } : {}),
         }
       : undefined;
-  const exposureProject = pluginMcpExposureProject(workspace.threadProjectPath, workspace.workingDirectory);
+  const exposureProject = pluginMcpExposureProject(
+    workspace.threadProjectPath,
+    workspace.usesDefaultWorkspace && catConfig?.carrier === 'app_server' ? undefined : workspace.workingDirectory,
+  );
   const mcpTransport = isScopedMember ? 'stdio' : (process.env.CAT_CAFE_MCP_TRANSPORT ?? 'shared');
   const captureSharedMcp =
     !isScopedMember &&
@@ -1584,6 +1598,7 @@ export async function prepareInvocationExecutionBinding(
                     ? await captureOptions({
                         signal: input.signal,
                         workingDirectory: workspace.workingDirectory,
+                        ...(workspace.usesDefaultWorkspace ? { usesDefaultWorkspace: true } : {}),
                         toolExecutionPolicy: input.toolExecutionPolicy,
                         accountEnv: binding.accountEnv,
                         accountRef: binding.resolvedAccount?.id,
@@ -6276,7 +6291,12 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           (currentImplementation?.generation ?? agentServiceGeneration(service)) !== frozenImplementation.generation)
       )
         throw new Error('execution_boundary_changed_before_provider_entry:implementation');
-      const exposureProject = pluginMcpExposureProject(threadProjectPath, workingDirectory);
+      const exposureProject = pluginMcpExposureProject(
+        threadProjectPath,
+        frozenExecutionBinding.workspace.usesDefaultWorkspace && catConfig?.carrier === 'app_server'
+          ? undefined
+          : workingDirectory,
+      );
       if (injectSystemPrompt && !nativeAuthContinuation) _staticIdentityDigest.delete(identityKey);
       const serviceIter = bindWindowsProviderHostScope(
         () =>

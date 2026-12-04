@@ -1360,6 +1360,7 @@ export interface AgentService {
   captureInvocationOptions?(input: {
     signal?: AbortSignal;
     workingDirectory?: string;
+    usesDefaultWorkspace?: true;
     toolExecutionPolicy?: ToolExecutionPolicy;
     accountEnv?: Record<string, string>;
     /** Resolved runtime account identity, including implicit defaults; present undefined means native/unbound. */

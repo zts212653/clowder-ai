@@ -38,12 +38,17 @@ type CapturedCodexMcpServer = McpServerDescriptor & {
 export interface CodexMcpInputPlan {
   readonly available: boolean;
   readonly resolved: boolean;
+  readonly globalPolicy?: true;
   readonly allowedWorkspaceDirs: string;
   readonly servers: ReadonlyArray<CapturedCodexMcpServer>;
 }
 
 /** Capture existing Codex resolution rules; one-shot wrappers and callback credentials belong to launch. */
-export async function captureCodexMcpInput(catId?: string, workingDirectory?: string): Promise<CodexMcpInputPlan> {
+export async function captureCodexMcpInput(
+  catId?: string,
+  workingDirectory?: string,
+  globalPolicy = false,
+): Promise<CodexMcpInputPlan> {
   const fileDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     resolveBinaryRoot(),
@@ -61,7 +66,10 @@ export async function captureCodexMcpInput(catId?: string, workingDirectory?: st
   const servers: CapturedCodexMcpServer[] = [];
   let resolved = false;
   try {
-    const { config, configSourceRoot, accessScope } = readInvocationMcpConfig(capabilityRoot, workingDirectory);
+    const { config, configSourceRoot, accessScope } = readInvocationMcpConfig(
+      capabilityRoot,
+      globalPolicy ? undefined : workingDirectory,
+    );
     if (config && catId) {
       const legacyNodeRepl = config.capabilities.find((cap) => cap.id === 'node_repl' && cap.type === 'mcp');
       const legacyCodexDiscovery =
@@ -161,5 +169,11 @@ export async function captureCodexMcpInput(catId?: string, workingDirectory?: st
           plugin: false,
         });
     }
-  return structuredClone({ available: true, resolved, allowedWorkspaceDirs, servers });
+  return structuredClone({
+    available: true,
+    resolved,
+    allowedWorkspaceDirs,
+    servers,
+    ...(globalPolicy ? { globalPolicy: true as const } : {}),
+  });
 }

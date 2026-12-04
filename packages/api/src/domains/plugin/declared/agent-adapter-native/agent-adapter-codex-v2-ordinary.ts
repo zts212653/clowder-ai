@@ -47,6 +47,7 @@ export function captureOrdinaryCodexOptions(catId: string): AgentService['captur
   if (!ordinaryCodexRole(catId)) return;
   return async ({
     workingDirectory,
+    usesDefaultWorkspace,
     accountRef,
     accountEnv,
     toolExecutionPolicy,
@@ -63,7 +64,9 @@ export function captureOrdinaryCodexOptions(catId: string): AgentService['captur
     signal?.throwIfAborted();
     return {
       codexOrdinaryNativeProfile,
-      ...(mcpSupport !== false ? { frozenCodexMcpInput: await captureCodexMcpInput(catId, workingDirectory) } : {}),
+      ...(mcpSupport !== false
+        ? { frozenCodexMcpInput: await captureCodexMcpInput(catId, workingDirectory, usesDefaultWorkspace) }
+        : {}),
     };
   };
 }
@@ -188,7 +191,7 @@ export async function planOrdinaryCodexProcess(
     if (!legacyProjection) return;
     const catId = scope.execution.catId;
     if (!ordinaryCodexRole(catId)) rejected('ordinary Codex role is no longer active');
-    const current = await captureCodexMcpInput(catId, cwd);
+    const current = await captureCodexMcpInput(catId, cwd, mcp?.globalPolicy);
     const currentLegacy = current.servers.find((server) => server.enabled && server.name === 'node_repl');
     if (
       !currentLegacy ||

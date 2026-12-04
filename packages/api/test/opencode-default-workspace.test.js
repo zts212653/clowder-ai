@@ -285,3 +285,44 @@ for (const provider of providers)
       });
     }
   });
+
+test('ordinary plugin App Server freezes the owned default project before capturing native options', async () => {
+  const store = new ThreadStore();
+  const owner = 'user-1';
+  const thread = store.create(owner, 'default');
+  const catId = 'plugin-codex-default-fixture';
+  const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  catRegistry.register(catId, {
+    ...catRegistry.tryGet(fixtureCatId('opencode')).config,
+    id: catId,
+    clientId: 'openai',
+    provider: 'openai',
+    carrier: 'app_server',
+    agentProvider: ref,
+    defaultModel: 'gpt-6.2-sol',
+  });
+  const capture = (userId, key = ref) =>
+    prepareInvocationExecutionBinding(
+      { threadStore: store, apiUrl: 'http://127.0.0.1:1' },
+      {
+        userId,
+        threadId: thread.id,
+        catId,
+        service: {
+          implementationSnapshot: () => ({ key, generation: 'fixture' }),
+          captureInvocationOptions: ({ workingDirectory, usesDefaultWorkspace }) => ({
+            capturedDirectory: workingDirectory,
+            usesDefaultWorkspace,
+          }),
+        },
+      },
+    );
+  const binding = await capture(owner);
+  assert.equal(binding.workspace.workingDirectory, workspace);
+  assert.equal(binding.providerOptions.capturedDirectory, workspace);
+  assert.equal(binding.providerOptions.usesDefaultWorkspace, true);
+  assert.equal(binding.workspace.usesDefaultWorkspace, true);
+  assert.equal(store.get(thread.id).projectPath, 'default');
+  await assert.rejects(() => capture('other-owner'), /workspace|projectPath/i);
+  assert.equal((await capture(owner, 'builtin:openai/app_server')).workspace.workingDirectory, undefined);
+});
