@@ -7,10 +7,7 @@ import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js'
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
-import {
-  createAgyAcpPermissionHandler,
-  denyAgyAcpPermission,
-} from '../../../cats/services/agents/providers/acp/agy/agy-acp-permission.js';
+import { denyAgyAcpPermission } from '../../../cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { prepareAgyAcpProfile } from '../../../cats/services/agents/providers/acp/agy/agy-acp-profile.js';
 import {
   type AgyAcpConfig,
@@ -19,7 +16,6 @@ import {
 } from '../../../cats/services/agents/providers/acp/agy/agy-acp-session.js';
 import { prepareAgyAcpResume } from '../../../cats/services/agents/providers/acp/agy/agy-acp-session-recovery.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
-import { createAcpPermissionHandler } from '../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
 import { isInvocationBoundMcpLaunch } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
@@ -27,6 +23,7 @@ import type { AgentServiceOptions } from '../../../cats/services/types.js';
 import type { AgentAdapterSessionScope } from '../agent-adapter/agent-adapter-v1-session-provider.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { currentSavedAgyPermission, fileTools, workspaceFileMode } from './agent-adapter-agy-acp-workspace.js';
 import { createResidentAgyAcpClient } from './agent-adapter-agy-resident-launcher.js';
 import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from './agent-adapter-agy-saved-launch.js';
 import { readSavedAgyRecovery, SavedAgyResumeUnavailable } from './agent-adapter-agy-saved-recovery.js';
@@ -48,16 +45,6 @@ type Launch = {
   permissionToken?: symbol;
 };
 const activations = new WeakMap<AbortSignal, { acp: Acp; launches: Map<string, Launch> }>();
-const fileTools = ['view_file', 'read_file', 'write_to_file', 'write_file', 'replace_file_content', 'edit_file'];
-async function workspaceFileMode(saved: Saved, options: AgentServiceOptions, cwd: string) {
-  const profile = saved.agyProfile;
-  if (!profile || options.toolExecutionPolicy || !profile.trustedWorkspaces?.length) return;
-  const roots = await Promise.all(profile.trustedWorkspaces.map((path) => realpath(path).catch(() => undefined)));
-  if (!roots.includes(cwd)) return;
-  if (saved.executionApproval !== 'ask_user' && (profile.allowWorkspaceWrites || profile.autoApprove))
-    return 'auto' as const;
-  if (options.auditContext && options.runtimeInteractionPort) return 'ask_user' as const;
-}
 const nativeId = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
 
 export async function openSavedAgySession(
@@ -198,44 +185,6 @@ async function createSavedClient(launch: Launch, resume: string | undefined, sig
       return { sessionId: binding.cliSessionId };
     },
   };
-}
-
-function currentSavedAgyPermission(input: {
-  launch: Launch;
-  binding: NativeSessionBinding;
-  options: AgentServiceOptions;
-  active: AbortSignal;
-  isActive: () => boolean;
-}): AcpPermissionHandler {
-  const { launch, binding, options, active, isActive } = input;
-  const guard = createAgyAcpPermissionHandler({
-    sessionId: binding.cliSessionId,
-    workspace: binding.workspaceRoot,
-    profileHome: binding.profileHome,
-    autoApprove: launch.fileMode === 'auto',
-    delegateApprovalToHost: launch.fileMode === 'ask_user',
-    readOnly: !launch.fileMode,
-    mcpServers: launch.mcpNames ?? [],
-    workspaceFileTools: options.requiredTools?.length ? options.requiredTools : fileTools,
-    isActive,
-  });
-  const audit = options.auditContext;
-  return launch.fileMode === 'ask_user' && audit
-    ? createAcpPermissionHandler({
-        mode: 'ask_user',
-        sessionId: binding.cliSessionId,
-        guard,
-        owner: {
-          userId: audit.userId,
-          threadId: audit.threadId,
-          catId: audit.catId,
-          invocationId: audit.invocationId,
-        },
-        port: options.runtimeInteractionPort,
-        signal: active,
-        isActive,
-      })
-    : guard;
 }
 
 /** Only the explicitly selected Google ACP member can reopen its existing personal ACP profile. */
