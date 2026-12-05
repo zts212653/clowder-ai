@@ -122,6 +122,7 @@ function selectBoundGoogleCandidates(catalog: ReturnType<typeof loadCatConfig>, 
   const bound = Object.values(toAllCatConfigs(catalog)).filter(
     (cat) =>
       cat.id !== 'gpt-pro' &&
+      cat.agyProfile?.loginMode !== 'local' &&
       Boolean(cat.cli || cat.carrier === 'acp' || cat.agyProfile) &&
       cat.clientId === 'google' &&
       (cat.accountRef ?? defaultGoogleRef) === accountRef,

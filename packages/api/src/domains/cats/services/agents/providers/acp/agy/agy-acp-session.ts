@@ -75,18 +75,6 @@ export async function prepareAgyAcpSession(input: {
     allowWorkspaceExecutableConfig: !readOnly && profile.allowWorkspaceExecutableConfig === true,
   });
   if (!preflight.ok) throw new Error(`AGY ACP workspace customization refused: ${preflight.path}`);
-  if (
-    !profile.autoApprove &&
-    !profile.trustedWorkspaces?.some((path) => {
-      try {
-        return realpathSync(path) === workspaceRoot;
-      } catch {
-        return false;
-      }
-    })
-  ) {
-    throw new Error('AGY ACP workspace requires operator admission');
-  }
   const body = await l0CompilerFn({
     frozenInput: options?.frozenL0Input,
     requireFrozenInput: true,
@@ -119,8 +107,6 @@ export async function prepareAgyAcpSession(input: {
         priorWorkspaceRoot: previous.workspaceRoot,
         nextWorkspaceRoot: workspaceRoot,
         profileHome: home,
-        autoApprove: profile.autoApprove === true,
-        trustedWorkspaces: profile.trustedWorkspaces,
       });
     if (!compatible) {
       throw new AcpSessionBindingError(

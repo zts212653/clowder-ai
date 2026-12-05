@@ -1,4 +1,13 @@
 {"pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
+  "memberForm": {
+    "fields": {
+      "agyLogin": "AGY sign-in",
+      "agyLoginLocal": "Use the local agy sign-in",
+      "agyLoginIsolated": "Use an isolated profile",
+      "agyModelRequired": "Enter an AGY Native model ID or uncheck AGY Native to create the other members.",
+      "agyModelPlaceholder": "Enter the model ID"
+    }
+  },
   "accounts": {
     "googleCloud": "Google Cloud (Vertex AI · {0})",
     "form": {

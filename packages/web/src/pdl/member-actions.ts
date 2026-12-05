@@ -17,6 +17,12 @@ import {
 import type { TemplateCard } from '@/components/first-run-quest/TemplateStep';
 import type { AccountsResponse } from '@/components/hub-accounts.types';
 import { serializeCommandArgs } from '@/components/hub-cat-editor.acp';
+import {
+  agyNativeCreationIssue,
+  MEMBER_SETUP_ACCOUNTS_PATH,
+  restoreAgyNativeCreationBinding,
+  usesAgyNative,
+} from '@/components/hub-cat-editor.agy';
 import { uploadAvatarAsset } from '@/components/hub-cat-editor.client';
 import {
   autoSlug,
@@ -166,7 +172,7 @@ export async function readVoiceChoices() {
 
 export async function readMemberSettings() {
   const [accounts, templates, snapshot, strategies, discovered, libraries, l0] = await Promise.all([
-    request<AccountsResponse>('/api/accounts'),
+    request<AccountsResponse>(MEMBER_SETUP_ACCOUNTS_PATH),
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ config: ConfigData }>('/api/config'),
     request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
@@ -189,7 +195,7 @@ export async function readMemberSettings() {
       ...runtime,
       ...(runtime.dshDesktop ? { discoveredId: discovered.runtimes.find((item) => item.dshDesktop)?.id } : {}),
       acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
-      form: runtimeDefaults(runtime),
+      form: runtimeDefaults(runtime, accounts.providers),
     })),
     clients: CLIENT_OPTIONS.map((client) => ({
       id: client.value,
@@ -274,15 +280,17 @@ export async function readNativeMembers(journeyId: string, refresh: boolean) {
     request<{ runtimes: RuntimeChoice[] }>(`/api/cats/native-runtimes${refresh ? '?refresh=1' : ''}`),
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ cats: CatData[] }>('/api/cats'),
-    request<AccountsResponse>('/api/accounts'),
+    request<AccountsResponse>(MEMBER_SETUP_ACCOUNTS_PATH),
   ]);
-  return recommendNativePartners(discovered.runtimes, templates.templates, roster.cats, journeyId).map((partner) => ({
+  return recommendNativePartners(
+    discovered.runtimes,
+    templates.templates,
+    roster.cats,
+    journeyId,
+    accounts.providers,
+  ).map((partner) => ({
     ...partner,
     runtime: { ...partner.runtime, acpMaxDefault: defaultAcpPoolMaxProcesses(partner.runtime.clientId) },
-    form:
-      !partner.existingId && partner.runtime.agyCarrier
-        ? { ...partner.form, agyTrustedWorkspaces: accounts.projectPath }
-        : partner.form,
     selectable: nativeRuntimeSelectable(partner.runtime, partner.form),
   }));
 }
@@ -362,13 +370,27 @@ export async function saveMember(
   shared?: Pick<CodexRuntimeSettings, 'sandboxMode' | 'approvalPolicy'> & { baseline: CodexRuntimeSettings },
   changed?: (update: MemberSaveUpdate) => void,
 ) {
-  const accounts = await request<AccountsResponse>('/api/accounts');
-  const account = filterAccounts(form.clientId, accounts.providers).find((row) => row.id === form.accountRef);
-  if (form.accountRef && !account) throw new Error('runtime.readError');
-  const context = { accountAuthType: account?.authType ?? null };
+  const accounts = await request<AccountsResponse>(MEMBER_SETUP_ACCOUNTS_PATH);
   const value = baseline
     ? form
-    : { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) };
+    : restoreAgyNativeCreationBinding(
+        { ...form, catId: form.catId || autoSlug(form.mentionPatterns.split(',')[0] || form.name) },
+        accounts.providers,
+      );
+  const changesIsolatedBinding =
+    usesAgyNative(value) &&
+    value.agyLoginMode !== 'local' &&
+    (baseline?.agyProfile?.carrier !== 'native' ||
+      baseline.agyProfile.loginMode === 'local' ||
+      value.accountRef !== (baseline.accountRef ?? '') ||
+      (value.configurationSource ?? 'managed_account') !== (baseline.configurationSource ?? 'managed_account'));
+  if (!baseline || changesIsolatedBinding) {
+    const issue = agyNativeCreationIssue(value, accounts.providers);
+    if (issue) throw new Error(issue);
+  }
+  const account = filterAccounts(value.clientId, accounts.providers).find((row) => row.id === value.accountRef);
+  if (value.accountRef && !account) throw new Error('runtime.readError');
+  const context = { accountAuthType: account?.authType ?? null };
   const prefix = `member-draft:v1:${API_URL}:${apiSessionIdentity.getSnapshot().ownerUserId}:${accounts.projectPath}:`;
   const sourceKey = baseline?.id ?? 'new';
   let key = prefix + sourceKey;

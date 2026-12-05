@@ -90,12 +90,15 @@ function writeCatCatalogWithAgyProfiles(projectRoot, profiles) {
           clientId: 'google',
           defaultModel: p.model,
           mcpSupport: true,
-          accountRef: p.accountRef ?? 'gemini',
+          ...(p.loginMode === 'local'
+            ? { configurationSource: 'native_tool' }
+            : { accountRef: p.accountRef ?? 'gemini' }),
           mentionPatterns: [`@${p.catId}`],
           cli: { command: 'agy', outputFormat: 'stream-json' },
           agyProfile: {
             enabled: true,
             carrier: 'native',
+            loginMode: p.loginMode,
             profileId: p.profileId,
             homeRoot: p.homeRoot,
             model: p.model,
@@ -476,6 +479,12 @@ describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', 
         homeRoot: profilesRoot,
         model: 'claude-opus-5-5-high',
         family: 'ragdoll',
+      },
+      {
+        catId: 'local-login',
+        profileId: 'local-login',
+        model: 'gemini-4-carbon-high',
+        loginMode: 'local',
       },
     ]);
 
