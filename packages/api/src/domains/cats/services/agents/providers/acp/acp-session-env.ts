@@ -48,12 +48,24 @@ const _CALLBACK_ENV_KEYS = [
  * Materialize per-invocation MCP server configs by merging callbackEnv
  * into genuine installed first-party and admitted native-action servers. Other servers pass through unchanged.
  *
+ * `supportsHttpMcp` comes from the ACP client's advertised `mcpCapabilities`.
+ * Shared mode normally rewrites managed cat-cafe and native/plugin servers
+ * into HTTP overlays; clients that explicitly advertise no HTTP transport
+ * (e.g. the Pi bridge) must keep the stdio config instead, because
+ * AcpClient.filterMcpByCapabilities would drop every HTTP form and leave the
+ * agent with zero MCP tools. The callback env is intentionally left on
+ * `shared` so the session-scoped credential file stays authoritative across
+ * turns — bindManagedMcpStdioConfig removes the frozen invocation id from a
+ * persistent subprocess env, while `stdio` would keep it and fail closed once
+ * the file is refreshed for the next turn.
+ *
  * @returns New array (never mutates input)
  */
 export async function materializeSessionMcpServers(
   baseServers: AcpMcpServer[],
   callbackEnv?: Record<string, string>,
   _credentialFileOnly = false,
+  supportsHttpMcp = true,
 ): Promise<AcpMcpServer[]> {
   const resolved = baseServers.map((server) => {
     if (!('command' in server)) return server;
@@ -74,6 +86,11 @@ export async function materializeSessionMcpServers(
           : materialized,
     };
   });
+  // Shared mode normally leaves the records alone because the member-gateway
+  // rewrite replaces their transport with HTTP, and the gateway carries the
+  // launch credentials in headers. A client that cannot take HTTP keeps the
+  // stdio record, so it still needs the callback env bound onto it.
+  const sharedHttpRewrite = callbackEnv?.CAT_CAFE_MCP_TRANSPORT === 'shared' && supportsHttpMcp;
   const records = Object.fromEntries(
     resolved.map((server) => {
       const record =
@@ -88,13 +105,10 @@ export async function materializeSessionMcpServers(
               headers: Object.fromEntries(server.headers.map(({ name, value }) => [name, value])),
               transport: server.type,
             };
-      return [
-        server.name,
-        callbackEnv?.CAT_CAFE_MCP_TRANSPORT === 'shared' ? record : bindManagedMcpStdioConfig(record, callbackEnv),
-      ];
+      return [server.name, sharedHttpRewrite ? record : bindManagedMcpStdioConfig(record, callbackEnv)];
     }),
   );
-  const native = await materializeNativeMcpHttp(records, callbackEnv ?? {});
+  const native = supportsHttpMcp ? await materializeNativeMcpHttp(records, callbackEnv ?? {}) : records;
   return Object.entries(native).map(([name, record]): AcpMcpServer => {
     if (typeof record.command !== 'string')
       return {
@@ -113,6 +127,17 @@ export async function materializeSessionMcpServers(
       env: Object.entries((record.env ?? {}) as Record<string, string>).map(([name, value]) => ({ name, value })),
     };
   });
+}
+
+/**
+ * Decide whether managed cat-cafe and native/plugin MCP servers may be
+ * rewritten into HTTP overlays. A falsy advertisement (undefined/null) stays
+ * permissive, matching AcpClient.filterMcpByCapabilities' `if (!caps) return
+ * servers`; an explicit advertisement decides (the Pi bridge declares
+ * http:false).
+ */
+export function supportsHttpMcpTransport(capabilities?: { http?: boolean } | null): boolean {
+  return !capabilities || capabilities.http === true;
 }
 
 /** Diagnostic: which callback env keys are present (no values — security). */
