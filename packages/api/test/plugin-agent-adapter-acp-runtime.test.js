@@ -174,3 +174,83 @@ for (const onUnavailable of ['fail', 'start_new']) {
     assert.deepEqual(calls, ['resume old-id', 'close']);
   });
 }
+
+test('a changed ACP tool selection reloads the same native ID and can retry an unavailable reload', async (t) => {
+  const activation = new AbortController();
+  t.after(() => activation.abort());
+  const alpha = [{ name: 'alpha', command: 'mock-alpha', args: [], env: [] }];
+  const beta = [{ name: 'beta', command: 'mock-beta', args: [], env: [] }];
+  const hostSessionId = 'approved-host-session';
+  const nativeSessionId = 'original-native-conversation';
+  const calls = [];
+  const retiring = Promise.withResolvers();
+  const retired = Promise.withResolvers();
+  t.after(() => retired.resolve());
+  let selected = alpha;
+  let nextReloadFails = false;
+  const runtime = createAgentAdapterAcpRuntime(async ({ resumeNativeSessionId }) => {
+    const mcpServers = selected;
+    const surface = mcpServers.map((server) => server.name).join(',') || 'empty';
+    return {
+      cwd: 'workspace',
+      mcpServers,
+      async openSession() {
+        calls.push([resumeNativeSessionId ? 'load' : 'new', resumeNativeSessionId, surface]);
+        if (nextReloadFails) {
+          nextReloadFails = false;
+          throw new AcpProtocolError(-32602, 'History temporarily unavailable');
+        }
+        return { sessionId: nativeSessionId };
+      },
+      client: {
+        isSafeForSingleFlightReuse: true,
+        async close() {
+          calls.push(['close', surface]);
+          if (surface === 'alpha') {
+            retiring.resolve();
+            await retired.promise;
+          }
+        },
+        async *promptStream(id) {
+          assert.equal(id, nativeSessionId);
+          calls.push(['prompt', surface]);
+          yield { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: surface } };
+          return 'end_turn';
+        },
+        hasPromptFinalResponse: () => true,
+      },
+    };
+  }, activation.signal);
+  const prompt = async (selection) => {
+    selected = selection;
+    return Array.fromAsync(
+      await runtime.prompt({ hostSessionId, prompt: 'fixture message' }, activation.signal, {
+        nativeSessionId,
+        mcpServers: selection,
+      }),
+    );
+  };
+
+  await runtime.open({ hostSessionId }, activation.signal);
+  await prompt(structuredClone(alpha));
+  nextReloadFails = true;
+  const failedRefresh = assert.rejects(prompt(beta), /Native ACP session is unavailable/);
+  await retiring.promise;
+  assert.deepEqual(calls.at(-1), ['close', 'alpha']);
+  retired.resolve();
+  await failedRefresh;
+  await prompt(structuredClone(beta));
+  await prompt([]);
+  assert.deepEqual(calls, [
+    ['new', undefined, 'alpha'],
+    ['prompt', 'alpha'],
+    ['close', 'alpha'],
+    ['load', nativeSessionId, 'beta'],
+    ['close', 'beta'],
+    ['load', nativeSessionId, 'beta'],
+    ['prompt', 'beta'],
+    ['close', 'beta'],
+    ['load', nativeSessionId, 'empty'],
+    ['prompt', 'empty'],
+  ]);
+});

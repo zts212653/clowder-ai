@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
 import { type AcpClient, AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
+import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
+import type { AgentServiceOptions } from '../../../cats/services/types.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
 
@@ -29,7 +32,22 @@ type Session = {
   startup: Parameters<AcpRuntime['open']>[0]['startup'];
   configurationScope?: string;
   configOptions?: unknown;
+  mcpServers?: readonly AcpMcpServer[];
 };
+
+type ExactMcpRefresh = { nativeSessionId: string; mcpServers: readonly AcpMcpServer[] };
+
+export function currentAcpMcpServers(
+  options?: Pick<AgentServiceOptions, 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'>,
+) {
+  return options?.frozenAcpMcpServers?.filter(
+    (server) =>
+      !('hostSource' in server && server.hostSource === 'plugin') ||
+      !options.frozenAcpMcpCurrentness?.some(
+        (entry) => entry.capabilityId.replaceAll(':', '__') === server.name && !entry.isCurrent(),
+      ),
+  );
+}
 
 /** The launch grant initializes a client using the selected account, cwd and validated startup files. */
 export function createAgentAdapterAcpRuntime(
@@ -40,6 +58,7 @@ export function createAgentAdapterAcpRuntime(
     client: NativeClient;
     cwd: string;
     configurationScope?: string;
+    mcpServers?: readonly AcpMcpServer[];
     openSession?: () => Promise<{ sessionId: string; configOptions?: unknown }>;
   }>,
   activation: AbortSignal,
@@ -69,7 +88,7 @@ export function createAgentAdapterAcpRuntime(
     const scope = AbortSignal.any([activation, signal]);
     scope.throwIfAborted();
     if (sessions.has(input.hostSessionId)) return { ok: false, code: 'failed' };
-    const { client, cwd, openSession, configurationScope } = await createClient(input, scope);
+    const { client, cwd, openSession, configurationScope, mcpServers } = await createClient(input, scope);
     const close = addAbortListener(scope, () => {
       void client.close().catch(() => {});
     });
@@ -91,6 +110,7 @@ export function createAgentAdapterAcpRuntime(
         startup: input.startup,
         configurationScope,
         configOptions: native.configOptions,
+        mcpServers,
       });
       opened = true;
       return { ok: true, nativeSessionId: native.sessionId };
@@ -113,9 +133,28 @@ export function createAgentAdapterAcpRuntime(
       }
     }
   };
-  async function ready(hostSessionId: string, signal: AbortSignal) {
+  async function reloadWithMcp(
+    hostSessionId: string,
+    signal: AbortSignal,
+    refresh: ExactMcpRefresh,
+    previous?: Session,
+  ) {
+    if (previous) {
+      // Finish retiring the old client before loading its conversation with the new tools.
+      await previous.client.close();
+      sessions.delete(hostSessionId);
+    }
+    const reopened = await open({ hostSessionId, resumeNativeSessionId: refresh.nativeSessionId }, signal, true);
+    const session = reopened.ok ? sessions.get(hostSessionId) : undefined;
+    if (!session) throw new Error((!reopened.ok && reopened.reason) || 'Native ACP session is unavailable');
+    return session;
+  }
+
+  async function ready(hostSessionId: string, signal: AbortSignal, refresh?: ExactMcpRefresh) {
     signal.throwIfAborted();
     let session = sessions.get(hostSessionId);
+    if (refresh && (!session || !isDeepStrictEqual(session.mcpServers, refresh.mcpServers)))
+      return reloadWithMcp(hostSessionId, signal, refresh, session);
     if (session && !session.client.isSafeForSingleFlightReuse) {
       // ACP updates carry only the session ID. A cancelled prompt can still emit on this client.
       const { client, startup, nativeId, configurationScope } = session;
@@ -168,11 +207,11 @@ export function createAgentAdapterAcpRuntime(
       if (Array.isArray(confirmed?.configOptions)) session.configOptions = confirmed.configOptions;
       return { ...current, configOptions: confirmed?.configOptions };
     },
-    async prompt(input, signal) {
+    async prompt(input, signal, refresh?: ExactMcpRefresh) {
       const { hostSessionId } = input;
       const scope = AbortSignal.any([activation, signal]);
       return (async function* () {
-        const { client, nativeId } = await ready(hostSessionId, scope);
+        const { client, nativeId } = await ready(hostSessionId, scope, refresh);
         const stream = client.promptStream(nativeId, input.prompt);
         const abort = addAbortListener(scope, () => client.cancelSession(nativeId, true));
         try {

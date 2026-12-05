@@ -14,7 +14,7 @@ import { resolveKimiEffortLevel } from '../../../cats/services/agents/providers/
 import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-config.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
-import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
@@ -83,7 +83,7 @@ function standardKimiAcpState(activation: AbortSignal) {
       ? getRegisteredAcpConfig(turnOptions.auditContext.catId, launch.projectRoot, { persistMigrations: false })
       : undefined;
     const baseMcp =
-      turnOptions?.frozenAcpMcpServers ??
+      currentAcpMcpServers(turnOptions) ??
       (await captureAcpMcpSources({
         projectRoot: launch.projectRoot,
         catId: turnOptions?.auditContext?.catId ?? 'kimi',
@@ -163,6 +163,7 @@ function standardKimiAcpState(activation: AbortSignal) {
     return {
       client,
       cwd: launch.workspace,
+      mcpServers: baseMcp,
       async openSession() {
         await client.initialize();
         signal.throwIfAborted();
@@ -328,6 +329,8 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
           providerNativeVisibility: 'unknown',
         });
         launch.onFailure = scope.recordNativeExitDetail;
+        const mcpServers = currentAcpMcpServers(options);
+        const refresh = mcpServers ? { nativeSessionId: launch.id, mcpServers } : undefined;
         return (async function* () {
           launch.turn = {
             options: { ...options, executionAccount: scope.executionAccount },
@@ -335,7 +338,7 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
             cancelTurn: () => turnAbort.abort('provider_cancelled'),
           };
           try {
-            yield* await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active);
+            yield* await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active, refresh);
           } finally {
             turnAbort.abort('turn_ended');
             launch.turn = undefined;

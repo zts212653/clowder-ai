@@ -11,7 +11,7 @@ import { captureAcpMcpSources } from '../../../cats/services/agents/providers/ac
 import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/providers/opencode-acp-spawn-config.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
-import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
@@ -74,7 +74,7 @@ function openCodeAcpState(activation: AbortSignal) {
     });
     const acpConfig = getRegisteredAcpConfig(launch.catId, launch.projectRoot, { persistMigrations: false });
     const baseMcp =
-      turnOptions?.frozenAcpMcpServers ??
+      currentAcpMcpServers(turnOptions) ??
       (await captureAcpMcpSources({
         projectRoot: launch.projectRoot,
         catId: launch.catId,
@@ -125,6 +125,7 @@ function openCodeAcpState(activation: AbortSignal) {
     return {
       client,
       cwd: launch.workspace,
+      mcpServers: baseMcp,
       async openSession() {
         await client.initialize();
         signal.throwIfAborted();
@@ -282,6 +283,8 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
           providerNativeVisibility: 'unknown',
         });
         launch.onFailure = scope.recordNativeExitDetail;
+        const mcpServers = currentAcpMcpServers(options);
+        const refresh = mcpServers ? { nativeSessionId: launch.id, mcpServers } : undefined;
         return (async function* () {
           launch.turn = {
             options: { ...options, executionAccount: scope.executionAccount },
@@ -289,7 +292,7 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
             cancelTurn: () => turnAbort.abort('provider_cancelled'),
           };
           try {
-            yield* await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active);
+            yield* await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active, refresh);
           } finally {
             turnAbort.abort('turn_ended');
             launch.turn = undefined;
