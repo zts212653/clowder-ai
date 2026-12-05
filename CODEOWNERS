@@ -34,3 +34,13 @@
 /packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts @zts212653
 /packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts @zts212653
 /packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts @zts212653
+
+# Plugin contract adoption: the accepted protocol range, Host manifest validation,
+# the vendored plugin packages (contract, SDK, memory plugin contract) and local
+# patches to those packages are the interface shared with other Hosts running
+# catalog plugins. The rest of the Host plugin framework stays with the team.
+/packages/api/src/domains/plugin/host-inventory/contract-policy.ts @zts212653
+/packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts @zts212653
+/packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts @zts212653
+/packages/api/vendor/clowder-ai-plugin-* @zts212653
+/patches/@clowder-ai__plugin-* @zts212653
