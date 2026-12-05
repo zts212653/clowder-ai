@@ -172,4 +172,100 @@ describe('precise lifecycle evidence in engine message components', () => {
       recalled: true,
     });
   });
+  it('excludes sibling parallel @all replies from supplementView while preserving real appended inputs', () => {
+    const prompt: ChatMessage = { id: 'p0', type: 'user', content: '@all hi', timestamp: 1000 };
+    const appended: ChatMessage = {
+      id: 'p1',
+      type: 'user',
+      content: '补充一下',
+      timestamp: 1200,
+      lifecycle: {
+        kind: 'input',
+        orderKey: '1200:p1',
+        dispatchRefs: [
+          {
+            targetId: 'codex',
+            phase: 'settled',
+            statusMessageId: 'r-codex',
+            dispatchedAt: 1250,
+            inputRead: { status: 'read', at: 1260 },
+          },
+        ],
+      },
+    };
+    const codexReply: ChatMessage = {
+      id: 'r-codex',
+      type: 'assistant',
+      catId: 'codex',
+      replyTo: 'p0',
+      content: 'Hi',
+      timestamp: 1300,
+      lifecycle: {
+        kind: 'response',
+        orderKey: '1300:codex',
+        invocationId: 'inv-codex',
+        targetId: 'codex',
+        inputEntryIds: ['e1', 'e2'],
+        inputMessageIds: ['p0', 'p1'],
+        status: 'completed',
+        startedAt: 1000,
+        completedAt: 1300,
+      },
+    };
+    const siblingClaude: ChatMessage = {
+      id: 'r-claude',
+      type: 'assistant',
+      catId: 'claude-code',
+      replyTo: 'p0',
+      content: 'Hi too',
+      timestamp: 1100,
+      lifecycle: {
+        kind: 'response',
+        orderKey: '1100:claude',
+        invocationId: 'inv-claude',
+        targetId: 'claude-code',
+        inputEntryIds: ['e3'],
+        inputMessageIds: ['p0'],
+        status: 'completed',
+        startedAt: 1000,
+        completedAt: 1100,
+      },
+    };
+    const siblingKimi: ChatMessage = {
+      id: 'r-kimi',
+      type: 'assistant',
+      catId: 'kimi',
+      content: 'Kimi hi',
+      timestamp: 1150,
+      lifecycle: {
+        kind: 'response',
+        orderKey: '1150:kimi',
+        invocationId: 'inv-kimi',
+        targetId: 'kimi',
+        inputEntryIds: ['e4'],
+        inputMessageIds: ['p0'],
+        status: 'completed',
+        startedAt: 1000,
+        completedAt: 1150,
+      },
+    };
+    const supp = supplementView(
+      codexReply,
+      [prompt, siblingClaude, siblingKimi, appended, codexReply],
+      (id) => id,
+      '用户',
+      { messageIds: ['r-claude', 'r-kimi'], complete: true },
+    );
+    expect(supp?.items.map((item) => item.mid)).toEqual(['p1']);
+    expect(supp?.items[0].state).toBe('read');
+    expect(
+      supplementView(
+        siblingClaude,
+        [prompt, siblingClaude, siblingKimi, codexReply],
+        (id) => id,
+        '用户',
+        { messageIds: ['r-kimi'], complete: true },
+      ),
+    ).toBeNull();
+  });
 });

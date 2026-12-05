@@ -25,6 +25,7 @@ export type AgentAdapterSessionScope = Readonly<
     recordNativeBinding?(binding: NativeSessionBinding): void;
     recordNativeLaunchRejected?(reason: string): void;
     recordNativeExitDiagnostic?(code: NativeExitDiagnostic): void;
+    recordNativeExitDetail?(detail: { code?: string; message: string }): void;
     resumeNativeSessionId?: string;
     resumePolicy?: NonNullable<OpenSessionInput['resume']>['onUnavailable'];
     nativeSessionId?: string;
@@ -70,10 +71,12 @@ export function createAgentAdapterV1SessionProvider(
     turn: TurnRef,
     readVerifiedBinding: () => NativeSessionBinding | undefined,
     readNativeExitDiagnostic: () => NativeExitDiagnostic | undefined,
+    readNativeExitDetail: () => { code?: string; message: string } | undefined,
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
     let publishedTurnBinding = false;
+    let emittedError = false;
     if (admitted)
       yield {
         type: 'native_bound',
@@ -138,6 +141,22 @@ export function createAgentAdapterV1SessionProvider(
         yield { ...event, errorCode: code, scope: 'turn', sessionId, turn, seq: ++seq };
         return;
       }
+      if (event.type === 'done' && event.outcome === 'failed' && !emittedError) {
+        const detail = readNativeExitDetail();
+        if (detail?.message) {
+          yield {
+            type: 'error',
+            scope: 'turn',
+            sessionId,
+            turn,
+            seq: ++seq,
+            code: detail.code ?? event.errorCode ?? 'cli_failed',
+            disposition: 'terminal',
+            message: detail.message,
+          };
+        }
+      }
+      if (event.type === 'error') emittedError = true;
       yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
       if (event.type === 'done') return;
     }
@@ -248,6 +267,7 @@ export function createAgentAdapterV1SessionProvider(
       const turn = { invocationId: input.invocation.invocationId };
       let verifiedBinding: NativeSessionBinding | undefined;
       let nativeExitDiagnostic: NativeExitDiagnostic | undefined;
+      let nativeExitDetail: { code?: string; message: string } | undefined;
       const launch: { rejection?: HostProviderLaunchRejected } = {};
       const stream = await invoke(
         'startTurn',
@@ -265,6 +285,9 @@ export function createAgentAdapterV1SessionProvider(
           recordNativeExitDiagnostic(code) {
             nativeExitDiagnostic = code;
           },
+          recordNativeExitDetail(detail) {
+            nativeExitDetail = detail;
+          },
           ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
           ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
           prompt: input.prompt.text,
@@ -280,6 +303,7 @@ export function createAgentAdapterV1SessionProvider(
         turn,
         () => verifiedBinding,
         () => (signal?.aborted ? undefined : nativeExitDiagnostic),
+        () => (signal?.aborted ? undefined : nativeExitDetail),
       );
       return {
         ok: true,

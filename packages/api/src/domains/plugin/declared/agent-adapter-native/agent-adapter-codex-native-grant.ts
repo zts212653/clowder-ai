@@ -310,6 +310,7 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
             args,
             stdinInput: prompt,
             invocationId: options.invocationId,
+            onFailure: scope.recordNativeExitDetail,
             ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
             ...(options.livenessProbe
               ? { livenessProbe: { ...options.livenessProbe, stallTerminationMode: 'interrupt-first' as const } }
@@ -630,6 +631,7 @@ function grantAgentAdapterCodexExec(
       args: hostArgs,
       stdinInput: stdin,
       invocationId: options.invocationId,
+      onFailure: scope.recordNativeExitDetail,
       async assertLaunchCurrent() {
         request.lifetime.throwIfAborted();
         if (readAccount().credentialVersion !== credentialVersion || codexCanonicalPath(scope.cwd, scope.cwd) !== cwd)

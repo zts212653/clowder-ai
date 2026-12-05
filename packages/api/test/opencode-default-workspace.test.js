@@ -326,3 +326,41 @@ test('ordinary plugin App Server freezes the owned default project before captur
   await assert.rejects(() => capture('other-owner'), /workspace|projectPath/i);
   assert.equal((await capture(owner, 'builtin:openai/app_server')).workspace.workingDirectory, undefined);
 });
+
+test('first-party plugin adapters resolve the default workspace on uncategorized default threads', async () => {
+  const store = new ThreadStore();
+  const owner = 'user-1';
+  const thread = store.create(owner, 'default');
+  const cases = [
+    ['anthropic', 'sdk', 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk'],
+    ['anthropic', 'cli', 'plugin:official.agent-claude-code/claude-code'],
+    ['openai', 'cli', 'plugin:official.agent-codex/codex'],
+    ['kimi', 'acp', 'plugin:official.agent-kimi/kimi'],
+    ['google', 'cli', 'plugin:official.agent-agy/agy'],
+  ];
+  for (const [clientId, carrier, ref] of cases) {
+    const catId = `plugin-default-${clientId}-${carrier}`;
+    catRegistry.register(catId, {
+      ...catRegistry.tryGet(fixtureCatId('opencode')).config,
+      id: catId,
+      clientId,
+      provider: clientId,
+      carrier,
+      agentProvider: ref,
+      defaultModel: 'model-fixture',
+    });
+    const binding = await prepareInvocationExecutionBinding(
+      { threadStore: store, apiUrl: 'http://127.0.0.1:1' },
+      {
+        userId: owner,
+        threadId: thread.id,
+        catId,
+        service: {
+          implementationSnapshot: () => ({ key: ref, generation: 'fixture' }),
+        },
+      },
+    );
+    assert.equal(binding.workspace.workingDirectory, workspace, `${clientId}/${carrier} missing default workspace`);
+    assert.equal(binding.workspace.usesDefaultWorkspace, true);
+  }
+});

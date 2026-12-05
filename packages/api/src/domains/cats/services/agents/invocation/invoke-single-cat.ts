@@ -1523,6 +1523,7 @@ export async function prepareInvocationExecutionBinding(
           !input.toolExecutionPolicy &&
           !input.liveCompanion,
       ),
+      allowDefaultWorkspace: Boolean(declaredImplementation?.key.startsWith('plugin:')),
     });
     input.signal?.throwIfAborted();
     const [effort, speed] = await Promise.allSettled([

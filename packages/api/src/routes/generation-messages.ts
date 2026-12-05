@@ -52,6 +52,17 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
             if (message.id !== initial.id) hasAppendedInputs = true;
             continue;
           }
+          // Sibling parallel fan-out replies (e.g. `@all`) belong to the same triggering turn,
+          // not supplementary mid-turn inputs or cross-turn context.
+          if (
+            messageFrom(message).kind === 'agent' &&
+            (message.replyTo === initial.id ||
+              (message.lifecycle?.kind === 'response' &&
+                message.lifecycle.invocationId !== lifecycle.invocationId &&
+                message.lifecycle.inputMessageIds.some((id) => inputIds.has(id))))
+          ) {
+            continue;
+          }
           if (await isFreshnessCandidate(message, context)) messageIds.push(message.id);
         }
         if (batch.length < 200) return { messageIds, hasAppendedInputs, complete: true };

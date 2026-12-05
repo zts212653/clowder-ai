@@ -476,6 +476,16 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
           : {}),
       },
       invocationId: options.invocationId,
+      onFailure: scope.recordNativeExitDetail,
+      redactText: (text: string) => {
+        const cleaned = sanitizeRawEvent(text, configuredCredentialValues({
+          ...options.callbackEnv,
+          ...options.accountEnv,
+          ...mcpLease?.env,
+          ...(current.authType === 'api_key' ? { KIMI_MODEL_API_KEY: current.apiKey } : {}),
+        }));
+        return typeof cleaned === 'string' ? cleaned : '[redacted]';
+      },
       ...(resume && scope.recordNativeExitDiagnostic
         ? { kimiResumeDiagnostic: { nativeSessionId: resume, report: scope.recordNativeExitDiagnostic } }
         : {}),

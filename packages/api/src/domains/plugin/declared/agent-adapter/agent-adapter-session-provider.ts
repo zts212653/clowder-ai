@@ -105,6 +105,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         cwd?: HostOptions['workingDirectory'];
         invocationId: TurnInput['invocation']['invocationId'];
         prepareWorkerTurn?: () => Promise<unknown>;
+        recordNativeExitDetail?: (detail: { code?: string; message: string }) => void;
       }
     | { action: 'catalog'; cwd: string; command: string; invocationId?: never; requestedNativeSessionId?: never }
   );
@@ -128,8 +129,10 @@ export function createAgentAdapterSessionProvider(
     stream: AsyncIterable<unknown>,
     sessionId: string,
     turn: TurnRef,
+    readNativeExitDetail: () => { code?: string; message: string } | undefined,
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
+    let emittedError = false;
     for await (const raw of stream) {
       lifetime.throwIfAborted();
       const event = agentAdapterEventSchema.parse(raw);
@@ -142,6 +145,22 @@ export function createAgentAdapterSessionProvider(
         existing.nativeId = event.nativeSessionId;
         yield { ...event, scope: 'session', sessionId, seq: ++seq };
       } else {
+        if (event.type === 'done' && event.outcome === 'failed' && !emittedError) {
+          const detail = readNativeExitDetail();
+          if (detail?.message) {
+            yield {
+              type: 'error',
+              scope: 'turn',
+              sessionId,
+              turn,
+              seq: ++seq,
+              code: detail.code ?? event.errorCode ?? 'cli_failed',
+              disposition: 'terminal',
+              message: detail.message,
+            };
+          }
+        }
+        if (event.type === 'error') emittedError = true;
         yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
         if (event.type === 'done') return;
       }
@@ -206,6 +225,7 @@ export function createAgentAdapterSessionProvider(
       const preferences = hostOptions?.executionPreferences;
       const body = input.prompt.text;
       const prepare = hostOptions?.beforeProviderLaunch;
+      let nativeExitDetail: { code?: string; message: string } | undefined;
       const stream = (await invoke(
         'startTurn',
         {
@@ -243,12 +263,15 @@ export function createAgentAdapterSessionProvider(
           executionAccount: hostOptions?.executionAccount,
           accountEnv: hostOptions?.accountEnv,
           toolExecutionPolicy: input.invocation.toolExecutionPolicy,
+          recordNativeExitDetail(detail) {
+            nativeExitDetail = detail;
+          },
           ...(nativeLaunch ? { nativeLaunch } : {}),
         },
       )) as AsyncIterable<unknown> | undefined;
       if (typeof stream?.[Symbol.asyncIterator] !== 'function')
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter must return an event stream');
-      return { ok: true, turn, events: readEvents(stream, sessionId, turn) };
+      return { ok: true, turn, events: readEvents(stream, sessionId, turn, () => (signal?.aborted ? undefined : nativeExitDetail)) };
     },
     async cancelTurn(sessionId, expected, reason) {
       return agentAdapterCancelResultSchema.parse(

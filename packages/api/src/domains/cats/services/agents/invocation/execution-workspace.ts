@@ -29,6 +29,7 @@ export async function freezeExecutionWorkspace(input: {
   provider?: string;
   requiresAgyWorkspace?: boolean;
   requiresAppServerWorkspace?: boolean;
+  allowDefaultWorkspace?: boolean;
   signal?: AbortSignal;
 }): Promise<FrozenExecutionWorkspace> {
   const required =
@@ -85,7 +86,7 @@ export async function freezeExecutionWorkspace(input: {
     workingDirectory = workspace.projectPath;
   } else if (
     thread &&
-    (required || input.provider === 'kimi') &&
+    (required || input.provider === 'kimi' || input.allowDefaultWorkspace) &&
     canUseDefaultThreadWorkspace(thread, input.threadId, input.userId)
   ) {
     const workspace = await resolveDefaultThreadWorkspace();

@@ -242,7 +242,7 @@ function grantAgentAdapterAgy(
             if ((await realpath(scope.cwd)) !== cwd) throw new Error('AGY workspace changed');
             active.throwIfAborted();
             readAccount();
-            return plan.cliOptions;
+            return { ...plan.cliOptions, onFailure: scope.recordNativeExitDetail };
           });
           const stream = await run(input, active);
           let bound: string | undefined;

@@ -78,9 +78,24 @@ export function supplementView(
   generation?: { messageIds: string[]; complete: boolean },
 ) {
   const sources = projectAppendedInputReceipts(response, timeline);
-  const ids = [
-    ...new Set([...sources.map((source) => source.id), ...(generation?.complete ? generation.messageIds : [])]),
-  ];
+  const responseInputs = response.lifecycle?.kind === 'response' ? response.lifecycle.inputMessageIds : undefined;
+  const initialInputId = responseInputs?.[0];
+  const generationIds = (generation?.complete ? generation.messageIds : []).filter((mid) => {
+    const source = timeline.find((message) => message.id === mid);
+    if (!source || !initialInputId) return true;
+    const isAgent = source.from?.kind === 'agent' || (source.type === 'assistant' && !!source.catId);
+    if (!isAgent) return true;
+    if (source.replyTo === initialInputId) return false;
+    if (
+      source.lifecycle?.kind === 'response' &&
+      responseInputs &&
+      source.lifecycle.inputMessageIds.some((id) => responseInputs.includes(id))
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const ids = [...new Set([...sources.map((source) => source.id), ...generationIds])];
   if (!ids.length) return null;
   const reads = sources.map((source) => appendedInputReadDisplay(source, response));
   return {
