@@ -86,7 +86,9 @@ describe('F325 one-turn native AGY carrier', () => {
           assert.equal(launch.env.HOME, homedir());
           assert.equal(launch.env.GEMINI_HOME, join(homedir(), '.gemini'));
           assert.equal(launch.env.GOOGLE_API_KEY, null);
-          assert.ok(geminiDir(launch).startsWith(join(appRoot, 'agy-local-login', 'gemini38')));
+          assert.ok(
+            geminiDir(launch).startsWith(join(realpathSync(homedir()), '.cat-cafe', 'agy-local-login-by-instance')),
+          );
           assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
           yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
         },
@@ -136,6 +138,50 @@ describe('F325 one-turn native AGY carrier', () => {
       binding.profileHome,
     );
     assert.notEqual(configDir, firstConfigDir, 'each turn gets a separate configuration under the same profile');
+    const nested = await collect(
+      f.service.invoke('Fresh turn.', { workingDirectory: join(f.workspace, 'src'), spawnCliOverride }),
+    );
+    assert.equal(
+      nested.find((message) => message.nativeSessionBinding)?.nativeSessionBinding.profileHome,
+      binding.profileHome,
+    );
+  });
+
+  test('resumes a safe legacy local profile and requires a new session if the workspace would cover it', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const workspace = realpathSync(f.workspace);
+    const subdirectory = join(workspace, 'src');
+    const dataRoot = join(workspace, '.cat-cafe');
+    const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+    process.env.CAT_CAFE_DATA_DIR = dataRoot;
+    t.after(() => {
+      if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
+      f.cleanup();
+    });
+
+    let started = 0;
+    const options = {
+      workingDirectory: subdirectory,
+      spawnCliOverride: async function* (launch) {
+        started++;
+        yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'legacy-local', 'Done.');
+      },
+    };
+    const first = await collect(f.service.invoke('Read.', options));
+    const binding = first.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, JSON.stringify(first));
+    const profileHome = join(dataRoot, 'agy-local-login', 'gemini38');
+    mkdirSync(profileHome, { recursive: true });
+    const resume = { sessionId: binding.cliSessionId, nativeSessionBinding: { ...binding, profileHome } };
+    const safe = await collect(f.service.invoke('Continue.', { ...options, ...resume }));
+    assert.equal(safe.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.profileHome, profileHome);
+    const startsBeforeOverlap = started;
+    const overlap = await collect(
+      f.service.invoke('Continue.', { ...options, ...resume, workingDirectory: workspace }),
+    );
+    assert.equal(started, startsBeforeOverlap, 'refuse to start the provider in an overlapping workspace');
+    assert.equal(overlap.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH', JSON.stringify(overlap));
   });
 
   test('normal MCP discovery uses project capabilities, identity env and per-turn credentials', async () => {
