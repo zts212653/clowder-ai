@@ -32,6 +32,7 @@ const KEY_LATEST = AuthInvocationKeys.latest;
 const KEY_REFRESH_COOLDOWN = (id: string) => `auth:refresh-cooldown:${id}`;
 const DEFAULT_TOMBSTONE_GC_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CLIENT_MESSAGE_IDS = 1000;
+const STARTUP_HASH_BATCH_SIZE = 128;
 function principalKind(input: AuthInvocationInput): string {
   if (input.managedWorkBinding) return 'managed_work';
   return 'ordinary';
@@ -175,10 +176,7 @@ export class RedisAuthInvocationBackend implements IAuthInvocationBackend {
 
   async listActiveRecords(): Promise<InvocationRecord[]> {
     const records: InvocationRecord[] = [];
-    for (const key of await this.scanInvocationKeys()) {
-      const raw = await this.redis.hgetall(key);
-      // SCAN is not a snapshot: terminal tombstones may expire before HGETALL.
-      if (Object.keys(raw).length === 0) continue;
+    for await (const { key, raw } of this.readInvocationHashes(await this.scanInvocationKeys())) {
       const record = authRecordFromRedisHash(raw, new Set<string>());
       if (!record) throw new Error(`corrupt callback auth record during startup scan: ${key}`);
       if (record.state === 'active') records.push(record);
@@ -310,12 +308,28 @@ export class RedisAuthInvocationBackend implements IAuthInvocationBackend {
     return logicalKeys;
   }
 
+  private async *readInvocationHashes(keys: readonly string[]) {
+    for (let offset = 0; offset < keys.length; offset += STARTUP_HASH_BATCH_SIZE) {
+      const batch = keys.slice(offset, offset + STARTUP_HASH_BATCH_SIZE);
+      const pipeline = this.redis.pipeline();
+      for (const key of batch) pipeline.hgetall(key);
+      const results = await pipeline.exec();
+      if (!results || results.length !== batch.length) {
+        throw new Error('callback auth hash pipeline returned an invalid response');
+      }
+      for (const [index, key] of batch.entries()) {
+        const [error, value] = results[index]!;
+        if (error) throw error;
+        const raw = value as Record<string, string>;
+        // SCAN is not a snapshot: terminal tombstones may expire before HGETALL.
+        if (Object.keys(raw).length > 0) yield { key, raw };
+      }
+    }
+  }
+
   private async loadMigrationRecords(keys: string[]): Promise<InvocationRecord[]> {
     const records: InvocationRecord[] = [];
-    for (const key of keys) {
-      const raw = await this.redis.hgetall(key);
-      // Missing after SCAN is normal GC, not a corrupt principal to admit.
-      if (Object.keys(raw).length === 0) continue;
+    for await (const { key, raw } of this.readInvocationHashes(keys)) {
       if (!raw.invocationId || key !== KEY_INV(raw.invocationId))
         throw new Error(`corrupt callback auth record during migration: ${key}`);
       const record = authRecordFromRedisHash(raw, new Set<string>());
