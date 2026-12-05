@@ -216,7 +216,11 @@ export function createAgentAdapterAcpRuntime(
         const abort = addAbortListener(scope, () => client.cancelSession(nativeId, true));
         try {
           while (true) {
-            const next = await stream.next();
+            const next = await stream.next().catch((error: unknown) => {
+              // An error from the matching prompt RPC still proves that the provider finished the turn.
+              if (!(error instanceof AcpProtocolError) || !client.hasPromptFinalResponse(nativeId)) throw error;
+              return { done: true, value: 'refusal' } as const;
+            });
             if (next.done) {
               yield {
                 kind: 'terminal' as const,
