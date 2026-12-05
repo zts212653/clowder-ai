@@ -25,6 +25,8 @@ import {
   createAgentAdapterV1SessionProvider,
 } from './agent-adapter/agent-adapter-v1-session-provider.js';
 import { readApprovedAgentArchive } from './agent-adapter-archive-identity.js';
+import { kimiNativeMemberPreparation } from './agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiAdapter } from './agent-adapter-official-clients.js';
 
 type V1Action = Parameters<AgentAdapterSessionInvocation>[0];
 export type ResolveAgentAdapterV1Grant = (
@@ -186,9 +188,16 @@ export function registerAgentAdapterV1Session(
                   pluginId,
                 )
               ? async (input) => {
-                  const projectRoot = resolveActiveProjectRoot();
                   const member = catRegistry.tryGet(catId)?.config;
+                  if (
+                    pluginId === kimiAdapter.pluginId &&
+                    declaration.id === kimiAdapter.contributionId &&
+                    member?.clientId === 'kimi' &&
+                    member.carrier === 'cli'
+                  )
+                    return kimiNativeMemberPreparation(catId).nativePreparation.captureInvocationOptions(input);
                   if (member?.carrier !== 'acp') return {};
+                  const projectRoot = resolveActiveProjectRoot();
                   const acpConfig = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
                   const frozenAcpMcpServers = await captureAcpMcpSources({
                     projectRoot,

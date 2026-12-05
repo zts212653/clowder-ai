@@ -83,14 +83,7 @@ export const resolveKimiV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packa
 };
 
 export function kimiNativeMemberPreparation(catId: CatId) {
-  const nativePreparation: Pick<
-    AgentService,
-    | 'injectsL0Natively'
-    | 'captureInvocationOptions'
-    | 'freshnessCarrierCapability'
-    | 'supportsToolExecutionPolicy'
-    | 'assertScopedMemberAccount'
-  > = {
+  const nativePreparation = {
     injectsL0Natively: isKimiNativeL0ChannelAvailable,
     supportsToolExecutionPolicy: (policy) =>
       policy.mode === 'plugin_native' && Boolean(policy.memberSession) && isKimiNativeL0ChannelAvailable(),
@@ -111,7 +104,14 @@ export function kimiNativeMemberPreparation(catId: CatId) {
       deliverySemantics: 'unsupported',
       activeInvocationGuidance: 'unsupported',
     }),
-  };
+  } satisfies Pick<
+    AgentService,
+    | 'injectsL0Natively'
+    | 'captureInvocationOptions'
+    | 'freshnessCarrierCapability'
+    | 'supportsToolExecutionPolicy'
+    | 'assertScopedMemberAccount'
+  >;
   return {
     nativePreparation,
     resolveInstructions: (options: AgentServiceOptions) =>
