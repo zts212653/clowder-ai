@@ -199,13 +199,12 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     cat?.clientId === savedStandalone.clientId &&
     cat.carrier === savedStandalone.carrier &&
     (form.clientId !== savedStandalone.clientId || form.carrier !== savedStandalone.carrier);
-  const draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
-  if (
-    cat?.executionApproval === 'ask_user' &&
-    switchingClaudeSdkToNative(draft, cat) &&
-    draft.executionApproval !== 'auto'
-  )
-    throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
+  let draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
+  if (switchingClaudeSdkToNative(draft, cat)) {
+    if (draft.nativeClaudeSdkApproval !== 'auto')
+      throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
+    draft = { ...draft, executionApproval: draft.nativeClaudeSdkApproval };
+  }
   validateStandaloneMemberRuntime(draft, context.accountAuthType);
   return projectCatPayload(draft, cat, context);
 }
@@ -251,8 +250,9 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
   const previousApproval =
     savedClaudeSdk || firstClaudeSdk ? cat?.executionApproval : (cat?.executionApproval ?? 'auto');
   const changedApproval =
-    (!savedClaudeSdk || keepClaudeSdk || switchingClaudeSdkToNative(form, cat)) &&
-    (executionApproval !== previousApproval || (firstClaudeSdk && executionApproval === 'auto'));
+    switchingClaudeSdkToNative(form, cat) ||
+    ((!savedClaudeSdk || keepClaudeSdk) &&
+      (executionApproval !== previousApproval || (firstClaudeSdk && executionApproval === 'auto')));
   const trimmedAccountRef = resolveFormAccountRef(form);
   const accountRefPatch =
     trimmedAccountRef.length > 0

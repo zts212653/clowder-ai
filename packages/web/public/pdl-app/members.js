@@ -337,7 +337,6 @@ function bindMembers() {
     return Boolean(
       state.id &&
       isStandaloneClaudeReadRole(original) &&
-      original.executionApproval === 'ask_user' &&
       isStandaloneClaudeSdkRole(form) &&
       form.configurationSource === 'native_tool' &&
       !form.accountRef.trim()
@@ -896,7 +895,7 @@ function bindMembers() {
     const nativeClaudeApprovalChoice = needsNativeClaudeApproval(state);
     d.executionApproval =
       nativeClaudeApprovalChoice
-        ? (f.executionApproval === 'auto' ? 'auto' : '')
+        ? (f.nativeClaudeSdkApproval ?? '')
         : claudeReadApproval && !savedClaudeReadApproval
           ? (f.standaloneClaudeReadApproval ?? 'ask_user')
           : (f.executionApproval ?? (claudeReadApproval ? '' : 'auto'));
@@ -1138,6 +1137,7 @@ function bindMembers() {
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
     const changesRuntime = key === 'clientId' || key === 'carrier';
+    if (changesRuntime || key === 'accountRef') delete state.form.nativeClaudeSdkApproval;
     if (changesRuntime) {
       const f = state.form;
       const fields = [
@@ -1200,9 +1200,13 @@ function bindMembers() {
       state.shared[key === 'cxSandbox' ? 'sandboxMode' : 'approvalPolicy'] = e.target.value;
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
     else if (key === 'executionApproval') {
-      state.form.executionApproval = e.target.value || undefined;
-      if (isStandaloneClaudeReadRole(state.form) && (!state.id || !isStandaloneClaudeReadRole(state.original)))
-        state.form.standaloneClaudeReadApproval = e.target.value === 'auto' ? 'auto' : 'ask_user';
+      if (needsNativeClaudeApproval(state)) {
+        state.form.nativeClaudeSdkApproval = e.target.value === 'auto' ? 'auto' : undefined;
+      } else {
+        state.form.executionApproval = e.target.value || undefined;
+        if (isStandaloneClaudeReadRole(state.form) && (!state.id || !isStandaloneClaudeReadRole(state.original)))
+          state.form.standaloneClaudeReadApproval = e.target.value === 'auto' ? 'auto' : 'ask_user';
+      }
     } else if (key === 'defaultModel') {
       const { value, defaultValue, dataset } = e.target;
       // The display label can replace the input value after typing or picking a provider/model route.
@@ -1215,10 +1219,7 @@ function bindMembers() {
       state.form.configurationSource = 'managed_account';
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
     } else if (key === 'accountRef') {
-      const fromManagedClaude = isStandaloneClaudeReadRole(state.form);
       state.form.configurationSource = 'native_tool';
-      if (fromManagedClaude && needsNativeClaudeApproval(state))
-        state.form.executionApproval = state.original.executionApproval;
     }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
@@ -1297,6 +1298,7 @@ function bindMembers() {
       genericAcp = f.clientId === 'acp' && f.carrier === 'acp' && !isDsh,
       choice = e.target.value,
       runtime = matchingPluginRuntimesFor(f.clientId, f.carrier).find((row) => row.id === choice);
+    if (choice !== f.acpAgentProvider) delete f.nativeClaudeSdkApproval;
     const legacyAgy = genericAcp && choice === officialAgyAdapter &&
       (!meta.windowsPluginOnlyRouting || f.acpAgentProvider === officialAgyAdapter) &&
       meta.runtimes.find((row) => row.id === choice && row.installed && row.agyCarriers?.includes('native'));

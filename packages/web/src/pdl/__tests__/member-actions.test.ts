@@ -992,9 +992,9 @@ it.each([
   expect(writes.at(-1)?.body).not.toHaveProperty('executionApproval');
 });
 
-it.each(['auto', 'ask_user', undefined] as const)(
-  'persists only explicit approval when switching a managed Claude SDK member to native (%s)',
-  async (executionApproval) => {
+it.each(['ask_user', 'auto', undefined] as const)(
+  'requires dedicated native approval when switching a managed Claude SDK member with saved %s',
+  async (previousApproval) => {
     const cat = {
       ...cats[0],
       clientId: 'anthropic' as const,
@@ -1003,7 +1003,7 @@ it.each(['auto', 'ask_user', undefined] as const)(
       configurationSource: 'managed_account' as const,
       accountRef: 'api-one',
       accountBindingMode: 'override' as const,
-      executionApproval: 'ask_user' as const,
+      executionApproval: previousApproval,
       mcpSupport: false,
     };
     const draft = {
@@ -1011,19 +1011,26 @@ it.each(['auto', 'ask_user', undefined] as const)(
       configurationSource: 'native_tool' as const,
       accountRef: '',
       accountBindingMode: undefined,
-      executionApproval,
     };
-    const save = saveMember(draft, cat, cat.configurationRevision);
-    if (executionApproval === 'auto') {
-      await save;
-      expect(writes).toEqual([{
+    await expect(saveMember(draft, cat, cat.configurationRevision)).rejects.toThrow(/请明确选择自动审批/);
+    await expect(saveMember({ ...draft, executionApproval: 'auto' }, cat, cat.configurationRevision)).rejects.toThrow(
+      /请明确选择自动审批/,
+    );
+    expect(writes).toEqual([]);
+
+    const confirmed = { ...draft, nativeClaudeSdkApproval: 'auto' as const };
+    await saveMember(confirmed, cat, cat.configurationRevision);
+    expect(writes).toEqual([
+      {
         path: '/api/cats/' + cat.id,
-        body: { accountRef: null, configurationSource: 'native_tool', executionApproval: 'auto', expectedRevision: cat.configurationRevision },
-      }]);
-    } else {
-      await expect(save).rejects.toThrow(/请明确选择自动审批/);
-      expect(writes).toEqual([]);
-    }
+        body: {
+          accountRef: null,
+          configurationSource: 'native_tool',
+          executionApproval: 'auto',
+          expectedRevision: cat.configurationRevision,
+        },
+      },
+    ]);
   },
 );
 

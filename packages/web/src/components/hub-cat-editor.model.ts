@@ -65,6 +65,7 @@ export interface HubCatEditorFormState {
   acpIdleTtlMinutes: string;
   executionApproval?: 'auto' | 'ask_user';
   standaloneClaudeReadApproval?: 'auto' | 'ask_user';
+  nativeClaudeSdkApproval?: 'auto';
   mcpSupport: boolean;
   sessionChain: SessionChainValue;
   /** clowder-ai#1208: single context window cap; empty = Auto. */
