@@ -61,9 +61,32 @@ export async function readDomainApprovalSource(
 ): Promise<DomainApprovalSource | null> {
   const candidate = domainApprovalCandidate(block);
   if (!candidate) return null;
+  return readOriginalApprovalSource(block, coordinate, candidate, fresh);
+}
+
+export type OriginalApprovalSourceRead =
+  | { kind: 'matched'; source: DomainApprovalSource }
+  | { kind: 'absent' }
+  | { kind: 'unavailable' };
+
+/** Live-source compatibility; absence alone never proves a terminal result. */
+export async function readOriginalApprovalSource(
+  ...args: Parameters<typeof readOriginalApprovalSourceRead>
+): Promise<DomainApprovalSource | null> {
+  const read = await readOriginalApprovalSourceRead(...args);
+  return read.kind === 'matched' ? read.source : null;
+}
+
+/** The canonical publication and owner checks shared by original approval-card readers. */
+export async function readOriginalApprovalSourceRead(
+  block: RichCardBlock,
+  coordinate: DomainCardCoordinate,
+  candidate: { feature: keyof typeof prefix | 'F231'; proposalId: string },
+  fresh = true,
+): Promise<OriginalApprovalSourceRead> {
   try {
     const userId = await readFreshApprovalResultOwner();
-    if (!userId) return null;
+    if (!userId) return { kind: 'unavailable' };
     const identity = { userId };
     for (let offset = 0; ; offset += 20) {
       const response = await apiFetch(
@@ -71,7 +94,7 @@ export async function readDomainApprovalSource(
         {},
         { afterCurrentGet: true },
       );
-      if (!response.ok) return null;
+      if (!response.ok) return { kind: 'unavailable' };
       const read = parseUnifiedAttentionRead(await response.json());
       if (
         !read ||
@@ -81,12 +104,12 @@ export async function readDomainApprovalSource(
         read.page.limit !== 20 ||
         read.personalView
       )
-        return null;
+        return { kind: 'unavailable' };
       const matches = read.items.filter(
         (row) =>
           row.approval?.sourceFeatureId === candidate.feature && row.approval.proposalId === candidate.proposalId,
       );
-      if (matches.length > 1) return null;
+      if (matches.length > 1) return { kind: 'unavailable' };
       if (matches.length === 1) {
         const row = matches[0],
           proof = row.originalApprovalCard,
@@ -99,11 +122,11 @@ export async function readDomainApprovalSource(
           proof.cardRef.blockId !== block.id ||
           JSON.stringify(proof.block) !== JSON.stringify(block)
         )
-          return null;
+          return { kind: 'unavailable' };
         if (fresh) await useApprovalHubStore.getState().fetchPending();
         else await useApprovalHubStore.getState().ensurePending(identity.userId);
         const store = useApprovalHubStore.getState();
-        if (!store.pendingReadAvailable || store.isLoading) return null;
+        if (!store.pendingReadAvailable || store.isLoading) return { kind: 'unavailable' };
         const match = matchHostedApproval({
           read: approval,
           readOwnerUserId: identity.userId,
@@ -111,12 +134,13 @@ export async function readDomainApprovalSource(
           now: Date.now(),
         });
         if (match.kind !== 'matched' || JSON.stringify(match.item.navigation) !== JSON.stringify(approval.navigation))
-          return null;
-        return { item: match.item, row, ownerUserId: identity.userId };
+          return { kind: 'unavailable' };
+        return { kind: 'matched', source: { item: match.item, row, ownerUserId: identity.userId } };
       }
-      if (!read.page.hasMore || read.items.length === 0) return null;
+      if (!read.page.hasMore) return { kind: 'absent' };
+      if (read.items.length === 0) return { kind: 'unavailable' };
     }
   } catch {
-    return null;
+    return { kind: 'unavailable' };
   }
 }

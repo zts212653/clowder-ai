@@ -1,8 +1,28 @@
 /* Real owner inbox; the floating shell and row declarations are unchanged. */
 'use strict';
+if (typeof defineI18nPack === 'function') {
+  defineI18nPack('pendingDecisions', {
+    zh: {
+      count: '{0} 项等你决定',
+      known: '已知 {0} 项待核对',
+      go: '去决定',
+      stale: '较早的待决项',
+      item: '待决事项',
+    },
+    en: {
+      count: '{0} decisions waiting',
+      known: '{0} known decisions to check',
+      go: 'Review decisions',
+      stale: 'Older pending decision',
+      item: 'Pending decision',
+    },
+  });
+}
 const MODAL_INIT = {};
 const MODALS = {};
 let inboxPendingCounts = {};
+let inboxPendingByThread = {};
+let inboxPendingComplete = false;
 function inboxDecisionThreadId(r) {
   if (!r || r.userMention) return '';
   if (r.approval?.resolution && r.approval.resolution !== 'open') return '';
@@ -22,8 +42,38 @@ function inboxPendingCount(threadId) {
   if (projectionNeeded) projectionNeeded.add('inbox');
   return (threadId && inboxPendingCounts[threadId]) || 0;
 }
+function inboxPendingItems(threadId) {
+  if (projectionNeeded) projectionNeeded.add('inbox');
+  return inboxPendingByThread[threadId] || [];
+}
+function inboxPendingLabel(threadId) {
+  return tc(inboxPendingComplete ? 'pendingDecisions.count' : 'pendingDecisions.known', inboxPendingCount(threadId));
+}
+function isPendingItemStale(item) {
+  return !!item && typeof item.staleAt === 'number' && item.staleAt < Date.now();
+}
+function inboxDecisionNotices(threadId) {
+  const items = inboxPendingItems(threadId);
+  if (!inboxPendingCount(threadId)) return [];
+  const singleStale = items.length === 1 && isPendingItemStale(items[0]);
+  return [
+    {
+      id: 'pending-decisions',
+      tone: 'warn',
+      text:
+        inboxPendingLabel(threadId) +
+        (singleStale ? ' · ' + tc('pendingDecisions.stale') : '') +
+        ' · ' +
+        tc('pendingDecisions.go'),
+      act: 'pendingDecisions',
+      args: { t: threadId },
+    },
+  ];
+}
 function bindInbox() {
   inboxPendingCounts = {};
+  inboxPendingByThread = {};
+  inboxPendingComplete = false;
   CS.ib = {
     view: 'main',
     time: 'week',
@@ -46,6 +96,7 @@ function bindInbox() {
     owner;
   function rebuildPendingCounts() {
     const next = {};
+    const byThread = {};
     const seen = new Set();
     allDecisions.forEach(function (r) {
       if (r && r.decisionRef) {
@@ -53,20 +104,44 @@ function bindInbox() {
         seen.add(r.decisionRef);
       }
       const tid = inboxDecisionThreadId(r);
-      if (tid) next[tid] = (next[tid] || 0) + 1;
+      if (tid) {
+        next[tid] = (next[tid] || 0) + 1;
+        const ref =
+          r.originalApprovalCard?.cardRef ||
+          r.runtimeInteraction?.cardRef ||
+          r.choiceRequest?.cardRef ||
+          r.approval?.navigation?.approvalCardRef;
+        (byThread[tid] || (byThread[tid] = [])).push({
+          summary: r.summary,
+          createdAt: r.approval?.createdAt,
+          staleAt: r.approval?.staleAt,
+          t: tid,
+          mid: ref?.messageId || '',
+        });
+      }
     });
     if (conciergeThread && Array.isArray(confirmations)) {
       confirmations.forEach(function (c) {
-        if (c && c.status === 'rendered') next[conciergeThread] = (next[conciergeThread] || 0) + 1;
+        if (c && c.status === 'rendered') {
+          next[conciergeThread] = (next[conciergeThread] || 0) + 1;
+          (byThread[conciergeThread] || (byThread[conciergeThread] = [])).push({
+            summary: c.action?.title || c.action?.summary || c.action?.originalText,
+            createdAt: c.createdAt,
+            t: conciergeThread,
+            mid: c.messageId || '',
+          });
+        }
       });
     }
-    const changed = !chatDataEqual(inboxPendingCounts, next);
+    const changed = !chatDataEqual(inboxPendingCounts, next) || !chatDataEqual(inboxPendingByThread, byThread);
     inboxPendingCounts = next;
+    inboxPendingByThread = byThread;
     return changed;
   }
   async function loadAllDecisionItems(ticket, currentPage, currentOffset, opt) {
     const period = CS.ib.time === 'earlier' ? 'week' : CS.ib.time;
     const items = [];
+    let complete = true;
     for (let offset = 0; offset < 1000; offset += 20) {
       let pageData = null;
       if (currentPage && CS.ib.time !== 'earlier' && offset === currentOffset) {
@@ -79,16 +154,24 @@ function bindInbox() {
             opt,
           );
         } catch {
-          return null;
+          return { items: items, complete: false };
         }
-        if (ticket !== sequence) return null;
-        if (owner !== undefined && pageData?.identity?.ownerUserId !== owner) return null;
       }
-      if (!pageData || !Array.isArray(pageData.items)) return null;
+      if (ticket !== sequence || pageData?.identity?.ownerUserId !== owner) return null;
+      if (!Array.isArray(pageData.items) || pageData.status === 'unavailable') return { items: items, complete: false };
+      if (
+        pageData.status !== 'available' ||
+        Object.values(pageData.sources || {}).some(
+          (source) => source.status !== 'available' || source.exhaustiveness !== 'complete',
+        )
+      )
+        complete = false;
       items.push.apply(items, pageData.items);
-      if (!pageData.page?.hasMore || !pageData.items.length) return items;
+      if (!pageData.page?.hasMore) return { items: items, complete: complete };
+      if (!pageData.items.length) return { items: items, complete: false };
     }
-    return items;
+    // A bounded scan that still has more rows cannot claim a complete projection.
+    return { items: items, complete: false };
   }
   function requireCurrent() {
     if (!confirmed) throw new Error(tc('inboxRefresh.retained'));
@@ -96,12 +179,13 @@ function bindInbox() {
   async function load() {
     const ticket = ++sequence;
     confirmed = false;
+    if (inboxPendingComplete) navStale();
+    inboxPendingComplete = false;
     chatDataRender();
     const opt = { afterCurrentGet: true },
-      // The two decision pages are checked together (same owner); the rest are read on their own and a failure there
-      // only leaves that item missing.
+      // Keep verified pending navigation if history fails; write authority still requires both owner-matched reads.
       [decisions, extra, thread, last] = await Promise.allSettled([
-        Promise.all([
+        Promise.allSettled([
           api.get(
             '/api/concierge/work/decisions',
             {
@@ -126,37 +210,83 @@ function bindInbox() {
     if (ticket !== sequence) return;
     const diff = { added: [], changed: [], removed: [], orderChanged: false, fields: [] },
       currentOffset = (CS.ib.page - 1) * 20,
-      pages = decisions.status === 'fulfilled' ? decisions.value : null;
-    if (
-      pages &&
-      (owner === undefined || (pages[0].identity.ownerUserId === owner && pages[1].identity.ownerUserId === owner))
-    ) {
-      read = receiveProjectValue(read, pages[0], 'inbox', diff);
-      handled = receiveProjectValue(handled, pages[1], 'inbox', diff);
-      confirmed = true;
+      pages = decisions.status === 'fulfilled' ? decisions.value : null,
+      pending = pages?.[0].status === 'fulfilled' ? pages[0].value : null,
+      history = pages?.[1].status === 'fulfilled' ? pages[1].value : null,
+      current =
+        pending &&
+        typeof pending.identity?.ownerUserId === 'string' &&
+        pending.identity.ownerUserId.trim() &&
+        (owner === undefined || pending.identity.ownerUserId === owner);
+    if (current) {
+      owner = pending.identity.ownerUserId;
+      read = receiveProjectValue(read, pending, 'inbox', diff);
+      if (history?.identity?.ownerUserId === owner) {
+        handled = receiveProjectValue(handled, history, 'inbox', diff);
+        confirmed = true;
+      }
     }
     if (extra.status === 'fulfilled')
       confirmations = receiveProjectValue(confirmations, extra.value.confirmations, 'inbox.confirmations', diff);
     if (thread.status === 'fulfilled') conciergeThread = thread.value.threadId;
     if (last.status === 'fulfilled') lastHandling = last.value.receipt;
-    if (confirmed && read) {
+    if (current && read) {
       const collected = await loadAllDecisionItems(ticket, read, currentOffset, opt);
       if (ticket !== sequence) return;
-      if (Array.isArray(collected)) allDecisions = collected;
+      if (collected) {
+        // Partial coverage cannot withdraw a known entry. These rows only locate cards;
+        // their writers still require a fresh original-card read at the destination.
+        const seen = new Set(collected.items.map((row) => row.decisionRef));
+        allDecisions = collected.complete
+          ? collected.items
+          : allDecisions.filter((row) => row.decisionRef && !seen.has(row.decisionRef)).concat(collected.items);
+        inboxPendingComplete = collected.complete && confirmed && extra.status === 'fulfilled';
+      } else confirmed = false;
     }
-    if (rebuildPendingCounts()) navStale();
+    if (rebuildPendingCounts() || inboxPendingComplete) navStale();
     await chatDataRender();
   }
   api.on('session:changed', function (identity) {
     owner = identity && identity.ownerUserId;
     ++sequence;
     confirmed = false;
+    read = handled = null;
+    allDecisions = [];
+    confirmations = [];
+    conciergeThread = null;
+    lastHandling = null;
+    inboxPendingComplete = false;
+    rebuildPendingCounts();
+    navStale();
     chatDataRender();
     if (heldNeeded.has('inbox')) return load();
   });
   api.on('sources:needed', function (diff) {
     if (diff.added.indexOf('inbox') >= 0) settleHold(load());
   });
+  A.pendingDecisions = function (d, el) {
+    const items = inboxPendingItems(d.t || chatPort.threadId);
+    if (!items.length) return A.inboxToggle({}, el);
+    if (items.length === 1 && items[0].mid) return A.msgJump({ t: items[0].t, mid: items[0].mid });
+    return A.menu(
+      {
+        menu: menuLive(
+          items.map(function (item) {
+            const stale = isPendingItemStale(item);
+            return {
+              label:
+                (item.summary || tc('pendingDecisions.item')) +
+                (typeof item.createdAt === 'number' ? ' · ' + FORMATS.ago(item.createdAt) : '') +
+                (stale ? ' · ' + tc('pendingDecisions.stale') : ''),
+              act: item.mid ? 'msgJump' : 'inboxToggle',
+              data: item.mid ? { t: item.t, mid: item.mid } : {},
+            };
+          }),
+        ),
+      },
+      el,
+    );
+  };
   [
     'cat-cafe:entrusted-work-projection-invalidated',
     'cat-cafe:ignored-item-preferences-updated',

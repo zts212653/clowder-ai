@@ -93,7 +93,7 @@ describe('F246 Phase B: DispatchProposal type contract', () => {
         legacyThreadId: 'thread-sender',
       },
       inlineApprovable: true,
-      expiresAt: Date.now() + 3 * 24 * 60 * 60 * 1000,
+      staleAt: Date.now() + 3 * 24 * 60 * 60 * 1000,
       createdAt: Date.now(),
     };
     expect(item.sourceFeatureId).toBe('F193');

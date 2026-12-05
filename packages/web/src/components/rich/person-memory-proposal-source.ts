@@ -69,6 +69,7 @@ async function published(
   original?: RichCardBlock,
 ): Promise<boolean> {
   let before: string | undefined;
+  const cursors = new Set<string>();
   for (;;) {
     const params = new URLSearchParams({ threadId: ref.threadId, limit: '50', ...(before ? { before } : {}) });
     const response = await apiFetch(`/api/messages?${params}`, {}, { afterCurrentGet: true });
@@ -107,11 +108,9 @@ async function published(
       );
     }
     if (body.hasMore !== true || !messages.length) return false;
-    const oldest = messages[0];
-    if (typeof oldest.timestamp !== 'number' || !Number.isFinite(oldest.timestamp) || typeof oldest.id !== 'string')
-      return false;
-    const cursor = `${oldest.timestamp}:${oldest.id}`;
-    if (cursor === before) return false;
+    const cursor = body.historyPageCursor;
+    if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) return false;
+    cursors.add(cursor);
     before = cursor;
   }
 }

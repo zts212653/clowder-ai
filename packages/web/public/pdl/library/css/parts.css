@@ -223,6 +223,7 @@ form.search { margin: 0; }
 .cafe-tick:hover, .cafe-tick:focus-visible { --tick-w: calc(4 * var(--unit)); }
 .cafe-tick:is([data-vis], :hover, :focus-visible)::before { filter: none; opacity: 1; }   /* 视口外：成员色上蒙一层灰（还看得出是谁），视口里和悬停时是原色 */
 .cafe-tick.s::before { height: min(2px, 100%); }
+.cafe-tick.wait::before { height: min(5px, 100%); background: var(--warn); filter: none; opacity: 1; }
 .cafe-tick.older { cursor: default; }
 .cafe-tick.older::before { height: min(2px, 100%); background: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 7px); }
 /* from cafe.css */ .composer-wrap { padding: 0 var(--gutter-main) var(--sp-l); flex-shrink: 0; position: relative; }

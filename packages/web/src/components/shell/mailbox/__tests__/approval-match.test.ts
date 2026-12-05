@@ -94,6 +94,52 @@ const withDetail = (item: ApprovalHubItem, detail: Record<string, unknown>): App
 });
 
 describe('matchHostedApproval', () => {
+  it.each([
+    'F128',
+    'F139',
+    'F193',
+    'F221',
+    'F225',
+    'F231',
+    'F260',
+    'F306',
+    'F321',
+  ] as const)('keeps any open %s decision with past staleAt actionable without relaxing its content or version checks', (sourceFeatureId) => {
+    const stale: ApprovalHubItem = {
+      ...(sourceFeatureId === 'F260' ? ENTITY : VERSIONED),
+      sourceFeatureId,
+      expiresAt: undefined,
+      staleAt: NOW - 1,
+    };
+    expect(match(stale, [stale])).toEqual({ kind: 'matched', item: stale });
+    const changed =
+      sourceFeatureId === 'F260'
+        ? { conflict: { ...CONFLICT, fingerprint: 'b'.repeat(64) } }
+        : { content: 'changed proposal' };
+    expect(match(stale, [withDetail(stale, changed)])).toMatchObject({
+      kind: 'unmatched',
+      reason: 'credentials',
+    });
+    expect(match(stale, [{ ...stale, staleAt: NOW - 2 }])).toMatchObject({
+      kind: 'unmatched',
+      reason: 'version',
+      field: 'staleAt',
+    });
+  });
+
+  it.each([
+    'F128',
+    'F139',
+    'F221',
+    'F231',
+  ] as const)('rejects any %s decision whose hard expiresAt has passed without producer whitelisting', (sourceFeatureId) => {
+    const expired: ApprovalHubItem = {
+      ...VERSIONED,
+      sourceFeatureId,
+      expiresAt: NOW - 1,
+    };
+    expect(match(expired, [expired])).toEqual({ kind: 'unmatched', reason: 'expired' });
+  });
   describe('the same decision, whichever producer owns it', () => {
     it.each([
       GENERIC,
@@ -159,7 +205,7 @@ describe('matchHostedApproval', () => {
   });
 
   describe('expiry is judged at the moment asked, not when the card was drawn', () => {
-    const expiring = { ...GENERIC, expiresAt: 1_500_000 };
+    const expiring: ApprovalHubItem = { ...GENERIC, sourceFeatureId: 'F139', expiresAt: 1_500_000 };
 
     it('matches while it has not expired, including the instant it expires (the card itself says expired only after)', () => {
       expect(match(expiring, [expiring], { now: 1_499_999 }).kind).toBe('matched');
@@ -333,6 +379,7 @@ describe('addressed but unreadable approval data is unmatched, never a throw', (
     ['a detail that is an array', { detail: [3] }, 'credentials'],
     ['no createdAt', { createdAt: undefined }, 'identity'],
     ['an expiresAt that is not a time', { expiresAt: 'tomorrow' }, 'version'],
+    ['a staleAt that is not a time', { staleAt: 'tomorrow' }, 'version'],
   ])('a store copy with %s is unmatched (%s), not a throw', (_name, change, reason) => {
     const read = asRead(VERSIONED);
     expect(() => ask(read, [broken(change)])).not.toThrow();
@@ -347,9 +394,15 @@ describe('addressed but unreadable approval data is unmatched, never a throw', (
     const noDetail = broken({ detail: null });
     expect(ask(asRead(noDetail), [noDetail])).toMatchObject({ kind: 'unmatched', reason: 'credentials' });
     // 'tomorrow' === 'tomorrow', and 'tomorrow' < now is false: without a readability check this would pass as "not expired".
-    for (const expiresAt of ['tomorrow', Number.NaN, Number.POSITIVE_INFINITY, null]) {
-      const noExpiry = broken({ expiresAt });
+    for (const badTime of ['tomorrow', Number.NaN, Number.POSITIVE_INFINITY, null]) {
+      const noExpiry = broken({ expiresAt: badTime });
       expect(ask(asRead(noExpiry), [noExpiry])).toMatchObject({ kind: 'unmatched', reason: 'version' });
+      const badStale = broken({ staleAt: badTime });
+      expect(ask(asRead(badStale), [badStale])).toMatchObject({
+        kind: 'unmatched',
+        reason: 'version',
+        field: 'staleAt',
+      });
     }
   });
 

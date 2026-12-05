@@ -68,7 +68,7 @@ function toItem(p: DispatchProposal): ApprovalItem | null {
     },
     navigation,
     inlineApprovable: true,
-    expiresAt: p.createdAt + F193_STALE_MS,
+    staleAt: p.createdAt + F193_STALE_MS,
     createdAt: p.createdAt,
   };
 }

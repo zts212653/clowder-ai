@@ -85,13 +85,14 @@ describe('F128ApprovalAdapter', () => {
     assert.deepEqual(items, []);
   });
 
-  it('computes expiresAt as createdAt + 7 days', () => {
+  it('computes staleAt as createdAt + 7 days and leaves hard expiresAt unset', () => {
     const proposalStore = new InMemoryProposalStore();
     const p = createProposal(proposalStore);
 
     const adapter = new F128ApprovalAdapter(proposalStore);
     const [item] = adapter.listPending('user-1');
-    assert.equal(item.expiresAt, p.createdAt + 7 * 24 * 60 * 60 * 1000);
+    assert.equal(item.staleAt, p.createdAt + 7 * 24 * 60 * 60 * 1000);
+    assert.equal(item.expiresAt, undefined);
   });
 
   it('sets requesterCatId from sourceCatId', () => {

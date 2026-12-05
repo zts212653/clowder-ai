@@ -107,7 +107,7 @@ describe('F193ApprovalAdapter', () => {
     assert.equal(adapter.featureId, 'F193');
   });
 
-  it('expiresAt is set (3 day stale threshold)', async () => {
+  it('staleAt is set (3 day stale threshold) and hard expiresAt is unset', async () => {
     const now = Date.now();
     const store = new InMemoryDispatchProposalStore();
     await createAnchored(store, { createdAt: now });
@@ -115,6 +115,7 @@ describe('F193ApprovalAdapter', () => {
     const adapter = new F193ApprovalAdapter(store);
     const items = await adapter.listPending('user-1');
     const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
-    assert.equal(items[0].expiresAt, now + threeDaysMs);
+    assert.equal(items[0].staleAt, now + threeDaysMs);
+    assert.equal(items[0].expiresAt, undefined);
   });
 });

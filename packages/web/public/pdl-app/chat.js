@@ -738,11 +738,14 @@ window.clowderChat = {
     };
     VM.chatComposer = function () {
       const base = chatRead('chatComposer');
+      const decisions = inboxDecisionNotices(chatPort.threadId);
       if (chatPort.threadId !== 'default') {
         CS.homePin = null;
         CS.homeTitle = null;
       }
       return Object.assign({}, base, {
+        notices: (base.notices || []).concat(decisions),
+        decisionNotices: decisions,
         homePin: CS.homePin != null ? !!CS.homePin : !!base.homePin,
         input: Object.assign({}, base.input, {
           title: CS.homeTitle != null ? CS.homeTitle : (base.input && base.input.title) || '',
@@ -766,8 +769,13 @@ window.clowderChat = {
       return { items: chatList('chatStreamParts', chatMessageVM).items };
     };
     VM.chatTicks = function () {
+      const waiting = new Set(
+        inboxPendingItems(chatPort.threadId).map(function (item) {
+          return item.mid;
+        }),
+      );
       const list = chatList('chatTicksParts', function (tick) {
-        return tick;
+        return Object.assign({}, tick, { wait: waiting.has(tick.mid) });
       });
       return { older: list.parts.older, ticks: list.items };
     };

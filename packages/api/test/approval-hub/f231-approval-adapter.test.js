@@ -60,13 +60,14 @@ describe('F231ApprovalAdapter', () => {
     assert.equal(items[0].navigation.state, 'anchored');
   });
 
-  it('computes expiresAt as createdAt + 7 days', () => {
+  it('computes staleAt as createdAt + 7 days and leaves hard expiresAt unset', () => {
     const store = new InMemoryProfileUpdateProposalStore();
     const p = createProposal(store);
 
     const adapter = new F231ApprovalAdapter(store);
     const [item] = adapter.listPending('user-1');
-    assert.equal(item.expiresAt, p.createdAt + 7 * 24 * 60 * 60 * 1000);
+    assert.equal(item.staleAt, p.createdAt + 7 * 24 * 60 * 60 * 1000);
+    assert.equal(item.expiresAt, undefined);
   });
 
   it('returns empty for user with no pending proposals', () => {

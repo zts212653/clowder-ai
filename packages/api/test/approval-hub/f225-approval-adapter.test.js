@@ -69,13 +69,14 @@ describe('F225ApprovalAdapter', () => {
     assert.equal(items[0].navigation.state, 'anchored');
   });
 
-  it('computes expiresAt as createdAt + 24 hours', () => {
+  it('computes staleAt as createdAt + 24 hours and leaves hard expiresAt unset', () => {
     const store = new InMemorySessionHandoffProposalStore();
     const p = createHandoff(store);
 
     const adapter = new F225ApprovalAdapter(store);
     const [item] = adapter.listPending('user-1');
-    assert.equal(item.expiresAt, p.createdAt + 24 * 60 * 60 * 1000);
+    assert.equal(item.staleAt, p.createdAt + 24 * 60 * 60 * 1000);
+    assert.equal(item.expiresAt, undefined);
   });
 
   it('returns empty for user with no pending proposals', () => {
