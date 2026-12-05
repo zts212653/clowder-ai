@@ -1,51 +1,36 @@
 # Clowder AI — CODEOWNERS
 # Public-repository ownership; preserved by the upstream sync manifest.
-# Later matches replace earlier owners. One eligible non-author owner must approve.
-# See MAINTAINERS.md section 4.3 for semantic risks beyond these path boundaries.
+# Later matches replace earlier owners. Branch review rules are in MAINTAINERS.md section 4.3.
 
-# Ordinary changes: trusted maintainers may review each other's PRs.
-# New invitees become eligible only after accepting repository Write access.
-*                                           @zts212653 @mindfn @whutzefengxie-ops @EdgarR1170 @YukinaXSer @bkkzz @zlzfun @liu-zhengdong @LeslieKuo
+# Ordinary changes belong to the existing maintainer team.
+# LeslieKuo remains on the roster but currently has Read access; see MAINTAINERS.md.
+* @zts212653 @mindfn @whutzefengxie-ops @EdgarR1170 @YukinaXSer @bkkzz @zlzfun @liu-zhengdong
 
-# Governance, security policy, CI, release and sync tooling.
-/CODEOWNERS                                 @zts212653
-/MAINTAINERS.md                              @zts212653
-/CONTRIBUTING.md                             @zts212653
-/SECURITY.md                                 @zts212653
-/.github/                                   @zts212653
-/.githooks/                                  @zts212653
-/scripts/                                   @zts212653
-/sync-manifest.yaml                          @zts212653
-/cat-cafe-skills/                            @zts212653
-/sop-definitions/                            @zts212653
-/assets/system-prompts/                      @zts212653
-/assets/prompt-templates/                    @zts212653
-/assets/prompt-hooks/                        @zts212653
-/docs/architecture/                          @zts212653
+# Ownership and contribution rules, including all supported CODEOWNERS locations.
+/CODEOWNERS @zts212653
+/.github/CODEOWNERS @zts212653
+/docs/CODEOWNERS @zts212653
+/MAINTAINERS.md @zts212653
+/CONTRIBUTING.md @zts212653
+/SECURITY.md @zts212653
 
-# Dependencies and runtime/build configuration.
-**/package.json                             @zts212653
-**/tsconfig*.json                            @zts212653
-/pnpm-lock.yaml                              @zts212653
-/pnpm-workspace.yaml                         @zts212653
-/patches/                                   @zts212653
-/biome.json                                  @zts212653
-/cat-config.json                             @zts212653
-/packages/api/src/config/                    @zts212653
-/desktop/scripts/                            @zts212653
+# Cat L0, prompt injection, and skills remain with the repository owner.
+/assets/system-prompts/ @zts212653
+/assets/prompt-templates/ @zts212653
+/assets/prompt-hooks/ @zts212653
+/scripts/compile-system-prompt-l0.mjs @zts212653
+/packages/api/src/domains/prompt-hooks/ @zts212653
+/packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts @zts212653
+/cat-cafe-skills/ @zts212653
 
-# Execution core, persistence, authorization and public protocol contracts.
-/packages/api/src/infrastructure/            @zts212653
-/packages/api/src/domains/cats/services/agents/ @zts212653
-/packages/api/src/domains/cats/services/session/ @zts212653
-/packages/api/src/**/stores/                  @zts212653
-/packages/api/src/skill-security/             @zts212653
-/packages/api/src/scripts/                    @zts212653
-/packages/api/src/routes/*auth*               @zts212653
-/packages/api/src/routes/callback-*           @zts212653
-/packages/api/src/routes/*migration*          @zts212653
-/packages/shared/                            @zts212653
-/packages/mcp-server/                        @zts212653
-/packages/collective-client/                 @zts212653
-/packages/collective-service/                @zts212653
-/packages/collective-connector/              @zts212653
+# Dedicated L0 body construction and system-prompt injection implementations.
+/packages/shared/src/l0-input.ts @zts212653
+/packages/shared/src/l0-input-capture.ts @zts212653
+/packages/api/src/domains/cats/services/context/governance-l0.ts @zts212653
+/packages/api/src/domains/cats/services/context/prompt-template-loader.ts @zts212653
+/packages/api/src/domains/cats/services/context/rich-block-rules.ts @zts212653
+/packages/api/src/domains/cats/services/context/StagingContent.ts @zts212653
+/packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts @zts212653
+/packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts @zts212653
