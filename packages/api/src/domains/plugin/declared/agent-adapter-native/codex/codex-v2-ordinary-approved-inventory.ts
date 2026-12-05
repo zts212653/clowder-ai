@@ -2,6 +2,11 @@
  * Native MCP commands and their settings stay in the native profile. Digests use sorted tool identifiers.
  */
 const approvedProfile = '93e2234a41e30298f0de2ec495124b2b2ba4ed7b68fd4bde0db7bb2247676314';
+// The measured Desktop profile enters only the lane that suppresses ambient MCP.
+const desktopSuppression = {
+  profile: 'd56518d7dfd5d1fe4403059d37afe90ab8957ef03ed566c5a2b636cb90f58959',
+  nodeRepl: 'b551b8a68f0f6abc97c22843328520b505e29fa72a6e6eb6a609df9e2db4e3b0',
+};
 const toolDigests = {
   codex_app: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
   codex_apps: 'e819ce4c2d282bf7adfe35181a9361cfe5f578627a500739173f8e72a03c4043',
@@ -17,9 +22,12 @@ export function projectNodeReplMcp(
   definitions: readonly { name: string; digest: string; commandAndArgsOnly: boolean }[],
 ) {
   if (profileDigest === approvedProfile) return;
-  const projectNodeProfile = definitions.find(({ name }) => name === 'node_repl');
+  const nodeRepl = definitions.find(({ name }) => name === 'node_repl');
+  const knownNodeRepl =
+    nodeRepl?.digest === 'de6ed57e33adb097d382fee198577ec95e14d0547004d4f2b3e5163f4236d4b2' ||
+    (profileDigest === desktopSuppression.profile && nodeRepl?.digest === desktopSuppression.nodeRepl);
   if (
-    projectNodeProfile?.digest !== 'de6ed57e33adb097d382fee198577ec95e14d0547004d4f2b3e5163f4236d4b2' ||
+    !knownNodeRepl ||
     definitions.some(
       ({ name, commandAndArgsOnly }) =>
         name !== 'node_repl' && (!['magpie-artifacts', 'magpie-memory'].includes(name) || !commandAndArgsOnly),

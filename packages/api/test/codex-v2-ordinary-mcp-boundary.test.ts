@@ -40,6 +40,37 @@ test('the measured replacement profile can retain only the separately verified p
   }
 });
 
+test('the measured Desktop profile is suppressed and can retain only the verified project Node REPL', () => {
+  const profile = 'd56518d7dfd5d1fe4403059d37afe90ab8957ef03ed566c5a2b636cb90f58959';
+  const node = {
+    name: 'node_repl',
+    digest: 'b551b8a68f0f6abc97c22843328520b505e29fa72a6e6eb6a609df9e2db4e3b0',
+    commandAndArgsOnly: false,
+  };
+  const artifacts = { name: 'magpie-artifacts', digest: 'a'.repeat(64), commandAndArgsOnly: true };
+  const memory = { ...artifacts, name: 'magpie-memory' };
+  const definitions = [node, artifacts, memory];
+  const disabled = ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'];
+
+  assert.equal(approvedCodexNativeMcpInventory(profile), undefined);
+  assert.deepEqual(projectNodeReplMcp(profile, false, definitions), { inventory: [], disabled });
+  assert.deepEqual(projectNodeReplMcp(profile, true, definitions), {
+    inventory: [
+      {
+        name: 'node_repl',
+        toolInventorySha256: 'ccb215e2fc2eb09ea28b7c7d0f1919bbd20c085b1ffdaf30234d1c10ea0d65af',
+      },
+    ],
+    disabled: disabled.filter((name) => name !== 'node_repl'),
+  });
+
+  assert.equal(projectNodeReplMcp('0'.repeat(64), true, definitions), undefined);
+  assert.equal(projectNodeReplMcp(profile, true, [{ ...node, digest: '0'.repeat(64) }]), undefined);
+  assert.equal(projectNodeReplMcp(profile, true, [{ ...node, name: 'codex/node_repl' }]), undefined);
+  assert.equal(projectNodeReplMcp(profile, true, [...definitions, { ...artifacts, name: 'other-mcp' }]), undefined);
+  assert.equal(projectNodeReplMcp(profile, true, [node, { ...memory, commandAndArgsOnly: false }]), undefined);
+});
+
 test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
   const credential = 'fixture-private-host-token';
   const launch = projectCodexV2OrdinaryHttpMcp(
