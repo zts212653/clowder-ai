@@ -253,7 +253,10 @@ export class LiveCompanionCall implements CodexLiveRunPort {
   }
   async start(offer: string): Promise<string> {
     this.touchSurface();
-    await bounded(this.initialized.promise, 60_000);
+    await bounded(this.initialized.promise, 60_000).catch(async (error: unknown) => {
+      await this.fail(error instanceof Error ? error : new Error('Live native startup failed'));
+      throw error;
+    });
     if (this.state !== 'ready' || !this.client || !this.nativeThreadId) throw new Error('Live call is not ready');
     this.state = 'connecting';
     try {
@@ -445,7 +448,7 @@ export class LiveCompanionCall implements CodexLiveRunPort {
         client: this.client,
         nativeThreadId: this.nativeThreadId,
         startingRealtime: this.startingRealtime,
-        activeTurnId: this.activeTurnId,
+        readActiveTurnId: () => this.activeTurnId,
         idleWaiters: this.idleWaiters,
       });
       await this.carrierOperations.drain();

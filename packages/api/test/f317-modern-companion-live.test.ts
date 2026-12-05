@@ -9,7 +9,7 @@ import type { StoredMessage } from '../src/domains/cats/services/stores/ports/Me
 import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHostBridge.js';
 import { projectLiveTranscript } from '../src/domains/concierge/live/live-transcript-projection.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
-import { COMPANION_DEFAULTS } from './helpers/companion-configuration-fixture.js';
+import { COMPANION_DEFAULTS, fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 
 async function fixture() {
   const owner = 'modern-live-owner';
@@ -87,6 +87,7 @@ async function fixture() {
   app.post('/api/concierge/live/:id/text', async () => ({ messageId: 'saved-live-text', delivery: 'accepted' }));
   app.post('/api/messages', async () => ({ status: 'queued', userMessageId: 'saved-ordinary-text' }));
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: owner,
     origin: 'http://localhost:5102',

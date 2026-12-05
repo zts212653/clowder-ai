@@ -7,11 +7,12 @@ import { type InvocationCredentialValues, withInvocationCredentials } from './to
 /** Same registered MCP handlers and schemas, without inheriting the provider's unrelated MCP/resource tools. */
 export async function createWatcherNativeBridge(input: {
   credentials: InvocationCredentialValues;
+  mode?: 'panel';
   allowedToolNames: readonly string[];
   admit(callId: string, toolName: string): Promise<'accepted' | 'replayed' | 'exhausted'>;
 }) {
   const server = new McpServer({ name: 'cat-cafe-watcher', version: '1' });
-  const env = { watcher: true, allowedToolNames: input.allowedToolNames, hasAgentKey: false };
+  const env = { watcher: input.mode !== 'panel', allowedToolNames: input.allowedToolNames, hasAgentKey: false };
   registerCollabToolset(server, env);
   registerMemoryToolset(server, env);
   const client = new Client({ name: 'watcher-native-host', version: '1' });
@@ -32,7 +33,11 @@ export async function createWatcherNativeBridge(input: {
       if (!input.allowedToolNames.includes(toolName)) throw new Error('Watcher tool not allowed');
       if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be an object');
       return withInvocationCredentials(
-        { ...input.credentials, watcherAdmission: { callId, toolName }, ...(signal ? { requestSignal: signal } : {}) },
+        {
+          ...input.credentials,
+          ...(env.watcher ? { watcherAdmission: { callId, toolName } } : {}),
+          ...(signal ? { requestSignal: signal } : {}),
+        },
         () => client.callTool({ name: toolName, arguments: args as Record<string, unknown> }, undefined, { signal }),
       );
     },

@@ -6,9 +6,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { MEMBER_TIMEOUT_REASON } from '../dist/domains/cats/services/agents/invocation/member-output-timeout.js';
 import { TurnExecutionStartupReconciler } from '../dist/domains/cats/services/agents/invocation/TurnExecutionStartupReconciler.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
+import { registerWorktrees } from '../dist/domains/workspace/workspace-security.js';
+import { windowsProviderHostScopeFor } from '../dist/utils/windows-provider-host.js';
 import { invokeSingleCat, setWindowsJobScope } from './helpers/windows-provider-invocation-fixture.js';
 
-function startTurn(invocationId, reason) {
+function startTurn(invocationId, reason, tmuxGateway, workspace, usesOwnProcessTransport = false) {
+  const threadStore = workspace ? new ThreadStore() : null;
+  const thread = threadStore?.create('fixture-user', 'Owned provider scope fixture');
+  if (thread) threadStore.updateProjectPath(thread.id, workspace);
   const store = new InMemoryTurnExecutionStore();
   const stop = new AbortController();
   const close = Promise.withResolvers();
@@ -39,20 +45,30 @@ function startTurn(invocationId, reason) {
           delete: async () => {},
           resolveWorkingDirectory: tmpdir,
         },
-        threadStore: null,
+        threadStore,
         apiUrl: 'http://127.0.0.1:0',
         turnExecutionStore: store,
+        tmuxGateway,
       },
       {
         catId: 'codex',
         prompt: 'fixture',
         userId: 'fixture-user',
-        threadId: 'windows-provider-terminal-' + invocationId,
+        threadId: thread?.id ?? 'windows-provider-terminal-' + invocationId,
         isLastCat: true,
         signal: stop.signal,
         service: {
-          windowsProviderHosts: true,
-          async *invoke() {
+          ...(usesOwnProcessTransport ? { usesOwnProcessTransport: true } : { windowsProviderHosts: true }),
+          async *invoke(_prompt, options) {
+            if (tmuxGateway) {
+              assert.equal(options.workingDirectory, workspace);
+              assert.equal(options.spawnCliOverride, undefined);
+              assert.equal(options.agentCarrierSessionFactory, undefined);
+              assert.equal(
+                windowsProviderHostScopeFor(invocationId)?.execution.invocationId,
+                usesOwnProcessTransport ? undefined : invocationId,
+              );
+            }
             yield { type: 'text', catId: 'codex', content: 'original body', timestamp: Date.now() };
             if (reason) {
               stop.abort(reason);
@@ -148,4 +164,32 @@ test('a recorded Stop winning a verified Windows Job reports that the reply is s
     turn.messages.find((event) => event.providerTeardown === 'unconfirmed')?.content,
     '正在收尾，等待结算本轮回复',
   );
+});
+
+test('a provider that declares process ownership keeps its exact scope even with tmux configured', async (t) => {
+  const workspace = tmpdir();
+  const old = process.env.CAT_CAFE_WORKSPACE_ROOT;
+  process.env.CAT_CAFE_WORKSPACE_ROOT = workspace;
+  t.after(() => {
+    if (old === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
+    else process.env.CAT_CAFE_WORKSPACE_ROOT = old;
+  });
+  registerWorktrees([{ id: 'scoped-tmux-fixture', root: workspace, branch: 'fixture', head: 'fixture' }]);
+  const turn = startTurn('owned-with-tmux', undefined, {}, workspace);
+  try {
+    const usedManagedScope = await Promise.race([
+      turn.closing.promise.then(() => true),
+      turn.invocation.then(() => false),
+    ]);
+    assert.equal(usedManagedScope, true);
+  } finally {
+    turn.close.resolve(true);
+    await turn.invocation;
+  }
+  assert.equal(turn.store.get('owned-with-tmux').status, 'succeeded');
+  assert.ok(turn.store.get('owned-with-tmux').providerTeardownAt);
+
+  const native = startTurn('native-owns-transport', undefined, {}, workspace, true);
+  await native.invocation;
+  assert.equal(native.store.get('native-owns-transport').status, 'succeeded');
 });

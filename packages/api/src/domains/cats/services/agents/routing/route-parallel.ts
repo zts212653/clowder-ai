@@ -21,6 +21,7 @@ import {
   conciergeVerifiedToolActions,
   conciergeVerifiedToolTargetsPerReply,
 } from '../../../../../infrastructure/telemetry/instruments.js';
+import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import { conciergeContextForCat, prepareConciergeContext } from '../../../../concierge/ConciergeRoutingInterceptor.js';
 import { createConciergeMessageSearch } from '../../../../concierge/concierge-message-search.js';
@@ -112,7 +113,6 @@ import { type RouteResponseProducers, responseProducers } from '../invocation/re
 import { resolveManagedSessionPolicySnapshot } from '../invocation/session-policy-snapshot.js';
 import { settleChildResponse } from '../invocation/settle-child-response.js';
 import { mergeStreams } from '../invocation/stream-merge.js';
-import { resolveDefaultClaudeMcpServerPath } from '../providers/ClaudeAgentService.js';
 import {
   AgentServiceUnavailableError,
   ExecutionAdmissionConflict,
@@ -403,7 +403,7 @@ async function* routeParallelPrepared(
   const causalTriggerMessage = causalTriggerMessageId ? await deps.messageStore.getById(causalTriggerMessageId) : null;
   const causalTriggerThreadId = causalTriggerMessage?.threadId === threadId ? threadId : undefined;
   // P2-3 fix: also consider default MCP server path (ClaudeAgentService has fallback resolution)
-  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
   const incrementalMode = Boolean(currentUserMessageId && deps.deliveryCursorStore);
   const parallelBatchId = options.parallelBatchId ?? crypto.randomUUID();
   const exactPromptMessageIdsByCat = new Map<string, string[]>();
@@ -938,6 +938,7 @@ async function* routeParallelPrepared(
                 : {}),
               ...(currentUserMessageId ? { sameUserWaveTriggerMessageId: currentUserMessageId } : {}),
               ...(contextProjection ? { contextProjection } : {}),
+              ...(epochInput?.replaySealedHistory && !isParReborn ? { replaySealedHistory: true } : {}),
             },
           );
           boundaryByCat.set(catId, inc.boundaryId);
@@ -949,14 +950,16 @@ async function* routeParallelPrepared(
             ]);
           }
 
-          // F254 Phase A (AC-A3 seed): Initialize seenCursor from delivery boundary.
-          if (inc.boundaryId && deps.deliveryCursorStore) {
+          const seenBoundary = inc.boundaryId;
+          const acknowledgeSeenCursor = async () => {
+            if (!seenBoundary || !deps.deliveryCursorStore) return;
             try {
-              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, inc.boundaryId);
+              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, seenBoundary);
             } catch (err) {
               log.warn({ catId: catId as string, err }, '[F254] seenCursor seed failed');
             }
-          }
+          };
+          if (!epochInput?.deferSeenUntilPromptExposure) await acknowledgeSeenCursor();
 
           if (inc.degradation) {
             pendingContextProjectionMessages.enqueue(`degradation:${inc.degradation}`, {
@@ -1011,6 +1014,7 @@ async function* routeParallelPrepared(
           return {
             prompt: projectedPrompt,
             promptMessageIds: exactPromptMessageIds,
+            ...(epochInput?.deferSeenUntilPromptExposure ? { acknowledgeSeenCursor } : {}),
             ...(inc.surfaceProjection ? { deltaSize: inc.surfaceProjection.deltaSize } : {}),
           };
         };
@@ -1835,6 +1839,7 @@ async function* routeParallelPrepared(
         aborted: completedSignal?.aborted === true,
         abortReason: completedSignal?.reason,
         failed: catHadProviderError.has(msg.catId) || (typeof msg.errorCode === 'string' && msg.errorCode.length > 0),
+        providerOutcome: msg.providerOutcome,
         errorCode: msg.errorCode,
         outputCommitRejected: !actionOutputCommitAllowed,
       });

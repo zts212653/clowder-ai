@@ -5,6 +5,7 @@ import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
 import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHostBridge.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 
 function runtimeItem(kind = 'conversation_decision', revision = 2) {
   return {
@@ -77,6 +78,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
   const opened: object[] = [];
   app.get('/api/concierge/work/decisions', async (request) => (sourceRead ? sourceRead(request.url) : current));
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: 'owner',
     origin: 'http://127.0.0.1:3102',

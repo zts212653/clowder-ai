@@ -52,8 +52,9 @@ export async function generateBundledPluginArtifacts(
   }
 
   const records = [];
-  for (const { catalogId, manifest, agentProvider, files = [], prebuilt } of definitions) {
-    assert.ok(/^[a-z][a-z0-9-]*$/.test(catalogId), 'invalid bundled catalog id');
+  for (const definition of definitions) {
+    const { catalogId, manifest, agentProvider, files = [], prebuilt } = definition;
+    assert.ok(/^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/.test(catalogId), 'invalid bundled catalog id');
     assert.ok(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.version));
     const relativeRoot = `bundled-packages/${catalogId}/${manifest.version}/`;
     const manifestBytes = Buffer.from(formatManifest(`${JSON.stringify(manifest, null, 2)}\n`));
@@ -81,7 +82,7 @@ export async function generateBundledPluginArtifacts(
       }
       const bytes = await readFile(sourceArchiveUrl);
       assert.equal(createHash('sha256').update(bytes).digest('hex'), prebuilt.sha256, 'prebuilt archive SHA256 drift');
-      await validatePrebuiltArchive(sourcePath);
+      await validatePrebuiltArchive(sourcePath, definition);
       recordFile(new URL(`${relativeRoot}manifest.json`, pluginRoot), manifestBytes);
       recordFile(new URL(`${relativeRoot}package.tgz`, pluginRoot), bytes);
       records.push({

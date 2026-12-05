@@ -1,0 +1,232 @@
+import { agentAccessModelCatalogSchema, parseAgentAdapterQuota } from '@clowder-ai/agent-contract';
+import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
+import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
+import type { PluginInstanceRecord, PluginPackageProvenance } from '../../host-inventory/types.js';
+import type { AdapterCatalogIdentity, AgentAdapterAccountScope } from '../agent-adapter-access.js';
+import { matchesOfficialAgentCatalog } from '../agent-adapter-official-clients.js';
+import type { CallOptions, Ref, SelectedTransport } from './agent-adapter-access.js';
+import {
+  type AgentAdapterEntry,
+  type AgentAdapterOperation,
+  agentAdapterAccount,
+  agentAdapterCatalog,
+  agentAdapterDescription,
+  agentAdapterDetection,
+  agentAdapterOptions,
+} from './agent-adapter-contract.js';
+import { type AccountSlot, agentAdapterAccountContext } from './portable-agent-adapter-scope.js';
+
+export function createAgentAdapterV2Discovery({
+  active,
+  invoke,
+  discoveryTransport,
+}: {
+  active(ref: Ref): Promise<
+    | {
+        instance: PluginInstanceRecord;
+        entry: AgentAdapterEntry;
+        lifetime: AbortSignal;
+        provenance?: PluginPackageProvenance;
+      }
+    | undefined
+  >;
+  invoke(
+    ref: Ref,
+    action: AgentAdapterOperation,
+    params: Record<string, unknown>,
+    options: CallOptions,
+  ): Promise<unknown>;
+  discoveryTransport(ref: Ref, lifetime: AbortSignal): SelectedTransport | undefined;
+}) {
+  async function officialContribution(ref: Ref, catalog?: AdapterCatalogIdentity) {
+    const current = await active(ref);
+    if (!current || !('clientId' in current.entry)) return;
+    const selection = discoveryTransport(ref, current.lifetime);
+    if (!selection || (catalog && !matchesOfficialAgentCatalog(catalog, current.provenance))) {
+      throw new ExternalPluginRuntimeError(
+        'INSTANCE_NOT_RUNNABLE',
+        'Agent adapter is outside the active official catalog',
+      );
+    }
+    return { current, selection };
+  }
+
+  return {
+    async detectWithBinding(
+      ref: Ref,
+      options?: { refresh?: boolean; signal?: AbortSignal; catalog?: AdapterCatalogIdentity },
+    ) {
+      const current = await active(ref);
+      if (!current) return;
+      const selection = discoveryTransport(ref, current.lifetime);
+      if (!selection || (options?.catalog && !matchesOfficialAgentCatalog(options.catalog, current.provenance))) {
+        throw new ExternalPluginRuntimeError(
+          'INSTANCE_NOT_RUNNABLE',
+          'Agent adapter is outside the active official catalog',
+        );
+      }
+      const detection = agentAdapterDetection.parse(
+        await invoke(
+          ref,
+          'detect',
+          { refresh: options?.refresh ?? false },
+          {
+            signal: options?.signal,
+            lifetime: current.lifetime,
+            transportFor: () => selection,
+          },
+        ),
+      );
+      const { pluginInstanceId, packageDigest, lifecycleRevision } = current.instance;
+      return {
+        ...detection,
+        binding: { ref: sessionImplementationKey(ref), pluginInstanceId, packageDigest, lifecycleRevision },
+      };
+    },
+    async describe(ref: Ref, signal?: AbortSignal) {
+      return agentAdapterDescription.parse(await invoke(ref, 'describe', {}, { signal }));
+    },
+    async detect(ref: Ref, signal?: AbortSignal) {
+      return agentAdapterDetection.parse(
+        await invoke(ref, 'detect', {}, { signal, transportFor: (lifetime) => discoveryTransport(ref, lifetime) }),
+      );
+    },
+    async modelCatalog(
+      ref: Ref,
+      input: Readonly<Record<string, unknown>>,
+      options: { catalog: AdapterCatalogIdentity },
+    ) {
+      const resolved = await officialContribution(ref, options.catalog);
+      if (!resolved?.current.entry.operations.includes('catalog')) return;
+      return agentAccessModelCatalogSchema.parse(
+        await invoke(ref, 'catalog', input, {
+          lifetime: resolved.current.lifetime,
+          transportFor: () => resolved.selection,
+        }),
+      );
+    },
+    async loginPlan(ref: Ref, options: { catalog: AdapterCatalogIdentity; signal: AbortSignal }) {
+      const resolved = await officialContribution(ref, options.catalog);
+      if (!resolved?.current.entry.operations.includes('login'))
+        throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter has no active login operation');
+      const { current, selection } = resolved;
+      const signal = AbortSignal.any(
+        [options.signal, current.lifetime, selection.signal].filter((candidate) => candidate !== undefined),
+      );
+      const args = await invoke(
+        ref,
+        'login',
+        {},
+        {
+          signal,
+          lifetime: current.lifetime,
+          transportFor: () => selection,
+        },
+      );
+      return { args, signal };
+    },
+    async quotaAdapter(ref: Ref) {
+      const current = await active(ref);
+      if (
+        !current ||
+        !current.entry.operations.includes('quota') ||
+        !discoveryTransport(ref, current.lifetime)?.withAccount ||
+        current.provenance?.kind !== 'catalog'
+      )
+        return;
+      const { catalogId, packageName } = current.provenance;
+      return { ref, catalog: { catalogId, packageName }, lifecycleRevision: current.instance.lifecycleRevision };
+    },
+    async quota(
+      ref: Ref,
+      options?: { signal?: AbortSignal; account?: AgentAdapterAccountScope; catalog?: AdapterCatalogIdentity },
+    ) {
+      const resolved = await officialContribution(ref, options?.catalog);
+      if (!resolved)
+        throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter has no active quota operation');
+      const { current, selection } = resolved;
+      const transport = options?.account ? selection.withAccount?.(options.account) : selection.transport;
+      if (!transport) {
+        throw new ExternalPluginRuntimeError(
+          'INSTANCE_NOT_RUNNABLE',
+          'Agent adapter has no authorized account operation',
+        );
+      }
+      const observation = parseAgentAdapterQuota(
+        await invoke(
+          ref,
+          'quota',
+          {},
+          {
+            signal: options?.signal,
+            lifetime: current.lifetime,
+            transportFor: () => ({ ...selection, transport }),
+          },
+        ),
+      );
+      if (!observation.success) {
+        throw new ExternalPluginRuntimeError(
+          'PROTOCOL_VIOLATION',
+          'Agent adapter returned an invalid quota observation',
+        );
+      }
+      const { pluginInstanceId, packageDigest, lifecycleRevision } = current.instance;
+      return {
+        observation: observation.data,
+        binding: { ref: sessionImplementationKey(ref), pluginInstanceId, packageDigest, lifecycleRevision },
+      };
+    },
+    async catalogGeneration(ref: Ref) {
+      const current = await active(ref);
+      if (!current?.entry.operations.includes('catalog') || !discoveryTransport(ref, current.lifetime)) return;
+      return generationOfCatalog(current.instance);
+    },
+    async catalog(
+      ref: Ref,
+      target: { cwd: string; command: string; model?: string; generation?: string },
+      signal?: AbortSignal,
+    ) {
+      const current = await active(ref);
+      if (
+        !current?.entry.operations.includes('catalog') ||
+        (target.generation && generationOfCatalog(current.instance) !== target.generation)
+      )
+        return;
+      const selection = discoveryTransport(ref, current.lifetime);
+      if (!selection) return;
+      return agentAdapterCatalog.parse(
+        await invoke(ref, 'catalog', target.model === undefined ? {} : { model: target.model }, {
+          signal,
+          lifetime: current.lifetime,
+          transportFor: () => selection,
+          hostContext: { action: 'catalog', cwd: target.cwd, command: target.command },
+        }),
+      );
+    },
+    async options(ref: Ref, input: { model?: string; refresh?: boolean; account?: AccountSlot }, signal?: AbortSignal) {
+      const current = await active(ref);
+      if (!current || !current.entry.operations.includes('options')) return;
+      return agentAdapterOptions.parse(
+        await invoke(
+          ref,
+          'options',
+          {
+            model: input.model,
+            fresh: input.refresh ?? false,
+            ...(input.account ? { account: agentAdapterAccountContext(ref, input.account) } : {}),
+          },
+          { signal, lifetime: current.lifetime },
+        ),
+      );
+    },
+    async account(ref: Ref, slot: AccountSlot, signal?: AbortSignal) {
+      const context = agentAdapterAccountContext(ref, slot);
+      const plan = agentAdapterAccount.parse(await invoke(ref, 'account', context, { signal }));
+      return { ...context, ...plan };
+    },
+  };
+}
+
+function generationOfCatalog({ pluginInstanceId, packageDigest, lifecycleRevision }: PluginInstanceRecord) {
+  return JSON.stringify([pluginInstanceId, packageDigest, lifecycleRevision]);
+}

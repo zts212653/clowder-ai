@@ -5,7 +5,7 @@
 
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
-import { resolveDefaultClaudeMcpServerPath } from '../agents/providers/ClaudeAgentService.js';
+import { resolveDefaultMcpServerPath } from '../../../../utils/mcp-server-path.js';
 
 const execAsync = promisify(exec);
 
@@ -82,7 +82,7 @@ export async function runEnvironmentCheck(): Promise<EnvCheckResult> {
     checkCommand('kimi --version'),
   ]);
 
-  const mcpPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+  const mcpPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
   const mcp: EnvCheckItem = mcpPath
     ? { ok: true, note: `MCP server found: ${mcpPath}` }
     : { ok: false, note: 'MCP server not found (packages/mcp-server/dist/index.js)' };

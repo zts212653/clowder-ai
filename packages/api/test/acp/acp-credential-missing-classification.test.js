@@ -32,7 +32,7 @@ const WIRE_MISSING_API_KEY =
 
 /**
  * 用真实 AcpAgentService 走一遍 invoke，读取最终 error envelope。
- * 与 pi-acp-bridge.test.js 的既有 fixture 手法一致：在 host classifier 边界注入协议错误。
+ * 在 host classifier 边界注入协议错误。
  */
 async function invokeWithProtocolError({ code, message, data, providerName = 'ACP agent' }) {
   const root = mkdtempSync(join(tmpdir(), 'acp-cred-classify-'));

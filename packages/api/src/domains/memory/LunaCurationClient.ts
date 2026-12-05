@@ -22,7 +22,7 @@ export interface CurationProvider {
   options?: AgentServiceOptions;
 }
 interface LunaClientDeps {
-  resolveService: () => CurationProvider;
+  resolveService: (threadId: string) => CurationProvider;
   workingDirectory: string;
   db?: Database.Database;
   ownerUserId?: string;
@@ -64,7 +64,7 @@ export function createLunaCurationClient(deps: LunaClientDeps) {
       cacheReadTokens: 0,
     };
     try {
-      const resolved = deps.resolveService();
+      const resolved = deps.resolveService(input.threadId);
       usage.modelId = resolved.model;
       const identity = `${resolved.catId}:${resolved.model}:${resolved.accountIdentity ?? resolved.options?.codexAccountLaunch?.accountRevision ?? 'legacy'}:${LUNA_CURATION_PROMPT_VERSION}:${deps.workingDirectory}`;
       const owner = deps.ownerUserId ?? 'default-user';

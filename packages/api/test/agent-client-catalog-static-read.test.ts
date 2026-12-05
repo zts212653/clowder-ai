@@ -7,6 +7,7 @@ import { type TestContext, test } from 'node:test';
 import { promisify } from 'node:util';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
+import type { createAgentAdapterV2Access } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { recoverAgentClientMetadata } from '../src/domains/plugin/declared/agent-client-metadata.js';
 import { ExternalPluginLifecycleService } from '../src/domains/plugin/external-plugin-lifecycle.js';
 import { FilesystemVerifiedPluginPackageLocator } from '../src/domains/plugin/external-runtime/filesystem-package-locator.js';
@@ -15,6 +16,7 @@ import { MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory
 import { LocalPluginPackageAdmission } from '../src/domains/plugin/manager/local-package-admission.js';
 import { bundledManifestDigest } from '../src/domains/plugin/official-catalog.js';
 import { registerAgentClientLibraryRoutes } from '../src/routes/agent-client-library-routes.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 async function fixture(t: TestContext, { count = 1, files = 0, declaration = false, fixed = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'agent-catalog-'));
@@ -102,6 +104,57 @@ async function fixture(t: TestContext, { count = 1, files = 0, declaration = fal
   };
 }
 
+test('identical local adapter metadata cannot claim a trusted implicit role', async (t) => {
+  const { packages, registry } = await fixture(t, { count: 0 });
+  const inventory = new MemoryPluginInventoryStore();
+  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+  const baseline = await inventory.snapshot();
+  let source = admission.packageRecord.provenance;
+  t.mock.method(inventory, 'snapshot', async () => ({
+    ...baseline,
+    packages: [{ ...admission.packageRecord, provenance: source }],
+    instances: [admission.instance],
+  }));
+  t.mock.method(registry, 'has', () => true);
+  const { protocolVersion, ...entry } = declaration;
+  const app = Fastify();
+  t.after(() => app.close());
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
+  });
+  registerAgentClientLibraryRoutes(app, {
+    inventory,
+    packages,
+    registry,
+    configuration: { readConfig: async () => undefined },
+    agentAdaptersV2: {
+      declaration: () => ({ protocolVersion, adapters: [entry] }),
+    } as ReturnType<typeof createAgentAdapterV2Access>,
+  });
+  const read = () => app.inject({ url: '/api/agent-providers', headers: { host: 'localhost:4312' } });
+  const official = await read();
+  assert.equal(official.statusCode, 200, official.body);
+  assert.ok(
+    official
+      .json()
+      .implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex-app-server'),
+  );
+  const row = official.json().libraries[0].clients[0];
+  assert.deepEqual(
+    { clientId: row.clientId, carriers: row.carriers, isFirstParty: row.isFirstParty },
+    {
+      clientId: 'openai',
+      carriers: ['app_server'],
+      isFirstParty: true,
+    },
+  );
+  source = { kind: 'local-archive' };
+  const local = await read();
+  assert.equal(local.statusCode, 200, local.body);
+  assert.equal(local.json().libraries[0].clients[0].isFirstParty, false);
+  assert.equal(local.json().libraries[0].clients[0].available, false);
+});
+
 test('16 unrelated archives stay below the browser deadline without executable staging', async (t) => {
   const h = await fixture(t, { count: 16, files: 175 });
   const staged = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'resolveInstalledPackage');
@@ -111,7 +164,10 @@ test('16 unrelated archives stay below the browser deadline without executable s
   const response = await h.read();
   const elapsed = performance.now() - started;
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), { libraries: [] });
+  assert.deepEqual(response.json().libraries, []);
+  const { implicitBindings } = response.json();
+  assert.ok(implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-a2a/a2a'));
+  assert.ok(implicitBindings.every(({ clientId }: { clientId: string }) => clientId !== 'acp'));
   assert.equal(staged.mock.callCount(), 0, 'listing absent declarations must not prepare executable trees');
   assert.equal(scanned.mock.callCount(), 0, 'member configuration must not scan plugin archives');
   assert.ok(elapsed < 30_000, `catalog exceeded the real browser deadline: ${elapsed} ms`);
@@ -125,7 +181,7 @@ test('a declared library reads metadata and fresh configuration without archive 
   const first = (await h.read()).json().libraries;
   assert.equal(first[0]?.configurationKey, 'clients', JSON.stringify(first));
   assert.deepEqual(first[0].clients, [
-    { id: 'first', name: 'First', ref: 'plugin:local.catalog-0/first', available: false },
+    { id: 'first', name: 'First', ref: 'plugin:local.catalog-0/first', protocolVersion: 1, available: false },
   ]);
   h.setClients([{ id: 'second', name: 'Changed', command: 'node', startupArgs: [] }]);
   assert.equal((await h.read()).json().libraries[0]?.clients[0]?.id, 'second');
@@ -141,7 +197,13 @@ test('a fixed connection keeps its identity and ordinary config editor without r
     assert.equal(library.configurationKey, 'clients', JSON.stringify(library));
     assert.equal(library.configurationMode, 'single');
     assert.deepEqual(library.clients, [
-      { id: 'codeagent', name: 'Catalog 0', ref: 'plugin:local.catalog-0/codeagent', available: false },
+      {
+        id: 'codeagent',
+        name: 'Catalog 0',
+        ref: 'plugin:local.catalog-0/codeagent',
+        protocolVersion: 1,
+        available: false,
+      },
     ]);
     assert.equal(library.error, undefined);
   }
@@ -256,7 +318,7 @@ test('install/update/uninstall replace or remove the metadata source without a l
     supervisor: { start: async () => {}, stop: async () => {} },
   });
   await lifecycle.uninstall(instance.pluginInstanceId, instance.lifecycleRevision);
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json().libraries, []);
   assert.equal(scanned.mock.callCount(), 0);
   assert.equal(staged.mock.callCount(), 0);
 });
@@ -264,7 +326,7 @@ test('install/update/uninstall replace or remove the metadata source without a l
 test('an empty plugin inventory supplies no prerequisite to ordinary manual ACP configuration', async (t) => {
   const h = await fixture(t, { count: 0 });
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json().libraries, []);
   assert.equal(scanned.mock.callCount(), 0);
 });
 
@@ -288,5 +350,5 @@ test('historical Host builtin registrations never acquire an archive dependency 
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
   await recoverAgentClientMetadata({ inventory: h.store, packages: h.packages, onFailure: assert.fail });
   assert.equal(scanned.mock.callCount(), 0);
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json().libraries, []);
 });

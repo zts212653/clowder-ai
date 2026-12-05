@@ -11,12 +11,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 const isWindows = process.platform === 'win32';
-const { prepareWindowsProviderHost } = await import(new URL('../dist/utils/windows-provider-host.js', import.meta.url));
+const { prepareWindowsProviderHost, windowsWorkingDirectory } = await import(
+  new URL('../dist/utils/windows-provider-host.js', import.meta.url)
+);
 
 function alive(pid) {
   try {
@@ -156,6 +159,38 @@ test('a host closed before launch never starts its provider', { skip: !isWindows
   assert.equal(existsSync(join(dir, 'started')), false);
   assert.throws(() => host.launch({ command: process.execPath, args: ['-e', ''] }), /exited|already_launched/);
 });
+
+test(
+  'a verified cwd and its parent stay in place until the provider Job closes',
+  { skip: !isWindows, timeout: 60_000 },
+  async (t) => {
+    const { dir, dataDir } = fixture(t);
+    const parent = join(dir, 'work');
+    const cwd = join(parent, 'repo');
+    await mkdir(cwd, { recursive: true });
+    const host = await prepareWindowsProviderHost({ dataDir });
+    let closed = false;
+    try {
+      await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), AbortSignal.timeout(20_000));
+      for (const path of [cwd, parent]) {
+        await assert.rejects(rename(path, path + '-renamed'), (error) =>
+          ['EBUSY', 'EPERM', 'EACCES'].includes(error.code),
+        );
+      }
+      const editableFile = join(cwd, 'role.txt');
+      writeFileSync(editableFile, 'ordinary workspace edit');
+      assert.equal(readFileSync(editableFile, 'utf8'), 'ordinary workspace edit');
+      assert.equal((await host.close()).verdict, 'absent');
+      closed = true;
+      for (const path of [cwd, parent]) {
+        await rename(path, path + '-renamed');
+        await rename(path + '-renamed', path);
+      }
+    } finally {
+      if (!closed) await host.close();
+    }
+  },
+);
 
 test('a provider crash code survives the host unchanged', { skip: !isWindows, timeout: 60_000 }, async (t) => {
   const { dataDir, script } = fixture(t);

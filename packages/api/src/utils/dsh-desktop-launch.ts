@@ -42,6 +42,35 @@ export function resolveDshDesktopLaunch(command: string, args: readonly string[]
   }
 }
 
+/** Only report compatibility for the standard Windows DSH Desktop ACP launch. */
+export function dshDesktopL0Compatibility(command: string, args: readonly string[]) {
+  if (process.platform !== 'win32' || args[0] !== '--profile' || args[1] !== 'acp') return undefined;
+  // Onboarding may save prior configuration overlays. Keep them in order and
+  // limit this path to the standard ACP profile and its explicit patch files.
+  const patches = args.slice(2);
+  if (
+    patches.length % 2 !== 0 ||
+    !patches.every((arg, index) => (index % 2 === 0 ? arg === '--patch' : isAbsolute(arg)))
+  )
+    return undefined;
+  const plan = resolveDshDesktopLaunch(command, args);
+  if (!plan) return undefined;
+  try {
+    const metadata = z
+      .object({ desktopVersion: z.string() })
+      .parse(
+        JSON.parse(readFileSync(join(dirname(plan.command), 'resources/runtime/primary-runtime/runtime.json'), 'utf8')),
+      );
+    const { desktopVersion } = metadata;
+    return {
+      desktopVersion,
+      supported: desktopVersion === '0.2.2-rc.5' || desktopVersion === '0.2.3-alpha.2',
+    };
+  } catch {
+    return { supported: false };
+  }
+}
+
 /** Read Desktop installation metadata; no Harness process or package manager is started. */
 export async function findDshDesktopCommands(installRoots?: string[]) {
   let roots = installRoots;

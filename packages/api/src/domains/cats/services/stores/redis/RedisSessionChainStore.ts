@@ -180,6 +180,9 @@ else
   if cli ~= '' then return 0 end
   redis.call('HSET', KEYS[1], 'hostExecutionBoundary', ARGV[3], 'updatedAt', ARGV[4])
 end
+if ARGV[5] ~= '' then
+  redis.call('HSET', KEYS[1], 'externalImport', ARGV[5], 'workingDirectory', ARGV[6], 'updatedAt', ARGV[4])
+end
 return 1
 `;
 
@@ -632,7 +635,9 @@ export class RedisSessionChainStore implements ISessionChainStore {
     id: string,
     expectedCliSessionId: string | undefined,
     boundary: NonNullable<SessionRecord['hostExecutionBoundary']>,
+    externalImport?: SessionRecord['externalImport'],
   ): Promise<SessionRecord | null> {
+    if (externalImport && externalImport.cliSessionId !== expectedCliSessionId) return null;
     const record = await this.get(id);
     if (!record) return null;
     const result = await this.redis.eval(
@@ -644,6 +649,8 @@ export class RedisSessionChainStore implements ISessionChainStore {
       expectedCliSessionId ?? '',
       JSON.stringify(boundary),
       String(Date.now()),
+      externalImport ? JSON.stringify(externalImport) : '',
+      externalImport?.projectPath ?? '',
     );
     return Number(result) === 1 ? this.get(id) : null;
   }

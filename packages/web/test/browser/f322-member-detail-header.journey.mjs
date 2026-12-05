@@ -62,9 +62,9 @@ for (const [width, language] of [
     const { context, page, state } = await scene(width, false, false, false);
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.route('**/api/cats/native-runtimes*', (route) =>
+    await page.route('**/api/agent-access/v1/detect*', (route) =>
       route.fulfill({
-        json: { runtimes: [] },
+        json: { readiness: { state: 'ready' }, candidates: [] },
       }),
     );
     await page.route('**/api/agent-providers', (route) => route.fulfill({ json: { libraries: [] } }));

@@ -8,6 +8,7 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { deploymentDefaults } from '@cat-cafe/shared';
 import type { Span } from '@opentelemetry/api';
 import { context, SpanStatusCode, trace } from '@opentelemetry/api';
@@ -268,6 +269,7 @@ const ENV_VARS_TO_STRIP: ReadonlySet<string> = new Set([
   // Legacy F296 process-scoped bearer. Session hooks authenticate with the
   // invocation-bound callback pair; never leak a stale operator token to any child.
   'CAT_CAFE_HOOK_TOKEN',
+  'CAT_CAFE_OPENCODE_DATA_HOME', // Only the OpenCode grant projects this as child XDG_DATA_HOME.
   // Jev is an API-owned selector. Neither credentials nor its private page
   // configuration may be delegated through ambient or overridden child env.
   'TYPESAFE_API_KEY',
@@ -414,8 +416,18 @@ export async function* spawnCli(
   // #1838: inside its execution's host scope, a Windows provider starts in a linked host whose own
   // kernel job owns the whole tree. Same spawn plan as defaultSpawn; only the parent changes.
   const hostScope = !deps?.spawnFn && IS_WINDOWS ? windowsProviderHostScopeFor(options.invocationId) : undefined;
-  const child = hostScope
-    ? launchInWindowsHost(await hostScope.take(), options.command, options.args, {
+  const windowsHost = hostScope ? await hostScope.take() : undefined;
+  try {
+    if (options.assertLaunchCurrent) {
+      await options.assertLaunchCurrent();
+      options.signal?.throwIfAborted();
+    }
+  } catch (error) {
+    if (windowsHost) await windowsHost.close();
+    throw error;
+  }
+  const child = windowsHost
+    ? launchInWindowsHost(windowsHost, options.command, options.args, {
         cwd: options.cwd,
         env: childEnv,
         stdin,
@@ -1077,6 +1089,20 @@ export async function* spawnCli(
       // F212 AC-A1 + AC-A8: build structured diagnostics from BOTH stderr and stream error events.
       // Stream errors (NDJSON `{type:"error"}`) often carry the real semantic (Codex code 1 case).
       const rawText = [...streamErrorTexts, stderrTail.value].filter(Boolean).join('\n');
+      const kimiResume = options.kimiResumeDiagnostic;
+      const kimiSessionUpdated =
+        kimiResume &&
+        abnormalExit &&
+        exitCode === 1 &&
+        exitSignal === null &&
+        stripVTControlCharacters(stderrTail.value)
+          .split(/\r?\n/)
+          .some(
+            (line) =>
+              line.trim().toLowerCase() ===
+              `error: failed to run prompt: session "${kimiResume.nativeSessionId.toLowerCase()}" was updated by another client; reload it before continuing`,
+          );
+      if (kimiSessionUpdated) kimiResume.report('kimi_session_updated');
       // F212 Phase F (AC-F4/F5): pass stderrEmpty so buildCliDiagnostics can pick the
       // honest unknown-fallback hint (empty → "no stderr produced" vs non-empty → env-summary).
       const stderrTrimLen = stderrTail.value.trim().length;
@@ -1100,27 +1126,28 @@ export async function* spawnCli(
       // P1-1 (砚砚 R1): use options.diagnosticLogger when provided so AC-F6 tests can
       // assert the actual log payload — production omits and falls back to module log.
       const diagLog = options.diagnosticLogger ?? log;
+      const exitDiagnostic = buildCliExitDiagnostic({
+        ...(options.invocationId ? { invocationId: options.invocationId } : {}),
+        command: options.command,
+        exitCode,
+        signal: exitSignal,
+        ...(cliDiagnostics.reasonCode ? { reasonCode: cliDiagnostics.reasonCode } : {}),
+        stderrLength: stderrTrimLen,
+        streamErrorCount: streamErrorTexts.length,
+        // P1-2 (砚砚 R1): cwd dropped entirely. sanitizeCliStderr only covers HOME /
+        // userprofile / C:\Users / /tmp — non-HOME server installs (/srv, /workspace,
+        // /var/lib, D:\work) would leak raw absolute paths. Per 砚砚 directive "无法证明
+        // 安全就 omit" — the diagnostic value of cwd is redundant with `command` (binary
+        // path already conveys install context) and invocationId (lookup via thread metadata).
+      });
       diagLog.error(
-        buildCliExitDiagnostic({
-          ...(options.invocationId ? { invocationId: options.invocationId } : {}),
-          command: options.command,
-          exitCode,
-          signal: exitSignal,
-          ...(cliDiagnostics.reasonCode ? { reasonCode: cliDiagnostics.reasonCode } : {}),
-          stderrLength: stderrTrimLen,
-          streamErrorCount: streamErrorTexts.length,
-          // P1-2 (砚砚 R1): cwd dropped entirely. sanitizeCliStderr only covers HOME /
-          // userprofile / C:\Users / /tmp — non-HOME server installs (/srv, /workspace,
-          // /var/lib, D:\work) would leak raw absolute paths. Per 砚砚 directive "无法证明
-          // 安全就 omit" — the diagnostic value of cwd is redundant with `command` (binary
-          // path already conveys install context) and invocationId (lookup via thread metadata).
-        }),
+        kimiSessionUpdated ? { ...exitDiagnostic, reasonCode: 'kimi_session_updated' } : exitDiagnostic,
         abnormalExit ? 'CLI abnormal exit' : 'CLI semantic failure',
       );
       // F212 AC-A7 + OQ-2 + Phase F AC-F3: stderr log gated + sanitized via shared helper.
       // AC-F3 adds invocationId to the payload so frontend debugRef.invocationId can be used
       // to grep the corresponding stderr log line (previously the field was missing).
-      const stderrForLog = formatCliStderrForLog(stderrTail.value);
+      const stderrForLog = kimiSessionUpdated ? null : formatCliStderrForLog(stderrTail.value);
       if (stderrForLog) {
         diagLog.error(
           {
@@ -1134,7 +1161,7 @@ export async function* spawnCli(
       }
       // Diagnostic: always log sanitized stderr summary when reasonCode is unknown
       // (the actual root cause is invisible otherwise). Safe: uses sanitizer, capped length.
-      if (!cliDiagnostics.reasonCode && stderrTail.value.trim()) {
+      if (!kimiSessionUpdated && !cliDiagnostics.reasonCode && stderrTail.value.trim()) {
         const sanitized = sanitizeCliStderr(stderrTail.value).slice(-500);
         log.info(
           {

@@ -89,3 +89,32 @@ test('large indexes use a bounded tail and do not pass its first visible command
     await rm(root, { recursive: true });
   }
 });
+
+test(
+  'Windows Claude index accepts an absolute drive path and excludes a drive-relative path',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'f322-claude-win-index-'));
+    try {
+      const project = join(root, 'working tree');
+      await writeFile(
+        join(root, 'history.jsonl'),
+        [
+          { ...entry(id1, 1, 'Windows project'), project },
+          { ...entry(id2, 2, 'Relative Windows project'), project: 'G:relative-workspace' },
+        ]
+          .map(JSON.stringify)
+          .join('\n') + '\n',
+      );
+      const { sessions } = await readClaudeRecentSessionIndex(20, root);
+      assert.deepEqual(
+        sessions.map(({ projectPath }) => projectPath),
+        [project],
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

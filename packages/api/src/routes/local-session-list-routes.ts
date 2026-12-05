@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import {
   catRegistry,
   humanSessionFirstLine,
@@ -16,7 +17,7 @@ const querySchema = z.object({ limit: z.coerce.number().int().min(1).max(20).def
 const rowSchema = z.object({
   sessionId: z.string().max(200),
   clientId: z.enum(['openai', 'anthropic', 'opencode']),
-  projectPath: z.string().startsWith('/'),
+  projectPath: z.string().refine(isAbsolute),
   firstPrompt: z.string().max(500),
   lastActivityAt: z.number().finite().nonnegative(),
   turnCount: z.number().int().nonnegative().nullable(),

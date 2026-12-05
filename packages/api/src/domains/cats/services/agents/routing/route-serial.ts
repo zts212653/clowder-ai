@@ -87,6 +87,7 @@ import {
   turnCustodySourceSemantic,
 } from '../../../../../infrastructure/telemetry/turn-custody-shadow-telemetry.js';
 import { detectUserMention } from '../../../../../routes/user-mention.js';
+import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import type { IBallCustodyIngest } from '../../../../ball-custody/BallCustodyIngest.js';
 import {
@@ -204,7 +205,6 @@ import { recordTurnOutputVerdict, requireTurnOutputAllowed } from '../invocation
 import { responseProducers } from '../invocation/response-producer-registry.js';
 import { resolveManagedSessionPolicySnapshot } from '../invocation/session-policy-snapshot.js';
 import { settleChildResponse } from '../invocation/settle-child-response.js';
-import { resolveDefaultClaudeMcpServerPath } from '../providers/ClaudeAgentService.js';
 import {
   AgentServiceUnavailableError,
   ExecutionAdmissionConflict,
@@ -540,7 +540,7 @@ export async function* routeSerial(
   const sameRouteOutputMessageIds = new Set<string>();
   const thinkingMode = options.thinkingMode ?? 'play';
   // P2-3 fix: also consider default MCP server path (ClaudeAgentService has fallback resolution)
-  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
   const incrementalMode = Boolean(currentUserMessageId && deps.deliveryCursorStore);
 
   // The route worklist contains only this admitted batch. Downstream A2A work is
@@ -1451,6 +1451,7 @@ export async function* routeSerial(
               invocationInputMessageIds: isOriginalTarget ? options.persistedPromptMessageIds : undefined,
               nowMs: Date.now(),
               ...(contextProjection ? { contextProjection } : {}),
+              ...(epochInput?.replaySealedHistory && !isSerialReborn ? { replaySealedHistory: true } : {}),
             },
           );
           deliveryBoundaryId = inc.boundaryId;
@@ -1458,13 +1459,16 @@ export async function* routeSerial(
           if (inc.pushRecallPresentations?.length) {
             currentPushRecallPresentations.push(...inc.pushRecallPresentations);
           }
-          if (deliveryBoundaryId && deps.deliveryCursorStore) {
+          const seenBoundary = inc.boundaryId;
+          const acknowledgeSeenCursor = async () => {
+            if (!seenBoundary || !deps.deliveryCursorStore) return;
             try {
-              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, deliveryBoundaryId);
+              await deps.deliveryCursorStore.ackSeenCursor(userId, catId, threadId, seenBoundary);
             } catch (err) {
               log.warn({ catId: catId as string, err }, '[F254] seenCursor seed failed');
             }
-          }
+          };
+          if (!epochInput?.deferSeenUntilPromptExposure) await acknowledgeSeenCursor();
           if (inc.degradation) {
             pendingContextProjectionMessages.enqueue(`degradation:${inc.degradation}`, {
               type: 'system_info' as AgentMessageType,
@@ -1514,6 +1518,7 @@ export async function* routeSerial(
           return {
             prompt: projectedPrompt,
             promptMessageIds: exactPromptMessageIds,
+            ...(epochInput?.deferSeenUntilPromptExposure ? { acknowledgeSeenCursor } : {}),
             ...(inc.surfaceProjection ? { deltaSize: inc.surfaceProjection.deltaSize } : {}),
           };
         };
@@ -3164,6 +3169,7 @@ export async function* routeSerial(
             aborted: catSignal?.aborted === true,
             abortReason: catSignal?.reason,
             failed: hadProviderError,
+            providerOutcome: doneMsg?.providerOutcome,
             errorCode: doneMsg?.errorCode,
           });
           const streamMessageInput: AppendMessageInput = {
@@ -3534,6 +3540,7 @@ export async function* routeSerial(
               aborted: catSignal?.aborted === true,
               abortReason: catSignal?.reason,
               failed: hadProviderError,
+              providerOutcome: doneMsg?.providerOutcome,
               errorCode: doneMsg?.errorCode,
             });
             const lifecycleResponse =
@@ -3695,16 +3702,15 @@ export async function* routeSerial(
           };
           let storedErrorTools;
           if (lifecycleResponseMessageId && ownInvocationId) {
-            // F117 KD-22: a member stopped by its output timeout failed; any other stop interrupted it.
-            const timedOut = stoppedByMemberTimeout(catSignal);
             const terminal = {
-              status: catSignal?.aborted && !timedOut ? ('interrupted' as const) : ('failed' as const),
+              ...resolveResponseTerminal({
+                aborted: catSignal?.aborted === true,
+                abortReason: catSignal?.reason,
+                failed: true,
+                providerOutcome: doneMsg?.providerOutcome,
+                errorCode: doneMsg?.errorCode,
+              }),
               completedAt: Math.max(Date.now(), invocationStartedAt),
-              reason: timedOut
-                ? MEMBER_TIMEOUT_REASON
-                : typeof doneMsg?.errorCode === 'string' && doneMsg.errorCode.length > 0
-                  ? doneMsg.errorCode
-                  : 'provider_error',
             };
             if (
               terminal.status === 'failed' &&

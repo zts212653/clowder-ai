@@ -1,0 +1,218 @@
+import { catRegistry, createCatId } from '@cat-cafe/shared';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
+import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
+import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
+import { dshDesktopL0Compatibility } from '../../../../utils/dsh-desktop-launch.js';
+import { resolveDefaultMcpServerPath } from '../../../../utils/mcp-server-path.js';
+import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
+import { captureClaudeMcpConfig } from '../../../cats/services/agents/providers/claude-mcp-config.js';
+import { captureCodexMcpInput } from '../../../cats/services/agents/providers/codex-mcp-input.js';
+import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
+import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
+import type { AgentAdapterEntry, AgentAdapterOperation } from '../agent-adapter/agent-adapter-contract.js';
+import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
+import { officialNativeClients } from '../agent-adapter-official-clients.js';
+import {
+  type AgentAdapterSessionInvocation,
+  type AgentAdapterSessionScope,
+  createAgentAdapterSessionProvider,
+} from '../agent-adapter-session-provider.js';
+import { supportsAgyCliToolPolicy } from './agent-adapter-agy-native-grant.js';
+import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
+import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
+import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
+
+type GrantRequest = Parameters<AgentAdapterRuntimeGrant>[0];
+type CaptureOptions = NonNullable<HostSessionImplementation['captureInvocationOptions']>;
+type SessionPolicy = {
+  requireExactSavedResume?: 'registered-acp' | 'always';
+  restoreHistoryOnIdentityChange?: boolean;
+  sessionLifetime?: 'turn';
+  windowsProviderHosts?: true;
+  windowsProviderHostForTurn?: HostSessionImplementation['windowsProviderHostForTurn'];
+  captureOptions?: (catId: string, input: Parameters<CaptureOptions>[0]) => ReturnType<CaptureOptions>;
+  supportsToolExecutionPolicy?: (catId: string, policy: ToolExecutionPolicy) => boolean;
+  configureStdio?: boolean;
+};
+
+async function freezeAcpOptions(catId: string, input: Parameters<CaptureOptions>[0]) {
+  const member = catRegistry.tryGet(catId)?.config;
+  if (member?.carrier !== 'acp') return {};
+  const projectRoot = resolveActiveProjectRoot();
+  const acp = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
+  const frozenAcpMcpServers = await captureAcpMcpSources({
+    projectRoot,
+    catId,
+    mcpSupport: input.mcpSupport ?? member.mcpSupport !== false,
+    mcpWhitelist: input.mcpWhitelist ?? acp?.mcpWhitelist ?? [],
+    userProjectRoot: input.workingDirectory,
+  });
+  return {
+    frozenAcpMcpServers,
+    frozenAcpMcpCurrentness: captureInvocationPluginMcpCurrentness(frozenAcpMcpServers),
+  };
+}
+
+// Carry forward the Host policies already used by the launch grants during the protocol migration.
+const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'], SessionPolicy> = {
+  agy: {
+    requireExactSavedResume: 'always',
+    sessionLifetime: 'turn',
+    captureOptions: freezeAcpOptions,
+    supportsToolExecutionPolicy: (catId, policy) => supportsAgyCliToolPolicy(catRegistry.tryGet(catId)?.config, policy),
+  },
+  claude: {
+    captureOptions(catId, input) {
+      return captureClaudeMcpConfig({
+        ...input,
+        catId,
+        mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath(),
+      });
+    },
+  },
+  codex: {
+    windowsProviderHosts: true,
+    async captureOptions(catId, input) {
+      if (
+        input.toolExecutionPolicy?.mode === 'read_only' ||
+        input.toolExecutionPolicy?.mode === 'plugin_native' ||
+        input.liveCompanion
+      )
+        return {};
+      return { frozenCodexMcpInput: await captureCodexMcpInput(catId, input.workingDirectory) };
+    },
+  },
+  dsh: {
+    requireExactSavedResume: 'registered-acp',
+    captureOptions: freezeAcpOptions,
+    configureStdio: true,
+    windowsProviderHostForTurn(options) {
+      const saved = options.registeredAcpLaunch;
+      return Boolean(
+        process.platform === 'win32' &&
+          saved &&
+          !options.executionAccount &&
+          saved.config.transport !== 'httpstream' &&
+          dshDesktopL0Compatibility(saved.config.command, saved.config.startupArgs)?.supported,
+      );
+    },
+  },
+  kimi: {
+    restoreHistoryOnIdentityChange: true,
+    captureOptions(catId, input) {
+      return catRegistry.tryGet(catId)?.config.carrier === 'cli'
+        ? kimiNativeMemberPreparation(createCatId(catId)).nativePreparation.captureInvocationOptions(input)
+        : freezeAcpOptions(catId, input);
+    },
+  },
+  opencode: { captureOptions: freezeAcpOptions },
+};
+
+const supportedGrantActions: Partial<Record<AgentAdapterOperation, GrantRequest['action']>> = {
+  describe: 'describe',
+  detect: 'detect',
+  catalog: 'modelCatalog',
+  openSession: 'openSession',
+  startTurn: 'startTurn',
+  cancel: 'cancel',
+  release: 'release',
+  quota: 'quota',
+};
+
+export function createUnifiedSessionGrant({
+  admission,
+  entry,
+  packageRoot,
+  grant = grantAgentAdapterNativeRuntime,
+}: {
+  admission: PluginRuntimeAdmission;
+  entry: AgentAdapterEntry;
+  packageRoot?: string;
+  grant?: AgentAdapterRuntimeGrant;
+}) {
+  const { instance, packageRecord } = admission;
+  const client = officialNativeClients.find(
+    ({ pluginId, contributionId }) => pluginId === instance.pluginId && contributionId === entry.id,
+  );
+  if (!client) return;
+  const officialNativeSessionProof = verifyOfficialNativeSession(admission, entry);
+  if (!officialNativeSessionProof) return;
+  const coordinates = {
+    pluginId: instance.pluginId,
+    contributionId: entry.id,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    packageProvenance: packageRecord.provenance,
+    officialNativeSessionProof,
+    packageRoot,
+  };
+  const options = sessionPolicies[client.command];
+  const catalogProbe = boundCatalogProbe(instance.pluginId, entry);
+
+  return {
+    createProvider(
+      catId: string,
+      lifetime: AbortSignal,
+      invoke: AgentAdapterSessionInvocation,
+    ): HostSessionImplementation {
+      const provider = createAgentAdapterSessionProvider(invoke, lifetime, options);
+      const {
+        sessionLifetime,
+        windowsProviderHosts,
+        windowsProviderHostForTurn,
+        captureOptions,
+        supportsToolExecutionPolicy,
+      } = options;
+      return {
+        ...provider,
+        ...(sessionLifetime ? { sessionLifetime } : {}),
+        ...(windowsProviderHosts ? { windowsProviderHosts } : {}),
+        ...(windowsProviderHostForTurn ? { windowsProviderHostForTurn } : {}),
+        ...(captureOptions ? { captureInvocationOptions: (input) => captureOptions(catId, input) } : {}),
+        ...(supportsToolExecutionPolicy
+          ? { supportsToolExecutionPolicy: (policy) => supportsToolExecutionPolicy(catId, policy) }
+          : {}),
+      };
+    },
+    grantCatalog(target: { cwd: string; command: string }, signal: AbortSignal) {
+      return catalogProbe ? { readCatalog: createDeclaredCatalogReader(catalogProbe, target, signal) } : undefined;
+    },
+    grant(
+      lifetime: AbortSignal,
+      operation: AgentAdapterOperation,
+      context: Pick<GrantRequest, 'catId' | 'hostSession' | 'account'> = {},
+    ) {
+      const action = supportedGrantActions[operation];
+      if (!action || !entry.operations.includes(operation)) return;
+      lifetime.throwIfAborted();
+      const native = grant({ ...coordinates, ...context, action, activationSignal: lifetime });
+      if (!native && (action === 'openSession' || action === 'startTurn'))
+        throw new HostProviderLaunchRejected('当前成员没有可用的原生会话授权。请检查账号、工作区和附件。');
+      return native;
+    },
+    prepareParameters(
+      action: AgentAdapterOperation,
+      input: Record<string, unknown>,
+      native: AgentAdapterNativeRuntime | undefined,
+      hostSession?: AgentAdapterSessionScope,
+    ) {
+      const saved = hostSession?.hostOptions?.executionPreferences;
+      if (
+        action !== 'startTurn' ||
+        saved?.configurationSource !== 'native_tool' ||
+        (!(native?.acp?.readConfiguration && native?.acp.setConfiguration) &&
+          !(options.configureStdio && native?.authorizeTurn))
+      ) {
+        return input;
+      }
+      return {
+        ...input,
+        preferences: { model: saved.model, effort: hostSession?.hostOptions?.reasoningEffortOverride ?? saved.effort },
+      };
+    },
+  };
+}

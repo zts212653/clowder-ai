@@ -1,0 +1,56 @@
+name: Agent adapter protocols (macOS)
+
+on:
+  pull_request:
+    branches: [main, next, develop]
+    paths:
+      - 'packages/agent-contract/**'
+      - 'packages/api/src/domains/plugin/**'
+      - 'packages/api/src/domains/cats/services/agents/**'
+      - 'packages/api/src/config/native-accounts/**'
+      - 'packages/api/test/**'
+      - '.github/workflows/agent-adapter-protocols-macos.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native-adapter-regression:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build API and bundled adapter archives
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm --filter @cat-cafe/api build
+      - name: Verify POSIX native process, paired archives and exact ACP sessions
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --import ./test/helpers/setup-cat-registry.js
+          --test --test-concurrency=1 --test-timeout=60000
+          test/agent-adapter-cross-platform.test.js
+          test/agent-adapter-unix-scope.test.ts
+          test/memory/f321-registered-curation-provider.test.ts
+          test/memory/f321-plugin-curation-execution.test.ts
+          test/memory/f321-bundled-codex-metering.test.ts
+          test/agent-runtime-composition-boundary.test.js
+          test/plugin-agent-claude-v2-process.test.js
+          test/plugin-agent-adapter-foundation.test.js
+          test/agent-adapter-agy-existing-acp.test.js
+          test/agent-adapter-agy-native-grant.test.ts
+          test/opencode-default-workspace.test.js
+          test/agent-adapter-agy-saved-acp.test.ts
+          test/plugin-agent-dsh-cli-parity.test.ts
+          test/unified-session-grant.test.ts
+          test/plugin-member-root.test.ts
+          test/acp/standard-agent-adapter-permission.test.js

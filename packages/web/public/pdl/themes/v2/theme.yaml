@@ -6302,6 +6302,7 @@ pdl:
               title: t:memberForm.advanced
               keep: true
               blocks:
+                - $frag: v2.bind.memberForm.pluginBinding
                 - type: component
                   use: v2KV
                   props:
@@ -6665,6 +6666,7 @@ pdl:
               title: t:memberForm.advanced
               keep: true
               blocks:
+                - $frag: v2.bind.memberForm.pluginBinding
                 - type: component
                   use: v2KV
                   props:
@@ -7485,6 +7487,47 @@ pdl:
         use: v2Grow
         props: {}
       - $frag: v2.bind.v2Check.35
+    v2.bind.memberForm.pluginBinding:
+      type: component
+      use: v2SettingsFields
+      props:
+        rows:
+          - kind: field
+            label: t:memberForm.fields.pluginClient
+            id: f-runtime
+            control:
+              type: component
+              use: v2Select
+              props:
+                id: f-runtime
+                value: $.form.runtimeChoice
+                change: memberRuntime
+                options:
+                  - from: $.form.pluginRuntimes
+                    item:
+                      v: "@id"
+                      label: "@label"
+                      disabled: "@disabled"
+            when: $.form.hasPluginRuntimes
+          - kind: field
+            label: t:memberForm.fields.pluginClient
+            control:
+              type: component
+              use: v2Button
+              props:
+                label: t:memberForm.fields.choosePluginRuntime
+                act: memberRuntimeChoose
+                role: text
+            when: $.form.choosePluginRuntime
+          - kind: field
+            label: t:common.source
+            control:
+              type: component
+              use: v2Text
+              props:
+                text: $.form.fromPlugin
+                role: value
+            when: $.form.fromPlugin
     v2.bind.fields.28:
       - kind: field
         label: t:memberForm.fields.client
@@ -7613,6 +7656,11 @@ pdl:
               - from: $.form.accounts
                 item:
                   v: "@id"
+                  why:
+                    of: "@blocked"
+                    map:
+                      "true": t:accounts.agy.unavailable
+                      _: ""
                   label:
                     t: settingsUi.member.accountName
                     args:
@@ -7657,31 +7705,6 @@ pdl:
                       kind: acc
                       v: key
                   - scope: t:accounts.create.localLoginHelp
-      - kind: field
-        label: t:memberForm.fields.pluginClient
-        id: f-runtime
-        control:
-          type: component
-          use: v2Select
-          props:
-            id: f-runtime
-            value: $.form.runtimeChoice
-            change: memberRuntime
-            options:
-              - from: $.form.pluginRuntimes
-                item:
-                  v: "@id"
-                  label: "@label"
-        when: $.form.hasPluginRuntimes
-      - kind: field
-        label: t:common.source
-        control:
-          type: component
-          use: v2Text
-          props:
-            text: $.form.fromPlugin
-            role: value
-        when: $.form.fromPlugin
       - kind: field
         label: t:memberForm.fields.providerName
         id: f-provider
@@ -24058,6 +24081,22 @@ pdl:
           props:
             data: "@"
       bare: true
+    dlg.agy:
+      title: t:accounts.agy.title
+      ok: t:common.save
+      fields:
+        - label: t:accounts.form.noteName
+          id: agy-note
+          value: $.name
+          req: true
+    dlg.kimi:
+      title: t:accounts.kimi.title
+      ok: t:common.save
+      fields:
+        - label: t:accounts.form.noteName
+          id: kimi-note
+          value: $.name
+          req: true
     dlg.token:
       okArgs:
         name: t:accounts.token.longLivedToken
@@ -31155,10 +31194,75 @@ pdl:
               - type: component
                 use: v2Action
                 props:
+                  label: t:nativeSetup.readiness.install
+                  act: nativeReadinessAction
+                  args:
+                    action: install
+                when: $.readiness.canInstall
+              - type: component
+                use: v2Action
+                props:
+                  label: t:nativeSetup.readiness.enable
+                  act: nativeReadinessAction
+                  args:
+                    action: enable
+                when: $.readiness.canEnable
+              - type: component
+                use: v2Action
+                props:
+                  label: t:nativeSetup.readiness.retry
+                  act: nativeReadinessAction
+                  args:
+                    action: retry
+                when: $.readiness.canRetry
+              - type: component
+                use: v2Action
+                props:
+                  label: t:nativeSetup.readiness.repair
+                  act: nativeReadinessAction
+                  args:
+                    action: repair
+                when: $.readiness.canRepair
+              - type: component
+                use: v2Action
+                props:
                   label: t:common.done
-                  act: guideEntryComplete
+                  act: nativeSetupDone
                 when: $.hasMembers
             blocks:
+              - type: component
+                use: v2Notice
+                props:
+                  tone: warn
+                  parts:
+                    - text:
+                        of: $.readiness.state
+                        map:
+                          missing: t:nativeSetup.readiness.missing
+                          disabled: t:nativeSetup.readiness.disabled
+                          starting: t:nativeSetup.readiness.starting
+                          failed: t:nativeSetup.readiness.failed
+                          incompatible: t:nativeSetup.readiness.incompatible
+                when: $.readiness
+              - type: component
+                use: v2Notice
+                props:
+                  tone: danger
+                  parts:
+                    - text:
+                        t: nativeSetup.partialFailureCount
+                        args:
+                          - $.partialFailureCount
+                when: $.partialFailureCount
+              - type: component
+                use: v2Notice
+                props:
+                  tone: danger
+                  parts:
+                    - text: $.readiness.reason
+                when:
+                  - $.readiness
+                  - $.readiness.reason
               - type: component
                 use: v2List
                 props:
@@ -31191,8 +31295,22 @@ pdl:
                               dshAuto: t:nativeSetup.dshAuto
                               unavailable: t:common.status.notInstalled
                               conflict: t:nativeSetup.conflict
+                              loginRequired: t:nativeSetup.loginRequired
+                              unsupported: t:nativeSetup.unsupported
+                              needsConfig: t:nativeSetup.needsConfig
+                              partialFailure: t:nativeSetup.partialFailure
                               _: "@state"
                         w: auto
+                      - w: ctl
+                        control:
+                          type: component
+                          use: v2Action
+                          props:
+                            label: t:nativeSetup.copyLogin
+                            act: nativeCopyLogin
+                            args:
+                              id: "@id"
+                          when: "@loginCommand"
                       - w: ctl
                         control:
                           type: component
@@ -34728,9 +34846,9 @@ pdl:
                         args:
                           - "@supp.count"
                       variant: meta
-                    - text: t:chatMessage.supplement.status
+                    - text: "@supp.summary"
                       variant: meta
-                      when: "@supp.read"
+                      when: "@supp.summary"
               - type: component
                 use: v2Fold
                 props:
@@ -34774,32 +34892,8 @@ pdl:
                             - v:
                                 - icon: check
                                   size: xs
-                                  when:
-                                    of: "@state"
-                                    map:
-                                      unknown: false
-                                      _: true
-                                - text:
-                                    of: "@state"
-                                    map:
-                                      read: t:delivery.read
-                                      delivered: t:delivery.delivered
-                                      received: t:delivery.received
-                                      unknown: t:delivery.unknown
-                                      _: "@state"
-                                - text:
-                                    of: "@timestamp"
-                                    map:
-                                      "true":
-                                        of: "@time"
-                                        fmt: hm
-                                      _: "@time"
-                                  when:
-                                    - "@time"
-                                    - of: "@state"
-                                      map:
-                                        delivered: false
-                                        _: true
+                                  when: "@read"
+                                - text: "@statusText"
                               w: state
                           acts:
                             - label: t:reply.jump
@@ -35290,9 +35384,9 @@ pdl:
                         args:
                           - "@supp.count"
                       variant: meta
-                    - text: t:chatMessage.supplement.status
+                    - text: "@supp.summary"
                       variant: meta
-                      when: "@supp.read"
+                      when: "@supp.summary"
               - type: component
                 use: v2Fold
                 props:
@@ -35336,32 +35430,8 @@ pdl:
                             - v:
                                 - icon: check
                                   size: xs
-                                  when:
-                                    of: "@state"
-                                    map:
-                                      unknown: false
-                                      _: true
-                                - text:
-                                    of: "@state"
-                                    map:
-                                      read: t:delivery.read
-                                      delivered: t:delivery.delivered
-                                      received: t:delivery.received
-                                      unknown: t:delivery.unknown
-                                      _: "@state"
-                                - text:
-                                    of: "@timestamp"
-                                    map:
-                                      "true":
-                                        of: "@time"
-                                        fmt: hm
-                                      _: "@time"
-                                  when:
-                                    - "@time"
-                                    - of: "@state"
-                                      map:
-                                        delivered: false
-                                        _: true
+                                  when: "@read"
+                                - text: "@statusText"
                               w: state
                           acts:
                             - label: t:reply.jump
@@ -35568,9 +35638,9 @@ pdl:
                         args:
                           - "@supp.count"
                       variant: meta
-                    - text: t:chatMessage.supplement.status
+                    - text: "@supp.summary"
                       variant: meta
-                      when: "@supp.read"
+                      when: "@supp.summary"
               - type: component
                 use: v2Fold
                 props:
@@ -35614,32 +35684,8 @@ pdl:
                             - v:
                                 - icon: check
                                   size: xs
-                                  when:
-                                    of: "@state"
-                                    map:
-                                      unknown: false
-                                      _: true
-                                - text:
-                                    of: "@state"
-                                    map:
-                                      read: t:delivery.read
-                                      delivered: t:delivery.delivered
-                                      received: t:delivery.received
-                                      unknown: t:delivery.unknown
-                                      _: "@state"
-                                - text:
-                                    of: "@timestamp"
-                                    map:
-                                      "true":
-                                        of: "@time"
-                                        fmt: hm
-                                      _: "@time"
-                                  when:
-                                    - "@time"
-                                    - of: "@state"
-                                      map:
-                                        delivered: false
-                                        _: true
+                                  when: "@read"
+                                - text: "@statusText"
                               w: state
                           acts:
                             - label: t:reply.jump
@@ -37921,9 +37967,9 @@ pdl:
                         args:
                           - "@supp.count"
                       variant: meta
-                    - text: t:chatMessage.supplement.status
+                    - text: "@supp.summary"
                       variant: meta
-                      when: "@supp.read"
+                      when: "@supp.summary"
               - type: component
                 use: v2Fold
                 props:
@@ -37967,32 +38013,8 @@ pdl:
                             - v:
                                 - icon: check
                                   size: xs
-                                  when:
-                                    of: "@state"
-                                    map:
-                                      unknown: false
-                                      _: true
-                                - text:
-                                    of: "@state"
-                                    map:
-                                      read: t:delivery.read
-                                      delivered: t:delivery.delivered
-                                      received: t:delivery.received
-                                      unknown: t:delivery.unknown
-                                      _: "@state"
-                                - text:
-                                    of: "@timestamp"
-                                    map:
-                                      "true":
-                                        of: "@time"
-                                        fmt: hm
-                                      _: "@time"
-                                  when:
-                                    - "@time"
-                                    - of: "@state"
-                                      map:
-                                        delivered: false
-                                        _: true
+                                  when: "@read"
+                                - text: "@statusText"
                               w: state
                           acts:
                             - label: t:reply.jump
@@ -38464,9 +38486,9 @@ pdl:
                         args:
                           - "@supp.count"
                       variant: meta
-                    - text: t:chatMessage.supplement.status
+                    - text: "@supp.summary"
                       variant: meta
-                      when: "@supp.read"
+                      when: "@supp.summary"
               - type: component
                 use: v2Fold
                 props:
@@ -38510,32 +38532,8 @@ pdl:
                             - v:
                                 - icon: check
                                   size: xs
-                                  when:
-                                    of: "@state"
-                                    map:
-                                      unknown: false
-                                      _: true
-                                - text:
-                                    of: "@state"
-                                    map:
-                                      read: t:delivery.read
-                                      delivered: t:delivery.delivered
-                                      received: t:delivery.received
-                                      unknown: t:delivery.unknown
-                                      _: "@state"
-                                - text:
-                                    of: "@timestamp"
-                                    map:
-                                      "true":
-                                        of: "@time"
-                                        fmt: hm
-                                      _: "@time"
-                                  when:
-                                    - "@time"
-                                    - of: "@state"
-                                      map:
-                                        delivered: false
-                                        _: true
+                                  when: "@read"
+                                - text: "@statusText"
                               w: state
                           acts:
                             - label: t:reply.jump

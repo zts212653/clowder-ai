@@ -11,7 +11,11 @@ import { registerLocalSessionListRoute } from './local-session-list-routes.js';
 export interface LocalSessionImportOptions {
   threadStore: IThreadStore;
   sessionChainStore: ISessionChainStore;
-  inspectLocalSession?: (catId: string, sessionId: string) => Promise<LocalSessionMetadata>;
+  inspectLocalSession?: (
+    catId: string,
+    sessionId: string,
+    owner: { userId: string; threadId?: string },
+  ) => Promise<LocalSessionMetadata>;
   listLocalSessions?: (catId: string, limit: number) => Promise<LocalSessionList>;
 }
 
@@ -64,7 +68,7 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
       if (conflict) return reply.status(409).send(conflict);
       if (!options.inspectLocalSession) return reply.status(503).send({ error: 'Session inspection is unavailable' });
       try {
-        const session = await options.inspectLocalSession(catId, sessionId);
+        const session = await options.inspectLocalSession(catId, sessionId, { userId });
         if (session.sessionId !== sessionId || session.clientId !== cat.config.clientId)
           throw new Error('Native session inspection returned a different identity');
         return { session: { ...session, firstPrompt: humanSessionFirstLine(session.firstPrompt) } };

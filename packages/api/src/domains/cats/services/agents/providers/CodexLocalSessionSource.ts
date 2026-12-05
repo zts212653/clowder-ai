@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { humanSessionFirstLine, isCatCafeSessionInput, LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
 import { CodexActiveWriterRecoveryError } from '../../runtime-session/CodexSessionReplacementProvenance.js';
 import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
@@ -72,7 +73,7 @@ export async function listCodexImportSessions(
 
 export function projectCodexLocalSession(raw: unknown): LocalSessionMetadata {
   const thread = asCodexAppServerRecord(raw);
-  if (typeof thread?.id !== 'string' || typeof thread.cwd !== 'string' || !thread.cwd.startsWith('/')) {
+  if (typeof thread?.id !== 'string' || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd)) {
     throw Object.assign(new Error('The native session metadata is unavailable'), {
       code: 'SESSION_METADATA_UNAVAILABLE',
     });

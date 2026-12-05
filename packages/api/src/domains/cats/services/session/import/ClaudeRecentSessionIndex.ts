@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { humanSessionFirstLine, isCatCafeSessionInput, LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
 import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
@@ -64,7 +64,7 @@ export async function readClaudeRecentSessionIndex(limit: number, configRoot: st
       typeof entry.sessionId !== 'string' ||
       !UUID.test(entry.sessionId) ||
       typeof entry.project !== 'string' ||
-      !entry.project.startsWith('/') ||
+      !isAbsolute(entry.project) ||
       typeof entry.timestamp !== 'number' ||
       !Number.isFinite(entry.timestamp) ||
       entry.timestamp < 0 ||

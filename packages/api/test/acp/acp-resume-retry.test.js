@@ -223,4 +223,47 @@ describe('AcpAgentService zero-event resume retry (#1091 review P1)', () => {
     assert.equal(inits[0].sessionId, 'sess-live');
     assert.ok(messages.some((m) => m.type === 'text' && m.content === 'normal reply'));
   });
+
+  for (const mismatch of ['missing', 'different ID']) {
+    it(`a required native resume fails before sending for a ${mismatch} session`, async () => {
+      const client = makeClient({ freshEvents: ['unexpected replacement'] });
+      client.loadSession = async () => {
+        if (mismatch === 'missing') throw new Error('private provider details');
+        return { sessionId: 'unexpected-session' };
+      };
+      const messages = await Array.fromAsync(
+        makeAdapter(makePool(client)).invoke('continue', {
+          sessionId: 'sess-original',
+          requireExactResume: true,
+        }),
+      );
+
+      assert.equal(client.newSessionCalls, 0);
+      assert.deepEqual(client.prompts, []);
+      assert.equal(
+        messages.some((message) => message.type === 'session_init'),
+        false,
+      );
+      const failure = messages.find((message) => message.type === 'error');
+      assert.equal(failure?.errorCode, 'resume_unavailable');
+      assert.doesNotMatch(failure.error, /private provider details/);
+    });
+  }
+
+  it('a required native resume does not replay an empty turn into a fresh session', async () => {
+    const client = makeClient({ freshEvents: ['unexpected replacement'] });
+    const messages = await Array.fromAsync(
+      makeAdapter(makePool(client)).invoke('continue', {
+        sessionId: 'sess-original',
+        requireExactResume: true,
+      }),
+    );
+
+    assert.equal(client.newSessionCalls, 0);
+    assert.deepEqual(
+      client.prompts.map(({ sessionId }) => sessionId),
+      ['sess-original'],
+    );
+    assert.equal(messages.find((message) => message.type === 'error')?.errorCode, 'empty_response');
+  });
 });

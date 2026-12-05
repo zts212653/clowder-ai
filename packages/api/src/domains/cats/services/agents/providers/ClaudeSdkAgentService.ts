@@ -84,6 +84,7 @@ function consumedClientInputIds(raw: Record<string, unknown>): readonly unknown[
 export class ClaudeSdkAgentService implements AgentService {
   readonly catId: CatId;
   readonly _carrierTier = 'agent_sdk';
+  readonly usesOwnProcessTransport = true;
   private readonly model: string;
   private readonly mcpServerPath: string | undefined;
   private readonly l0CompilerFn: typeof compileL0ViaSubprocess;

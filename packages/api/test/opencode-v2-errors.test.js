@@ -23,6 +23,36 @@ test('v2 error messages survive mapping, while secrets and response bodies never
   );
 });
 
+test('a step_start without a session ID does not suppress the next valid session', async () => {
+  const sessionID = 'synthetic-original-id';
+  const events = [
+    { type: 'step_start', timestamp: 1 },
+    { type: 'step_start', timestamp: 2, sessionID },
+    { type: 'step_start', timestamp: 3, sessionID },
+    { type: 'text', timestamp: 4, sessionID, part: { type: 'text', text: 'fixture complete' } },
+  ];
+  const service = new OpenCodeAgentService({
+    catId: 'opencode-v2-fixture',
+    model: 'fixture/unchanged',
+    rawArchive: { async append() {} },
+    spawnFn(_command, _args, options) {
+      return spawn(
+        process.execPath,
+        ['-e', `for(const event of ${JSON.stringify(events)})console.log(JSON.stringify(event));`],
+        { ...options, windowsHide: true },
+      );
+    },
+  });
+  const messages = [];
+  for await (const message of service.invoke('fixture')) messages.push(message);
+
+  assert.deepEqual(
+    messages.filter(({ type }) => type === 'session_init').map((message) => message.sessionId),
+    [sessionID],
+  );
+  assert.equal(messages.find(({ type }) => type === 'text')?.content, 'fixture complete');
+});
+
 for (const version of ['v1', 'v2', 'v2-auth-without-status']) {
   const v2 = version !== 'v1';
   test(`actual ${version} NDJSON error is classified and stops the owned CLI without changing the model`, async () => {

@@ -104,6 +104,37 @@ test('recent metadata is lazy, capped, and duplicates use one bulk index lookup 
   }
 });
 
+test(
+  'Windows recent sessions include drive-rooted projects and exclude relative projects',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const app = Fastify();
+    const projectPath = 'G:\\Fixture\\Project';
+    await app.register(sessionChainRoutes, {
+      threadStore: new ThreadStore(),
+      sessionChainStore: new SessionChainStore(),
+      listLocalSessions: async () => ({
+        sessions: [
+          { ...metadata(1), projectPath },
+          { ...metadata(2), projectPath: 'G:Fixture\\Project' },
+          { ...metadata(3), projectPath: 'Fixture\\Project' },
+        ],
+        limited: false,
+      }),
+    });
+    try {
+      const response = await app.inject({ url: '/api/local-sessions/codex', headers: { 'x-cat-cafe-user': 'owner' } });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(
+        response.json().sessions.map((row: { projectPath: string }) => row.projectPath),
+        [projectPath],
+      );
+    } finally {
+      await app.close();
+    }
+  },
+);
+
 test('listing rejects cloud members and invalid limits before calling a provider; failure preserves ID admission', async () => {
   let listings = 0;
   const options = {

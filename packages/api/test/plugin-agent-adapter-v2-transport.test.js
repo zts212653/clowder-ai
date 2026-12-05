@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
+import './helpers/setup-cat-registry.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter-access.js';
+import { projectAgentAdapterProcess } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 
-test('an enabled executable adapter cannot register itself as a Host session transport', () => {
+test('an enabled portable Worker registers without a native grant, while reserved native identities stay closed', () => {
   const ref = { pluginId: 'local.example-adapter', contributionId: 'example' };
   const lifetime = new AbortController();
   const instance = { pluginId: ref.pluginId, pluginInstanceId: 'instance', packageDigest: 'digest' };
@@ -16,6 +19,281 @@ test('an enabled executable adapter cannot register itself as a Host session tra
     },
   );
 
-  assert.equal(access.registerSession({ instance }, registry), undefined);
+  for (const pluginId of [
+    'local.agent-codex-app-server-candidate',
+    'local.agent-claude-code-sdk-candidate',
+    'local.agent-opencode-run-json-candidate',
+    'official.agent-kimi',
+    'official.agent-codex',
+    'official.agent-dsh',
+    'official.agent-agy',
+    'official.agent-claude-code',
+  ]) {
+    assert.equal(access.registerSession({ instance: { ...instance, pluginId } }, registry), undefined);
+    assert.equal(registry.has({ ...ref, pluginId }), false);
+  }
+  const unregister = access.registerSession({ instance }, registry);
+  assert.equal(registry.has(ref), true);
+  unregister();
   assert.equal(registry.has(ref), false);
+});
+
+test('only an explicitly bound member sends portable session inputs without Host grants', async () => {
+  const ref = { pluginId: 'local.portable-worker', contributionId: 'chat' };
+  const role = 'portable-member';
+  const instance = {
+    pluginId: ref.pluginId,
+    pluginInstanceId: 'worker-instance',
+    packageDigest: 'worker-digest',
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleRevision: 1,
+  };
+  const lifetime = new AbortController();
+  const calls = [];
+  const access = createAgentAdapterAccess(
+    { readCurrentAuthority: async () => ({ instance }) },
+    {
+      agentAdapter: () => ({
+        id: ref.contributionId,
+        protocolVersion: 2,
+        operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
+      }),
+      operationActivationSignal: () => lifetime.signal,
+      async invoke(_instance, action, params, context) {
+        assert.deepEqual(Object.keys(context), ['signal']);
+        if (action === 'describe') return { title: 'Portable Worker' };
+        calls.push({ action, params });
+        if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'portable-id' } };
+        if (action === 'startTurn')
+          return (async function* () {
+            yield { type: 'done', outcome: 'completed' };
+          })();
+        return { ok: true };
+      },
+    },
+  );
+  const registry = new SessionImplementationRegistry();
+  access.registerSession({ instance }, registry);
+  const open = {
+    sessionId: 'worker-session',
+    cwd: '/fixture',
+    instructions: 'member',
+    model: 'fixture',
+    config: { effort: '' },
+  };
+  const unbound = registry.resolve(ref, { catId: 'unbound-member' });
+  await assert.rejects(unbound.openSession(open, lifetime.signal), /未绑定/);
+  catRegistry.register(role, { id: role, carrier: 'cli', agentProvider: 'plugin:local.portable-worker/chat' });
+  const provider = registry.resolve(ref, { catId: role });
+  for (const hostOptions of [
+    { accountEnv: { FIXTURE: 'private' } },
+    { executionAccount: { id: 'account' } },
+    { toolExecutionPolicy: { mode: 'read_only' } },
+    { codexAccountLaunch: {} },
+  ])
+    await assert.rejects(provider.openSession({ ...open, hostOptions }, lifetime.signal), /未获准/);
+  assert.deepEqual(calls, []);
+  assert.equal((await provider.openSession(open, lifetime.signal)).ok, true);
+  const receipts = [];
+  const refused = {
+    invocation: { invocationId: 'not-admitted' },
+    prompt: { kind: 'frozen', text: 'do not send' },
+    hostOptions: {
+      beforeProviderLaunch: async () => {
+        throw Error('recorder rejected');
+      },
+    },
+  };
+  await assert.rejects(provider.startTurn(open.sessionId, refused, lifetime.signal), /recorder rejected/);
+  assert.deepEqual(
+    calls.map(({ action }) => action),
+    ['openSession'],
+  );
+  const result = await provider.startTurn(
+    open.sessionId,
+    {
+      invocation: { invocationId: 'turn' },
+      prompt: { kind: 'frozen', text: 'hello' },
+      hostOptions: {
+        beforeProviderLaunch: async (request) => {
+          assert.equal(calls.length, 1);
+          receipts.push(request);
+        },
+      },
+    },
+    lifetime.signal,
+  );
+  assert.equal((await Array.fromAsync(result.events)).at(-1).outcome, 'completed');
+  assert.equal(receipts.length, 1);
+  assert.deepEqual(receipts[0].message, { body: 'hello' });
+  assert.deepEqual(receipts[0].nativeInstructions, [{ body: open.instructions }]);
+  assert.equal(receipts[0].runtime.provider, 'plugin:local.portable-worker/chat');
+  assert.equal(receipts[0].runtime.model, 'fixture');
+  assert.equal(receipts[0].runtime.reasoningEffort, undefined);
+  const cancelled = new AbortController(),
+    entered = Promise.withResolvers(),
+    finishPrepare = Promise.withResolvers();
+  const cancelledTurn = provider.startTurn(
+    open.sessionId,
+    {
+      invocation: { invocationId: 'cancelled' },
+      prompt: { kind: 'frozen', text: 'cancelled input' },
+      hostOptions: {
+        beforeProviderLaunch: async () => {
+          entered.resolve();
+          await finishPrepare.promise;
+        },
+      },
+    },
+    cancelled.signal,
+  );
+  await entered.promise;
+  cancelled.abort();
+  finishPrepare.resolve();
+  await assert.rejects(
+    cancelledTurn,
+    (error) => error.constructor.name === 'HostProviderLaunchRejected' && error.cause?.name === 'AbortError',
+  );
+  assert.equal(calls.length, 2);
+  const prepareStarted = Promise.withResolvers(),
+    resumePrepare = Promise.withResolvers();
+  const inFlight = provider.startTurn(
+    open.sessionId,
+    {
+      invocation: { invocationId: 'revoked' },
+      prompt: { kind: 'frozen', text: 'revoked input' },
+      hostOptions: {
+        beforeProviderLaunch: async () => {
+          prepareStarted.resolve();
+          await resumePrepare.promise;
+        },
+      },
+    },
+    lifetime.signal,
+  );
+  await prepareStarted.promise;
+  const previous = catRegistry.getAllConfigs();
+  catRegistry.reset();
+  Object.entries(previous).forEach(([id, config]) =>
+    catRegistry.register(id, id === role ? { ...config, agentProvider: null } : config),
+  );
+  resumePrepare.resolve();
+  await assert.rejects(inFlight, /未绑定/);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    calls.map(({ action }) => action),
+    ['openSession', 'startTurn'],
+  );
+  assert.deepEqual(calls[1].params, { sessionId: 'worker-session', invocationId: 'turn', prompt: 'hello' });
+});
+
+test('a failed exit receipt still retires the native process', async () => {
+  const activation = new AbortController();
+  let terminations = 0;
+  const open = projectAgentAdapterProcess(
+    async () => ({
+      stdout: [],
+      stderr: [],
+      exit: [],
+      async write() {},
+      async endInput() {},
+      async terminate() {
+        terminations++;
+      },
+    }),
+    new AbortController().signal,
+    activation.signal,
+  );
+  const { value: process } = await open({ hostSessionId: 'session', args: [] }, new AbortController().signal);
+  await assert.rejects(Array.fromAsync(process.exit), /without an exit status/);
+  await process.terminate();
+  assert.equal(terminations, 1);
+  await assert.rejects(process.write(new Uint8Array()), { name: 'InvalidStateError' });
+});
+
+test('an opening action cancelled before launch returns no live process', async () => {
+  const operation = new AbortController();
+  const activation = new AbortController();
+  let pidStopped = false;
+  const open = projectAgentAdapterProcess(
+    async () => {
+      operation.abort();
+      const exited = Promise.withResolvers();
+      return {
+        stdout: [],
+        stderr: [],
+        exit: [exited.promise],
+        async terminate() {
+          pidStopped = true;
+          exited.resolve({ code: 1, signal: null });
+        },
+      };
+    },
+    operation.signal,
+    activation.signal,
+  );
+  await assert.rejects(open({ hostSessionId: 'session', args: [] }, new AbortController().signal), {
+    name: 'AbortError',
+  });
+  assert.equal(pidStopped, true);
+});
+
+test('activation can retry cleanup if a cancelled launch failed to retire its child', async () => {
+  const operation = new AbortController();
+  const activation = new AbortController();
+  const exited = Promise.withResolvers();
+  let terminations = 0;
+  const open = projectAgentAdapterProcess(
+    async () => {
+      operation.abort();
+      return {
+        stdout: [],
+        stderr: [],
+        exit: [exited.promise],
+        async terminate() {
+          if (++terminations === 1) throw new Error('child retirement failed');
+          exited.resolve({ code: 1, signal: null });
+        },
+      };
+    },
+    operation.signal,
+    activation.signal,
+  );
+  await assert.rejects(open({ hostSessionId: 'session', args: [] }, new AbortController().signal), /retirement failed/);
+  activation.abort();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(terminations, 2);
+});
+
+test('a cached Codex member reads its current preparation after hot enable', (t) => {
+  const ref = { pluginId: 'local.agent-codex-app-server-candidate', contributionId: 'codex-app-server' };
+  const instance = { pluginId: ref.pluginId, pluginInstanceId: 'codex-instance', packageDigest: 'fixture-digest' };
+  const registry = new SessionImplementationRegistry();
+  let enabled = false;
+  const capture = async () => ({ model: 'astra' });
+  const transport = Object.assign(async () => assert.fail('preparation does not launch the worker'), {
+    captureInvocationOptionsFor: (role) => (enabled && role === 'astra' ? capture : undefined),
+  });
+  const access = createAgentAdapterAccess(
+    {},
+    {
+      agentAdapter: () => ({
+        id: ref.contributionId,
+        protocolVersion: 2,
+        operations: ['openSession', 'startTurn', 'release'],
+      }),
+      operationActivationSignal: () => new AbortController().signal,
+    },
+    () => transport,
+  );
+  t.after(access.registerSession({ instance }, registry));
+  const provider = registry.resolve(ref, { catId: 'astra' });
+  assert.equal(provider.captureInvocationOptions, undefined);
+  enabled = true;
+  assert.equal(registry.resolve(ref, { catId: 'astra' }), provider);
+  assert.equal(provider.captureInvocationOptions, capture);
+  enabled = false;
+  assert.equal(provider.captureInvocationOptions, undefined);
 });

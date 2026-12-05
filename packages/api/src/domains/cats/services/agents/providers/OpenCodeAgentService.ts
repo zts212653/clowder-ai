@@ -56,6 +56,7 @@ import {
   userControlsOpenCodeAutoApprove,
   usesSharedOpenCodeServer,
 } from './opencode-auto-approval.js';
+import { OC_INSTRUCTIONS_ONLY_ENV } from './opencode-config-template.js';
 import { readOpenCodeError } from './opencode-error.js';
 import { transformOpenCodeEvent } from './opencode-event-transform.js';
 import {
@@ -228,9 +229,6 @@ export function summarizeOpenCodeEnvForDebug(env: Record<string, string | null> 
     catCafeOcBaseUrl: summarizeDebugValue(env?.CAT_CAFE_OC_BASE_URL),
   };
 }
-
-/** F203 Phase I: env var signaling that OPENCODE_CONFIG is instructions-only (no custom provider). */
-export const OC_INSTRUCTIONS_ONLY_ENV = 'CAT_CAFE_OC_INSTRUCTIONS_ONLY';
 
 export class OpenCodeAgentService implements L0InjectableAgentService {
   readonly catId: CatId;

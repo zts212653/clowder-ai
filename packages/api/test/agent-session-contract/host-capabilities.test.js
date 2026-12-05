@@ -10,6 +10,8 @@ import {
 } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agentAdapterDeclaration } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { collect, deferred, options } from './fake-session-provider.js';
 
 const ref = { pluginId: 'local.agent-session-reference', contributionId: 'agent' };
@@ -43,7 +45,11 @@ test('a pinned registered service preserves the concrete host coverage it was fr
     };
     const registry = new SessionImplementationRegistry();
     const implementationRef = { builtin: `coverage-${String(coverage)}` };
-    registry.register(implementationRef, () => ({ hostService: () => concrete }));
+    registry.register(implementationRef, () => ({
+      sessionLifetime: 'turn',
+      windowsProviderHosts: true,
+      hostService: () => concrete,
+    }));
     const registered = new RegisteredSessionAgentService({ catId: 'codex', ref: implementationRef, registry });
     assert.equal(registered.windowsProviderHosts, coverage, 'the registered service delegates the capability');
     const scope = new InvocationServiceScope();
@@ -54,6 +60,44 @@ test('a pinned registered service preserves the concrete host coverage it was fr
     } finally {
       await scope.dispose();
     }
+  }
+});
+
+test('only the selected Host transport publishes V2 invocation capabilities', async (t) => {
+  const wire = {
+    protocolVersion: 2,
+    id: ref.contributionId,
+    operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
+  };
+  for (const field of ['windowsProviderHosts', 'usesSessionInstructions'])
+    assert.equal(agentAdapterDeclaration.safeParse({ ...wire, [field]: true }).success, false);
+  const declaration = agentAdapterDeclaration.parse(wire);
+  for (const [name, policy, job, instructions] of [
+    ['default', {}, undefined, false],
+    ['resident instructions', { windowsProviderHosts: true, usesSessionInstructions: true }, undefined, true],
+    ['turn lifetime alone', { sessionLifetime: 'turn' }, undefined, false],
+    ['approved Windows Job', { sessionLifetime: 'turn', windowsProviderHosts: true }, true, false],
+  ]) {
+    await t.test(name, () => {
+      const registry = new SessionImplementationRegistry();
+      const signal = new AbortController().signal;
+      const runtime = {
+        agentAdapter: () => declaration,
+        operationActivationSignal: () => signal,
+        invoke: () => assert.fail('metadata must not call the Worker'),
+      };
+      const access = createAgentAdapterAccess({}, runtime, () => Object.assign(runtime.invoke, policy));
+      access.registerSession(
+        { instance: { pluginId: ref.pluginId, pluginInstanceId: 'fixture', packageDigest: 'fixture' } },
+        registry,
+      );
+      assert.equal(registry.has(ref), true);
+      const service = new RegisteredSessionAgentService({ catId: 'codex', ref, registry });
+      for (const view of [service, service.forInvocation()]) {
+        assert.equal(view.windowsProviderHosts, job);
+        assert.equal(view.usesSessionInstructions, instructions);
+      }
+    });
   }
 });
 function sameHostConsumers(service, actual) {

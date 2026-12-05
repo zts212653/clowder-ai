@@ -1,0 +1,202 @@
+import type { AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
+import type { AgentAdapterDetection } from './adapter-declaration.js';
+
+interface AgentAdapterAcpConfiguration {
+  nativeSessionId: string;
+  preferenceScope: string;
+  configOptions?: unknown;
+}
+
+interface AgentAdapterAcpRuntime {
+  open(
+    input: {
+      hostSessionId: string;
+      resumeNativeSessionId?: string;
+      startup?: { moduleUrl: string; config: Readonly<Record<string, string>> };
+    },
+    signal: AbortSignal,
+  ): Promise<
+    { ok: true; nativeSessionId: string } | { ok: false; code: 'resume_unavailable' | 'failed'; reason?: string }
+  >;
+  prompt(
+    input: { hostSessionId: string; prompt: string },
+    signal: AbortSignal,
+  ): Promise<
+    AsyncIterable<
+      | { kind: 'update'; update: AcpSessionUpdate }
+      | { kind: 'terminal'; stopReason: AcpStopReason; finalResponse: boolean }
+    >
+  >;
+  readConfiguration?(hostSessionId: string, signal: AbortSignal): Promise<AgentAdapterAcpConfiguration>;
+  setConfiguration?(
+    input: { hostSessionId: string; configId: string; value: string },
+    signal: AbortSignal,
+  ): Promise<AgentAdapterAcpConfiguration>;
+  cancel(hostSessionId: string): Promise<boolean>;
+  release(hostSessionId: string): Promise<void>;
+}
+
+export interface AgentAdapterProcess {
+  readonly stdout: AsyncIterable<Uint8Array>;
+  readonly stderr: AsyncIterable<Uint8Array>;
+  write(chunk: Uint8Array): Promise<void>;
+  endInput(): Promise<void>;
+  /** The Host reports one result after the child has exited. */
+  readonly exit: AsyncIterable<{ code: number | null; signal: string | null }>;
+  /** Resolve after the Host has confirmed child exit. */
+  terminate(): Promise<void>;
+}
+
+interface AgentAdapterWatcherHistory {
+  read(): Promise<unknown>;
+  revert(beforeTurnId: string): Promise<unknown>;
+}
+
+interface AgentAdapterWatcherRuntime {
+  prepare?(): Promise<{
+    /** An ordinary panel observer does not grant native history compaction. */
+    mode?: 'panel';
+    instructions: string;
+    tools: readonly { name: string; description?: string; inputSchema: unknown }[];
+    outputSchema: Record<string, unknown>;
+    config: Record<string, unknown>;
+  }>;
+  beforeTurn?(input: { threadId: string; history: AgentAdapterWatcherHistory }): Promise<boolean>;
+  accepted?(input: { threadId: string; turnId: string }): Promise<void>;
+  callTool?(params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  completed?(input: {
+    threadId: string;
+    turnId: string;
+    history: AgentAdapterWatcherHistory;
+    usage?: unknown;
+  }): Promise<void>;
+}
+
+type AgentAdapterLiveContextKind =
+  | 'meeting_context'
+  | 'recovery_context'
+  | 'page_action_result'
+  | 'owner_voice_context'
+  | 'late_result_notice';
+
+export interface AgentAdapterLiveSubexecutionEvent extends Record<string, unknown> {
+  readonly type: 'app_server.subexecution';
+  readonly event_id: string;
+  readonly occurred_at: number;
+  readonly stage: 'started' | 'message' | 'completed' | 'failed' | 'interrupted';
+  readonly subexecution_id: string;
+  readonly root_execution_id: string;
+  readonly parent_execution_id: string;
+  readonly root_turn_id: string;
+  readonly parent_turn_id: string;
+  readonly turn_id?: string;
+  readonly agent_path: string;
+  readonly nickname?: string;
+  readonly depth: number;
+  readonly content?: string;
+  readonly message_phase?: 'commentary' | 'final_answer' | 'unknown';
+}
+
+/** Scoped to the registered native session and retained by the adapter until the Live surface finishes. */
+export interface AgentAdapterLiveRuntime {
+  /** Authorize the first native turn after publishing its binding, immediately before dispatch. */
+  authorizeStart(scope: { hostSessionId: string; nativeSessionId: string }): Promise<boolean>;
+  attachAndHold(
+    scope: { hostSessionId: string; nativeSessionId: string },
+    peer: {
+      request(method: string, params: Record<string, unknown>): Promise<unknown>;
+      submitText(text: string, sourceMessageId: string): Promise<string>;
+      submitContextAtBoundary?(
+        text: string,
+        sourceRefs: readonly string[],
+        contextKind: AgentAdapterLiveContextKind,
+        signal: AbortSignal,
+        authorize: () => Promise<boolean>,
+        clientUserMessageId?: string,
+      ): Promise<string>;
+      wakeBoundary?(): void;
+    },
+  ): Promise<void>;
+  prepareInput(
+    input:
+      | { kind: 'text'; text: string; sourceRef: string }
+      | { kind: 'context'; text: string; sourceRefs: readonly string[]; contextKind: AgentAdapterLiveContextKind },
+  ): Promise<{ requestId: string; message: string; applicationContext?: string }>;
+  settleInput(receipt: {
+    requestId: string;
+    outcome: 'accepted' | 'rejected' | 'error' | 'cancelled';
+    nativeTurnId?: string;
+  }): Promise<void>;
+  observe(event: Record<string, unknown>): Promise<void>;
+  observeSubexecution(event: AgentAdapterLiveSubexecutionEvent): Promise<void>;
+  atSafeBoundary(kind: 'idle' | 'tool_complete' | 'turn_complete', activeNativeTurn: boolean): Promise<void>;
+}
+
+/** Already bound to the admitted package, Host account, worktree and action. */
+export interface AgentAdapterNativeRuntime {
+  acp?: AgentAdapterAcpRuntime;
+  watcher?: AgentAdapterWatcherRuntime;
+  live?: AgentAdapterLiveRuntime;
+  /** The abort signal cancels launch. Activation and session release own the opened process. */
+  openProcess?(
+    input: { hostSessionId: string; args: readonly string[] },
+    signal: AbortSignal,
+  ): Promise<AgentAdapterProcess>;
+  /** Read the admitted native model directory without passing a command or launching a session. */
+  readCatalog?(signal: AbortSignal): Promise<Readonly<Record<string, unknown>>>;
+  inspect?(signal: AbortSignal): Promise<AgentAdapterDetection['candidates'][number]['state']>;
+  /** Opaque non-secret account evidence from the authorized native process. */
+  authorizeAccount?(proof: string, signal: AbortSignal): Promise<boolean>;
+  /** An authorized current turn can ask the Host to present a provider question. */
+  requestInteraction?(request: unknown, signal: AbortSignal): Promise<unknown>;
+  prepare?(
+    input: { hostSessionId: string; resumeNativeSessionId?: string; instructions: string },
+    signal: AbortSignal,
+  ): Promise<{
+    agentFile?: string;
+    nativeSessionId?: string;
+    sessionFingerprint?: string;
+    scopedMcpServer?: string;
+    allowTools?: boolean;
+    cwd?: string;
+    configurationScope?: string;
+  }>;
+  /** Private native runtime port for the frozen Host turn. */
+  authorizeTurn?(
+    input: { hostSessionId: string; nativeSessionId: string; prompt: string },
+    signal: AbortSignal,
+  ): Promise<{ ok: true }>;
+  recordSessionFingerprint?(
+    input: { hostSessionId: string; nativeSessionId: string; fingerprint: string },
+    signal: AbortSignal,
+  ): Promise<void>;
+  run?(
+    input: { hostSessionId: string; args: readonly string[]; stdin?: string },
+    signal: AbortSignal,
+  ): Promise<AsyncIterable<{ kind: 'record'; value: unknown } | { kind: 'exit'; code: number | null }>>;
+  /** Binds an ACP Worker to the active, verified Host session and tool authority. */
+  acpStdio?: {
+    plan(
+      input: { hostSessionId: string; capabilities?: AcpInitializeResult['agentCapabilities'] },
+      signal: AbortSignal,
+    ): Promise<{ cwd: string; model: string; resume: boolean; meta: Readonly<Record<string, unknown>> }>;
+    bind(input: { hostSessionId: string; nativeSessionId: string }, signal: AbortSignal): Promise<void>;
+    authorize?(
+      input: { hostSessionId: string; nativeSessionId: string; prompt: string },
+      signal: AbortSignal,
+    ): Promise<void>;
+    permission?(
+      input: { requestId: string; params: Record<string, unknown> },
+      signal: AbortSignal,
+    ): Promise<{ outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }>;
+    finish?(): Promise<void>;
+  };
+  /** Send one admitted JSON request through the Host-owned remote endpoint. */
+  requestJson?(
+    input: { requestId: string; body: Record<string, unknown> },
+    signal: AbortSignal,
+  ): Promise<{ status: number; statusText: string; payload?: unknown }>;
+  terminal?: {
+    capture(input: { submit: string }, signal: AbortSignal): Promise<{ output: string; observedAt: number }>;
+  };
+}

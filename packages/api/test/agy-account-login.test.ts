@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { prepareAgyAccount } from '../src/config/agy-account.js';
+import { nativeAccountLoginCommand } from '../src/config/native-account-login-command.js';
 import { prepareAgyAccountLogin } from '../src/scripts/agy-account-login.js';
 
 test('official account login uses the selected file store and cannot inherit another billing identity', () => {
-  const home = mkdtempSync(join(tmpdir(), 'f320-agy-login-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'f320-agy-login-')));
   const saved = { ...process.env };
   try {
-    mkdirSync(join(home, '.gemini/antigravity-cli'), { recursive: true, mode: 0o700 });
+    process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+    const { credentialHome: home } = prepareAgyAccount(root, 'agy-11111111-1111-4111-8111-111111111111');
     Object.assign(process.env, {
       AGY_ADC_AUTH: 'true',
       AGY_ACCOUNT: 'foreign',
@@ -33,6 +37,39 @@ test('official account login uses the selected file store and cannot inherit ano
       assert.equal(launch.env[key], undefined, key);
   } finally {
     process.env = saved;
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('installed AGY account login command uses the shipped script from a separate project directory', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "agy account 'fixture-")));
+  const saved = { ...process.env };
+  t.after(() => {
+    process.env = saved;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const runtime = join(root, 'app');
+  const project = join(root, 'user data', 'project');
+  const home = join(root, 'user data', 'account');
+  const scripts = join(runtime, 'packages', 'api', 'dist', 'scripts');
+  const bin = join(root, 'bin');
+  for (const dir of [project, home, scripts, bin]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(scripts, 'agy-account-login.js'), 'console.log(JSON.stringify(process.argv.slice(2)));');
+  const win = process.platform === 'win32';
+  writeFileSync(join(bin, win ? 'agy.cmd' : 'agy'), win ? '@exit /b 0\n' : '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  process.env.PATH = bin + delimiter + process.env.PATH;
+  process.env.CAT_CAFE_RUNTIME_ROOT = runtime;
+  const command = nativeAccountLoginCommand('agy', home);
+  assert.ok(command?.includes('agy-account-login.js'));
+  assert.ok(command);
+  const [shell, ...args] = win
+    ? [
+        join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        command,
+      ]
+    : ['sh', '-c', command];
+  assert.deepEqual(JSON.parse(execFileSync(shell, args, { cwd: project, encoding: 'utf8' })), ['--home', home]);
 });

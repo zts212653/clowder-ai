@@ -1,17 +1,18 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
+import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
 import { captureInvocationL0Input } from '../dist/domains/cats/services/agents/providers/l0-input-capture.js';
-import { runLunaNative } from '../dist/domains/memory/curation/LunaNativeRun.js';
-import { resolveCurationProvider } from '../dist/domains/memory/curation-provider.js';
+import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { lunaReadOnlyToolPolicy, runLunaNative } from '../dist/domains/memory/curation/LunaNativeRun.js';
+import { invokeLunaPlugin } from '../dist/domains/memory/curation/LunaPluginExecution.js';
+import { resolveCurationBinding } from '../dist/domains/memory/curation-provider.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 function isolate(t) {
@@ -44,7 +45,7 @@ function isolate(t) {
   });
   return root;
 }
-test('the actual curation owner reaches the native carrier with frozen L0', async (t) => {
+test('the actual curation owner reaches the plugin port with frozen L0', async (t) => {
   const root = isolate(t);
   const all = catRegistry.getAllConfigs();
   const id = 'review-l0-curator';
@@ -60,48 +61,48 @@ test('the actual curation owner reaches the native carrier with frozen L0', asyn
     catRegistry.reset();
     Object.entries(all).forEach(([id, config]) => catRegistry.register(id, config));
   });
-  const provider = resolveCurationProvider(root, id);
-  provider.service.cliCommand = process.execPath;
-  let spawned = 0;
-  const errors = [];
-  provider.service.spawnFn = () => {
-    spawned++;
-    const child = new EventEmitter();
-    child.stdin = new PassThrough();
-    child.stdout = new PassThrough();
-    child.stderr = new PassThrough();
-    child.pid = 12345;
-    child.exitCode = null;
-    child.kill = () => true;
-    setImmediate(() => {
-      child.stdout.end(
-        [
-          { type: 'thread.started', thread_id: 'review-l0-native' },
+  const executions = new InMemoryTurnExecutionStore();
+  let invocationId;
+  const provider = {
+    ...resolveCurationBinding(root, id, true),
+    service: {
+      invoke(prompt, options) {
+        return invokeLunaPlugin(
           {
-            type: 'item.completed',
-            item: {
-              id: 'm1',
-              type: 'agent_message',
-              text: 'isolated summary',
+            purpose: 'summarize',
+            ownerUserId: 'native-task-owner',
+            sourceThreadId: 'synthetic-source',
+            executions,
+            async createJob({ execution }) {
+              return {
+                execution,
+                async close() {
+                  return true;
+                },
+                clearEvidence() {},
+              };
             },
           },
-          { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } },
-        ]
-          .map((value) => JSON.stringify(value))
-          .join('\n') + '\n',
-      );
-      child.exitCode = 0;
-      child.emit('exit', 0, null);
-      child.emit('close', 0, null);
-    });
-    return child;
-  };
-  const invoke = provider.service.invoke.bind(provider.service);
-  provider.service.invoke = async function* (prompt, options) {
-    for await (const message of invoke(prompt, options)) {
-      if (message.type === 'error') errors.push(message.error);
-      yield message;
-    }
+          id,
+          {
+            async *invoke(backgroundPrompt, scoped) {
+              invocationId = scoped.invocationId;
+              assert.equal(backgroundPrompt, 'isolated summary fixture');
+              assert.equal(scoped.auditContext.userId, 'native-task-owner');
+              assert.equal(scoped.frozenL0Input.catId, id);
+              assert.ok(scoped.systemPrompt.includes(renderFrozenL0Input(scoped.frozenL0Input)));
+              assert.ok(scoped.systemPrompt.endsWith('summarize'));
+              assert.equal(scoped.toolExecutionPolicy, lunaReadOnlyToolPolicy);
+              yield { type: 'text', content: 'isolated summary', catId: id, timestamp: Date.now() };
+              yield { type: 'done', catId: id, timestamp: Date.now() };
+            },
+          },
+          prompt,
+          options,
+          async () => {},
+        );
+      },
+    },
   };
   const result = await runLunaNative({
     userId: 'native-task-owner',
@@ -110,8 +111,10 @@ test('the actual curation owner reaches the native carrier with frozen L0', asyn
     instructions: 'summarize',
     workingDirectory: root,
   });
-  assert.equal(result.success, true, JSON.stringify({ result, spawned, errors }));
-  assert.equal(spawned, 1);
+  assert.equal(result.success, true);
+  assert.equal(result.text, 'isolated summary');
+  assert.equal(executions.get(invocationId)?.status, 'succeeded');
+  assert.ok(executions.get(invocationId)?.providerTeardownAt);
 });
 test('freezing an external task retains the existing Host workflow overlay source', async (t) => {
   const root = isolate(t);

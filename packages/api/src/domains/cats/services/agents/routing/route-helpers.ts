@@ -1429,6 +1429,7 @@ export interface IncrementalContextOptions {
    * pass this only from InvocationParams.contextPromptFactory, after preflight.
    */
   contextProjection?: ContextModeProjection;
+  replaySealedHistory?: boolean;
 }
 
 /** One mapper for every route surface consuming an epoch-owner decision. */
@@ -2106,7 +2107,9 @@ async function assembleIncrementalContextInternal(
 
   if (contextMode === 'cold' || deltaSize === 'large') {
     const replacementWindow =
-      cursor && isEmptyRuntimeReplacementTransition(options?.contextProjection?.transition)
+      cursor &&
+      (isEmptyRuntimeReplacementTransition(options?.contextProjection?.transition) ||
+        (contextMode === 'cold' && options?.replaySealedHistory))
         ? await buildReplacementWindowMessages({
             deps,
             threadId,

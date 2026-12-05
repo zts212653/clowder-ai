@@ -12,6 +12,7 @@ import type {
   ProviderContinuityPreflight,
   ToolExecutionPolicy,
 } from '../../../types.js';
+import { isTransientAgyNativePreInitFailure } from '../../invocation/invoke-helpers.js';
 import type { RawArchiveSink } from '../codex-audit-hooks.js';
 import { compileL0ViaSubprocess } from '../l0-compiler.js';
 import { createAgyNativeContinuityInput } from './agy-native-continuity.js';
@@ -51,6 +52,11 @@ function hasUnsupportedNativeOverrides(
 /** One CLI process per invocation; operator-approved native execution and separately scoped host MCP. */
 export class AgyNativeAgentService implements AgentService {
   readonly catId: CatId;
+  readonly retryPolicy = {
+    allowNativeAuthContinuation: true,
+    nativeResumeMismatchCode: 'AGY_NATIVE_RESUME_MISMATCH',
+    canRetryStartupFailure: isTransientAgyNativePreInitFailure,
+  } as const;
   private readonly model: string;
   private readonly profile: AgyProfileConfig;
   private readonly command: string | undefined;

@@ -5,6 +5,15 @@ import type { AgentSessionProvider } from './types.js';
 
 /** Host-owned ports, separate from the portable session protocol. */
 export interface HostSessionImplementation extends AgentSessionProvider {
+  readonly sessionLifetime?: 'turn';
+  readonly windowsProviderHosts?: true;
+  readonly windowsProviderHostForTurn?: AgentService['windowsProviderHostForTurn'];
+  readonly codexWatcherModes?: AgentService['codexWatcherModes'];
+  readonly watcherPanel?: true;
+  readonly liveCompanion?: true;
+  readonly memoryCuration?: true;
+  readonly captureInvocationOptions?: AgentService['captureInvocationOptions'];
+  readonly supportsToolExecutionPolicy?: AgentService['supportsToolExecutionPolicy'];
   prepareHostService?(): Promise<AgentService>;
   hostService?(): AgentService | undefined;
   bindHostService?(service: AgentService): AgentSessionProvider | undefined;

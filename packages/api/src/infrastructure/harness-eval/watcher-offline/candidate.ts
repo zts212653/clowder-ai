@@ -6,7 +6,7 @@ import { resolveCatRuntimeAccount } from '../../../config/cat-runtime-account.js
 import { hasSupportedEnvTemplate } from '../../../domains/cats/services/agents/providers/env-map.js';
 import { captureMemberExecutionPreferences } from '../../../domains/cats/services/agents/providers/member-execution-preferences.js';
 import type { AgentServiceOptions } from '../../../domains/cats/services/types.js';
-import { resolveCurationProvider } from '../../../domains/memory/curation-provider.js';
+import { resolveCurationBinding } from '../../../domains/memory/curation-provider.js';
 
 export interface WatcherCandidate {
   catId: string;
@@ -21,7 +21,7 @@ export function resolveWatcherCandidate(projectRoot: string, catId: string): Wat
   const config = catRegistry.tryGet(catId)?.config;
   if (!config) throw new Error('watcher_candidate_unavailable');
   if (config.clientId === 'openai') {
-    const { model, accountIdentity, options } = resolveCurationProvider(projectRoot, catId);
+    const { model, accountIdentity, options } = resolveCurationBinding(projectRoot, catId);
     if (!model) throw new Error('watcher_model_must_be_explicit');
     return { catId, provider: 'openai', model, accountIdentity, options };
   }

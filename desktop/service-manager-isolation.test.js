@@ -227,6 +227,7 @@ test('isolated API does not inherit host client bindings without a client-homes 
     'DSH_HOME',
     'KIMI_CODE_HOME',
     'PI_CODING_AGENT_DIR',
+    'CAT_CAFE_OPENCODE_DATA_HOME',
     'npm_config_cache',
   ];
   const input = {
@@ -268,7 +269,14 @@ test('explicit client homes reach the real API child while persistence and ordin
   fs.mkdirSync(realClient);
   fs.writeFileSync(
     path.join(base, 'client-homes.json'),
-    JSON.stringify({ claude: realClient, codex: realClient, dsh: realClient, kimi: realClient, pi: realClient }),
+    JSON.stringify({
+      claude: realClient,
+      codex: realClient,
+      dsh: realClient,
+      kimi: realClient,
+      pi: realClient,
+      opencode: realClient,
+    }),
   );
   const input = {
     CAT_CAFE_DESKTOP_INSTANCE_ROOT: base,
@@ -289,6 +297,8 @@ test('explicit client homes reach the real API child while persistence and ordin
         'DSH_HOME',
         'KIMI_CODE_HOME',
         'PI_CODING_AGENT_DIR',
+        'CAT_CAFE_OPENCODE_DATA_HOME',
+        'XDG_DATA_HOME',
         'REDIS_URL',
         'CAT_CAFE_DATA_DIR',
       ];
@@ -304,15 +314,19 @@ test('explicit client homes reach the real API child while persistence and ordin
       await new Promise((resolve) => manager.procs[name].once('exit', resolve));
       const env = JSON.parse(fs.readFileSync(result, 'utf8'));
       assert.equal(env.HOME, path.join(base, 'home'));
+      assert.equal(env.XDG_DATA_HOME, process.env.XDG_DATA_HOME);
       assert.equal(env.REDIS_URL, 'redis://localhost:6367');
       assert.equal(env.CAT_CAFE_DATA_DIR, path.join(base, 'data'));
       assert.equal(
         env.CODEX_HOME,
         name === 'api' ? fs.realpathSync.native(realClient) : path.join(base, 'home', '.codex'),
       );
-      if (name === 'api')
-        for (const key of keys.slice(1, 6)) assert.equal(env[key], fs.realpathSync.native(realClient));
-      else assert.equal(env.KIMI_CODE_HOME, undefined);
+      if (name === 'api') {
+        for (const key of keys.slice(1, 7)) assert.equal(env[key], fs.realpathSync.native(realClient));
+      } else {
+        assert.equal(env.KIMI_CODE_HOME, undefined);
+        assert.equal(env.CAT_CAFE_OPENCODE_DATA_HOME, undefined);
+      }
     }
   } finally {
     for (const [key, value] of Object.entries(previous)) {

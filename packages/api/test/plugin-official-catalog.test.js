@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { OFFICIAL_PLUGIN_POLICIES } from '../dist/domains/plugin/index.js';
+import { HostInventoryControlPlane } from '../dist/domains/plugin/host-inventory/control-plane.js';
+import { MemoryPluginInventoryStore } from '../dist/domains/plugin/host-inventory/stores.js';
 import { compareOfficialPluginVersions } from '../dist/domains/plugin/manager/official-catalog-provider.js';
+import {
+  OFFICIAL_BUNDLED_DEFAULTS,
+  OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS,
+  OFFICIAL_PLUGIN_POLICIES,
+} from '../dist/domains/plugin/official-catalog.js';
+import { OfficialPluginPackageInstaller } from '../dist/domains/plugin/official-package-installer.js';
 
 test('offline Companion bootstrap uses the exact published alpha.13 archive from its published source', () => {
   const companion = OFFICIAL_PLUGIN_POLICIES.find((entry) => entry.catalogId === 'companion');
@@ -20,4 +30,43 @@ test('offline Companion bootstrap uses the exact published alpha.13 archive from
 test('compares arbitrarily large SemVer numeric identifiers without precision loss', () => {
   assert.equal(compareOfficialPluginVersions('0.1.0-alpha.9007199254740993', '0.1.0-alpha.9007199254740992'), 1);
   assert.equal(compareOfficialPluginVersions('9007199254740993.0.0', '9007199254740992.0.0'), 1);
+});
+
+test('seven canonical Agent releases install through the exact offline bundled catalog', async (t) => {
+  const entries = OFFICIAL_BUNDLED_DEFAULTS.filter((entry) =>
+    OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(entry.pluginId),
+  );
+  const pluginIds = entries.map(({ pluginId }) => pluginId).sort();
+  assert.deepEqual(pluginIds, [
+    'official.agent-a2a',
+    'official.agent-agy',
+    'official.agent-claude-code',
+    'official.agent-codex',
+    'official.agent-dsh',
+    'official.agent-kimi',
+    'official.agent-opencode',
+  ]);
+  const packagesRoot = await mkdtemp(join(tmpdir(), 'official-bundled-agent-'));
+  t.after(() => rm(packagesRoot, { recursive: true, force: true }));
+  const store = new MemoryPluginInventoryStore();
+  const catalog = { entries, status: 'fresh', checkedAt: null };
+  const installer = new OfficialPluginPackageInstaller({
+    inventory: new HostInventoryControlPlane(store),
+    packagesRoot,
+  });
+  for (const entry of entries) {
+    assert.equal(entry.catalogId, entry.pluginId);
+    assert.equal(entry.distribution, 'bundled');
+    const installed = await installer.installFromSnapshot(catalog, entry.catalogId, {
+      version: entry.version,
+      packageDigest: entry.packageDigest,
+    });
+    const record = await store.read.packages.get(installed.packageDigest);
+    assert.equal(record.manifest.pluginId, entry.pluginId);
+    assert.equal(record.manifest.version, entry.version);
+    assert.equal(record.provenance.kind, 'catalog');
+    assert.equal(record.provenance.packageName, entry.packageName);
+    assert.equal(record.provenance.catalogId, entry.catalogId);
+  }
+  assert.deepEqual((await store.read.instances.list()).map(({ pluginId }) => pluginId).sort(), pluginIds);
 });

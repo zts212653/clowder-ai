@@ -17,6 +17,8 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { realpathSync, statSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { type CliExecutionOwnerRef, resolveCatCafeDataRoot } from './cli-process-ownership.js';
@@ -163,10 +165,18 @@ export interface WindowsProviderHost {
   readonly job: WindowsJobOwnerEntry;
   /** Data root holding the job's owner record; its execution links belong there too. */
   readonly dataDir: string;
+  /** Hold this physical cwd for the lifetime of this already owned process. */
+  holdWorkingDirectory(expected: ReturnType<typeof windowsWorkingDirectory>, signal: AbortSignal): Promise<void>;
   /** Starts the real provider. The returned process is the host: its stdio and exit are the provider's. */
   launch(plan: WindowsProviderLaunch): ChildProcess;
   /** Ends the host if it still runs and reports its job's verdict. Its owner record is kept. */
   close(): Promise<WindowsJobStopEvidence>;
+}
+
+export function windowsWorkingDirectory(path: string) {
+  const info = statSync(path, { bigint: true });
+  if (!info.isDirectory() || !info.ino) throw new Error('windows_provider_working_directory_unavailable');
+  return { path: realpathSync.native(path), volume: String(info.dev), file: String(info.ino) };
 }
 
 function readyJob(message: unknown, hostPid: number | undefined): WindowsJobOwnerEntry | null {
@@ -191,6 +201,8 @@ export async function prepareWindowsProviderHost(
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
+    // The write callback may reject; a separate stdin error must not terminate the API.
+    host.stdin?.on('error', () => {});
     const exited = new Promise<void>((resolve) => host.once('exit', () => resolve()));
     type NotReady = { failure: string; helperTimedOut?: boolean };
     const ready = await new Promise<WindowsJobOwnerEntry | NotReady>((resolve) => {
@@ -237,11 +249,35 @@ export async function prepareWindowsProviderHost(
   if ('failure' in ready) throw new Error(`windows_provider_host_unavailable:${ready.failure}`);
 
   let launched = false;
+  let directoryState: 'unchecked' | 'checking' | 'held' = 'unchecked';
   return {
     job: ready,
     dataDir,
+    async holdWorkingDirectory(expected, signal) {
+      signal.throwIfAborted();
+      if (launched || directoryState !== 'unchecked' || !host.connected)
+        throw new Error('windows_provider_host_unavailable');
+      directoryState = 'checking';
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(READY_TIMEOUT_MS)]);
+      const reply = once(host, 'message', { signal: limit });
+      host.send({ type: 'hold-cwd', path: expected.path }, (error) => {
+        if (error) host.kill();
+      });
+      const [ack] = await reply;
+      if (
+        ack?.type !== 'held-cwd' ||
+        ack.path !== expected.path ||
+        ack.volume !== expected.volume ||
+        ack.file !== expected.file
+      ) {
+        host.kill();
+        throw new Error('windows_provider_working_directory_identity_changed');
+      }
+      directoryState = 'held';
+    },
     launch(plan) {
       if (launched) throw new Error('windows_provider_host_already_launched');
+      if (directoryState === 'checking') throw new Error('windows_provider_working_directory_unverified');
       // An exited host would hand the caller a process whose exit it can no longer observe.
       if (host.exitCode !== null || host.signalCode !== null) throw new Error('windows_provider_host_exited');
       launched = true;
@@ -396,9 +432,11 @@ async function runHost(dataDir: string): Promise<void> {
     process.send?.({ type: 'failed', reason: adoption.reason }, () => process.exit(1));
     return;
   }
-  process.once('message', (message) => {
+  let heldPath: string | undefined;
+  const launch = (message: unknown) => {
     if (!isLaunch(message)) return process.exit(65);
     const { plan } = message;
+    if (heldPath && (!plan.cwd || realpathSync.native(plan.cwd) !== heldPath)) return process.exit(65);
     // A provider the caller gave no stdin keeps reading EOF, not a pipe that never closes.
     const stdin = plan.stdin === 'ignore' ? 'ignore' : 'pipe';
     const child = spawn(plan.command, [...plan.args], {
@@ -436,6 +474,25 @@ async function runHost(dataDir: string): Promise<void> {
       child.once('close', () => finish(exitCode));
       setTimeout(() => finish(exitCode), OUTPUT_GRACE_MS).unref();
     });
+  };
+  process.once('message', (message: unknown) => {
+    if (message && typeof message === 'object' && 'type' in message && message.type === 'hold-cwd') {
+      if (!('path' in message) || typeof message.path !== 'string') return process.exit(65);
+      const path = message.path;
+      if (!adoption.holdWorkingDirectory) return process.exit(65);
+      void adoption
+        .holdWorkingDirectory(path)
+        .then(() => {
+          process.chdir(path);
+          const directory = windowsWorkingDirectory('.');
+          heldPath = directory.path;
+          process.once('message', launch);
+          process.send?.({ type: 'held-cwd', ...directory });
+        })
+        .catch(() => process.exit(65));
+    } else {
+      launch(message);
+    }
   });
   process.send?.({ type: 'ready', record: adoption.job.record, path: adoption.job.record.path });
 }

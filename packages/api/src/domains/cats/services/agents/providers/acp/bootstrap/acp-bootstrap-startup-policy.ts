@@ -3,12 +3,12 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { verifyDshDesktopStartupPatch } from '../../../../../../../routes/dsh-check-launch.js';
 import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
 import { verifyDshSecretPatch } from '../../dsh-secret-patch.js';
-import { isBuiltinPiBridgeArgs } from '../../pi/pi-bridge-launch.js';
 
 const DSH_HASHES = {
   entry: '1a03dee18683483ff6a1b27b2a1e650230da6bcca9a0f55f7d81b3308c3f307f',
@@ -25,6 +25,23 @@ const DESKTOP_RC5_FILES = {
   'resources/app.asar.unpacked/dsh/node_modules/node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node':
     '4da538ba89f15c2a58b7337b32eb6b8252266624d3c1f51989b1d5e7bdaa4bf4',
 } as const;
+// The native process loads the exact L0 module shipped by official.agent-dsh.
+const DSH_L0_SERIES_SHA256 = 'ef36907a01a7043354cdd016f7262b6a9c818ff4bb22747af7306944dfa2b656';
+const desktopL0Patch = z.tuple([
+  z
+    .object({
+      insert: z.tuple([
+        z
+          .object({
+            id: z.literal('clowder-l0-series'),
+            name: z.string(),
+            config: z.object({ marker: z.string(), body: z.string() }).strict(),
+          })
+          .strict(),
+      ]),
+    })
+    .strict(),
+]);
 
 const desktopAcpProfile = z
   .object({
@@ -63,6 +80,27 @@ function noOpPatch(path: string): boolean {
   if (text.length > 65536) return false;
   const tokens = text.split(/\r?\n/).filter((line) => !/^\s*(?:#.*)?$/.test(line));
   return tokens.length === 0 || (tokens.length === 1 && /^\s*\[\s*\]\s*(?:#.*)?$/.test(tokens[0] ?? ''));
+}
+
+function verifyDshDesktopL0Patch(path: string, explicitRoot: string): boolean {
+  const token = /^dsh-identity-([a-f0-9-]{36})\.patch\.json$/.exec(basename(path))?.[1];
+  if (!token || dirname(dirname(resolve(path))).toLowerCase() !== resolve(explicitRoot).toLowerCase()) return false;
+  const asset = join(dirname(path), `dsh-l0-${token}.mjs`);
+  if (
+    ![path, asset].every((file) => {
+      const stat = lstatSync(file);
+      return stat.isFile() && stat.nlink === 1 && realpathSync(file).toLowerCase() === resolve(file).toLowerCase();
+    })
+  )
+    return false;
+  const overlay = desktopL0Patch.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+  if (!overlay.success) return false;
+  const [module] = overlay.data[0].insert;
+  return (
+    module.name === pathToFileURL(asset).href &&
+    module.config.marker === `<!-- clowder-l0:${createHash('sha256').update(module.config.body).digest('hex')} -->` &&
+    hash(asset) === DSH_L0_SERIES_SHA256
+  );
 }
 
 function auditedDshDesktop(
@@ -114,15 +152,15 @@ function auditedDshDesktop(
     return undefined;
   if (overlays.length % 2 !== 0 || overlays.length > 4) return undefined;
   if (overlays.length) {
-    const [patchFlag, patch, secretFlag, secret] = overlays;
+    const [patchFlag, patch, extraFlag, extraPatch] = overlays;
     if (patchFlag !== '--patch' || !patch || !verifyDshDesktopStartupPatch(patch, scope, home)) return undefined;
     if (
       overlays.length === 4 &&
-      (secretFlag !== '--patch' ||
-        !secret ||
-        !isAbsolute(secret) ||
-        win32.parse(resolve(secret)).root.toLowerCase() !== volume ||
-        !verifyDshSecretPatch(secret))
+      (extraFlag !== '--patch' ||
+        !extraPatch ||
+        !isAbsolute(extraPatch) ||
+        win32.parse(resolve(extraPatch)).root.toLowerCase() !== volume ||
+        (!verifyDshSecretPatch(extraPatch) && !verifyDshDesktopL0Patch(extraPatch, explicitRoot)))
     )
       return undefined;
   }
@@ -139,7 +177,7 @@ export function auditedWindowsAcpStartup(
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
   explicitDshRoot?: string,
-): 'builtin-pi' | 'dsh-0.2.0-rc.2' | typeof DESKTOP_RC5 | undefined {
+): 'dsh-0.2.0-rc.2' | typeof DESKTOP_RC5 | undefined {
   if (process.platform !== 'win32') return undefined;
   try {
     const variable = (name: string): string | undefined => {
@@ -154,7 +192,6 @@ export function auditedWindowsAcpStartup(
     if (plan.shell || !/^node(?:\.exe)?$/i.test(basename(plan.command))) return undefined;
     const [entry, ...rest] = plan.args;
     if (!entry || !isAbsolute(entry)) return undefined;
-    if (isBuiltinPiBridgeArgs(plan.args)) return 'builtin-pi';
     const managedPatch =
       rest.length === 4 && rest[2] === '--patch' && typeof rest[3] === 'string' && verifyDshSecretPatch(rest[3]);
     if (

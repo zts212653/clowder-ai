@@ -19,7 +19,9 @@ import {
   validateRuntimeProviderBinding,
 } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
+import { resolveAgyFileAccountOwner } from '../../../../../config/agy-quota-identity.js';
 import { resolveBoundAccountRefForCat } from '../../../../../config/cat-account-binding.js';
+import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-token-account.js';
@@ -29,12 +31,21 @@ import {
 } from '../../../../../config/codex-account-launch.js';
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
+import { isKimiManagedOAuthDirectory } from '../../../../../config/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
+import {
+  agyAdapterRef,
+  dshDesktopAdapterRef,
+  kimiAdapterRef,
+  resolveRuntimeMemberSessionRef,
+} from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
   captureMemberExecutionPreferences,
   type MemberExecutionPreferences,
 } from '../providers/member-execution-preferences.js';
+import { sessionImplementationKey } from '../session-contract/implementation-registry.js';
+import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
 
@@ -62,6 +73,7 @@ export interface FrozenExecutionBinding {
       | 'frozenNativeMcpConfig'
       | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
+      | 'codexOrdinaryNativeProfile'
       | 'claudeSdkRuntime'
     >
   >;
@@ -76,6 +88,8 @@ export interface FrozenExecutionBinding {
   readonly frozenL0Input?: FrozenL0Input;
   readonly memberRegistryRevision?: number;
   readonly catConfig?: CatConfig;
+  readonly registeredAcpAgentProvider?: CatConfig['agentProvider'];
+  readonly registeredAcpLaunch?: AgentServiceOptions['registeredAcpLaunch'];
   readonly roleProfile?: RoleProfile;
   readonly executionProfile?: ExecutionProfile;
   readonly workspace: FrozenExecutionWorkspace;
@@ -157,6 +171,7 @@ export function freezeExecutionAccountBinding(input: {
     : undefined;
   const provider = catConfig?.clientId;
   const client = provider ? resolveBuiltinClientForProvider(provider) : null;
+  const agyAdapter = provider === 'acp' && catConfig?.carrier === 'acp' && catConfig.agentProvider === agyAdapterRef;
   const projectRoot = resolveActiveProjectRoot(process.cwd());
   const effectiveAccountRef = resolveBoundAccountRefForCat(projectRoot, input.catId, catConfig);
   let account: RuntimeProviderProfile | null = null;
@@ -208,8 +223,27 @@ export function freezeExecutionAccountBinding(input: {
     throw new Error(
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
+  const activeImplementation = catConfig?.clientId === 'kimi' ? resolveRuntimeMemberSessionRef(catConfig) : undefined;
+  const nativeKimi =
+    activeImplementation !== undefined && sessionImplementationKey(activeImplementation) === kimiAdapterRef;
+  if (nativeKimi && account?.syntheticNative && account.authType === 'oauth' && !effectiveAccountRef) account = null;
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
-  if (resolvedAccount?.agy && (catConfig?.agyProfile?.carrier !== 'native' || catConfig.carrier === 'acp'))
+  const kimiHome = resolvedAccount?.client === 'kimi' ? resolvedAccount.envVars?.KIMI_CODE_HOME : undefined;
+  if (kimiHome && isKimiManagedOAuthDirectory(kimiHome) && catConfig?.agentProvider !== kimiAdapterRef && !nativeKimi)
+    throw new Error('受管 Kimi OAuth 私有目录只用于独立 Kimi 插件。');
+  if (
+    agyAdapter &&
+    (!resolvedAccount?.agy ||
+      resolvedAccount.client !== 'google' ||
+      resolvedAccount.authType !== 'oauth' ||
+      resolvedAccount.baseUrl)
+  )
+    throw new Error('AGY 插件需要受管 AGY OAuth 账号。');
+  if (
+    !agyAdapter &&
+    resolvedAccount?.agy &&
+    (catConfig?.agyProfile?.carrier !== 'native' || catConfig.carrier === 'acp')
+  )
     throw new Error('F320 AGY 文件登录目前用于 Native；ACP 请继续使用其独立官方登录');
   const accountEnv = captureExecutionEnvironment(catConfig, resolvedAccount, input.model);
   const codexAccountLaunch =
@@ -224,6 +258,11 @@ export function freezeExecutionAccountBinding(input: {
         : resolvedAccount
           ? providerProfileAccountSnapshot(provider!, resolvedAccount)
           : undefined;
+  if (agyAdapter && resolvedAccount?.agy) {
+    const owner = resolveAgyFileAccountOwner(resolvedAccount, resolvedAccount.agy.credentialHome);
+    if (!owner?.snapshot.credentialVersion) throw new Error('受管 AGY OAuth 账号未登录。');
+    executionAccount = owner.snapshot;
+  }
   if (
     provider === 'anthropic' &&
     !resolvedAccount?.claude &&
@@ -238,8 +277,41 @@ export function freezeExecutionAccountBinding(input: {
   if (selection?.expectedRevision !== undefined && selection.expectedRevision !== executionAccount?.accountRevision)
     throw new Error('selected execution account revision changed');
   const projectedProfiles = catConfig ? deepFreeze(projectMemberProfiles(catConfig)) : undefined;
+  const registeredAcp =
+    catConfig?.carrier === 'acp'
+      ? getRegisteredAcpConfig(input.catId, projectRoot, { persistMigrations: false })
+      : undefined;
+  const registeredAcpAgentProvider = catConfig?.agentProvider === undefined ? registeredAcp?.agentProvider : undefined;
+  const chosenAcp = resolveSavedAgentProvider(catConfig?.agentProvider, registeredAcpAgentProvider);
+  const savedAgyAcp = provider === 'google' && catConfig?.carrier === 'acp' && chosenAcp === agyAdapterRef;
+  const agyProfile = catConfig?.agyProfile;
+  if (
+    savedAgyAcp &&
+    (!registeredAcp ||
+      !agyProfile?.enabled ||
+      agyProfile.carrier !== 'acp' ||
+      resolvedAccount?.client !== 'google' ||
+      resolvedAccount.authType !== 'oauth' ||
+      resolvedAccount.syntheticNative ||
+      resolvedAccount.agy ||
+      resolvedAccount.baseUrl ||
+      Object.keys(resolvedAccount.envVars ?? {}).length)
+  )
+    throw new Error('保存的 AGY ACP 成员需要原官方 ACP 配置和个人 OAuth 账号。');
+  const registeredAcpLaunch =
+    registeredAcp && (chosenAcp === dshDesktopAdapterRef || savedAgyAcp)
+      ? deepFreeze({
+          projectRoot,
+          config: structuredClone(registeredAcp),
+          environment: catConfig?.env,
+          ...(chosenAcp === dshDesktopAdapterRef ? { executionApproval: catConfig?.executionApproval } : {}),
+          ...(savedAgyAcp ? { agyProfile, executionApproval: catConfig?.executionApproval } : {}),
+        })
+      : undefined;
   return Object.freeze({
     catConfig,
+    ...(registeredAcpAgentProvider === undefined ? {} : { registeredAcpAgentProvider }),
+    ...(registeredAcpLaunch === undefined ? {} : { registeredAcpLaunch }),
     ...(input.providerOptions ? { providerOptions: deepFreeze(input.providerOptions) } : {}),
     ...(provider === 'openai' ? { codexLaunchPolicy: captureCodexLaunchPolicy() } : {}),
     ...(catConfig

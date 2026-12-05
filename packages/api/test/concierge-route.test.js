@@ -1,3 +1,4 @@
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 /**
  * Concierge Route tests (F229 PR-A1)
  * Uses lightweight Fastify injection (no real HTTP server).
@@ -24,7 +25,11 @@ describe('PUT /api/concierge/config', () => {
     const conciergeThreadService = new ConciergeThreadService({ threadStore });
 
     app = Fastify();
-    await app.register(conciergeRoutes, { conciergeConfigStore, conciergeThreadService });
+    await app.register(conciergeRoutes, {
+      supportsLiveCarrier: fixtureSupportsLiveCarrier,
+      conciergeConfigStore,
+      conciergeThreadService,
+    });
   });
 
   it('saves the owner runtime choices it still holds', async () => {
@@ -95,7 +100,11 @@ describe('POST /api/concierge/thread', () => {
     const conciergeThreadService = new ConciergeThreadService({ threadStore });
 
     app = Fastify();
-    await app.register(conciergeRoutes, { conciergeConfigStore, conciergeThreadService });
+    await app.register(conciergeRoutes, {
+      supportsLiveCarrier: fixtureSupportsLiveCarrier,
+      conciergeConfigStore,
+      conciergeThreadService,
+    });
   });
 
   it('returns 401 when no identity header is present (unauthenticated POST)', async () => {

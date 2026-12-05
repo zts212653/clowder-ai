@@ -2,12 +2,18 @@ import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { getCatModel } from '../../../config/cat-models.js';
 import type { InvocationDeps } from '../../cats/services/agents/invocation/invoke-single-cat.js';
-import { CodexAgentService } from '../../cats/services/agents/providers/CodexAgentService.js';
+import { CODEX_SIGNATURE_BOUNDARY_INSTRUCTION } from '../../cats/services/agents/providers/codex-plugin-native-launch.js';
+import { compileL0ViaSubprocess } from '../../cats/services/agents/providers/l0-compiler.js';
 import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
+import type { SessionImplementationRegistry } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../../cats/services/agents/session-contract/registered-session-agent-service.js';
 import type { FileProfileRepository } from '../../cats/services/profile/ProfileRepository.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
+import { agentAdapterEntries } from '../declared/agent-adapter/agent-adapter-contract.js';
+import { verifyOfficialNativeSession } from '../declared/agent-adapter-native/verified-native-session-behavior.js';
+import { codexAdapter } from '../declared/agent-adapter-official-clients.js';
 import { RedisPluginPrivateStorage } from '../host-surface/plugin-private-storage.js';
 import type { DormantPluginRuntimeComposition } from '../runtime-composition.js';
 import { createMemberSessionHost } from './host.js';
@@ -29,6 +35,7 @@ export function createRootMemberSessions(deps: {
   readonly ownerUserId: string;
   readonly projectRoot: string;
   readonly agents: AgentRegistry;
+  readonly sessionImplementations: SessionImplementationRegistry;
   readonly threads: IThreadStore;
   readonly messages: IMessageStore;
   readonly readMessageTargets: (threadId: string, messageId: string) => Promise<readonly string[]>;
@@ -64,17 +71,63 @@ export function createRootMemberSessions(deps: {
     threads: deps.threads,
     assertInstallation: installed,
   });
+
   const runtimeServices = {
     config(catId: string) {
       const cat = catRegistry.tryGet(createCatId(catId));
       if (!cat || !deps.agents.has(catId)) throw new Error('member_target_unavailable');
       return { ...cat.config, defaultModel: getCatModel(catId) };
     },
-    service(catId: string, config: import('@cat-cafe/shared').CatConfig) {
+    async service(catId: string, config: import('@cat-cafe/shared').CatConfig) {
       if (!deps.agents.has(catId)) throw new Error('member_target_unavailable');
-      return config.clientId === 'openai'
-        ? new CodexAgentService({ catId: createCatId(catId), model: config.defaultModel, carrierMode: 'exec_json' })
-        : deps.agents.get(catId);
+      if (config.clientId !== 'openai') return deps.agents.get(catId);
+      const registry = deps.sessionImplementations;
+      const runtime = deps.pluginRuntime();
+      const authority = await runtime.inventoryStore.readCurrentAuthority(codexAdapter.pluginId);
+      const instance = authority?.instance;
+      const rootPackage = authority?.packageRecord;
+      const declaration =
+        instance && runtime.agentAdaptersV2.declaration(instance.pluginInstanceId, instance.packageDigest);
+      const contribution =
+        declaration && agentAdapterEntries(declaration).find(({ id }) => id === codexAdapter.contributionId);
+      const member = createCatId(catId);
+      const ready =
+        instance?.pluginId === codexAdapter.pluginId &&
+        instance.lifecycleState === 'installed' &&
+        instance.activationState === 'enabled' &&
+        instance.runtimeState === 'healthy' &&
+        instance.configReadiness === 'ready' &&
+        rootPackage?.packageDigest === instance.packageDigest &&
+        rootPackage.packageState === 'installed' &&
+        contribution !== undefined &&
+        verifyOfficialNativeSession({ instance, packageRecord: rootPackage }, contribution) !== undefined &&
+        registry.resolve(codexAdapter, { catId: member })?.windowsProviderHosts === true;
+      return new RegisteredSessionAgentService({
+        catId: member,
+        ref: codexAdapter,
+        registry,
+        metadata: { provider: 'openai', model: config.defaultModel },
+        nativePreparation: {
+          injectsL0Natively: () => true,
+          supportsToolExecutionPolicy: (policy) =>
+            ready && policy.mode === 'plugin_native' && Boolean(policy.memberSession),
+          freshnessCarrierCapability: () => ({
+            provider: 'openai_codex',
+            carrier: 'codex_exec_json',
+            deliverySemantics: 'unsupported',
+            activeInvocationGuidance: 'unsupported',
+          }),
+        },
+        async resolveInstructions(options) {
+          const identity = await compileL0ViaSubprocess({
+            catId,
+            projection: 'scoped-member',
+            frozenInput: options.frozenL0Input,
+            requireFrozenInput: true,
+          });
+          return identity + (identity.endsWith('\n') ? '\n' : '\n\n') + CODEX_SIGNATURE_BOUNDARY_INSTRUCTION;
+        },
+      });
     },
   };
   const runtime = createMemberRuntime({

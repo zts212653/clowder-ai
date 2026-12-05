@@ -22,7 +22,10 @@ import { validateHostCompanionReply } from '../src/domains/plugin/desktop-window
 import { readPluginConfig } from '../src/domains/plugin/plugin-config-store.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 import { createIsolatedTemplateRoot } from './helpers/isolated-template-root.js';
 
 const require = createRequire(import.meta.url);
@@ -50,6 +53,7 @@ async function fixture(t: TestContext, includeFenceRead = true) {
   await app.register(sessionRoute, { ownerUserId: owner });
   companion.register(app);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: store,
     companionSettings: companion.read,
     conciergeThreadService: new ConciergeThreadService({
@@ -76,6 +80,7 @@ async function fixture(t: TestContext, includeFenceRead = true) {
   }));
   app.delete('/api/concierge/live/:id', async () => ({ stopped: true }));
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: owner,
     origin: 'http://localhost:5102',

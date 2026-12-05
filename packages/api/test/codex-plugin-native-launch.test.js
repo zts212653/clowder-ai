@@ -3,12 +3,13 @@ import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { resolveCodexAccountLaunch } from '../dist/config/codex-account-launch.js';
+import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../dist/config/win32-fs-security.js';
 import {
   CodexAgentService,
   codexConfigObjectFromArgs,
@@ -47,6 +48,7 @@ async function fixture(t, serviceOverrides = {}) {
   const workspace = join(root, 'public-workspace');
   const packageRoot = join(root, 'admitted-package');
   await mkdir(join(workspace, '.cat-cafe'), { recursive: true, mode: 0o700 });
+  hardenWin32PrivateDirectoryAcl(workspace);
   await mkdir(packageRoot, { mode: 0o700 });
   await writeFile(
     join(workspace, '.cat-cafe/capabilities.json'),
@@ -94,7 +96,11 @@ async function fixture(t, serviceOverrides = {}) {
     );
     const spec = descriptor ? { ...descriptor, env: { ...inherited, ...descriptor.env } } : undefined;
     const specPath = spec?.env?.CAT_CAFE_CREDENTIAL_FILE;
-    const specMode = specPath ? statSync(specPath).mode & 0o777 : undefined;
+    const specPrivate =
+      specPath &&
+      (process.platform === 'win32'
+        ? areWin32DirectoriesAclPrivate([dirname(specPath)])
+        : (statSync(specPath).mode & 0o777) === 0o600);
     const authentication = specPath ? JSON.parse(readFileSync(specPath, 'utf8')) : undefined;
     const authPath = options.env.CODEX_HOME && join(options.env.CODEX_HOME, 'auth.json');
     const authTarget = authPath && existsSync(authPath) ? realpathSync(authPath) : undefined;
@@ -103,7 +109,7 @@ async function fixture(t, serviceOverrides = {}) {
       options: { ...options, env: { ...options.env } },
       spec,
       authentication,
-      specMode,
+      specPrivate,
       specPath,
       authTarget,
     });
@@ -295,7 +301,7 @@ test(
     const configured = codexConfigObjectFromArgs(args).mcp_servers;
     assert.deepEqual(Object.keys(configured), [f.launch.server.name]);
     assert.equal(configured[f.launch.server.name].command, process.execPath);
-    const { spec, specMode, specPath } = f.calls[0];
+    const { spec, specPrivate, specPath } = f.calls[0];
     assert.equal(spec.command, process.execPath);
     assert.deepEqual(spec.args, [join(f.packageRoot, 'native.mjs'), '--bound']);
     assert.equal(spec.cwd, f.packageRoot);
@@ -303,7 +309,7 @@ test(
     assert.equal(f.calls[0].authentication.callbackToken, 'current-fixture');
     assert.equal(spec.env.CLOWDER_PLUGIN_ACTION_TOKEN, 'activation-fixture');
     assert.equal(spec.env.OPENAI_API_KEY, undefined);
-    assert.equal(specMode, 0o600);
+    assert.equal(specPrivate, true);
     assert.equal(existsSync(specPath), false, 'owned credential file is removed after child completion');
     assert.equal(args.join('\n').includes('current-fixture'), false);
     assert.equal(args.join('\n').includes('activation-fixture'), false);

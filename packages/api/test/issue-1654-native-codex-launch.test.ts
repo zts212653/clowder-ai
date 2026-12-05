@@ -9,7 +9,7 @@ import type { RuntimeProviderProfile } from '../src/config/account-resolver.js';
 import { resolveCatRuntimeAccount } from '../src/config/cat-runtime-account.js';
 import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
 import type { AgentCarrierSessionOptions } from '../src/domains/cats/services/types.js';
-import { resolveCurationProvider } from '../src/domains/memory/curation-provider.js';
+import { resolveCurationBinding } from '../src/domains/memory/curation-provider.js';
 import { F320AccountWire } from './helpers/f320-account-wire.js';
 
 function fixture(t: TestContext, accountRef?: string) {
@@ -91,7 +91,7 @@ for (const accountRef of [undefined, '   ', 'curator-api']) {
       join(f.root, '.cat-cafe', 'credentials.json'),
       JSON.stringify({ codex: { apiKey: 'unrelated-key' }, 'curator-api': { apiKey: 'selected-key' } }),
     );
-    const { options } = resolveCurationProvider(f.root, f.id);
+    const { options } = resolveCurationBinding(f.root, f.id);
     if (accountRef === 'curator-api') {
       assert.equal(options.callbackEnv?.CODEX_AUTH_MODE, 'api_key');
       assert.equal(options.callbackEnv?.OPENAI_API_KEY, 'selected-key');

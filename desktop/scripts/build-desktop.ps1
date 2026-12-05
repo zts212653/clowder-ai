@@ -508,12 +508,18 @@ foreach ($t in $archiveTargets) {
         if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
         if ($t.Name -eq 'deploy-api') {
             $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
-            foreach ($requiredEntry in @('./dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json', './dist/native/ClowderJobInterop.dll')) {
+            $requiredApiEntries = @(
+                './dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json',
+                './dist/scripts/agy-account-login.js', './dist/scripts/kimi-account-login.js',
+                './dist/domains/plugin/declared/agent-adapter-native/codex-workspace-read-server.js',
+                './dist/native/ClowderJobInterop.dll'
+            )
+            foreach ($requiredEntry in $requiredApiEntries) {
                 if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
                     throw "deploy-api archive missing required entry: $requiredEntry"
                 }
             }
-            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest and Windows Job interop"
+            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest, Windows Job interop, native account launchers and scoped workspace reader"
         }
         continue
     }

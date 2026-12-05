@@ -18,14 +18,18 @@ export function isClowderJobName(name: string): boolean {
 }
 export const HELPER_READY = 'JOB_READY_HELPER_OUTSIDE';
 export const HELPER_TIMEOUT = 'JOB_FAILED_TIMEOUT';
+export const WORKING_DIRECTORY_HELD = 'WORKING_DIRECTORY_HELD';
 export const INTEROP_LOAD_FAILURE = 'JOB_FAILED_INTEROP_LOAD';
 export const WINDOWS_JOB_INTEROP_DLL = 'native/ClowderJobInterop.dll';
 
 /** Shared C# interop; the helper and the query differ only in what they do with the handle. */
 export const WINDOWS_JOB_INTEROP_SOURCE = String.raw`
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 public static class ClowderJobInterop {
   [StructLayout(LayoutKind.Sequential)] struct BasicLimit {
@@ -72,6 +76,37 @@ public static class ClowderJobInterop {
   public static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool inside);
   [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr handle, uint ms);
   [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+
+  [StructLayout(LayoutKind.Sequential)] struct AttributeTag { public uint Attributes, ReparseTag; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security,
+    uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, out AttributeTag info, uint size);
+
+  public static SafeFileHandle[] HoldDirectoryTree(string path) {
+    var paths = new Stack<string>();
+    for (var dir = new DirectoryInfo(path); dir.Parent != null; dir = dir.Parent)
+      paths.Push(dir.FullName);
+    var handles = new List<SafeFileHandle>();
+    try {
+      foreach (var current in paths) {
+        // FILE_LIST_DIRECTORY, share READ | WRITE, OPEN_EXISTING, open the directory itself.
+        // Leaving FILE_SHARE_DELETE unset prevents renames while the lease is active.
+        var handle = CreateFile(current, 1, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        handles.Add(handle);
+        if (handle.IsInvalid) throw new Win32Exception();
+        AttributeTag info;
+        if (!GetFileInformationByHandleEx(handle, 9, out info, (uint)Marshal.SizeOf(typeof(AttributeTag))))
+          throw new Win32Exception();
+        if ((info.Attributes & 0x410) != 0x10) throw new IOException("Expected a directory without a reparse point");
+      }
+      return handles.ToArray();
+    } catch {
+      foreach (var handle in handles) handle.Dispose();
+      throw;
+    }
+  }
 
   // 0x2000 = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: when the last handle closes, the kernel kills
   // every remaining member. No BREAKAWAY flag is set, so descendants cannot leave the job.
@@ -169,6 +204,7 @@ $jobHandle = [ClowderJobInterop]::CreateJobObject([IntPtr]::Zero, $JobName)
 if ($jobHandle -eq [IntPtr]::Zero) { Write-Output 'JOB_FAILED_CREATE'; exit 5 }
 # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_TERMINATE
 $targetHandle = [ClowderJobInterop]::OpenProcess(0x101101, $false, $TargetProcessId)
+$heldDirectories = @()
 
 try {
   if ($targetHandle -eq [IntPtr]::Zero) { Write-Output 'JOB_FAILED_OPEN'; exit 6 }
@@ -207,6 +243,16 @@ try {
   Write-Output 'JOB_READY_HELPER_OUTSIDE'
   [Console]::Out.Flush()
 
+  if ($ControllerPid -ne 0) {
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    $request = [Console]::In.ReadLine()
+    if ($request) {
+      $heldDirectories = [ClowderJobInterop]::HoldDirectoryTree(($request | ConvertFrom-Json).path)
+      [Console]::WriteLine('${WORKING_DIRECTORY_HELD}')
+      [Console]::Out.Flush()
+    }
+  }
+
   # Hold the handle until the API is gone; this exit closes it and the kernel reaps the members.
   # WaitForSingleObject takes a UInt32: a bare 0xFFFFFFFF is inferred as Int32 -1 and throws, which
   # would land in finally, close the job and kill the API at startup.
@@ -215,6 +261,7 @@ try {
 } finally {
   [void][ClowderJobInterop]::CloseHandle($targetHandle)
   [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  foreach ($directory in $heldDirectories) { $directory.Dispose() }
 }
 `}`;
 }

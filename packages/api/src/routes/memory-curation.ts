@@ -18,9 +18,11 @@ interface CurationRoutesOptions {
   threadStore: IThreadStore;
   messageStore: Pick<IMessageStore, 'getById'>;
   modelLabel: (catId: string) => string;
+  savePreference?: (input: { enabled: boolean; curatorCatId?: string }) => Promise<void>;
+  canSelectCurator?: (catId: string) => boolean;
 }
 
-const patch = z.object({ enabled: z.boolean() }).strict();
+const patch = z.object({ enabled: z.boolean(), curatorCatId: z.string().trim().min(1).max(100).optional() }).strict();
 
 export const memoryCurationRoutes: FastifyPluginAsync<CurationRoutesOptions> = async (app, opts) => {
   app.addHook('preHandler', async (request, reply) => {
@@ -41,6 +43,9 @@ export const memoryCurationRoutes: FastifyPluginAsync<CurationRoutesOptions> = a
     const parsed = patch.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid curation setting' });
     try {
+      if (parsed.data.curatorCatId && !opts.canSelectCurator?.(parsed.data.curatorCatId)) {
+        return reply.code(400).send({ error: 'Unavailable curation member', code: 'CURATION_MEMBER_UNAVAILABLE' });
+      }
       if (parsed.data.enabled) await ensureMemoryOperationsThread(opts.threadStore, opts.ownerUserId);
       saveCurationPreference(opts.projectRoot, opts.db, parsed.data);
       return preference();
