@@ -9,7 +9,7 @@ import { mergedNoticeKey } from './lib/worktree-merged-notices.mjs';
 import { moveToQuarantine, quarantineRoot } from './lib/worktree-quarantine.mjs';
 import { safeRealpath } from './lib/worktree-reaper-probes.mjs';
 import { quarantinedNotices } from './worktree-notice-quarantine.mjs';
-import { ownerWorktreeRetention } from './worktree-owner-retention.mjs';
+import { ownerWorktreeRetention, reconcileWorktreeQuarantines } from './worktree-owner-retention.mjs';
 
 test('owner sees only their quarantine and restores or confirms exactly one eligible checkout', async () => {
   const f = fixture();
@@ -60,6 +60,36 @@ test('owner sees only their quarantine and restores or confirms exactly one elig
     const first = list.items.find((i) => i.name === 'first'),
       second = list.items.find((i) => i.name === 'second');
     const purge = { action: 'purge', id: second.id, confirmItemId: second.id };
+    const ledgerPath = join(root, 'ledger.jsonl');
+    const legacy = readFileSync(ledgerPath, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const { repo: _repo, gitDir: _gitDir, ...record } = JSON.parse(line);
+        return record;
+      });
+    for (const [action, item, to] of [
+      ['restore', first, a],
+      ['purge', second, b],
+    ]) {
+      legacy.push({
+        action,
+        txn: item.id,
+        userId: 'owner',
+        from: item.originalPath,
+        to,
+        state: 'pending',
+        at: new Date().toISOString(),
+      });
+    }
+    writeFileSync(ledgerPath, legacy.map((r) => JSON.stringify(r) + '\n').join(''));
+    const sibling = join(f.root, 'another-repository');
+    git(repo, 'init', '-q', sibling);
+    assert.deepEqual((await call({ action: 'list' }, { repos: [sibling] })).items, []);
+    assert.equal(reconcileWorktreeQuarantines(repo, 'stranger'), 0);
+    assert.equal(reconcileWorktreeQuarantines(repo, 'owner'), 2);
+    assert.deepEqual((await call({ action: 'list' })).items, list.items);
+    assert.equal(reconcileWorktreeQuarantines(repo, 'owner'), 0);
     const quarantinedAt = Date.parse(second.quarantinedAt);
     const eligibleAt = quarantinedAt + 14 * 86_400_000;
     assert.equal(second.purgeAfter, new Date(eligibleAt).toISOString());
@@ -82,6 +112,21 @@ test('owner sees only their quarantine and restores or confirms exactly one elig
     assert.equal((await call({ action: 'restore', id: first.id })).state, 'restored');
     assert.equal(readFileSync(join(first.originalPath, 'README.md'), 'utf8').replaceAll('\r', ''), 'original\n');
     assert.equal((await call(purge, { now: eligibleAt })).state, 'purged');
+    const interrupted = readFileSync(ledgerPath, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => {
+        const row = JSON.parse(line);
+        return row.state !== 'done' || !['restore', 'purge'].includes(row.action);
+      });
+    writeFileSync(ledgerPath, interrupted.join('\n') + '\n');
+    assert.equal(reconcileWorktreeQuarantines(sibling, 'owner'), 0);
+    assert.equal(reconcileWorktreeQuarantines(repo, 'stranger'), 0);
+    assert.equal(reconcileWorktreeQuarantines(repo, 'owner'), 2);
+    assert.equal(reconcileWorktreeQuarantines(repo, 'owner'), 0);
+    const linked = git(repo, 'worktree', 'list', '--porcelain').replaceAll('\\', '/');
+    assert.ok(linked.includes(first.originalPath.replaceAll('\\', '/')));
+    assert.ok(!linked.includes(b.replaceAll('\\', '/')));
     assert.ok((await call(purge)).reason);
     assert.deepEqual((await call({ action: 'list' })).items, []);
     assert.equal(existsSync(other), true);
@@ -94,7 +139,10 @@ test('owner sees only their quarantine and restores or confirms exactly one elig
       ['restore', first.id],
       ['purge', second.id],
     ]) {
-      assert.ok(ledger.some((r) => r.action === action && r.state === 'done' && r.txn === id && r.userId === 'owner'));
+      assert.equal(
+        ledger.filter((r) => r.action === action && r.state === 'done' && r.txn === id && r.userId === 'owner').length,
+        1,
+      );
     }
   } finally {
     rmSync(f.root, { recursive: true, force: true });

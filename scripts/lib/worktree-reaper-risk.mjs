@@ -4,16 +4,42 @@
  */
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git, isHollowTree, isSkillLinkTree } from './worktree-reaper-probes.mjs';
+import { git, isHollowTree, isSkillLinkTree, WALK_CAP } from './worktree-reaper-probes.mjs';
 
-/** Ignored entries other than skill links (`git status` never shows them). */
-export function ignoredContent(dir) {
+function ignoredPaths(dir) {
   const res = git(dir, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']);
   if (!res.ok) return null;
   return res.out
     .split('\0')
     .filter(Boolean)
-    .filter((rel) => !isSkillLinkTree(dir, join(dir, rel.replace(/\/$/, '')))).length;
+    .map((rel) => join(dir, rel.replace(/\/$/, '')))
+    .filter((path) => !isSkillLinkTree(dir, path));
+}
+
+/** Ignored entries other than skill links (`git status` never shows them). */
+export function ignoredContent(dir) {
+  return ignoredPaths(dir)?.length ?? null;
+}
+
+/** Date already-protected ignored content without following links or walking large dependency trees indefinitely. */
+export function latestIgnoredWriteMs(dir) {
+  const paths = ignoredPaths(dir);
+  if (!paths) return null;
+  let seen = 0;
+  let latest = 0;
+  const visit = (path) => {
+    if (++seen > WALK_CAP) return false;
+    const stats = lstatSync(path, { throwIfNoEntry: false });
+    if (stats?.isSymbolicLink()) return true;
+    if (stats?.isDirectory()) return readdirSync(path).every((child) => visit(join(path, child)));
+    if (stats?.isFile()) latest = Math.max(latest, Math.trunc(stats.mtimeMs));
+    return true;
+  };
+  try {
+    return paths.every(visit) ? latest : null;
+  } catch {
+    return null;
+  }
 }
 
 /** assume-unchanged / skip-worktree entries and sparse checkout: edits `git status` hides. */

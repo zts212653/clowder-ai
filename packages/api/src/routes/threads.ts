@@ -497,6 +497,9 @@ export interface ThreadsRoutesOptions {
   /** Presentation metadata for already owner-scoped, formally attached PR works. */
   prTitleReader?: PrTitleReader;
   threadStore: IThreadStore;
+  archiveAvailable?: (userId: string) => Promise<boolean>;
+  threadStorageLifecycle?: import('../domains/cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle;
+  threadStorageLifecycleOwner?: string;
   /**
    * F297 Phase B: batched active-execution presence for the Sidebar snapshot (C10).
    *
@@ -917,6 +920,37 @@ const updateThreadSchema = z
     },
   );
 
+export function recordThreadSoftDelete(
+  opts: Pick<ThreadsRoutesOptions, 'socketManager' | 'guideSessionStore'>,
+  id: string,
+  thread: Pick<Thread, 'createdBy' | 'title' | 'projectPath'> | null,
+  userId: string | null,
+  operationId?: string,
+) {
+  const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
+  if (ownerUserId) {
+    opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
+      ownerUserId,
+      threadId: id,
+      reason: 'access_revoked',
+    });
+  }
+  void opts.guideSessionStore?.delete(id).catch(() => {});
+  void getEventAuditLog()
+    .append({
+      threadId: id,
+      type: AuditEventTypes.THREAD_DELETED,
+      data: {
+        deletedBy: userId ?? 'unknown',
+        threadTitle: thread?.title ?? null,
+        projectPath: thread?.projectPath ?? null,
+        softDelete: true,
+        ...(operationId ? { operationId } : {}),
+      },
+    })
+    .catch((err) => log.warn({ err, threadId: id }, 'Audit log warning'));
+}
+
 export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (app, opts) => {
   const { threadStore, messageStore, taskProgressStore, taskStore } = opts;
 
@@ -1150,6 +1184,13 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         threads.push(canonical);
     }
     sidebarTiming?.mark('conciergeAttachMs');
+    if (
+      view === 'sidebar' &&
+      threads.some((thread) => thread.threadMetadata?.storageArchive?.at) &&
+      (await opts.archiveAvailable?.(userId))
+    ) {
+      threads = threads.filter((thread) => !thread.threadMetadata?.storageArchive?.at);
+    }
     const isVisible = (thread: Thread) =>
       !isConciergeThread(thread) ||
       thread.id === canonicalConciergeId ||
@@ -1611,9 +1652,32 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     return { bindings };
   });
 
+  app.post('/api/threads/storage-lifecycle', async (request, reply) => {
+    const { sessionUserId: owner, sessionBindingId, assertSessionCurrent } = request;
+    if (!owner || !sessionBindingId || !assertSessionCurrent || SYSTEM_USER_IDS.has(owner))
+      return reply.code(401).send({ error: 'Authenticated browser session required' });
+    if (!opts.threadStorageLifecycle || owner !== opts.threadStorageLifecycleOwner || !request.sessionIsLocalOwner) {
+      return reply.code(404).send({ error: 'Conversation storage lifecycle unavailable' });
+    }
+    const result = await opts.threadStorageLifecycle(request.body, {
+      owner,
+      instanceId: `host-thread-route:${sessionBindingId}`,
+      assertCurrent: async () => assertSessionCurrent(),
+    });
+    if ('reason' in result && result.reason) {
+      return reply.code(result.reason === 'invalid-request' ? 400 : 409).send({
+        error: 'Cannot complete conversation storage operation',
+        code: result.reason,
+      });
+    }
+    return result;
+  });
+
   // DELETE /api/threads/:id - 删除对话 (with cascade delete)
   app.delete('/api/threads/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
+    const userId = resolveStrictUserId(request);
+    if (!userId || SYSTEM_USER_IDS.has(userId)) return reply.code(401).send({ error: 'Authentication required' });
 
     // Protect active invocations from deletion (#35)
     // Atomic: guardDelete checks has() + marks "deleting" in one synchronous tick.
@@ -1633,7 +1697,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     try {
       const thread = await threadStore.get(id);
-      const userId = resolveUserId(request, {});
+      if (thread && thread.createdBy !== userId && !SYSTEM_USER_IDS.has(thread.createdBy))
+        return reply.code(403).send({ error: 'Only the thread owner can delete it' });
 
       // F095 Phase G + F192 livefix: Protect system threads from casual deletion.
       // Requires explicit ?force=true query param to proceed.
@@ -1650,39 +1715,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       }
 
       // F095 Phase D: Soft-delete instead of hard delete — data preserved for trash bin
+      request.assertSessionCurrent?.();
       const deleted = await threadStore.softDelete(id);
       if (!deleted) {
         reply.status(400);
         return { error: 'Cannot delete this thread' };
       }
 
-      const ownerUserId = thread && !SYSTEM_USER_IDS.has(thread.createdBy) ? thread.createdBy : userId;
-      if (ownerUserId) {
-        opts.socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', {
-          ownerUserId,
-          threadId: id,
-          reason: 'access_revoked',
-        });
-      }
-
-      // B-4: Cascade delete guide session to prevent stale sessions on deleted threads
-      void opts.guideSessionStore?.delete(id).catch(() => {});
-
-      // I-2: Audit thread deletion for traceability (best-effort, don't block response)
-      void getEventAuditLog()
-        .append({
-          threadId: id,
-          type: AuditEventTypes.THREAD_DELETED,
-          data: {
-            deletedBy: userId ?? 'unknown',
-            threadTitle: thread?.title ?? null,
-            projectPath: thread?.projectPath ?? null,
-            softDelete: true,
-          },
-        })
-        .catch((err) => {
-          log.warn({ err, threadId: id }, 'Audit log warning');
-        });
+      recordThreadSoftDelete(opts, id, thread, userId);
 
       reply.status(204);
       return;
@@ -1694,10 +1734,17 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
   // F095 Phase D: POST /api/threads/:id/restore — restore a soft-deleted thread
   app.post<{ Params: { id: string } }>('/api/threads/:id/restore', async (request, reply) => {
     const { id } = request.params;
+    const restoreUserId = resolveStrictUserId(request);
+    if (!restoreUserId || SYSTEM_USER_IDS.has(restoreUserId)) {
+      return reply.code(401).send({ error: 'Authentication required' });
+    }
     const thread = await threadStore.get(id);
     if (!thread) {
       reply.status(404);
       return { error: 'Thread not found' };
+    }
+    if (thread.createdBy !== restoreUserId) {
+      return reply.code(403).send({ error: 'Only the thread owner can restore it' });
     }
 
     if (isConciergeThread(thread)) {
@@ -1707,7 +1754,12 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       };
     }
 
-    const restored = await threadStore.restore(id);
+    const linked = await opts.threadStorageLifecycle?.restoreLinked(id, thread.createdBy, restoreUserId);
+    if (linked?.reason) {
+      reply.status(linked.reason === 'thread-unavailable' ? 403 : 409);
+      return { error: 'Cannot restore linked conversation storage', code: linked.reason };
+    }
+    const restored = linked || (await threadStore.restore(id));
     if (!restored) {
       reply.status(400);
       return { error: 'Thread is not deleted' };
@@ -1715,7 +1767,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const updated = await threadStore.get(id);
     if (!updated) return { error: 'Thread not found after restore' };
-    const restoreUserId = resolveUserId(request, { defaultUserId: 'default-user' }) ?? 'default-user';
     return sanitizeThreadForResponse(updated, restoreUserId);
   });
 

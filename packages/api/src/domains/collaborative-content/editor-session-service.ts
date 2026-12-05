@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
+import { ContentOwnerConflictError, type ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
 import { authorityMatchesBinding, authorityMatchesSession, bindingMatchesSession } from './editor-session-authority.js';
 import {
   EditorSessionStateConflictError,
@@ -28,6 +28,11 @@ export interface EditorSessionServiceOptions {
   readonly owner: Pick<ProjectContentOwnerService, 'load'>;
   readonly authority: EditorProviderAuthorityPort;
   readonly createSessionToken?: () => string;
+}
+
+interface SaveRecovery {
+  readonly expectedOwnerRevision: number;
+  readonly previousSessionToken: string;
 }
 
 export class EditorSessionService {
@@ -80,39 +85,97 @@ export class EditorSessionService {
   async prepareResume(input: {
     readonly sessionRef: string;
     readonly principal: HostAuthenticatedPrincipalV1;
+    readonly recovery?: SaveRecovery;
   }): Promise<PreparedEditorSessionV1> {
     validatePrincipal(input.principal);
     const stored = await this.requireStoredSession(input.sessionRef);
     assertPrincipal(stored, input.principal);
-    if (stored.state !== 'issued' && stored.state !== 'active') throw stateError(stored);
-    await this.assertCurrentAuthority(stored);
-    return toPreparedSession(stored);
+    return this.prepareForResume(stored, input.recovery);
   }
 
   async resume(input: {
     readonly sessionRef: string;
     readonly principal: HostAuthenticatedPrincipalV1;
     readonly surfaceIntegrity: string;
+    readonly recovery?: SaveRecovery;
   }): Promise<EditorSessionRecordV1> {
     validatePrincipal(input.principal);
     const stored = await this.requireStoredSession(input.sessionRef);
     assertPrincipal(stored, input.principal);
-    if (stored.state !== 'issued' && stored.state !== 'active') throw stateError(stored);
+    if (input.recovery === undefined && stored.state !== 'issued' && stored.state !== 'active') {
+      throw stateError(stored);
+    }
     if (input.surfaceIntegrity !== stored.surfaceIntegrity) {
-      await this.revoke(stored, 'surface_integrity_mismatch');
+      if (input.recovery === undefined) await this.revoke(stored, 'surface_integrity_mismatch');
       throw new EditorSessionError('SURFACE_INTEGRITY_MISMATCH', 'Renderer integrity did not match session');
     }
-    await this.assertCurrentAuthority(stored);
+    const prepared = await this.prepareForResume(stored, input.recovery);
     const sessionToken = this.createRotatedToken(stored);
     const active: EditorSessionRecordV1 = {
-      ...toPreparedSession(stored),
+      ...prepared,
       sessionToken,
       state: 'active',
     };
-    await this.store.put(toStoredSession(active));
+    const next = toStoredSession(active);
+    await this.store
+      .put(
+        input.recovery
+          ? { ...next, recoveredFromBearerDigest: digestToken(input.recovery.previousSessionToken) }
+          : next,
+        stored,
+      )
+      .catch((error: unknown) => {
+        if (error instanceof EditorSessionStateConflictError) {
+          throw new EditorSessionError('AUTHORITY_CHANGED', 'Editor session changed during resume');
+        }
+        throw error;
+      });
     this.forgetRef(stored.sessionRef);
     this.remember(active);
     return cloneSession(active);
+  }
+
+  private async prepareForResume(
+    stored: StoredEditorSessionRecordV1,
+    recovery: SaveRecovery | undefined,
+  ): Promise<PreparedEditorSessionV1> {
+    const prepared = toPreparedSession(stored);
+    if (!recovery) {
+      if (stored.state !== 'issued' && stored.state !== 'active') throw stateError(stored);
+      await this.assertCurrentAuthority(stored);
+      return prepared;
+    }
+
+    if (
+      stored.state !== 'active' &&
+      !(stored.state === 'revoked' && stored.revokeReason === 'plugin_authority_changed')
+    ) {
+      throw stateError(stored);
+    }
+    const previousBearer = digestToken(recovery.previousSessionToken);
+    // A retry after a lost resume response can rotate again only on its own recovery lineage.
+    const retrying = stored.recoveredFromBearerDigest === previousBearer;
+    if (!retrying && stored.bearerDigest !== previousBearer) {
+      throw new EditorSessionError('SESSION_REVOKED', 'Editor save recovery did not match the previous bearer');
+    }
+    const binding = await this.options.bindings.get(stored.contentRef);
+    const authority = await this.options.authority.resolve(stored.installationInstanceId, stored.providerId);
+    const recovered = { ...prepared, executionLeaseDigest: authority?.executionLeaseDigest, revokeReason: undefined };
+    if (
+      !binding ||
+      !bindingMatchesSession(binding, stored) ||
+      !authority ||
+      !stored.executionLeaseDigest ||
+      (!retrying && authority.executionLeaseDigest === stored.executionLeaseDigest) ||
+      !authorityMatchesSession(authority, recovered)
+    ) {
+      throw new EditorSessionError('AUTHORITY_CHANGED', 'Only an unchanged editor binding can renew its save session');
+    }
+    const content = await this.options.owner.load(stored.contentRef);
+    if (content.ownerRevision !== recovery.expectedOwnerRevision) {
+      throw new ContentOwnerConflictError(stored.contentRef, recovery.expectedOwnerRevision, content.ownerRevision);
+    }
+    return { ...recovered, ownerRevision: content.ownerRevision };
   }
 
   async activate(input: {
@@ -121,13 +184,14 @@ export class EditorSessionService {
   }): Promise<EditorSessionRecordV1> {
     const session = this.requireSession(input.sessionToken);
     if (session.state !== 'issued') throw stateError(session);
+    const issued = toStoredSession(session);
     if (input.surfaceIntegrity !== session.surfaceIntegrity) {
-      await this.revoke(session, 'surface_integrity_mismatch');
+      await this.revoke(issued, 'surface_integrity_mismatch');
       throw new EditorSessionError('SURFACE_INTEGRITY_MISMATCH', 'Renderer integrity did not match session');
     }
-    await this.assertCurrentAuthority(session);
+    await this.assertCurrentAuthority(issued);
     const active = { ...session, state: 'active' as const };
-    await this.store.put(toStoredSession(active));
+    await this.store.put(toStoredSession(active), issued);
     this.remember(active);
     return cloneSession(active);
   }
@@ -136,11 +200,12 @@ export class EditorSessionService {
     const session = this.requireSession(sessionToken);
     const stored = await this.requireStoredSession(session.sessionRef);
     if (stored.bearerDigest !== digestToken(sessionToken) || stored.state !== session.state) {
-      this.forgetRef(session.sessionRef);
+      this.sessions.delete(sessionToken);
+      if (this.tokenByRef.get(session.sessionRef) === sessionToken) this.tokenByRef.delete(session.sessionRef);
       throw new EditorSessionError('SESSION_REVOKED', 'Editor session bearer has been rotated or revoked');
     }
     if (session.state !== 'active') throw stateError(session);
-    await this.assertCurrentAuthority(session);
+    await this.assertCurrentAuthority(stored);
     return cloneSession(this.requireSession(sessionToken));
   }
 
@@ -197,7 +262,7 @@ export class EditorSessionService {
     return session;
   }
 
-  private async assertCurrentAuthority(session: PreparedEditorSessionV1): Promise<void> {
+  private async assertCurrentAuthority(session: StoredEditorSessionRecordV1): Promise<void> {
     const binding = await this.options.bindings.get(session.contentRef);
     if (!binding || !bindingMatchesSession(binding, session)) {
       await this.revoke(session, 'provider_binding_changed');
@@ -221,12 +286,19 @@ export class EditorSessionService {
     return authority;
   }
 
-  private async revoke(session: PreparedEditorSessionV1, revokeReason: string): Promise<void> {
-    const stored = await this.requireStoredSession(session.sessionRef);
-    await this.store.put({ ...stored, state: 'revoked', revokeReason });
-    const currentToken = this.tokenByRef.get(session.sessionRef);
+  private async revoke(stored: StoredEditorSessionRecordV1, revokeReason: string): Promise<void> {
+    if (stored.state === 'closed') return;
+    await this.store.put({ ...stored, state: 'revoked', revokeReason }, stored).catch((error: unknown) => {
+      if (error instanceof EditorSessionStateConflictError) {
+        throw new EditorSessionError('AUTHORITY_CHANGED', 'Editor session changed during revocation');
+      }
+      throw error;
+    });
+    const currentToken = this.tokenByRef.get(stored.sessionRef);
     const current = currentToken ? this.sessions.get(currentToken) : undefined;
-    if (current) this.sessions.set(current.sessionToken, { ...current, state: 'revoked', revokeReason });
+    if (current && digestToken(current.sessionToken) === stored.bearerDigest) {
+      this.sessions.set(current.sessionToken, { ...current, state: 'revoked', revokeReason });
+    }
   }
 
   private createRotatedToken(session: StoredEditorSessionRecordV1): string {
@@ -261,7 +333,7 @@ function toStoredSession(session: EditorSessionRecordV1): StoredEditorSessionRec
 }
 
 function toPreparedSession(session: StoredEditorSessionRecordV1): PreparedEditorSessionV1 {
-  const { bearerDigest: _bearerDigest, ...prepared } = session;
+  const { bearerDigest: _bearerDigest, recoveredFromBearerDigest: _recoveredFrom, ...prepared } = session;
   return { ...prepared, actor: { ...prepared.actor } };
 }
 

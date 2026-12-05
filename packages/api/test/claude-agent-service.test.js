@@ -1614,6 +1614,7 @@ test('F8: result/success extracts usage into done metadata', async () => {
   assert.equal(done.metadata.usage.inputTokens, 1234);
   assert.equal(done.metadata.usage.outputTokens, 567);
   assert.equal(done.metadata.usage.costUsd, 0.05);
+  assert.equal(done.metadata.usage.costEstimated, false);
   assert.equal(done.metadata.usage.durationMs, 3000);
   assert.equal(done.metadata.usage.numTurns, 3);
 });

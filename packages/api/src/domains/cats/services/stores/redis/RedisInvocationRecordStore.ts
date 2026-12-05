@@ -34,6 +34,7 @@ import {
   pruneUnchangedRunningMembers,
   type StaleRunningMember,
 } from './invocation-running-index-cleanup.js';
+import { INVOCATION_USAGE_INDEX_LUA, InvocationUsageIndex, USAGE_INDEX_PREFIX } from './invocation-usage-index.js';
 import { readAuthoritativeHash } from './redis-pipeline-reply.js';
 
 /**
@@ -106,6 +107,7 @@ return {'created', ARGV[1]}
  *        caller must retry with fresh snapshot
  */
 const ATOMIC_UPDATE_LUA = `${INVOCATION_OWNER_RECOVERY_LUA}
+${INVOCATION_USAGE_INDEX_LUA}
 preflightOwnerRecovery(KEYS[5])
 local current = redis.call('HGET', KEYS[1], 'status')
 if not current then
@@ -171,13 +173,17 @@ end
 
 -- Apply field/value pairs
 local fields = {}
+local reindexUsage = newStatus ~= ''
 for i = 8, #ARGV, 2 do
   fields[#fields + 1] = ARGV[i]
   fields[#fields + 1] = ARGV[i + 1]
+  if ARGV[i] == 'usageByCat' or ARGV[i] == 'toolCounts' then reindexUsage = true end
 end
+if reindexUsage then usageEntries(KEYS[1], KEYS[6], 'ZREM') end
 if #fields > 0 then
   redis.call('HSET', KEYS[1], unpack(fields))
 end
+if reindexUsage then usageEntries(KEYS[1], KEYS[6], 'ZADD') end
 
 -- executionStartedAt is an attempt-scoped receipt, not an invocation-lifetime
 -- fact. Any accepted transition into running begins a new attempt, so clear a
@@ -243,13 +249,18 @@ return 1
  *  -1  = record not found
  */
 const REASSIGN_USERID_LUA = `${INVOCATION_OWNER_RECOVERY_LUA}
+${INVOCATION_USAGE_INDEX_LUA}
 preflightOwnerRecovery(KEYS[7])
 local exists = redis.call('EXISTS', KEYS[1])
 if exists == 0 then
   return -1
 end
 
+-- Freeze the legacy timestamp before changing the canonical owner and updatedAt.
+usageEntries(KEYS[1], KEYS[8], 'ZADD')
+usageEntries(KEYS[1], KEYS[8], 'ZREM')
 redis.call('HSET', KEYS[1], 'userId', ARGV[1], 'updatedAt', ARGV[2])
+usageEntries(KEYS[1], KEYS[8], 'ZADD')
 
 local status = redis.call('HGET', KEYS[1], 'status')
 if status == 'running' then
@@ -277,6 +288,7 @@ return 1
 
 export class RedisInvocationRecordStore implements IInvocationRecordStore {
   private readonly redis: RedisClient;
+  readonly usageIndex: InvocationUsageIndex;
   // Process-local fast path for the durable completion proof. Legacy records still
   // require one complete backfill; process replacement must not repeat that migration.
   // Canonical transitions/reassignments maintain both indexes atomically, and read
@@ -286,6 +298,7 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
 
   constructor(redis: RedisClient) {
     this.redis = redis;
+    this.usageIndex = new InvocationUsageIndex(redis);
   }
 
   /** Resolve ioredis keyPrefix (SCAN doesn't auto-apply it) */
@@ -363,12 +376,13 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
 
       const result = (await this.redis.eval(
         ATOMIC_UPDATE_LUA,
-        5,
+        6,
         key,
         setKey,
         userThreadsKey,
         latestTerminalKey,
         InvocationKeys.ownerRecoveryDue(),
+        USAGE_INDEX_PREFIX,
         input.expectedStatus ?? '',
         input.status ?? '',
         before.threadId,
@@ -400,6 +414,8 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
     if (input.userMessageId !== undefined) pairs.push('userMessageId', input.userMessageId ?? '');
     if (input.error !== undefined) pairs.push('error', input.error);
     if (input.executionStartedAt !== undefined) pairs.push('executionStartedAt', String(input.executionStartedAt));
+    if (input.toolCounts) pairs.push('toolCounts', JSON.stringify(input.toolCounts));
+    if (input.usageIdentityByCat) pairs.push('usageIdentityByCat', JSON.stringify(input.usageIdentityByCat));
     if (input.usageByCat !== undefined) {
       pairs.push('usageByCat', JSON.stringify(input.usageByCat));
       // F128: stamp usageRecordedAt on first usageByCat write (HSETNX semantics).
@@ -765,7 +781,7 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
     const oldLatestTerminalKey = InvocationKeys.latestTerminalByThread(record.threadId, record.userId);
     await this.redis.eval(
       REASSIGN_USERID_LUA,
-      7,
+      8,
       recordKey,
       oldSetKey,
       newSetKey,
@@ -773,6 +789,7 @@ export class RedisInvocationRecordStore implements IInvocationRecordStore {
       newUserThreadsKey,
       oldLatestTerminalKey,
       InvocationKeys.ownerRecoveryDue(),
+      USAGE_INDEX_PREFIX,
       nextUserId,
       String(Date.now()),
       id,

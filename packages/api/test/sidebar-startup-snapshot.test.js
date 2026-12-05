@@ -22,6 +22,12 @@ test('startup sidebar reads all pins and the linked thread, then reads older row
   const linked = unpinned.at(-1);
   const favorite = unpinned[37];
   store.updateFavorite(favorite.id, true);
+  const archived = store.create(userId, 'Archived conversation');
+  archived.lastActiveAt = now + 1;
+  await store.atomicMergeThreadMetadata(archived.id, {
+    storageArchive: { at: now, operationId: 'test-archive' },
+  });
+  let archiveAvailable = true;
   const hidden = store.create('bob', 'Other owner');
   const unreadReads = [];
   const app = Fastify();
@@ -29,6 +35,7 @@ test('startup sidebar reads all pins and the linked thread, then reads older row
   await app.register(threadsRoutes, {
     threadStore: store,
     messageStore: {},
+    archiveAvailable: async () => archiveAvailable,
     readStateStore: {
       async getUnreadSummaries(_owner, ids) {
         unreadReads.push(ids);
@@ -71,6 +78,7 @@ test('startup sidebar reads all pins and the linked thread, then reads older row
   assert.equal(ids.has(linked.id), true);
   assert.equal(ids.has(favorite.id), true);
   assert.equal(ids.has(hidden.id), false);
+  assert.equal(ids.has(archived.id), false);
   assert.equal(ids.has(unpinned[38].id), false);
   assert.deepEqual(
     unreadReads[0],
@@ -86,6 +94,12 @@ test('startup sidebar reads all pins and the linked thread, then reads older row
   assert.equal(full.statusCode, 200);
   assert(full.json().threads.some((row) => row.id === unpinned[38].id));
   assert(unreadReads[1].includes(unpinned[38].id));
+  assert(!full.json().threads.some((row) => row.id === archived.id));
+
+  archiveAvailable = false;
+  const fallback = await app.inject({ url: '/api/threads?view=sidebar&scope=startup', headers });
+  assert.equal(fallback.statusCode, 200);
+  assert(fallback.json().threads.some((row) => row.id === archived.id));
   const otherOwnersLink = await app.inject({
     url: '/api/threads?view=sidebar&scope=startup&activeThreadId=' + hidden.id,
     headers,

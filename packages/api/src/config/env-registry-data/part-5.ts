@@ -86,6 +86,14 @@ export const ENV_DEFINITIONS_5: readonly EnvDefinition[] = [
     sensitive: false,
   },
   {
+    name: 'GEMINI_CLI_HOME',
+    defaultValue: '~',
+    description: 'Gemini CLI home 目录，原生会话扫描使用桌面或启动入口选择的位置',
+    category: 'cli',
+    sensitive: false,
+    runtimeEditable: false,
+  },
+  {
     name: 'DSH_HOME',
     defaultValue: '~/.dsh',
     description: 'DeepSeek Harness 配置目录；只读探测已安装的 ACP profile',

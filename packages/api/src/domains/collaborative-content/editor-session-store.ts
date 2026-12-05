@@ -22,6 +22,7 @@ export interface StoredEditorSessionRecordV1 {
   /** Digest only: the Host's opaque execution lease never enters F309 state or responses. */
   readonly executionLeaseDigest?: string;
   readonly revokeReason?: string;
+  readonly recoveredFromBearerDigest?: `sha256:${string}`;
 }
 
 interface EditorSessionSnapshotV1 {
@@ -44,10 +45,16 @@ export class EditorSessionStore {
     return session ? cloneStoredSession(session) : undefined;
   }
 
-  async put(session: StoredEditorSessionRecordV1): Promise<void> {
+  async put(session: StoredEditorSessionRecordV1, replacing?: StoredEditorSessionRecordV1): Promise<void> {
     const parsed = parseStoredSession(session);
     await this.withLock(async () => {
       const snapshot = await this.readSnapshot();
+      if (replacing) {
+        const current = snapshot.sessions.find((item) => item.sessionRef === parsed.sessionRef);
+        if (!current || current.bearerDigest !== replacing.bearerDigest || current.state !== replacing.state) {
+          throw new EditorSessionStateConflictError();
+        }
+      }
       await this.writeSnapshot({
         schemaVersion: 1,
         sessions: [...snapshot.sessions.filter((item) => item.sessionRef !== parsed.sessionRef), parsed].sort(
@@ -141,6 +148,13 @@ function parseStoredSession(value: unknown): StoredEditorSessionRecordV1 {
   ) {
     throw new Error('Invalid editor session executionLeaseDigest');
   }
+  const recoveredFromBearerDigest = value.recoveredFromBearerDigest;
+  if (
+    recoveredFromBearerDigest !== undefined &&
+    (typeof recoveredFromBearerDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(recoveredFromBearerDigest))
+  ) {
+    throw new Error('Invalid editor session recovery digest');
+  }
   return {
     sessionRef,
     bearerDigest: bearerDigest as `sha256:${string}`,
@@ -157,6 +171,9 @@ function parseStoredSession(value: unknown): StoredEditorSessionRecordV1 {
     surfaceIntegrity: requiredString(value.surfaceIntegrity, 'surfaceIntegrity'),
     ...(executionLeaseDigest === undefined ? {} : { executionLeaseDigest }),
     ...(revokeReason === undefined ? {} : { revokeReason }),
+    ...(recoveredFromBearerDigest === undefined
+      ? {}
+      : { recoveredFromBearerDigest: recoveredFromBearerDigest as `sha256:${string}` }),
   };
 }
 

@@ -257,6 +257,32 @@ describe('F202 terminal Plugin Manager service', () => {
     assert.deepEqual(lifecycleCalls, [['instance:github', false, 1]]);
   });
 
+  it('notifies open consoles after a local archive is installed and reconciled', async () => {
+    const events = [];
+    const installed = { pluginId: 'official.storage-governance', pluginInstanceId: 'instance:storage' };
+    const manager = new PluginManagerService({
+      catalog: { snapshot: async () => ({ candidates: [], status: 'fresh', refreshedAt: 2_000 }) },
+      inventory: { snapshot: async () => emptyInventory },
+      installer: {
+        install: async () => {
+          events.push('installed');
+          return installed;
+        },
+      },
+      configuration: {
+        reconcile: async () => {
+          events.push('reconciled');
+        },
+      },
+      operationChanged: (pluginId) => {
+        events.push(pluginId);
+      },
+    });
+    const result = await manager.install({ source: { kind: 'local-archive', path: '/tmp/storage.tgz' } });
+    assert.deepEqual(result, installed);
+    assert.deepEqual(events, ['installed', 'reconciled', installed.pluginId]);
+  });
+
   it('lists an uninstall that is still running and tells the Host when it starts and ends', async () => {
     let finish;
     const changes = [];
@@ -625,3 +651,183 @@ for (const version of ['0.9.0', '1.0.0', '1.0.1', '1.0.1-alpha.1']) {
     await assert.rejects(manager.update(published.pluginId, { expectedVersion: '9.9.9', expectedRevision: 3 }));
   });
 }
+
+it('projects and updates the recorded catalog when a same-ID Git release is listed first', async () => {
+  const unselected = {
+    ...published,
+    catalogId: 'foreign-video',
+    version: '2.0.0',
+    packageDigest: null,
+    compatibleReplacement: true,
+    directorySource: {
+      kind: 'git',
+      url: 'https://example.invalid/other.git',
+      packageName: published.packageName,
+      trust: 'unverified',
+    },
+  };
+  const candidate = {
+    ...published,
+    version: '1.1.0',
+    compatibleReplacement: true,
+    packageDigest: digest('same-catalog-update'),
+  };
+  const attempts = [];
+  const manager = service({
+    inventory: installedInventory(),
+    catalog: { candidates: [unselected, candidate], status: 'fresh', refreshedAt: 1 },
+    installer: {
+      install: async (input) => {
+        attempts.push(input);
+        return { pluginId: published.pluginId, pluginInstanceId: 'pi_video' };
+      },
+    },
+  });
+  const detail = (await manager.get(published.pluginId)).plugin;
+  assert.equal(detail.availableVersion, candidate.version);
+  assert.equal(detail.source.catalogId, published.catalogId);
+  assert.equal(detail.actions.install, true);
+  await assert.rejects(
+    () => manager.update(published.pluginId, { expectedVersion: unselected.version, expectedRevision: 3 }),
+    (error) => error.code === 'ACTION_NOT_ALLOWED',
+  );
+  assert.equal(attempts.length, 0);
+  await manager.update(published.pluginId, { expectedVersion: candidate.version, expectedRevision: 3 });
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(attempts[0].request.source, { kind: 'catalog', catalogId: published.catalogId });
+  assert.equal(attempts[0].request.expectedDigest, candidate.packageDigest);
+});
+
+it('one-click update uses the admitted Git source when another repository declares the same plugin and package IDs', async () => {
+  const url = 'https://example.invalid/home.git';
+  const version = '1.1.0';
+  const candidate = {
+    ...published,
+    catalogId: 'git.home.video',
+    version,
+    packageDigest: null,
+    compatibleReplacement: true,
+    directorySource: {
+      kind: 'git',
+      url,
+      packageName: published.packageName,
+      trust: 'unverified',
+      marketplace: {
+        sourceId: 'home',
+        commit: 'a'.repeat(40),
+        path: 'packages/video',
+        pluginId: published.pluginId,
+        version,
+      },
+    },
+  };
+  const unselected = {
+    ...candidate,
+    catalogId: 'git.other.video',
+    directorySource: {
+      ...candidate.directorySource,
+      url: 'https://example.invalid/other.git',
+      marketplace: { ...candidate.directorySource.marketplace, sourceId: 'other', commit: 'b'.repeat(40) },
+    },
+  };
+  const inventory = installedInventory();
+  inventory.packages[0].provenance = { kind: 'git', url, packageName: published.packageName };
+  const attempts = [];
+  const candidates = [unselected, candidate, { ...candidate }];
+  const manager = service({
+    inventory,
+    catalog: { candidates, status: 'fresh', refreshedAt: 1 },
+    installer: {
+      install: async ({ request }) => {
+        attempts.push(request.source);
+        return { pluginId: published.pluginId, pluginInstanceId: 'pi_video' };
+      },
+    },
+  });
+  assert.equal((await manager.list()).plugins[0].actions.install, true);
+  await manager.update(published.pluginId, { expectedVersion: version, expectedRevision: 3 });
+  assert.deepEqual(attempts, [{ kind: 'git', url, marketplace: candidate.directorySource.marketplace }]);
+
+  const otherBranch = { ...unselected, directorySource: { ...unselected.directorySource, url } };
+  candidates.push(otherBranch);
+  const detail = (await manager.get(published.pluginId)).plugin;
+  assert.equal(detail.availableVersion, detail.installedVersion);
+  assert.equal(detail.actions.install, false);
+  await assert.rejects(
+    () => manager.update(published.pluginId, { expectedVersion: version, expectedRevision: 3 }),
+    (error) => error.code === 'ACTION_NOT_ALLOWED',
+  );
+  assert.equal(attempts.length, 1);
+  const selection = { kind: 'git', url, marketplace: otherBranch.directorySource.marketplace };
+  await manager.install({ source: selection });
+  assert.deepEqual(attempts[1], selection);
+});
+
+it('an unrecorded or local archive source can still be managed and explicitly replaced without a catalog update affordance', async () => {
+  const candidate = {
+    ...published,
+    version: '1.1.0',
+    compatibleReplacement: true,
+    packageDigest: digest('replacement'),
+  };
+  for (const provenance of [undefined, { kind: 'local-archive', packageName: published.packageName }]) {
+    const inventory = installedInventory();
+    if (provenance) inventory.packages[0].provenance = provenance;
+    else delete inventory.packages[0].provenance;
+    const attempts = [];
+    const manager = service({
+      inventory,
+      catalog: { candidates: [candidate], status: 'fresh', refreshedAt: 1 },
+      installer: {
+        install: async ({ request }) => {
+          attempts.push(request);
+          return { pluginId: published.pluginId, pluginInstanceId: 'pi_video' };
+        },
+      },
+    });
+    const detail = (await manager.get(published.pluginId)).plugin;
+    assert.equal(detail.actions.setEnabled, true);
+    assert.equal(detail.actions.install, false);
+    assert.equal(detail.source.kind, provenance?.kind ?? 'unknown');
+    await assert.rejects(
+      () => manager.update(published.pluginId, { expectedVersion: candidate.version, expectedRevision: 3 }),
+      (error) => error.code === 'ACTION_NOT_ALLOWED',
+    );
+    assert.equal(attempts.length, 0);
+    const explicit = {
+      source: { kind: 'catalog', catalogId: candidate.catalogId },
+      expectedVersion: candidate.version,
+      expectedDigest: candidate.packageDigest,
+    };
+    await manager.install(explicit);
+    assert.deepEqual(attempts, [explicit]);
+  }
+});
+
+it('keeps explicit catalog repair available for an incompatible legacy installation', async () => {
+  const release = { ...published, version: '1.1.0', updateRequiresValidation: true, packageDigest: digest('repair') };
+  const inventory = installedInventory();
+  const previous = inventory.packages[0];
+  previous.incompatibleManifest = previous.manifest;
+  previous.manifest = null;
+  delete previous.provenance;
+  const attempts = [];
+  const manager = service({
+    inventory,
+    catalog: { candidates: [release], status: 'fresh', refreshedAt: 1 },
+    installer: {
+      install: async ({ request }) => {
+        attempts.push(request);
+        return { pluginId: published.pluginId, pluginInstanceId: 'pi_video' };
+      },
+    },
+  });
+  assert.equal((await manager.get(published.pluginId)).plugin.actions.install, false);
+  const request = {
+    source: { kind: 'catalog', catalogId: release.catalogId },
+    expectedVersion: release.version,
+    expectedDigest: release.packageDigest,
+  };
+  await manager.install(request);
+  assert.deepEqual(attempts, [request]);
+});

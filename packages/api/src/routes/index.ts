@@ -98,7 +98,7 @@ export { summariesRoutes } from './summaries.js';
 export { tasksRoutes } from './tasks.js';
 export { threadBranchRoutes } from './thread-branch.js';
 export { threadCatsRoutes } from './thread-cats.js';
-export { threadsRoutes } from './threads.js';
+export { recordThreadSoftDelete, threadsRoutes } from './threads.js';
 export { tipTelemetryRoutes } from './tip-telemetry.js';
 export { toolUsageRoutes } from './tool-usage.js';
 export { ttsRoutes } from './tts.js';

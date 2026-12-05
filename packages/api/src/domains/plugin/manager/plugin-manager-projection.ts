@@ -172,6 +172,18 @@ function candidatePackage(
   );
 }
 
+/** One-click update requires the recorded installation source, not just a matching plugin ID. */
+export function candidateMatchesInstalledSource(
+  candidate: PluginManagerCatalogCandidate,
+  installed: PluginPackageRecord | undefined,
+): boolean {
+  const source = installed?.provenance;
+  if (!installed || installed.pluginId !== candidate.pluginId || source?.packageName !== candidate.packageName)
+    return false;
+  if (candidate.directorySource) return source?.kind === 'git' && source.url === candidate.directorySource.url;
+  return source?.kind === 'catalog' && source.catalogId === candidate.catalogId;
+}
+
 function candidateSource(
   candidate: PluginManagerCatalogCandidate,
   packageRecord: PluginPackageRecord | undefined,
@@ -194,7 +206,9 @@ function candidateSource(
       ...(provenance.dependencyClosure === undefined ? {} : { dependencyClosure: provenance.dependencyClosure }),
     };
   }
-  if (packageRecord && provenance?.kind !== 'catalog') {
+  if (provenance?.kind === 'catalog')
+    return { kind: 'catalog', catalogId: provenance.catalogId, packageName: provenance.packageName, trust: 'official' };
+  if (packageRecord) {
     // Display existing installations without inventing an admission source or changing their authority.
     return { kind: 'unknown', packageName: null, trust: 'unknown' };
   }
@@ -252,6 +266,7 @@ export function projectPluginManagerCatalogCandidate(
   candidate: PluginManagerCatalogCandidate,
   snapshot: PluginInventorySnapshot,
   overrides: PluginManagerProjectionOverrides = {},
+  updateSource: 'recorded' | 'ambiguous' | 'explicit' = 'recorded',
 ): PluginManagerListItem {
   const instance = snapshot.instances.find(
     (item) => item.pluginId === candidate.pluginId && item.lifecycleState === 'installed',
@@ -266,7 +281,11 @@ export function projectPluginManagerCatalogCandidate(
     overrides,
   );
 
+  const eligibleSource =
+    updateSource === 'explicit' ||
+    (updateSource === 'recorded' && candidateMatchesInstalledSource(candidate, packageRecord));
   const newerRelease =
+    eligibleSource &&
     (candidate.compatibleReplacement === true || candidate.updateRequiresValidation === true) &&
     packageRecord !== undefined &&
     sourceSemver.valid(candidate.version) !== null &&
@@ -279,7 +298,7 @@ export function projectPluginManagerCatalogCandidate(
     displayName: installedManifest?.name ?? packageRecord?.incompatibleManifest?.name ?? candidate.displayName,
     ...candidatePresentation(candidate, installedManifest),
     source: candidateSource(candidate, packageRecord),
-    availableVersion: candidate.version,
+    availableVersion: instance && !eligibleSource ? (packageRecord?.version ?? null) : candidate.version,
     installedVersion: packageRecord?.version ?? null,
     packageDigest: instance?.packageDigest ?? candidate.packageDigest,
     artifact,

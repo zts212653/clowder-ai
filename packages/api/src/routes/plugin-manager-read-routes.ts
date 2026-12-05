@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { PluginManagerPackageAssetError } from '../domains/plugin/index.js';
+import { createRequestStageTracker } from '../utils/request-stage-progress.js';
 import { pluginAccessError, requirePluginOwnerLocalAccess, requirePluginReadAccess } from './plugin-access-guards.js';
 import {
   invalidRequest,
@@ -17,7 +18,8 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     const access = requirePluginReadAccess(request, accessOptions);
     if ('error' in access) return pluginAccessError(reply, access);
     try {
-      return await options.manager.pdl();
+      // #2102: optional stage timeline surfaced through connection_diagnostic.
+      return await options.manager.pdl(createRequestStageTracker(request));
     } catch (error) {
       return sendManagerError(reply, error);
     }
@@ -28,7 +30,7 @@ export function registerPluginManagerReadRoutes(app: FastifyInstance, options: P
     const parsedId = pluginIdSchema.safeParse(request.params.pluginId);
     if (!parsedId.success) return invalidRequest(reply);
     try {
-      return await options.manager.pdlIndex(parsedId.data);
+      return await options.manager.pdlIndex(parsedId.data, createRequestStageTracker(request));
     } catch (error) {
       return sendManagerError(reply, error);
     }

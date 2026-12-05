@@ -23894,6 +23894,16 @@ pdl:
         - text: $.text
       ok: $.label
       danger: true
+    dlg.threadStorageTrash:
+      title: t:chat.threadStorageTrash.title
+      text:
+        - text: $.title
+        - t: chat.threadStorageTrash.recovery
+        - when: $.transcript
+          t: chat.threadStorageTrash.transcript
+        - when: $.worktrees
+          t: chat.threadStorageTrash.worktrees
+      ok: t:chat.threadStorageTrash.title
     dlg.routingRedirect:
       title: t:chat.routingRedirect.title
       text:

@@ -5,6 +5,14 @@ const log = createModuleLogger('plugin/package-staging');
 const failurePhases = new WeakMap<Error, string>();
 const STAGING_PHASES = ['copy', 'digest', 'preflight', 'list', 'extract', 'tree', 'seal'] as const;
 export type PackageStagingPhase = (typeof STAGING_PHASES)[number];
+// Manifest and cleanup are request progress; installer failure classification covers archive content.
+export type PackageLocatePhase = PackageStagingPhase | 'manifest' | 'cleanup';
+
+export interface PackageTreeSize {
+  directoriesVisited: number;
+  filesHashed: number;
+  bytesHashed: number;
+}
 
 export function recordPackageStagingPhase<T extends Error>(error: T, phase: string): T {
   failurePhases.set(error, phase);

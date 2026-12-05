@@ -401,11 +401,12 @@ export class TranscriptReader {
     catId: string,
     visitor: (event: TranscriptEvent) => void | Promise<void>,
     signal?: AbortSignal,
+    includeLive = false,
   ): Promise<ScanEventsResult> {
     signal?.throwIfAborted();
     const sessionDir = this.sessionDir(threadId, catId, sessionId);
-    const jsonlPath = join(sessionDir, 'events.jsonl');
-    let pending: boolean;
+    let jsonlPath = join(sessionDir, 'events.jsonl');
+    let pending = false;
     try {
       pending = await this.hasPendingSeal(sessionDir);
       if (pending) {
@@ -414,7 +415,14 @@ export class TranscriptReader {
         await stat(jsonlPath);
       }
     } catch {
-      return { present: false, eventCount: 0 };
+      if (!includeLive) return { present: false, eventCount: 0 };
+      pending = false;
+      jsonlPath = join(sessionDir, 'events.live.jsonl');
+      try {
+        await stat(jsonlPath);
+      } catch {
+        return { present: false, eventCount: 0 };
+      }
     }
 
     let eventCount = 0;

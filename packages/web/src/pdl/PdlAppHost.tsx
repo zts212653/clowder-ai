@@ -1761,15 +1761,46 @@ function ChatBinding({
         await patchThread(args.id || threadId, { [key]: args.v == null ? !t?.[key] : args.v === 'true' });
         return;
       }
-      case 'threadDelete':
+      case 'threadDelete': {
+        const id = args.id || threadId;
+        const lifecycle = '/api/threads/storage-lifecycle';
+        const owner = apiSessionIdentity.getSnapshot();
         try {
-          await request(`/api/threads/${encodeURIComponent(args.id || threadId)}`, { method: 'DELETE' });
+          const plan = await write<{
+            planId: string;
+            operationId?: string;
+            title: string | null;
+            transcript: boolean;
+            worktrees?: unknown[];
+          }>(lifecycle, { action: 'plan', intent: 'trash', threadId: id }).catch((error: unknown) => {
+            if (error instanceof Error && 'status' in error && error.status === 404) return null;
+            throw error;
+          });
+          if (apiSessionIdentity.getSnapshot() !== owner) return;
+          const confirmed = await window.clowderChat.confirm('threadStorageTrash', {
+            title: plan?.title ?? current.current.threads.find((thread) => thread.id === id)?.title,
+            transcript: plan?.transcript ?? false,
+            worktrees: plan?.worktrees?.length ?? 0,
+          });
+          if (!confirmed || apiSessionIdentity.getSnapshot() !== owner) return;
+          if (plan) {
+            await write(lifecycle, {
+              action: 'apply',
+              planId: plan.planId,
+              operationId: plan.operationId ?? plan.planId,
+              selectedIds: [],
+            });
+          } else {
+            await request(`/api/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+          }
         } finally {
           invalidateThreadAttentionPreferences();
           await refreshSidebarThreadSnapshot();
         }
-        if ((args.id || threadId) === threadId) pushThreadRouteWithHistory('default', window);
+        if (id === threadId && apiSessionIdentity.getSnapshot() === owner)
+          pushThreadRouteWithHistory('default', window);
         return;
+      }
       case 'reply':
         ui.current.reply = args.mid || null;
         if (message)

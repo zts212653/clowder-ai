@@ -383,7 +383,10 @@ export function extractClaudeUsage(e: Record<string, unknown>): TokenUsage {
     const value = creation?.[raw];
     if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) result[normalized] = value;
   }
-  if (typeof e.total_cost_usd === 'number') result.costUsd = e.total_cost_usd;
+  if (typeof e.total_cost_usd === 'number') {
+    result.costUsd = e.total_cost_usd;
+    result.costEstimated = false;
+  }
   if (typeof e.duration_ms === 'number') result.durationMs = e.duration_ms;
   if (typeof e.duration_api_ms === 'number') result.durationApiMs = e.duration_api_ms;
   if (typeof e.num_turns === 'number') result.numTurns = e.num_turns;

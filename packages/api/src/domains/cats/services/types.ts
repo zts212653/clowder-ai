@@ -143,6 +143,8 @@ export interface MessageMetadata {
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;
   provider: string;
   model: string;
+  /** Host-observed carrier for the invocation that reported usage. */
+  usageCarrier?: string;
   sessionId?: string;
   /**
    * F198 Bug #3: bg carrier surfaces the daemon's freshly-forked conversation
