@@ -1,4 +1,4 @@
-import type { ClientId } from '@cat-cafe/shared';
+import type { ClientId } from './hub-cat-editor.model';
 
 export function officialFirstPartyPluginMeta(ref?: string | null):
   | {
