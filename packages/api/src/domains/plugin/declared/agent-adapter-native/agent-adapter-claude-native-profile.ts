@@ -223,11 +223,10 @@ export async function prepareClaudeNativeProfileLease(
     request.command === 'claude' ? undefined : request.command,
   );
   if (!native) rejected('native executable is unavailable');
-  const directory =
-    process.platform === 'win32' && native.version === '2.1.335' ? windowsWorkingDirectory(working) : undefined;
+  const directory = native.supportsWindowsLocalProfile ? windowsWorkingDirectory(working) : undefined;
   const currentSettingsSources = async (checkSignal: AbortSignal) => {
     // Preserve the old strict profile boundary for other already supported CLI hashes.
-    const pinnedLocalProfile = process.platform !== 'win32' || native.version === '2.1.335';
+    const pinnedLocalProfile = process.platform !== 'win32' || native.supportsWindowsLocalProfile;
     const policy = await claudeNativeWorkspaceSettings(profile, working, pinnedLocalProfile, checkSignal);
     if (policy === 'profile_not_private') rejected('existing profile is not private');
     if (policy === 'workspace_unsafe' || ((policy === 'user' || policy === 'user_locked') && !pinnedLocalProfile))

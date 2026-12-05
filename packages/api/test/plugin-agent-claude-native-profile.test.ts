@@ -23,6 +23,7 @@ import {
 import * as nativeProfileTransport from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
 import { claudeNativeProfileArchiveDigest } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
 import { createClaudeV2CanaryTransport } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
+import { resolvePinnedClaudeExecutable } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-process.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
@@ -44,6 +45,19 @@ const execution = {
   threadId: 'private-thread',
   catId: 'private-role',
 };
+
+test(
+  'the configured Windows Claude executable passes the exact binary pin',
+  { skip: process.platform !== 'win32' || !executable },
+  async () => {
+    const verified = await resolvePinnedClaudeExecutable(signal, executable);
+    assert.ok(verified);
+    const nativeVersion = execFileSync(verified.executable, ['--version'], { encoding: 'utf8', timeout: 5_000 }).trim();
+    assert.equal(nativeVersion.split(' ')[0], verified.version);
+    assert.equal(verified.supportsWindowsLocalProfile, ['2.1.335', '2.1.337'].includes(verified.version));
+    await assert.rejects(resolvePinnedClaudeExecutable(signal, process.execPath), /native executable is not verified/);
+  },
+);
 
 function grant(path: string, rule: string) {
   execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'icacls.exe'), [path, '/grant:r', rule], {

@@ -33,9 +33,19 @@ import {
 } from './agent-adapter-platform-process.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
-const executableVersions = new Map([
-  ['2d475c75332dfeb351a5b3596afdef2d9c9a221364b8c975c52bf350a3f62886', '2.1.334'],
-  ['4aae08c238a535bc3671ef0d0745a18dafe5f237c008b33bbb48b7b27bfecd49', '2.1.335'],
+const executablePins = new Map([
+  [
+    '2d475c75332dfeb351a5b3596afdef2d9c9a221364b8c975c52bf350a3f62886',
+    { version: '2.1.334', supportsWindowsLocalProfile: false },
+  ],
+  [
+    '4aae08c238a535bc3671ef0d0745a18dafe5f237c008b33bbb48b7b27bfecd49',
+    { version: '2.1.335', supportsWindowsLocalProfile: true },
+  ],
+  [
+    '22c67de30d21ccd540329b9c81d045f023338be79ebfbce700be8656bae44a9a',
+    { version: '2.1.337', supportsWindowsLocalProfile: true },
+  ],
 ]);
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
@@ -164,16 +174,16 @@ export async function resolvePinnedClaudeExecutable(signal: AbortSignal, command
     if (!info?.isFile()) rejected('native executable is not verified');
     const version = await probeCliVersion(executable, signal);
     if (!version) rejected('native executable version is not verified');
-    return { executable, version };
+    return { executable, version, supportsWindowsLocalProfile: false };
   }
   const entry = /\.cmd$/i.test(selected) ? resolveCmdShimScript(selected) : selected;
   if (!entry || !isAbsolute(entry) || !/\.exe$/i.test(entry)) rejected('native executable is not verified');
   const executable = await realpath(entry);
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(executable, { signal })) hash.update(chunk);
-  const version = executableVersions.get(hash.digest('hex'));
-  if (!version) rejected('native executable is not verified');
-  return { executable, version };
+  const pin = executablePins.get(hash.digest('hex'));
+  if (!pin) rejected('native executable is not verified');
+  return { executable, ...pin };
 }
 
 export async function inspectPinnedClaudeExecutable(signal: AbortSignal) {
