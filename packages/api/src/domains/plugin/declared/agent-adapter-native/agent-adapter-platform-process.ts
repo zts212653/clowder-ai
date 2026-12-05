@@ -158,6 +158,9 @@ export function createUnixProviderHost(dataDir = resolveCatCafeDataRoot()): Wind
       createdAt: 0,
     } as WindowsProviderHost['job'],
     dataDir,
+    async holdWorkingDirectory() {
+      throw new Error('unix_provider_host_working_directory_hold_unsupported');
+    },
     launch(plan) {
       if (child) throw new Error('unix_provider_host_already_launched');
       const supervised = buildUnixSupervisedSpawnPlan(plan.command, plan.args, {
