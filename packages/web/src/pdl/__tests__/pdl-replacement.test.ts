@@ -63,6 +63,7 @@ function replacementContext() {
     plugOn: (key: string) => key === 'test-picker',
     renderForget: () => {},
     treeMatch: () => {},
+    store: { get: (_key: string, fallback: unknown) => fallback, set: () => {} },
     themeDefault: () => 'default',
     themeStart,
     viewState: () => '',
