@@ -379,6 +379,34 @@ export class SessionSealer implements ISessionSealer {
     return count;
   }
 
+  /** Finish a previously partial archive without repeating the terminal transition or its hooks. */
+  async recoverPendingTranscript(sessionId: string): Promise<boolean> {
+    const record = await this.store.get(sessionId);
+    if (!this.transcriptWriter || record?.status !== 'sealed' || record.sealedAt === undefined) return false;
+    await withTimeout(
+      this.flushTranscript(record, record.sealedAt),
+      this.options.finalizeTimeoutMs ?? FINALIZE_TIMEOUT_MS,
+    );
+    return true;
+  }
+
+  private async flushTranscript(record: SessionRecord, now: number) {
+    return this.transcriptWriter?.flush(
+      {
+        sessionId: record.id,
+        threadId: record.threadId,
+        catId: record.catId,
+        ...(record.cliSessionId ? { cliSessionId: record.cliSessionId } : {}),
+        seq: record.seq,
+      },
+      {
+        createdAt: record.createdAt,
+        sealedAt: now,
+        ...(record.sealReason ? { sealReason: record.sealReason } : {}),
+      },
+    );
+  }
+
   /**
    * Returns true if all best-effort steps succeeded, false if any threw.
    * Callers use this to decide whether to emit SEAL_FINALIZED (clean) or log partial.
@@ -389,20 +417,7 @@ export class SessionSealer implements ISessionSealer {
     // Phase C: Flush transcript + index + extractive digest
     if (this.transcriptWriter) {
       try {
-        await this.transcriptWriter.flush(
-          {
-            sessionId: record.id,
-            threadId: record.threadId,
-            catId: record.catId,
-            ...(record.cliSessionId ? { cliSessionId: record.cliSessionId } : {}),
-            seq: record.seq,
-          },
-          {
-            createdAt: record.createdAt,
-            sealedAt: now,
-            ...(record.sealReason ? { sealReason: record.sealReason } : {}),
-          },
-        );
+        await this.flushTranscript(record, now);
       } catch {
         clean = false;
         // best-effort: transcript flush failure doesn't prevent sealing

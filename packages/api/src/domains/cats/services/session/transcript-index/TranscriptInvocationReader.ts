@@ -50,7 +50,8 @@ export class TranscriptInvocationReader {
       signal?.throwIfAborted();
       // Session rollover seals metadata atomically; transcript publication is a separate owner boundary.
       const includeLive =
-        session.status !== 'sealed' || !(await this.reader.hasTranscript(session.id, session.threadId, session.catId));
+        session.status !== 'sealed' ||
+        !(await this.reader.hasCompleteArchive(session.id, session.threadId, session.catId));
       const snapshot =
         includeLive && this.writer
           ? await this.writer.readBufferedSnapshot({
@@ -164,7 +165,10 @@ export class TranscriptInvocationReader {
     signal?: AbortSignal,
   ): Promise<InvocationReadPage> {
     signal?.throwIfAborted();
-    if (session.status === 'sealed' && (await this.reader.hasTranscript(session.id, session.threadId, session.catId))) {
+    if (
+      session.status === 'sealed' &&
+      (await this.reader.hasCompleteArchive(session.id, session.threadId, session.catId))
+    ) {
       return this.reader.readEvents(
         session.id,
         session.threadId,

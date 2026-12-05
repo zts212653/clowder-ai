@@ -67,7 +67,7 @@ describe('TranscriptWriter', () => {
       writer.appendEvent(SESSION_INFO, { type: 'assistant', content: [{ type: 'text', text: 'A' }] });
       writer.appendEvent(SESSION_INFO, { type: 'user', content: [{ type: 'text', text: 'B' }] });
 
-      const events = writer.getBufferedEvents(SESSION_INFO.sessionId);
+      const events = await writer.readActiveEvents(SESSION_INFO);
       assert.equal(events[0].eventNo, 0);
       assert.equal(events[1].eventNo, 1);
     });
@@ -167,7 +167,7 @@ describe('TranscriptWriter', () => {
       const writer = await createWriter();
       writer.appendEvent(SESSION_INFO, { type: 'text', content: `${'a'.repeat(1199)}😼tail` }, 'unicode-inv');
       writer.appendEvent(SESSION_INFO, { type: 'error', error: `${'e'.repeat(499)}🐾tail` }, 'unicode-inv');
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, { createdAt: 1000, sealedAt: 2000 });
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, { createdAt: 1000, sealedAt: 2000 });
       assert.equal(digest.recentMessages.length, 1);
       assert.ok(digest.recentMessages[0].content.isWellFormed());
       assert.equal(digest.recentMessages[0].content, 'a'.repeat(1199));
@@ -184,7 +184,7 @@ describe('TranscriptWriter', () => {
         content: [{ type: 'text', text: 'I will edit the file' }],
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -217,7 +217,7 @@ describe('TranscriptWriter', () => {
         input: { file_path: '/src/baz.ts' },
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -242,7 +242,7 @@ describe('TranscriptWriter', () => {
         input: { file_path: '/src/bar.ts' },
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -262,7 +262,7 @@ describe('TranscriptWriter', () => {
         content: 'File not found: /src/missing.ts',
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -282,7 +282,7 @@ describe('TranscriptWriter', () => {
         'inv-1',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -308,7 +308,7 @@ describe('TranscriptWriter', () => {
         'inv-2',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -335,7 +335,7 @@ describe('TranscriptWriter', () => {
       );
       writer.appendEvent(SESSION_INFO, { type: 'text', content: 'Continuing with another path.' }, 'inv-domain');
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -363,7 +363,7 @@ describe('TranscriptWriter', () => {
       );
       writer.appendEvent(SESSION_INFO, { type: 'text', content: 'A later invocation succeeded.' }, 'inv-success');
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -390,7 +390,7 @@ describe('TranscriptWriter', () => {
         'inv-chronology',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -430,7 +430,7 @@ describe('TranscriptWriter', () => {
         timestamp: Date.now(),
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -473,7 +473,7 @@ describe('TranscriptWriter', () => {
         content: [{ type: 'text', text: '@opus\n请继续 merge-gate。' }],
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -510,7 +510,7 @@ describe('TranscriptWriter', () => {
         'inv-replace',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -546,7 +546,7 @@ describe('TranscriptWriter', () => {
         'inv-route',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -574,7 +574,7 @@ describe('TranscriptWriter', () => {
         'inv-leak',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -616,7 +616,7 @@ describe('TranscriptWriter', () => {
         'inv-split-leak',
       );
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
@@ -652,7 +652,7 @@ describe('TranscriptWriter', () => {
         timestamp: Date.now(),
       });
 
-      const digest = writer.generateExtractiveDigest(SESSION_INFO, {
+      const digest = await writer.generateExtractiveDigest(SESSION_INFO, {
         createdAt: 1000,
         sealedAt: 2000,
       });
