@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { withFrozenDependencyResolution } from './frozen-dependency-resolution.mjs';
 
 const tools = createRequire(import.meta.url);
@@ -157,16 +159,44 @@ export function bundleDesktopAgentHooks(apiRoot) {
 }
 
 /** Keep the original dist tree for workers, dynamic paths and unbundled tooling. */
-export async function bundleDesktopApi(apiRoot) {
-  return withFrozenDependencyResolution(path.dirname(fs.realpathSync(apiRoot)), () => bundleApi(apiRoot));
+export async function bundleDesktopApi(apiRoot, { includeWindowsJobInterop = false } = {}) {
+  return withFrozenDependencyResolution(path.dirname(fs.realpathSync(apiRoot)), () =>
+    bundleApi(apiRoot, includeWindowsJobInterop),
+  );
 }
 
-async function bundleApi(apiRoot) {
+async function bundleApi(apiRoot, includeWindowsJobInterop) {
   const receipt = await bundleEntrypoint(apiRoot, 'index.js', 'index.desktop.js', bundledDependencies);
   if (fs.existsSync(path.join(apiRoot, 'dist/agent-hooks/index.js')))
     receipt.agentHooks = await bundleDesktopAgentHooks(apiRoot);
+  if (includeWindowsJobInterop) {
+    const { WINDOWS_JOB_INTEROP_SOURCE, WINDOWS_JOB_INTEROP_DLL } = await import(
+      pathToFileURL(path.join(apiRoot, 'dist/utils/windows-job-native.js')).href
+    );
+    const asset = `dist/${WINDOWS_JOB_INTEROP_DLL}`;
+    const dll = path.join(apiRoot, asset);
+    const source = path.join(path.dirname(dll), 'ClowderJobInterop.cs');
+    const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
+    fs.mkdirSync(path.dirname(dll), { recursive: true });
+    fs.writeFileSync(source, WINDOWS_JOB_INTEROP_SOURCE);
+    try {
+      execFileSync(compiler, ['/nologo', '/target:library', `/out:${dll}`, source], { windowsHide: true });
+    } finally {
+      fs.unlinkSync(source);
+    }
+    const bytes = fs.readFileSync(dll);
+    receipt.windowsJobInterop = {
+      asset,
+      bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  }
   fs.writeFileSync(path.join(apiRoot, 'dist/desktop-bundle.json'), JSON.stringify(receipt));
   return receipt;
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]))
-  console.log(JSON.stringify(await bundleDesktopApi(path.resolve(process.argv[2]))));
+  console.log(
+    JSON.stringify(
+      await bundleDesktopApi(path.resolve(process.argv[2]), { includeWindowsJobInterop: process.platform === 'win32' }),
+    ),
+  );

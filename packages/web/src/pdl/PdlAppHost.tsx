@@ -106,6 +106,7 @@ import { initSidebarWidth, useSidebarStore } from '@/stores/sidebarStore';
 import { useToastStore } from '@/stores/toastStore';
 import { API_URL, apiFetch } from '@/utils/api-client';
 import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
+import { createBrowserUuid } from '@/utils/browser-uuid';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
 import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import { invalidateThreadAttentionPreferences } from '@/utils/thread-attention-invalidation';
@@ -1125,6 +1126,7 @@ function ChatBinding({
     [speech.state, speech.activeMessageId],
   );
   const [engineMounted, setEngineMounted] = useState(false);
+  const [startupFailureId, setStartupFailureId] = useState<string | null>(null);
   useBrakeBindings(engineMounted);
   useConsoleCommandBindings(engineMounted);
   useEffect(() => {
@@ -2548,12 +2550,19 @@ function ChatBinding({
   ]);
   useEffect(() => {
     let active = true;
-    void mountChat(port.current).then(() => {
-      if (active) {
+    void mountChat(port.current)
+      .then(() => {
+        if (!active) return;
         window.clowderChat.update(port.current);
         setEngineMounted(true);
-      }
-    });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        const id = 'PDL-' + createBrowserUuid();
+        const details = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        console.error(`[clowder:renderer-fatal] ${id} ${details}`);
+        setStartupFailureId(id);
+      });
     return () => {
       active = false;
     };
@@ -2595,6 +2604,27 @@ function ChatBinding({
     },
     [publishData],
   );
+  if (startupFailureId) {
+    return (
+      <main className="fixed inset-0 z-50 grid place-items-center overflow-auto bg-cafe-surface p-6 text-cafe-black">
+        <section role="alert" aria-labelledby="pdl-startup-heading" className="w-full max-w-sm space-y-4">
+          <h1 id="pdl-startup-heading" className="text-xl font-semibold">
+            会话界面加载失败
+          </h1>
+          <p className="text-sm text-cafe-secondary">重新加载后将回到当前页面。</p>
+          <button
+            type="button"
+            className="rounded-lg bg-cafe-accent px-4 py-2 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cafe-accent"
+            onClick={() => window.location.reload()}
+          >
+            重新加载界面
+          </button>
+          <p className="break-all font-mono text-xs text-cafe-muted">错误编号 {startupFailureId}</p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <ComposerInputBinding

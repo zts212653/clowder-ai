@@ -31,7 +31,7 @@ class UpdateManager {
   constructor(deps) {
     this._d = deps;
     this._updatesDir = dl.updatesDir(deps.userDataRoot);
-    this._settingsPath = path.join(deps.userDataRoot, 'update-settings.json');
+    this._settingsPath = checker.desktopSettingsPath(deps.userDataRoot);
     this._installFlow = new UpdateInstallFlow(deps, this._updatesDir);
     this._setInterval = deps.setInterval || setInterval;
     this._clearInterval = deps.clearInterval || clearInterval;

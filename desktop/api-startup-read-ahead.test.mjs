@@ -112,7 +112,7 @@ test('a junction cannot redirect a program hint into an external HOME', () =>
     }
   }));
 
-test('two readers and a time budget bound speculative I/O, with no new reads after expiry', () =>
+test('four readers and a time budget bound speculative I/O, with no new reads after expiry', () =>
   fixture(async (f) => {
     f.record.files = Array.from({ length: 8 }, (_, i) => ({ relative: `node_modules/witness/dep${i}.js`, bytes: 1 }));
     for (const file of f.record.files) await fs.writeFile(path.join(f.root, file.relative), '1');
@@ -137,7 +137,7 @@ test('two readers and a time budget bound speculative I/O, with no new reads aft
     };
     const result = await readAheadApi(f.entry, { io, budgetMs: 40 });
     assert.equal(result.status, 'budget');
-    assert.equal(peak, 2);
+    assert.equal(peak, 4);
     const callsAtExpiry = calls;
     await new Promise((resolve) => setTimeout(resolve, 120));
     assert.equal(calls, callsAtExpiry);

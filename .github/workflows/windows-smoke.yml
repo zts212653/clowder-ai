@@ -34,6 +34,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Operator CLI tests on Windows
+        run: pnpm --filter @cat-cafe/operator-cli test
       - name: Worktree quarantine, private archive and restore on Windows
         run: >-
           node --test --test-timeout=120000
@@ -106,6 +108,14 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --test --test-timeout=60000
           test/windows-job-execution-link-lifecycle.test.js
+      - name: Task handoff queue progress and Stop on Windows
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-concurrency=1 --test-timeout=60000
+          test/task-handoff-queue-liveness.test.js
+          test/stop-private-backlog.test.js
+          test/stop-private-boundaries.test.js
       - name: Codex final environment regressions
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -133,6 +143,15 @@ jobs:
           packages/api/test/memory/secret-scanner-review.test.js
           packages/api/test/memory/secret-scanner-collection.test.js
           packages/api/test/memory/collection-index-builder-security.test.js
+      - name: Windows transcript retention, file sharing and sealing
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          node --test --test-concurrency=1 --test-timeout=180000
+          test/transcript-live-append.test.js
+          test/transcript-live-append-failures.test.js
+          test/transcript-reader.test.js
+          test/transcript-seal-late-appends.test.js
+          test/transcript-seal-read-race.test.js
       - name: Managed Codex layout link diagnostic
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -210,6 +229,7 @@ jobs:
           desktop/configure-client-homes.test.js
           desktop/build-release-policy.test.js
           desktop/service-manager.test.js
+          desktop/desktop-log-writer.test.js
           desktop/windows-user-path.test.js
           desktop/post-install-profile.test.js
           desktop/frozen-runtime-export.test.mjs
