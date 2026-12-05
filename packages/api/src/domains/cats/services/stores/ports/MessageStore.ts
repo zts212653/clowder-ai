@@ -131,7 +131,7 @@ export const COORDINATION_TERMINAL_SCAN_PAGE_SIZE = 100;
 
 export interface ThreadMessageReadOptions {
   /** Select artifact hash fields, omitting named top-level payloads; contentBlocks and extra are not trimmed. */
-  artifactProjection?: boolean;
+  artifactProjection?: boolean | 'with-content';
   /** Internal recipient history: omit top-level bodies and contentBlocks; retain sender/visibility inputs and full extra. */
   recipientProjection?: boolean;
   /** Include queued cat-authored speech that is already published to the timeline. */
@@ -327,12 +327,20 @@ export interface StoredMessage {
   metadata?: MessageMetadata;
   /** F022+F052+F098-C1+F153-F: Extensible extra data (rich blocks, stream metadata, cross-post origin, explicit targets, tracing pointers) */
   extra?: {
+    /** Server-captured protected-title revision when this user message was accepted; immutable on replay. */
+    userTitleRevisionAtRequest?: number;
     watcher?: { kind: 'nudge'; sourceInvocationId: string; sourceMessageId: string; watcherInvocationId: string };
     /** Authenticated cloud-return scope, never a replacement for native delivery history. */
     cloudBridgeReturn?: import('@cat-cafe/shared').CloudBridgeReturnV1;
     /** F167: one authenticated immutable ordinary Task handoff, recovered by the existing Queue. */
     taskHandoff?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').OrdinaryTaskHandoffRequest;
     taskHandoffInvalid?: true;
+    /** Host receipt binding a previously accepted Stop to this handoff source. */
+    taskHandoffStopAcceptedAt?: number;
+    /** Exact withdrawal disposition for this one handoff source. */
+    taskHandoffWithdrawn?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskHandoffWithdrawal;
+    /** Owner-confirmed recovery source and previous execution retained in history. */
+    taskManualRecovery?: import('../../../../ball-custody/OrdinaryTaskHandoffContract.js').TaskManualRecoveryRecord;
     /** Immutable parameter digest for the human Task assignment source. */
     taskAssignmentRequestDigest?: string;
     /** Read-only pre-plugin Host receipt; new admission belongs to the plugin Task controller. */
@@ -2302,6 +2310,11 @@ export interface IMessageStore {
     scanLimit: number,
     options?: Pick<ThreadMessageReadOptions, 'includeQueuedCatMessages' | 'artifactProjection'>,
   ): BoundedOwnerMessagePage | Promise<BoundedOwnerMessagePage>;
+  /** An already warmed candidate snapshot, or a receipt that preparation is underway. */
+  getRecentOwnerWorkCandidates?(
+    userId: string,
+    onReady?: () => void,
+  ): Promise<{ messages: readonly StoredMessage[]; complete: boolean }> | 'pending' | undefined;
   getByThread(
     threadId: string,
     limit?: number,

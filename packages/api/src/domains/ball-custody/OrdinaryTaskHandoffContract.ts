@@ -41,6 +41,45 @@ const ref = z.string().min(1).max(300);
 const execution = z
   .object({ invocationId: ref, parentInvocationId: ref, catId: ref, threadId: ref, sourceMessageId: ref.nullable() })
   .strict();
+const isolation = z
+  .object({
+    newWorkspaceRoot: z.string().min(1),
+    oldWorkspaceRoots: z.array(z.string().min(1)).min(1),
+    snapshotRef: z.string().min(1),
+  })
+  .strict();
+export const taskManualRecoveryInputSchema = z
+  .object({
+    expectedOwnerRevision: z.number().int().nonnegative(),
+    executionRef: execution,
+    targetCatId: ref,
+    reason: z.string().min(1).max(1000),
+    clientMessageId: z.string().min(1).max(200),
+    isolation,
+  })
+  .strict();
+export const taskManualRecoveryRecordSchema = taskManualRecoveryInputSchema
+  .pick({ expectedOwnerRevision: true, targetCatId: true, reason: true, isolation: true })
+  .extend({
+    v: z.literal(1),
+    taskId: ref,
+    oldExecutionRef: execution,
+    operatorUserId: ref,
+    at: z.number().nonnegative(),
+  });
+export const taskHandoffWithdrawnSchema = z
+  .object({
+    v: z.literal(1),
+    sourceMessageId: ref,
+    taskId: ref,
+    targetCatId: ref,
+    operatorUserId: ref,
+    reason: z.string().min(1),
+    at: z.number().nonnegative(),
+  })
+  .strict();
+export type TaskManualRecoveryRecord = z.infer<typeof taskManualRecoveryRecordSchema>;
+export type TaskHandoffWithdrawal = z.infer<typeof taskHandoffWithdrawnSchema>;
 export const ordinaryTaskHandoffRequestSchema = z
   .object({
     v: z.literal(1),

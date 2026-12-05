@@ -125,9 +125,11 @@ vi.mock('@/utils/api-client', () => ({
 
 vi.mock('@/utils/sidebar-thread-snapshot', () => ({
   invalidateSidebarProjection: () => mockRefreshSidebarThreadSnapshot(),
+  scheduleSidebarBackgroundInvalidation: () => mockRefreshSidebarThreadSnapshot(),
 }));
 
 import { configureDebug } from '@/debug/invocationEventDebug';
+import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { type SocketCallbacks, useSocket } from '../useSocket';
 
 function HookWrapper({ callbacks, threadId }: { callbacks: SocketCallbacks; threadId: string }) {
@@ -301,18 +303,30 @@ describe('useSocket reconnect catch-up (#276 intake)', () => {
       expect(mockRefreshSidebarThreadSnapshot).not.toHaveBeenCalled();
     });
 
-    it('invalidates the canonical sidebar snapshot when the document becomes visible', () => {
+    it.each([
+      { state: 'canonical', hasCanonicalSnapshot: true, readFailed: false },
+      { state: 'pending', hasCanonicalSnapshot: false, readFailed: false },
+      { state: 'failed refresh', hasCanonicalSnapshot: true, readFailed: true },
+    ])('does not schedule a second sidebar recovery on visibility change with $state data', ({
+      hasCanonicalSnapshot,
+      readFailed,
+    }) => {
+      useSidebarProjectionStore.setState({ hasCanonicalSnapshot, readFailed });
       const callbacks: SocketCallbacks = { onMessage: vi.fn(), onIntentMode: vi.fn() };
-      act(() => {
-        root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-1' }));
-      });
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      try {
+        act(() => {
+          root.render(React.createElement(HookWrapper, { callbacks, threadId: 'thread-1' }));
+        });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 
-      act(() => {
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
 
-      expect(mockRefreshSidebarThreadSnapshot).toHaveBeenCalledTimes(1);
+        expect(mockRefreshSidebarThreadSnapshot).not.toHaveBeenCalled();
+      } finally {
+        useSidebarProjectionStore.getState().resetForOwner();
+      }
     });
   });
 

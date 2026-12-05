@@ -81,6 +81,93 @@ describe('RedisTurnExecutionStore', { skip: redisIsolationSkipReason(REDIS_URL) 
     store = new RedisTurnExecutionStore(redis);
   });
 
+  test('ACP teardown binds to the exact execution and the first write survives a reopened store', async () => {
+    const invocationId = 'acp-carrier-turn';
+    const input = runningInput({ invocationId, providerLifecycleTracked: true });
+    await store.createRunning(input);
+    assert.equal(await store.markProviderStarted(invocationId, 110), true);
+    const before = (
+      await store.transitionTerminal(invocationId, {
+        status: 'interrupted',
+        terminalReason: 'process_restart',
+        endedAt: 120,
+      })
+    ).record;
+    const { parentInvocationId, threadId, userId, catId, startedAt } = input;
+    const proof = {
+      v: 1,
+      kind: 'acp_child_exit',
+      execution: { invocationId, parentInvocationId, threadId, userId, catId, startedAt },
+      leaseId: 'first-lease',
+      carrierGeneration: 'first-carrier',
+      hostGeneration: 'api:70:99',
+      carrierStartedAt: 115,
+      exitedAt: 130,
+      code: null,
+      signal: 'SIGTERM',
+    };
+    for (const [field, different] of [
+      ['parentInvocationId', 'different-parent'],
+      ['userId', 'different-tenant'],
+      ['startedAt', 99],
+    ]) {
+      await assert.rejects(
+        store.recordProviderTeardown(invocationId, 130, {
+          ...proof,
+          execution: { ...proof.execution, [field]: different },
+        }),
+        /invalid exact provider teardown/,
+      );
+      assert.deepEqual(await store.get(invocationId), before);
+    }
+    await store.recordProviderTeardown(invocationId, 130, proof);
+    await store.recordProviderTeardown(invocationId, 140, { ...proof, leaseId: 'replayed-lease', exitedAt: 140 });
+    const reopened = new RedisTurnExecutionStore(redis);
+    assert.deepEqual(await reopened.get(invocationId), {
+      ...before,
+      providerTeardownAt: 130,
+      providerTeardownEvidence: proof,
+    });
+  });
+
+  test('a later ACP exit cannot replace a legacy teardown timestamp or attach evidence to it', async () => {
+    const input = runningInput({ invocationId: 'legacy-teardown', providerLifecycleTracked: true });
+    const { invocationId, parentInvocationId, threadId, userId, catId, startedAt } = input;
+    await store.createRunning(input);
+    assert.equal(await store.markProviderStarted(invocationId, 110), true);
+    await store.recordProviderTeardown(invocationId, 120);
+    await store.transitionTerminal(invocationId, {
+      status: 'interrupted',
+      terminalReason: 'process_restart',
+      endedAt: 125,
+    });
+    const before = await store.get(invocationId);
+    const proof = {
+      v: 1,
+      kind: 'acp_child_exit',
+      execution: { invocationId, parentInvocationId, threadId, userId, catId, startedAt },
+      leaseId: 'later-lease',
+      carrierGeneration: 'later-carrier',
+      hostGeneration: 'api:70:99',
+      carrierStartedAt: 115,
+      exitedAt: 130,
+      code: null,
+      signal: 'SIGTERM',
+    };
+    await store.recordProviderTeardown(invocationId, 120, { ...proof, exitedAt: 120 });
+    await assert.rejects(store.recordProviderTeardown(invocationId, 140, proof), /invalid exact provider teardown/);
+    const conflict = await store.recordProviderTeardown(invocationId, 130, proof).then(
+      () => null,
+      (error) => error,
+    );
+    const reopened = new RedisTurnExecutionStore(redis);
+    const after = await reopened.get(invocationId);
+    assert.deepEqual(after, before);
+    assert.equal(after.providerTeardownAt, 120);
+    assert.equal(after.providerTeardownEvidence, undefined);
+    assert.match(conflict?.message ?? '', /invalid exact provider teardown/);
+  });
+
   test('F337: recent settled turns read newest first, per thread, for the owner only', async () => {
     const settle = async (invocationId, threadId, userId, at) => {
       await store.createRunning(

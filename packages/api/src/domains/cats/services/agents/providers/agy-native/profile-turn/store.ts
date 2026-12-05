@@ -24,12 +24,14 @@ export interface ProfileTurnOwner {
   readonly runHome?: string;
   readonly preparation?: boolean;
   readonly windowsJob?: ProfileTurnWindowsJob;
+  readonly windowsCarrierJobs?: readonly ProfileTurnWindowsJob[];
 }
 
 export interface AgyNativeTurnScope {
   readonly conversationId?: string;
   readonly runHome?: string;
   readonly preparation?: boolean;
+  readonly trackWindowsCarrierJobs?: boolean;
 }
 
 export class AgyNativeProfileBusyError extends Error {}
@@ -108,6 +110,20 @@ export function retireOrphanCredentials(home: string, accountHome: string): void
   }
 }
 
+function isProfileTurnWindowsJob(job: unknown): job is ProfileTurnWindowsJob {
+  return (
+    typeof job === 'object' &&
+    job !== null &&
+    'jobName' in job &&
+    typeof job.jobName === 'string' &&
+    isClowderJobName(job.jobName) &&
+    'sessionId' in job &&
+    typeof job.sessionId === 'number' &&
+    Number.isSafeInteger(job.sessionId) &&
+    job.sessionId >= 0
+  );
+}
+
 export function parseNativeTurnOwner(raw: string, home: string): ProfileTurnOwner {
   const owner = JSON.parse(raw) as ProfileTurnOwner;
   if (!owner.identity?.startedAt || !Number.isSafeInteger(owner.identity.pid) || !owner.dataRoot)
@@ -118,14 +134,9 @@ export function parseNativeTurnOwner(raw: string, home: string): ProfileTurnOwne
   )
     throw new Error('Native conversation lease has an invalid run directory');
   if (
-    owner.windowsJob !== undefined &&
-    (typeof owner.windowsJob !== 'object' ||
-      owner.windowsJob === null ||
-      typeof owner.windowsJob.jobName !== 'string' ||
-      !isClowderJobName(owner.windowsJob.jobName) ||
-      typeof owner.windowsJob.sessionId !== 'number' ||
-      !Number.isSafeInteger(owner.windowsJob.sessionId) ||
-      owner.windowsJob.sessionId < 0)
+    (owner.windowsJob !== undefined && !isProfileTurnWindowsJob(owner.windowsJob)) ||
+    (owner.windowsCarrierJobs !== undefined &&
+      (!Array.isArray(owner.windowsCarrierJobs) || !owner.windowsCarrierJobs.every(isProfileTurnWindowsJob)))
   )
     throw new Error('Native profile lease has invalid Windows job ownership evidence');
   return owner;

@@ -23,6 +23,10 @@ const schema = z
     catId: z.string().min(1).optional(),
     scope: z.enum(['cat', 'family', 'local']),
     includeOverrides: z.boolean().optional(),
+    expectedNativeIdentity: z
+      .object({ userId: z.string().min(1), workspaceId: z.string().min(1) })
+      .strict()
+      .optional(),
     previewToken: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -48,7 +52,8 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
       app.post(`/api/accounts/:profileId/${tool}/binding/${action}`, async (request, reply) => {
         if (!resolveUserId(request)) return reply.code(401).send({ error: 'Identity required' });
         const parsed = schema.safeParse(request.body);
-        if (!parsed.success) return reply.code(400).send({ error: 'Invalid binding request' });
+        if (!parsed.success || (tool !== 'codex' && parsed.data.expectedNativeIdentity))
+          return reply.code(400).send({ error: 'Invalid binding request' });
         const root = await resolveAccountProjectRoot(parsed.data.projectPath);
         if (!root) return reply.code(400).send({ error: 'Invalid project path' });
         const { profileId } = request.params as { profileId: string };
@@ -57,6 +62,7 @@ export function registerCodexBindingRoutes(app: FastifyInstance): void {
           catId: parsed.data.catId,
           scope: parsed.data.scope,
           includeOverrides: parsed.data.includeOverrides,
+          expectedNativeIdentity: parsed.data.expectedNativeIdentity,
         };
         try {
           // Account persistence follows the workspace; member mutations follow /api/cats.

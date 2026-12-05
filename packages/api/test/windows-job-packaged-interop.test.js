@@ -21,7 +21,7 @@ test('only a desktop receipt declaring the DLL selects packaged interop for adop
     copyFileSync(new URL('../dist/utils/windows-job-native.js', import.meta.url), native);
     const { jobOwnerScript, jobQueryScript } = await import(pathToFileURL(native).href);
     for (const script of [
-      jobQueryScript(jobName),
+      jobQueryScript([jobName]),
       jobOwnerScript({ jobName, targetPid: 1, expectedScript: 'host.js', ownerRecordPath: 'owner.json' }),
     ]) {
       if (hasInterop) {

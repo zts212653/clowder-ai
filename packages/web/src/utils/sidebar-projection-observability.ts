@@ -12,7 +12,10 @@ const counters: SidebarProjectionCounters = {
   legacyThreadListIdbWriteCount: 0,
 };
 
-function emit(stage: 'client_apply' | 'idb_write', fields: Record<string, unknown>): void {
+function emit(
+  stage: 'client_apply' | 'idb_write' | 'background_invalidation_batch',
+  fields: Record<string, unknown>,
+): void {
   console.info('[F297] Sidebar projection trace', {
     feature: 'F297',
     measurement: 'sidebar_snapshot_client',
@@ -20,6 +23,13 @@ function emit(stage: 'client_apply' | 'idb_write', fields: Record<string, unknow
     ...fields,
     ...counters,
   });
+}
+
+export function recordSidebarInvalidationBatch(
+  scope: 'startup' | 'full',
+  eventCounts: ReadonlyMap<string, number>,
+): void {
+  emit('background_invalidation_batch', { scope, eventCounts: Object.fromEntries(eventCounts) });
 }
 
 export function recordSidebarClientApply(rowCount: number, durationMs: number): void {

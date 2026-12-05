@@ -57,6 +57,28 @@ function navShell(o) {
   return '<aside class="nav' + (cls ? ' ' + cls : '') + '"' + regionAttrs('nav') + ' aria-label="' + o.label + '">' + '<div class="nav-head">' + head + '</div>' + status + '<div class="nav-scroll scroll"' + (o.scrollId ? ' id="' + o.scrollId + '"' : '') + '>' + o.body + '</div>' + (cafe ? sidebarEarlierControl() : '') + (o.foot ? '<div class="nav-foot">' + o.foot + '</div>' : '') +
     resizeHandle({ which: 'nav', side: 'end', label: tc('frame.navResize'), tip: tc('frame.navResizeTip'), now: Math.round(RESIZERS.nav.width()), min: Math.round(RESIZERS.nav.min), max: Math.round(RESIZERS.nav.max()) }) + '</aside>';
 }
+/* 等同一侧栏真正滚动后再记录。两次绘制机会后仍没滚动就丢弃样本。 */
+let SIDEBAR_WHEEL_SAMPLE = null;
+document.addEventListener('wheel', function (e) {
+  if (!e.isTrusted || e.ctrlKey || !e.deltaY) return;
+  const target = e.target.closest?.('#cafe-nav-scroll');
+  if (!target || SIDEBAR_WHEEL_SAMPLE?.target === target) return;
+  if (SIDEBAR_WHEEL_SAMPLE) cancelAnimationFrame(SIDEBAR_WHEEL_SAMPLE.expires);
+  const sample = { target, start: e.timeStamp, expires: 0 };
+  sample.expires = requestAnimationFrame(function () {
+    sample.expires = requestAnimationFrame(function () { SIDEBAR_WHEEL_SAMPLE = null; });
+  });
+  SIDEBAR_WHEEL_SAMPLE = sample;
+}, { capture: true, passive: true });
+document.addEventListener('scroll', function (e) {
+  const sample = SIDEBAR_WHEEL_SAMPLE;
+  if (!sample || !e.isTrusted || e.target !== sample.target || !e.target.isConnected || e.timeStamp < sample.start) return;
+  SIDEBAR_WHEEL_SAMPLE = null;
+  cancelAnimationFrame(sample.expires);
+  const name = 'clowder:sidebar:wheel-to-scroll';
+  performance.clearMeasures(name);
+  performance.measure(name, { start: sample.start, end: e.timeStamp });
+}, { capture: true, passive: true });
 /* 现有侧栏外壳的 PDL 入口：标题操作、页面插槽、格子工具条、列表与底部入口。
    结构仍由 navShell / listBar / listWrap / navItem 四个原件画，主题只声明内容和绑定。 */
 PDL_COMPONENTS.navShell = function (p, sc, root) {

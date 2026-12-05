@@ -5096,6 +5096,14 @@
     "show": "Show value"
   },
   "queue": {
+    "preparing": "Preparing to send",
+    "handoff": {
+      "waiting": "Checking for the previous execution to exit · {0} still owns the task",
+      "active": "Previous execution still running · Auto-check paused · {0} still owns the task",
+      "blocked": "Exit unconfirmed · Auto-check paused · {0} still owns the task",
+      "check": "Check whether the previous execution exited",
+      "withdraw": "Withdraw handoff and keep the task and message"
+    },
     "targets": {
       "title": "Change recipients"
     },

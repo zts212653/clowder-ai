@@ -33,6 +33,7 @@ import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
 import { request, write } from './owner-api';
 import type { ChatUiState } from './types';
+import { useWorkspaceHtmlPreview } from './useWorkspaceHtmlPreview';
 
 interface SourceResolution {
   kind: 'ready' | 'blocked' | 'preview-fallback';
@@ -270,6 +271,18 @@ export function useReviewBindings(
   );
   const workKind = work ? projectFileContent(work).kind : null;
   const text = useArtifactContent(work, worktreeId, !!work && ['text', 'markdown', 'html', 'jsx'].includes(workKind!));
+  const [renderHtml, setRenderHtml] = useState(false);
+  const htmlTarget =
+    work &&
+    workKind === 'html' &&
+    workResolution?.key === workKey(work) &&
+    workResolution.kind === 'ready' &&
+    !text.truncated &&
+    text.content !== null
+      ? (workResolution.target ?? null)
+      : null;
+  const htmlCanRender = htmlTarget !== null;
+  const htmlPreview = useWorkspaceHtmlPreview(renderHtml ? htmlTarget : null, text.content);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
     [history, setHistory] = useState<{
       entries: { kind: string; receipt: { createdAt: string } }[];
@@ -397,7 +410,11 @@ export function useReviewBindings(
       case 'worksBrowse':
         browseChanged((n) => n + 1);
         return true;
+      case 'workTextMode':
+        if (htmlTarget) setRenderHtml(args.v === 'render');
+        return true;
       case 'workClose':
+        setRenderHtml(false);
         ownerEpoch.current++;
         historySequence.current++;
         compareSequence.current++;
@@ -408,6 +425,7 @@ export function useReviewBindings(
       case 'cafeWorkSrc': {
         const source = args.id ? widgets[args.id].work : work;
         if (!source) throw new Error('作品已变化');
+        if (!args.id) setRenderHtml(false);
         const sourceThread = source.threadId || threadId;
         const reference = source.work;
         // The work goes into that conversation's input once; the input adds it to its draft.
@@ -585,6 +603,7 @@ export function useReviewBindings(
         if (stamp !== ownerEpoch.current) return true;
         setWorkMetadata(metadata);
         setWorkResolution(resolution ? { ...resolution, key: workKey(found), busy: false } : null);
+        setRenderHtml(false);
         setOpenedWork({ artifact: found, ...(exact ? { reference: exact.artifact.work } : {}) });
         ui.lb = { mid: '', block: '', i: 0 };
         ui.review = null;
@@ -940,6 +959,8 @@ export function useReviewBindings(
       openedWork: openedSource,
       workMetadata,
       workResolution,
+      htmlCanRender,
+      htmlPreview,
       text,
       contexts,
       load,
@@ -995,6 +1016,8 @@ export function useReviewBindings(
       openedSource,
       workMetadata,
       workResolution,
+      htmlCanRender,
+      htmlPreview,
       text,
       contexts,
       load,

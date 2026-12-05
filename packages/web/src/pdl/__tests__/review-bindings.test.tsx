@@ -609,6 +609,7 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
     PDL_DATA: {},
     PDL_LIVE: {},
     PDL_TABS: {},
+    PDL_COMPONENTS: {},
     ACT_AFTER: {},
     NEAR_VIEW: {},
     rtBind: () => {},
@@ -642,6 +643,67 @@ it('re-projects temporary review mark label and range immediately via INPUTS.wor
   expect(renderedMarks).toContainEqual(
     expect.objectContaining({ x: 5, y: 6, width: 10, height: 12, label: 'mark preview', from: 2, until: 6 }),
   );
+});
+
+it('prepares a sandboxed workspace HTML work from Render and restores its source on toggle', async () => {
+  const source = { worktreeId: 'wt', path: 'site/index.html' };
+  const content = '<h1>Workspace page</h1><img src="figure.png">';
+  const url = '/api/workspace/file/download?' + new URLSearchParams(source);
+  const html: ThreadArtifactDTO = {
+    type: 'file',
+    name: 'index.html',
+    mime: 'text/html',
+    url,
+    ref: url,
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: 'html-message',
+  };
+  let previewUnavailable = false;
+  vi.mocked(apiFetch).mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === '/api/workspace/resolve-file-source') return response({ ...source, kind: 'file' });
+    if (path.startsWith('/api/workspace/file?')) return response({ path: source.path, content, mime: 'text/html' });
+    if (path === '/api/workspace/html-preview') {
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual(source);
+      if (previewUnavailable) return response({ error: 'html_preview_unavailable' }, 403);
+      return response({ id: 'grant', assetPath: '/api/workspace/html-preview/grant/' });
+    }
+    if (path === '/api/workspace/html-preview/grant/')
+      throw new Error('Expected capability revocation, not asset read');
+    if (path === '/api/workspace/html-preview/grant') return new Response(null, { status: 204 });
+    throw new Error('Unexpected API call: ' + path);
+  });
+  const ui = fixtureUi();
+  const hook = renderHook(() => useReviewProjection('thread-local', ui, [html]));
+  await act(() => hook.result.current.action('workOpen', { id: url }));
+  await waitFor(() => expect(hook.result.current.project().work?.text).toMatchObject({ md: content, mode: 'src' }));
+
+  await act(() => hook.result.current.action('workTextMode', { v: 'render' }));
+  await waitFor(() => {
+    const work = hook.result.current.project().work;
+    expect(work?.text).toMatchObject({ md: content, mode: 'render' });
+    expect(work?.htmlPreview?.document).toContain('/api/workspace/html-preview/grant/');
+    expect(work?.htmlPreview?.document).toContain("connect-src 'none'");
+    expect(work?.htmlPreview?.document).toContain(content);
+  });
+
+  await act(() => hook.result.current.action('workTextMode', { v: 'src' }));
+  expect(hook.result.current.project().work?.text).toMatchObject({ md: content, mode: 'src' });
+  expect(hook.result.current.project().work?.htmlPreview).toBeNull();
+  expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/api/workspace/html-preview/grant', { method: 'DELETE' });
+  previewUnavailable = true;
+  await act(() => hook.result.current.action('workTextMode', { v: 'render' }));
+  await waitFor(() =>
+    expect(hook.result.current.project().work?.htmlPreview).toMatchObject({ load: 'error', document: null }),
+  );
+  await act(() => hook.result.current.action('workTextMode', { v: 'src' }));
+  expect(hook.result.current.project().work?.text).toMatchObject({ md: content, mode: 'src' });
+  expect(await act(() => hook.result.current.action('cafeWorkSrc', {}))).toMatchObject({
+    threadId: 'thread-local',
+    mid: 'html-message',
+  });
 });
 
 it('projects the filename find states into worksAll and forwards worksFind/worksFindContinue', async () => {

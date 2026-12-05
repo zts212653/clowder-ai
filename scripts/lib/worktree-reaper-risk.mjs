@@ -79,12 +79,23 @@ function normalizeMessage(s) {
 }
 
 /** Per-worktree git state beyond the usual set: in-progress ops, worktree refs, unsent commit draft. */
-export function worktreeGitState(dir) {
+export function worktreeGitState(dir, { managedFsmonitor = false } = {}) {
   const gd = git(dir, ['rev-parse', '--absolute-git-dir']);
   if (!gd.ok) return null;
   const gitdir = gd.out.trim();
   try {
-    let n = readdirSync(gitdir).filter((name) => !KNOWN_GITDIR.has(name)).length;
+    let n = readdirSync(gitdir, { withFileTypes: true }).filter((entry) => {
+      const { name } = entry;
+      if (KNOWN_GITDIR.has(name)) return false;
+      if (!managedFsmonitor) return true;
+      // Explicit macOS finish validates both IPC entries through quiesceFsmonitor.
+      if (name === 'fsmonitor--daemon.ipc' || name === 'fsmonitor--daemon.ipc.lock') return false;
+      if (name !== 'fsmonitor--daemon' || !entry.isDirectory()) return true;
+      const daemon = join(gitdir, name);
+      return readdirSync(daemon, { withFileTypes: true }).some(
+        (item) => item.name !== 'cookies' || !item.isDirectory() || readdirSync(join(daemon, item.name)).length !== 0,
+      );
+    }).length;
     const logs = join(gitdir, 'logs');
     if (lstatSync(logs, { throwIfNoEntry: false })) n += readdirSync(logs).filter((x) => x !== 'HEAD').length;
     const refs = join(gitdir, 'refs');

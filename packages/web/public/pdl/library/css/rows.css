@@ -11,6 +11,7 @@
 .lr-line { display: flex; align-items: center; gap: var(--sp-s); min-width: 0; }
 .lr-line > :not(.lr-title) { flex: none; }
 .lr-sub { overflow: clip; white-space: nowrap; text-overflow: ellipsis; }
+.pop[data-page="delivery/"] .lr-sub { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .lr-main :is(.mono, code) { line-height: 1; }   /* 行里的等宽片段字体度量不同：不撑高这一行（行高只由行的档位决定） */
 .lr-cols { flex: 0 1 auto; min-width: 0; display: flex; margin-inline-start: calc(-1 * var(--sp-s)); }   /* 每格左边带一个列间距（格子的内边距）：第一格的那份和行里的间距抵掉 */
 .lr-ctls { flex: none; display: flex; }

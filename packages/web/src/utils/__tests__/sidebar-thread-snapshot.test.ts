@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
+import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mockApiFetch = vi.fn();
+const mockEnsureApiSession = vi.fn();
 const mockSetThreads = vi.fn();
 const mockUpdateThreadTitle = vi.fn();
 const mockInitThreadUnread = vi.fn();
@@ -9,6 +11,7 @@ const mockSetLoadingThreads = vi.fn();
 
 vi.mock('@/utils/api-client', () => ({
   apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  ensureApiSession: () => mockEnsureApiSession(),
 }));
 
 vi.mock('@/utils/offline-store', () => ({
@@ -44,7 +47,37 @@ function snapshotResponse(threads: unknown[], hasOlderThreads?: boolean): Respon
 }
 
 describe('refreshSidebarThreadSnapshot', () => {
+  it('shows owner pins before unread details finish and preserves them across a failed enrichment and local retry', async () => {
+    const threads = [{ id: 'pin', pinned: true, title: 'Original pin' }];
+    const directory = Response.json({ threads, detailsDeferred: true, hasOlderThreads: true });
+    markApiGetGeneration(directory, ++nextMockGetGeneration);
+    let finishDetails!: (response: Response) => void;
+    mockApiFetch.mockResolvedValueOnce(directory).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishDetails = resolve;
+        }),
+    );
+    const first = refreshSidebarThreadSnapshot({ directoryFirst: true });
+    await vi.waitFor(() => expect(mockSetThreads).toHaveBeenCalledWith(threads, { persist: false }));
+    expect(mockApiFetch.mock.calls[0][0]).toContain('details=deferred');
+    expect(useSidebarProjectionStore.getState()).toMatchObject({
+      hasDirectorySnapshot: true,
+      hasCanonicalSnapshot: false,
+      hasOlderThreads: true,
+    });
+    expect(mockInitThreadUnread).not.toHaveBeenCalled();
+    finishDetails(new Response(null, { status: 503 }));
+    expect(await first).toBe(false);
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ readFailed: true, hasDirectorySnapshot: true });
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ ...threads[0], unreadCount: 7 }]));
+    expect(await refreshSidebarThreadSnapshot({ directoryFirst: true })).toBe(true);
+    expect(mockApiFetch.mock.calls[2][0]).not.toContain('details=deferred');
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ hasCanonicalSnapshot: true, readFailed: false });
+    expect(mockInitThreadUnread).toHaveBeenCalledWith('pin', 7, false);
+  });
   beforeEach(() => {
+    observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
     __resetSidebarRefreshForTests();
     nextMockGetGeneration = 0;
@@ -52,9 +85,11 @@ describe('refreshSidebarThreadSnapshot', () => {
       rows: [],
       appliedGeneration: 0,
       hasCanonicalSnapshot: false,
+      hasDirectorySnapshot: false,
       hasOlderThreads: false,
       pendingThreadCommands: {},
       refreshing: false,
+      readFailed: false,
     });
   });
 
@@ -80,9 +115,14 @@ describe('refreshSidebarThreadSnapshot', () => {
 
     const first = refreshSidebarThreadSnapshot();
     expect(mockApiFetch).toHaveBeenCalledTimes(1);
-    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: false,
-    });
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: false,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
 
     resolveFetch(snapshotResponse(canonicalThreads));
 
@@ -98,6 +138,31 @@ describe('refreshSidebarThreadSnapshot', () => {
     expect(mockSetThreads).toHaveBeenCalledWith(canonicalThreads, undefined);
     expect(mockInitThreadUnread).toHaveBeenCalledWith('thread-new', 2, true);
     expect(mockSetLoadingThreads).toHaveBeenCalledWith(false);
+  });
+
+  it('uses the single enriched response when an older API ignores the directory request', async () => {
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'pin', unreadCount: 2 }]));
+    expect(await refreshSidebarThreadSnapshot({ directoryFirst: true })).toBe(true);
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    expect(mockInitThreadUnread).toHaveBeenCalledWith('pin', 2, false);
+  });
+
+  it('discards a delayed directory after the account changes', async () => {
+    let release!: () => void;
+    mockApiFetch.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const response = Response.json({ detailsDeferred: true, threads: [{ id: 'previous-owner-pin' }] });
+      markApiGetGeneration(response, ++nextMockGetGeneration);
+      return response;
+    });
+    const pending = refreshSidebarThreadSnapshot({ directoryFirst: true });
+    observeApiSessionOwner('different-reader');
+    release();
+    expect(await pending).toBe(false);
+    expect(mockSetThreads.mock.calls.every(([threads]) => threads.length === 0)).toBe(true);
+    expect(useSidebarProjectionStore.getState().hasDirectorySnapshot).toBe(false);
   });
 
   it('keeps a pending rename on the live row without changing the canonical snapshot', async () => {
@@ -137,8 +202,107 @@ describe('refreshSidebarThreadSnapshot', () => {
 
     await expect(invalidateSidebarProjection()).resolves.toBe(true);
 
-    expect(mockApiFetch).toHaveBeenCalledWith('/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: true,
+    expect(mockApiFetch).toHaveBeenCalledWith(
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: true,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
+  });
+
+  it('waits for the browser session before reading a cold sidebar and reports a real bootstrap failure', async () => {
+    observeApiSessionOwner(null);
+    mockEnsureApiSession.mockRejectedValueOnce(new TypeError('offline'));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(false);
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+
+    mockEnsureApiSession.mockImplementationOnce(async () => observeApiSessionOwner('sidebar-reader'));
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    expect(useSidebarProjectionStore.getState()).toMatchObject({
+      readFailed: false,
+      hasCanonicalSnapshot: true,
+      rows: [],
     });
+  });
+
+  it('keeps a failed deep-link read retryable when the original directory hydration succeeds late', async () => {
+    const location = { pathname: '/' };
+    vi.stubGlobal('window', { location });
+    try {
+      const pin = { id: 'pin', pinned: true };
+      const directory = Response.json({ threads: [pin], detailsDeferred: true, hasOlderThreads: true });
+      markApiGetGeneration(directory, ++nextMockGetGeneration);
+      const oldDetails = snapshotResponse([pin], true);
+      const pendingDetails = Promise.withResolvers<Response>();
+      mockApiFetch.mockResolvedValueOnce(directory).mockReturnValueOnce(pendingDetails.promise);
+      const startup = refreshSidebarThreadSnapshot({ directoryFirst: true });
+      await vi.waitFor(() => expect(mockApiFetch).toHaveBeenCalledTimes(2));
+      expect(mockApiFetch.mock.calls[1][0]).not.toContain('activeThreadId');
+
+      location.pathname = '/thread/outside-directory';
+      mockApiFetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await expect(refreshSidebarThreadSnapshot()).resolves.toBe(false);
+      expect(mockApiFetch.mock.calls[2][0]).toContain('activeThreadId=outside-directory');
+      expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+
+      pendingDetails.resolve(oldDetails);
+      await expect(startup).resolves.toBe(true);
+      expect(useSidebarProjectionStore.getState()).toMatchObject({
+        rows: [{ id: 'pin' }],
+        readFailed: true,
+        refreshing: false,
+      });
+
+      mockApiFetch.mockResolvedValueOnce(snapshotResponse([pin, { id: 'outside-directory' }], true));
+      await expect(refreshSidebarThreadSnapshot({ directoryFirst: true })).resolves.toBe(true);
+      expect(useSidebarProjectionStore.getState().readFailed).toBe(false);
+      expect(useSidebarProjectionStore.getState().rows.map((row) => row.id)).toEqual(['pin', 'outside-directory']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reports a non-array response as failed without replacing the last accepted rows', async () => {
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'last-confirmed' }]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    mockApiFetch.mockResolvedValueOnce(Response.json({ error: 'missing snapshot' }));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(false);
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('last-confirmed');
+  });
+
+  it('keeps same-owner rows during revalidation and discards a body arriving after an account switch', async () => {
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'alice-old' }]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    observeApiSessionOwner(null);
+    observeApiSessionOwner('sidebar-reader');
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('alice-old');
+
+    const old = snapshotResponse([{ id: 'alice-late' }]);
+    let releaseBody!: (value: { threads: { id: string }[] }) => void;
+    const readBody = vi.spyOn(old, 'json').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseBody = resolve;
+        }),
+    );
+    mockApiFetch.mockResolvedValueOnce(old);
+    const stale = refreshSidebarThreadSnapshot();
+    await vi.waitFor(() => expect(readBody).toHaveBeenCalledOnce());
+
+    observeApiSessionOwner('another-account');
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ rows: [], hasCanonicalSnapshot: false });
+    expect(mockSetThreads).toHaveBeenLastCalledWith([], { persist: false });
+    mockApiFetch.mockResolvedValueOnce(snapshotResponse([{ id: 'bob' }]));
+    await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
+    releaseBody({ threads: [{ id: 'alice-late' }] });
+    await expect(stale).resolves.toBe(false);
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('bob');
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(false);
   });
 });

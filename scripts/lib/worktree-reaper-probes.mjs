@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { busyReference, observeProcessRefs } from './worktree-process-refs.mjs';
 
 const MAX_BUFFER = 256 * 1024 * 1024;
@@ -36,6 +36,24 @@ export function safeRealpath(p) {
     return realpathSync.native(p);
   } catch {
     return p;
+  }
+}
+
+/** Resolve an absent path through its nearest existing parent without guessing about unresolved links. */
+export function realpathThroughMissing(input) {
+  let current = resolve(input);
+  const missing = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), ...missing);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (lstatSync(current, { throwIfNoEntry: false })) throw new Error('unresolved symlink in checked worktree path');
+      missing.unshift(basename(current));
+      const parent = dirname(current);
+      if (parent === current) throw error;
+      current = parent;
+    }
   }
 }
 

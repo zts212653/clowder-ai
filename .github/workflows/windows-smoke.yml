@@ -41,6 +41,7 @@ jobs:
           node --test --test-timeout=120000
           scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
           scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
+          scripts/worktree-finish-disposable.test.mjs
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
@@ -61,9 +62,11 @@ jobs:
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --test --test-timeout=120000
+          node --import tsx --test --test-timeout=120000
           test/agy-native-neon-xhigh.test.js
           test/native-agy-discovery.test.js
+          test/acp/agy-acp-profile-job.test.js
+          test/agy-account-list-acl.test.ts
       - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
         run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
       - name: Git marketplace pnpm isolation and diagnostic sanitization

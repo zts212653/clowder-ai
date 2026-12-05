@@ -68,28 +68,34 @@ async function packageIds(root: string): Promise<string[]> {
   }
 }
 
-async function packageFiles(root: string): Promise<Record<string, Buffer>> {
-  const files: Record<string, Buffer> = Object.create(null);
-  async function read(path: string): Promise<void> {
+async function packageFileNames(root: string): Promise<string[]> {
+  const names: string[] = [];
+  async function visit(path: string): Promise<void> {
     for (const entry of await readdir(join(root, path), { withFileTypes: true })) {
       const name = path ? `${path}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await read(name);
-      else files[name] = await readFile(join(root, name));
+      if (entry.isDirectory()) await visit(name);
+      else names.push(name);
     }
   }
-  await read('');
+  await visit('');
+  return names;
+}
+
+async function packageFiles(root: string, names?: string[]): Promise<Record<string, Buffer>> {
+  const files: Record<string, Buffer> = Object.create(null);
+  for (const name of names ?? (await packageFileNames(root))) files[name] = await readFile(join(root, name));
   return files;
 }
 
-function componentFiles(files: Record<string, Buffer>, id: string): string[] {
-  return Object.keys(files)
-    .filter((name) => name.startsWith(`components/${id}/`))
-    .sort();
+function componentFiles(names: string[], id: string): string[] {
+  return names.filter((name) => name.startsWith(`components/${id}/`)).sort();
 }
 
 async function installedComponents(roots: ThemeRoots, ownId: string, uses: string[], files: Record<string, Buffer>) {
   const sources: Record<string, Record<string, Buffer>> = Object.create(null);
-  const missing = new Set(uses.filter((id) => !componentFiles(files, id).length));
+  const ownFiles = Object.keys(files);
+  const missing = new Set(uses.filter((id) => !componentFiles(ownFiles, id).length));
+  if (!missing.size) return sources;
   const dirs = [
     ...(await packageIds(roots.builtin)).map((id) => [id, join(roots.builtin, id)]),
     ...(await packageIds(roots.custom)).map((id) => [id, join(roots.custom, id)]),
@@ -97,12 +103,12 @@ async function installedComponents(roots: ThemeRoots, ownId: string, uses: strin
   for (const [id, dir] of dirs) {
     if (!missing.size) break;
     if (id === ownId) continue;
-    const installed = await packageFiles(dir);
+    const installed = await packageFileNames(dir);
     for (const component of missing) {
-      if (componentFiles(installed, component).length) {
-        sources[component] = installed;
-        missing.delete(component);
-      }
+      const contents = componentFiles(installed, component);
+      if (!contents.length) continue;
+      sources[component] = await packageFiles(dir, contents);
+      missing.delete(component);
     }
   }
   if (missing.size) throw new Error('Missing used component package');
@@ -240,15 +246,22 @@ export async function listPackages(roots: ThemeRoots) {
 
 export async function readPackage(roots: ThemeRoots, id: string) {
   const dir = await packageDir(roots, id);
-  const files = await packageFiles(dir);
-  const theme = await readManifest(roots, dir, id, files['theme.yaml'].toString('utf8'));
+  const [names, theme] = await Promise.all([
+    packageFileNames(dir),
+    readFile(join(dir, 'theme.yaml'), 'utf8').then((source) => readManifest(roots, dir, id, source)),
+  ]);
   const uses = theme.uses ?? [];
+  const contents = new Set([
+    ...names.filter((name) => name.startsWith('i18n/')),
+    ...uses.flatMap((component) => componentFiles(names, component)),
+  ]);
+  const files = await packageFiles(dir, [...contents]);
   const sources = await installedComponents(roots, id, uses, files);
   const components: Record<string, { js: string[]; css: string[] }> = Object.create(null);
   for (const component of uses) {
     const source = sources[component] ?? files;
     components[component] = { js: [], css: [] };
-    for (const name of componentFiles(source, component)) {
+    for (const name of componentFiles(Object.keys(source), component)) {
       components[component][extname(name) === '.js' ? 'js' : 'css'].push(source[name].toString('utf8'));
     }
   }
@@ -257,7 +270,8 @@ export async function readPackage(roots: ThemeRoots, id: string) {
   const meta = (theme.assets ?? {}) as Record<string, Record<string, unknown>>;
   const assets: Record<string, Record<string, unknown> & { type: 'image' | 'font'; mime: string; src: string }> =
     Object.create(null);
-  for (const name of Object.keys(files).sort()) {
+  // Asset names supply metadata here. The asset route reads the bytes on demand.
+  for (const name of names.sort()) {
     if (name.startsWith('i18n/')) {
       const lang = name.split('/')[1];
       i18n[lang] = { ...i18n[lang], ...JSON.parse(files[name].toString('utf8')) };

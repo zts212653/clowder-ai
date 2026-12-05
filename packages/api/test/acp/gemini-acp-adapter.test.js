@@ -3480,7 +3480,7 @@ describe('#1186: iterator lease cleanup (Pool at capacity regression)', () => {
     assert.equal(getReleaseCount(), 2);
   });
 
-  it('#1186: constrained pool rejects when lease leaked by missing .return()', async () => {
+  it('#1186: constrained pool is released before done even if the caller omits .return()', async () => {
     const { mockPool, getReleaseCount } = createConstrainedPoolSetup();
 
     const adapter = new GeminiAcpAdapter({
@@ -3490,29 +3490,17 @@ describe('#1186: iterator lease cleanup (Pool at capacity regression)', () => {
       projectRoot: '/tmp',
     });
 
-    // First invocation: manual iteration WITHOUT .return() — the bug
+    // Stop as soon as done arrives, without closing the first iterator.
     const iter = adapter.invoke('first prompt')[Symbol.asyncIterator]();
     for (;;) {
       const result = await iter.next();
       if (result.done) break;
       if (result.value.type === 'done') break; // early break, no .return()
     }
-    // Intentionally NOT calling iter.return() — this is the bug scenario
-
-    // When the done message was yielded but we broke without .return(),
-    // the generator's finally block hasn't run yet.
-    // The lease should still be active (not released).
-    assert.equal(getReleaseCount(), 0, 'Lease NOT released without .return() — bug confirmed');
-
-    // Second invocation should fail because the lease is still held
-    const secondIter = adapter.invoke('second prompt')[Symbol.asyncIterator]();
-    const firstResult = await secondIter.next();
-    // The error surfaces as an init_failure error message
-    assert.equal(firstResult.value.type, 'error', 'Should get error from constrained pool');
-    assert.ok(
-      firstResult.value.error.includes('Pool at capacity'),
-      `Error should mention pool capacity, got: ${firstResult.value.error}`,
-    );
+    assert.equal(getReleaseCount(), 1, 'Done is delivered after the lease is released');
+    const next = await Array.fromAsync(adapter.invoke('second prompt'));
+    assert.ok(next.some((event) => event.type === 'text'));
+    assert.equal(getReleaseCount(), 2);
   });
 });
 

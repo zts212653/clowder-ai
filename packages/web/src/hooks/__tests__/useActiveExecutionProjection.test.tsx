@@ -259,8 +259,11 @@ describe('F295 canonical execution hydration', () => {
     });
   });
 
-  it('treats an exact 409 retry as terminal convergence and refreshes the projection', async () => {
-    const execution = liveExecution();
+  it.each([
+    undefined,
+    'preparing',
+  ] as const)('settles a stale Stop and refreshes the projection (%s)', async (phase) => {
+    const execution = { ...liveExecution(), ...(phase ? { phase } : {}) };
     const request = useActiveExecutionStore.getState().beginHydration('thread-a', '/project/cafe');
     useActiveExecutionStore.getState().applySnapshot('thread-a', request, {
       projectPath: '/project/cafe',
@@ -277,7 +280,7 @@ describe('F295 canonical execution hydration', () => {
     expect(mocks.apiFetch).toHaveBeenCalledWith('/api/threads/thread-a/executions/live/inv-exact/cancel', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ catId: 'codex-sol' }),
+      body: JSON.stringify({ catId: 'codex-sol', ...(phase ? { expectedPreparation: true } : {}) }),
     });
     expect(useActiveExecutionStore.getState().executionsByKey).toEqual({});
     expect(useActiveExecutionStore.getState().cancelPendingByKey).toEqual({});

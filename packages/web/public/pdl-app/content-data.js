@@ -533,8 +533,10 @@ function reviewsModels() {
               : {
                   path: text.path,
                   md: text.content,
-                  mode: !text.isMarkdown ? 'src' : textReading.current.mode,
+                  mode: source.htmlPreview ? 'render' : text.isMarkdown ? textReading.current.mode : 'src',
+                  canRender: text.isMarkdown || !!source.htmlCanRender,
                 },
+          htmlPreview: source.htmlPreview || null,
           pr:
             work.type === 'pr'
               ? {

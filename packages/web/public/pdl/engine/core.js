@@ -13,19 +13,24 @@
 function h(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
 /* ───────────── 启动─────────────
-   各层加载时只登记（组件、声明、动作、视图模型），不读数据；所有脚本加载完（DOMContentLoaded）之后按阶段跑：
+   各层加载时只登记（组件、声明、动作、视图模型），不读数据；所有脚本加载完之后按阶段跑：
    data 应用从接口读数据 → early 应用里依赖数据的初始化（PDL 之前的那些模块）→ pdl 插件的 PDL 片段 → doc 主题文档（当前主题、升级）→
    late 依赖主题文档的初始化（工作台的各个面板）→ boot 打开第一屏。返回 Promise 的函数要等它完成才进下一阶段。同一阶段里按登记的先后跑（就是脚本的加载顺序：engine → platform → library → theme → app） */
 const START = { theme: [], data: [], early: [], pdl: [], doc: [], late: [], boot: [] };   /* theme 最先：主题包读完之前别的阶段都不开始（界面、配色、文案都来自主题） */
 function onStart(phase, fn) { START[phase].push(fn); }
 let START_WAIT = 0, START_BOOT = false;   /* START_BOOT：进入最后一个阶段（boot，画第一屏）之前，任何地方调 render 都不画 */   /* 正在等某个阶段返回的异步读（静止信号把它算作忙） */
-document.addEventListener('DOMContentLoaded', async function () {
-  for (const p of Object.keys(START)) {
+async function pdlStart(phases = START) {
+  for (const p of Object.keys(phases)) {
     if (p === 'boot') START_BOOT = true;
-    const ps = START[p].map(function (fn) { try { return fn(); } catch (e) { console.error(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });   /* 同步的阶段照旧同步跑；一步失败报出来，其余照常 */
-    if (ps.length) { START_WAIT++; (await Promise.allSettled(ps)).forEach(function (r) { if (r.status === 'rejected') console.error(r.reason); }); START_WAIT--; }   /* 只有真的返回了 Promise 才等 */
+    const required = p === 'theme' || p === 'doc' || p === 'boot';
+    const ps = phases[p].map(function (fn) { try { return fn(); } catch (e) { return Promise.reject(e); } }).filter(function (r) { return r && typeof r.then === 'function'; });
+    if (!ps.length) continue;
+    START_WAIT++;
+    await (required ? Promise.all(ps) : Promise.allSettled(ps).then(function (results) {
+      results.forEach(function (r) { if (r.status === 'rejected') console.error(r.reason); });
+    })).finally(function () { START_WAIT--; });
   }
-});   /* 一个阶段里的函数可以返回 Promise：下一个阶段等它（第一屏要用的本地素材先读完再画） */
+}
 /* ───────────── State ───────────── */
 const store = {
   get: function (k, d) { try { const v = localStorage.getItem('clowder-proto3:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -314,14 +319,20 @@ function holdKey(el, skip) {
   return sig + '#' + same.indexOf(el);
 }
 function reuseHold(el) { if (!document.body.moveBefore || !ms('--dur-fast')) return; REUSE_HOLD.push({ el: el, key: holdKey(el), until: performance.now() + ms('--dur-fast') }); }   /* 不能原样挪动节点或减少动态效果时，照旧由重画画出终态 */
-const LIVE_SEL = 'iframe[data-island][src]';   /* 活的孤岛：离开文档就会重新加载的节点（按地址加载的框），每次整页重画都原样挪开再放回，不只在过渡期 */
+const LIVE_SEL = 'iframe[data-island][src], [data-island][data-live-island]';   /* 活的孤岛：重画时保留已加载的框和宿主挂载点 */
 function holdPark() {
   const now = performance.now();
   if (document.body.moveBefore) document.querySelectorAll(LIVE_SEL).forEach(function (el) { if (!el.closest('.layer-covered') && !REUSE_HOLD.some(function (o) { return o.el === el; })) REUSE_HOLD.push({ el: el, key: holdKey(el), until: Infinity, live: true }); });
   for (let i = REUSE_HOLD.length - 1; i >= 0; i--) {
     const o = REUSE_HOLD[i]; o.ph = null;
     if (now > o.until || !o.el.isConnected || o.el.closest('.layer-covered')) { REUSE_HOLD.splice(i, 1); continue; }
-    o.ph = o.el.cloneNode(true); o.el.parentNode.insertBefore(o.ph, o.el); document.body.moveBefore(o.el, null);
+    o.ph = o.el.cloneNode(!o.el.hasAttribute('data-live-island'));
+    if (o.live) {
+      // The connected placeholder must not start a second document navigation.
+      o.ph.removeAttribute('src');
+      NODE_HTML.set(o.ph, NODE_HTML.get(o.el) || streamVer(o.el));
+    }
+    o.el.parentNode.insertBefore(o.ph, o.el); document.body.moveBefore(o.el, null);
   }
 }
 function holdPlace() {
@@ -329,7 +340,7 @@ function holdPlace() {
     if (!o.ph) return; const ph = o.ph; o.ph = null;
     if (ph.isConnected) { ph.parentNode.moveBefore(o.el, ph); ph.remove(); return; }
     const nu = Array.prototype.find.call(document.querySelectorAll(o.el.tagName + '.' + o.el.classList[0]), function (x) { return x !== o.el && holdKey(x, o.el) === o.key; });
-    if (!nu || nu.innerHTML !== o.el.innerHTML) { o.el.remove(); return; }
+    if (!nu || (!o.el.hasAttribute('data-live-island') && nu.innerHTML !== o.el.innerHTML)) { o.el.remove(); return; }
     Array.prototype.slice.call(o.el.attributes).forEach(function (a) { if (!nu.hasAttribute(a.name)) o.el.removeAttribute(a.name); });
     Array.prototype.slice.call(nu.attributes).forEach(function (a) { if (o.el.getAttribute(a.name) !== a.value) o.el.setAttribute(a.name, a.value); });
     getComputedStyle(nu).display; nu.parentNode.moveBefore(o.el, nu); nu.remove();   /* 目标处先有样式再挪进去（挪进还没算过样式的新子树时浏览器会丢掉正在跑的过渡） */
@@ -415,11 +426,12 @@ function anchorApply(sc, a) {
 const ANCHOR_SELF = new WeakMap();
 /* 内容变了（进树、尺寸变化：引擎唯一的进树通知 treeMatch 交过来）：按变化前取的锚点还原，再取新的锚点。
    取锚点之后滚动位置被别人改过（脚本滚动还没来得及取）：那是新的位置，不按旧锚点挪，重新取 */
-function anchorKeep(sc) {
+function anchorKeep(sc, pendingCaptures) {
   if (!sc || !sc.isConnected) return;
   const a = ANCHOR.get(sc);
   if (a && Math.abs(sc.scrollTop - a.st) <= 1) anchorApply(sc, a);
-  ANCHOR.set(sc, anchorTake(sc));
+  if (pendingCaptures) pendingCaptures.add(sc);
+  else ANCHOR.set(sc, anchorTake(sc));
 }
 /* 用户点了一个东西（展开、打开、收起……）就是用户在操作这个区：和用户滚动一样，贴底的区不再跟着往下走，被点的节点是锚点——它不动，变化往它下面长。
    锚点是它所在滚动区里它和它带身份的祖先（它没了就由祖先接着）；用户再滚动时重新按窗口取（滚回底部就又跟着往下） */

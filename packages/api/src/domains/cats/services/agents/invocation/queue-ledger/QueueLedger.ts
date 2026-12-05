@@ -76,6 +76,8 @@ export interface QueueLedgerDelivery {
   routingHeldTargetIds?: string[];
   authorIntentByTarget?: Record<string, QueueAuthorIntent>;
   steerRequestedAt?: number;
+  /** Legacy Runtime receipt. New accepted Stops are recorded on the handoff source. */
+  taskHandoffStopAcceptedAt?: number;
 }
 
 /**

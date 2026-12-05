@@ -53,6 +53,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     pluginDocumentation: { [plugin.pluginId]: { readmeMarkdown: '# Package README' } },
   };
   const starts: Record<string, (() => unknown)[]> = {};
+  const pending: Promise<unknown>[] = [];
   const context = createContext({
     navArg: () => null,
     S: { route: 'extItem', param: plugin.pluginId },
@@ -69,7 +70,7 @@ it('projects package descriptions, documentation and provided capabilities witho
     SET_AFTER: {},
     ENT: {},
     MENU_FNS: {},
-    api: { on: vi.fn() },
+    api: { on: vi.fn(), get: vi.fn(async () => ({ fragment: null })) },
     chatPort: { action: vi.fn() },
     projectionNeeded: new Set(),
     placementData: () => owner,
@@ -81,11 +82,19 @@ it('projects package descriptions, documentation and provided capabilities witho
     PDL_SLOT_REJECTS: {},
     PDL_INSERT_SKIPS: {},
     ENGINE_PARTS: {},
+    clearTimeout,
+    settleHold: (work: Promise<unknown>) => pending.push(work),
     onStart: (phase: string, callback: () => unknown) => (starts[phase] ??= []).push(callback),
   });
   runInContext(readFileSync('public/pdl-app/plugins.js', 'utf8'), context);
   runInContext('bindPluginSpaces()', context);
-  await starts.data[0]();
+  expect(runInContext('VM.pluginEntriesLoad()', context)).toBe('loading');
+  context.chatPort.action.mockRejectedValueOnce(new Error('Inventory unavailable'));
+  expect(starts.data[0]()).toBeUndefined();
+  await pending.shift();
+  expect(runInContext('VM.pluginEntriesLoad()', context)).toBe('error');
+  expect(starts.data[0]()).toBeUndefined();
+  await pending.shift();
   const model = runInContext('VM.ext()', context);
   expect(model.groups[0]).toMatchObject({ kind: 'installed' });
   expect(model.sel.desc).toBe(description);
