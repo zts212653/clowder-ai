@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentAdapterNativeProcess } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
+import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
-import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { createAgentAdapterNativeProcess } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
 
 test('surfaces sanitized native stderr detail when plugin fails without emitting an error event', async () => {
   const secretToken = 'sk-kimi-secret-1234567890abcdef1234567890';
@@ -70,7 +70,10 @@ test('does not duplicate error event when plugin already emitted a specific erro
     }
     return { ok: true };
   }, new AbortController().signal);
-  await provider.openSession({ sessionId: 's2', instructions: 'inst', cwd: process.cwd() }, new AbortController().signal);
+  await provider.openSession(
+    { sessionId: 's2', instructions: 'inst', cwd: process.cwd() },
+    new AbortController().signal,
+  );
   const turn = await provider.startTurn(
     's2',
     { invocation: { invocationId: 'inv-2' }, prompt: { kind: 'frozen', text: 'hi' } },
@@ -84,7 +87,7 @@ test('does not duplicate error event when plugin already emitted a specific erro
 
 for (const [version, createProvider] of [
   ['V1', (invoke, signal) => createAgentAdapterV1SessionProvider(invoke, signal)],
-  ['V2', (invoke, signal) => createAgentAdapterSessionProvider(invoke, signal, false, 'fixture')],
+  ['V2', (invoke, signal) => createAgentAdapterV2SessionProvider(invoke, signal, false, 'fixture')],
 ]) {
   test(`${version} preserves the native terminal diagnostic after an earlier transient event`, async () => {
     const { signal } = new AbortController();
@@ -108,7 +111,10 @@ for (const [version, createProvider] of [
     );
     assert.equal(turn.ok, true);
     const events = await Array.fromAsync(turn.events);
-    assert.deepEqual(events.map((event) => event.type), ['error', 'error', 'done']);
+    assert.deepEqual(
+      events.map((event) => event.type),
+      ['error', 'error', 'done'],
+    );
     assert.equal(events[1].disposition, 'terminal');
     assert.equal(events[1].message, 'CLI credentials have expired');
   });

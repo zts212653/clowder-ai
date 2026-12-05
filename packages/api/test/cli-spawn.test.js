@@ -260,7 +260,7 @@ test('resolveCliSupervisorNodeArgs falls back to source ts file under tsx runtim
     await writeFile(cliSpawnPath, '');
     await writeFile(supervisorPath, '');
 
-    const args = resolveCliSupervisorNodeArgs(pathToFileURL(cliSpawnPath).href, ['--import', 'tsx']);
+    const args = resolveCliSupervisorNodeArgs(pathToFileURL(cliSpawnPath).href);
 
     assert.deepEqual(args, ['--import', import.meta.resolve('tsx'), supervisorPath]);
   } finally {
@@ -268,38 +268,24 @@ test('resolveCliSupervisorNodeArgs falls back to source ts file under tsx runtim
   }
 });
 
-test('resolveCliSupervisorNodeArgs drops API env-file execArgv from source ts fallback', async () => {
+test('resolveCliSupervisorNodeArgs drops parent registry preloads and env files from source fallback', async (t) => {
   const tempDir = await mkdtemp(join(tmpdir(), 'cat-cafe-cli-supervisor-env-file-'));
+  t.after(() => rm(tempDir, { recursive: true, force: true }));
+  const supervisorPath = join(tempDir, 'cli-supervisor.ts');
+  await writeFile(supervisorPath, '');
+  const parentArgCount = process.execArgv.length;
+  process.execArgv.push(
+    '--import',
+    './test/helpers/setup-cat-registry.js',
+    '--env-file=.env',
+    '--env-file',
+    '.env.local',
+  );
   try {
-    const utilsDir = join(tempDir, 'src', 'utils');
-    await mkdir(utilsDir, { recursive: true });
-    const cliSpawnPath = join(utilsDir, 'cli-spawn.ts');
-    const supervisorPath = join(utilsDir, 'cli-supervisor.ts');
-    await writeFile(cliSpawnPath, '');
-    await writeFile(supervisorPath, '');
-
-    const args = resolveCliSupervisorNodeArgs(pathToFileURL(cliSpawnPath).href, [
-      '--import',
-      'tsx',
-      '--env-file=.env',
-      '--env-file',
-      '.env.local',
-      '--env-file-if-exists=.env.development',
-      '--env-file-if-exists',
-      '.env.optional',
-      '--trace-warnings',
-      '--import=tsx',
-    ]);
-
-    assert.deepEqual(args, [
-      '--import',
-      import.meta.resolve('tsx'),
-      '--trace-warnings',
-      '--import=' + import.meta.resolve('tsx'),
-      supervisorPath,
-    ]);
+    const args = resolveCliSupervisorNodeArgs(pathToFileURL(join(tempDir, 'cli-spawn.ts')).href);
+    assert.deepEqual(args, ['--import', import.meta.resolve('tsx'), supervisorPath]);
   } finally {
-    await rm(tempDir, { recursive: true, force: true });
+    process.execArgv.splice(parentArgCount);
   }
 });
 
@@ -313,13 +299,7 @@ test('resolveCliSupervisorNodeArgs prefers built js file when present', async ()
     await writeFile(cliSpawnPath, '');
     await writeFile(supervisorPath, '');
 
-    const args = resolveCliSupervisorNodeArgs(pathToFileURL(cliSpawnPath).href, [
-      '--import',
-      'tsx',
-      '--env-file=.env',
-      '--env-file',
-      '.env.local',
-    ]);
+    const args = resolveCliSupervisorNodeArgs(pathToFileURL(cliSpawnPath).href);
 
     assert.deepEqual(args, [supervisorPath]);
   } finally {

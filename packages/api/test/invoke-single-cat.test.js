@@ -1830,7 +1830,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     pointer = old.cliSessionId;
 
     const retry = await run();
-    assert.deepEqual(retry.filter((event) => event.type === 'error'), []);
+    assert.deepEqual(
+      retry.filter((event) => event.type === 'error'),
+      [],
+    );
     assert.deepEqual(observed, [undefined, undefined]);
     assert.equal(sessionChainStore.get(fresh.id).cliSessionId, 'recovered-native');
     assert.equal(sessionChainStore.getByCliSessionId('sealed-native').id, old.id);

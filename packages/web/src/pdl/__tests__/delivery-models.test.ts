@@ -262,13 +262,10 @@ describe('precise lifecycle evidence in engine message components', () => {
     ]);
     expect(supp?.summary).toBe('1 条已读 · 1 条状态待核对');
     expect(
-      supplementView(
-        siblingClaude,
-        [prompt, siblingClaude, siblingKimi, codexReply],
-        (id) => id,
-        '用户',
-        { messageIds: [], complete: true },
-      ),
+      supplementView(siblingClaude, [prompt, siblingClaude, siblingKimi, codexReply], (id) => id, '用户', {
+        messageIds: [],
+        complete: true,
+      }),
     ).toBeNull();
   });
 });

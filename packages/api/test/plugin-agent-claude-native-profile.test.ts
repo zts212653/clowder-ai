@@ -12,7 +12,7 @@ import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.
 import { buildClaudeCompactionLaunchPlan } from '../src/domains/cats/services/agents/providers/claude-compaction-launch-plan.js';
 import { captureMemberExecutionPreferences } from '../src/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { claudeSessionTranscriptPath } from '../src/domains/cats/services/session/import/claude-transcript-path.js';
-import { createAgentAdapterSessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { createAgentAdapterV2SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 import { claudeNativeWorkspaceSettings } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
 import {
   type ClaudeNativeProfileRequest,
@@ -648,7 +648,7 @@ test(
       },
       { owner: execution.userId, mcpServerPath },
     );
-    const provider = createAgentAdapterSessionProvider(
+    const provider = createAgentAdapterV2SessionProvider(
       async (action, params, signal, context) => {
         if (action === 'describe') return installed.actions['claude-sdk.describe']();
         if (action === 'openSession') return transport.open(params, signal!, context);

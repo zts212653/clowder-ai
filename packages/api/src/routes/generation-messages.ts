@@ -1,10 +1,10 @@
 import type { CatId } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
+import { isSameUserWaveSiblingReply } from '../domains/cats/services/freshness/FreshnessRelevancePolicy.js';
 import {
   freshnessMessageFilter,
   isFreshnessCandidate,
 } from '../domains/cats/services/freshness/freshness-candidate.js';
-import { isSameUserWaveSiblingReply } from '../domains/cats/services/freshness/FreshnessRelevancePolicy.js';
 import { cursorFor } from '../domains/cats/services/stores/cursor.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
@@ -71,7 +71,8 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
               legacyTrigger === initial.id &&
               !message.mentions?.includes(lifecycle.targetId as CatId) &&
               !message.extra?.targetCats?.includes(lifecycle.targetId as CatId)
-            ) continue;
+            )
+              continue;
           }
           if (await isFreshnessCandidate(message, context)) messageIds.push(message.id);
         }

@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { bootstrapCatCatalog, readCatCatalogRaw, writeCatCatalog } from '../dist/config/cat-catalog-store.js';
 import { loadResolvedCatConfig, loadRuntimeCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
@@ -49,6 +50,8 @@ async function productRoutes(context) {
 }
 
 test('the member list does not create the first-run catalog', async (context) => {
+  // A fresh Host has no registry members. The public test runner seeds shared fixtures.
+  context.mock.method(catRegistry, 'getAllConfigs', () => ({}));
   const { app, root } = await productRoutes(context);
   const response = await app.inject('/api/cats');
   assert.equal(response.statusCode, 200, response.body);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter-contract.js';
+import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { createDeclaredCatalogReader } from '../dist/domains/plugin/declared/agent-adapter-native/declared-catalog-reader.js';
 
 const probe = {

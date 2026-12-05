@@ -4,12 +4,12 @@ import { captureMemberExecutionPreferences } from '../dist/domains/cats/services
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 
 test('a pinned V2 provider requires the Host to keep the saved native ID if the adapter cannot reopen it', async () => {
   const attempted = [];
   const activation = new AbortController();
-  const provider = createAgentAdapterSessionProvider(
+  const provider = createAgentAdapterV2SessionProvider(
     async (action, params) => {
       if (action === 'describe') return { title: 'V2 fixture' };
       if (action === 'openSession') {
@@ -38,7 +38,7 @@ test('a pinned V2 provider requires the Host to keep the saved native ID if the 
 test('live V2 options resolve the frozen thread override against each turn model and role default', async () => {
   const opened = [];
   const turns = [];
-  const provider = createAgentAdapterSessionProvider(async (action, params) => {
+  const provider = createAgentAdapterV2SessionProvider(async (action, params) => {
     if (action === 'describe')
       return { title: 'Fixture', applies: { prompt: 'live', tools: 'restart', model: 'live', options: 'live' } };
     if (action === 'openSession') {
@@ -106,7 +106,7 @@ function restartFixture({
   const calls = [];
   const ref = { pluginId: 'local.fixture-adapter', contributionId: 'fixture' };
   const registry = new SessionImplementationRegistry();
-  const provider = createAgentAdapterSessionProvider(
+  const provider = createAgentAdapterV2SessionProvider(
     async (action, params) => {
       calls.push({ action, params });
       if (action === 'describe')
