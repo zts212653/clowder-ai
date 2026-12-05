@@ -245,7 +245,7 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
   t.mock.method(catRegistry, 'tryGet', () => ({
     config: { clientId: 'openai', carrier: 'app_server', configurationSource: 'native_tool', agentProvider: roleRef },
   }));
-  const nativeDir = '../dist/domains/plugin/declared/agent-adapter-native/';
+  const nativeDir = '../dist/domains/plugin/declared/agent-adapter-native/codex/';
   const { codexV2OrdinaryArchiveDigest: digest, createCodexV2CanaryTransport } = await import(
     nativeDir + 'agent-adapter-codex-v2-canary.js'
   );

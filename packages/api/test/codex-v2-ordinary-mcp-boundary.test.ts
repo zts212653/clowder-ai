@@ -116,29 +116,28 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
     const home = join(root, 'home');
     const codexDir = join(home, '.codex');
     mkdirSync(codexDir, { recursive: true });
-    writeFileSync(
-      join(codexDir, 'config.toml'),
-      [
-        '[mcp_servers.node_repl]',
-        'args = []',
-        "command = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_repl.exe'",
-        'env_vars = ["CODEX_WINDOWS_REGISTERED_CORE"]',
-        'startup_timeout_sec = 120',
-        '[mcp_servers.node_repl.env]',
-        "SKY_CUA_NATIVE_PIPE_DIRECTORY = '\\\\.\\pipe\\codex-computer-use-840c51a8-2ebb-4b10-947e-6481771da786'",
-        '',
-        '[mcp_servers.magpie-artifacts]',
-        'command = "E:\\\\magpie\\\\magpie.exe"',
-        'args = ["mcp", "artifacts"]',
-      ].join('\n'),
-      'utf8',
-    );
-    const projection = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-    const result = projectNodeReplMcp(projection.nativeMcpDefinitionDigest, false, projection.nativeMcpDefinitions);
-    assert.deepEqual(result, {
-      inventory: [],
-      disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'],
-    });
+    const desktopConfig = [
+      '[mcp_servers.node_repl]',
+      'args = []',
+      String.raw`command = 'C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\app\resources\cua_node\bin\node_repl.exe'`,
+      'env_vars = ["CODEX_WINDOWS_REGISTERED_CORE"]',
+      'startup_timeout_sec = 120',
+      '[mcp_servers.node_repl.env]',
+      String.raw`SKY_CUA_NATIVE_PIPE_DIRECTORY = '\\.\pipe\codex-computer-use-PIPE_ID'`,
+      '',
+      '[mcp_servers.magpie-artifacts]',
+      String.raw`command = "E:\\magpie\\magpie.exe"`,
+      'args = ["mcp", "artifacts"]',
+    ].join('\n');
+    for (const pipeId of ['840c51a8-2ebb-4b10-947e-6481771da786', '174a4696-4213-42e1-9f4a-62c026173a2d']) {
+      writeFileSync(join(codexDir, 'config.toml'), desktopConfig.replace('PIPE_ID', pipeId), 'utf8');
+      const projection = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
+      const result = projectNodeReplMcp(projection.nativeMcpDefinitionDigest, false, projection.nativeMcpDefinitions);
+      assert.deepEqual(result, {
+        inventory: [],
+        disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'],
+      });
+    }
 
     writeFileSync(
       join(codexDir, 'config.toml'),
