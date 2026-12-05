@@ -112,6 +112,7 @@ async function start() {
   const stop = () => server.close(() => app.close().then(() => process.exit(0)));
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
+  require('./owned-service-shutdown').listenForDesktopStop();
 }
 if (require.main === module)
   start().catch((error) => {

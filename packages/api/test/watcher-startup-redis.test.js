@@ -23,6 +23,7 @@ const namespace = createAuthTestNamespace('watcher-startup');
 const options = { skip: redisIsolationSkipReason(process.env.REDIS_URL) };
 let redis;
 before(async () => {
+  if (options.skip) return;
   assertRedisIsolationOrThrow(process.env.REDIS_URL, 'F335 watcher startup');
   redis = createRedisClient({ url: process.env.REDIS_URL, keyPrefix: namespace });
   await redis.ping();

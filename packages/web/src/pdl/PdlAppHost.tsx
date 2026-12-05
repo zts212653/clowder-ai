@@ -107,6 +107,7 @@ import { initSidebarWidth, useSidebarStore } from '@/stores/sidebarStore';
 import { useToastStore } from '@/stores/toastStore';
 import { API_URL, apiFetch, ensureApiSession } from '@/utils/api-client';
 import { type ApiSessionIdentity, apiSessionIdentity } from '@/utils/api-session-identity';
+import { createBrowserUuid } from '@/utils/browser-uuid';
 import { notifyHandledMentionRead } from '@/utils/mention-read-receipt';
 import {
   invalidateSidebarProjection,
@@ -368,12 +369,10 @@ export function PdlAppHost() {
   return (
     <ThreadChatRuntimeProvider routeThreadId={threadId} neededSources={needed}>
       <div id="app" hidden={startup === 'failed'} />
-      {startup !== 'ready' && (
+      {startup === 'loading' && (
         <div className="fixed inset-0 z-50 grid place-content-center gap-3 bg-cafe-surface p-6 text-cafe-text-primary">
-          <h1 className="text-2xl">{startup === 'loading' ? '正在打开工作区' : '工作区加载失败'}</h1>
-          <p role={startup === 'loading' ? 'status' : 'alert'}>
-            {startup === 'loading' ? '正在加载会话界面…' : '会话界面未能启动，请重新加载。'}
-          </p>
+          <h1 className="text-2xl">正在打开工作区</h1>
+          <p role="status">正在加载会话界面…</p>
           <button
             type="button"
             className="justify-self-start rounded border border-current px-3 py-2"
@@ -1153,6 +1152,7 @@ function ChatBinding({
     [speech.state, speech.activeMessageId],
   );
   const [engineMounted, setEngineMounted] = useState(false);
+  const [startupFailureId, setStartupFailureId] = useState<string | null>(null);
   useBrakeBindings(engineMounted);
   useConsoleCommandBindings(engineMounted);
   useEffect(() => {
@@ -2600,7 +2600,10 @@ function ChatBinding({
       })
       .catch((error: unknown) => {
         if (!active) return;
-        console.error('[pdl] Workspace startup failed', error);
+        const id = 'PDL-' + createBrowserUuid();
+        const details = error instanceof Error ? (error.stack ?? error.message) : String(error);
+        console.error(`[clowder:renderer-fatal] ${id} ${details}`);
+        setStartupFailureId(id);
         onStartup('failed');
       });
     return () => {
@@ -2644,6 +2647,27 @@ function ChatBinding({
     },
     [publishData],
   );
+  if (startupFailureId) {
+    return (
+      <main className="fixed inset-0 z-50 grid place-items-center overflow-auto bg-cafe-surface p-6 text-cafe-black">
+        <section role="alert" aria-labelledby="pdl-startup-heading" className="w-full max-w-sm space-y-4">
+          <h1 id="pdl-startup-heading" className="text-xl font-semibold">
+            会话界面加载失败
+          </h1>
+          <p className="text-sm text-cafe-secondary">重新加载后将回到当前页面。</p>
+          <button
+            type="button"
+            className="rounded-lg bg-cafe-accent px-4 py-2 text-sm font-medium text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cafe-accent"
+            onClick={() => window.location.reload()}
+          >
+            重新加载界面
+          </button>
+          <p className="break-all font-mono text-xs text-cafe-muted">错误编号 {startupFailureId}</p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <ComposerInputBinding

@@ -908,7 +908,7 @@ describe('Phase D: toolNameToOp read ops (AC-D1)', () => {
   };
   const sealTs = { createdAt: 1000000, sealedAt: 1060000 };
 
-  it('tracks Read tool as read op in filesTouched', () => {
+  it('tracks Read tool as read op in filesTouched', async () => {
     const tw = new TranscriptWriter({ dataDir });
     writers.push(tw);
     tw.appendEvent(session, {
@@ -916,13 +916,13 @@ describe('Phase D: toolNameToOp read ops (AC-D1)', () => {
       toolName: 'Read',
       toolInput: { file_path: 'src/index.ts' },
     });
-    const digest = tw.generateExtractiveDigest(session, sealTs);
+    const digest = await tw.generateExtractiveDigest(session, sealTs);
     const entry = digest.filesTouched.find((f) => f.path === 'src/index.ts');
     assert.ok(entry, 'src/index.ts should appear in filesTouched');
     assert.ok(entry.ops.includes('read'), `ops should include 'read', got: ${JSON.stringify(entry.ops)}`);
   });
 
-  it('tracks Grep tool as read op', () => {
+  it('tracks Grep tool as read op', async () => {
     const tw = new TranscriptWriter({ dataDir });
     writers.push(tw);
     tw.appendEvent(session, {
@@ -930,13 +930,13 @@ describe('Phase D: toolNameToOp read ops (AC-D1)', () => {
       toolName: 'Grep',
       toolInput: { path: 'src/', pattern: 'foo' },
     });
-    const digest = tw.generateExtractiveDigest(session, sealTs);
+    const digest = await tw.generateExtractiveDigest(session, sealTs);
     const entry = digest.filesTouched.find((f) => f.path === 'src/');
     assert.ok(entry, 'src/ should appear in filesTouched');
     assert.ok(entry.ops.includes('read'), `ops should include 'read', got: ${JSON.stringify(entry.ops)}`);
   });
 
-  it('tracks Glob tool as read op', () => {
+  it('tracks Glob tool as read op', async () => {
     const tw = new TranscriptWriter({ dataDir });
     writers.push(tw);
     tw.appendEvent(session, {
@@ -944,13 +944,13 @@ describe('Phase D: toolNameToOp read ops (AC-D1)', () => {
       toolName: 'Glob',
       toolInput: { path: 'src/components' },
     });
-    const digest = tw.generateExtractiveDigest(session, sealTs);
+    const digest = await tw.generateExtractiveDigest(session, sealTs);
     const entry = digest.filesTouched.find((f) => f.path === 'src/components');
     assert.ok(entry, 'src/components should appear in filesTouched');
     assert.ok(entry.ops.includes('read'), `ops should include 'read', got: ${JSON.stringify(entry.ops)}`);
   });
 
-  it('file with both read and edit shows both ops', () => {
+  it('file with both read and edit shows both ops', async () => {
     const tw = new TranscriptWriter({ dataDir });
     writers.push(tw);
     tw.appendEvent(session, {
@@ -963,7 +963,7 @@ describe('Phase D: toolNameToOp read ops (AC-D1)', () => {
       toolName: 'Edit',
       toolInput: { file_path: 'src/config.ts' },
     });
-    const digest = tw.generateExtractiveDigest(session, sealTs);
+    const digest = await tw.generateExtractiveDigest(session, sealTs);
     const entry = digest.filesTouched.find((f) => f.path === 'src/config.ts');
     assert.ok(entry, 'src/config.ts should appear in filesTouched');
     assert.ok(entry.ops.includes('read'), 'should have read op');

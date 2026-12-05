@@ -499,8 +499,12 @@ jobs:
           packages/api/test/opencode-model-id-request.test.js
         env:
           REQUIRE_OPENCODE_MODEL_ID_TEST: '1'
+      - name: Install desktop runtime dependencies
+        run: npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Desktop tests
         run: node --test desktop/*.test.js
+      - name: Operator CLI tests
+        run: pnpm --filter @cat-cafe/operator-cli test
 
   test:
     name: Test (Public)

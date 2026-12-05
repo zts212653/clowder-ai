@@ -1373,8 +1373,14 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         assert.equal(store.getActive('codex', threadId, 'user1'), null);
       } else {
         assert.equal(current.status, 'active');
-        const buffered = writer.getBufferedEvents(current.id);
-        assert.equal(buffered.filter((entry) => entry.event.type === 'done').length, 1);
+        const active = await writer.readActiveEvents({
+          sessionId: current.id,
+          threadId: current.threadId,
+          catId: current.catId,
+          cliSessionId: current.cliSessionId,
+          seq: current.seq,
+        });
+        assert.equal(active.filter((entry) => entry.event.type === 'done').length, 1);
         await sealer.requestSeal({ sessionId: current.id, reason: 'manual' });
         await sealer.finalize({ sessionId: current.id });
       }

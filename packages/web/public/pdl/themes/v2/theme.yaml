@@ -31020,7 +31020,6 @@ pdl:
                   tall: true
                   on:
                     message: starryFrameMessage
-      bare: true
     members.setup.window:
       bare: true
       popup: nativeSetup
