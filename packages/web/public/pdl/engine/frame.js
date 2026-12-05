@@ -401,6 +401,8 @@ function kidKey(n) {
   if (n.nodeType !== 1) return null;
   if (n.hasAttribute('data-layer')) return 'layer:' + n.getAttribute('data-layer') + '|' + (n.getAttribute('data-lc') || '');
   if (n.hasAttribute('data-view')) return 'view:' + n.getAttribute('data-view');
+  const cell = n.getAttribute('data-ckey');
+  if (cell) return 'cell:' + cell;
   const id = nodeId(n); return id ? 'id:' + id : null;
 }
 function kidPatch(o, n) {
