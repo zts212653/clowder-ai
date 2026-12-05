@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -30,6 +30,34 @@ interface StdioServerConfig {
   readonly command: string;
   readonly args: readonly [string];
   readonly env: { readonly CAT_CAFE_API_URL: string; readonly CAT_CAFE_CREDENTIAL_FILE: string };
+}
+
+/** A 17-character alias leaves 42 characters for a tool name under AGY's 64-character limit. */
+export function agyNativeMcpServerName(name: string): string {
+  if (!name.startsWith('plugin__')) return name;
+  const contribution =
+    name
+      .split('__')
+      .at(-1)
+      ?.replace(/[^A-Za-z0-9_-]/g, '_')
+      .slice(0, 4) || 'plug';
+  const digest = createHash('sha256').update(name).digest('base64url').slice(0, 10);
+  return `p_${contribution}_${digest}`;
+}
+
+function materializeResolvedServers(resolved: NonNullable<AgyNativeMcpConfigInput['resolvedServers']>) {
+  const servers = new Map<string, Record<string, unknown>>();
+  for (const [name, entry] of Object.entries(resolved)) {
+    const providerName = agyNativeMcpServerName(name);
+    // A direct workspace name cannot shadow a managed plugin's generated alias.
+    if (providerName === name && servers.has(providerName)) continue;
+    // The upstream remote transport uses serverUrl, not Claude's type/url envelope.
+    if (entry.type === 'http' && typeof entry.url === 'string') {
+      const { type: _type, url, ...rest } = entry;
+      servers.set(providerName, { ...rest, serverUrl: url });
+    } else servers.set(providerName, entry);
+  }
+  return Object.fromEntries(servers);
 }
 
 function requireDirectory(path: string): void {
@@ -133,16 +161,7 @@ export function materializeAgyNativeMcpConfig(input: AgyNativeMcpConfigInput): s
         [member.name]: { command: member.command, args: member.args, cwd: member.workingDirectory, env: member.env },
       }
     : input.resolvedServers
-      ? Object.fromEntries(
-          Object.entries(input.resolvedServers).map(([name, entry]) => {
-            // The upstream remote transport uses serverUrl, not Claude's type/url envelope.
-            if (entry.type === 'http' && typeof entry.url === 'string') {
-              const { type: _type, url, ...rest } = entry;
-              return [name, { ...rest, serverUrl: url }];
-            }
-            return [name, entry];
-          }),
-        )
+      ? materializeResolvedServers(input.resolvedServers)
       : Object.fromEntries(
           [...new Set(input.serverNames)]
             .sort()

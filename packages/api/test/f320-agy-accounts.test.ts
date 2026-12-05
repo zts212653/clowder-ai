@@ -261,7 +261,7 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
   }
 });
 
-test('Native account switch resumes the same conversation and uses the new frozen credential on the next invocation', async () => {
+test('Native account switch isolates CLI auth HOME and resumes with the new frozen credential', async () => {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const homes = ['a', 'b'].map((id) => {
@@ -303,6 +303,10 @@ test('Native account switch resumes the same conversation and uses the new froze
       ...prior,
       spawnCliOverride: async function* (launch) {
         const gemini = launch.args.find((arg) => arg.startsWith('--gemini_dir='))!.slice('--gemini_dir='.length);
+        const env = launch.env;
+        assert.ok(typeof env?.HOME === 'string');
+        assert.equal(join(env.HOME, '.gemini'), gemini);
+        assert.equal(env.GEMINI_HOME, gemini);
         const data = resolve(
           gemini,
           launch.args.find((arg) => arg.startsWith('--app_data_dir='))!.slice('--app_data_dir='.length),
@@ -310,7 +314,7 @@ test('Native account switch resumes the same conversation and uses the new froze
         const token = JSON.parse(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8')).token.access_token;
         const i = launch.args.indexOf('--conversation'),
           id = i < 0 ? 'fixture-conversation' : launch.args[i + 1];
-        launches.push({ token, home: launch.env!.HOME!, session: i < 0 ? undefined : id, ssh: launch.env!.SSH_TTY });
+        launches.push({ token, home: env.HOME, session: i < 0 ? undefined : id, ssh: env.SSH_TTY });
         yield {
           event: 'init',
           conversation_id: id,
@@ -343,7 +347,10 @@ test('Native account switch resumes the same conversation and uses the new froze
     launches.map((launch) => launch.token),
     ['a', 'b'],
   );
-  assert.equal(launches[0].home, launches[1].home);
+  assert.notEqual(launches[0].home, launches[1].home);
+  const resumed = second.find((message) => message.type === 'session_init');
+  assert.equal(resumed?.nativeSessionBinding?.profileHome, init.nativeSessionBinding.profileHome);
+  assert.notEqual(launches[1].home, resumed?.nativeSessionBinding?.profileHome);
   assert.equal(launches[1].session, init.sessionId);
   assert.equal(launches[1].ssh, 'cat-cafe-file-auth');
 });
