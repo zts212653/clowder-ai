@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -166,6 +167,37 @@ describe('owner console theme packages', () => {
     await writeFile(file, manifest(replacement));
     assert.equal((await get()).json().packages[0].version, '2');
     assert.deepEqual((await get('/base')).json().pdl, replacement.pdl);
+  });
+
+  it('reads only the files needed for theme details and leaves asset bytes to the asset route', async (t) => {
+    assert.equal((await install()).statusCode, 200);
+    const reads = t.mock.method(fs, 'readFile');
+    syncBuiltinESMExports();
+    try {
+      const result = await get('/night');
+      assert.equal(result.statusCode, 200, result.payload);
+      assert.equal(result.json().assets.moon.src, `${url}/night/assets/moon.png`);
+      const dir = join(projectRoot, '.cat-cafe/console-themes/night');
+      assert.deepEqual(
+        reads.mock.calls.map((call) => call.arguments[0]).sort(),
+        [
+          'theme.yaml',
+          'components/cards/a.js',
+          'components/cards/z.js',
+          'components/cards/style.css',
+          'i18n/en/text.json',
+          'i18n/zh/a.json',
+          'i18n/zh/z.json',
+        ]
+          .map((name) => join(dir, name))
+          .sort(),
+      );
+      assert.equal((await get('/night/assets/moon.png')).statusCode, 200);
+      assert.equal(reads.mock.calls.at(-1)?.arguments[0], join(dir, 'assets/moon.png'));
+    } finally {
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    }
   });
 
   it('reads built-in packages with the same rule, lists them as builtin and never imports over or deletes them', async () => {

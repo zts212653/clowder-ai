@@ -79,6 +79,7 @@ export interface ChatData {
   connected: boolean | null;
   forwardingBlocked?: boolean;
   readonly?: boolean;
+  composerOwnerPending?: boolean;
   updateRequired?: boolean;
   uploadStatus: string;
   uploadError: string | null;
@@ -605,7 +606,6 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   const target = () => recipients()[0] || '';
   const recipientMembers = () =>
     recipients().map((id) => members().find((m) => m.id === id) ?? { name: id, handle: '' });
-  const targetHandle = () => (recipientMembers().length === 1 ? recipientMembers()[0].handle : '');
   const preferredIds = () =>
     data.threadId === 'default' ? (input?.admission?.preferredCats ?? []) : (thread()?.preferredCats ?? []);
   const connection = () => ({
@@ -1057,6 +1057,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
   ];
   const locked = () =>
     !!data.readonly ||
+    !!data.composerOwnerPending ||
     !!data.sending ||
     data.preparingImages ||
     data.uploadStatus === 'uploading' ||
@@ -1345,10 +1346,11 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     },
     get chatTicksParts() {
       const rows = sourceMessages();
+      let catalog: ReturnType<typeof members> | undefined;
       return {
         older: data.loading ? 'loading' : !data.hasMore ? 'done' : 'idle',
         ids: rows.map((item) => item.id),
-        item: (i: number) => {
+        item: (i: number, includeExcerpt = true) => {
           const item = rows[i];
           return {
             mid: item.id,
@@ -1356,8 +1358,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
             source: item.source,
             kind: item.type === 'user' ? 'user' : 'cat',
             time: item.timestamp,
-            name: item.catId ? members().find((m) => m.id === item.catId)?.name : data.me.name,
-            excerpt: text(item).md,
+            name: item.catId ? (catalog ??= members()).find((m) => m.id === item.catId)?.name : data.me.name,
+            ...(includeExcerpt ? { excerpt: text(item).md } : {}),
           };
         },
       };
@@ -1376,9 +1378,17 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
     },
     get chatComposer() {
       const draftReply = reply();
+      const home = data.threadId === 'default';
+      const auto = !ui.target && !ui.whisper;
+      const preview = data.routingPreview;
+      const requiresConfirmation = home && auto && preview.status === 'ready' && preview.requiresConfirmation;
+      const targets = requiresConfirmation ? [] : recipientMembers();
+      const names = targets.map((member) => member.name);
+      const single = targets.length === 1 ? targets[0] : undefined;
+      const status = preview.status === 'idle' ? 'loading' : preview.status;
       return {
         spot: false,
-        home: data.threadId === 'default',
+        home,
         homePin: !!(input?.admission?.pinned ?? ui.homePin),
         multi: ui.multi,
         picked: chosen().length,
@@ -1481,15 +1491,17 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           path: (data.threadId === 'default' ? data.newProjectId : thread()?.projectPath) ?? '',
         },
         target: {
-          who: recipients().length === 1 ? target() : null,
-          name: recipientMembers().length === 1 ? recipientMembers()[0].name : '',
-          handle: targetHandle(),
-          auto: !ui.target && !ui.whisper,
+          who: single ? target() : null,
+          name: home && auto ? names.join('、') : (single?.name ?? ''),
+          handle: single?.handle ?? '',
+          auto,
+          routingStatus:
+            home && auto && targets.length === 0 ? (requiresConfirmation ? 'confirmation' : status) : undefined,
           route: {
             reason: ui.whisper ? 'whisper' : !ui.target ? 'auto' : 'recent',
-            names: recipientMembers().map((m) => m.name),
-            name: recipientMembers()[0]?.name,
-            handle: targetHandle(),
+            names,
+            name: names[0],
+            handle: single?.handle ?? '',
           },
         },
         toolsCtx: { inputId: 'chat-input', rec: data.voice?.state === 'recording' },

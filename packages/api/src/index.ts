@@ -624,6 +624,7 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
+import { WORKSPACE_PREVIEW_DESCRIPTOR_HEADER } from './routes/workspace-content-preview-routes.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
@@ -735,7 +736,7 @@ async function initializeApi(
   await app.register(cors, {
     origin: resolveFrontendCorsOrigins(process.env, app.log),
     credentials: true,
-    exposedHeaders: [...API_CORS_EXPOSED_HEADERS],
+    exposedHeaders: [...API_CORS_EXPOSED_HEADERS, WORKSPACE_PREVIEW_DESCRIPTOR_HEADER],
     // Diagnostic correlation adds fixed headers to GETs; reuse their preflight during polling.
     maxAge: 600,
   });
@@ -1123,6 +1124,11 @@ async function initializeApi(
     onAppend: (msg) => {
       appendListener?.(msg);
       const worksChanged = hasRecentWorkPublication(msg);
+      if (
+        rawMessageStore instanceof RedisMessageStore &&
+        (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
+      )
+        rawMessageStore.rememberRecentWorkCandidate(msg);
       if (userMentionEvent(msg) || worksChanged)
         socketManager?.emitToUser(msg.userId, 'entrusted_work_projection_invalidated', {
           ownerUserId: msg.userId,
@@ -1923,6 +1929,11 @@ async function initializeApi(
   messageStore.onTimelineChanged = (message) => {
     priorTimelineListener?.(message);
     const worksChanged = hasRecentWorkPublication(message);
+    if (
+      rawMessageStore instanceof RedisMessageStore &&
+      (worksChanged || message.extra?.systemKind === 'content_modification_receipt')
+    )
+      rawMessageStore.rememberRecentWorkCandidate(message);
     if (userMentionEvent(message) || message.mentionsUser || worksChanged)
       socketManager?.emitToUser(message.userId, 'entrusted_work_projection_invalidated', {
         ownerUserId: message.userId,

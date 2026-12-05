@@ -1668,6 +1668,10 @@ export function useChatHistory(
         const hasDeletions = (useChatStore.getState().deletedMessageIds[fetchForThread]?.size ?? 0) > 0;
         // A catch-up must be a read issued now: joining a same-URL GET already in flight would
         // reuse a snapshot taken before the room join it is meant to cover (PR-3a, contract 3.2).
+        const startedAt =
+          !cursor && !isExport && !options?.afterCurrentGet && typeof performance.measure === 'function'
+            ? performance.now()
+            : null;
         const res = await apiFetch(
           `/api/messages?${params}`,
           { signal: controller.signal, ...(hasDeletions ? { cache: 'no-store' as const } : {}) },
@@ -1676,7 +1680,9 @@ export function useChatHistory(
         if (!res.ok) return;
         // Stale check: discard if the request was superseded while the response body was in flight.
         if (isStaleThreadRequest(controller, fetchForThread)) return;
+        const headersAt = startedAt === null ? null : performance.now();
         const data = await res.json();
+        const parsedAt = headersAt === null ? null : performance.now();
         if (isStaleThreadRequest(controller, fetchForThread)) return false;
         // Reconnect can see an empty /queue after offline delivery finished; History
         // carries the owner's clientMessageId on their own user messages, so settle
@@ -1689,6 +1695,24 @@ export function useChatHistory(
           storeState.currentThreadId === fetchForThread ||
           (storeState.viewMode === 'split' && storeState.splitPaneThreadIds.includes(fetchForThread));
         if (!sessionSwitched && isActiveConversation && (!data.threadId || data.threadId === fetchForThread)) {
+          if (
+            storeState.currentThreadId === fetchForThread &&
+            startedAt !== null &&
+            headersAt !== null &&
+            parsedAt !== null
+          ) {
+            const name = 'clowder:history:first-page';
+            try {
+              performance.clearMeasures(name);
+              performance.measure(name, {
+                start: startedAt,
+                end: parsedAt,
+                detail: { headersMs: headersAt - startedAt, bodyAndParseMs: parsedAt - headersAt },
+              });
+            } catch {
+              // User Timing cannot make an otherwise valid history response fail.
+            }
+          }
           const admittedAttemptIds = collectHistoryAdmittedAttemptIds(
             Array.isArray(data.messages) ? data.messages : [],
             currentSession.ownerUserId,
@@ -3132,7 +3156,7 @@ export function useChatHistory(
     const latest = useChatStore.getState().getThreadState(threadId);
     const oldest = findEarliestMessageByCursor(latest.messages);
     return oldest && latest.hasMore
-      ? fetchHistory(`${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
+      ? fetchHistory(historyPageCursorByThread.get(threadId) ?? `${getMessageTimelineCursorTime(oldest)}:${oldest.id}`)
       : Promise.resolve();
   }, [threadId, fetchHistory]);
 

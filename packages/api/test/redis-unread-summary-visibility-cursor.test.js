@@ -47,6 +47,34 @@ describe('Redis unread summary visibility cursor contract', { skip: redisIsolati
     readStateStore = new RedisThreadReadStateStore(redis);
   });
 
+  it('only runs visibility repair for unread threads missing durable migration markers', async (t) => {
+    await redis.hset('msg:visibility-meta:warm', { migrated: '1', hwm: '0', terminalResponseRepair: '1' });
+    await redis.hset('msg:visibility-meta:needs-repair', { migrated: '1', hwm: '0' });
+    const createPipeline = redis.pipeline.bind(redis);
+    const repaired = [];
+    t.mock.method(redis, 'pipeline', (...args) => {
+      const pipeline = createPipeline(...args);
+      const evalCommand = pipeline.eval.bind(pipeline);
+      pipeline.eval = (script, keyCount, key, prefix, id, ...rest) => {
+        repaired.push(id);
+        return evalCommand(script, keyCount, key, prefix, id, ...rest);
+      };
+      return pipeline;
+    });
+
+    const threads = ['warm', 'needs-repair', 'needs-backfill'];
+    const cursors = threads.map((threadId) => ({ threadId, afterId: 'v2:0000000000000000:anchor' }));
+    const expected = threads.map((threadId) => ({ threadId, unreadCount: 0, hasUserMention: false }));
+    assert.deepEqual(await messageStore.getUnreadSummaryProjection(cursors, 'owner'), expected);
+    assert.deepEqual(repaired, ['needs-repair', 'needs-backfill']);
+    assert.equal(await redis.hget('msg:visibility-meta:needs-repair', 'terminalResponseRepair'), '1');
+    assert.equal(await redis.hget('msg:visibility-meta:needs-backfill', 'migrated'), '1');
+
+    repaired.length = 0;
+    assert.deepEqual(await messageStore.getUnreadSummaryProjection(cursors, 'owner'), expected);
+    assert.deepEqual(repaired, []);
+  });
+
   it('compacts only repeated metadata, rereads each batch and falls back when its rows change', async (t) => {
     const { projectRedisUnreadSummaries } = await import(
       '../dist/domains/cats/services/stores/redis/redis-unread-summary-projection.js'

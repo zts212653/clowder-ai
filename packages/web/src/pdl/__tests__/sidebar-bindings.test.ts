@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
+import { useChatStore } from '@/stores/chatStore';
+import { parseSidebarSnapshotRows, useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { apiFetch } from '@/utils/api-client';
-import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
+import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
 import { useSidebarBindings } from '../useSidebarBindings';
 import { fixtureData } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
@@ -18,9 +20,13 @@ const preferences = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  useSidebarProjectionStore.setState({ rows: [] });
+  useSidebarProjectionStore.getState().resetForOwner();
+  observeApiSessionOwner('sidebar-test-owner');
 });
-afterEach(cleanup);
+afterEach(async () => {
+  await cleanup();
+  observeApiSessionOwner(null);
+});
 it('uses the real organize snapshot and keeps the canonical group until the owner acknowledges', async () => {
   let finish!: (response: Response) => void;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
@@ -128,8 +134,72 @@ it('assigns existing label IDs and archives only the requested project owner thr
   ).toEqual(['/api/threads/pdl-test/restore', '/api/threads/second/restore']);
 });
 
+it.each([
+  { target: 'pdl-test', expectedReads: 1 },
+  { target: 'outside-directory', expectedReads: 2 },
+])('starts $expectedReads sidebar reads when navigating to $target during directory hydration', async ({
+  target,
+  expectedReads,
+}) => {
+  vi.mocked(apiFetch).mockImplementation(async (route) => Response.json(route === '/api/labels' ? [] : preferences));
+  const first = Promise.withResolvers<boolean>();
+  vi.mocked(refreshSidebarThreadSnapshot).mockReturnValueOnce(first.promise);
+  const data = { ...fixtureData(), threadId: 'default' };
+  const chat = useChatStore.getState();
+  const hook = renderHook(() => useSidebarBindings(data, true));
+  try {
+    await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
+    expect(refreshSidebarThreadSnapshot).toHaveBeenCalledExactlyOnceWith({ directoryFirst: true });
+    expect(vi.mocked(refreshSidebarThreadSnapshot).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(apiFetch).mock.invocationCallOrder[0]!,
+    );
+    await act(() => {
+      chat.setThreads(data.threads, { persist: false });
+      useSidebarProjectionStore.setState({ hasDirectorySnapshot: true, hasOlderThreads: true, refreshing: true });
+    });
+    expect(hook.result.current.data.readState).toBe('refreshing');
+    await act(() => {
+      data.threadId = target;
+      hook.rerender();
+    });
+    expect(refreshSidebarThreadSnapshot).toHaveBeenCalledTimes(expectedReads);
+  } finally {
+    await act(() => {
+      first.resolve(true);
+      chat.setThreads(chat.threads, { persist: false });
+    });
+  }
+});
+
+it('keeps a confirmed empty sidebar visible during a background refresh', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true, rows: [] });
+  const hook = renderHook(() => useSidebarBindings(fixtureData(), true));
+  await waitFor(() => expect(hook.result.current.data.readState).toBe('empty'));
+
+  await act(() => useSidebarProjectionStore.getState().setRefreshing(true));
+  expect(hook.result.current.data.readState).toBe('empty');
+});
+
+it('keeps an existing sidebar failure visible until the retry succeeds', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  const data = fixtureData();
+  const rows = parseSidebarSnapshotRows(data.threads);
+  expect(rows.length).toBeGreaterThan(0);
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true, rows, readFailed: true });
+  const hook = renderHook(() => useSidebarBindings(data, true));
+  await waitFor(() => expect(hook.result.current.data.readState).toBe('stale'));
+
+  await act(() => useSidebarProjectionStore.getState().setRefreshing(true));
+  expect(hook.result.current.data.readState).toBe('stale');
+
+  await act(() => useSidebarProjectionStore.setState({ refreshing: false, readFailed: false }));
+  expect(hook.result.current.data.readState).toBe('ready');
+});
+
 it('reads Group preferences on foreground/reconnect/proposal invalidations and ignores hidden visibility changes', async () => {
   vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true });
   const hook = renderHook(() => useSidebarBindings(fixtureData(), true));
   await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
   const reads = () => vi.mocked(apiFetch).mock.calls.filter(([path]) => path === '/api/config/thread-attention').length;
@@ -141,6 +211,7 @@ it('reads Group preferences on foreground/reconnect/proposal invalidations and i
     'cat-cafe:thread-attention-invalidated',
   ]) {
     const before = reads();
+    const invalidations = vi.mocked(invalidateSidebarProjection).mock.calls.length;
     await act(() =>
       window.dispatchEvent(
         event === 'cat-cafe:proposal-updated'
@@ -149,7 +220,7 @@ it('reads Group preferences on foreground/reconnect/proposal invalidations and i
       ),
     );
     expect(reads()).toBe(before + 1);
-    expect(invalidateSidebarProjection).toHaveBeenCalled();
+    expect(vi.mocked(invalidateSidebarProjection).mock.calls).toHaveLength(invalidations + 1);
   }
   const beforeUnrelated = reads();
   await act(() =>
@@ -189,6 +260,52 @@ it.each([0, 1, 4, 10])('lets invalidation win over an old Group read at microtas
   });
   expect(hook.result.current.data.owner?.preferences).toEqual(next);
   expect(apiFetch).toHaveBeenCalledWith('/api/config/thread-attention', undefined, { afterCurrentGet: true });
+});
+
+it('shares an in-flight foreground refresh while keeping explicit invalidations fresh', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true });
+  let finishForeground!: () => void;
+  vi.mocked(invalidateSidebarProjection).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishForeground = () => resolve(true);
+      }),
+  );
+  const hook = renderHook(() => useSidebarBindings(fixtureData(), true));
+  await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+
+  await act(() => window.dispatchEvent(new Event('focus')));
+  await act(() => document.dispatchEvent(new Event('visibilitychange')));
+  expect(invalidateSidebarProjection).toHaveBeenCalledTimes(1);
+
+  await act(() => window.dispatchEvent(new Event('cat-cafe:thread-attention-invalidated')));
+  expect(invalidateSidebarProjection).toHaveBeenCalledTimes(2);
+
+  await act(() => finishForeground());
+  await act(() => window.dispatchEvent(new Event('focus')));
+  expect(invalidateSidebarProjection).toHaveBeenCalledTimes(3);
+});
+
+it('does not suppress a new owner’s foreground refresh while the old read is in flight', async () => {
+  vi.mocked(apiFetch).mockImplementation(async (path) => Response.json(path === '/api/labels' ? [] : preferences));
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true });
+  let finishOld!: () => void;
+  vi.mocked(invalidateSidebarProjection).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishOld = () => resolve(true);
+      }),
+  );
+  const hook = renderHook(() => useSidebarBindings(fixtureData(), true));
+  await waitFor(() => expect(hook.result.current.data.owner).not.toBeNull());
+  await act(() => window.dispatchEvent(new Event('focus')));
+  await act(() => observeApiSessionOwner('new-owner'));
+  useSidebarProjectionStore.setState({ hasCanonicalSnapshot: true });
+  await act(() => window.dispatchEvent(new Event('focus')));
+  expect(invalidateSidebarProjection).toHaveBeenCalledTimes(2);
+  await act(() => finishOld());
 });
 
 it('does not install a stale response or failure after a newer Group read has already finished', async () => {

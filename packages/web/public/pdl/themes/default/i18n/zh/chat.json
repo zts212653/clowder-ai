@@ -314,6 +314,12 @@
       "": "无项目"
     },
     "memberName": "{0} {1}",
+    "routingRecipient": {
+      "loading": "待确认",
+      "confirmation": "需确认",
+      "error": "读取失败",
+      "empty": "未分配"
+    },
     "routeReason": {
       "auto": "自动：{0} {1}",
       "whisper": "悄悄话会发给 {2}",
@@ -1201,6 +1207,7 @@
     "sourceInventory": "已登记目录暂时无法核验",
     "sourceConnection": "原文件目录尚未连接",
     "sourceChecking": "正在核验原文件位置",
+    "htmlPreviewFailed": "页面暂时无法预览。可以查看源码或下载文件。",
     "sourceUnknown": "暂时无法核验原文件位置"
   },
   "search": {
@@ -1341,6 +1348,7 @@
     "recentWorks": "最近的作品",
     "allWorks": "全部作品",
     "recentWorksError": "最近的作品暂时没有读到。",
+    "recentWorksPartial": "暂未确认近期作品，可到全部作品查看更多记录。",
     "recentWorksEmpty": "还没有最近的作品。"
   },
   "nav": {
@@ -1381,6 +1389,7 @@
     "bindRetry": "绑定并重试原消息",
     "viewReply": "查看回复",
     "updateRequired": "页面需要更新，刷新后继续操作。",
+    "dismissUpdateNotice": "关闭版本更新提示",
     "updateFailed": "更新检查失败",
     "installTitle": "安装桌面更新",
     "installConfirm": "安装 {0}？",

@@ -49,6 +49,7 @@ export async function packageArchive({
   includeSchema = true,
   manifestFilename = 'manifest.json',
   extraFiles = {},
+  extraDirectories = [],
 } = {}) {
   const sourceRoot = await mkdtemp(join(tmpdir(), 'cat-cafe-f292-official-package-'));
   const packageRoot = join(sourceRoot, 'package');
@@ -76,6 +77,7 @@ export async function packageArchive({
       'utf8',
     );
   }
+  for (const relativePath of extraDirectories) await mkdir(join(packageRoot, relativePath), { recursive: true });
   for (const [relativePath, contents] of Object.entries(extraFiles)) {
     const target = join(packageRoot, relativePath);
     await mkdir(join(target, '..'), { recursive: true });

@@ -17059,7 +17059,7 @@ pdl:
                       cast: bool
                     tone: danger
     chat.ticks:
-      vm: chatTicks
+      vm: chatTickMarkers
       bare: true
       blocks:
         - type: component
@@ -17364,7 +17364,14 @@ pdl:
                 props:
                   label: t:v2a.sendTo
                   who: $.target.who
-                  name: $.target.name
+                  name:
+                    of: $.target.routingStatus
+                    map:
+                      loading: t:chat.routingRecipient.loading
+                      confirmation: t:chat.routingRecipient.confirmation
+                      error: t:chat.routingRecipient.error
+                      ready: t:chat.routingRecipient.empty
+                      _: $.target.name
                   act: popOpen
                   args:
                     pop: target
@@ -17958,7 +17965,27 @@ pdl:
     nav.threads:
       vm: navThreads
       bare: true
+      loading: t:common.loading
+      error: t:sidebarHistory.failed
+      retry:
+        act: sidebarRetry
       blocks:
+        - type: empty
+          when: $.readEmpty
+          text: t:sidebarHistory.empty
+        - type: notice
+          when: $.readNotice
+          text: $.readNotice
+          tone:
+            of: $.stale
+            map:
+              "true": warn
+              _: info
+          action:
+            type: button
+            when: $.stale
+            label: t:common.retry
+            act: sidebarRetry
         - type: component
           use: v2Threads
           props:
@@ -20061,6 +20088,7 @@ pdl:
                         role: meta
                     - type: component
                       use: v2Segments
+                      when: $.text.canRender
                       props:
                         value: $.text.mode
                         options:
@@ -20098,10 +20126,31 @@ pdl:
                   annotations: $.text.annotations
                 when:
                   - $.text
+                  - "!$.htmlPreview"
                   - of: $.text.mode
                     map:
                       src: false
                       _: true
+              - type: frame
+                title: $.title
+                html: $.htmlPreview.document
+                tall: true
+                when: $.htmlPreview.document
+              - type: notice
+                when:
+                  of: $.htmlPreview.load
+                  map:
+                    loading: true
+                    _: false
+                text: t:common.loading
+              - type: notice
+                when:
+                  of: $.htmlPreview.load
+                  map:
+                    error: true
+                    _: false
+                tone: warn
+                text: t:work.htmlPreviewFailed
               - type: component
                 use: v2Toolbar
                 props:
@@ -20129,6 +20178,7 @@ pdl:
                 when:
                   of: $.kind
                   map:
+                    html: false
                     text: false
                     image: false
                     video: false
@@ -24930,6 +24980,7 @@ pdl:
       bare: true
     file.body:
       vm: filePage
+      loading: t:common.loading
       error:
         of: $.readError
         map:
@@ -25225,6 +25276,7 @@ pdl:
                   - $.binary
                   - "!$.media"
                   - "!$.documentFrame"
+                  - "!$.inlineXlsx"
               - type: component
                 use: v2Action
                 props:
@@ -25247,6 +25299,12 @@ pdl:
                 src: $.documentFrame
                 tall: true
                 when: $.documentFrame
+              - type: component
+                use: workspaceXlsxPreview
+                props:
+                  worktreeId: $.worktreeId
+                  path: $.filePath
+                when: $.inlineXlsx
               - type: component
                 use: v2Each
                 props:
@@ -31289,6 +31347,7 @@ pdl:
                   of: $.rw.load
                   map:
                     loading: true
+                    partial: true
                     _: false
               - type: component
                 use: v2StatusText
@@ -31300,17 +31359,22 @@ pdl:
                     error: true
                     _: false
               - type: component
+                use: v2StatusText
+                props:
+                  text: t:home.recentWorksPartial
+                when:
+                  of: $.rw.load
+                  map:
+                    partial: true
+                    _: false
+              - type: component
                 use: v2Button
                 props:
                   label: t:v2a.retry
                   act: cafeRwRetry
                   args: {}
                   role: text
-                when:
-                  of: $.rw.load
-                  map:
-                    error: true
-                    _: false
+                when: $.rw.retry
               - type: component
                 use: v2StatusText
                 props:

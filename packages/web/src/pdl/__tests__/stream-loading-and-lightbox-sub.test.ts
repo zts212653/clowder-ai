@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { runInContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { scriptSources } from '../runtime';
 import { builtinThemes } from './builtin-theme';
 
@@ -47,6 +47,56 @@ async function bootTheme(themeId: 'default' | 'v2') {
 }
 
 describe('stream loading dots, passive ticks, and lightbox subtitle', () => {
+  it('queries navigation ticks only when their visibility changes, including across stream replacement', async () => {
+    const { dom, w, evaluate } = await bootTheme('default');
+    try {
+      type Visibility = Pick<IntersectionObserverEntry, 'target' | 'isIntersecting'>;
+      let notify: (entries: Visibility[]) => void = () => {
+        throw new Error('missing stream observer');
+      };
+      w.IntersectionObserver = class {
+        constructor(callback: typeof notify) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {}
+      };
+      const ids = Array.from({ length: 120 }, (_, i) => `message-${i}`);
+      const document: Document = w.document;
+      const rows = ids.map((id) => `<div class="cafe-m" data-mid="${id}"></div>`).join('');
+      const buttons = ids.map((id) => `<button class="cafe-tick" data-mid="${id}"></button>`).join('');
+      document.body.innerHTML = `<div id="stream"><div data-stream="chat">${rows}</div></div><nav>${buttons}</nav>`;
+      const stream = document.getElementById('stream');
+      if (!stream) throw new Error('missing message stream');
+      evaluate('tickVisRoot(document.getElementById("stream"))');
+      const messages = Array.from(document.querySelectorAll('.cafe-m'));
+      const ticks = Array.from(document.querySelectorAll<HTMLButtonElement>('.cafe-tick'));
+      const query = vi.spyOn(document, 'querySelectorAll');
+      const tickLookups = () => query.mock.calls.filter(([selector]) => selector.startsWith('.cafe-tick[data-mid="'));
+      const visibleTicks = () => ticks.filter((tick) => tick.hasAttribute('data-vis')).map((tick) => tick.dataset.mid);
+      const entries = messages.map((target, i) => ({ target, isIntersecting: i >= 116 }));
+
+      notify(entries);
+      expect(visibleTicks()).toEqual(ids.slice(116));
+      expect(tickLookups()).toHaveLength(4);
+      notify(entries);
+      expect(tickLookups()).toHaveLength(4);
+
+      notify([{ target: entries[116].target, isIntersecting: false }]);
+      expect(visibleTicks()).toEqual(ids.slice(117));
+      expect(tickLookups()).toHaveLength(5);
+
+      const replacement = document.createElement('div');
+      replacement.id = 'stream';
+      stream.replaceWith(replacement);
+      evaluate('tickVisRoot(document.getElementById("stream"))');
+      expect(visibleTicks()).toEqual([]);
+      expect(tickLookups()).toHaveLength(8);
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('renders three-dot loading in stream and no placeholder in ticks on default theme', async () => {
     const { dom, w, evaluate } = await bootTheme('default');
     try {

@@ -21,6 +21,7 @@ export function callPluginOperation(id: string, operation: string, action: strin
   );
 }
 
+/** Compatibility aggregate. Built-in navigation reads each index with readPluginIndex. */
 export function readPluginSpaces(): Promise<PluginPdlResponse> {
   return request<PluginPdlResponse>('/api/plugin-manager/pdl', undefined, { afterCurrentGet: true });
 }

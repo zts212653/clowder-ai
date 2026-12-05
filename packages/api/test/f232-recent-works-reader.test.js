@@ -6,14 +6,18 @@ const { collectRecentGlobalWorkCandidates, hasRecentWorkPublication } = await im
 );
 const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
 
-test('invalidates recent works only on the explicit publication, without inspecting prose links', () => {
+test('invalidates recent works on cat publications and explicit workspace links', () => {
   const url = '/api/workspace/file/raw?worktreeId=project&path=artifacts%2Freport.md';
   const message = { catId: 'codex-sol', content: `[report](${url})` };
   const publication = {
     ...message,
     extra: { rich: { blocks: [{ kind: 'file', v: 1, id: 'yes', fileName: 'report.md', url }] } },
   };
-  assert.equal(hasRecentWorkPublication(message), false);
+  assert.equal(hasRecentWorkPublication(message), true);
+  assert.equal(hasRecentWorkPublication({ ...message, content: `> ${message.content}` }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, content: `\`${message.content}\`` }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, content: `[report](https://elsewhere.invalid${url})` }), false);
+  assert.equal(hasRecentWorkPublication({ ...message, catId: null }), false);
   assert.equal(hasRecentWorkPublication(publication), true);
   assert.equal(hasRecentWorkPublication({ ...publication, catId: null }), false);
 });

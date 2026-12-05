@@ -6,7 +6,7 @@
     "sync:vendor-assets": "node scripts/sync-vendor-assets.mjs",
     "predev": "pnpm run sync:vendor-assets",
     "dev": "node scripts/sync-vendor-assets.mjs --watch -- next dev",
-    "prebuild": "pnpm run sync:vendor-assets",
+    "prebuild": "pnpm run sync:vendor-assets && pnpm --dir ../api exec node --import tsx ../web/scripts/build-default-theme.mts",
     "build": "node ../../scripts/run-preserving-signal-exit.mjs node ./node_modules/next/dist/bin/next build",
     "postbuild": "node scripts/write-build-stamp.cjs && pnpm run test:production-cache-policy",
     "prestart": "pnpm run sync:vendor-assets",

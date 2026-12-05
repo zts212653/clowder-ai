@@ -52,6 +52,80 @@ describe('request and notification diagnostic correlation', () => {
     expect(JSON.stringify(records)).not.toMatch(/query-secret|private message body|private provider failure text/);
   });
 
+  it('records an independently handled recent works timeout and its suppressed notice', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/api/session')) return Response.json({ csrfToken: 'fixture-csrf' });
+      if (String(url).endsWith('/api/diagnostics/connection')) return new Response(null, { status: 204 });
+      return new Promise(() => {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { apiFetch } = await import('../api-client');
+    const failed = expect(apiFetch('/api/artifacts?view=recent-works&limit=3')).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await failed;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const request = fetchMock.mock.calls.find(([url]) => String(url).includes('/api/artifacts'));
+    const clientRequestId = new Headers(request?.[1]?.headers).get('x-clowder-client-request');
+    const deliveries = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/diagnostics/connection'));
+    const events = deliveries.flatMap(([, init]) => JSON.parse(String(init?.body)).events);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'http', state: 'failed', errorKind: 'timeout', clientRequestId }),
+        expect.objectContaining({ kind: 'connection_notice', state: 'suppressed', clientRequestId }),
+      ]),
+    );
+  });
+
+  it.each([
+    {
+      kind: 'cleanup',
+      leasePath: '/api/concierge/home/clients/11111111-1111-4111-8111-111111111111',
+      init: { method: 'DELETE', keepalive: true, body: '{"clientToken":"fixture-client-token"}' },
+    },
+    {
+      kind: 'registration',
+      leasePath: '/api/concierge/home/clients',
+      init: { method: 'POST', body: '{"clientId":"11111111-1111-4111-8111-111111111111","socketId":"command-socket"}' },
+    },
+  ])('reports lost home lease $kind as a connection failure and keeps its request ID', async ({ leasePath, init }) => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith('/api/session')) return Response.json({ csrfToken: 'fixture-csrf' });
+      if (String(url).endsWith('/api/diagnostics/connection')) return new Response(null, { status: 204 });
+      throw new TypeError('offline');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { apiFetch } = await import('../api-client');
+    const { useToastStore } = await import('../../stores/toastStore');
+    await expect(apiFetch(leasePath, init)).rejects.toThrow('offline');
+    const first = useToastStore.getState().toasts[0];
+    expect(first).toMatchObject({ title: '后端连接异常', message: '暂时未能读取数据，请检查服务并重试。' });
+
+    await expect(apiFetch('/api/messages', { method: 'POST', body: '{}' })).rejects.toThrow('offline');
+    expect(useToastStore.getState().toasts).toEqual([
+      expect.objectContaining({ id: first.id, message: '未能取得后端响应，请检查服务并刷新确认操作结果。' }),
+    ]);
+
+    const request = fetchMock.mock.calls.find(([url]) => String(url).endsWith(leasePath));
+    const clientRequestId = new Headers(request?.[1]?.headers).get('x-clowder-client-request');
+    expect(clientRequestId).toMatch(/^[a-f0-9-]{36}$/i);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const deliveries = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/diagnostics/connection'));
+    expect(deliveries.flatMap(([, init]) => JSON.parse(String(init?.body)).events)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'http',
+          method: init.method,
+          state: 'failed',
+          errorKind: 'network',
+          clientRequestId,
+        }),
+        expect.objectContaining({ kind: 'connection_notice', state: 'shown', clientRequestId }),
+      ]),
+    );
+  });
+
   it('adds correlation after exact GET sharing and gives a 401 retry a new physical request identity', async () => {
     let attempts = 0;
     const fetchMock = vi.fn<typeof fetch>(async (url) => {
