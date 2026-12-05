@@ -93,7 +93,6 @@ export function registerConnectionDiagnostics(app: FastifyInstance, slowInterval
             processCpuSystemMs: Math.round(processCpu.system / 1_000),
             processRssBytes: process.memoryUsage.rss(),
             sessionRead: snapshotSessionListRead(request),
-            // #2102: an unfinished request names its fixed stage timeline when the route registered one.
             stages: requestStageProgress(request),
           },
           'Connection diagnostic',

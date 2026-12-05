@@ -109,6 +109,43 @@ describe('TranscriptWriter', () => {
       assert.deepEqual(lines[0].event.content, [{ type: 'text', text: 'test message' }]);
     });
 
+    test('telemetry events keep the raw provider session id out of live and sealed JSONL', async () => {
+      const writer = await createWriter();
+      await writer.appendDurableEvent(SESSION_INFO, { type: 'request_generation_assembled' }, 'inv-1');
+      await writer.appendDurableEvent(SESSION_INFO, { type: 'tool_surface_telemetry' }, 'inv-1');
+
+      const sessionDir = join(
+        tmpDir,
+        'threads',
+        SESSION_INFO.threadId,
+        SESSION_INFO.catId,
+        'sessions',
+        SESSION_INFO.sessionId,
+      );
+      const parseLines = (content) =>
+        content
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line));
+      const live = parseLines(await readFile(join(sessionDir, 'events.live.jsonl'), 'utf-8'));
+      const liveTelemetry = live.find((line) => line.event.type === 'tool_surface_telemetry');
+      assert.equal(liveTelemetry.cliSessionId, undefined, 'live telemetry envelope must not carry the raw id');
+      assert.equal(
+        live.find((line) => line.event.type === 'request_generation_assembled')?.cliSessionId,
+        'cli-123',
+        'lifecycle evidence keeps its existing identity contract',
+      );
+
+      await writer.flush(SESSION_INFO);
+      const sealed = parseLines(await readFile(join(sessionDir, 'events.jsonl'), 'utf-8'));
+      assert.equal(
+        sealed.find((line) => line.event.type === 'tool_surface_telemetry')?.cliSessionId,
+        undefined,
+        'the sealing rebuild must not reintroduce the raw id for telemetry',
+      );
+      assert.equal(sealed.find((line) => line.event.type === 'request_generation_assembled')?.cliSessionId, 'cli-123');
+    });
+
     test('writes index.json with sparse offsets', async () => {
       const writer = await createWriter({ indexStride: 2 });
 

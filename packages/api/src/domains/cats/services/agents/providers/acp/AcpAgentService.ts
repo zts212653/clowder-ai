@@ -221,6 +221,23 @@ export interface AcpAgentServiceConfig {
 /** @deprecated Use AcpAgentServiceConfig. Kept for backward compat during transition. */
 export type GeminiAcpAdapterConfig = AcpAgentServiceConfig;
 
+/**
+ * Launch-boundary tool evidence for ACP carriers.
+ *
+ * The ACP session config declares MCP servers but the host never sees their
+ * tool schemas; the agent fetches `tools/list` itself. Declared server names are
+ * real evidence and must reach telemetry (otherwise DSH's pre-change baseline
+ * reads as a fake zero-tool surface), while counts stay explicitly unmeasured.
+ */
+function declaredUnknownToolSurface(servers: readonly { readonly name: string }[]) {
+  return Object.freeze({
+    finalSurface: 'unknown' as const,
+    ...(servers.length > 0
+      ? { declaredServerNames: Object.freeze(servers.map((server) => server.name).sort()) as readonly string[] }
+      : {}),
+  });
+}
+
 export class AcpAgentService implements AgentService {
   readonly cancellationMode = 'drain' as const;
   /**
@@ -1158,7 +1175,7 @@ export class AcpAgentService implements AgentService {
               ...(this.modelName ? { model: this.modelName } : {}),
               protocol: 'acp',
             }),
-            tools: Object.freeze({ finalSurface: 'unknown' as const }),
+            tools: declaredUnknownToolSurface(sessionMcpServers),
             providerNativeVisibility: 'unknown' as const,
           });
           await options?.beforeProviderLaunch?.(preparedRequest);
@@ -1439,7 +1456,7 @@ export class AcpAgentService implements AgentService {
                     ...(this.modelName ? { model: this.modelName } : {}),
                     protocol: 'acp',
                   }),
-                  tools: Object.freeze({ finalSurface: 'unknown' as const }),
+                  tools: declaredUnknownToolSurface(retryConfig.mcpServers),
                   providerNativeVisibility: 'unknown' as const,
                 });
                 await options?.beforeProviderLaunch?.(preparedRequest);
