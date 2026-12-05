@@ -163,6 +163,8 @@ import {
   prepareQueueLedgerSourceLifecycle,
   settleAssignedLifecycleDispatchFailureMetadata,
 } from '../ports/MessageStore.js';
+import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
+import { type MeasureUnreadRead, unmeasuredUnreadRead } from '../ports/ThreadReadStateStore.js';
 import { MessageKeys } from '../redis-keys/message-keys.js';
 import {
   getTimelineOrderTime,
@@ -3021,9 +3023,14 @@ export class RedisMessageStore {
   async getUnreadSummaryProjection(
     cursors: readonly ThreadUnreadProjectionCursor[],
     userId: string,
+    options?: StoreReadOptions,
+    measure: MeasureUnreadRead = unmeasuredUnreadRead,
   ): Promise<ThreadUnreadMessageProjection[]> {
-    await this.ensureVisibilityMigratedBatch(cursors.map(({ threadId }) => threadId));
-    return projectRedisUnreadSummaries(this.redis, cursors, userId);
+    throwIfStoreReadAborted(options);
+    await measure('visibilityMigrationMs', () =>
+      awaitStoreRead(this.ensureVisibilityMigratedBatch(cursors.map(({ threadId }) => threadId)), options),
+    );
+    return projectRedisUnreadSummaries(this.redis, cursors, userId, options, measure);
   }
 
   /**

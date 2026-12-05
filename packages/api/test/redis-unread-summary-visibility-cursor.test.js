@@ -75,6 +75,52 @@ describe('Redis unread summary visibility cursor contract', { skip: redisIsolati
     assert.deepEqual(repaired, []);
   });
 
+  it('compacts only repeated metadata, rereads each batch and falls back when its rows change', async (t) => {
+    const { projectRedisUnreadSummaries } = await import(
+      '../dist/domains/cats/services/stores/redis/redis-unread-summary-projection.js'
+    );
+    const threadId = 'dense-unread';
+    const count = 5200;
+    const firstChanged = 1700;
+    for (let offset = 0; offset < count; offset += 512) {
+      const pipeline = redis.pipeline();
+      for (let index = offset; index < Math.min(offset + 512, count); index += 1) {
+        const id = `dense-${index}`;
+        pipeline.zadd(`msg:visibility:${threadId}`, index + 1, id);
+        pipeline.hset(`msg:${id}`, {
+          userId: 'scheduler',
+          from: '{"kind":"system","service":"fixture"}',
+          source: JSON.stringify({ connector: 'fixture', label: 'Fixture', icon: 'f' }),
+          deliveryStatus: 'delivered',
+          threadId,
+        });
+      }
+      for (const [error] of await pipeline.exec()) assert.equal(error, null);
+    }
+    const originalEval = redis.eval.bind(redis);
+    let compactBatches = 0;
+    t.mock.method(redis, 'eval', async (script, size, ...args) => {
+      if (++compactBatches === 1) await redis.hset('msg:dense-1400', 'mentionsUser', '1');
+      if (size > 512) assert.fail('compact metadata batches must stay bounded');
+      return originalEval(script, size, ...args);
+    });
+    const cursors = [{ threadId, afterId: 'v2:0000000000000000:anchor' }];
+    const expected = [{ threadId, unreadCount: count, hasUserMention: true }];
+    assert.deepEqual(await projectRedisUnreadSummaries(redis, cursors, 'owner'), expected);
+    assert.ok(compactBatches > 1, 'the dense window should issue compact reads');
+
+    const pipeline = redis.pipeline();
+    for (let index = firstChanged; index < firstChanged + 600; index += 1) {
+      pipeline.hset(`msg:dense-${index}`, 'userId', `varying-${index}`, 'deletedAt', '1');
+    }
+    for (const [error] of await pipeline.exec()) assert.equal(error, null);
+    compactBatches = 0;
+    assert.deepEqual(await projectRedisUnreadSummaries(redis, cursors, 'owner'), [
+      { threadId, unreadCount: count - 600, hasUserMention: true },
+    ]);
+    assert.equal(compactBatches, 2, 'a diverse compact batch stops compression for the rest of that read');
+  });
+
   async function appendVisibilityInversion(threadId, userId) {
     const baseTs = Date.now() - 10_000;
     const c = await messageStore.append(
@@ -432,6 +478,35 @@ describe('Redis unread summary visibility cursor contract', { skip: redisIsolati
         ]);
       });
     }
+  });
+
+  it('unread counts include the owner-visible hold but exclude hidden, foreign, and ownerless holds', async () => {
+    const userId = 'alice';
+    const thread = new ThreadStore().create(userId, 'managed-hold unread results');
+    const timestamp = Date.now() - 10_000;
+    const anchor = await messageStore.append(
+      canonicalTestMessageInput({
+        userId,
+        catId: 'opus',
+        content: 'acknowledged',
+        mentions: [],
+        timestamp,
+        threadId: thread.id,
+      }),
+    );
+    const cursor = await messageStore.canonicalizeCursor(anchor.id, thread.id);
+    await readStateStore.ack(userId, thread.id, anchor.id, cursor);
+    for (const [suffix, ownerUserId, hiddenTrigger] of [
+      ['visible', userId, false],
+      ['hidden', userId, true],
+      ['foreign', 'bob', false],
+      ['ownerless', undefined, false],
+    ]) {
+      await appendTerminalManagedHold(thread.id, { ownerUserId, hiddenTrigger, suffix, timestamp: timestamp + 100 });
+    }
+    assert.deepEqual(await readStateStore.getUnreadSummaries(userId, [thread.id], messageStore), [
+      { threadId: thread.id, unreadCount: 1, hasUserMention: false },
+    ]);
   });
 
   it('unread projection rejects a non-canonical anchor even when its message is owner-visible', async () => {

@@ -225,6 +225,7 @@ export type {
   CapabilityReadEnvelope,
   CapabilityReadScope,
   CapabilitySnapshotResponse,
+  CapabilitySourceVariant,
   CatCapabilityOverride,
   CatFamily,
   DispatchExecutionDigest,
@@ -1778,6 +1779,8 @@ export type {
   ThreadMemberSpeedPatch,
   ThreadMemberSpeedRow,
 } from './thread-speed.js';
+// MCP tool-surface governance phase 1: declared/provider_sent/invoked telemetry baseline.
+export * from './tool-surface-telemetry.js';
 // TTS types (F34 TTS Provider)
 export type {
   CatVoiceOption,
