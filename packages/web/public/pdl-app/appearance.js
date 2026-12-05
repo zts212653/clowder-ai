@@ -148,12 +148,13 @@ function bindAppearance() {
     return pdlView('page.theme');
   };
 
-  SET_AFTER['s.tweaks.theme'] = function () {
-    store.set('tweaks', S.tweaks);
-  };
+  function saveTheme() {
+    if (store.set('tweaks', S.tweaks)) window.desktopBridge?.rememberStartupTheme?.(S.tweaks.theme);
+  }
+  SET_AFTER['s.tweaks.theme'] = saveTheme;
   A.themeFlip = function () {
     S.tweaks.theme = stIsDark() ? 'light' : 'dark';
-    store.set('tweaks', S.tweaks);
+    saveTheme();
     applyThemeVals();
     render(true);
   };

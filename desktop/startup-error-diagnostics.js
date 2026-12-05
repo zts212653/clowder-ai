@@ -72,6 +72,8 @@ function attempt(value) {
 
 function getStartupErrorDiagnostics(error) {
   try {
+    if (error?.startupReadiness)
+      return { schemaVersion: 1, component: 'service-readiness', startupReadiness: error.startupReadiness };
     const value = error?.projectMirrorDiagnostics;
     if (!value || value.schemaVersion !== 1) return undefined;
     const details = {
@@ -96,7 +98,7 @@ function getStartupErrorDiagnostics(error) {
 
 function logStartupErrorDiagnostics(dbg, details) {
   if (!details) return;
-  const { consumerAttempts, ...parent } = details;
+  const { consumerAttempts = [], ...parent } = details;
   for (const record of [parent, ...consumerAttempts]) {
     try {
       dbg(`Desktop startup diagnostic ${JSON.stringify(record)}`);
