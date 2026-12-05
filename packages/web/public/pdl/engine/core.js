@@ -644,7 +644,7 @@ document.addEventListener('click', function (e) { if (CLICK_EAT) { e.stopImmedia
   const hit = function (t, e) {
     let found = null;
     for (const pr of EDGE_DRAG) {
-      const x = pr.find(t); if (!x) continue;
+      const x = pr.find(t, e); if (!x) continue;
       const el = x.el || x; if (!x.whole && !onEdge(el, e)) continue;
       if (!found || found.el !== el && found.el.contains(el)) found = { pr: pr, el: el };
     }

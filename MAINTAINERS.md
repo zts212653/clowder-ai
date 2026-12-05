@@ -186,41 +186,70 @@ Review every PR against these four criteria:
 - [ ] **Direction** — Changes match the issue description / Feature Doc AC
 - [ ] **Scope** — PR only changes what it claims to change (no unrelated files)
 
-### 4.3 Review and Merge Authority
+### 4.3 Review, Merge and Release Authority
 
-**Ordinary PRs to `next` — trusted maintainers may review each other's work and merge** when all conditions hold:
+**The maintainer team owns ordinary PRs, `next` promotion to `main`, packaging and releases.**
+This includes execution core, agents, sessions, persistence, shared types, dependencies, configuration,
+CI, infrastructure, scripts, desktop packaging and website publishing. `mindfn` coordinates releases.
+The team decides product direction and supplies the verification appropriate to each change.
+
+Before merging:
 
 1. The issue is accepted and the change stays within its approved scope.
-2. The author and their agents have completed self-checks and supplied verification evidence.
-3. A different trusted maintainer has reviewed the current change and submitted **Approve** using
-   their own GitHub account. Agents may help, but an agent's comment is not an approval, and another
-   agent using the author's account cannot approve the author's PR.
-4. Required CI is green on an up-to-date branch, all blocking findings are fixed, and review
-   conversations are resolved. Recheck approval after new commits; stale approvals are dismissed.
-5. The change does not require additional senior approval under the sensitive-change rules below.
+2. The author and their agents complete self-checks and supply verification evidence.
+3. A different eligible maintainer reviews the latest commit and submits formal **Approve** using
+   their own GitHub account. An agent's comment does not satisfy this requirement; another agent
+   using the author's account cannot approve the author's PR.
+4. Required CI is green, the branch meets the current up-to-date requirement, blocking findings are
+   addressed, and review conversations are resolved. Recheck approval after each new commit.
+5. For changes to the retained rules, prompts and skills entering `next`, or made directly on `main`, obtain approval
+   from `zts212653`. Promoting changes already approved on `next` does not require a second owner approval.
 
-The authorized maintainer accounts are `zts212653` (repository owner), `mindfn`, `whutzefengxie-ops`,
-`EdgarR1170`, `YukinaXSer`, `bkkzz`, `zlzfun`, `liu-zhengdong`, and `LeslieKuo`.
-New invitees must accept the repository invitation and have current Write access before their
-approval can satisfy the code-owner requirement. A pending invitation does not grant that authority.
-[CODEOWNERS](CODEOWNERS) is the authoritative path-to-reviewer list. `next` requires one eligible
-non-author code-owner approval. Other contributors may provide feedback, but their approval does
-not replace this requirement. Any current maintainer with Write or higher access may then merge,
-including the author after independent approval. Write access does **not** bypass review or CI.
+The existing nine-account maintainer roster is `zts212653` (repository owner), `mindfn`,
+`whutzefengxie-ops`, `EdgarR1170`, `YukinaXSer`, `bkkzz`, `zlzfun`, `liu-zhengdong` and `LeslieKuo`.
+An account must have current Write or higher access before its approval can meet a code-owner gate.
+`LeslieKuo` currently has Read access and remains on the roster, but is not an eligible code owner;
+CODEOWNERS lists the other eight accounts. This update does not change anyone's repository access.
+[CODEOWNERS](CODEOWNERS) defines the eligible reviewers for each path. On `next`, GitHub requires
+one eligible non-author code-owner approval. On `main`, GitHub requires one non-author approval and
+the required checks; it does not require that approval to be from a code owner. After the applicable
+approval and checks, a maintainer with Write or higher access may merge, including the author.
 
-**Sensitive changes — owner or explicitly designated senior maintainer approval is required:**
+**The repository-owner account retains these rules and cat instructions:**
 
-- New capabilities or behavior changes need approval of the direction before implementation.
-- Architecture, authorization/security, persistence or data migration, public contracts, build/CI,
-  release/sync infrastructure, and governance changes need senior review of the actual change.
-- CODEOWNERS reserves the listed sensitive paths for `zts212653`; a future domain-owner delegation
-  must be explicitly authorized and reflected in CODEOWNERS before it can satisfy the GitHub gate.
-- Path matching cannot classify intent. A security or architecture change outside a reserved path
-  still needs senior approval; escalate when unsure.
+- Ownership and contribution rules: CODEOWNERS in any supported location, MAINTAINERS.md,
+  CONTRIBUTING.md and SECURITY.md.
+- Cat L0 and prompt injection: `assets/system-prompts/`, `assets/prompt-templates/`,
+  `assets/prompt-hooks/`, `scripts/compile-system-prompt-l0.mjs`,
+  `packages/api/src/domains/prompt-hooks/`, and
+  `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`.
+- Cat skills: `cat-cafe-skills/`.
+- Dedicated L0 body and injection implementations:
+  `packages/shared/src/l0-input.ts`;
+  `packages/shared/src/l0-input-capture.ts`;
+  `packages/api/src/domains/cats/services/context/governance-l0.ts`;
+  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`;
+  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`;
+  `packages/api/src/domains/cats/services/context/StagingContent.ts`;
+  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`;
+  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`.
 
-**`main` promotion and releases require explicit repository-owner authorization.** This `next`
-delegation does not change those boundaries. The owner's existing PR-only bypass is an exceptional,
-documented action with independent review evidence, not the normal merge route.
+Changes to, or relocation of, these retained rules, prompts and skills entering `next`, and direct
+changes to them on `main`, need `zts212653` approval. Promotion uses the owner review already
+performed on `next`. All other areas are reviewed and owned by the maintainer team, including memory
+and life components and their routes, custody and wait routes, cat profiles, `packages/mcp-server/`,
+the Host plugin framework, and `sync-manifest.yaml`. The repository owner and their agents participate
+in major design discussions, such as #2119 modularization and #2056 memory design; the maintainer
+team handles individual PR review and merging for these delegated areas.
+
+Releases and `next` promotion to `main` follow the same independent-review and verification
+requirements. Changes already approved on `next` can be promoted without an additional owner
+sign-off; direct changes to retained rules, prompts and skills on `main` follow the review agreement
+above.
+Existing repository rulesets and the owner's documented PR-only bypass remain in force. The team's
+normal merge path uses independent approval and required checks.
 
 ### 4.4 When Direction Is Right but Quality Isn't
 
@@ -488,36 +517,60 @@ PR 必须对应一个 **accepted issue**。"accepted" 的条件：
 - [ ] **方向** — 改动和 issue 描述 / Feature Doc AC 一致
 - [ ] **Scope** — PR 只改了它声称要改的东西（没有无关文件）
 
-### 4.3 审查与合入权限
+### 4.3 审查、合入与发版权限
 
-**普通 PR 进入 `next` — 受信任维护者可以互审并自主合入**，须同时满足：
+**维护者团队负责普通 PR、`next` 晋升 `main`、打包和发版，`mindfn`（浪哥）协调发版。**
+团队负责的范围包括执行核心、Agent、会话、持久化、shared 类型、依赖、配置、CI、基础设施、脚本、
+桌面打包和网页发布。产品方向由团队判断，团队为每项改动提供相应验证。
+
+合入前须同时满足：
 
 1. issue 已接受，改动没有超出已批准范围。
 2. 作者和自己的猫完成自检，并提供验证证据。
-3. 另一位受信任维护者审查当前改动，使用自己的 GitHub 账号正式 **Approve**。
-   可以借助自己的猫，但“猫已审”的评论不等于批准，另一只猫使用作者账号也不能自批。
-4. 分支已跟上目标分支，必需 CI 全绿，阻塞意见修完，review 讨论全部解决。
-   新提交会撤销过时批准，合入前须重新核对。
-5. 没有下列需要额外高级审查的敏感变更。
+3. 另一位有资格的维护者审查最新提交，使用自己的 GitHub 账号正式 **Approve**。
+   猫的评论不能替代批准，另一只猫使用作者账号也不能自批。
+4. 必需 CI 全绿，分支满足当前的跟进目标分支要求，阻塞意见已处理，review 讨论全部解决。
+   每次新增提交后须重新核对批准。
+5. 保留的规则、提示词与技能改动进入 `next`，或直接修改 `main` 上的对应内容时，取得 `zts212653` 批准。
+   晋升已在 `next` 批过的改动，无须再次取得主账号批准。
 
-已授权的维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、
-`EdgarR1170`、`YukinaXSer`、`bkkzz`、`zlzfun`、`liu-zhengdong`、`LeslieKuo`。
-新成员须先接受仓库邀请、取得当前有效的 Write 权限，才能用其批准满足代码负责人门禁；
-待接受邀请本身不授予这项资格。
-具体路径对应的审查者以 [CODEOWNERS](CODEOWNERS) 为准；`next` 要求至少一位非作者的代码负责人批准。
-其他贡献者可以提意见，但其批准不能替代这道要求。条件满足后，当前有 Write 或以上权限的维护者即可合入，
-也包括已经取得独立批准的作者本人。Write 权限不绕过 review 和 CI。
+原有九个维护者账号为 `zts212653`（仓库所有者）、`mindfn`、`whutzefengxie-ops`、`EdgarR1170`、
+`YukinaXSer`、`bkkzz`、`zlzfun`、`liu-zhengdong` 和 `LeslieKuo`。
+账号须有当前有效的 Write 或以上权限，才能用其批准满足代码负责人门禁。
+`LeslieKuo` 当前只有 Read 权限，仍保留在团队名单中，暂不具备代码负责人资格；CODEOWNERS 列出其余八个账号。
+本次更新不改变任何账号的仓库权限。[CODEOWNERS](CODEOWNERS) 给出各路径的有效审查者。
+`next` 由 GitHub 强制至少一位非作者的代码负责人批准；`main` 要求一位非作者批准和必需检查，
+GitHub 不强制代码负责人批准。适用批准和检查满足后，当前有 Write 或以上权限的维护者即可合入，
+包括已经取得独立批准的作者本人。
 
-**敏感改动 — 须由仓库所有者或其明确指定的高级维护者批准：**
+**仓库主账号只保留下列规则、提示词与技能：**
 
-- 新能力或行为变更，在实现前先确认方向。
-- 架构、鉴权／安全、持久化或数据迁移、公开契约、构建／CI、发布／同步基础设施和治理变更，须审查实际改动。
-- CODEOWNERS 列出的敏感路径目前保留给 `zts212653`；以后若委托领域负责人，须明确授权并更新 CODEOWNERS，
-  才能由该负责人满足 GitHub 门禁。
-- 路径无法判断全部意图。受保护路径之外的安全或架构改动同样需要高级批准；不确定时升级判断。
+- 名单和贡献规则：所有受支持位置的 CODEOWNERS、MAINTAINERS.md、CONTRIBUTING.md、SECURITY.md。
+- 猫的 L0 与提示注入：`assets/system-prompts/`、`assets/prompt-templates/`、`assets/prompt-hooks/`、
+  `scripts/compile-system-prompt-l0.mjs`、`packages/api/src/domains/prompt-hooks/`、
+  `packages/api/src/domains/cats/services/context/SystemPromptBuilder.ts`。
+- 猫的技能：`cat-cafe-skills/`。
+- L0 正文生成与提示注入的专用实现：
+  `packages/shared/src/l0-input.ts`；
+  `packages/shared/src/l0-input-capture.ts`；
+  `packages/api/src/domains/cats/services/context/governance-l0.ts`；
+  `packages/api/src/domains/cats/services/context/prompt-template-loader.ts`；
+  `packages/api/src/domains/cats/services/context/rich-block-rules.ts`；
+  `packages/api/src/domains/cats/services/context/StagingContent.ts`；
+  `packages/api/src/domains/cats/services/agents/invocation/McpPromptInjector.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/l0-input-capture.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/agy-native/launch/agy-native-l0-rules.ts`；
+  `packages/api/src/domains/cats/services/agents/providers/kimi-l0-agent-file.ts`。
 
-**晋升 `main` 和正式发版须仓库所有者明确授权。** 此次 `next` 自治不改变这两条边界。
-所有者现有的“仅限 PR”例外权限只用于有独立审查证据并留痕的特殊处理，不是日常合入方式。
+修改或迁移这些规则、提示词与技能进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
+已经在 `next` 批过的改动，晋升时无须重复批准。其余范围由维护者团队审查并负责，包括记忆与生活部件及其路由、
+托付与等待路由、猫画像、`packages/mcp-server/`、Host 插件框架和 `sync-manifest.yaml`。
+主账号与家里的猫参与大设计讨论，例如 #2119 的模块化和 #2056 的记忆设计；这些已移交范围的逐 PR 审查与合入由团队负责。
+
+发版和 `next` 晋升 `main` 同样遵循独立审查与验证要求，已经在 `next` 批过的改动无须额外取得主账号签字；
+直接改 `main` 上保留的规则、提示词与技能时，仍按上述约定请负责人核对。
+仓库 ruleset 和所有者已记录的“仅限 PR”例外权限继续生效；
+团队日常合入使用独立批准和必需检查。
 
 ### 4.4 方向对但质量不够
 

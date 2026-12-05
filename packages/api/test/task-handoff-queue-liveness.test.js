@@ -164,7 +164,20 @@ async function setup(t) {
     assert.equal(current.executionRef.invocationId, old.invocationId);
     assert.equal(f.turns.get(old.invocationId).providerTeardownAt, undefined);
   };
-  return { ...f, threadId, old, head, starts, errors, processor, readHead, assertWaiting, enqueueInput, enqueueTask };
+  return {
+    ...f,
+    threadId,
+    old,
+    head,
+    starts,
+    errors,
+    processor,
+    handoff,
+    readHead,
+    assertWaiting,
+    enqueueInput,
+    enqueueTask,
+  };
 }
 
 async function until(test, description) {
@@ -228,3 +241,39 @@ for (const [name, blocked] of [
     assert.deepEqual(f.starts, []);
   });
 }
+
+test(
+  "a refused Task handoff retires its head and completes the same member's next request in one drain",
+  { timeout: 15000 },
+  async (t) => {
+    const f = await setup(t);
+    const replacement = await f.handoff('gemini');
+    f.turns.recordProviderTeardown(f.old.invocationId, 20);
+    const reassigned = await f.handoffs.apply(replacement.id);
+    assert.equal(reassigned.kind, 'applied');
+    assert.equal(reassigned.task.ownerRevision, 1);
+
+    const next = await f.enqueueInput('opus');
+    const apply = t.mock.method(f.handoffs, 'apply');
+    await f.processor.requestDrain(f.threadId);
+
+    assert.equal(apply.mock.callCount(), 1);
+    const [call] = apply.mock.calls;
+    assert.deepEqual(call.arguments, [f.head.payload.messageId]);
+    assert.deepEqual(await call.result, { kind: 'refused', reason: 'task_assignment_changed' });
+    assert.equal(await f.queue.getDurableEntry(f.threadId, f.head.id), null);
+    assert.notEqual(
+      (await f.queue.getDurableEntry(f.threadId, next.id))?.status,
+      'queued',
+      'the same drain claims the successor',
+    );
+
+    while (f.processor.isThreadBusy(f.threadId)) await delay(5, undefined, { signal: t.signal });
+    assert.deepEqual(f.starts, [{ sourceId: next.payload.messageId, catId: 'opus' }]);
+    const terminal = f.invocationRecords.listLatestTerminalByThreadIds([f.threadId], userId).get(f.threadId);
+    assert.equal(terminal?.userMessageId, next.payload.messageId);
+    assert.equal(terminal.status, 'succeeded');
+    assert.equal(await f.queue.getDurableEntry(f.threadId, next.id), null);
+    assert.deepEqual(f.errors, []);
+  },
+);

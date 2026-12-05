@@ -1494,8 +1494,11 @@ async function initializeApi(
   // E7 fix: resolve relative to monorepo root, not CWD (same fix as docsRoot in PR #524)
   const transcriptDataDir = process.env.TRANSCRIPT_DATA_DIR ?? `${findMonorepoRoot(process.cwd())}/data/transcripts`;
   const transcriptWriter = new TranscriptWriter({ dataDir: transcriptDataDir });
-  const transcriptReader = new TranscriptReader({ dataDir: transcriptDataDir });
-  const sessionSealer = new SessionSealer(
+  const transcriptReader = new TranscriptReader({
+    dataDir: transcriptDataDir,
+    recoverPendingSeal: (sessionId) => sessionSealer.recoverPendingTranscript(sessionId),
+  });
+  const sessionSealer: SessionSealer = new SessionSealer(
     sessionChainStore,
     transcriptWriter,
     threadStore,
