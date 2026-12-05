@@ -103,8 +103,14 @@ test('Manager archive replacement and rollback preserve member access independen
   assert.equal((await readCatalog()).memberInitialization, 'user_selected_v1');
   const before = roleConfigurationRevision(await readCatalog(), request.input.catId);
 
-  await assert.rejects(install(incompatible), /Agent access protocol version/);
-  await assert.rejects(install(obsolete), /missing operations .*selectAcpModel/);
+  await assert.rejects(install(incompatible), {
+    code: 'UNSUPPORTED_TRANSPORT',
+    message: 'Invalid official Agent Access declaration',
+  });
+  await assert.rejects(install(obsolete), {
+    code: 'UNSUPPORTED_TRANSPORT',
+    message: 'Invalid official Agent Access declaration',
+  });
   const previousAcpWire = await archive(
     '1.0.6',
     1,
@@ -112,7 +118,10 @@ test('Manager archive replacement and rollback preserve member access independen
       method === AGENT_ACCESS_ACP_SESSION_ACTION ? 'acpSession' : method,
     ),
   );
-  await assert.rejects(install(previousAcpWire), /missing operations .*acpSessionV2/);
+  await assert.rejects(install(previousAcpWire), {
+    code: 'UNSUPPORTED_TRANSPORT',
+    message: 'Invalid official Agent Access declaration',
+  });
   assert.equal((await manager.get(pluginId)).plugin.installedVersion, '1.0.0');
   assert.equal((await scan()).readiness.state, 'ready');
 

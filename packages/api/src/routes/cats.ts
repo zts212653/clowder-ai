@@ -860,6 +860,7 @@ async function toCatResponse(
   resolveEffectiveAccountRef: (cat: CatConfig) => Promise<string | undefined>,
   resolveContextCapacitySnapshot?: (catId: CatId) => InvocationCapacitySnapshot | undefined,
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined,
+  cards?: Awaited<ReturnType<AgentRoleRead>>,
 ) {
   return saveSpan(
     'response.member',
@@ -874,6 +875,8 @@ async function toCatResponse(
         builtinCloudIdentityCandidate({ cat: persistedIdentityCat, accountRef: effectiveAccountRef, acp: acpConfig }),
       );
       const identityProfile = loadDossierProfiles(findMonorepoRoot()).get(cat.id);
+      const revision = memberConfigurationRevision(projectRoot, cat.id);
+      const card = cards?.get(cat.id);
       return {
         id: cat.id,
         name: cat.name,
@@ -894,7 +897,8 @@ async function toCatResponse(
         // Only the non-secret Desktop HOME binding is needed by the member draft.
         ...(cat.env?.DSH_HOME ? { env: { DSH_HOME: cat.env.DSH_HOME } } : {}),
         agentProvider: cat.agentProvider,
-        configurationRevision: memberConfigurationRevision(projectRoot, cat.id),
+        configurationRevision: revision,
+        ...(card && card.configurationRevision === revision ? { client: card.client } : {}),
         clientId: cat.clientId,
         defaultModel: cat.defaultModel,
         isDefaultResponder: cat.id === getDefaultCatId(),
@@ -1151,10 +1155,12 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
   });
 
   // GET /api/cats - 获取所有猫猫配置
-  app.get('/api/cats', async () => {
+  app.get('/api/cats', async (request, reply) => {
     const projectRoot = resolveProjectRoot();
     const resolveMetadata = buildCatResponseMetadataResolver(projectRoot);
     const resolveEffectiveAccountRef = buildEffectiveAccountRefResolver();
+    const operator = resolveHeaderUserId(request);
+    const cards = operator ? await opts.agentRoleRead?.(request, reply, operator) : undefined;
     return {
       cats: await Promise.all(
         Object.values(getResolvedCats(projectRoot)).map((cat) =>
@@ -1165,6 +1171,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             resolveEffectiveAccountRef,
             opts.resolveContextCapacitySnapshot,
             opts.resolveCarrierCapability,
+            cards,
           ),
         ),
       ),
@@ -1509,6 +1516,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           return reply.code(409).send({ code: 'member_creation_conflict', error: message });
         if (err instanceof InvalidDshProfile)
           return reply.code(400).send({ code: 'acp_profile_invalid', error: message });
+        if (err instanceof AgentProviderUnavailable)
+          return reply.code(409).send({ code: 'agent_provider_unavailable', error: message });
         reply.status(400);
         return { error: message };
       }
@@ -1975,7 +1984,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           return base as unknown as CliConfig;
         })();
 
-        await updateMemberWithRevision(projectRoot, request.params.id, body.expectedRevision, {
+        const patch = {
           ...(agyProfilePatch !== undefined ? { agyProfile: agyProfilePatch } : {}),
           ...(body.breedId !== undefined ? { breedId: body.breedId } : {}),
           ...(body.name !== undefined ? { name: body.name } : {}),
@@ -2065,7 +2074,17 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
                 ),
               }
             : {}),
-        });
+        };
+        const writeRole = opts.agentRoleWrite;
+        if (writeRole) {
+          const { expectedRevision } = body;
+          if (expectedRevision === undefined) throw new MemberConfigurationRevisionRequired();
+          await withRuntimeCatMutationLock(projectRoot, () =>
+            writeRole(request, reply, operator, { kind: 'update', catId: request.params.id, expectedRevision, patch }),
+          );
+        } else {
+          await updateMemberWithRevision(projectRoot, request.params.id, body.expectedRevision, patch);
+        }
         const resolved = await reconcileCatRegistry(projectRoot, managedIdsBefore);
         await configEventBus.emitChangeAsync({
           source: 'cat-config',
@@ -2088,6 +2107,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        if (err instanceof AgentProviderUnavailable)
+          return reply.code(409).send({ code: 'agent_provider_unavailable', error: message });
         if (err instanceof MemberConfigurationConflict || err instanceof MemberConfigurationRevisionRequired) {
           reply.status(err.statusCode);
         } else if (/not found/i.test(message)) {
