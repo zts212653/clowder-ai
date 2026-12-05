@@ -11,14 +11,11 @@ import {
 import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
-import {
-  areWin32DirectoriesAclPrivate,
-  hardenWin32PrivateDirectoryAcl,
-} from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
+import { hardenPrivateDirectory, isPrivateDirectorySecure } from '../agent-adapter-platform-process.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
@@ -178,15 +175,15 @@ export async function codexV2OAuthReceipt(scopeKey: string, nativeId: string, wr
   if (write) {
     const created = await mkdir(root, { recursive: true, mode: 0o700 });
     await ensureSafe(root, true);
-    if (created) hardenWin32PrivateDirectoryAcl(root);
-    if (!areWin32DirectoriesAclPrivate([root])) rejected('managed OAuth receipt ACL is unsafe');
+    if (created) hardenPrivateDirectory(root);
+    if (!isPrivateDirectorySecure([root])) rejected('managed OAuth receipt ACL is unsafe');
     await writeFile(file, key, { flag: 'wx', mode: 0o600 }).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'EEXIST') throw error;
     });
   }
   try {
     await ensureSafe(root, true);
-    if (!areWin32DirectoriesAclPrivate([root])) rejected('managed OAuth receipt ACL is unsafe');
+    if (!isPrivateDirectorySecure([root])) rejected('managed OAuth receipt ACL is unsafe');
     await ensureSafe(file, false);
     return (await readFile(file, 'utf8')) === key;
   } catch (error) {

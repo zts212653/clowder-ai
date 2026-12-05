@@ -30,6 +30,17 @@ const packageRecord = {
   manifest: { pluginId, version, contractVersion, runtime: { transport: 'builtin', entrypoint: 'src/index.mjs' } },
   provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-opencode-run-json-candidate' },
 };
+const finalArgvDigest =
+  'sha512-YM4uLtK1WGflKWbR2TnaAT+QsZDzQtFR4Ktzqe60wHzq42k/T9OFsu0n6lCzwnCpOtK/BMbeQyDia/kbBNyZJg==';
+const finalArgvArchive = {
+  instance: { ...instance, packageDigest: finalArgvDigest },
+  packageRecord: {
+    ...packageRecord,
+    packageDigest: finalArgvDigest,
+    version: '0.1.0-alpha.2',
+    manifest: { ...packageRecord.manifest, version: '0.1.0-alpha.2' },
+  },
+};
 const declaration = {
   id: contributionId,
   protocolVersion: 2,
@@ -49,6 +60,7 @@ const nativeId = 'ses_realFixture1';
 const signal = new AbortController().signal;
 
 async function fixture({
+  archive = { instance, packageRecord },
   ambient = false,
   existing = true,
   nativeDefault = false,
@@ -93,7 +105,7 @@ async function fixture({
     },
   });
   let request;
-  const transport = resolve({ instance, packageRecord }, declaration, async (action, params, _signal, grant) => {
+  const transport = resolve(archive, declaration, async (action, params, _signal, grant) => {
     calls.push({ action, params, grant });
     if (action === 'openSession')
       return {
@@ -178,6 +190,43 @@ async function fixture({
     },
   };
 }
+
+test(
+  'the pinned final-argv package supplies the complete command for its exact session',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const f = await fixture({ archive: finalArgvArchive });
+    const approved = [...f.args.slice(0, -2), '--auto', ...f.args.slice(-2)];
+    await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
+    await f.spawnTurn(approved);
+    assert.deepEqual(f.launches[0].args, approved);
+
+    for (const invalid of [
+      f.args,
+      [...approved.slice(0, -2), '--auto', ...approved.slice(-2)],
+      approved.map((arg) => (arg === nativeId ? 'ses_other' : arg)),
+    ]) {
+      await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
+      await assert.rejects(f.spawnTurn(invalid), /argument.*grant/i);
+    }
+    assert.equal(f.launches.length, 1);
+  },
+);
+
+test(
+  'OpenCode archive version and digest must match each other and the installed instance',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const resolve = createOpenCodeV2CanaryTransport();
+    const invoke = () => assert.fail('admission does not dispatch');
+    for (const archive of [
+      { instance, packageRecord: finalArgvArchive.packageRecord },
+      { instance: finalArgvArchive.instance, packageRecord: { ...packageRecord, packageDigest: finalArgvDigest } },
+      { ...finalArgvArchive, packageRecord: { ...finalArgvArchive.packageRecord, manifest: packageRecord.manifest } },
+    ])
+      assert.equal(resolve(archive, declaration, invoke), undefined);
+  },
+);
 
 test('OpenCode detection reports the verified executable version', { skip: process.platform !== 'win32' }, async () => {
   for (const version of ['2.4.3', '2.4.4']) {

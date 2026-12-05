@@ -142,7 +142,6 @@ const stdioActivations = new WeakMap<
 
 export const resolveSavedAgyAcpV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packageRecord }, declaration) => {
   if (
-    process.platform !== 'win32' ||
     instance.pluginId !== agyAdapter.pluginId ||
     packageRecord.pluginId !== agyAdapter.pluginId ||
     packageRecord.packageDigest !== instance.packageDigest ||
@@ -162,7 +161,7 @@ function grantSavedAgyStdio(
   pluginInstanceId: string,
 ): ReturnType<AgentAdapterV1Grant> {
   const { hostSession: scope, lifetime: activation, action, catId } = request;
-  if (process.platform !== 'win32' || !scope || !catId || activation.aborted) return;
+  if (!scope || !catId || activation.aborted) return;
   const key = JSON.stringify([pluginInstanceId, catId, scope.sessionId]);
   let launches = stdioActivations.get(activation);
   if (action === 'release') {

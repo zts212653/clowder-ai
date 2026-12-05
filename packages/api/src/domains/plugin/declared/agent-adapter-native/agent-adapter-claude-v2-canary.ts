@@ -109,7 +109,10 @@ async function startTurn(
   const prior = admitted.get(invocationId);
   if (!prior || prior.key !== scopeKey(scope) || params.invocationId !== invocationId)
     rejected('turn is not bound to the authorized session');
-  const openProcess = createClaudeV2OpenProcess({ ...scope, resumeNativeSessionId: prior.requestedNativeSessionId });
+  const openProcess = createClaudeV2OpenProcess(
+    { ...scope, resumeNativeSessionId: prior.requestedNativeSessionId },
+    context.recordNativeExitDetail,
+  );
   admitted.delete(invocationId);
   await beforeProviderLaunch?.({
     v: 1,
@@ -137,7 +140,6 @@ export function createClaudeV2CanaryTransport(
 ): ResolveAgentAdapterV2Transport {
   return ({ instance, packageRecord }, declaration, invokeModule) => {
     if (
-      process.platform !== 'win32' ||
       instance.pluginId !== pluginId ||
       packageRecord.pluginId !== pluginId ||
       declaration.id !== contributionId ||

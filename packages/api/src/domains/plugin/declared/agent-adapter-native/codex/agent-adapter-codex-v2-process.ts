@@ -1,17 +1,19 @@
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import {
-  areWin32DirectoriesAclPrivate,
-  hardenWin32PrivateDirectoryAcl,
-} from '../../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHost, WindowsProviderLaunch } from '../../../../../utils/windows-provider-host.js';
+import {
+  hardenPrivateDirectory,
+  isPrivateDirectorySecure,
+  launchPlatformAgentAdapterProcess,
+  probeCliVersion,
+} from '../agent-adapter-platform-process.js';
 
 const executableDigest = 'ca2ad541683b3743e62bc3fb8b4d226bb4b88b555314e902a9851b45dd5fcaf7';
 export const codexV2AppServerArgs = ['app-server'] as const;
@@ -33,6 +35,13 @@ export function codexV2LaunchRejected(reason: string): never {
 export async function resolvePinnedExecutable(signal: AbortSignal) {
   const discovered = resolveCliCommand('codex');
   if (!discovered) return;
+  if (process.platform !== 'win32') {
+    if (!isAbsolute(discovered)) codexV2LaunchRejected('native executable not verified');
+    const physical = await realpath(discovered);
+    const info = await lstat(physical).catch(() => undefined);
+    if (!info?.isFile()) codexV2LaunchRejected('native executable not verified');
+    return physical;
+  }
   const entry = resolveCmdShimScript(discovered) ?? discovered;
   const command = /\.exe$/i.test(entry)
     ? entry
@@ -58,9 +67,11 @@ export async function resolvePinnedExecutable(signal: AbortSignal) {
 
 export async function inspectPinnedCodexExecutable(signal: AbortSignal) {
   try {
-    return (await resolvePinnedExecutable(signal))
-      ? { status: 'ready' as const, version: '0.173.0' }
-      : { status: 'not-installed' as const };
+    const executable = await resolvePinnedExecutable(signal);
+    if (!executable) return { status: 'not-installed' as const };
+    const version = process.platform === 'win32' ? '0.173.0' : await probeCliVersion(executable, signal);
+    if (!version) return { status: 'unavailable', reason: 'codex_v2_native_pin_unavailable' } as const;
+    return { status: 'ready' as const, version };
   } catch {
     signal.throwIfAborted();
     return { status: 'unavailable' as const, reason: 'codex_v2_native_pin_unavailable' };
@@ -84,11 +95,11 @@ export async function createPrivateCodexV2Home(
   const home = join(root, codexV2SessionScopeKey(cwd, gateway));
   for (const dir of [root, home]) {
     const created = await mkdir(dir, { recursive: true, mode: 0o700 });
-    if (!(await lstat(dir)).isDirectory() || (await realpath(dir)).toLowerCase() !== dir.toLowerCase())
+    if (!(await lstat(dir)).isDirectory() || !pathsEqual(await realpath(dir), dir))
       codexV2LaunchRejected('private state directory is unsafe');
-    if (created) hardenWin32PrivateDirectoryAcl(dir);
+    if (created) hardenPrivateDirectory(dir);
   }
-  if (!areWin32DirectoriesAclPrivate([root, home])) codexV2LaunchRejected('private state ACL is unsafe');
+  if (!isPrivateDirectorySecure([root, home])) codexV2LaunchRejected('private state ACL is unsafe');
   const config = join(home, 'config.toml');
   const expected = [
     `model_provider = "${provider}"`,
@@ -119,7 +130,7 @@ export async function createPrivateCodexV2Home(
   });
   if (
     !(await lstat(config)).isFile() ||
-    (await realpath(config)).toLowerCase() !== config.toLowerCase() ||
+    !pathsEqual(await realpath(config), config) ||
     (await readFile(config, 'utf8')) !== expected
   )
     codexV2LaunchRejected('private Codex configuration changed');
@@ -132,53 +143,42 @@ export function launchCodexV2Process(
   cwd: string,
   home: string,
   gateway: CodexV2GatewayLaunch,
+  onFailure?: (detail: { code?: string; message: string }) => void,
 ): AgentAdapterProcess {
   const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
-  return launchCodexV2AppServer(host, {
-    command,
-    args: codexV2AppServerArgs,
-    cwd,
-    env: {
-      SystemRoot,
-      WINDIR,
-      ComSpec,
-      PATHEXT,
-      PATH,
-      HOME: home,
-      USERPROFILE: home,
-      CODEX_HOME: home,
-      CODEX_SQLITE_HOME: home,
-      APPDATA: home,
-      LOCALAPPDATA: home,
-      TEMP: home,
-      TMP: home,
-      TMPDIR: home,
-      CLOWDER_CODEX_V2_GATEWAY_KEY: gateway.apiKey,
-      ...(gateway.loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
+  return launchCodexV2AppServer(
+    host,
+    {
+      command,
+      args: codexV2AppServerArgs,
+      cwd,
+      env: {
+        SystemRoot,
+        WINDIR,
+        ComSpec,
+        PATHEXT,
+        PATH,
+        HOME: home,
+        USERPROFILE: home,
+        CODEX_HOME: home,
+        CODEX_SQLITE_HOME: home,
+        APPDATA: home,
+        LOCALAPPDATA: home,
+        TEMP: home,
+        TMP: home,
+        TMPDIR: home,
+        CLOWDER_CODEX_V2_GATEWAY_KEY: gateway.apiKey,
+        ...(gateway.loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
+      },
     },
-  });
+    onFailure,
+  );
 }
 
-export function launchCodexV2AppServer(host: WindowsProviderHost, plan: WindowsProviderLaunch): AgentAdapterProcess {
-  const child = host.launch(plan);
-  const closed = once(child, 'exit').then(([code, signal]) => ({ code, signal }));
-  void closed.catch(() => {});
-  const { stdout, stderr, stdin } = child;
-  if (!stdout || !stderr || !stdin) codexV2LaunchRejected('native provider has no stdio');
-  return {
-    stdout,
-    stderr,
-    write: (chunk) =>
-      new Promise((resolve, reject) => stdin.write(chunk, (error) => (error ? reject(error) : resolve()))),
-    async endInput() {
-      stdin.end();
-    },
-    exit: (async function* () {
-      yield await closed;
-    })(),
-    async terminate() {
-      await host.close();
-      await closed;
-    },
-  };
+export function launchCodexV2AppServer(
+  host: WindowsProviderHost,
+  plan: WindowsProviderLaunch,
+  onFailure?: (detail: { code?: string; message: string }) => void,
+): AgentAdapterProcess {
+  return launchPlatformAgentAdapterProcess(host, plan, { enforceJobAbsent: false, onFailure });
 }

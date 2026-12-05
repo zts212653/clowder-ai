@@ -269,7 +269,7 @@ export function freezeExecutionAccountBinding(input: {
       : undefined;
   const registeredAcpAgentProvider = catConfig?.agentProvider === undefined ? registeredAcp?.agentProvider : undefined;
   const chosenAcp = catConfig?.agentProvider === undefined ? registeredAcpAgentProvider : catConfig.agentProvider;
-  const savedAgyAcp = provider === 'google' && chosenAcp === agyAdapterRef;
+  const savedAgyAcp = provider === 'google' && catConfig?.carrier === 'acp' && chosenAcp === agyAdapterRef;
   const agyProfile = catConfig?.agyProfile;
   if (
     savedAgyAcp &&

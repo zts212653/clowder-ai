@@ -37,10 +37,7 @@ test('only the pinned Windows Codex V2 archive may register the canary', async (
     assert.equal(resolve(candidate, adapter, loader), undefined);
   }
   const selected = resolve({ instance, packageRecord }, declaration, loader);
-  if (process.platform !== 'win32') {
-    assert.equal(selected, undefined);
-    return;
-  }
+  assert.ok(selected);
   assert.equal(typeof selected, 'function');
   assert.equal(selected.sessionLifetime, 'turn');
   assert.equal(selected.windowsProviderHosts, true);

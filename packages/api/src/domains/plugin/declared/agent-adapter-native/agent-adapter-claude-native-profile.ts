@@ -2,20 +2,25 @@ import { createHash, randomBytes } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, normalize, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
+import { pathsEqual } from '../../../../utils/project-path.js';
 import type { WindowsProviderHostScope, WindowsProviderLaunch } from '../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { claudeSessionTranscriptPath } from '../../../cats/services/session/import/claude-transcript-path.js';
 import { claudeNativeWorkspaceSettings } from './agent-adapter-claude-native-acl.js';
-import { launchWindowsAgentAdapterProcess, resolvePinnedClaudeExecutable } from './agent-adapter-claude-v2-process.js';
+import { resolvePinnedClaudeExecutable } from './agent-adapter-claude-v2-process.js';
+import {
+  hardenPrivateDirectory,
+  isPrivateDirectorySecure,
+  launchPlatformAgentAdapterProcess,
+} from './agent-adapter-platform-process.js';
 
 type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const samePath = (a: string, b: string) => normalize(a).toLowerCase() === normalize(b).toLowerCase();
+const samePath = (a: string, b: string) => pathsEqual(a, b);
 const systemKeys = [
   'SystemRoot',
   'WINDIR',
@@ -156,9 +161,9 @@ async function profileFileGeneration(file: string) {
 
 async function ownerReceipt(stateRoot: string, proof: string, create: boolean) {
   const root = join(stateRoot, 'claude-native-profile-ownership');
-  if (create && (await mkdir(root, { recursive: true }))) hardenWin32PrivateDirectoryAcl(root);
+  if (create && (await mkdir(root, { recursive: true }))) hardenPrivateDirectory(root);
   const rootInfo = await lstat(root).catch(() => undefined);
-  if (!rootInfo?.isDirectory() || !samePath(await realpath(root), root) || !areWin32DirectoriesAclPrivate([root]))
+  if (!rootInfo?.isDirectory() || !samePath(await realpath(root), root) || !isPrivateDirectorySecure([root]))
     return false;
   const file = join(root, proof);
   if (create) {
@@ -183,7 +188,6 @@ export async function prepareClaudeNativeProfileLease(
 ) {
   const { invocationId, durableSessionId, owner, projectRoot, cwd, model, effort, resumeNativeSessionId } = request;
   if (
-    process.platform !== 'win32' ||
     job.execution.invocationId !== invocationId ||
     job.execution.userId !== owner ||
     !job.execution.threadId ||
@@ -215,7 +219,7 @@ export async function prepareClaudeNativeProfileLease(
   if (!native) rejected('native executable is unavailable');
   const currentSettingsSources = async (checkSignal: AbortSignal) => {
     // Preserve the old strict profile boundary for other already supported CLI hashes.
-    const pinnedLocalProfile = native.version === '2.1.335';
+    const pinnedLocalProfile = process.platform !== 'win32' || native.version === '2.1.335';
     const policy = await claudeNativeWorkspaceSettings(profile, working, pinnedLocalProfile, checkSignal);
     if (policy === 'profile_not_private') rejected('existing profile is not private');
     if (policy === 'workspace_unsafe' || (policy === 'user' && !pinnedLocalProfile))
@@ -243,7 +247,7 @@ export async function prepareClaudeNativeProfileLease(
     await assertSettingsSources(signal);
     await request.assertCurrent();
     signal.throwIfAborted();
-    const nativeAuth = launchWindowsAgentAdapterProcess(host, {
+    const nativeAuth = launchPlatformAgentAdapterProcess(host, {
       command: native.executable,
       args: [...(settingSources === undefined ? [] : ['--setting-sources=' + settingSources]), 'auth', 'status'],
       cwd: working,
@@ -304,6 +308,7 @@ export async function prepareClaudeNativeProfileLease(
   const profileProof = randomBytes(32).toString('hex');
   const frozenArgs = claudeNativeProfileArgs(request);
   let launched = false;
+  let onFailure: ((detail: { code?: string; message: string }) => void) | undefined;
   const openProcess: OpenProcess = async (input, spawnSignal) => {
     const lifetime = AbortSignal.any([signal, spawnSignal]);
     lifetime.throwIfAborted();
@@ -344,10 +349,13 @@ export async function prepareClaudeNativeProfileLease(
     };
     await request.assertCurrent();
     lifetime.throwIfAborted();
-    return launchWindowsAgentAdapterProcess(host, launch);
+    return launchPlatformAgentAdapterProcess(host, launch, { onFailure });
   };
   return {
     ok: true as const,
+    setOnFailure(cb?: (detail: { code?: string; message: string }) => void) {
+      onFailure = cb;
+    },
     workerLaunch: {
       profileProof,
       permissionMode: request.permissionMode,

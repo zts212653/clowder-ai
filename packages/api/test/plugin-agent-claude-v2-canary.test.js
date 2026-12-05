@@ -23,7 +23,7 @@ test('Claude SDK V2 accepts only the pinned local Windows adapter', () => {
     assert.equal(resolve(admission, adapter, invoke), undefined);
   }
   const transport = resolve({ instance, packageRecord }, declaration, invoke);
-  if (process.platform !== 'win32') return assert.equal(transport, undefined);
+  assert.ok(transport);
   assert.equal(transport.sessionLifetime, 'turn');
   assert.equal(transport.windowsProviderHosts, true);
   assert.equal(transport.usesSessionInstructions, true);

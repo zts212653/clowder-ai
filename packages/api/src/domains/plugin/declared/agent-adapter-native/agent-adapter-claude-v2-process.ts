@@ -13,10 +13,10 @@ import {
 } from '../../../../config/account-resolver.js';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { claudeExecutionAccountSnapshot } from '../../../../config/claude-token-account.js';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { resolveCmdShimScript } from '../../../../utils/cli-spawn-win.js';
+import { pathsEqual } from '../../../../utils/project-path.js';
 import {
   prepareWindowsProviderHost,
   type WindowsProviderHost,
@@ -24,6 +24,13 @@ import {
   windowsProviderHostScopeFor,
 } from '../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import {
+  createUnixProviderHost,
+  hardenPrivateDirectory,
+  isPrivateDirectorySecure,
+  launchPlatformAgentAdapterProcess,
+  probeCliVersion,
+} from './agent-adapter-platform-process.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
 const executableVersions = new Map([
@@ -147,10 +154,18 @@ export function authorizeClaudeV2Process(
 }
 
 export async function resolvePinnedClaudeExecutable(signal: AbortSignal, command?: string) {
-  if (process.platform !== 'win32') return;
   signal.throwIfAborted();
   const selected = command ?? resolveCliCommand('claude');
   if (!selected) return;
+  if (process.platform !== 'win32') {
+    if (!isAbsolute(selected)) rejected('native executable is not verified');
+    const executable = await realpath(selected);
+    const info = await lstat(executable).catch(() => undefined);
+    if (!info?.isFile()) rejected('native executable is not verified');
+    const version = await probeCliVersion(executable, signal);
+    if (!version) rejected('native executable version is not verified');
+    return { executable, version };
+  }
   const entry = /\.cmd$/i.test(selected) ? resolveCmdShimScript(selected) : selected;
   if (!entry || !isAbsolute(entry) || !/\.exe$/i.test(entry)) rejected('native executable is not verified');
   const executable = await realpath(entry);
@@ -175,29 +190,7 @@ export function launchWindowsAgentAdapterProcess(
   host: WindowsProviderHost,
   plan: WindowsProviderLaunch,
 ): AgentAdapterProcess {
-  const child = host.launch(plan);
-  const closed = once(child, 'exit').then(([code, signal]) => ({ code, signal }));
-  void closed.catch(() => {});
-  const { stdout, stderr, stdin } = child;
-  if (!stdout || !stderr || !stdin) throw new HostProviderLaunchRejected('Native provider has no stdio');
-  return {
-    stdout,
-    stderr,
-    write: (chunk) =>
-      new Promise((resolve, reject) => stdin.write(chunk, (error) => (error ? reject(error) : resolve()))),
-    async endInput() {
-      stdin.end();
-    },
-    exit: (async function* () {
-      yield await closed;
-    })(),
-    async terminate() {
-      const observation = await host.close();
-      await closed;
-      if (observation.verdict !== 'absent')
-        throw new HostProviderLaunchRejected('Native provider Job exit is unconfirmed');
-    },
-  };
+  return launchPlatformAgentAdapterProcess(host, plan);
 }
 
 async function privateSessionHome(scope: ClaudeV2ProcessScope, cwd: string) {
@@ -209,19 +202,21 @@ async function privateSessionHome(scope: ClaudeV2ProcessScope, cwd: string) {
   const home = join(root, key);
   for (const path of [root, home]) {
     const created = await mkdir(path, { recursive: true, mode: 0o700 });
-    if (!(await lstat(path)).isDirectory() || (await realpath(path)).toLowerCase() !== path.toLowerCase())
+    if (!(await lstat(path)).isDirectory() || !pathsEqual(await realpath(path), path))
       rejected('private state directory is unsafe');
-    if (created) hardenWin32PrivateDirectoryAcl(path);
+    if (created) hardenPrivateDirectory(path);
   }
-  if (!areWin32DirectoriesAclPrivate([root, home])) rejected('private state ACL is unsafe');
+  if (!isPrivateDirectorySecure([root, home])) rejected('private state ACL is unsafe');
   return home;
 }
 
 /** Capture the exact invocation Job on the Host before entering the plugin Worker. */
-export function createClaudeV2OpenProcess(scope: ClaudeV2ProcessScope): OpenProcess {
+export function createClaudeV2OpenProcess(
+  scope: ClaudeV2ProcessScope,
+  onFailure?: (detail: { code?: string; message: string }) => void,
+): OpenProcess {
   const job = windowsProviderHostScopeFor(scope.invocationId);
-  if (process.platform !== 'win32' || !job || job.execution.catId !== scope.catId)
-    rejected('Windows invocation Job is unavailable');
+  if (!job || job.execution.catId !== scope.catId) rejected('Invocation process authority is unavailable');
   let launched = false;
   return async (request, signal) => {
     signal.throwIfAborted();
@@ -246,32 +241,36 @@ export function createClaudeV2OpenProcess(scope: ClaudeV2ProcessScope): OpenProc
     const { args, gatewayEnv } = authorize();
     signal.throwIfAborted();
     const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
-    return launchWindowsAgentAdapterProcess(host, {
-      command: native.executable,
-      args,
-      cwd,
-      env: {
-        SystemRoot,
-        WINDIR,
-        ComSpec,
-        PATHEXT,
-        PATH,
-        HOME: home,
-        USERPROFILE: home,
-        APPDATA: home,
-        LOCALAPPDATA: home,
-        TMP: home,
-        TEMP: home,
-        TMPDIR: home,
-        CLAUDE_CONFIG_DIR: home,
-        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-        DISABLE_AUTOUPDATER: '1',
-        DISABLE_ERROR_REPORTING: '1',
-        DISABLE_TELEMETRY: '1',
-        ...gatewayEnv,
+    return launchPlatformAgentAdapterProcess(
+      host,
+      {
+        command: native.executable,
+        args,
+        cwd,
+        env: {
+          SystemRoot,
+          WINDIR,
+          ComSpec,
+          PATHEXT,
+          PATH,
+          HOME: home,
+          USERPROFILE: home,
+          APPDATA: home,
+          LOCALAPPDATA: home,
+          TMP: home,
+          TEMP: home,
+          TMPDIR: home,
+          CLAUDE_CONFIG_DIR: home,
+          CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+          DISABLE_AUTOUPDATER: '1',
+          DISABLE_ERROR_REPORTING: '1',
+          DISABLE_TELEMETRY: '1',
+          ...gatewayEnv,
+        },
       },
-    });
+      { onFailure },
+    );
   };
 }
 
@@ -303,8 +302,8 @@ export async function withClaudeV2CatalogProcess<T>(
   const scratch = await mkdtemp(join(temp, 'clowder-claude-catalog-'));
   try {
     const home = await realpath(scratch);
-    if (dirname(home).toLowerCase() !== temp.toLowerCase()) rejected('catalog scratch directory is outside temp');
-    hardenWin32PrivateDirectoryAcl(home);
+    if (!pathsEqual(dirname(home), temp)) rejected('catalog scratch directory is outside temp');
+    hardenPrivateDirectory(home);
     const cwd = join(home, 'workspace');
     await mkdir(cwd);
     return await read(async (request, signal) => {
@@ -320,10 +319,10 @@ export async function withClaudeV2CatalogProcess<T>(
       launch = (async () => {
         const native = await resolvePinnedClaudeExecutable(operation, command);
         if (!native) rejected('native executable is unavailable');
-        host = await prepareWindowsProviderHost();
+        host = process.platform === 'win32' ? await prepareWindowsProviderHost() : createUnixProviderHost();
         operation.throwIfAborted();
         const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
-        return launchWindowsAgentAdapterProcess(host, {
+        return launchPlatformAgentAdapterProcess(host, {
           command: native.executable,
           args,
           cwd,

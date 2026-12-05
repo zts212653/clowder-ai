@@ -148,6 +148,7 @@ import {
   type AsrPersonMemoryPresentationEnvelope,
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
+import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   classifyRoutingDispatchFailure,
@@ -1688,7 +1689,10 @@ export async function prepareInvocationExecutionBinding(
       true,
     );
   const frozenL0Input =
-    catConfig && (input.service?.injectsL0Natively?.() || catConfig.clientId === 'opencode')
+    catConfig &&
+    (input.service?.injectsL0Natively?.() ||
+      catConfig.clientId === 'opencode' ||
+      binding.registeredAcpLaunch?.agyProfile !== undefined)
       ? captureInvocationL0Input(
           isScopedMember
             ? {
@@ -6320,15 +6324,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // while its record can still settle; nothing is launched until the seam takes the host.
       // An opt-in tmux carrier launches the provider in a pane, never in a host: no link for it.
       if (
-        process.platform === 'win32' &&
         service.windowsProviderHosts &&
         !spawnCliOverride &&
         !agentCarrierSessionFactory &&
         deps.turnExecutionStore?.markProviderStarted
       )
-        windowsHostScope = await createWindowsProviderHostScope({
-          execution: { executionId: executionParentInvocationId, invocationId, threadId, catId, userId },
-        });
+        windowsHostScope =
+          process.platform === 'win32'
+            ? await createWindowsProviderHostScope({
+                execution: { executionId: executionParentInvocationId, invocationId, threadId, catId, userId },
+              })
+            : createUnixProviderHostScope({
+                execution: { executionId: executionParentInvocationId, invocationId, threadId, catId, userId },
+              });
       if (
         deps.turnExecutionStore?.markProviderStarted &&
         !(await deps.turnExecutionStore.markProviderStarted(invocationId, Date.now()))

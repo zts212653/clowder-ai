@@ -111,7 +111,6 @@ export async function canRecoverOrdinaryCodexHistory(record: SessionRecord, bind
   const profile = binding.providerOptions?.codexOrdinaryNativeProfile;
   const { workingDirectory } = binding.workspace;
   if (
-    process.platform !== 'win32' ||
     !workingDirectory ||
     !profile ||
     binding.executionAccount ||

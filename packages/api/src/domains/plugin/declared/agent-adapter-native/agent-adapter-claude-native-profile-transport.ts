@@ -228,6 +228,7 @@ export function createClaudeNativeProfileTurnTransport(
         tools: { finalSurface: 'declared_only', declaredServerNames: entry.mcpServerNames },
         providerNativeVisibility: 'unknown',
       });
+      entry.lease.setOnFailure(context.recordNativeExitDetail);
       const stream = (await invoke(
         'startTurn',
         {

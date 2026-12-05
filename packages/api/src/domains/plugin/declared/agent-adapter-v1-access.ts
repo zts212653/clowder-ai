@@ -15,6 +15,7 @@ import {
   type AgentAdapterSessionScope,
   createAgentAdapterV1SessionProvider,
 } from './agent-adapter/agent-adapter-v1-session-provider.js';
+import { readApprovedAgentArchive } from './agent-adapter-archive-identity.js';
 
 type V1Action = Parameters<AgentAdapterSessionInvocation>[0];
 export type ResolveAgentAdapterV1Grant = (
@@ -61,7 +62,17 @@ export function registerAgentAdapterV1Session(
   const lifetime = runtime.operationActivationSignal(pluginInstanceId);
   const packageRoot = runtime.agentAdapterV1PackageRoot(pluginInstanceId, packageDigest);
   if (!declaration || !packageRoot || !lifetime || lifetime.aborted) return;
-  const grant = resolveGrant?.(admission, declaration);
+  const approvedDigest = readApprovedAgentArchive(admission, packageRoot);
+  const grant = resolveGrant?.(
+    approvedDigest === packageDigest
+      ? admission
+      : {
+          ...admission,
+          instance: { ...instance, packageDigest: approvedDigest },
+          packageRecord: { ...admission.packageRecord, packageDigest: approvedDigest },
+        },
+    declaration,
+  );
   if (!grant) return;
 
   const assertCurrent = async () => {

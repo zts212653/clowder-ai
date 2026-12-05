@@ -38,7 +38,6 @@ export function resolveCodexV2F322Gateway(binding: FrozenGateway, durableSession
   } = binding;
   const cwd = workspace.workingDirectory;
   if (
-    process.platform !== 'win32' ||
     catConfig?.agentProvider !== codexV2F322RoleRef ||
     implementation?.key !== codexV2F322RoleRef ||
     !cwd ||
@@ -75,8 +74,7 @@ export async function prepareCodexV2F322Import(
   readCurrentImplementation: () => ImportedBinding['implementation'],
 ): Promise<ImportedSessionPreparation> {
   const { catConfig, implementation, hostExecutionBoundary: boundary, executionAccount } = binding;
-  if (process.platform !== 'win32' || metadata.clientId !== 'openai' || catConfig?.agentProvider !== codexV2F322RoleRef)
-    return boundary;
+  if (metadata.clientId !== 'openai' || catConfig?.agentProvider !== codexV2F322RoleRef) return boundary;
   const { sessionId } = metadata;
   const source = (metadata as LocalSessionMetadata & { [codexV2InspectedLegacyRollout]?: string })[
     codexV2InspectedLegacyRollout

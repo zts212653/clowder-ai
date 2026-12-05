@@ -13,6 +13,7 @@ export function defaultKimiNativeAdapter(member: { clientId?: string; carrier?: 
 
 const kimiPackageName = '@clowder-ai/agent-kimi';
 const approvedKimiArchives = new Set([
+  'sha512-QIdp2St30y/uCDD+leBAE7D/Wzw74WsDVMThM8CuaJ0FY0ConhFjC7eeWqFsNNUryqizo+WSXYHWZzZLUPDgTA==',
   'sha512-BGvOPCPp/ecLP5CyWF8iIarXWk9XTigi+2Ox4m17z2VX5STuQ/x4w7+X1/rRB4lHRoqcArjeIe0LN+M4hmaywg==',
   'sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==',
 ]);
@@ -33,12 +34,14 @@ const approvedSavedAgyAcpDigest =
 
 export function matchesOfficialSavedAgyAcpSource(source: PluginPackageProvenance | undefined, digest: string) {
   return (
-    digest === approvedSavedAgyAcpDigest &&
+    (digest === approvedSavedAgyAcpDigest ||
+      digest === 'sha512-Ee62SZuU2w8ZpFWHa2rpYU7KlWwXq9GNzrsTz5A7C6e/gS1ImEDYdnrnMbycYXjlnuiJT3j/nZ7KW9K4/nvT3Q==') &&
     source?.packageName === agyPackageName &&
     (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === agyAdapter.pluginId))
   );
 }
 const approvedAgyNativeArchives = new Set([
+  'sha512-Ee62SZuU2w8ZpFWHa2rpYU7KlWwXq9GNzrsTz5A7C6e/gS1ImEDYdnrnMbycYXjlnuiJT3j/nZ7KW9K4/nvT3Q==',
   'sha512-xP2z513dMsWAhdfGj9dRvcJqEk3adcJpASu0VYnBKKI4goujtSOJwZyRLDaSPKVEoiQ2CO+l3Frv47QPaPKpmQ==',
   'sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==',
   'sha512-MxS+2ASOVDBpjeqeX5hvZ68YiXsi1a/s6CghKRBV1d2K7y1/xSeUn/WEZvG8RkgUjItBKorndGVJ67Ju5lntyA==',
@@ -59,6 +62,7 @@ export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
   'official.agent-codex',
   'official.agent-claude-code',
   'official.agent-dsh',
+  'official.agent-opencode',
   codexV2CanaryPluginId,
   claudeV2CanaryPluginId,
   openCodeV2CanaryRole.pluginId,

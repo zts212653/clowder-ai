@@ -16,6 +16,7 @@ export const dshPluginId = 'official.agent-dsh';
 const dshPackageName = '@clowder-ai/agent-dsh';
 const contributionId = 'dsh';
 export const dshStdioArchiveDigests: ReadonlySet<string> = new Set([
+  'sha512-dROZMu05ftYVoNOX06z07V2ETZ26XjWvmLoAQocyk2Vpu5/VLXJkmiLrEN7bpg+u04VyDnn0KAR92tir2HOhsw==',
   'sha512-iPbK47+6qHc/BusQX1D8Jr9MedPNqWhwbDOnAmQz0t/WJklDlG8oVGbuarmPi0lskApmwLQiQDQhr5yijb1yfA==',
   'sha512-85yFe1vPDWdeMMwt4WSk1lENfQ0Yao0rIjL4VLtyrxxMQq82sKFvqkvsN9d73YWoxl9S/yCMeKIWbDTn+LzvMg==',
 ]);
@@ -36,7 +37,8 @@ export function matchesOfficialDshSource(source: PluginPackageProvenance | undef
   );
 }
 
-async function findDesktop() {
+export async function findDesktop() {
+  if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } } as const;
   const commands = await findDshDesktopCommands();
   const [command] = commands;
   if (!command) return { state: { status: 'not-installed' } } as const;

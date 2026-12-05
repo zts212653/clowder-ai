@@ -7,7 +7,7 @@ import {
   type WindowsProviderLaunch,
 } from '../../../../utils/windows-provider-host.js';
 import { retainAgyAcpProfileCarrier } from '../../../cats/services/agents/providers/acp/agy/agy-acp-profile-carrier.js';
-import { launchWindowsAgentAdapterProcess } from './agent-adapter-claude-v2-process.js';
+import { createUnixProviderHost, launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
 
 /** Keep the exact profile lease until the raw child Job is confirmed retired. */
 export async function openResidentAgyProcess(
@@ -16,7 +16,8 @@ export async function openResidentAgyProcess(
   verifyBootstrap: () => string,
   signal: AbortSignal,
 ): Promise<AgentAdapterProcess> {
-  const lease = await retainAgyAcpProfileCarrier(profileHome, true);
+  const windows = process.platform === 'win32';
+  const lease = await retainAgyAcpProfileCarrier(profileHome, windows);
   let host: WindowsProviderHost | undefined;
   let retirement: Promise<void> | undefined;
   function retire() {
@@ -26,18 +27,20 @@ export async function openResidentAgyProcess(
           await delay(300, undefined, { ref: false });
       }
       await lease();
-      if (host) clearWindowsJobOwner(host.job.path);
+      if (windows && host?.job.path) clearWindowsJobOwner(host.job.path);
     })());
   }
   try {
     signal.throwIfAborted();
-    host = await prepareWindowsProviderHost();
+    host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
     signal.throwIfAborted();
-    const bindWindowsJob = 'bindWindowsJob' in lease ? lease.bindWindowsJob : undefined;
-    if (typeof bindWindowsJob !== 'function') throw new Error('AGY ACP profile does not retain Windows Jobs');
-    bindWindowsJob(host.job);
+    if (windows) {
+      const bindWindowsJob = 'bindWindowsJob' in lease ? lease.bindWindowsJob : undefined;
+      if (typeof bindWindowsJob !== 'function') throw new Error('AGY ACP profile does not retain Windows Jobs');
+      bindWindowsJob(host.job);
+    }
     if (verifyBootstrap() !== plan.cwd) throw new Error('AGY ACP bootstrap directory changed');
-    const child = launchWindowsAgentAdapterProcess(host, plan);
+    const child = launchPlatformAgentAdapterProcess(host, plan);
     const exited = (async () => {
       for await (const result of child.exit) {
         await retire();

@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { lstat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../config/win32-fs-security.js';
 import { powershellArgs } from '../../../../utils/windows-job-native.js';
 import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-volume.js';
@@ -160,6 +161,97 @@ try {
 }
 `;
 
+async function inspectPosixWorkspaceSettings(
+  profile: string,
+  profileFiles: readonly string[],
+  cwd: string,
+): Promise<'user' | 'user,project,local' | 'profile_not_private' | 'workspace_unsafe'> {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  const checkAncestors = async (target: string): Promise<boolean> => {
+    let dir = dirname(target);
+    const seen = new Set<string>();
+    while (dir && !seen.has(dir)) {
+      seen.add(dir);
+      const info = await lstat(dir).catch(() => undefined);
+      if (!info || info.isSymbolicLink()) return false;
+      if (uid !== undefined && info.uid !== 0 && info.uid !== uid) return false;
+      if ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0) {
+        return false;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return true;
+  };
+  const isPrivateEntry = async (target: string, directory: boolean, optional: boolean): Promise<boolean> => {
+    const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+      if (optional && error.code === 'ENOENT') return null;
+      return undefined;
+    });
+    if (info === null) return true;
+    if (!info || (directory ? !info.isDirectory() : !info.isFile())) return false;
+    if (uid !== undefined && info.uid !== uid) return false;
+    if ((info.mode & 0o077) !== 0) return false;
+    return (await realpath(target)) === target;
+  };
+  if (!(await checkAncestors(profile)) || !(await isPrivateEntry(profile, true, false))) {
+    return 'profile_not_private';
+  }
+  for (const file of profileFiles) {
+    if (!(await checkAncestors(file)) || !(await isPrivateEntry(file, false, true))) {
+      return 'profile_not_private';
+    }
+  }
+  try {
+    const scopes = [cwd];
+    let cursor = cwd;
+    while (cursor) {
+      if (existsSync(join(cursor, '.git'))) {
+        if (cursor !== cwd) scopes.push(cursor);
+        break;
+      }
+      const parent = dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    let hasSettings = false;
+    let writable = false;
+    for (const scope of scopes) {
+      if (!(await checkAncestors(scope))) return 'workspace_unsafe';
+      const entry = await lstat(scope);
+      if (!entry.isDirectory() || entry.isSymbolicLink()) return 'workspace_unsafe';
+      if (uid !== undefined && entry.uid !== 0 && entry.uid !== uid) return 'workspace_unsafe';
+      if ((entry.mode & 0o022) !== 0) writable = true;
+      const claudeDir = join(scope, '.claude');
+      const dirInfo = await lstat(claudeDir).catch(() => undefined);
+      if (dirInfo) {
+        if (!dirInfo.isDirectory()) return 'workspace_unsafe';
+        if ((uid !== undefined && dirInfo.uid !== 0 && dirInfo.uid !== uid) || (dirInfo.mode & 0o022) !== 0) {
+          writable = true;
+        }
+        for (const name of ['settings.json', 'settings.local.json']) {
+          const settingsInfo = await lstat(join(claudeDir, name)).catch(() => undefined);
+          if (settingsInfo) {
+            if (!settingsInfo.isFile()) return 'workspace_unsafe';
+            hasSettings = true;
+            if (
+              (uid !== undefined && settingsInfo.uid !== 0 && settingsInfo.uid !== uid) ||
+              (settingsInfo.mode & 0o022) !== 0
+            ) {
+              writable = true;
+            }
+          }
+        }
+      }
+    }
+    if (writable && hasSettings) return 'workspace_unsafe';
+    return writable ? 'user' : 'user,project,local';
+  } catch {
+    return 'workspace_unsafe';
+  }
+}
+
 /** Metadata only. This policy is confined to the pinned native Claude profile lease. */
 export async function claudeNativeWorkspaceSettings(
   profile: string,
@@ -173,6 +265,10 @@ export async function claudeNativeWorkspaceSettings(
     join(profile, '.claude.json'),
     join(homedir(), '.claude.json'),
   ];
+  if (process.platform !== 'win32') {
+    signal?.throwIfAborted();
+    return inspectPosixWorkspaceSettings(profile, profileFiles, cwd);
+  }
   const policy = await new Promise<string>((resolve) => {
     const child = execFile(
       windowsPowerShellPath(),

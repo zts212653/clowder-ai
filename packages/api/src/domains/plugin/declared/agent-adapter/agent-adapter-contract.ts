@@ -27,6 +27,7 @@ export const agentAdapterDescription = z.strictObject({
 export const agentAdapterDetection = z.strictObject({
   status: z.enum(['ready', 'not-installed', 'login-required', 'unavailable']),
   version: label.optional(),
+  reason: z.string().trim().min(1).max(256).optional(),
 });
 const choice = z.strictObject({ label, value });
 export const agentAdapterOptions = z.strictObject({

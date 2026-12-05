@@ -12,7 +12,6 @@ export async function readSavedAgyRecovery(scope: AgentAdapterSessionScope, catI
   const previous = options.nativeSessionBinding;
   const audit = options.auditContext;
   if (
-    process.platform !== 'win32' ||
     !resume ||
     !legacyNativeId.test(resume) ||
     scope.resumePolicy !== 'fail' ||

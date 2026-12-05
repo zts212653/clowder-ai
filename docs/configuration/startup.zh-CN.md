@@ -117,3 +117,5 @@ scripts/install.ps1
 # 第二步：启动服务
 scripts/start-windows.ps1
 ```
+
+> **Windows ARM64 构建说明**：如果在 Windows ARM64 上构建 `@cat-cafe/api` 遇到 Node 堆内存耗尽，请在执行构建前先设置 `$env:NODE_OPTIONS = '--max-old-space-size=4096'`。

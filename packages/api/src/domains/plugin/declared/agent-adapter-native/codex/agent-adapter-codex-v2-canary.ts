@@ -191,9 +191,12 @@ function invocationSessionId(
   return context.invocationId;
 }
 
+type FailureHandlers = Map<string, (detail: { code?: string; message: string }) => void>;
+
 async function openSession(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
+  failureHandlers: FailureHandlers,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
@@ -243,7 +246,9 @@ async function openSession(
         const current = resolveCodexV2Gateway(context, params.model);
         if ((await realpath(current.workingDirectory)) !== cwd) rejected('physical workspace changed');
         lifetime.throwIfAborted();
-        return launchCodexV2Process(host, command, cwd, home, current);
+        return launchCodexV2Process(host, command, cwd, home, current, (detail) =>
+          failureHandlers.get(sessionId)?.(detail),
+        );
       },
     }),
   );
@@ -257,6 +262,7 @@ async function openSession(
 async function openOAuthSession(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
+  failureHandlers: FailureHandlers,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
@@ -367,12 +373,16 @@ async function openOAuthSession(
           await watcherPlan?.assertCurrent();
           const host = await job.take();
           lifetime.throwIfAborted();
-          const process = launchCodexV2AppServer(host, {
-            command,
-            args: current.args,
-            cwd: current.cwd,
-            env: current.env,
-          });
+          const process = launchCodexV2AppServer(
+            host,
+            {
+              command,
+              args: current.args,
+              cwd: current.cwd,
+              env: current.env,
+            },
+            (detail) => failureHandlers.get(sessionId)?.(detail),
+          );
           processOpened = true;
           return process;
         },
@@ -406,6 +416,7 @@ async function openOAuthSession(
 async function startTurn(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
+  failureHandlers: FailureHandlers,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
@@ -413,6 +424,8 @@ async function startTurn(
   ordinary: boolean,
 ) {
   const sessionId = invocationSessionId('startTurn', params, context);
+  if (context?.action === 'startTurn' && context.recordNativeExitDetail)
+    failureHandlers.set(sessionId, context.recordNativeExitDetail);
   let scopeKey: string;
   let questionScope:
     | {
@@ -519,7 +532,6 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
   return ({ instance, packageRecord }, declaration, invokeModule) => {
     const digest = instance.packageDigest;
     if (
-      process.platform !== 'win32' ||
       instance.pluginId !== pluginId ||
       packageRecord.pluginId !== pluginId ||
       declaration.id !== contributionId ||
@@ -530,6 +542,7 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
     )
       return;
     const admitted: RegisteredTurns = new Map();
+    const failureHandlers: FailureHandlers = new Map();
     const supportsWatcher = digest === codexV2WatcherArchiveDigest;
     const supportsOrdinary = digest === codexV2OrdinaryArchiveDigest || supportsWatcher;
     const transport: NonNullable<ReturnType<ResolveAgentAdapterV2Transport>> = async (
@@ -551,16 +564,17 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
         ((supportsOrdinary || digest === codexV2OAuthArchiveDigest) && context?.executionAccount?.authType === 'oauth');
       switch (action) {
         case 'openSession':
-          if (usesOAuth) return openOAuthSession(invokeModule, admitted, params, signal, context, ordinary);
+          if (usesOAuth)
+            return openOAuthSession(invokeModule, admitted, failureHandlers, params, signal, context, ordinary);
           if (digest === priorArchiveDigest && context?.nativeLaunch?.codexImportedHistory)
             return {
               ok: false,
               code: 'resume_unavailable',
               reason: 'Update the Codex adapter to resume imported history',
             };
-          return openSession(invokeModule, admitted, params, signal, context);
+          return openSession(invokeModule, admitted, failureHandlers, params, signal, context);
         case 'startTurn':
-          return startTurn(invokeModule, admitted, params, signal, context, usesOAuth, ordinary);
+          return startTurn(invokeModule, admitted, failureHandlers, params, signal, context, usesOAuth, ordinary);
         case 'input':
           if (typeof params.sessionId === 'string' && admitted.get(params.sessionId)?.watcherMode)
             return { status: 'rejected', reason: 'invalid_input' };
@@ -568,7 +582,10 @@ export function createCodexV2CanaryTransport(): ResolveAgentAdapterV2Transport {
             return { status: 'rejected', reason: 'invalid_input' };
           break;
         case 'release':
-          if (typeof params.sessionId === 'string') admitted.delete(params.sessionId);
+          if (typeof params.sessionId === 'string') {
+            admitted.delete(params.sessionId);
+            failureHandlers.delete(params.sessionId);
+          }
           break;
         case 'detect':
           return invokeModule(action, params, signal, { inspect: inspectPinnedCodexExecutable });

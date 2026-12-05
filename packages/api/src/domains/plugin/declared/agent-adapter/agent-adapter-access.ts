@@ -15,6 +15,7 @@ import type { ModulePluginRuntime } from '../../builtin-runtime/carriers/module-
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
+import { readApprovedAgentArchive } from '../agent-adapter-archive-identity.js';
 import { nativeSessionPluginIds } from '../agent-adapter-official-clients.js';
 import {
   type AgentAdapterDeclaration,
@@ -83,7 +84,8 @@ function assertPortableMemberAccess(catId: string, ref: Ref, context?: AgentAdap
 
 export function createAgentAdapterAccess(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
-  runtime: Pick<ModulePluginRuntime, 'agentAdapter' | 'invoke' | 'operationActivationSignal'>,
+  runtime: Pick<ModulePluginRuntime, 'agentAdapter' | 'invoke' | 'operationActivationSignal'> &
+    Partial<Pick<ModulePluginRuntime, 'agentAdapterPackageRoot'>>,
   resolveTransport?: ResolveAgentAdapterV2Transport,
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, DiscoveryTransport>();
@@ -178,39 +180,55 @@ export function createAgentAdapterAccess(
       const declaration = runtime.agentAdapter(instance.pluginInstanceId, instance.packageDigest);
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
-      const nativeTransport = resolveTransport?.(admission, declaration, (action, params, signal, nativeRuntime) => {
-        const inspect = action === 'detect' ? nativeRuntime?.inspect?.bind(nativeRuntime) : undefined;
-        const openProcess =
-          action === 'openSession' || action === 'startTurn' || action === 'catalog'
-            ? nativeRuntime?.openProcess?.bind(nativeRuntime)
-            : undefined;
-        const authorizeAccount =
-          action === 'openSession' ? nativeRuntime?.authorizeAccount?.bind(nativeRuntime) : undefined;
-        const requestInteraction =
-          action === 'startTurn' ? nativeRuntime?.requestInteraction?.bind(nativeRuntime) : undefined;
-        const watcher = action === 'openSession' || action === 'startTurn' ? nativeRuntime?.watcher : undefined;
-        const port = inspect
-          ? { inspect }
-          : openProcess || authorizeAccount || requestInteraction || watcher
-            ? {
-                ...(openProcess ? { openProcess } : {}),
-                ...(watcher ? { watcher } : {}),
-                ...(authorizeAccount
-                  ? {
-                      authorizeAccount: (proof: string, requested: AbortSignal) =>
-                        authorizeAccount(proof, AbortSignal.any([signal, requested])),
-                    }
-                  : {}),
-                ...(requestInteraction
-                  ? {
-                      requestInteraction: (request: unknown, requested: AbortSignal) =>
-                        requestInteraction(request, AbortSignal.any([signal, requested])),
-                    }
-                  : {}),
-              }
-            : undefined;
-        return runtime.invoke(instance.pluginInstanceId, action, params, { signal, nativeRuntime: port });
-      });
+      const approvedDigest = readApprovedAgentArchive(
+        admission,
+        runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest),
+      );
+      const approvedAdmission =
+        approvedDigest === instance.packageDigest
+          ? admission
+          : {
+              ...admission,
+              instance: { ...instance, packageDigest: approvedDigest },
+              packageRecord: { ...admission.packageRecord, packageDigest: approvedDigest },
+            };
+      const nativeTransport = resolveTransport?.(
+        approvedAdmission,
+        declaration,
+        (action, params, signal, nativeRuntime) => {
+          const inspect = action === 'detect' ? nativeRuntime?.inspect?.bind(nativeRuntime) : undefined;
+          const openProcess =
+            action === 'openSession' || action === 'startTurn' || action === 'catalog'
+              ? nativeRuntime?.openProcess?.bind(nativeRuntime)
+              : undefined;
+          const authorizeAccount =
+            action === 'openSession' ? nativeRuntime?.authorizeAccount?.bind(nativeRuntime) : undefined;
+          const requestInteraction =
+            action === 'startTurn' ? nativeRuntime?.requestInteraction?.bind(nativeRuntime) : undefined;
+          const watcher = action === 'openSession' || action === 'startTurn' ? nativeRuntime?.watcher : undefined;
+          const port = inspect
+            ? { inspect }
+            : openProcess || authorizeAccount || requestInteraction || watcher
+              ? {
+                  ...(openProcess ? { openProcess } : {}),
+                  ...(watcher ? { watcher } : {}),
+                  ...(authorizeAccount
+                    ? {
+                        authorizeAccount: (proof: string, requested: AbortSignal) =>
+                          authorizeAccount(proof, AbortSignal.any([signal, requested])),
+                      }
+                    : {}),
+                  ...(requestInteraction
+                    ? {
+                        requestInteraction: (request: unknown, requested: AbortSignal) =>
+                          requestInteraction(request, AbortSignal.any([signal, requested])),
+                      }
+                    : {}),
+                }
+              : undefined;
+          return runtime.invoke(instance.pluginInstanceId, action, params, { signal, nativeRuntime: port });
+        },
+      );
       if (!nativeTransport && nativeSessionPluginIds.has(instance.pluginId)) return;
       const transport: TransportInvoke =
         nativeTransport ??

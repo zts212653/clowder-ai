@@ -19,7 +19,7 @@ import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCo
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
-import { launchWindowsAgentAdapterProcess } from './agent-adapter-claude-v2-process.js';
+import { launchPlatformAgentAdapterProcess, probeCliVersion } from './agent-adapter-platform-process.js';
 import {
   type OpenCodeRunJsonRole,
   openCodeDataAuthority,
@@ -33,9 +33,12 @@ export { openCodeV2CanaryRoleRef } from './opencode-run-json-role.js';
 
 const { pluginId, contributionId } = openCodeV2CanaryRole;
 const packageName = '@clowder-ai/agent-opencode-run-json-candidate';
-const version = '0.1.0-alpha.1';
 const contractVersion = '0.4.0-candidate.2';
-const packageDigest = 'sha512-TL49D8APoD4fGpUW21dXrP37S9THNCbCikYNLnNm0nlrj6CU/jKAbnGNmbjv8eNXuPi7WfsGW35L6yQrk1hqYg==';
+const legacyVersion = '0.1.0-alpha.1';
+const packageDigests = new Map([
+  [legacyVersion, 'sha512-TL49D8APoD4fGpUW21dXrP37S9THNCbCikYNLnNm0nlrj6CU/jKAbnGNmbjv8eNXuPi7WfsGW35L6yQrk1hqYg=='],
+  ['0.1.0-alpha.2', 'sha512-YM4uLtK1WGflKWbR2TnaAT+QsZDzQtFR4Ktzqe60wHzq42k/T9OFsu0n6lCzwnCpOtK/BMbeQyDia/kbBNyZJg=='],
+]);
 const cliVersions = new Map([
   ['fe1f4ea81aae4936aa0c0a8f83c921fe8284aedc50ab23e64c987e2c65b00f1a', '2.4.3'],
   ['09325decbff4915a45a2ec626b32eccfdee5579db088a6e8271c3d3ec11db824', '2.4.4'],
@@ -58,6 +61,15 @@ async function resolvePinnedExecutable(signal: AbortSignal) {
   signal.throwIfAborted();
   const command = resolveCliCommand('opencode');
   if (!command) return;
+  if (process.platform !== 'win32') {
+    if (!isAbsolute(command)) rejected('native executable is not verified');
+    const executable = await realpath(command);
+    const info = await lstat(executable).catch(() => undefined);
+    if (!info?.isFile()) rejected('native executable is not verified');
+    const cliVersion = await probeCliVersion(executable, signal);
+    if (!cliVersion) rejected('native executable version is not verified');
+    return { path: executable, version: cliVersion };
+  }
   const plan = resolveWindowsSpawnPlan(command, []);
   if (plan.shell || !isAbsolute(plan.command) || basename(plan.command).toLowerCase() !== 'opencode.exe')
     rejected('native executable is not verified');
@@ -198,14 +210,14 @@ async function readNativeInstructions(scope: Awaited<ReturnType<typeof readScope
 export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies> = {}): ResolveAgentAdapterV2Transport {
   const deps = { ...defaults, ...overrides };
   return ({ instance, packageRecord }, declaration, invokeModule) => {
-    const { manifest, provenance } = packageRecord;
+    const { manifest, provenance, version } = packageRecord;
+    const packageDigest = packageDigests.get(version);
     if (
-      process.platform !== 'win32' ||
       instance.pluginId !== pluginId ||
       packageRecord.pluginId !== pluginId ||
+      !packageDigest ||
       instance.packageDigest !== packageDigest ||
       packageRecord.packageDigest !== packageDigest ||
-      packageRecord.version !== version ||
       packageRecord.contractVersion !== contractVersion ||
       provenance?.kind !== 'local-archive' ||
       provenance.packageName !== packageName ||
@@ -287,7 +299,8 @@ export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies>
       if (!job || job.execution.catId !== catId) rejected('Windows invocation Job is unavailable');
       const sessionArgs = prior.resume ? ['--session', prior.resume] : [];
       const flags = ['run', '--standalone', ...sessionArgs, ...(model ? ['-m', model] : []), '--format', 'json'];
-      const expected = [...flags, '--', prompt];
+      const args = [...flags, OPENCODE_AUTO_APPROVE_FLAG, '--', prompt];
+      const expected = version === legacyVersion ? [...flags, '--', prompt] : args;
       admitted.delete(invocationId);
       let consumed = false;
       const openProcess: OpenProcess = async (request, launchSignal) => {
@@ -331,9 +344,11 @@ export function createOpenCodeV2CanaryTransport(overrides: Partial<Dependencies>
           },
           { workingDirectory: cwd },
         );
-        // The pinned CLI retains explicit denies with --auto, preserving the original headless default.
-        const args = [...flags, OPENCODE_AUTO_APPROVE_FLAG, '--', prompt];
-        return launchWindowsAgentAdapterProcess(host, { command: executable.path, args, cwd, env });
+        return launchPlatformAgentAdapterProcess(
+          host,
+          { command: executable.path, args, cwd, env },
+          { onFailure: context.recordNativeExitDetail },
+        );
       };
       return invokeModule(action, params, signal, { openProcess });
     };

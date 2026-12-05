@@ -203,7 +203,7 @@ export const codexV2InspectedLegacyRollout = Symbol('codexV2InspectedLegacyRollo
 
 /** An exact-ID preview for UUIDv7 custom turns. The source locator is Host-only. */
 export async function inspectCodexV2LegacyLocalSession(gateway: LegacyGateway, sessionId: string) {
-  if (process.platform !== 'win32' || !isLocalSessionId('openai', sessionId) || sessionId[14] !== '7')
+  if (!isLocalSessionId('openai', sessionId) || sessionId[14] !== '7')
     throw new Error('Codex legacy UUIDv7 session cannot be inspected');
   const { cwd, legacyHome } = await legacyCodexScope(gateway);
   const source = await locateUuidV7Rollout(legacyHome, sessionId);
@@ -231,7 +231,7 @@ export async function prepareCodexV2CustomImport(input: {
   assertOwner: () => Promise<void>;
 }) {
   const { sessionId, source } = input;
-  if (process.platform !== 'win32' || !isLocalSessionId('openai', sessionId) || !isAbsolute(source))
+  if (!isLocalSessionId('openai', sessionId) || !isAbsolute(source))
     throw new Error('Codex legacy session cannot be imported');
   const gateway = input.readGateway();
   const { cwd, legacyHome } = await legacyCodexScope(gateway);

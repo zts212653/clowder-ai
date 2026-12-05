@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
@@ -14,6 +13,7 @@ import type { AuditContext } from '../../../cats/services/types.js';
 import { kimiAdapter } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
 import { resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 import { kimiWorkspaceWriter, kimiWorkspaceWriterId, openKimiWorkspaceMcp } from './kimi-workspace-mcp.js';
 import { writeKimiWorkspaceFile } from './kimi-workspace-write.js';
@@ -239,7 +239,7 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
         const agentFile = join(agents, 'agent.md');
         const role = `---\nname: agent\noverride: true\ndescription: Clowder managed workspace session\ntools: ["${kimiWorkspaceWriterId}"]\nsubagents: []\n---\n${scope.instructions}\n`;
         if (!resume) {
-          hardenWin32PrivateDirectoryAcl(root);
+          hardenPrivateDirectory(root);
           const env = Object.fromEntries(
             ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT']
               .filter((key) => process.env[key])

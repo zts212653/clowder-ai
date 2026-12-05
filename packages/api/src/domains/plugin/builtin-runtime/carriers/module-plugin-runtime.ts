@@ -852,6 +852,12 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapterV1;
   }
 
+  agentAdapterPackageRoot(pluginInstanceId: string, packageDigest: string): string | undefined {
+    const loaded = this.#loaded.get(pluginInstanceId);
+    if (loaded?.agentAdapter && loaded.packageDigest === packageDigest && !loaded.execution.exited)
+      return loaded.located.rootDir;
+  }
+
   agentAdapterV1PackageRoot(pluginInstanceId: string, packageDigest: string): string | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
     if (loaded?.agentAdapterV1 && loaded.packageDigest === packageDigest && !loaded.execution.exited)
