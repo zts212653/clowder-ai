@@ -32,6 +32,7 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     const sdkVm = VM.memberNew() as { form: { runtimeChoice: string; hasPluginRuntimes: boolean } };
     expect(sdkVm.form.runtimeChoice).toBe('plugin:local.agent-claude-code-sdk-candidate/claude-sdk');
     expect(sdkVm.form.hasPluginRuntimes).toBe(false);
+    expect(sdkVm.form).toMatchObject({ d: { executionApproval: 'auto' } });
 
     // Switch clientId anthropic -> openai (first carrier = app_server)
     CHANGES.md({ type: 'change', target: { dataset: { k: 'clientId' }, value: 'openai' } });
@@ -42,6 +43,35 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: 'plugin:official.agent-codex/codex' } });
     CHANGES.md({ type: 'change', target: { dataset: { k: 'clientId' }, value: 'opencode' } });
     expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: 'plugin:official.agent-opencode/opencode' } });
+  });
+
+  it('requires an explicit approval choice when clearing a managed Claude SDK account', async () => {
+    const { VM, CHANGES, testCats } = await createMembersHarness();
+    const cat = testCats[0];
+    Object.assign(cat, { clientId: 'anthropic', carrier: 'sdk' });
+    Object.assign(cat.form, {
+      clientId: 'anthropic',
+      carrier: 'sdk',
+      acpAgentProvider: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+      configurationSource: 'managed_account',
+      accountRef: 'managed-claude',
+      executionApproval: 'ask_user',
+    });
+    const change = (k: string, value: string) => CHANGES.md({ type: 'change', target: { dataset: { k }, value } });
+    expect(VM.member()).toMatchObject({ form: { d: { executionApproval: 'ask_user' } } });
+    change('executionApproval', 'auto');
+    expect(VM.member()).toMatchObject({ form: { d: { executionApproval: 'auto' } } });
+    change('accountRef', '');
+    expect(VM.member()).toMatchObject({
+      form: {
+        configurationSource: 'native_tool',
+        active: { executionApproval: true },
+        d: { executionApproval: '' },
+        approval: { options: [{ v: '' }, { v: 'auto' }] },
+      },
+    });
+    change('executionApproval', 'auto');
+    expect(VM.member()).toMatchObject({ form: { active: { executionApproval: true }, d: { executionApproval: 'auto' } } });
   });
 
   it('shows dropdown only with multiple compatible plugins, excluding unrelated first-party & 3rd-party ACP plugins', async () => {

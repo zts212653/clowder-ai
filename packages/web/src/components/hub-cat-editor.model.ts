@@ -404,6 +404,24 @@ export function validateStandaloneMemberRuntime(
   if (runtime.clientId !== form.clientId || runtime.carrier !== form.carrier)
     throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
 
+  const nativeProfileCarrier =
+    (form.acpAgentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk' &&
+      form.clientId === 'anthropic' &&
+      form.carrier === 'sdk') ||
+    (form.acpAgentProvider === 'plugin:local.agent-codex-app-server-candidate/codex-app-server' &&
+      form.clientId === 'openai' &&
+      form.carrier === 'app_server');
+  if (
+    nativeProfileCarrier &&
+    form.configurationSource === 'native_tool' &&
+    !form.accountRef.trim() &&
+    form.accountBindingMode !== 'override'
+  ) {
+    if (form.clientId === 'anthropic' && form.executionApproval === 'ask_user')
+      throw new Error('本机 Claude SDK 暂不支持逐项审批。');
+    return;
+  }
+
   if (form.mcpSupport && (runtime.clientId !== 'openai' || accountAuthType === 'oauth'))
     throw new Error('所选 Agent 插件的此运行方式不支持已启用的 MCP，请先调整成员配置。');
 
@@ -421,10 +439,11 @@ export function validateStandaloneMemberRuntime(
     throw new Error('独立 OpenCode 需要本机工具模式，且不支持受管账户、逐项审批、附加 CLI 参数或成员环境覆盖。');
 }
 
-export function isStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
+export function isManagedStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
   return (
     cat?.clientId === 'anthropic' &&
     cat.carrier === 'sdk' &&
+    cat.configurationSource !== 'native_tool' &&
     standaloneMemberRuntime(cat.agentProvider)?.carrier === 'sdk'
   );
 }
@@ -502,7 +521,7 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpMaxLiveProcesses: acpConfig?.pool?.maxLiveProcesses !== undefined ? String(acpConfig.pool.maxLiveProcesses) : '',
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
-    executionApproval: isStandaloneClaudeSdkRole(cat) ? cat?.executionApproval : (cat?.executionApproval ?? 'auto'),
+    executionApproval: isManagedStandaloneClaudeSdkRole(cat) ? cat?.executionApproval : (cat?.executionApproval ?? 'auto'),
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',

@@ -963,6 +963,71 @@ it.each([
 });
 
 it.each([
+  ['Claude SDK', 'anthropic', 'sdk', 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk'],
+  ['Codex App Server', 'openai', 'app_server', 'plugin:local.agent-codex-app-server-candidate/codex-app-server'],
+] as const)('preserves the native %s MCP account and approval on save and switch', async (_agent, clientId, carrier, ref) => {
+  const cat = {
+    ...cats[0],
+    clientId,
+    carrier,
+    agentProvider: ref,
+    accountRef: undefined,
+    configurationSource: 'native_tool' as const,
+    executionApproval: 'auto' as const,
+    mcpSupport: true,
+  };
+  await saveMember({ ...initialState(cat), nickname: 'Native MCP' }, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    { path: '/api/cats/' + cat.id, body: { nickname: 'Native MCP', expectedRevision: cat.configurationRevision } },
+  ]);
+
+  const cli = { ...cat, carrier: 'cli' as const, agentProvider: undefined, mcpSupport: false };
+  await saveMember(
+    { ...initialState(cli), carrier, acpAgentProvider: ref, mcpSupport: true },
+    cli,
+    cli.configurationRevision,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({ carrier, agentProvider: ref, mcpSupport: true });
+  expect(writes.at(-1)?.body).not.toHaveProperty('accountRef');
+  expect(writes.at(-1)?.body).not.toHaveProperty('executionApproval');
+});
+
+it.each(['auto', 'ask_user', undefined] as const)(
+  'persists only explicit approval when switching a managed Claude SDK member to native (%s)',
+  async (executionApproval) => {
+    const cat = {
+      ...cats[0],
+      clientId: 'anthropic' as const,
+      carrier: 'sdk' as const,
+      agentProvider: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+      configurationSource: 'managed_account' as const,
+      accountRef: 'api-one',
+      accountBindingMode: 'override' as const,
+      executionApproval: 'ask_user' as const,
+      mcpSupport: false,
+    };
+    const draft = {
+      ...initialState(cat),
+      configurationSource: 'native_tool' as const,
+      accountRef: '',
+      accountBindingMode: undefined,
+      executionApproval,
+    };
+    const save = saveMember(draft, cat, cat.configurationRevision);
+    if (executionApproval === 'auto') {
+      await save;
+      expect(writes).toEqual([{
+        path: '/api/cats/' + cat.id,
+        body: { accountRef: null, configurationSource: 'native_tool', executionApproval: 'auto', expectedRevision: cat.configurationRevision },
+      }]);
+    } else {
+      await expect(save).rejects.toThrow(/请明确选择自动审批/);
+      expect(writes).toEqual([]);
+    }
+  },
+);
+
+it.each([
   {
     runtime: 'a mismatched old ACP draft',
     clientId: 'acp',
@@ -972,6 +1037,17 @@ it.each([
     configurationSource: 'native_tool',
     mcpSupport: false,
     error: /载体不兼容/,
+  },
+  {
+    runtime: 'native Claude SDK with per-operation approval',
+    clientId: 'anthropic',
+    carrier: 'sdk',
+    suffix: 'claude-code-sdk-candidate/claude-sdk',
+    accountRef: '',
+    configurationSource: 'native_tool',
+    executionApproval: 'ask_user',
+    mcpSupport: true,
+    error: /本机 Claude SDK 暂不支持逐项审批/,
   },
   {
     runtime: 'Claude with MCP',
@@ -1004,6 +1080,16 @@ it.each([
     error: /需要本机工具模式/,
   },
   {
+    runtime: 'Codex MCP with an explicit OAuth account in native mode',
+    clientId: 'openai',
+    carrier: 'app_server',
+    suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: 'oauth-one',
+    configurationSource: 'native_tool',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
+  },
+  {
     runtime: 'Codex OAuth with MCP',
     clientId: 'openai',
     carrier: 'app_server',
@@ -1022,6 +1108,7 @@ it.each([
     acpAgentProvider: 'plugin:local.agent-' + scenario.suffix,
     accountRef: scenario.accountRef,
     configurationSource: scenario.configurationSource,
+    ...('executionApproval' in scenario ? { executionApproval: scenario.executionApproval } : {}),
     mcpSupport: scenario.mcpSupport,
   };
   await expect(saveMember(draft, null, undefined)).rejects.toThrow(scenario.error);

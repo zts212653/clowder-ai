@@ -256,5 +256,5 @@ export async function createMembersHarness(metaOverrides: Record<string, unknown
     fn({ added: ['members:new'] });
   }
   await done;
-  return { VM, CHANGES, S, meta };
+  return { VM, CHANGES, S, meta, testCats };
 }

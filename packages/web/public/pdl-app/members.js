@@ -324,9 +324,23 @@ function bindMembers() {
     );
   }
   const standaloneClaudeSdkAdapter = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
-  function isStandaloneClaudeReadRole(form) {
+  function isStandaloneClaudeSdkRole(form) {
     return (
       form.clientId === 'anthropic' && form.carrier === 'sdk' && form.acpAgentProvider === standaloneClaudeSdkAdapter
+    );
+  }
+  function isStandaloneClaudeReadRole(form) {
+    return isStandaloneClaudeSdkRole(form) && form.configurationSource !== 'native_tool';
+  }
+  function needsNativeClaudeApproval(state) {
+    const { form, original } = state;
+    return Boolean(
+      state.id &&
+      isStandaloneClaudeReadRole(original) &&
+      original.executionApproval === 'ask_user' &&
+      isStandaloneClaudeSdkRole(form) &&
+      form.configurationSource === 'native_tool' &&
+      !form.accountRef.trim()
     );
   }
   const officialDshAdapter = 'plugin:official.agent-dsh/dsh';
@@ -879,11 +893,23 @@ function bindMembers() {
     );
     const claudeReadApproval = isStandaloneClaudeReadRole(f);
     const savedClaudeReadApproval = state.id && isStandaloneClaudeReadRole(state.original);
+    const nativeClaudeApprovalChoice = needsNativeClaudeApproval(state);
     d.executionApproval =
-      claudeReadApproval && !savedClaudeReadApproval
-        ? (f.standaloneClaudeReadApproval ?? 'ask_user')
-        : (f.executionApproval ?? (claudeReadApproval ? '' : 'auto'));
-    const approval = claudeReadApproval
+      nativeClaudeApprovalChoice
+        ? (f.executionApproval === 'auto' ? 'auto' : '')
+        : claudeReadApproval && !savedClaudeReadApproval
+          ? (f.standaloneClaudeReadApproval ?? 'ask_user')
+          : (f.executionApproval ?? (claudeReadApproval ? '' : 'auto'));
+    const approval = nativeClaudeApprovalChoice
+      ? {
+          label: tc('memberForm.runtime.claudeNativeApproval'),
+          help: tc('memberForm.runtime.claudeNativeApprovalHelp'),
+          options: [
+            { v: '', label: tc('memberForm.runtime.claudeNativeApprovalChoose') },
+            { v: 'auto', label: tc('memberForm.runtime.claudeNativeApprovalAuto') },
+          ],
+        }
+      : claudeReadApproval
       ? {
           label: tc('memberForm.runtime.claudeReadApproval'),
           help: tc('memberForm.runtime.claudeReadApprovalHelp'),
@@ -920,7 +946,7 @@ function bindMembers() {
       acpArgs: f.carrier === 'acp',
       acpMax: f.carrier === 'acp',
       acpTtl: f.carrier === 'acp',
-      executionApproval: f.carrier === 'acp' || Boolean(claudeReadApproval),
+      executionApproval: f.carrier === 'acp' || Boolean(claudeReadApproval) || nativeClaudeApprovalChoice,
       cxSandbox: f.clientId === 'openai',
       cxApproval: f.clientId === 'openai',
       agyOn: f.clientId === 'google' && f.carrier !== 'acp',
@@ -1188,7 +1214,12 @@ function bindMembers() {
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
-    } else if (key === 'accountRef') state.form.configurationSource = 'native_tool'; // the client's own login and configuration
+    } else if (key === 'accountRef') {
+      const fromManagedClaude = isStandaloneClaudeReadRole(state.form);
+      state.form.configurationSource = 'native_tool';
+      if (fromManagedClaude && needsNativeClaudeApproval(state))
+        state.form.executionApproval = state.original.executionApproval;
+    }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
         return row.id === state.form.clientId;

@@ -9,7 +9,7 @@ import {
   defaultAcpStartupArgsForClient,
   type HubCatEditorFormState,
   initialState,
-  isStandaloneClaudeSdkRole,
+  isManagedStandaloneClaudeSdkRole,
   matchesOfficialFirstPartyPlugin,
   normalizeMentionPattern,
   splitCommandArgs,
@@ -180,6 +180,17 @@ export interface CatPayloadContext {
   forceServiceTier?: boolean;
 }
 
+function switchingClaudeSdkToNative(form: HubCatEditorFormState, cat?: CatData | null): boolean {
+  return (
+    isManagedStandaloneClaudeSdkRole(cat) &&
+    form.clientId === 'anthropic' &&
+    form.carrier === 'sdk' &&
+    form.acpAgentProvider === cat?.agentProvider &&
+    form.configurationSource === 'native_tool' &&
+    !resolveFormAccountRef(form)
+  );
+}
+
 export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | null, context: CatPayloadContext = {}) {
   const savedStandalone = standaloneMemberRuntime(cat?.agentProvider);
   const leavingSavedStandalone =
@@ -189,6 +200,12 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     cat.carrier === savedStandalone.carrier &&
     (form.clientId !== savedStandalone.clientId || form.carrier !== savedStandalone.carrier);
   const draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
+  if (
+    cat?.executionApproval === 'ask_user' &&
+    switchingClaudeSdkToNative(draft, cat) &&
+    draft.executionApproval !== 'auto'
+  )
+    throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
   validateStandaloneMemberRuntime(draft, context.accountAuthType);
   return projectCatPayload(draft, cat, context);
 }
@@ -212,8 +229,8 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
         (form.acpCommand.trim() !== cat.acp.command ||
           JSON.stringify(splitCommandArgs(form.acpStartupArgs)) !== JSON.stringify(cat.acp.startupArgs) ||
           form.acpTransport !== (cat.acp.transport ?? 'stdio'))));
-  const savedClaudeSdk = isStandaloneClaudeSdkRole(cat);
-  const keepClaudeSdk = savedClaudeSdk && form.clientId === 'anthropic' && form.carrier === 'sdk';
+  const savedClaudeSdk = isManagedStandaloneClaudeSdkRole(cat);
+  const keepClaudeSdk = savedClaudeSdk && !nativeTool && form.clientId === 'anthropic' && form.carrier === 'sdk';
   const standalone = standaloneMemberRuntime(form.acpAgentProvider);
   const matchesStandalone = standalone?.clientId === form.clientId && standalone.carrier === form.carrier;
   const matchesOfficial = matchesOfficialFirstPartyPlugin(form.acpAgentProvider, form.clientId, form.carrier);
@@ -225,7 +242,7 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
         : changedRuntime
           ? null
           : undefined;
-  const firstClaudeSdk = matchesStandalone && standalone.carrier === 'sdk' && !savedClaudeSdk;
+  const firstClaudeSdk = matchesStandalone && standalone.carrier === 'sdk' && !nativeTool && !savedClaudeSdk;
   const executionApproval = firstClaudeSdk
     ? (form.standaloneClaudeReadApproval ?? (cat?.executionApproval === 'auto' ? 'ask_user' : undefined))
     : savedClaudeSdk
@@ -234,7 +251,7 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
   const previousApproval =
     savedClaudeSdk || firstClaudeSdk ? cat?.executionApproval : (cat?.executionApproval ?? 'auto');
   const changedApproval =
-    (!savedClaudeSdk || keepClaudeSdk) &&
+    (!savedClaudeSdk || keepClaudeSdk || switchingClaudeSdkToNative(form, cat)) &&
     (executionApproval !== previousApproval || (firstClaudeSdk && executionApproval === 'auto'));
   const trimmedAccountRef = resolveFormAccountRef(form);
   const accountRefPatch =

@@ -7,6 +7,21 @@ import { runtimeDefaults, switchMemberRuntime } from '../members/member-runtime-
 import { memberRuntimeTools } from '../members/member-runtime-tools';
 
 describe('Phase 3B member editor official plugin binding', () => {
+  it('keeps an implicit native Codex OAuth account when the payload context knows the mode', () => {
+    const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+    const form = {
+      ...initialState(),
+      clientId: 'openai' as const,
+      carrier: 'app_server' as const,
+      acpAgentProvider: ref,
+      configurationSource: 'native_tool' as const,
+      mcpSupport: true,
+    };
+    const payload = buildCatPayload(form, null, { accountAuthType: 'oauth' });
+    expect(payload).toMatchObject({ agentProvider: ref, mcpSupport: true });
+    expect(payload).not.toHaveProperty('accountRef');
+  });
+
   it('matchesOfficialFirstPartyPlugin validates client and carrier ownership', () => {
     expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'kimi', 'cli')).toBe(true);
     expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'kimi', 'acp')).toBe(true);
