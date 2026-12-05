@@ -5634,6 +5634,9 @@ async function initializeApi(
     { owner: privateUserId, mcpServerPath: claudeNativeMcpServerPath },
   );
   const resolveOpenCodeV2Transport = createOpenCodeV2CanaryTransport();
+  const { resolvePairedAgentAdapterV1Grant } = await import(
+    './domains/plugin/declared/agent-adapter-v1-paired-grants.js'
+  );
   const pluginRuntime = cloudConversations.createRuntime({
     resolveAgentAdapterV2Transport: (...args) =>
       resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveOpenCodeV2Transport(...args),
@@ -5641,7 +5644,8 @@ async function initializeApi(
       resolveDshDesktopV1Grant(...args) ??
       resolveKimiV1Grant(...args) ??
       resolveAgyNativeV1Grant(...args) ??
-      resolveCodexScopedV1Grant(...args),
+      resolveCodexScopedV1Grant(...args) ??
+      resolvePairedAgentAdapterV1Grant(...args),
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({

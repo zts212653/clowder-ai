@@ -46,7 +46,9 @@ import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/
 import type { AgentService, AgentServiceOptions } from '../../../cats/services/types.js';
 import { kimiAdapter, matchesOfficialKimiSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
+import { toPairedNativeRequest } from '../agent-adapter-v1-paired-types.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
+import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
@@ -61,12 +63,18 @@ export const resolveKimiV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packa
     return;
   return {
     restoreHistoryOnIdentityChange: true,
-    requireExactSavedResume: (options) => options.executionPreferences?.workspaceWriteApproval === 'ask_user',
+    requireExactSavedResume: (options) =>
+      options.executionPreferences?.carrier === 'acp' ||
+      options.executionPreferences?.workspaceWriteApproval === 'ask_user',
     requiresReopenForExecutionPreferences: (previous, current) =>
       previous?.workspaceWriteApproval !== current?.workspaceWriteApproval,
     nativeRuntime(request) {
       const workspace = grantKimiWorkspaceAcp(request, instance.pluginInstanceId);
-      if (!workspace) return grantAgentAdapterKimiPrint(request);
+      if (!workspace) {
+        const standard = grantKimiStandardAcp(toPairedNativeRequest(request, instance));
+        if (standard || request.hostSession?.hostOptions?.executionPreferences?.carrier === 'acp') return standard;
+        return grantAgentAdapterKimiPrint(request);
+      }
       if (workspace.acp && request.action === 'openSession')
         return { ...grantAgentAdapterKimiPrint(request), acp: workspace.acp };
       return workspace;
@@ -478,12 +486,15 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
       invocationId: options.invocationId,
       onFailure: scope.recordNativeExitDetail,
       redactText: (text: string) => {
-        const cleaned = sanitizeRawEvent(text, configuredCredentialValues({
-          ...options.callbackEnv,
-          ...options.accountEnv,
-          ...mcpLease?.env,
-          ...(current.authType === 'api_key' ? { KIMI_MODEL_API_KEY: current.apiKey } : {}),
-        }));
+        const cleaned = sanitizeRawEvent(
+          text,
+          configuredCredentialValues({
+            ...options.callbackEnv,
+            ...options.accountEnv,
+            ...mcpLease?.env,
+            ...(current.authType === 'api_key' ? { KIMI_MODEL_API_KEY: current.apiKey } : {}),
+          }),
+        );
         return typeof cleaned === 'string' ? cleaned : '[redacted]';
       },
       ...(resume && scope.recordNativeExitDiagnostic

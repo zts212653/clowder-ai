@@ -58,6 +58,7 @@ import {
   createOfficialAgyMemberReader,
   createOfficialNativeAdapterDetection,
 } from './declared/agent-adapter/official-native-adapter-detection.js';
+import { readApprovedAgentArchive } from './declared/agent-adapter-archive-identity.js';
 import { createKimiAdapterQuotaReader } from './declared/agent-adapter-kimi-quota.js';
 import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
@@ -272,6 +273,9 @@ export interface DormantPluginRuntimeRecoveryOptions {
 
 export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
+  readApprovedV1AgentArchive(
+    admission: Parameters<typeof readApprovedAgentArchive>[0] & { instance: { pluginInstanceId: string } },
+  ): string;
   readonly officialDshAdapter: ReturnType<typeof createOfficialDshAdapter>;
   readonly detectOfficialNativeAdapter: ReturnType<typeof createOfficialNativeAdapterDetection>;
   readonly readOfficialAgyMemberAdapter: ReturnType<typeof createOfficialAgyMemberReader>;
@@ -777,6 +781,11 @@ export function createDormantPluginRuntimeComposition(
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
     agentAdapters,
+    readApprovedV1AgentArchive: (admission) =>
+      readApprovedAgentArchive(
+        admission,
+        moduleRuntime.agentAdapterV1PackageRoot(admission.instance.pluginInstanceId, admission.instance.packageDigest),
+      ),
     kimiAdapterQuota: createKimiAdapterQuotaReader(inventoryStore, moduleRuntime, options.captureKimiQuotaTerminal),
     officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, runtime: moduleRuntime }),
     detectOfficialNativeAdapter: createOfficialNativeAdapterDetection(inventoryStore, moduleRuntime),

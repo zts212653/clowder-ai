@@ -1,19 +1,40 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
+import { catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
 import { encodeAgyStreamJsonUserMessage } from '@clowder-ai/agent-access/runtime/agy/agy-stream-json-parser';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveAgyFileAccountOwner } from '../../../../config/agy-quota-identity.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { hostAgyNativeAgentName } from '../../../cats/services/agents/providers/agy-native/launch/agy-session-compatibility.js';
-import { agyAdapter, matchesOfficialAgyNativeSource } from '../agent-adapter-official-clients.js';
+import { agyAdapter, agyMcpAdapterDigest, matchesOfficialAgyNativeSource } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
+import { toPairedNativeRequest } from '../agent-adapter-v1-paired-types.js';
 import { resolveSavedAgyAcpV1Grant } from './agent-adapter-agy-acp-grant.js';
+import { grantSavedAgyAcp } from './agent-adapter-agy-mcp-grant.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 
 export const resolveAgyNativeV1Grant: ResolveAgentAdapterV1Grant = (admission, declaration) => {
   const { instance, packageRecord } = admission;
+  const pairedMcp = instance.packageDigest === agyMcpAdapterDigest;
+  if (
+    pairedMcp &&
+    instance.pluginId === agyAdapter.pluginId &&
+    packageRecord.pluginId === agyAdapter.pluginId &&
+    packageRecord.packageDigest === instance.packageDigest &&
+    declaration.id === agyAdapter.contributionId &&
+    matchesOfficialAgyNativeSource(packageRecord.provenance, instance.packageDigest)
+  ) {
+    return {
+      sessionLifetime: 'turn',
+      requireExactSavedResume: true,
+      nativeRuntime(request) {
+        const saved = grantSavedAgyAcp(toPairedNativeRequest(request, instance));
+        if (saved || request.hostSession?.hostOptions?.registeredAcpLaunch?.agyProfile) return saved;
+        return grantAgentAdapterAgy(request, instance.pluginInstanceId);
+      },
+    };
+  }
   const savedAcp = resolveSavedAgyAcpV1Grant(admission, declaration);
   if (savedAcp) {
     return {
@@ -41,7 +62,15 @@ export const resolveAgyNativeV1Grant: ResolveAgentAdapterV1Grant = (admission, d
 };
 
 const nativeId = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
-type Session = { root: string; cwd: string; lifetime: AbortController; native?: NativeSessionBinding };
+type Session = {
+  root: string;
+  cwd: string;
+  lifetime: AbortController;
+  native?: NativeSessionBinding;
+  firstPartyCli: boolean;
+  readOnly: boolean;
+  managedAccount: boolean;
+};
 const activations = new WeakMap<AbortSignal, Map<string, Session>>();
 
 /** The independent adapter translates stream-json. The Host owns the selected login, cwd, argv and read-only policy. */
@@ -65,31 +94,43 @@ function grantAgentAdapterAgy(
   const project = opts?.executionAccountProjectRoot;
   const selected = opts?.agyAccount;
   const model = opts?.executionPreferences?.model ?? scope.model;
+  const isFirstPartyCli =
+    opts?.executionPreferences?.clientId === 'google' &&
+    (!opts.executionPreferences.carrier || opts.executionPreferences.carrier === 'cli');
   if (
-    !account ||
-    account.authType !== 'oauth' ||
-    !selected ||
     !model ||
     !project ||
     !isAbsolute(project) ||
     !isAbsolute(scope.cwd) ||
+    !opts ||
     opts.pluginNativeLaunch ||
     opts.boundedWatcher ||
     opts.liveCompanion ||
-    opts.requiredTools?.length ||
-    opts.cliConfigArgs?.length ||
-    opts.toolExecutionPolicy ||
-    opts.contentBlocks?.some((block) => block.type !== 'text')
+    opts.contentBlocks?.some((block) => block.type !== 'text') ||
+    (!isFirstPartyCli &&
+      (!account ||
+        account.authType !== 'oauth' ||
+        !selected ||
+        opts.requiredTools?.length ||
+        opts.cliConfigArgs?.length ||
+        opts.toolExecutionPolicy))
   )
     return;
-  const agentName = hostAgyNativeAgentName(catId, 'readonly');
+  const readOnly = isFirstPartyCli ? opts.toolExecutionPolicy?.mode === 'read_only' : true;
+  const saved = isFirstPartyCli ? catRegistry.tryGet(catId)?.config.agyProfile : undefined;
+  const profile = saved?.enabled && saved.carrier === 'native' ? saved : undefined;
+  const autoApprove =
+    !readOnly && profile?.autoApprove === true && opts.executionPreferences?.workspaceWriteApproval !== 'ask_user';
+  const hasManagedAccount = Boolean(account && selected && account.authType === 'oauth');
+  if (!hasManagedAccount && (!isFirstPartyCli || !opts.executionPreferences?.nativeAuthentication)) return;
+  const agentName = hostAgyNativeAgentName(catId, readOnly ? 'readonly' : 'normal');
   const readAccount = () => {
+    if (!hasManagedAccount || !account || !selected) return;
     const profile = resolveByAccountRef(project, account.accountRef);
     if (
       profile?.client !== 'google' ||
       profile.authType !== 'oauth' ||
       profile.syntheticNative ||
-      profile.baseUrl ||
       profile.agy?.credentialHome !== selected.credentialHome
     )
       throw new Error('AGY execution account changed');
@@ -114,8 +155,8 @@ function grantAgentAdapterAgy(
             cwd,
             opts.auditContext?.userId,
             opts.auditContext?.threadId ?? scope.sessionId,
-            account.accountRevision,
-            account.credentialVersion,
+            account?.accountRevision ?? 'native',
+            account?.credentialVersion ?? 'native',
           ]),
         )
         .digest('hex'),
@@ -136,7 +177,14 @@ function grantAgentAdapterAgy(
         readAccount();
         const cwd = await realpath(scope.cwd);
         const root = makeRoot(cwd);
-        const state: Session = { root, cwd, lifetime: new AbortController() };
+        const state: Session = {
+          root,
+          cwd,
+          lifetime: new AbortController(),
+          firstPartyCli: isFirstPartyCli,
+          readOnly,
+          managedAccount: hasManagedAccount,
+        };
         if (resume) {
           const hash = await readFile(
             join(root, 'bindings', createHash('sha256').update(resume).digest('hex')),
@@ -155,7 +203,7 @@ function grantAgentAdapterAgy(
             workspaceRoot: cwd,
             model,
             l0Hash: hash,
-            permissionMode: 'request-review',
+            permissionMode: autoApprove ? 'always-proceed' : 'request-review',
           };
         }
         signal.throwIfAborted();
@@ -176,7 +224,9 @@ function grantAgentAdapterAgy(
     request.action !== 'startTurn' ||
     !state ||
     prompt === undefined ||
-    state.native?.cliSessionId !== scope.nativeSessionId
+    (state.native
+      ? state.native.cliSessionId !== scope.nativeSessionId
+      : !state.firstPartyCli && scope.nativeSessionId !== undefined)
   )
     return;
   let consumed = false;
@@ -221,29 +271,46 @@ function grantAgentAdapterAgy(
           prompt,
           body: scope.instructions,
           profileConfig: {
+            ...profile,
             enabled: true,
             carrier: 'native',
+            autoApprove: !state.readOnly && autoApprove,
+            allowWorkspaceWrites: !state.readOnly && profile?.allowWorkspaceWrites === true,
             homeRoot: join(state.root, 'profiles'),
-            trustedWorkspaces: [cwd],
+            trustedWorkspaces: profile?.trustedWorkspaces ?? [cwd],
           },
           options: {
             signal: active,
             invocationId: opts.invocationId,
             auditContext: opts.auditContext,
-            agyAccount: selected,
-            sessionId: scope.nativeSessionId,
+            ...(opts.runtimeInteractionPort ? { runtimeInteractionPort: opts.runtimeInteractionPort } : {}),
+            ...(opts.callbackEnv ? { callbackEnv: opts.callbackEnv } : {}),
+            ...(opts.executionPreferences ? { executionPreferences: opts.executionPreferences } : {}),
+            ...(opts.reasoningEffortOverride !== undefined
+              ? { reasoningEffortOverride: opts.reasoningEffortOverride }
+              : {}),
+            ...(opts.frozenL0Input ? { frozenL0Input: opts.frozenL0Input } : {}),
+            ...(state.managedAccount && selected ? { agyAccount: selected } : {}),
+            sessionId: state.native?.cliSessionId ?? scope.nativeSessionId,
             nativeSessionBinding: state.native,
-            toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
+            ...(state.readOnly
+              ? { toolExecutionPolicy: { mode: 'read_only' as const, replayDeniedToolNames: [] } }
+              : opts.toolExecutionPolicy
+                ? { toolExecutionPolicy: opts.toolExecutionPolicy }
+                : {}),
           },
         });
         try {
           await opts.beforeProviderLaunch?.(plan.preparedRequest);
-          const run = createAgentAdapterNativeProcess(async () => {
-            if ((await realpath(scope.cwd)) !== cwd) throw new Error('AGY workspace changed');
-            active.throwIfAborted();
-            readAccount();
-            return { ...plan.cliOptions, onFailure: scope.recordNativeExitDetail };
-          });
+          const run = createAgentAdapterNativeProcess(() => ({
+            ...plan.cliOptions,
+            onFailure: scope.recordNativeExitDetail,
+            assertLaunchCurrent: async () => {
+              active.throwIfAborted();
+              readAccount();
+              if ((await realpath(scope.cwd)) !== cwd) throw new Error('AGY workspace changed');
+            },
+          }));
           const stream = await run(input, active);
           let bound: string | undefined;
           for await (const frame of stream) {

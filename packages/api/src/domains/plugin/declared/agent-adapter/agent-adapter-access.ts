@@ -180,10 +180,14 @@ export function createAgentAdapterAccess(
       const declaration = runtime.agentAdapter(instance.pluginInstanceId, instance.packageDigest);
       const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
       if (!declaration || !lifetime || lifetime.aborted) return;
-      const approvedDigest = readApprovedAgentArchive(
-        admission,
-        runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest),
-      );
+      const nativeIdentity = nativeSessionPluginIds.has(instance.pluginId);
+      if (nativeIdentity && !resolveTransport) return;
+      const approvedDigest = nativeIdentity
+        ? readApprovedAgentArchive(
+            admission,
+            runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest),
+          )
+        : instance.packageDigest;
       const approvedAdmission =
         approvedDigest === instance.packageDigest
           ? admission
@@ -229,7 +233,7 @@ export function createAgentAdapterAccess(
           return runtime.invoke(instance.pluginInstanceId, action, params, { signal, nativeRuntime: port });
         },
       );
-      if (!nativeTransport && nativeSessionPluginIds.has(instance.pluginId)) return;
+      if (!nativeTransport && nativeIdentity) return;
       const transport: TransportInvoke =
         nativeTransport ??
         ((action, params, signal) => runtime.invoke(instance.pluginInstanceId, action, params, { signal }));

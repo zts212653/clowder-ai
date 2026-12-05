@@ -11,11 +11,7 @@ import type { FileProfileRepository } from '../../cats/services/profile/ProfileR
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
-import {
-  codexAdapter,
-  matchesScopedCodexSource,
-  scopedCodexExecDigest,
-} from '../declared/agent-adapter-official-clients.js';
+import { codexAdapter, matchesScopedCodexSource } from '../declared/agent-adapter-official-clients.js';
 import { RedisPluginPrivateStorage } from '../host-surface/plugin-private-storage.js';
 import type { DormantPluginRuntimeComposition } from '../runtime-composition.js';
 import { createMemberSessionHost } from './host.js';
@@ -84,20 +80,23 @@ export function createRootMemberSessions(deps: {
       if (!deps.agents.has(catId)) throw new Error('member_target_unavailable');
       if (config.clientId !== 'openai') return deps.agents.get(catId);
       const registry = deps.sessionImplementations;
-      const authority = await deps.pluginRuntime().inventoryStore.readCurrentAuthority(codexAdapter.pluginId);
+      const runtime = deps.pluginRuntime();
+      const authority = await runtime.inventoryStore.readCurrentAuthority(codexAdapter.pluginId);
       const instance = authority?.instance;
       const rootPackage = authority?.packageRecord;
       const ready =
         instance?.pluginId === codexAdapter.pluginId &&
-        instance.packageDigest === scopedCodexExecDigest &&
         instance.lifecycleState === 'installed' &&
         instance.activationState === 'enabled' &&
         instance.runtimeState === 'healthy' &&
         instance.configReadiness === 'ready' &&
-        rootPackage?.packageDigest === scopedCodexExecDigest &&
+        rootPackage?.packageDigest === instance.packageDigest &&
         rootPackage.packageState === 'installed' &&
-        matchesScopedCodexSource(rootPackage.provenance, rootPackage.packageDigest) &&
-        registry.has(codexAdapter);
+        registry.has(codexAdapter) &&
+        matchesScopedCodexSource(
+          rootPackage.provenance,
+          runtime.readApprovedV1AgentArchive({ instance, packageRecord: rootPackage }),
+        );
       return new RegisteredSessionAgentService({
         catId: createCatId(catId),
         ref: codexAdapter,

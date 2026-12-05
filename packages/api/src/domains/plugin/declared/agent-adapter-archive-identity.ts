@@ -102,6 +102,20 @@ export const approvedLocalContentArchives = new Map<string, { pluginId: string; 
       archiveDigest: 'sha512-aNjrwoFJgRZhkWJsvqmtmYCBeLhChjF7/G+Z/7HCEXIgAwqJPPEvcra9SGqNrZ59MbBeGXIp4VrL/VEp5KBU6g==',
     },
   ],
+  [
+    'sha512-puzfP5CgK9ylEftzQZSZwVg2lrUG2jnNe+Qwcbfldteutzcb93ACvmJtrTOO9x2W1Z8ekszHuDaWFLtL8jHbGw==',
+    {
+      pluginId: 'official.agent-agy',
+      archiveDigest: 'sha512-lzv3Fq0jx4oAvViU3bUiAGEztGMHMkHWnSZsNc8vOFQkVC549RVnBvhYDhnoBNvNGNZtREdn1tE7ayrivVeRyQ==',
+    },
+  ],
+  [
+    'sha512-sLuY5Z85E75/aJMKechAA8tUDPHrEibQKXM+n1O7eqIJ64EdxrAla07i5Kq4aRUxF45L11GTVDwC/RPLTaQWZQ==',
+    {
+      pluginId: 'official.agent-dsh',
+      archiveDigest: 'sha512-N/VpR/scCscT1ezJ61yQ3LF1K0k7F36AW892BQFnpD1cXNiEN9bMiWslX4DacVh/B9LniUWzS1eRacXj03wkwA==',
+    },
+  ],
 ]);
 
 export function resolveApprovedAgentArchive(pluginId: string, archiveDigest: string, contentDigest?: string) {
@@ -110,7 +124,13 @@ export function resolveApprovedAgentArchive(pluginId: string, archiveDigest: str
 }
 
 /** Map reviewed unpacked contents only inside the native transport authorization check. */
-export function readApprovedAgentArchive(admission: PluginRuntimeAdmission, packageRoot: string | undefined) {
+export function readApprovedAgentArchive(
+  admission: {
+    instance: Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest'>;
+    packageRecord: Pick<PluginRuntimeAdmission['packageRecord'], 'pluginId' | 'packageDigest' | 'provenance'>;
+  },
+  packageRoot: string | undefined,
+) {
   const { instance, packageRecord } = admission;
   if (
     !packageRoot ||

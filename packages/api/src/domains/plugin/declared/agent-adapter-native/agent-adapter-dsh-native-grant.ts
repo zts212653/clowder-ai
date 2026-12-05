@@ -26,9 +26,16 @@ import { createWindowsResidentAcpClient } from '../../../cats/services/agents/pr
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions, AuditContext } from '../../../cats/services/types.js';
 import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
-import { dshPluginId, dshStdioArchiveDigests, matchesOfficialDshSource } from '../official-dsh-adapter.js';
+import { toPairedNativeRequest } from '../agent-adapter-v1-paired-types.js';
+import {
+  dshCliAcpAdapterDigest,
+  dshPluginId,
+  dshStdioArchiveDigests,
+  matchesOfficialDshSource,
+} from '../official-dsh-adapter.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
 import { launchWindowsAgentAdapterProcess } from './agent-adapter-claude-v2-process.js';
+import { grantAgentAdapterDshCli } from './agent-adapter-dsh-cli-grant.js';
 
 type Acp = ReturnType<typeof createAgentAdapterAcpRuntime>;
 type SavedLaunch = NonNullable<AgentServiceOptions['registeredAcpLaunch']>;
@@ -70,7 +77,7 @@ export function buildDshDesktopStartupPatch(input: {
   ]);
 }
 
-async function prepareDshDesktop(launch: SessionLaunch) {
+export async function prepareDshDesktop(launch: SessionLaunch) {
   const { config, environment, projectRoot } = launch.saved;
   const args = config.startupArgs;
   const desktop = resolveDshDesktopLaunch(config.command, []);
@@ -109,6 +116,8 @@ async function prepareDshDesktop(launch: SessionLaunch) {
   const marker = '<!-- clowder-l0:' + createHash('sha256').update(launch.instructions).digest('hex') + ' -->';
   const cwd = await realpath(launch.cwd);
   const profile = 'dsh-adapter-' + launch.catId;
+  // The shell sandbox grants a separate temporary directory outside the workspace and member credentials.
+  const toolTemp = resolveAcpBootstrapCwd(projectRoot, 'dsh-tools-' + launch.catId);
   const preparedEnv = {
     ...Object.fromEntries(
       ['SystemRoot', 'WINDIR', 'ComSpec', 'PATH', 'PATHEXT', 'SystemDrive', 'OS', 'ProgramFiles']
@@ -121,8 +130,8 @@ async function prepareDshDesktop(launch: SessionLaunch) {
     USERPROFILE: home,
     APPDATA: home,
     LOCALAPPDATA: home,
-    TEMP: home,
-    TMP: home,
+    TEMP: toolTemp,
+    TMP: toolTemp,
     DSH_TELEMETRY_DISABLED: '1',
     NO_PROXY: '127.0.0.1,localhost',
   };
@@ -276,11 +285,15 @@ export const resolveDshDesktopV1Grant: ResolveAgentAdapterV1Grant = ({ instance,
   )
     return;
   if (dshStdioArchiveDigests.has(instance.packageDigest)) {
-    if (process.platform !== 'win32') return;
+    const supportsStandalone = instance.packageDigest === dshCliAcpAdapterDigest;
+    if (process.platform !== 'win32' && !supportsStandalone) return;
     return {
       requireExactSavedResume: true,
       nativeDshPreferences: true,
-      nativeRuntime: grantAgentAdapterDshDesktopStdio,
+      nativeRuntime(request) {
+        const standalone = supportsStandalone && grantAgentAdapterDshCli(toPairedNativeRequest(request, instance));
+        return standalone || (process.platform === 'win32' ? grantAgentAdapterDshDesktopStdio(request) : undefined);
+      },
       async finishNativeTurn({ catId, lifetime, hostSession, signal }) {
         const record = stdioActivations.get(lifetime)?.get(JSON.stringify([catId, hostSession.sessionId]));
         if (!record || record.execution?.invocationId !== hostSession.hostOptions?.auditContext?.invocationId) return;

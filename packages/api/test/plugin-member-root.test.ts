@@ -70,10 +70,14 @@ test('production Root creates a protected thread using canonical profiles and ex
   const codexRef = { pluginId: 'official.agent-codex', contributionId: 'codex' };
   const scopedDigest =
     'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==';
+  const currentScopedDigest =
+    'sha512-/YBb6y2khZ2y8I/v7iMH4iDND0jd6+nImOLBwLdaamTVIerOOLxMtSxAajgam6sYhE4xw9wL//YsarATXfZ5vg==';
   let activeCodexDigest: string | undefined;
   const sessionImplementations = new SessionImplementationRegistry();
   sessionImplementations.register(codexRef, () => ({ usesSessionInstructions: true }) as never);
   const runtime = {
+    readApprovedV1AgentArchive: ({ instance }: { instance: { packageDigest: string } }) =>
+      instance.packageDigest === 'fixture-repacked-codex' ? currentScopedDigest : instance.packageDigest,
     inventoryStore: {
       readCurrentAuthority: async (pluginId: string) => {
         assert.equal(pluginId, codexRef.pluginId);
@@ -174,6 +178,13 @@ test('production Root creates a protected thread using canonical profiles and ex
     assert.equal(unavailable.available, false);
     assert.equal(unavailable.reason, 'member_native_carrier_unavailable');
   }
+  activeCodexDigest = 'fixture-repacked-codex';
+  const repacked = await f.owner(
+    () => host.forInstance(scope).describe({ catId: 'codex' }),
+    'owner-resource-repacked',
+    false,
+  );
+  assert.equal(repacked.available, true);
   activeCodexDigest = scopedDigest;
   const resources = await f.owner(
     () => host.forInstance(scope).describe({ catId: 'codex' }),

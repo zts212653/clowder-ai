@@ -13,9 +13,12 @@ import type { PluginPackageProvenance } from '../host-inventory/types.js';
 
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
 export const dshPluginId = 'official.agent-dsh';
+export const dshCliAcpAdapterDigest =
+  'sha512-N/VpR/scCscT1ezJ61yQ3LF1K0k7F36AW892BQFnpD1cXNiEN9bMiWslX4DacVh/B9LniUWzS1eRacXj03wkwA==';
 const dshPackageName = '@clowder-ai/agent-dsh';
 const contributionId = 'dsh';
 export const dshStdioArchiveDigests: ReadonlySet<string> = new Set([
+  dshCliAcpAdapterDigest,
   'sha512-dROZMu05ftYVoNOX06z07V2ETZ26XjWvmLoAQocyk2Vpu5/VLXJkmiLrEN7bpg+u04VyDnn0KAR92tir2HOhsw==',
   'sha512-iPbK47+6qHc/BusQX1D8Jr9MedPNqWhwbDOnAmQz0t/WJklDlG8oVGbuarmPi0lskApmwLQiQDQhr5yijb1yfA==',
   'sha512-85yFe1vPDWdeMMwt4WSk1lENfQ0Yao0rIjL4VLtyrxxMQq82sKFvqkvsN9d73YWoxl9S/yCMeKIWbDTn+LzvMg==',

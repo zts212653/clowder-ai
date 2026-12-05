@@ -1,11 +1,20 @@
 import { addAbortListener } from 'node:events';
+import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterDeclaration, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { captureInvocationPluginMcpCurrentness } from '../../../config/capabilities/invocation-plugin-mcp-view.js';
+import { getRegisteredAcpConfig } from '../../../config/cat-config-loader.js';
+import { resolveActiveProjectRoot } from '../../../utils/active-project-root.js';
+import { captureAcpMcpSources } from '../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
+import { resolveDefaultClaudeMcpServerPath } from '../../cats/services/agents/providers/ClaudeAgentService.js';
+import { captureClaudeMcpConfig } from '../../cats/services/agents/providers/claude-mcp-config.js';
+import { captureCodexMcpInput } from '../../cats/services/agents/providers/codex-mcp-input.js';
 import {
   type HostSessionImplementation,
   type SessionImplementationRegistry,
   sessionImplementationKey,
 } from '../../cats/services/agents/session-contract/implementation-registry.js';
 import type { AgentSessionProvider } from '../../cats/services/agents/session-contract/types.js';
+import type { AgentService } from '../../cats/services/types.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
@@ -27,6 +36,7 @@ export type ResolveAgentAdapterV1Grant = (
       readonly restoreHistoryOnIdentityChange?: boolean;
       readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
       readonly windowsProviderHosts?: true;
+      readonly sessionLifetime?: HostSessionImplementation['sessionLifetime'];
       readonly nativeDshPreferences?: true;
       finishNativeTurn?(request: {
         readonly catId: string;
@@ -154,8 +164,49 @@ export function registerAgentAdapterV1Session(
         lifetime,
         grant,
       );
+      const captureInvocationOptions: AgentService['captureInvocationOptions'] =
+        pluginId === 'official.agent-claude-code'
+          ? (input) =>
+              captureClaudeMcpConfig({
+                ...input,
+                catId,
+                mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultClaudeMcpServerPath(),
+              })
+          : pluginId === 'official.agent-codex'
+            ? async (input) => {
+                if (
+                  input.toolExecutionPolicy?.mode === 'read_only' ||
+                  input.toolExecutionPolicy?.mode === 'plugin_native' ||
+                  input.liveCompanion
+                )
+                  return {};
+                return { frozenCodexMcpInput: await captureCodexMcpInput(catId, input.workingDirectory) };
+              }
+            : ['official.agent-kimi', 'official.agent-opencode', 'official.agent-dsh', 'official.agent-agy'].includes(
+                  pluginId,
+                )
+              ? async (input) => {
+                  const projectRoot = resolveActiveProjectRoot();
+                  const member = catRegistry.tryGet(catId)?.config;
+                  if (member?.carrier !== 'acp') return {};
+                  const acpConfig = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
+                  const frozenAcpMcpServers = await captureAcpMcpSources({
+                    projectRoot,
+                    catId,
+                    mcpSupport: input.mcpSupport ?? member.mcpSupport !== false,
+                    mcpWhitelist: input.mcpWhitelist ?? acpConfig?.mcpWhitelist ?? [],
+                    userProjectRoot: input.workingDirectory,
+                  });
+                  return {
+                    frozenAcpMcpServers,
+                    frozenAcpMcpCurrentness: captureInvocationPluginMcpCurrentness(frozenAcpMcpServers),
+                  };
+                }
+              : undefined;
       const provider = {
         ...sessionProvider,
+        ...(captureInvocationOptions ? { captureInvocationOptions } : {}),
+        ...(grant.sessionLifetime ? { sessionLifetime: grant.sessionLifetime } : {}),
         ...(grant.windowsProviderHosts ? { windowsProviderHosts: grant.windowsProviderHosts } : {}),
       };
       providers.set(catId, provider);

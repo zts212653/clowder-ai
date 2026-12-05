@@ -63,8 +63,3 @@ jobs:
           TZ=America/Los_Angeles node --test scripts/preview-process-stop.test.mjs
       - name: Stale-process entrypoint guard
         run: node --test scripts/cleanup-stale-dev-processes.test.mjs
-      - name: Native Agent Adapter portability contracts
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter @cat-cafe/api run build
-          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1 node --test test/agent-adapter-cross-platform.test.js

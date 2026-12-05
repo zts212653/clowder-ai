@@ -29,6 +29,8 @@ export function matchesOfficialKimiSource(source: PluginPackageProvenance | unde
 export const agyAdapter = { pluginId: 'official.agent-agy', contributionId: 'agy' } as const;
 export const agyAdapterRef = `plugin:${agyAdapter.pluginId}/${agyAdapter.contributionId}` as const;
 const agyPackageName = '@clowder-ai/agent-agy';
+export const agyMcpAdapterDigest =
+  'sha512-lzv3Fq0jx4oAvViU3bUiAGEztGMHMkHWnSZsNc8vOFQkVC549RVnBvhYDhnoBNvNGNZtREdn1tE7ayrivVeRyQ==';
 const approvedSavedAgyAcpDigest =
   'sha512-DYQtrZuirXlde2L/T6hB981ckpSrYPkFalZzZXDHgcjMkakvgRV9Mkqc/O/s6wCHWGRMzX3UwBjUyiSnrH35YQ==';
 
@@ -41,6 +43,7 @@ export function matchesOfficialSavedAgyAcpSource(source: PluginPackageProvenance
   );
 }
 const approvedAgyNativeArchives = new Set([
+  agyMcpAdapterDigest,
   'sha512-Ee62SZuU2w8ZpFWHa2rpYU7KlWwXq9GNzrsTz5A7C6e/gS1ImEDYdnrnMbycYXjlnuiJT3j/nZ7KW9K4/nvT3Q==',
   'sha512-xP2z513dMsWAhdfGj9dRvcJqEk3adcJpASu0VYnBKKI4goujtSOJwZyRLDaSPKVEoiQ2CO+l3Frv47QPaPKpmQ==',
   'sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==',
@@ -76,9 +79,14 @@ export const codexAdapter = {
 export const scopedCodexExecDigest =
   'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==';
 
+export const scopedCodexExecDigests: ReadonlySet<string> = new Set([
+  scopedCodexExecDigest,
+  'sha512-/YBb6y2khZ2y8I/v7iMH4iDND0jd6+nImOLBwLdaamTVIerOOLxMtSxAajgam6sYhE4xw9wL//YsarATXfZ5vg==',
+]);
+
 export function matchesScopedCodexSource(source: PluginPackageProvenance | undefined, digest: string) {
   return (
-    digest === scopedCodexExecDigest &&
+    scopedCodexExecDigests.has(digest) &&
     source?.packageName === codexAdapter.packageName &&
     ((source.kind === 'catalog' && source.catalogId === codexAdapter.pluginId) || source.kind === 'local-archive')
   );

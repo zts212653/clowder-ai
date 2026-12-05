@@ -290,6 +290,7 @@ export function freezeExecutionAccountBinding(input: {
           projectRoot,
           config: structuredClone(registeredAcp),
           environment: catConfig?.env,
+          ...(chosenAcp === dshDesktopAdapterRef ? { executionApproval: catConfig?.executionApproval } : {}),
           ...(savedAgyAcp ? { agyProfile, executionApproval: catConfig?.executionApproval } : {}),
         })
       : undefined;

@@ -12,7 +12,11 @@ import type {
   createOfficialAgyMemberReader,
   createOfficialNativeAdapterDetection,
 } from '../domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
-import { dshDesktopAdapterRef, type OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
+import {
+  dshDesktopAdapterRef,
+  dshPluginId,
+  type OfficialDshAdapter,
+} from '../domains/plugin/declared/official-dsh-adapter.js';
 import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';
 import type { PluginInstanceRecord } from '../domains/plugin/host-inventory/types.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
@@ -118,6 +122,10 @@ export function registerAgentAccessDetectionRoutes(
       refs.map(async (ref) => ({ id: sessionImplementationKey(ref), result: await observeV2(ref) })),
     );
     if (agy && agyCurrent) probes.push({ id: agy.ref, result: agyObservation });
+    if (!ownsDesktop) {
+      const dshCli = await observeOfficial({ pluginId: dshPluginId, contributionId: 'dsh' });
+      if (dshCli) probes.push({ id: dshDesktopAdapterRef, result: dshCli });
+    }
     const partialFailures: { id: string }[] = ownsDesktop && !observed?.candidate ? [{ id: dshDesktopAdapterRef }] : [];
     const adapterCandidates = probes.flatMap(({ id, result }) => {
       const row = result?.candidates[0];
@@ -163,13 +171,14 @@ async function detectSelected(
 ) {
   if (isDshDesktop) {
     const observed = await observeDsh();
-    return observed?.candidate
-      ? {
-          readiness: { state: 'ready' },
-          candidates: observed.detection.candidates,
-          adapterOrigin: observed.binding,
-        }
-      : reply.code(503).send({ readiness: { state: 'unavailable' }, candidates: [] });
+    if (observed?.candidate) {
+      return {
+        readiness: { state: 'ready' },
+        candidates: observed.detection.candidates,
+        adapterOrigin: observed.binding,
+      };
+    }
+    if (observed?.ownsDesktop) return reply.code(503).send({ readiness: { state: 'unavailable' }, candidates: [] });
   }
   const observed = await observe(target);
   const ready = observed?.candidates.some(({ state }) => state.status !== 'unavailable');

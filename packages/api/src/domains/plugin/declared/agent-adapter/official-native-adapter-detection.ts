@@ -3,15 +3,19 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseAgentAdapterDetection } from '@clowder-ai/agent-contract';
+import { inspectDshNativeLaunch } from '../../../../config/native-accounts/dsh-installation.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
+import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import type { SessionImplementationRegistry } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import type { ModulePluginRuntime } from '../../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { PluginPackageProvenance } from '../../host-inventory/types.js';
+import { readApprovedAgentArchive } from '../agent-adapter-archive-identity.js';
 import {
   agyAdapter,
   agyAdapterRef,
+  agyMcpAdapterDigest,
   codexAdapter,
   kimiAdapter,
   matchesOfficialAgyNativeSource,
@@ -19,9 +23,17 @@ import {
   matchesOfficialSavedAgyAcpSource,
   matchesScopedCodexSource,
 } from '../agent-adapter-official-clients.js';
+import { dshCliAcpAdapterDigest, dshPluginId, matchesOfficialDshSource } from '../official-dsh-adapter.js';
 
 const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
 const nativeClients = [
+  {
+    pluginId: dshPluginId,
+    contributionId: 'dsh',
+    command: 'dsh',
+    matches: (source: PluginPackageProvenance | undefined, digest: string) =>
+      digest === dshCliAcpAdapterDigest && matchesOfficialDshSource(source, digest),
+  },
   { ...kimiAdapter, command: 'kimi', matches: matchesOfficialKimiSource },
   {
     ...agyAdapter,
@@ -45,6 +57,10 @@ const nativeClients = [
 ];
 
 const discoveryArchives = new Map([
+  [
+    'sha512-+eQA6quQQzKb7EACNmWBYX2eU5EzBPsnE6u5irFLVSrxc/Le3lFnezcjUbF0WL8N4Q6++rjjC8L9RX922XvzkA==',
+    claudeAdapter.pluginId,
+  ],
   [
     'sha512-PELJjju5nFEhNNWzHwWR7CFnSz8/CU0BJUkomNMf6n8uf7ENUnOXRwMR/JU4NUcuKQEXKRtR8XJBZhseiyhoSA==',
     codexAdapter.pluginId,
@@ -80,6 +96,14 @@ async function inspectVersion(commandName: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const command = resolveCliCommand(commandName);
   if (!command) return { status: 'not-installed' } as const;
+  if (commandName === 'dsh') {
+    const { command: executable, args } =
+      process.platform === 'win32'
+        ? resolveWindowsSpawnPlan(command, ['--profile', 'acp'])
+        : { command, args: ['--profile', 'acp'] };
+    if (!inspectDshNativeLaunch({ command: executable, args, env: {}, projectRoot: process.cwd() }))
+      return { status: 'unavailable', reason: 'dsh_standalone_acp_unverified' } as const;
+  }
   const home = await mkdtemp(join(resolve(tmpdir()), 'agent-version-probe-'));
   try {
     for await (const result of spawnCli({
@@ -121,7 +145,8 @@ async function inspectVersion(commandName: string, signal: AbortSignal) {
 
 export function createOfficialNativeAdapterDetection(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
-  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'invoke' | 'operationActivationSignal'>,
+  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'invoke' | 'operationActivationSignal'> &
+    Partial<Pick<ModulePluginRuntime, 'agentAdapterV1PackageRoot'>>,
   inspect = inspectVersion,
 ) {
   return async (ref: { pluginId: string; contributionId: string }, signal: AbortSignal, refresh = false) => {
@@ -137,11 +162,15 @@ export function createOfficialNativeAdapterDetection(
       instance.activationState !== 'enabled' ||
       instance.runtimeState !== 'healthy' ||
       record?.pluginId !== ref.pluginId ||
-      record.packageDigest !== instance.packageDigest ||
-      !client.matches(record.provenance, instance.packageDigest)
+      record.packageDigest !== instance.packageDigest
     )
       return;
     const { pluginInstanceId, packageDigest, lifecycleRevision } = instance;
+    const approvedDigest = readApprovedAgentArchive(
+      { instance, packageRecord: record },
+      runtime.agentAdapterV1PackageRoot?.(pluginInstanceId, packageDigest),
+    );
+    if (!client.matches(record.provenance, approvedDigest)) return;
     const lifetime = runtime.operationActivationSignal(pluginInstanceId);
     if (
       lifetime?.aborted !== false ||
@@ -191,7 +220,8 @@ export function createOfficialNativeAdapterDetection(
 /** Expose only the AGY carriers the current, verified package can execute. */
 export function createOfficialAgyMemberReader(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority'>,
-  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'operationActivationSignal'>,
+  runtime: Pick<ModulePluginRuntime, 'agentAdapterV1' | 'operationActivationSignal'> &
+    Partial<Pick<ModulePluginRuntime, 'agentAdapterV1PackageRoot'>>,
   registry: Pick<SessionImplementationRegistry, 'has'> | undefined,
 ) {
   return async () => {
@@ -208,9 +238,14 @@ export function createOfficialAgyMemberReader(
     )
       return;
     const { pluginInstanceId, packageDigest, lifecycleRevision } = instance;
+    const approvedDigest = readApprovedAgentArchive(
+      { instance, packageRecord: record },
+      runtime.agentAdapterV1PackageRoot?.(pluginInstanceId, packageDigest),
+    );
     const officialAcp =
-      process.platform === 'win32' && matchesOfficialSavedAgyAcpSource(record.provenance, packageDigest);
-    if (!officialAcp && !matchesOfficialAgyNativeSource(record.provenance, packageDigest)) return;
+      matchesOfficialSavedAgyAcpSource(record.provenance, approvedDigest) ||
+      (approvedDigest === agyMcpAdapterDigest && matchesOfficialAgyNativeSource(record.provenance, approvedDigest));
+    if (!officialAcp && !matchesOfficialAgyNativeSource(record.provenance, approvedDigest)) return;
     if (
       runtime.agentAdapterV1(pluginInstanceId, packageDigest)?.id !== agyAdapter.contributionId ||
       runtime.operationActivationSignal(pluginInstanceId)?.aborted !== false ||

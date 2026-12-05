@@ -26,6 +26,7 @@ import {
   CODEX_RESTRICTED_APPS_ARGS,
 } from '../../../cats/services/agents/providers/codex-desktop-isolation.js';
 import { codexLoopbackProxyEnvironment } from '../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { buildCodexMcpLaunch } from '../../../cats/services/agents/providers/codex-mcp-launch.js';
 import { buildCodexModelCatalogArgs } from '../../../cats/services/agents/providers/codex-model-catalog.js';
 import { prepareCodexNativeLaunch } from '../../../cats/services/agents/providers/codex-plugin-native-launch.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
@@ -35,7 +36,19 @@ import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-a
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const activations = new WeakMap<AbortSignal, Map<string, { cwd: string; home: string; credentialVersion: string }>>();
+const activations = new WeakMap<
+  AbortSignal,
+  Map<
+    string,
+    {
+      cwd: string;
+      home: string;
+      credentialVersion: string;
+      firstPartyCli: boolean;
+      authKind: 'oauth' | 'api_key' | 'native';
+    }
+  >
+>();
 
 export const resolveCodexScopedV1Grant = ((
   {
@@ -334,7 +347,7 @@ function grantScopedCodexExec(request: Parameters<AgentAdapterV1Grant>[0]): Agen
   };
 }
 
-/** Exec owns a fixed read-only tool surface. OAuth retains the selected native credential store. */
+/** Exec uses the frozen account, workspace and tool policy for the admitted carrier. */
 function grantAgentAdapterCodexExec(
   request: Parameters<AgentAdapterV1Grant>[0],
 ): AgentAdapterNativeRuntime | undefined {
@@ -351,56 +364,86 @@ function grantAgentAdapterCodexExec(
   const options = scope.hostOptions;
   const account = scope.executionAccount;
   const captured = options?.codexAccountLaunch;
+  const isFirstPartyCli =
+    options?.executionPreferences?.clientId === 'openai' &&
+    (!options.executionPreferences.carrier || options.executionPreferences.carrier === 'cli');
   if (
     !options ||
-    !account ||
-    !captured ||
-    captured.authMode !== account.authType ||
-    captured.accountRef !== account.accountRef ||
-    captured.accountRevision !== account.accountRevision ||
     options.pluginNativeLaunch ||
-    options.toolExecutionPolicy ||
     options.boundedWatcher ||
     options.liveCompanion ||
-    options.requiredTools?.length ||
-    options.cliConfigArgs?.length ||
     options.contentBlocks?.some((block) => block.type !== 'text') ||
-    !isAbsolute(scope.cwd)
+    !isAbsolute(scope.cwd) ||
+    (!isFirstPartyCli &&
+      (!account ||
+        !captured ||
+        captured.authMode !== account.authType ||
+        captured.accountRef !== account.accountRef ||
+        captured.accountRevision !== account.accountRevision ||
+        options.toolExecutionPolicy ||
+        options.requiredTools?.length ||
+        options.cliConfigArgs?.length))
   )
     return;
 
-  const oauth = captured.authMode === 'oauth';
-  if (
-    oauth
-      ? !options.executionAccountProjectRoot || !isAbsolute(options.executionAccountProjectRoot)
-      : captured.managed ||
-        !options.codexGatewayCredentialVersion ||
-        options.codexLaunchPolicy?.sandboxMode !== 'read-only' ||
-        options.codexLaunchPolicy.approvalPolicy !== 'never'
-  )
-    return;
+  if (!isFirstPartyCli && captured) {
+    const legacyOauth = captured.authMode === 'oauth';
+    if (
+      legacyOauth
+        ? !options.executionAccountProjectRoot || !isAbsolute(options.executionAccountProjectRoot)
+        : captured.managed ||
+          !options.codexGatewayCredentialVersion ||
+          options.codexLaunchPolicy?.sandboxMode !== 'read-only' ||
+          options.codexLaunchPolicy.approvalPolicy !== 'never'
+    )
+      return;
+  }
 
   const model = options.executionPreferences?.model ?? scope.model;
   const cwd = codexCanonicalPath(scope.cwd, scope.cwd);
-  const readAccount = () => {
-    const profile = resolveByAccountRef(
-      options.executionAccountProjectRoot ?? captured.accountOwnerRoot,
-      account.accountRef,
-    );
+  type CodexReadAccount = {
+    authKind: 'oauth' | 'api_key' | 'native';
+    launch?: ReturnType<typeof resolveCodexAccountLaunch>;
+    baseUrl?: string;
+    apiKey?: string;
+    credentialVersion: string;
+    loopback?: boolean;
+    workspaceId?: string;
+  };
+  const readAccount = (): CodexReadAccount => {
+    const profile = account
+      ? resolveByAccountRef(
+          options.executionAccountProjectRoot ?? captured?.accountOwnerRoot ?? cwd,
+          account.accountRef,
+        )
+      : undefined;
+    if (isFirstPartyCli && (!account || !captured || !profile || profile.syntheticNative)) {
+      if (!options.executionPreferences?.nativeAuthentication && account) {
+        throw new Error('Codex execution account is unavailable');
+      }
+      return { authKind: 'native', credentialVersion: 'native' };
+    }
+    const boundCaptured = captured!;
+    const boundAccount = account!;
+    const oauthMode = boundCaptured.authMode === 'oauth';
     if (
       profile?.client !== 'openai' ||
-      profile.authType !== account.authType ||
+      profile.authType !== boundAccount.authType ||
       validateRuntimeProviderBinding('openai', profile, model)
     )
       throw new Error('Codex execution account is unavailable');
-    const launch = resolveCodexAccountLaunch(profile, { cwd, ...(oauth ? { authMode: 'oauth' as const } : {}) });
-    if (launch.accountRevision !== captured.accountRevision || launch.accountOwnerRoot !== captured.accountOwnerRoot)
+    const launch = resolveCodexAccountLaunch(profile, { cwd, ...(oauthMode ? { authMode: 'oauth' as const } : {}) });
+    if (
+      launch.accountRevision !== boundCaptured.accountRevision ||
+      launch.accountOwnerRoot !== boundCaptured.accountOwnerRoot
+    )
       throw new Error('Codex execution account changed');
-    if (oauth) {
+    if (oauthMode) {
       if (profile.baseUrl || profile.apiKey) throw new Error('Codex OAuth requires the native OpenAI login');
       const login = inspectCodexLogin(launch.credentialHome, cwd);
       if (login.status !== 'ready') throw new Error('codex_oauth_login_unavailable');
       return {
+        authKind: 'oauth',
         launch,
         credentialVersion: createHash('sha256')
           .update(JSON.stringify([login.identity.userId, login.identity.workspaceId]))
@@ -424,6 +467,7 @@ function grantAgentAdapterCodexExec(
     const credentialVersion = codexGatewayCredentialVersion(profile.baseUrl, profile.apiKey);
     if (credentialVersion !== options.codexGatewayCredentialVersion) throw new Error('Codex execution account changed');
     return {
+      authKind: 'api_key',
       launch,
       baseUrl: profile.baseUrl,
       apiKey: profile.apiKey,
@@ -438,7 +482,9 @@ function grantAgentAdapterCodexExec(
     join(
       bindingsRoot,
       createHash('sha256')
-        .update(JSON.stringify([key, scope.instructions, cwd, captured.accountRevision, credentialVersion, id]))
+        .update(
+          JSON.stringify([key, scope.instructions, cwd, captured?.accountRevision ?? 'native', credentialVersion, id]),
+        )
         .digest('hex'),
     );
 
@@ -454,13 +500,17 @@ function grantAgentAdapterCodexExec(
           (input.resumeNativeSessionId !== undefined && !nativeId.test(input.resumeNativeSessionId))
         )
           throw new Error('Codex session request is outside the Host grant');
-        const { launch, baseUrl, credentialVersion } = readAccount();
-        const home = baseUrl ? resolveCodexApiExecutionHome(launch, baseUrl, cwd, {}) : launch.credentialHome;
-        if (oauth) {
+        const { authKind, launch, baseUrl, credentialVersion } = readAccount();
+        const home =
+          authKind === 'api_key' && baseUrl && launch
+            ? resolveCodexApiExecutionHome(launch, baseUrl, cwd, {})
+            : (launch?.credentialHome ?? homedir());
+        if (authKind === 'oauth') {
           if ((await realpath(scope.cwd)) !== cwd) throw new Error('Codex workspace changed');
           const resume = input.resumeNativeSessionId;
           if (
             resume &&
+            !isFirstPartyCli &&
             !(await access(bindingPath(credentialVersion, resume)).then(
               () => true,
               (error: NodeJS.ErrnoException) => {
@@ -470,15 +520,18 @@ function grantAgentAdapterCodexExec(
             ))
           )
             return {};
-        } else {
+        } else if (authKind === 'api_key') {
           await mkdir(join(home, 'tmp'), { recursive: true, mode: 0o700 });
         }
         signal.throwIfAborted();
         request.lifetime.throwIfAborted();
         sessions ??= activations.get(request.lifetime);
         if (!sessions) activations.set(request.lifetime, (sessions = new Map()));
-        sessions.set(key, { cwd, home, credentialVersion });
-        return input.resumeNativeSessionId ? { nativeSessionId: input.resumeNativeSessionId } : {};
+        sessions.set(key, { cwd, home, credentialVersion, firstPartyCli: isFirstPartyCli, authKind });
+        return {
+          ...(isFirstPartyCli ? { allowTools: true } : {}),
+          ...(input.resumeNativeSessionId ? { nativeSessionId: input.resumeNativeSessionId } : {}),
+        };
       },
     };
   }
@@ -508,108 +561,215 @@ function grantAgentAdapterCodexExec(
     )
       throw new Error('Codex process request is outside the Host grant');
     launched = true;
-    const { launch, baseUrl, apiKey, credentialVersion, loopback, workspaceId } = readAccount();
-    const home = baseUrl ? resolveCodexApiExecutionHome(launch, baseUrl, cwd, {}) : launch.credentialHome;
+    const { authKind, launch, baseUrl, apiKey, credentialVersion, loopback, workspaceId } = readAccount();
+    const home =
+      authKind === 'api_key' && baseUrl && launch
+        ? resolveCodexApiExecutionHome(launch, baseUrl, cwd, {})
+        : (launch?.credentialHome ?? homedir());
     if (home !== session.home || cwd !== session.cwd || credentialVersion !== session.credentialVersion)
       throw new Error('Codex session account or workspace changed');
-    if (oauth && scope.nativeSessionId) await access(bindingPath(credentialVersion, scope.nativeSessionId));
+    if (authKind === 'oauth' && !session.firstPartyCli && scope.nativeSessionId)
+      await access(bindingPath(credentialVersion, scope.nativeSessionId));
     const command = resolveCliCommand('codex');
     if (!command) throw new Error('Codex executable is unavailable');
-    const hostArgs = [
-      ...prefix,
-      '--json',
-      '--skip-git-repo-check',
-      '--ignore-user-config',
-      '--disable',
-      'hooks',
-      '--disable',
-      'plugins',
-      '-c',
-      instructions,
-      '-c',
-      'sandbox_mode="read-only"',
-      '-c',
-      'approval_policy="never"',
-      '-c',
-      'features.shell_tool=false',
-      ...(oauth
-        ? [
-            '--disable',
-            'unified_exec',
-            '--disable',
-            'apps',
-            '--disable',
-            'browser_use',
-            '--disable',
-            'multi_agent',
-            '--disable',
-            'multi_agent_v2',
-            '--disable',
-            'skill_mcp_dependency_install',
-          ]
-        : []),
-      '-c',
-      'web_search="disabled"',
-      '-c',
-      oauth
-        ? `mcp_servers={clowder_workspace={command=${JSON.stringify(process.execPath)},args=${JSON.stringify([
-            fileURLToPath(new URL('./codex-workspace-read-server.js', import.meta.url)),
-            cwd,
-          ])},enabled_tools=["read_workspace_file"]}}`
-        : 'mcp_servers={}',
-      '-c',
-      'apps._default.enabled=false',
-      ...(loopback ? ['-c', 'features.respect_system_proxy=false'] : []),
-      ...(oauth
-        ? [
-            '--ignore-rules',
-            '-c',
-            'model_provider="openai"',
-            '-c',
-            'forced_login_method="chatgpt"',
-            '-c',
-            'cli_auth_credentials_store="file"',
-            '-c',
-            `forced_chatgpt_workspace_id=${JSON.stringify(workspaceId)}`,
-          ]
-        : [
-            '-c',
-            'model_provider="custom"',
-            '-c',
-            'model_providers.custom.name="Custom API Key"',
-            '-c',
-            `model_providers.custom.base_url=${JSON.stringify(baseUrl)}`,
-            '-c',
-            'model_providers.custom.wire_api="responses"',
-            '-c',
-            'model_providers.custom.env_key="OPENAI_API_KEY"',
-            '-c',
-            'model_providers.custom.requires_openai_auth=false',
-          ]),
-      ...(model ? ['--model', model] : []),
-      '--',
-      '-',
-    ];
-    const temporaryDirectory = oauth ? tmpdir() : join(home, 'tmp');
-    const env = finalizeCodexAccountEnvironment(launch, {
-      env: {
-        PATH: process.env.PATH ?? '',
-        SystemRoot: process.env.SystemRoot ?? null,
-        ComSpec: process.env.ComSpec ?? null,
-        PATHEXT: process.env.PATHEXT ?? null,
-        HOME: oauth ? homedir() : dirname(home),
-        USERPROFILE: oauth ? homedir() : dirname(home),
-        TEMP: temporaryDirectory,
-        TMP: temporaryDirectory,
-        TMPDIR: temporaryDirectory,
-        ...(oauth ? { ProgramData: process.env.ProgramData ?? null } : {}),
-        ...(loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
-      },
-      ...(apiKey ? { selectedApiEnv: { OPENAI_API_KEY: apiKey } } : {}),
-      cwd,
-      args: hostArgs,
-      ...(!oauth ? { executionHome: home } : {}),
-    });
+
+    const readOnly = session.firstPartyCli ? options.toolExecutionPolicy?.mode === 'read_only' : true;
+    const sandboxMode = readOnly ? 'read-only' : (options.codexLaunchPolicy?.sandboxMode ?? 'danger-full-access');
+    const approvalPolicy = readOnly ? 'never' : (options.codexLaunchPolicy?.approvalPolicy ?? 'never');
+    const codexMcp =
+      session.firstPartyCli && !readOnly && options.callbackEnv
+        ? await buildCodexMcpLaunch(options.callbackEnv, cwd, options.frozenCodexMcpInput)
+        : { args: [], bearerEnv: {} };
+    const effort = session.firstPartyCli
+      ? resolveCliEffortOverride(
+          'openai',
+          model ?? '',
+          options.executionPreferences?.effort ?? '',
+          options.reasoningEffortOverride,
+        ).effective
+      : '';
+    const window =
+      options.contextNativeWindowTokens === undefined
+        ? options.contextCapacity?.windowTokens
+        : options.contextNativeWindowTokens;
+
+    const hostArgs = session.firstPartyCli
+      ? [
+          ...prefix,
+          '--json',
+          '--skip-git-repo-check',
+          ...(readOnly
+            ? [
+                '--ignore-user-config',
+                '--disable',
+                'hooks',
+                '--disable',
+                'plugins',
+                '-c',
+                'sandbox_mode="read-only"',
+                '-c',
+                'approval_policy="never"',
+                '-c',
+                'features.shell_tool=false',
+                '-c',
+                'web_search="disabled"',
+                '-c',
+                'mcp_servers={}',
+              ]
+            : [
+                '-c',
+                `sandbox_mode=${JSON.stringify(sandboxMode)}`,
+                '-c',
+                `approval_policy=${JSON.stringify(approvalPolicy)}`,
+                ...codexMcp.args,
+              ]),
+          '-c',
+          instructions,
+          ...(effort ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
+          ...(window && window > 0
+            ? [
+                '-c',
+                `model_context_window=${String(window)}`,
+                '-c',
+                `model_auto_compact_token_limit=${String(deriveAutoCompactTokenLimit(window))}`,
+              ]
+            : []),
+          ...buildCodexModelCatalogArgs(model ?? '', {
+            carrier: 'exec_json',
+            nativeContextWindowTokens: window,
+            updatePlanEnabled: false,
+          }),
+          ...(loopback ? ['-c', 'features.respect_system_proxy=false'] : []),
+          ...(authKind === 'oauth'
+            ? [
+                '-c',
+                'model_provider="openai"',
+                '-c',
+                'forced_login_method="chatgpt"',
+                '-c',
+                'cli_auth_credentials_store="file"',
+                '-c',
+                `forced_chatgpt_workspace_id=${JSON.stringify(workspaceId)}`,
+              ]
+            : authKind === 'api_key'
+              ? [
+                  '-c',
+                  'model_provider="custom"',
+                  '-c',
+                  'model_providers.custom.name="Custom API Key"',
+                  '-c',
+                  `model_providers.custom.base_url=${JSON.stringify(baseUrl)}`,
+                  '-c',
+                  'model_providers.custom.wire_api="responses"',
+                  '-c',
+                  'model_providers.custom.env_key="OPENAI_API_KEY"',
+                  '-c',
+                  'model_providers.custom.requires_openai_auth=false',
+                ]
+              : []),
+          ...(model ? (authKind === 'api_key' ? ['-c', `model=${JSON.stringify(model)}`] : ['--model', model]) : []),
+          '--',
+          '-',
+        ]
+      : [
+          ...prefix,
+          '--json',
+          '--skip-git-repo-check',
+          '--ignore-user-config',
+          '--disable',
+          'hooks',
+          '--disable',
+          'plugins',
+          '-c',
+          instructions,
+          '-c',
+          'sandbox_mode="read-only"',
+          '-c',
+          'approval_policy="never"',
+          '-c',
+          'features.shell_tool=false',
+          ...(authKind === 'oauth'
+            ? [
+                '--disable',
+                'unified_exec',
+                '--disable',
+                'apps',
+                '--disable',
+                'browser_use',
+                '--disable',
+                'multi_agent',
+                '--disable',
+                'multi_agent_v2',
+                '--disable',
+                'skill_mcp_dependency_install',
+              ]
+            : []),
+          '-c',
+          'web_search="disabled"',
+          '-c',
+          authKind === 'oauth'
+            ? `mcp_servers={clowder_workspace={command=${JSON.stringify(process.execPath)},args=${JSON.stringify([
+                fileURLToPath(new URL('./codex-workspace-read-server.js', import.meta.url)),
+                cwd,
+              ])},enabled_tools=["read_workspace_file"]}}`
+            : 'mcp_servers={}',
+          '-c',
+          'apps._default.enabled=false',
+          ...(loopback ? ['-c', 'features.respect_system_proxy=false'] : []),
+          ...(authKind === 'oauth'
+            ? [
+                '--ignore-rules',
+                '-c',
+                'model_provider="openai"',
+                '-c',
+                'forced_login_method="chatgpt"',
+                '-c',
+                'cli_auth_credentials_store="file"',
+                '-c',
+                `forced_chatgpt_workspace_id=${JSON.stringify(workspaceId)}`,
+              ]
+            : [
+                '-c',
+                'model_provider="custom"',
+                '-c',
+                'model_providers.custom.name="Custom API Key"',
+                '-c',
+                `model_providers.custom.base_url=${JSON.stringify(baseUrl)}`,
+                '-c',
+                'model_providers.custom.wire_api="responses"',
+                '-c',
+                'model_providers.custom.env_key="OPENAI_API_KEY"',
+                '-c',
+                'model_providers.custom.requires_openai_auth=false',
+              ]),
+          ...(model ? ['--model', model] : []),
+          '--',
+          '-',
+        ];
+    const baseEnvInput = {
+      PATH: process.env.PATH ?? '',
+      SystemRoot: process.env.SystemRoot ?? null,
+      ComSpec: process.env.ComSpec ?? null,
+      PATHEXT: process.env.PATHEXT ?? null,
+      HOME: authKind === 'api_key' ? dirname(home) : homedir(),
+      USERPROFILE: authKind === 'api_key' ? dirname(home) : homedir(),
+      TEMP: authKind === 'api_key' ? join(home, 'tmp') : (process.env.TEMP ?? null),
+      TMP: authKind === 'api_key' ? join(home, 'tmp') : (process.env.TMP ?? null),
+      TMPDIR: authKind === 'api_key' ? join(home, 'tmp') : (process.env.TMPDIR ?? null),
+      ...(authKind !== 'api_key' && process.env.ProgramData ? { ProgramData: process.env.ProgramData } : {}),
+      ...(authKind === 'native' && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
+      ...codexMcp.bearerEnv,
+      ...(loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
+    };
+    const env = launch
+      ? finalizeCodexAccountEnvironment(launch, {
+          env: baseEnvInput,
+          ...(apiKey ? { selectedApiEnv: { OPENAI_API_KEY: apiKey } } : {}),
+          cwd,
+          args: hostArgs,
+          ...(authKind === 'api_key' ? { executionHome: home } : {}),
+        })
+      : baseEnvInput;
     await options.beforeProviderLaunch?.({
       v: 1,
       message: { body: stdin },
@@ -619,9 +779,12 @@ function grantAgentAdapterCodexExec(
         carrier: 'exec_json',
         protocol: 'exec_json',
         ...(model ? { model } : {}),
-        toolExecutionPolicy: 'read_only',
+        ...(effort ? { reasoningEffort: effort } : {}),
+        ...(readOnly ? { toolExecutionPolicy: 'read_only' as const } : {}),
       },
-      tools: { finalSurface: 'unknown' },
+      tools: session.firstPartyCli
+        ? { finalSurface: 'declared_only', declaredServerNames: codexMcp.declaredServerNames ?? [], catCafeSchemas: [] }
+        : { finalSurface: 'unknown' },
       providerNativeVisibility: 'unknown',
     });
     return {
@@ -634,7 +797,8 @@ function grantAgentAdapterCodexExec(
       onFailure: scope.recordNativeExitDetail,
       async assertLaunchCurrent() {
         request.lifetime.throwIfAborted();
-        if (readAccount().credentialVersion !== credentialVersion || codexCanonicalPath(scope.cwd, scope.cwd) !== cwd)
+        const current = readAccount();
+        if (current.credentialVersion !== credentialVersion || codexCanonicalPath(scope.cwd, scope.cwd) !== cwd)
           throw new Error('Codex execution account or workspace changed');
       },
     };
@@ -643,7 +807,7 @@ function grantAgentAdapterCodexExec(
     async run(input, signal) {
       const lifetime = AbortSignal.any([signal, request.lifetime]);
       const stream = await run(input, lifetime);
-      if (!oauth || scope.nativeSessionId) return stream;
+      if (session.authKind !== 'oauth' || scope.nativeSessionId) return stream;
       return (async function* () {
         for await (const frame of stream) {
           if (frame.kind === 'record' && !lifetime.aborted) {

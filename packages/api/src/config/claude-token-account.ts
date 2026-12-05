@@ -1,6 +1,7 @@
 /** F320: token identity is private; session/config roots continue to belong to the host. */
 import { createHash } from 'node:crypto';
 import type { AccountConfig, CredentialEntry, ExecutionAccountSnapshot } from '@cat-cafe/shared';
+import type { RuntimeProviderProfile } from './account-resolver.js';
 import { claudeQuotaCredentialVersion } from './claude-quota-identity.js';
 
 interface ClaudeExecutionAccountInput {
@@ -13,6 +14,15 @@ interface ClaudeExecutionAccountInput {
 }
 
 export const CLAUDE_TOKEN_PATTERN = /^sk-ant-oat01-[A-Za-z0-9_-]{8,4096}$/;
+/** The independent print adapter cannot borrow an ambient CLI login or send subscription tokens to gateways. */
+export function assertClaudeAdapterAccount(profile: RuntimeProviderProfile): void {
+  if (
+    profile.client !== 'anthropic' ||
+    profile.syntheticNative ||
+    (profile.authType === 'oauth' && (profile.claude?.kind !== 'long_lived_token' || profile.baseUrl || profile.apiKey))
+  )
+    throw new Error('请为 Claude Code 插件成员选择受管 Claude 订阅账号或 Claude API 网关账号。');
+}
 export function claudeTokenStatus(credential?: CredentialEntry): 'saved' | 'missing' | 'expired' {
   if (!credential?.accessToken || !CLAUDE_TOKEN_PATTERN.test(credential.accessToken)) return 'missing';
   return credential.expiresAt !== undefined && credential.expiresAt <= Date.now() ? 'expired' : 'saved';
