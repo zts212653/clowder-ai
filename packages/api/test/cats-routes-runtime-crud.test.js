@@ -3839,14 +3839,10 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
 
     const app = (await import('fastify')).default();
     await app.register((await import('../dist/routes/cats.js')).catsRoutes, {
-      dshAdapter: () => ({
-        async observe(_signal, _refresh, expectedCommand) {
-          observations.push(expectedCommand);
-          const ownsDesktop = expectedCommand === command;
-          if (!ready || !ownsDesktop) return { ownsDesktop };
-          return { ownsDesktop, candidate: { command }, isCurrent: async () => ready };
-        },
-      }),
+      async dshDesktopOnboardingOwned(expectedCommand) {
+        observations.push(expectedCommand);
+        return ready && expectedCommand === command;
+      },
     });
 
     const create = (catId, home, startupArgs, launcher = command) =>

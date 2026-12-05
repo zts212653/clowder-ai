@@ -29,6 +29,7 @@ import {
   developmentPlanRefSchema,
   developmentRevisionSchema,
   inferGoogleModelEffort,
+  isBuiltinGptProIdentity,
   normalizeCliEffortForProvider,
 } from '@cat-cafe/shared';
 import type { AcpVariantConfig } from '@clowder-ai/agent-contract';
@@ -66,7 +67,7 @@ export function toAllCatConfigs(config: CatCafeConfig): Record<string, CatConfig
     for (const variant of breed.variants) {
       const catId = variant.catId ?? breed.catId;
       const member = cats[catId];
-      if (!member) continue;
+      if (!member || isBuiltinGptProIdentity(catId)) continue;
       const acp = (variant as { acp?: Pick<AcpVariantConfig, 'agentProvider'> }).acp;
       const ref = officialAgentBindings.resolve(
         member,

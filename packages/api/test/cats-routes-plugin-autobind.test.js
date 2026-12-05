@@ -60,8 +60,8 @@ describe('Phase 3B member plugin autobind on switch & create', () => {
       (allowKimi || ref !== 'plugin:official.agent-kimi/kimi') &&
       [
         'plugin:official.agent-kimi/kimi',
-        'plugin:local.agent-codex-app-server-candidate/codex-app-server',
-        'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+        'plugin:official.agent-codex/codex-app-server',
+        'plugin:official.agent-claude-code/claude-sdk',
         'plugin:official.agent-claude-code/claude-code',
       ].includes(ref);
     await app.register(catsRoutes, { isAgentProviderRegistered: available });
