@@ -176,18 +176,32 @@ describe('ContentEditorOwnerSurface', () => {
     expect(container.querySelector('[data-testid="content-editor-unavailable"]')).not.toBeNull();
   });
 
-  it('shows revoked authority while retaining the document frame and unsaved edits until explicit reopen', async () => {
-    const fetchImpl = vi.fn(
-      async (input: RequestInfo | URL) =>
-        new Response(
-          JSON.stringify(
-            String(input).endsWith('/editor-bridge')
-              ? { ok: false, error: { code: 'authority_changed', message: 'Plugin disabled' } }
-              : admission(),
-          ),
-          { status: String(input).endsWith('/editor-bridge') ? 409 : 200 },
-        ),
-    );
+  it.each([
+    ['lease rotation', null],
+    ['changed plugin authority', 'authority_changed'],
+    ['a newer document version', 'owner_revision_conflict'],
+  ])('keeps the same editor frame when saving after %s', async (_scenario, deniedCode) => {
+    const renewedToken = `editor_${'c'.repeat(40)}`;
+    let bridgeRequests = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/editor-bridge')) {
+        if (++bridgeRequests === 1) {
+          return new Response(JSON.stringify({ ok: false, error: { code: 'authority_changed' } }), { status: 409 });
+        }
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          sessionToken: renewedToken,
+          operation: 'content.settle',
+        });
+        return new Response(JSON.stringify({ ok: true, value: { ownerRevision: 2 } }));
+      }
+      if (init?.body === '{}') return new Response(JSON.stringify(admission()));
+      expect(JSON.parse(String(init?.body))).toEqual({
+        recovery: { expectedOwnerRevision: 1, previousSessionToken: sessionToken },
+      });
+      return deniedCode
+        ? new Response(JSON.stringify({ ok: false, error: { code: deniedCode } }), { status: 409 })
+        : new Response(JSON.stringify({ sessionRef, sessionToken: renewedToken }));
+    });
     await act(async () => {
       root.render(
         <ContentEditorOwnerSurface
@@ -217,17 +231,26 @@ describe('ContentEditorOwnerSurface', () => {
               v: 1,
               kind: 'cat-cafe-content-editor-request',
               sessionToken,
-              requestId: 'after-disable',
-              operation: 'content.load',
-              payload: {},
+              requestId: 'save-draft',
+              operation: 'content.settle',
+              payload: { expectedOwnerRevision: 1, operationId: 'save-draft', bytes: new Uint8Array([2]).buffer },
             },
           }),
         );
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(container.querySelector('[data-testid="content-editor-disconnected"]')?.textContent).toContain('未保存');
+    const notice = container.querySelector('[data-testid="content-editor-disconnected"]');
     expect(container.querySelector('iframe')).toBe(frame);
-    expect(port1.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ok: false }), []);
+    expect(port1.close).not.toHaveBeenCalled();
+    if (deniedCode) {
+      expect(bridgeRequests).toBe(1);
+      expect(notice?.textContent).toContain('未保存');
+      expect(port1.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ok: false, sessionToken }), []);
+    } else {
+      expect(bridgeRequests).toBe(2);
+      expect(notice).toBeNull();
+      expect(port1.postMessage).toHaveBeenCalledWith(expect.objectContaining({ ok: true, sessionToken }), []);
+    }
   });
 
   it('shows an honest unavailable state and never mounts malformed or mismatched admission data', async () => {

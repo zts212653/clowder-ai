@@ -1,6 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
+  ALWAYS_VISIBLE_TOOL_NAMES,
   buildAudioTools,
   buildCollabTools,
   buildFinanceTools,
@@ -9,7 +13,7 @@ import {
   buildSignalTools,
   CANONICAL_TOOL_REGISTRY,
   EXPLICIT_TOOL_ANNOTATIONS,
-  projectSchemaDeliveryMeta,
+  registerSessionToolset,
 } from '../src/server-toolsets.js';
 
 /**
@@ -26,26 +30,23 @@ import {
  */
 
 describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
-  it('projects only accepted always-visible delivery policy to Anthropic metadata', () => {
-    for (const definition of CANONICAL_TOOL_REGISTRY) {
-      assert.equal(
-        projectSchemaDeliveryMeta(definition),
-        undefined,
-        `${definition.name} must not become always-visible before an accepted pilot`,
-      );
+  it('leaves Claude native tool discovery in control with or without the DSH core projection', async () => {
+    for (const env of [{}, { visibleToolNames: ALWAYS_VISIBLE_TOOL_NAMES }]) {
+      const server = new McpServer({ name: 'tool-delivery-test', version: '1' });
+      const client = new Client({ name: 'tool-delivery-test-client', version: '1' });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      registerSessionToolset(server, ['collab', 'memory'], env);
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      try {
+        const { tools } = await client.listTools();
+        assert.ok(tools.some((tool) => tool.name === 'cat_cafe_post_message'));
+        for (const tool of tools) assert.equal(tool._meta?.['anthropic/alwaysLoad'], undefined, tool.name);
+      } finally {
+        await client.close();
+        await server.close();
+      }
     }
-
-    const fixture = CANONICAL_TOOL_REGISTRY[0];
-    assert.deepEqual(
-      projectSchemaDeliveryMeta({
-        ...fixture,
-        policy: {
-          ...fixture.policy,
-          schemaDelivery: { policy: 'always-visible', evidenceRef: fixture.policy.schemaDelivery.evidenceRef },
-        },
-      }),
-      { 'anthropic/alwaysLoad': true },
-    );
   });
 
   it('derives every SDK annotation from the canonical governance contract', () => {

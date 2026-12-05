@@ -7,6 +7,7 @@ function bindAccounts() {
   let providers = [],
     selections = {},
     load = 'loading',
+    readVersion = 0,
     timer;
   const accountTool = function (p) {
     return p.agy ? 'agy' : p.clientId === 'anthropic' ? 'claude' : 'codex';
@@ -20,6 +21,7 @@ function bindAccounts() {
     });
   };
   async function read() {
+    const version = ++readVersion;
     // The directory and each family's selection are read on their own; a selection that fails only leaves its
     // members unknown (the last one read, or none).
     const tools = ['codex', 'claude', 'agy'],
@@ -30,6 +32,7 @@ function bindAccounts() {
           }),
         ),
       );
+    if (version !== readVersion) return;
     if (values[0].status === 'fulfilled') providers = values[0].value.providers;
     tools.forEach(function (tool, i) {
       const v = values[i + 1];
@@ -50,10 +53,12 @@ function bindAccounts() {
       settleHold(read());
     }, 2000);
   }
-  document.addEventListener('visibilitychange', function () {
+  function refreshOnReturn() {
     clearTimeout(timer);
     if (!document.hidden && heldNeeded.has('accounts')) settleHold(read());
-  });
+  }
+  document.addEventListener('visibilitychange', refreshOnReturn);
+  document.defaultView?.addEventListener('focus', refreshOnReturn);
   // The sidebar quota pin preference: read when a projection shows it (a theme that draws the quota bars).
   let pin = null;
   async function readPin() {
@@ -134,7 +139,7 @@ function bindAccounts() {
         })
         .filter(Boolean),
       at: at,
-      hasAt: true,
+      hasAt: ok || !!o.lastSuccess,
       out:
         ok &&
         items.some(function (x) {
@@ -206,10 +211,15 @@ function bindAccounts() {
       fail: fail || (stale ? 'stale' : ''),
     };
   }
+  function codexIdentity(p) {
+    if (p.codex?.status === 'ready') return p.codex.identity;
+    if (p.codexLoginStatus === 'ready') return p.nativeLogin?.identity;
+  }
   function quotaMatches(p, observation) {
-    if (!p.managed && !(p.codex && p.codex.identity)) return true;
-    const identity = p.codex && p.codex.identity,
-      owner = observation && observation.owner;
+    if (!observation || (!p.codex && !p.nativeLogin)) return true;
+    const owner = observation.owner;
+    if (!owner && observation.status !== 'ok' && !observation.lastSuccess) return true;
+    const identity = codexIdentity(p);
     return (
       !!identity &&
       !!owner &&
@@ -230,7 +240,7 @@ function bindAccounts() {
             : 'nokey'
           : p.clientId === 'anthropic' && p.builtin
             ? 'cliManaged'
-            : attempt
+            : attempt && !['success', 'reused'].includes(attempt.state)
               ? attempt.state
               : p.codex
                 ? p.codex.status
@@ -238,6 +248,8 @@ function bindAccounts() {
     const open = !!st.accOpen[p.id],
       busy = attempt && ['preparing', 'queued', 'waiting'].indexOf(attempt.state) >= 0,
       kind = p.authType === 'api_key' ? 'key' : p.authType;
+    const quotaData = quotaDataOf(p);
+    const codexSource = !!(p.codex || p.nativeLogin);
     return {
       id: p.id,
       name: p.displayName,
@@ -246,7 +258,10 @@ function bindAccounts() {
       is: { [kind]: true },
       using: selection && selection.accountRef === p.id,
       builtin: !!p.builtin,
-      managed: !!p.managed,
+      managed: !!p.codex,
+      sourceKind: p.codex ? 'managed' : p.nativeLogin ? 'native' : '',
+      nativeIdentity: p.nativeLogin ? codexIdentity(p) : undefined,
+      identityUnconfirmed: codexSource && !codexIdentity(p),
       renaming: S.renaming && S.renaming.entity === 'account' && S.renaming.id === p.id,
       agy: !!p.agy,
       agyState: p.agyLoginStatus,
@@ -279,7 +294,7 @@ function bindAccounts() {
       users: users.map(function (m) {
         return { id: m.id, name: m.name, avatar: m.avatar, available: m.available };
       }),
-      email: p.codex && p.codex.identity && p.codex.identity.email,
+      email: (p.codex?.identity ?? p.nativeLogin?.identity)?.email,
       url: p.baseUrl,
       models: p.models,
       dir: p.codex && p.codex.credentialHome,
@@ -288,17 +303,16 @@ function bindAccounts() {
         !!storedQuota(p) ||
         (p.authType === 'oauth' &&
           p.clientId === 'openai' &&
-          ((p.codex && p.codex.status === 'ready') ||
-            (p.quota && p.quota.status === 'unavailable') ||
-            !!st.quota[p.id])),
+          (codexIdentity(p) || (p.quota && p.quota.status === 'unavailable') || !!st.quota[p.id])),
       quotaBusy: !!(st.quota[p.id] && st.quota[p.id].busy),
       quotaIdentityChanged:
-        !!(st.quota[p.id] && st.quota[p.id].identityChanged) || (!!p.quota && !quotaMatches(p, p.quota)),
-      quotaData: quotaDataOf(p),
+        (!codexSource || !quotaData) && (!!st.quota[p.id]?.identityChanged || (!!p.quota && !quotaMatches(p, p.quota))),
+      quotaData,
+      hideInlineQuota: codexSource && !!quotaData?.fail,
       canSwitch:
-        (p.clientId === 'openai' ||
+        ((p.clientId === 'openai' && ((!p.codex && !p.nativeLogin) || !!codexIdentity(p))) ||
           p.clientId === 'anthropic' ||
-          (p.agy && ['ready', 'refreshable'].includes(p.agyLoginStatus))) &&
+          (!!p.agy && ['ready', 'refreshable'].includes(p.agyLoginStatus))) &&
         selection.accountRef !== p.id,
       loggingIn: !!busy || state === 'review',
       cancelled:
@@ -309,36 +323,72 @@ function bindAccounts() {
   }
   VM.accounts = function () {
     if (projectionNeeded) projectionNeeded.add('accounts');
-    const q = st.accQ.toLowerCase(),
-      filtered = providers.filter(function (p) {
-        return (p.displayName + vendor(p)).toLowerCase().indexOf(q) >= 0;
-      });
+    const q = st.accQ.toLowerCase();
+    const identities = new Map();
+    const entries = providers.map((p) => ({ p, view: row(p), identity: codexIdentity(p) }));
+    const byRef = new Map(entries.map((entry) => [entry.p.id, entry]));
+    entries.forEach((entry) => {
+      const { p, identity } = entry;
+      if (p.clientId !== 'openai' || p.authType !== 'oauth' || !identity?.userId || !identity.workspaceId) return;
+      const key = JSON.stringify([identity.userId, identity.workspaceId]);
+      const sources = identities.get(key) || [];
+      sources.push(entry.view);
+      identities.set(key, sources);
+      entry.sources = sources;
+    });
     const providerCounts = {};
     providers.forEach((p) => {
       providerCounts[p.clientId] =
         (providerCounts[p.clientId] || 0) + accountUsers(p).filter((m) => m.available).length;
     });
-    filtered.sort(
-      (a, b) =>
-        providerCounts[b.clientId] - providerCounts[a.clientId] ||
-        (a.clientId || '').localeCompare(b.clientId || '') ||
-        Number(row(b).using) - Number(row(a).using) ||
-        a.displayName.localeCompare(b.displayName),
-    );
-    const group = function (key) {
-      const list = filtered.filter(function (p) {
-        return (p.authType === 'api_key') === (key === 'key');
-      });
-      return { count: list.length, hasAny: !!list.length, items: list.map(row) };
+    const sorted = providers
+      .slice()
+      .sort(
+        (a, b) =>
+          providerCounts[b.clientId] - providerCounts[a.clientId] ||
+          (a.clientId || '').localeCompare(b.clientId || '') ||
+          Number(!!byRef.get(b.id).view.using) - Number(!!byRef.get(a.id).view.using) ||
+          a.displayName.localeCompare(b.displayName),
+      );
+    const seen = new Set();
+    const directoryRows = sorted.flatMap((p) => {
+      const { view, identity, sources } = byRef.get(p.id);
+      if (!sources || sources.length < 2) return [view];
+      if (seen.has(sources)) return [];
+      seen.add(sources);
+      const id = 'codex-sources:' + sources[0].id;
+      const selected = sources.find((source) => source.using);
+      const inUse = sources.filter((source) => source.activeUsers > 0);
+      const selectedSource = inUse.length > 1 ? undefined : (inUse[0] ?? selected);
+      return [
+        {
+          id,
+          kind: 'oauth',
+          vendor: view.vendor,
+          name: identity.email || sources.find((source) => source.email)?.email || view.name,
+          using: !!selected,
+          sources,
+          sourceCount: sources.length,
+          selectedSource,
+          quotaData: selectedSource?.quotaData?.fail ? null : selectedSource?.quotaData,
+          open: !!st.accOpen[id],
+        },
+      ];
+    });
+    const matches = (item) =>
+      [item.name, item.email, item.vendor, item.vendor === 'openai' ? 'Codex' : ''].some((value) =>
+        value?.toLowerCase().includes(q),
+      );
+    const group = (kind) => {
+      const items = directoryRows.filter(
+        (item) => (item.kind === 'key') === (kind === 'key') && (matches(item) || item.sources?.some(matches)),
+      );
+      return { count: items.length, hasAny: !!items.length, items };
     };
     const counts = {
-      all: providers.length,
-      key: providers.filter(function (p) {
-        return p.authType === 'api_key';
-      }).length,
-      oauth: providers.filter(function (p) {
-        return p.authType !== 'api_key';
-      }).length,
+      all: directoryRows.length,
+      key: directoryRows.filter((item) => item.kind === 'key').length,
+      oauth: directoryRows.filter((item) => item.kind !== 'key').length,
     };
     const uses = new Map();
     Object.values(selections).forEach(function (selection) {
@@ -362,6 +412,7 @@ function bindAccounts() {
         return {
           id: entry[0],
           name: p ? p.displayName : entry[0],
+          nativeIdentity: p?.nativeLogin ? codexIdentity(p) : undefined,
           count: entry[1],
           using: Object.values(selections).some(function (selection) {
             return selection.accountRef === entry[0];
@@ -515,10 +566,10 @@ function bindAccounts() {
           ? { items: [], resets: [], fail: fail }
           : null;
     }
-    const observation = (st.quota[p.id] && st.quota[p.id].observation) || p.quota;
-    return observation && quotaMatches(p, observation) && !(st.quota[p.id] && st.quota[p.id].identityChanged)
-      ? accountQuotaData(observation)
-      : null;
+    const state = st.quota[p.id];
+    const local = !state?.identityChanged && state?.observation;
+    const observation = local && quotaMatches(p, local) ? local : p.quota;
+    return observation && quotaMatches(p, observation) ? accountQuotaData(observation) : null;
   }
   // Members on a built-in login use the account its selection names; others the account set on the member.
   function memberAccountRef(id, own) {
@@ -674,7 +725,7 @@ function bindAccounts() {
   A.accQuota = async function (d) {
     const p = account(d.k);
     if (storedQuota(p)) return readStoredQuota(p);
-    const signature = JSON.stringify(p.codex && p.codex.identity),
+    const identity = codexIdentity(p),
       previous = (st.quota[p.id] && st.quota[p.id].observation) || p.quota;
     const state = (st.quota[p.id] = { busy: true });
     render(true);
@@ -686,9 +737,11 @@ function bindAccounts() {
       );
       await read();
       const current = account(p.id);
+      const currentIdentity = current && codexIdentity(current);
       state.identityChanged =
         !current ||
-        signature !== JSON.stringify(current.codex && current.codex.identity) ||
+        identity?.userId !== currentIdentity?.userId ||
+        identity?.workspaceId !== currentIdentity?.workspaceId ||
         !quotaMatches(current, receipt.quota);
       if (!state.identityChanged) state.observation = receipt.quota;
     } catch (error) {
@@ -738,20 +791,30 @@ function bindAccounts() {
   A.accConflict = function (d) {
     return login(account(d.k), d.v === 'keep' ? 'create-new' : 'cancel');
   };
-  async function preview(id, overrides) {
+  async function preview(id, overrides, previousNativeIdentity) {
     const p = account(id),
       tool = accountTool(p);
+    const nativeIdentity = previousNativeIdentity ?? (p.nativeLogin && codexIdentity(p));
+    const binding = {
+      scope: 'local',
+      includeOverrides: overrides,
+      ...(nativeIdentity && {
+        expectedNativeIdentity: { userId: nativeIdentity.userId, workspaceId: nativeIdentity.workspaceId },
+      }),
+    };
     const state = (st.accountSwitch = {
       id: id,
       tool: tool,
       includeOverrides: overrides,
+      nativeIdentity,
+      binding,
       load: 'loading',
       busy: false,
     });
     // The dialog's OK commits this preview; a failed commit reopens it with the reason.
     dialog({
       kind: 'runtimeAccountSwitch',
-      args: { name: p.displayName },
+      args: { name: nativeIdentity?.email ? p.displayName + ' · ' + nativeIdentity.email : p.displayName },
       on: function () {
         return commit(state);
       },
@@ -760,21 +823,23 @@ function bindAccounts() {
       state.preview = await api.post(
         '/api/accounts/' + encodeURIComponent(id) + '/' + tool + '/binding/preview',
         {},
-        { scope: 'local', includeOverrides: overrides },
+        binding,
       );
       state.load = '';
-    } catch {
+    } catch (error) {
       state.load = 'error';
+      if (nativeIdentity && error.status === 409) await read();
     }
     render(true);
   }
   A.accSwitch = function (d) {
-    return preview(d.k, false);
+    const previous = d.retry && st.accountSwitch?.id === d.k ? st.accountSwitch : undefined;
+    return preview(d.k, previous?.includeOverrides ?? false, previous?.nativeIdentity ?? d.nativeIdentity);
   };
   const toggle = A.toggle;
   A.toggle = function (d) {
     if (d.path === 'ss.accountSwitch.includeOverrides')
-      return preview(st.accountSwitch.id, !st.accountSwitch.includeOverrides);
+      return preview(st.accountSwitch.id, !st.accountSwitch.includeOverrides, st.accountSwitch.nativeIdentity);
     return toggle(d);
   };
   VM.accountSwitch = function () {
@@ -802,7 +867,7 @@ function bindAccounts() {
       await api.post(
         '/api/accounts/' + encodeURIComponent(s.id) + '/' + s.tool + '/binding/commit',
         {},
-        { scope: 'local', includeOverrides: s.includeOverrides, previewToken: s.preview.previewToken },
+        { ...s.binding, previewToken: s.preview.previewToken },
       );
       await chatPort.action('membersRead', {});
       await read();

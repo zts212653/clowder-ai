@@ -81,6 +81,7 @@ beforeEach(() => {
   rejectWrite = false;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     const url = String(path);
+    if (url === '/api/agent-access/v1/detect') return new Response(null, { status: 404 });
     if (init?.method && init.method !== 'GET') {
       const body = JSON.parse(String(init.body));
       writes.push({ path: url, body });
@@ -137,6 +138,7 @@ it('removes a member through its actual DELETE owner and refreshes cats only aft
 });
 
 it('projects actual strategy capability and native launch choices without turning unknown login into configured', async () => {
+  const adapter = 'plugin:official.agent-dsh/dsh';
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/config/session-strategy')
@@ -152,9 +154,19 @@ it('projects actual strategy capability and native launch choices without turnin
           },
         ],
       });
-    if (path === '/api/cats/native-runtimes')
+    if (path === '/api/agent-access/v1/detect')
       return Response.json({
-        runtimes: [
+        readiness: { state: 'ready' },
+        candidates: [
+          {
+            id: adapter,
+            label: 'DSH Desktop (Agent Adapter)',
+            clientId: 'acp',
+            installed: true,
+            models: [],
+            acp: { command: '/tools/dsh', startupArgs: ['--profile', 'acp'], agentProvider: adapter },
+            dshDesktop: true,
+          },
           {
             id: 'dsh',
             label: 'DSH',
@@ -175,6 +187,7 @@ it('projects actual strategy capability and native launch choices without turnin
     form: { strategy: 'hybrid', maxCompressions: '3', revision: 'strategy-4', executionStatus: { status: 'degraded' } },
   });
   expect(value.runtimes.find((runtime) => runtime.id === 'dsh')).toMatchObject({
+    discoveredId: 'dsh',
     readiness: { status: 'unknown' },
     form: {
       configurationSource: 'native_tool',
@@ -182,6 +195,19 @@ it('projects actual strategy capability and native launch choices without turnin
       acpStartupArgs: '--profile "work profile" acp',
     },
   });
+  expect(value.runtimes.find((runtime) => runtime.id === adapter)).toMatchObject({
+    discoveredId: adapter,
+    form: { acpAgentProvider: adapter, acpCommand: '/tools/dsh' },
+  });
+});
+
+it('keeps the member settings readable without borrowing a native source when Agent Access is unavailable', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) =>
+    path === '/api/agent-access/v1/detect' ? new Response(null, { status: 503 }) : base(path, init),
+  );
+  expect(await readMemberSettings()).toMatchObject({ accounts: profiles, templates: [template] });
+  expect(vi.mocked(apiFetch).mock.calls.some(([path]) => path === '/api/cats/native-runtimes')).toBe(false);
 });
 
 it('saves strategy intent through its owner, validates thresholds once and returns the confirmed capability', async () => {
@@ -252,6 +278,7 @@ it('reads Desktop model choices without opening an ACP session', async () => {
   expect(apiFetch).toHaveBeenCalledExactlyOnceWith(
     '/api/cats/dsh-setup/inspect',
     expect.objectContaining({ method: 'POST', body: '{"runtimeId":"dsh:installed"}' }),
+    { mutationTimeoutMs: 90_000 },
   );
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_auth_refresh_required' }, { status: 422 }),
@@ -287,7 +314,14 @@ it('keeps DSH inspect and test explicit and quotes the prepared launch using the
   expect(apiFetch).toHaveBeenLastCalledWith(
     '/api/cats/dsh-setup/test',
     expect.objectContaining({ method: 'POST', body: '{"id":"owner-receipt"}' }),
+    undefined,
   );
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([path]) => ['/api/cats/dsh-setup/inspect', '/api/cats/dsh-setup/prepare'].includes(path))
+      .map(([, , options]) => options),
+  ).toEqual([{ mutationTimeoutMs: 90_000 }, { mutationTimeoutMs: 90_000 }]);
   vi.mocked(apiFetch).mockResolvedValueOnce(
     Response.json({ error: 'dsh_setup_profile_required', profiles: ['work'] }, { status: 409 }),
   );
@@ -342,6 +376,7 @@ it('uses native readiness and preserves the original create body and idempotency
   expect(await createNativeMember(partner, 'journey-member-settings')).toMatchObject({ id: 'native-codex' });
   const calls = vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST');
   expect(calls[1]).toEqual(calls[0]);
+  expect(calls[1][2]).toEqual({ mutationTimeoutMs: 90_000 });
   expect(calls[1][1]?.headers).toMatchObject({
     'Idempotency-Key': `onboarding:journey-member-settings:cat:${partner.creationRequestKey}`,
   });
@@ -469,6 +504,11 @@ it('writes member changes with revision and account-derived service tier, withou
   const cat = cats[0],
     form = { ...initialState(cat), nickname: 'New', codexSpeed: 'fast' as const };
   await saveMember(form, cat, 'rev-1', { sandboxMode: 'read-only', approvalPolicy: 'never', baseline: codexBaseline });
+  expect(
+    vi.mocked(apiFetch).mock.calls.find(([path, init]) => path === '/api/cats/codex' && init?.method === 'PATCH')?.[2],
+  ).toEqual({
+    mutationTimeoutMs: 90_000,
+  });
   expect(writes.find((write) => write.path === '/api/cats/codex')).toMatchObject({
     path: '/api/cats/codex',
     body: { nickname: 'New', expectedRevision: 'rev-1', cli: { serviceTier: 'fast' } },
@@ -481,6 +521,37 @@ it('writes member changes with revision and account-derived service tier, withou
   writes = [];
   await expect(saveMember(form, cat, 'old')).rejects.toThrow('runtime.readError');
   expect(writes).toEqual([]);
+});
+
+it.each([
+  ['plugin:local.agent-claude-code-sdk-candidate/claude-sdk', 'anthropic', 'sdk', 'api-one'],
+  ['plugin:local.agent-codex-app-server-candidate/codex-app-server', 'openai', 'app_server', 'oauth-one'],
+  ['plugin:local.agent-opencode-run-json-candidate/opencode-run-json', 'opencode', 'cli', ''],
+] as const)('binds the existing member to %s without replacing its runtime or account', async (ref, clientId, carrier, accountRef) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init) =>
+    path === '/api/agent-providers'
+      ? Promise.resolve(
+          Response.json({ libraries: [{ clients: [{ ref, name: 'Standalone client', available: true }] }] }),
+        )
+      : base(path, init),
+  );
+  const member = {
+    ...cats[0],
+    clientId,
+    carrier,
+    accountRef,
+    configurationSource: clientId === 'opencode' ? ('native_tool' as const) : ('managed_account' as const),
+    mcpSupport: false,
+    defaultModel: 'saved-model',
+  };
+  const runtime = (await readMemberSettings()).runtimes.find((row) => row.id === ref);
+  expect(runtime?.form).toMatchObject({ clientId, carrier, acpAgentProvider: ref });
+  expect(runtime?.acp).toBeUndefined();
+  await saveMember({ ...initialState(member), acpAgentProvider: ref }, member, member.configurationRevision);
+  expect(writes).toEqual([
+    { path: '/api/cats/' + member.id, body: { expectedRevision: member.configurationRevision, agentProvider: ref } },
+  ]);
 });
 
 it('does not advance the member revision when client settings fail, and does not rewrite the member for client-only changes', async () => {
@@ -569,6 +640,32 @@ it('checks an uncertain create before retrying and adopts its original member wi
   expect(sessionStorage.length).toBe(0);
 });
 
+it('recovers an unconfirmed legacy draft without replaying its lost plugin reference', async () => {
+  const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const form = {
+    ...initialState(cats[0]),
+    catId: 'returning-member',
+    acpAgentProvider: ref,
+    accountBindingMode: 'follow' as const,
+    mcpSupport: false,
+  };
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/cats' && init?.method === 'POST') throw new Error('reply lost');
+    return base(path, init);
+  });
+  await expect(saveMember(form, null, undefined)).rejects.toThrow('reply lost');
+  const key = sessionStorage.key(0)!;
+  const draft = JSON.parse(sessionStorage.getItem(key)!);
+  delete draft.pendingWrite.payload.agentProvider;
+  sessionStorage.setItem(key, JSON.stringify(draft));
+  await expect(saveMember(form, null, undefined)).rejects.toThrow('重新选择插件');
+  const recovered = JSON.parse(sessionStorage.getItem(key)!);
+  expect(recovered.form.acpAgentProvider).toBe(ref);
+  expect(recovered.pendingWrite).toBeUndefined();
+  expect(vi.mocked(apiFetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
 it('keeps failed owner writes failed without publishing success, and creates via the real endpoint', async () => {
   const form = { ...initialState(cats[0]), catId: 'new-member' };
   rejectWrite = true;
@@ -592,4 +689,184 @@ it('uses the co-creator receipt and preserves the owner secondary color without 
   expect(primeCoCreatorConfigCache).toHaveBeenCalledWith(owner);
   await setMemberAvailable(cats[0], false);
   expect(writes[1]).toEqual({ path: '/api/cats/codex', body: { available: false, expectedRevision: 'rev-1' } });
+});
+
+it.each([
+  { action: 'an unrelated edit', next: {}, expected: { nickname: 'Claude Read' } },
+  { action: 'explicitly allow Read', next: { executionApproval: 'auto' }, expected: { executionApproval: 'auto' } },
+  {
+    action: 'revoke native Read',
+    saved: 'auto',
+    next: { executionApproval: 'ask_user' },
+    expected: { executionApproval: 'ask_user' },
+  },
+  { action: 'change carriers', next: { carrier: 'cli' }, expected: { carrier: 'cli', agentProvider: null } },
+] as const)('saves a standalone Claude SDK role when asked to $action', async (scenario) => {
+  const agentProvider = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  const cat = {
+    ...cats[0],
+    clientId: 'anthropic' as const,
+    carrier: 'sdk' as const,
+    agentProvider,
+    configurationSource: 'managed_account' as const,
+    accountRef: 'api-one',
+    accountBindingMode: 'override' as const,
+    defaultModel: 'claude-sonnet-4-5',
+    mcpSupport: false,
+    ...('saved' in scenario ? { executionApproval: scenario.saved } : {}),
+  };
+  let stored: typeof cat = cat;
+  const path = '/api/cats/' + cat.id;
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) => {
+    if (url === path && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body));
+      writes.push({ path, body });
+      stored = { ...stored, ...body, configurationRevision: 'rev-2' };
+      return Response.json({ cat: stored });
+    }
+    return base(url, init);
+  });
+  vi.mocked(refreshCatsNow).mockImplementation(async () => ({ cats: [stored], fromApi: true }));
+  const draft = {
+    ...initialState(cat),
+    ...scenario.next,
+    ...(scenario.action === 'an unrelated edit' ? { nickname: 'Claude Read' } : {}),
+  };
+  await saveMember(draft, cat, cat.configurationRevision);
+  expect(writes).toEqual([{ path, body: { ...scenario.expected, expectedRevision: cat.configurationRevision } }]);
+  expect(stored.agentProvider).toBe(scenario.action === 'change carriers' ? null : agentProvider);
+});
+
+it.each([
+  { saved: undefined, explicit: undefined, approval: {} },
+  { saved: 'ask_user', explicit: undefined, approval: {} },
+  { saved: 'auto', explicit: undefined, approval: { executionApproval: 'ask_user' } },
+  { saved: 'auto', explicit: 'auto', approval: { executionApproval: 'auto' } },
+] as const)('stores only authorized Claude Read on first bind ($saved, $explicit)', async (scenario) => {
+  const ref = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  const cat = {
+    ...cats[0],
+    clientId: 'anthropic' as const,
+    carrier: 'sdk' as const,
+    agentProvider: undefined,
+    configurationSource: 'managed_account' as const,
+    accountRef: 'api-one',
+    accountBindingMode: 'follow' as const,
+    defaultModel: 'claude-sonnet-4-5',
+    mcpSupport: false,
+    executionApproval: scenario.saved,
+  };
+  const draft = { ...initialState(cat), acpAgentProvider: ref, standaloneClaudeReadApproval: scenario.explicit };
+  await saveMember(draft, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: '/api/cats/' + cat.id,
+      body: { agentProvider: ref, ...scenario.approval, expectedRevision: cat.configurationRevision },
+    },
+  ]);
+});
+
+it.each([
+  {
+    runtime: 'a mismatched old ACP draft',
+    clientId: 'acp',
+    carrier: 'acp',
+    suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: '',
+    configurationSource: 'native_tool',
+    mcpSupport: false,
+    error: /载体不兼容/,
+  },
+  {
+    runtime: 'Claude with MCP',
+    clientId: 'anthropic',
+    carrier: 'sdk',
+    suffix: 'claude-code-sdk-candidate/claude-sdk',
+    accountRef: 'api-one',
+    configurationSource: 'managed_account',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
+  },
+  {
+    runtime: 'OpenCode with MCP',
+    clientId: 'opencode',
+    carrier: 'cli',
+    suffix: 'opencode-run-json-candidate/opencode-run-json',
+    accountRef: '',
+    configurationSource: 'native_tool',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
+  },
+  {
+    runtime: 'OpenCode with managed configuration',
+    clientId: 'opencode',
+    carrier: 'cli',
+    suffix: 'opencode-run-json-candidate/opencode-run-json',
+    accountRef: '',
+    configurationSource: 'managed_account',
+    mcpSupport: false,
+    error: /需要本机工具模式/,
+  },
+  {
+    runtime: 'Codex OAuth with MCP',
+    clientId: 'openai',
+    carrier: 'app_server',
+    suffix: 'codex-app-server-candidate/codex-app-server',
+    accountRef: 'oauth-one',
+    configurationSource: 'managed_account',
+    mcpSupport: true,
+    error: /不支持已启用的 MCP/,
+  },
+] as const)('rejects $runtime before sending a member write', async (scenario) => {
+  const draft = {
+    ...initialState(cats[0]),
+    catId: 'standalone-new',
+    clientId: scenario.clientId,
+    carrier: scenario.carrier,
+    acpAgentProvider: 'plugin:local.agent-' + scenario.suffix,
+    accountRef: scenario.accountRef,
+    configurationSource: scenario.configurationSource,
+    mcpSupport: scenario.mcpSupport,
+  };
+  await expect(saveMember(draft, null, undefined)).rejects.toThrow(scenario.error);
+  expect(writes).toEqual([]);
+});
+
+it.each([
+  { accountRef: 'oauth-one', mcpSupport: false },
+  { accountRef: 'api-codex', mcpSupport: true },
+])('keeps Codex gateway and compatible OAuth role settings for $accountRef', async ({ accountRef, mcpSupport }) => {
+  const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const cat = {
+    ...cats[0],
+    configurationSource: 'managed_account' as const,
+    accountBindingMode: accountRef === 'oauth-one' ? ('follow' as const) : ('override' as const),
+    accountRef,
+    mcpSupport,
+  };
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (url, init) =>
+    url === '/api/accounts'
+      ? Response.json({
+          projectPath: '/test/project',
+          providers: [
+            ...profiles,
+            {
+              ...profiles[1],
+              id: 'api-codex',
+              clientId: 'openai',
+              baseUrl: 'https://gateway.example/v1',
+            },
+          ],
+        })
+      : base(url, init),
+  );
+  await saveMember({ ...initialState(cat), acpAgentProvider: ref }, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: '/api/cats/' + cat.id,
+      body: { agentProvider: ref, expectedRevision: cat.configurationRevision },
+    },
+  ]);
 });

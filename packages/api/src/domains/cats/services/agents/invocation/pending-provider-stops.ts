@@ -4,7 +4,7 @@ interface PendingProviderStop {
   invocationId: string;
   confirmation: () => Promise<number | undefined>;
   settle: (verifiedAt: number) => Promise<TurnExecutionRecord | undefined>;
-  settleMemberReceipt?: () => Promise<void>;
+  settleMemberReceipt?: (responseMessageId: string) => Promise<void>;
 }
 
 /** Host-only handoff to the Queue; none of these callbacks are included in wire events. */

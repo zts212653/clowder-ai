@@ -115,6 +115,11 @@ async function bootTheme(themeId: 'default' | 'v2') {
   } as unknown as ChatPort;
 
   await w.clowderChat.start(port, chatModels);
+  if (themeId === 'v2') {
+    await vi.waitFor(() => expect(w.document.documentElement.getAttribute('data-shell')).toBe('v2'), {
+      timeout: 5000,
+    });
+  }
   return { w, evalIn, triggerResize, port, data };
 }
 

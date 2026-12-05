@@ -327,6 +327,11 @@ import { RedisDeferredPersonMemoryReceiptStore } from './domains/memory/RedisDef
 import { createTasteProposalWriter } from './domains/memory/taste/createTasteProposalWriter.js';
 import { TasteMemoryLifecycleStore } from './domains/memory/taste/TasteMemoryLifecycleStore.js';
 import { createOwnerRoomNotifier, type OwnerRoomThreads } from './domains/messaging/owner-room/owner-room-notifier.js';
+import {
+  configuredNativeStorageHomes,
+  conversationStorageTempDir,
+  createConversationStorageSourceReader,
+} from './domains/plugin/host-surface/conversation-storage-sources.js';
 import { createTasteWriteProvider } from './domains/plugin/host-surface/memory/taste-write-provider.js';
 import { publicParticipantAvatar } from './domains/plugin/host-surface/public-participant-avatar.js';
 import { PortDiscoveryService } from './domains/preview/port-discovery.js';
@@ -554,6 +559,7 @@ import {
   quotaRoutes,
   readEmbeddedIndexStatus,
   recallMetricsRoutes,
+  recordThreadSoftDelete,
   refAudioUploadRoutes,
   reflectRoutes,
   refluxRoutes,
@@ -618,6 +624,7 @@ import { threadMemberEffortRoutes } from './routes/thread-member-effort.js';
 import { threadMemberSpeedRoutes } from './routes/thread-member-speed.js';
 import { threadMemberStrategyRoutes } from './routes/thread-member-strategy.js';
 import { registerWaitTerminationRoutes } from './routes/wait-termination-routes.js';
+import { WORKSPACE_PREVIEW_DESCRIPTOR_HEADER } from './routes/workspace-content-preview-routes.js';
 import { ApiInstanceLease, type ApiInstanceLeaseInvalidation } from './services/ApiInstanceLease.js';
 import { resolveActiveProjectRoot } from './utils/active-project-root.js';
 import { createCliExecutionOwnerService } from './utils/cli-process-ownership.js';
@@ -729,7 +736,7 @@ async function initializeApi(
   await app.register(cors, {
     origin: resolveFrontendCorsOrigins(process.env, app.log),
     credentials: true,
-    exposedHeaders: [...API_CORS_EXPOSED_HEADERS],
+    exposedHeaders: [...API_CORS_EXPOSED_HEADERS, WORKSPACE_PREVIEW_DESCRIPTOR_HEADER],
     // Diagnostic correlation adds fixed headers to GETs; reuse their preflight during polling.
     maxAge: 600,
   });
@@ -1135,6 +1142,11 @@ async function initializeApi(
     onAppend: (msg) => {
       appendListener?.(msg);
       const worksChanged = hasRecentWorkPublication(msg);
+      if (
+        rawMessageStore instanceof RedisMessageStore &&
+        (worksChanged || msg.extra?.systemKind === 'content_modification_receipt')
+      )
+        rawMessageStore.rememberRecentWorkCandidate(msg);
       if (userMentionEvent(msg) || worksChanged)
         socketManager?.emitToUser(msg.userId, 'entrusted_work_projection_invalidated', {
           ownerUserId: msg.userId,
@@ -2008,6 +2020,11 @@ async function initializeApi(
   messageStore.onTimelineChanged = (message) => {
     priorTimelineListener?.(message);
     const worksChanged = hasRecentWorkPublication(message);
+    if (
+      rawMessageStore instanceof RedisMessageStore &&
+      (worksChanged || message.extra?.systemKind === 'content_modification_receipt')
+    )
+      rawMessageStore.rememberRecentWorkCandidate(message);
     if (userMentionEvent(message) || message.mentionsUser || worksChanged)
       socketManager?.emitToUser(message.userId, 'entrusted_work_projection_invalidated', {
         ownerUserId: message.userId,
@@ -2052,32 +2069,101 @@ async function initializeApi(
   const schedulerDeliver = createDeliverFn({ messageStore, socketManager, persistedQueueDelivery });
   const { WorktreeNoticeService } = await import('./infrastructure/worktrees/WorktreeNoticeService.js');
   const { WorktreeNoticeStartGuard } = await import('./infrastructure/worktrees/WorktreeNoticeStartGuard.js');
-  const { managedWorktreeRepos } = await import('./infrastructure/worktrees/managed-worktree-repos.js');
-  const { createWorktreeRetentionFactory } = await import('./infrastructure/worktrees/plugin-worktree-retention.js');
+  const { deploymentWorktreeRepo, managedWorktreeRepos } = await import(
+    './infrastructure/worktrees/managed-worktree-repos.js'
+  );
+  const { createWorktreePolicyStore, createWorktreeRetentionFactory } = await import(
+    './infrastructure/worktrees/plugin-worktree-retention.js'
+  );
+  const { RedisPluginPrivateStorage } = await import('./domains/plugin/host-surface/plugin-private-storage.js');
+  const { createManagedTranscriptTrash } = await import('./domains/cats/services/stores/managed-transcript-trash.js');
+  const { createThreadStorageLifecycle } = await import('./domains/cats/services/stores/thread-storage-lifecycle.js');
+  const transcriptTrash = createManagedTranscriptTrash(transcriptDataDir, privateUserId);
+  const threadStorageLifecycle = redis
+    ? createThreadStorageLifecycle(threadStore, new RedisPluginPrivateStorage(redis, 'thread-storage-lifecycle:v1'), {
+        transcripts: transcriptTrash,
+        async guard(threadId, owner) {
+          const { getMultiMentionOrchestrator } = await import('./routes/callback-multi-mention-routes.js');
+          const guard = invocationTracker.guardDelete(threadId);
+          if (!guard.acquired) return undefined;
+          const [queued, running] = await Promise.all([
+            invocationQueue.listAllDurable(threadId),
+            invocationRecordStore.listRunningByThread(threadId, owner),
+          ]).catch((err: unknown) => {
+            guard.release();
+            throw err;
+          });
+          if (queued.length || running.length || getMultiMentionOrchestrator().hasActiveDispatches(threadId)) {
+            guard.release();
+            return undefined;
+          }
+          return guard.release;
+        },
+        onTrashed(thread, owner, operationId) {
+          recordThreadSoftDelete(
+            { socketManager: socketManager ?? undefined, guideSessionStore },
+            thread.id,
+            thread,
+            owner,
+            operationId,
+          );
+        },
+      })
+    : undefined;
+  const worktreePolicy = redis
+    ? createWorktreePolicyStore(new RedisPluginPrivateStorage(redis, 'worktree-governance:v1'))
+    : undefined;
+  let storageGovernanceEnabled = async (_capability: 'worktree-policy' | 'conversation-lifecycle') => false;
   const worktreeRepos = () => managedWorktreeRepos(privateUserId, repoRoot);
   const quarantineUserId =
     process.env.CAT_CAFE_WORKTREE_QUARANTINE_USER_ID?.trim() === privateUserId ? privateUserId : undefined;
-  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string) => {
+  const readWorktreeOwnerState = async (threadId: string, userId: string, repo: string, worktreePath?: string) => {
     if (userId !== privateUserId || !(await worktreeRepos()).includes(repo)) return null;
     const thread = await threadStore.get(threadId);
     if (!thread || thread.deletedAt || thread.createdBy !== userId) return null;
-    const [tasks, queued, runs] = await Promise.all([
+    const [tasks, queued, runs, active, deleted] = await Promise.all([
       taskStore.listByThread(threadId),
       invocationQueue.listAllDurable(threadId),
       invocationRecordStore.listRunningByThread(threadId, userId),
+      worktreePath ? threadStore.list(userId) : [],
+      worktreePath ? threadStore.listDeleted(userId) : [],
     ]);
     const working =
       tasks.some((task) => task.status !== 'done') ||
       queued.length > 0 ||
       runs.length > 0 ||
       invocationTracker.getActiveSlots(threadId).length > 0;
-    return { owned: true, pinned: thread.pinned ?? false, working };
+    const pathKey = (path: string) => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
+    const references = [...active, ...deleted].flatMap((other) =>
+      other.id === threadId ? [] : (other.threadMetadata?.worktrees ?? []),
+    );
+    let shared = worktreePath ? references.some((path) => pathKey(path) === pathKey(worktreePath)) : false;
+    if (worktreePath && !shared && references.length && process.platform === 'win32') {
+      const { realpath } = await import('node:fs/promises');
+      const paths = [...new Set([worktreePath, ...references])];
+      const [target, ...candidates] = await Promise.all(
+        paths.map((path) => realpath(path).then(pathKey, () => pathKey(path))),
+      );
+      shared = candidates.includes(target);
+    }
+    return { owned: true, pinned: thread.pinned ?? false, working, lastActiveAt: thread.lastActiveAt, shared };
   };
   const worktreeNotices = new WorktreeNoticeService({
     ownerUserId: privateUserId,
     quarantineUserId,
     repoRoots: worktreeRepos,
+    deploymentRepo: () => deploymentWorktreeRepo(repoRoot),
     readOwnerState: readWorktreeOwnerState,
+    isolationPolicy: async () => {
+      const policy = await worktreePolicy?.get(privateUserId);
+      if (policy?.revision == null) return undefined;
+      const active = await storageGovernanceEnabled('worktree-policy');
+      if (!active) return undefined;
+      return {
+        ...policy.value,
+        revision: policy.revision,
+      };
+    },
     repoRoot,
     scriptRoot: runtimeEntrypointRoot,
     getThread: async (id) => threadStore.get(id),
@@ -3084,8 +3170,13 @@ async function initializeApi(
             owner.userId === userId,
         )
       )
-        return;
-      await cliExecutionOwnerService.terminateExact({ ...ref, executionId: ref.parentInvocationId, userId });
+        return false;
+      const result = await cliExecutionOwnerService.terminateExact({
+        ...ref,
+        executionId: ref.parentInvocationId,
+        userId,
+      });
+      return result.complete && (result.signaled > 0 || result.stopped);
     },
     onExecutionReleased: (threadId) => {
       queueProcessor.requestDrain(threadId);
@@ -3627,9 +3718,10 @@ async function initializeApi(
       queueProcessor.hasActiveQueueProducer(threadId, userId, catId, executionId),
     reapStalePrestartReservations: (now) => queueProcessor.reapStalePrestartReservations(now),
     listRunningRecords: () => invocationRecordStore.listRunningForRecovery(),
-    reconcileZombie: (zombie) =>
+    reconcileZombie: (zombie, canConvergeQueue) =>
       reconcileZombies([zombie], {
         invocationRecordStore,
+        canConvergeQueue,
         taskProgressStore,
         ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
         log: app.log,
@@ -3726,6 +3818,7 @@ async function initializeApi(
     controlReceipts: () => contentControlReceipts,
     threadStore,
     invocationQueue,
+    ordinaryTaskHandoffs,
     queueProcessor,
     invocationTracker,
     resolveCarrierCapability: (catId) => router.freshnessCarrierCapability(catId),
@@ -5526,6 +5619,11 @@ async function initializeApi(
 
   await app.register(threadsRoutes, {
     threadStore,
+    archiveAvailable: async (userId) =>
+      userId === privateUserId &&
+      Boolean(threadStorageLifecycle) &&
+      (await storageGovernanceEnabled('conversation-lifecycle')),
+    ...(threadStorageLifecycle ? { threadStorageLifecycle, threadStorageLifecycleOwner: privateUserId } : {}),
     presenceSource: sidebarPresenceSource,
     messageStore,
     taskStore,
@@ -5746,6 +5844,7 @@ async function initializeApi(
           ? memoryServices.embeddingLifecycle.getService()
           : undefined,
     },
+    ...(invocationRecordStore instanceof RedisInvocationRecordStore ? { invocationRecordStore } : {}),
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
     agentSessionProviders: (packages, configuration) =>
       declaredAgentSessionProviders({
@@ -5979,7 +6078,38 @@ async function initializeApi(
       scriptRoot: runtimeEntrypointRoot,
       repoRoots: worktreeRepos,
       readOwnerState: readWorktreeOwnerState,
+      ...(worktreePolicy ? { policy: worktreePolicy, policyUserId: privateUserId } : {}),
     }),
+    conversationStorage: createConversationStorageSourceReader({
+      ownerUserId: privateUserId,
+      threads: threadStore,
+      messages: messageStore,
+      sessions: sessionChainStore,
+      transcriptDir: transcriptDataDir,
+      transcriptQuarantineDir: transcriptTrash.quarantineRoot,
+      ...(threadStorageLifecycle ? { retainedTranscriptPath: threadStorageLifecycle.retainedTranscriptPath } : {}),
+      uploadDir: getDefaultUploadDir(process.env.UPLOAD_DIR),
+      connectorMediaDir: getDefaultConnectorMediaDir(process.env.CONNECTOR_MEDIA_DIR),
+      dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
+      ...(process.env.CAT_CAFE_DESKTOP_STARTUP_ID && process.env.CAT_CAFE_RUNTIME_ROOT
+        ? { installationDir: join(process.env.CAT_CAFE_RUNTIME_ROOT, 'desktop-dist') }
+        : {}),
+      workspaceRoot: resolveActiveProjectRoot(),
+      logDir: LOG_DIR_PATH,
+      nativeHomes: configuredNativeStorageHomes(),
+      nativeHistoryRoot: join(homedir(), 'native-history'),
+      databasePaths: [
+        process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite'),
+        process.env.GLOBAL_KNOWLEDGE_DB ??
+          join(
+            process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
+            'global_knowledge.sqlite',
+          ),
+      ],
+      cliArchiveDir: resolve(process.env.CLI_RAW_ARCHIVE_DIR ?? './data/cli-raw-archive'),
+      tempDir: conversationStorageTempDir(),
+    }),
+    ...(threadStorageLifecycle ? { threadStorageLifecycle } : {}),
     runtimeInfo: () => ({
       version: runtimeDeploymentRevision ?? 'unknown',
       platform: platform(),
@@ -5999,6 +6129,19 @@ async function initializeApi(
       },
     },
   });
+  storageGovernanceEnabled = async (capability) => {
+    const authority = await pluginRuntime.inventoryStore
+      .readCurrentAuthority('official.storage-governance')
+      .catch(() => undefined);
+    return Boolean(
+      authority?.instance.lifecycleState === 'installed' &&
+        authority.instance.activationState === 'enabled' &&
+        authority.instance.configReadiness === 'ready' &&
+        authority.packageRecord?.manifest?.contributions?.some(
+          (item) => item.type === 'webhook' && item.id === `storage-governance.${capability}`,
+        ),
+    );
+  };
   if (pluginRuntime.sharedExtension) {
     const { pluginSharedExtensionRoutes } = await import('./routes/plugin/plugin-shared-extension-routes.js');
     await app.register(pluginSharedExtensionRoutes, { service: pluginRuntime.sharedExtension });
@@ -7272,6 +7415,8 @@ async function initializeApi(
   await app.register(tasksRoutes, {
     ordinaryTaskHandoffs,
     messageStore,
+    invocationQueue,
+    queueProcessor,
     taskStore,
     threadStore,
     socketManager,

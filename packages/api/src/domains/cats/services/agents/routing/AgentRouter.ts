@@ -54,6 +54,7 @@ import { DeliveryCursorStore } from '../../stores/ports/DeliveryCursorStore.js';
 import type { IDraftStore } from '../../stores/ports/DraftStore.js';
 import type { IMessageStore } from '../../stores/ports/MessageStore.js';
 import type { ISessionChainStore } from '../../stores/ports/SessionChainStore.js';
+import type { StoreReadOptions } from '../../stores/ports/StoreReadOptions.js';
 import type { ITaskStore } from '../../stores/ports/TaskStore.js';
 import type { IThreadStore, ThreadRoutingPolicyV1 } from '../../stores/ports/ThreadStore.js';
 import { DEFAULT_THREAD_ID } from '../../stores/ports/ThreadStore.js';
@@ -1290,6 +1291,7 @@ export class AgentRouter {
       publicConversation?: boolean;
       explicitTargetCats?: readonly CatId[];
     },
+    readOptions?: StoreReadOptions,
   ): Promise<RoutingPreviewResponse> {
     const { mentions: mentionedCats, routing_warnings } = options?.explicitTargetCats
       ? { mentions: [...options.explicitTargetCats], routing_warnings: [] }
@@ -1326,7 +1328,7 @@ export class AgentRouter {
     if (namedPlugin.length > 0) {
       return { targetCats: [], reason: { kind: 'current_message_mentions' }, unavailableTargets: namedPlugin };
     }
-    const result = await this.resolveImplicitTargetPreview(message, threadId, options);
+    const result = await this.resolveImplicitTargetPreview(message, threadId, options, readOptions);
     const unavailableTargets = this.filterKnownCats(mentionedCats).filter((id) => !this.isRoutableCat(id));
     return unavailableTargets.length
       ? {
@@ -1342,6 +1344,7 @@ export class AgentRouter {
     message: string,
     threadId: string,
     options?: { prospectivePreferredCats?: readonly CatId[] },
+    readOptions?: StoreReadOptions,
   ): Promise<RoutingPreviewResponse> {
     const prospective = options?.prospectivePreferredCats !== undefined;
     if (!prospective && !this.threadStore) {
@@ -1380,7 +1383,7 @@ export class AgentRouter {
     }
 
     if (!prospective && this.threadStore) {
-      const mentions = await findLastUserMentions(this.messageStore, threadId);
+      const mentions = await findLastUserMentions(this.messageStore, threadId, readOptions);
       for (const catId of this.filterKnownCats(mentions)) {
         const resolved = this.filterRoutableCats([catId]);
         if (resolved.length > 0) return project(resolved, 'previous_user_mentions');
@@ -1424,14 +1427,20 @@ export class AgentRouter {
   async previewTargets(
     message: string,
     options: { threadId: string; prospectivePreferredCats?: readonly CatId[]; explicitTargetCats?: readonly CatId[] },
+    readOptions?: StoreReadOptions,
   ): Promise<RoutingPreviewResponse> {
-    return this.resolveTargetPreview(message, options.threadId, {
-      publicConversation: true,
-      ...(options.explicitTargetCats ? { explicitTargetCats: options.explicitTargetCats } : {}),
-      ...(options.prospectivePreferredCats === undefined
-        ? {}
-        : { prospectivePreferredCats: options.prospectivePreferredCats }),
-    });
+    return this.resolveTargetPreview(
+      message,
+      options.threadId,
+      {
+        publicConversation: true,
+        ...(options.explicitTargetCats ? { explicitTargetCats: options.explicitTargetCats } : {}),
+        ...(options.prospectivePreferredCats === undefined
+          ? {}
+          : { prospectivePreferredCats: options.prospectivePreferredCats }),
+      },
+      readOptions,
+    );
   }
 
   /** Read-only target resolution used before route admission. */

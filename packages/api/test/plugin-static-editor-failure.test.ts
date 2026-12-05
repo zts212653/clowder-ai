@@ -177,23 +177,35 @@ test('diagnostic observer failure cannot prevent editor revocation or the durabl
   assert.equal(await f.runtime.resolve(f.id, 'docx'), undefined);
 });
 
-test('an overdue heartbeat reports timer delay separately from a real expired Broker lease', async (t) => {
+test('a ready editor replaces an expired Broker lease after a long scheduling delay', async (t) => {
   const f = await heartbeatFixture(t, 'lease-renew');
-  // No injected exception: the actual Broker rejects renewal after its authority expires.
+  // Real expiration, without injecting a renewal exception.
   f.setTime(71_000);
   t.mock.timers.tick(10_000);
-  const instance = await waitForCrash(f);
-  const report = f.reports[0] as {
-    timerLagMs: number;
-    failedStage: string;
-    occurredAt: number;
-    error: { code: string };
-  };
-  assert.equal(report.timerLagMs, 60_000);
-  assert.equal(report.failedStage, 'lease-renew');
-  assert.equal(report.error.code, 'SESSION_NOT_ACTIVE');
-  assert.equal(report.occurredAt, 71_000);
-  assert.equal(instance.lastRuntimeError?.occurredAt, report.occurredAt);
+  let replacement;
+  const deadline = performance.now() + 5_000;
+  while (!replacement && performance.now() < deadline) {
+    const instance = await f.f.store.read.instances.get(f.id);
+    assert.notEqual(instance?.runtimeState, 'crashed');
+    const current = await f.runtime.resolve(f.id, 'docx');
+    if (current?.executionLease !== f.handle.executionLease) replacement = current;
+    if (!replacement) await turn();
+  }
+  assert.ok(replacement, 'the ready editor should open a freshly admitted surface');
+  assert.equal(replacement.lifecycleRevision, f.handle.lifecycleRevision);
+  assert.equal(replacement.packageDigest, f.handle.packageDigest);
+  assert.equal(f.reports.length, 0);
+  await assert.rejects(f.runtime.features.run(f.handle.executionLease, async () => assert.fail('stale edit')));
+  const sessions = (await f.store.snapshot()).sessions;
+  assert.equal(sessions.filter((session) => session.phase === 'active').length, 1);
+  assert.ok(sessions.some((session) => session.phase === 'closed' && session.closeReason === 'runtime_lease_expired'));
+
+  // A replacement that expires before one healthy periodic heartbeat cannot restart indefinitely.
+  f.setTime(141_000);
+  t.mock.timers.tick(10_000);
+  await waitForCrash(f);
+  assert.equal((await f.store.snapshot()).sessions.length, 2);
+  assert.equal(f.reports.length, 1);
 });
 
 test('a slow successful package check keeps the original ready editor lease usable', async (t) => {

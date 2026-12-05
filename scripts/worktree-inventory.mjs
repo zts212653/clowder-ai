@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /** Read-only lifecycle receipts across every Git-registered linked path. */
-import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prWorktreeInventory, worktreeInventory } from './lib/worktree-inventory.mjs';
 import {
@@ -9,7 +8,6 @@ import {
   releasedWorktreeNotices,
 } from './lib/worktree-merged-notices.mjs';
 import { readPrTruth } from './lib/worktree-pr.mjs';
-import { quarantineRoot } from './lib/worktree-quarantine.mjs';
 import { priorQuarantine, quarantinedNotices } from './worktree-notice-quarantine.mjs';
 import { mainRepoFrom } from './worktree-reaper.mjs';
 
@@ -50,7 +48,7 @@ export function inventoryCommand(argv, readPr = readPrTruth) {
     );
     return {
       version: 1,
-      current: Boolean(match && !priorQuarantine(quarantineRoot(dirname(repo)), match)),
+      current: Boolean(match && !priorQuarantine(repo, match)),
       unresolved: unknown.length > 0,
     };
   }

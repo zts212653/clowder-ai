@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type RecallEventReader, readRecallPageEvent } from '../src/routes/memory-recall-events.js';
-import type { RecallTimelineReader } from '../src/routes/memory-recall-query.js';
+import { type RecallTimelineReader, visibleRecallThreads } from '../src/routes/memory-recall-query.js';
 import type { RecallStatsReader } from '../src/routes/memory-recall-stats.js';
 import { recallFixture } from './memory-recall-fixture.js';
 
@@ -160,6 +160,36 @@ test('recall document titles use the provider and thread labels retain owner che
   } finally {
     await f.close();
   }
+});
+
+test('recall batches canonical thread reads without recovering missing or exposing stale owner entries', async () => {
+  const ids = ['own', 'foreign', 'missing', 'deleted', 'system'];
+  const row = (id: string, createdBy: string, deletedAt: number | null = null) => ({
+    id,
+    createdBy,
+    title: id,
+    deletedAt,
+  });
+  const calls: string[][] = [];
+  const visible = await visibleRecallThreads('owner', {
+    list: async () => [...ids, 'own'].map((id) => ({ id })),
+    get: () => {
+      throw new Error('unexpected per-thread read');
+    },
+    getMany: async (batch, options) => {
+      calls.push([...batch]);
+      assert.equal(options?.recoverMissing, false);
+      return new Map([
+        ['own', row('own', 'owner')],
+        ['foreign', row('foreign', 'other')],
+        ['missing', null],
+        ['deleted', row('deleted', 'owner', 1)],
+        ['system', row('system', 'system')],
+      ]);
+    },
+  });
+  assert.deepEqual(calls.flat(), ids);
+  assert.deepEqual([...visible.keys()], ['own', 'system']);
 });
 
 test('selected window, source and cat use real ledger rows with both time bounds', async () => {

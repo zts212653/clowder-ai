@@ -33,6 +33,7 @@ import {
   type CodexAppServerLifecycleStage,
 } from './CodexAppServerLifecycle.js';
 import { CodexAppServerNotificationQueue } from './CodexAppServerNotificationQueue.js';
+import type { CodexAppServerRecoveryEvent } from './CodexAppServerRunner.js';
 import { type CodexAppServerThreadVerdict, resolveCodexAppServerThread } from './CodexAppServerThreadResolver.js';
 import { WatcherTokenUsage } from './CodexAppServerWatcherUsage.js';
 import { type CodexLiveRunPort, CodexLiveStartupCancelledError, isLiveDraftEvent } from './CodexLiveRunPort.js';
@@ -58,6 +59,7 @@ import {
 } from './codex-app-server-rpc-error.js';
 import { mergeCodexConfig } from './codex-config-overrides.js';
 import { inspectCodexInput, readCodexTurnMetadata } from './codex-history-reader.js';
+import { withCodexStartupCancellation } from './codex-startup-recovery.js';
 
 export type {
   CodexAppServerLifecycleEvent,
@@ -143,6 +145,12 @@ export interface CodexAppServerRunInput {
   recoveryAttempt?: number;
   /** Zero-based ownership retry count; only the first conflict may retire a stale affinity host. */
   activeWriterAttempt?: number;
+  activeWriterWaitSignal?: AbortSignal;
+  waitForActiveWriter?: (error: CodexActiveWriterRecoveryError) => {
+    event: CodexAppServerRecoveryEvent;
+    signal: AbortSignal;
+    wait: () => Promise<void>;
+  };
   /** Internal fence: a dead resume carrier is being replaced by this fresh start. */
   resumeReplacement?: CodexNativeResumeReplacementProvenance;
   /**
@@ -182,6 +190,7 @@ export interface CodexAppServerClientDeps {
 }
 
 const DEFAULT_INTERRUPT_GRACE_MS = 1_500;
+const ACTIVE_WRITER_CLOSE_GRACE_MS = 5_000;
 // Receipt only: accepted turns retain the separate manual-cancel-only default.
 const TURN_START_RECEIPT_TIMEOUT_MS = 120_000;
 
@@ -303,6 +312,7 @@ export class CodexAppServerClient {
     const timeoutMs = Math.max(0, input.timeoutMs ?? 0);
     const interruptGraceMs = Math.max(0, input.interruptGraceMs ?? DEFAULT_INTERRUPT_GRACE_MS);
     let accountCheckComplete = false;
+    let activeWriterSignal = input.activeWriterWaitSignal;
     const recoveryInstruction = input.recoveryInstruction?.trim();
     const abortHandler = (): void => {
       runtimeInteraction?.close('provider_cancelled');
@@ -310,7 +320,7 @@ export class CodexAppServerClient {
         this.rejectPending(
           input.signal?.reason instanceof Error ? input.signal.reason : new Error('Codex startup cancelled'),
         );
-        void this.deps.wire.close().catch(() => {});
+        if (!activeWriterSignal) void this.deps.wire.close().catch(() => {});
         return;
       }
       void this.lifecycle.interrupt(activeThreadId, activeTurnId, 'user_cancel', interruptGraceMs);
@@ -321,7 +331,7 @@ export class CodexAppServerClient {
           ? input.startupCheckSignal.reason
           : new Error('Codex startup deadline exceeded'),
       );
-      void this.deps.wire.close().catch(() => {});
+      if (!activeWriterSignal) void this.deps.wire.close().catch(() => {});
     };
     const timeoutHandler = (): void => {
       void this.lifecycle.interrupt(activeThreadId, activeTurnId, 'timeout', interruptGraceMs);
@@ -422,30 +432,51 @@ export class CodexAppServerClient {
       }
 
       if (input.thread.kind === 'resume') this.completeTurnBaselines.delete(input.thread.threadId);
-      const verdict = await resolveCodexAppServerThread({
-        thread: input.thread,
-        params: buildCodexAppServerThreadParams(
-          input,
-          input.thread.kind === 'resume' ? { threadId: input.thread.threadId, excludeTurns: true } : undefined,
-        ),
-        startParams: buildCodexAppServerThreadParams(input),
-        requireExactResume: input.requireExactResume || Boolean(recoveryInstruction),
-        ...(input.resumeReplacement ? { resumeReplacement: input.resumeReplacement } : {}),
-        // A reused affinity host reaches this point only after its local lease
-        // was released. A writer conflict here is therefore provider-side stale
-        // ownership, not this process concurrently writing the same turn.
-        localLiveLease: false,
-        request: (method, params) => this.request(method, params),
-        now: this.deps.now ?? Date.now,
-        onResumeMetadata: async (threadId) => {
-          // The standalone pagination RPC is non-experimental. A resume's
-          // initialTurnsPage would require broadening the session capability set.
-          for await (const turn of readCodexTurnMetadata((method, params) => this.request(method, params), threadId)) {
-            this.rememberTurn(threadId, turn.id);
-          }
-          this.completeTurnBaselines.add(threadId);
-        },
-      });
+      const requestThread = (method: string, params: JsonObject) => {
+        activeWriterSignal?.throwIfAborted();
+        return withCodexStartupCancellation(this.request(method, params), activeWriterSignal);
+      };
+      let verdict: CodexAppServerThreadVerdict;
+      for (;;) {
+        try {
+          verdict = await resolveCodexAppServerThread({
+            thread: input.thread,
+            params: buildCodexAppServerThreadParams(
+              input,
+              input.thread.kind === 'resume' ? { threadId: input.thread.threadId, excludeTurns: true } : undefined,
+            ),
+            startParams: buildCodexAppServerThreadParams(input),
+            requireExactResume: input.requireExactResume || Boolean(recoveryInstruction || activeWriterSignal),
+            ...(input.resumeReplacement ? { resumeReplacement: input.resumeReplacement } : {}),
+            // A reused affinity host reaches this point after its local lease was released.
+            // A provider conflict here may still belong to an external or unknown writer.
+            localLiveLease: false,
+            request: requestThread,
+            now: this.deps.now ?? Date.now,
+            onResumeMetadata: async (threadId) => {
+              // The standalone pagination RPC is non-experimental. A resume's
+              // initialTurnsPage would require broadening the session capability set.
+              for await (const turn of readCodexTurnMetadata(requestThread, threadId)) {
+                this.rememberTurn(threadId, turn.id);
+              }
+              this.completeTurnBaselines.add(threadId);
+            },
+          });
+          break;
+        } catch (error) {
+          if (
+            !(error instanceof CodexActiveWriterRecoveryError) ||
+            !input.waitForActiveWriter ||
+            input.signal?.aborted ||
+            (input.activeWriterAttempt === 0 && this.deps.wire.reusedSessionHost === true)
+          )
+            throw error;
+          const wait = input.waitForActiveWriter(error);
+          activeWriterSignal = wait.signal;
+          yield wait.event;
+          await wait.wait();
+        }
+      }
       const threadId = verdict.threadId;
       if (verdict.kind === 'started' || verdict.kind === 'replaced') this.completeTurnBaselines.add(threadId);
       activeThreadId = threadId;
@@ -955,7 +986,11 @@ export class CodexAppServerClient {
         abortHandler,
         (error) => this.rejectPending(error),
         transportDisposition,
-        accountCheckComplete ? undefined : input.startupCheckSignal,
+        activeWriterSignal?.aborted && !this.lifecycle.snapshot().turnStartSent
+          ? AbortSignal.timeout(ACTIVE_WRITER_CLOSE_GRACE_MS)
+          : accountCheckComplete
+            ? undefined
+            : input.startupCheckSignal,
       );
       yield this.lifecycle.event(closing);
       yield this.lifecycle.event(closed);

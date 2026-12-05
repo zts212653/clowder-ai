@@ -224,8 +224,8 @@ export function readStaticPackageReadme(file: VerifiedPluginStaticFile, expected
 }
 
 function decodePackageReadme(bytes: Uint8Array): string {
-  if (bytes.byteLength > MAX_PLUGIN_README_BYTES) {
-    throw new PluginManagerPackageAssetError('INVALID_ASSET', 'plugin README exceeds its size limit');
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_PLUGIN_README_BYTES) {
+    throw new PluginManagerPackageAssetError('INVALID_ASSET', 'plugin README is empty or exceeds its size limit');
   }
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -244,7 +244,7 @@ function parseConsolePdl(text: string): PluginPdlFragment {
 }
 
 export function readStaticPackageConsole(
-  { manifest, files }: VerifiedPluginConsoleFiles,
+  { manifest, files, directories }: VerifiedPluginConsoleFiles,
   expected: PackageIdentity,
 ): ConsoleProjection {
   if (!packageIdentityMatches(manifest, expected)) {
@@ -252,20 +252,20 @@ export function readStaticPackageConsole(
   }
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const text = (bytes: Buffer) => {
-    if (bytes.length > MAX_PLUGIN_CONSOLE_BYTES) {
-      throw new PluginManagerPackageAssetError('INVALID_ASSET', 'console file exceeds its size limit');
+    if (bytes.length === 0 || bytes.length > MAX_PLUGIN_CONSOLE_BYTES) {
+      throw new PluginManagerPackageAssetError('INVALID_ASSET', 'console file is empty or exceeds its size limit');
     }
     return decoder.decode(bytes);
   };
   const pdl = files.get('pdl.yaml');
   const out: ConsoleProjection = pdl ? { pdl: parseConsolePdl(text(pdl)) } : {};
   const components = [...files].filter(([name]) => name.startsWith('components/')).sort(([a], [b]) => (a < b ? -1 : 1));
-  if (components.length) {
+  if (directories.has('components')) {
     const of = (ext: string) => components.filter(([name]) => name.endsWith(ext)).map(([, bytes]) => text(bytes));
     out.components = { js: of('.js'), css: of('.css') };
   }
   const i18n = [...files].filter(([name]) => name.startsWith('i18n/'));
-  if (i18n.length)
+  if (directories.has('i18n'))
     out.i18n = Object.fromEntries(i18n.map(([name, bytes]) => [name.slice(5, -5), parseYaml(text(bytes))]));
   return out;
 }
@@ -274,11 +274,14 @@ export function readStaticPackageConsole(
 export async function readVerifiedConsole(
   located: VerifiedPluginPackage,
   expected: PackageIdentity,
+  onStage?: (name: 'verify' | 'read') => void,
 ): Promise<ConsoleProjection> {
   if (!packageIdentityMatches(located.manifest, expected)) {
     throw new PluginManagerPackageAssetError('INVALID_ASSET', 'package console identity does not match Host truth');
   }
+  onStage?.('verify');
   await located.verifyIntegrity();
+  onStage?.('read');
   const dir = resolve(located.rootDir, 'console');
   const text = async (file: string) => {
     const full = resolve(dir, file);
@@ -306,6 +309,7 @@ export async function readVerifiedConsole(
       await Promise.all(files.map(async (name) => [name.slice(0, -5), parseYaml(await text('i18n/' + name))])),
     );
   }
+  onStage?.('verify');
   await located.verifyIntegrity();
   return out;
 }

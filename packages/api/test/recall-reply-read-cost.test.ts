@@ -73,6 +73,69 @@ test('recall events reads 500 reply positions without fetching message bodies, i
   }
 });
 
+test('recall events and reply projection normalize legacy lifecycle.from scheduler records identically to the full reader', async () => {
+  const rows = Array.from({ length: 505 }, (_, i) => hash(`m-${String(i).padStart(4, '0')}`, i));
+  rows.push(
+    hash('x-legacy-hidden-scheduler', 499, {
+      timelineOrderAt: '500',
+      source: JSON.stringify({ connector: 'hold-ball', label: 'command', icon: 'hold-ball' }),
+      extra: JSON.stringify({ scheduler: { hiddenTrigger: true } }),
+      lifecycle: JSON.stringify({ kind: 'input', from: { kind: 'system', service: 'scheduler' } }),
+    }),
+  );
+  const { store } = fixtureRedis(rows);
+  const fullInitial = await store.getByThread('thread-owned', 500, 'owner');
+  const projInitial = await store.getThreadReplyProjection('thread-owned', 'owner', 500);
+  assert.equal(projInitial.length, 500);
+  assert.deepEqual(
+    projInitial.map((row) => row.id),
+    fullInitial.map((row) => row.id),
+  );
+  assert.ok(!projInitial.some((row) => row.id === 'x-legacy-hidden-scheduler'));
+
+  const db = new Database(':memory:');
+  db.exec(SCHEMA_V1);
+  db.prepare('INSERT INTO schema_version (version, applied_at) VALUES (?, ?)').run(1, new Date().toISOString());
+  applyMigrations(db);
+  const app = Fastify();
+  const threadStore = {
+    get: async () => ({ id: 'thread-owned', createdBy: 'owner' }),
+    list: async () => [{ id: 'thread-owned', createdBy: 'owner' }],
+  } as unknown as Pick<IThreadStore, 'get' | 'list'>;
+  await app.register(recallMetricsRoutes, { evidenceDb: db, threadStore, messageStore: store });
+  try {
+    const first = await app.inject({
+      url: '/api/recall/events?threadId=thread-owned&limit=1',
+      headers: { 'X-Cat-Cafe-User': 'owner' },
+    });
+    assert.equal(first.statusCode, 200);
+    const firstBody = first.json();
+    assert.equal(firstBody.replies.length, 500);
+    assert.equal(firstBody.replies[0].messageId, 'm-0005');
+    assert.deepEqual(firstBody.replyCursor, { timestamp: 5, messageId: 'm-0005' });
+
+    const before = { timestamp: firstBody.replyCursor.timestamp, messageId: firstBody.replyCursor.messageId };
+    const fullNext = await store.getByThreadBefore('thread-owned', before.timestamp, 500, before.messageId, 'owner');
+    const projNext = await store.getThreadReplyProjection('thread-owned', 'owner', 500, before);
+    assert.deepEqual(
+      projNext.map((row) => row.id),
+      fullNext.map((row) => row.id),
+    );
+    const second = await app.inject({
+      url: `/api/recall/events?threadId=thread-owned&replyBeforeTs=${before.timestamp}&replyBeforeId=${encodeURIComponent(before.messageId)}`,
+      headers: { 'X-Cat-Cafe-User': 'owner' },
+    });
+    assert.equal(second.statusCode, 200);
+    assert.deepEqual(
+      second.json().replies.map((row: { messageId: string }) => row.messageId),
+      fullNext.filter((row) => row.catId !== null).map((row) => row.id),
+    );
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
+
 test('native reply positions preserve filtered window size and equal-score cursor semantics', async () => {
   const hashes = Array.from({ length: 120 }, (_, i) =>
     hash(`m-${String(i).padStart(4, '0')}`, i, { timelineOrderAt: '1000' }),

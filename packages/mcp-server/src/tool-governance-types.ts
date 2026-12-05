@@ -175,6 +175,7 @@ export type McpMigrationCandidateInput = {
     boundary: McpActionBoundary;
     customDiscriminators?: readonly string[];
     runtimeProfiles: NonEmptyReadonlyArray<McpRuntimeProfile>;
+    schemaDelivery?: 'always-visible';
     targetExposure?: 'lazy-discoverable';
   };
 };

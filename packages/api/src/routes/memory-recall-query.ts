@@ -63,9 +63,13 @@ export function recallPageCursors() {
 /** Revalidate indexed IDs; foreign/deleted threads cannot contribute names, rows, or counts. */
 export async function visibleRecallThreads(owner: string, store: NonNullable<RecallSourceReaders['threadStore']>) {
   const ids = [...new Set((await store.list(owner)).map((thread) => thread.id))];
+  const canonical = await store.getMany?.(ids, { recoverMissing: false });
   const threads = new Map<string, string>();
   for (let offset = 0; offset < ids.length; offset += 4) {
-    const batch = await Promise.all(ids.slice(offset, offset + 4).map((id) => store.get(id)));
+    const group = ids.slice(offset, offset + 4);
+    const batch = canonical
+      ? group.map((id) => canonical.get(id))
+      : await Promise.all(group.map((id) => store.get(id)));
     for (const thread of batch) {
       if (thread && !thread.deletedAt && (canAccessThread(thread, owner) || thread.createdBy === 'system'))
         threads.set(thread.id, thread.title?.trim() || '未命名对话');

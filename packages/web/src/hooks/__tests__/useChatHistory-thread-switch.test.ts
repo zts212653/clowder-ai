@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { performance as nodePerformance } from 'node:perf_hooks';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,6 +27,8 @@ vi.mock('@/utils/offline-store', () => ({
   clearAll: vi.fn().mockResolvedValue(undefined),
 }));
 
+const HISTORY_TIMING = 'clowder:history:first-page';
+
 function HookProbe({ threadId }: { threadId: string }) {
   useChatHistory(threadId);
   return null;
@@ -52,6 +55,8 @@ describe('useChatHistory thread switch ordering', () => {
   });
 
   beforeEach(() => {
+    vi.stubGlobal('performance', nodePerformance);
+    performance.clearMeasures(HISTORY_TIMING);
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -94,6 +99,9 @@ describe('useChatHistory thread switch ordering', () => {
     });
     container.remove();
     apiFetchMock.mockReset();
+    performance.clearMeasures(HISTORY_TIMING);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('task updates do not rerender history and socket owners that only consume task actions', async () => {
@@ -247,6 +255,7 @@ describe('useChatHistory thread switch ordering', () => {
     expect(state.currentThreadId).toBe('thread-b');
     expect(state.messages.map((message) => message.id)).toEqual(['b-local']);
     expect(state.threadStates['thread-a']?.messages.map((message) => message.id)).toEqual(['a-server']);
+    expect(performance.getEntriesByName(HISTORY_TIMING)).toHaveLength(0);
   });
 
   it('does not treat delayed cached-history refresh as activity before ChatContainer selects the route thread', async () => {
@@ -278,6 +287,7 @@ describe('useChatHistory thread switch ordering', () => {
 
     expect(useChatStore.getState().threadStates['thread-b']?.isLoadingHistory).toBe(true);
     expect(useChatStore.getState().threadStates['thread-b']?.lastActivity).toBe(originalActivity);
+    expect(performance.getEntriesByName(HISTORY_TIMING)).toHaveLength(0);
 
     // ChatContainer's synchronizing effect runs after useChatHistory's effect.
     act(() => {
@@ -295,6 +305,49 @@ describe('useChatHistory thread switch ordering', () => {
     expect(state.currentThreadId).toBe('thread-b');
     expect(state.threadStates['thread-b']?.isLoadingHistory).toBe(false);
     expect(state.threadStates['thread-b']?.lastActivity).toBe(originalActivity);
+    const measures = performance.getEntriesByName(HISTORY_TIMING);
+    expect(measures).toHaveLength(1);
+    const measure = measures[0] as PerformanceMeasure;
+    expect(measure.detail).toStrictEqual({ headersMs: expect.any(Number), bodyAndParseMs: expect.any(Number) });
+    expect(measure.detail.headersMs).toBeGreaterThanOrEqual(0);
+    expect(measure.detail.bodyAndParseMs).toBeGreaterThanOrEqual(0);
+    expect(measure.duration).toBeCloseTo(measure.detail.headersMs + measure.detail.bodyAndParseMs);
+
+    apiFetchMock.mockImplementation((url: string) =>
+      url.includes('/api/messages')
+        ? Promise.resolve(new Response(JSON.stringify({ messages: [], hasMore: false })))
+        : new Promise<Response>(() => {}),
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => {
+      useChatStore.getState().requestStreamCatchUp('thread-b');
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(useChatStore.getState().lastConsumedCatchUpVersionByThread['thread-b']).toBe(1);
+    expect(performance.getEntriesByName(HISTORY_TIMING)).toEqual([measure]);
+  });
+
+  it('hydrates valid history even if the user timing API rejects a sample', async () => {
+    const message = { id: 'server-history', type: 'user', content: 'server history', timestamp: Date.now() };
+    const measure = vi.spyOn(performance, 'measure').mockImplementationOnce(() => {
+      throw new TypeError('User Timing rejected the sample');
+    });
+    apiFetchMock.mockImplementation((url: string) =>
+      url.includes('/api/messages')
+        ? Promise.resolve(new Response(JSON.stringify({ messages: [message], hasMore: false })))
+        : new Promise<Response>(() => {}),
+    );
+
+    await act(async () => {
+      root.render(React.createElement(HookHost, { threadId: 'thread-a' }));
+    });
+
+    const sampled = measure.mock.calls.length;
+    measure.mockRestore();
+    expect(sampled).toBe(1);
+    expect(useChatStore.getState().messages.map(({ id }) => id)).toEqual([message.id]);
   });
 
   it('F069-R4: thread with cached messages AND unreadCount > 0 triggers fetchHistory', () => {

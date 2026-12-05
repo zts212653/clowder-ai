@@ -1047,6 +1047,7 @@ const USER_FACING_SYSTEM_INFO_TYPES = new Set([
   // and the reader both see it, so it must survive refresh like any other user-facing notice.
   'a2a_multi_target_serialized',
   'cloud_bridge_status',
+  'default_workspace',
   'governance_blocked',
   'invocation_preempted',
   // F215 BLOCKING 1 fix: relay signal produces a user-visible text card before this signal,

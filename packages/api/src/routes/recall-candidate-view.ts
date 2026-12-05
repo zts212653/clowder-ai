@@ -8,6 +8,7 @@ import { type RecallCueCoordinate, type RecallSourceView, recallCueViewReader } 
 import type { RecallOwnerMessageSources } from './recall-owner-message-view.js';
 
 type OwnerProfileMetadata = Pick<ProfileMemoryOwnerEntry, 'id' | 'revision' | 'title' | 'status'> | null;
+type RecallThread = Pick<Thread, 'id' | 'createdBy' | 'title' | 'deletedAt'>;
 
 export interface RecallSourceReaders extends RecallOwnerMessageSources {
   readDocumentCandidate?: (anchor: string) => Promise<MemoryRecallCandidate | null>;
@@ -16,12 +17,11 @@ export interface RecallSourceReaders extends RecallOwnerMessageSources {
     get(ownerUserId: string, memoryId: string): OwnerProfileMetadata | Promise<OwnerProfileMetadata>;
   };
   threadStore?: {
-    get(
-      id: string,
-    ):
-      | Pick<Thread, 'id' | 'createdBy' | 'title' | 'deletedAt'>
-      | null
-      | Promise<Pick<Thread, 'id' | 'createdBy' | 'title' | 'deletedAt'> | null>;
+    get(id: string): RecallThread | null | Promise<RecallThread | null>;
+    getMany?(
+      ids: readonly string[],
+      options: { recoverMissing: false },
+    ): Promise<ReadonlyMap<string, RecallThread | null>>;
     list(userId: string): Array<{ id: string }> | Promise<Array<{ id: string }>>;
   };
   personMemoryStore?: {

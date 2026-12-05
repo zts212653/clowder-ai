@@ -2,26 +2,28 @@ import { type AccountConfig, accountQuotaOwnerMatches, builtinAccountFamilyForRe
 import { readAccountStoreSnapshot } from '../config/account-store-snapshot.js';
 import { agyLoginCommand, inspectAgyLogin } from '../config/agy-account.js';
 import type { AgyKeychainIdentityInspector } from '../config/agy-quota-identity.js';
-import { type AgyAccountQuotaObservationView, readAgyQuotaView } from '../config/agy-quota-store.js';
+import { readAgyQuotaView } from '../config/agy-quota-store.js';
 import { readClaudeQuotaView } from '../config/claude-quota-store.js';
 import { claudeTokenStatus } from '../config/claude-token-account.js';
 import { codexManagedStatus } from '../config/codex-account-identity.js';
 import { readKimiQuotaView } from '../config/kimi-quota-store.js';
 import { readNativeCodexQuota } from '../config/native-codex-quota.js';
+import { runModuleWorker } from '../utils/run-module-worker.js';
 import { nativeCodexAccountView } from './accounts-native-view.js';
 import { projectQuotaRenewal } from './accounts-quota-feedback.js';
+
+type AgyAccountProjection = Awaited<ReturnType<typeof readAgyAccountProjection>>;
+
 // clowder-ai#340: Derive client identity from well-known account IDs, not stored protocol.
-/** Synthesize a ProviderProfileView-compatible object from AccountConfig (purely non-blocking; AGY quota view is pre-resolved by accountToViewAsync). */
 export function accountToView(
   id: string,
   account: AccountConfig,
   apiKeyPresent: boolean,
   projectRoot?: string,
   nativeDefault = false,
-  options?: {
-    agyQuotaView?: { agyQuotaReady: boolean; agyQuota?: AgyAccountQuotaObservationView };
-  },
+  options?: Partial<AgyAccountProjection>,
 ) {
+  const { agyLoginStatus, agyQuotaView } = options ?? {};
   const isBuiltin = account.authType === 'oauth' && !!builtinAccountFamilyForRef(id);
   const builtinClient = builtinAccountFamilyForRef(id);
   const clientId = account.clientId ?? (isBuiltin ? builtinClient : undefined);
@@ -43,7 +45,6 @@ export function accountToView(
       : undefined;
   const kimiView =
     projectRoot && clientId === 'kimi' && account.authType === 'oauth' ? readKimiQuotaView(projectRoot, id) : undefined;
-  const agyQuotaView = options?.agyQuotaView;
   const quota =
     (account.codex || nativeDefault) &&
     (observed?.status === 'ok' || observed?.lastSuccess) &&
@@ -96,7 +97,7 @@ export function accountToView(
     ...(account.agy
       ? {
           agy: account.agy,
-          agyLoginStatus: inspectAgyLogin(account.agy.credentialHome),
+          agyLoginStatus: agyLoginStatus ?? inspectAgyLogin(account.agy.credentialHome),
           agyLoginCommand: agyLoginCommand(account.agy.credentialHome),
         }
       : {}),
@@ -123,6 +124,17 @@ export function accountToView(
   };
 }
 
+export async function readAgyAccountProjection(
+  { id, quotaProjectRoot, credentialHome }: { id: string; quotaProjectRoot?: string; credentialHome?: string },
+  keychainIdentityInspector?: AgyKeychainIdentityInspector,
+) {
+  const agyQuotaView = quotaProjectRoot
+    ? await readAgyQuotaView(quotaProjectRoot, id, { keychainIdentityInspector })
+    : undefined;
+  const agyLoginStatus = credentialHome === undefined ? undefined : inspectAgyLogin(credentialHome);
+  return { agyQuotaView, agyLoginStatus };
+}
+
 export async function accountToViewAsync(
   id: string,
   account: AccountConfig,
@@ -134,11 +146,24 @@ export async function accountToViewAsync(
   const isBuiltin = account.authType === 'oauth' && !!builtinAccountFamilyForRef(id);
   const builtinClient = builtinAccountFamilyForRef(id);
   const clientId = account.clientId ?? (isBuiltin ? builtinClient : undefined);
-  const agyQuotaView =
-    projectRoot && clientId === 'google' && account.authType === 'oauth' && !account.googleCloud
-      ? await readAgyQuotaView(projectRoot, id, { keychainIdentityInspector: options?.agyKeychainIdentityInspector })
-      : undefined;
-  return accountToView(id, account, apiKeyPresent, projectRoot, nativeDefault, { agyQuotaView });
+  const quotaProjectRoot =
+    clientId === 'google' && account.authType === 'oauth' && !account.googleCloud ? projectRoot : undefined;
+  const credentialHome = account.agy?.credentialHome;
+  const input = { id, quotaProjectRoot, credentialHome };
+  const agyProjection =
+    process.platform === 'win32' && (quotaProjectRoot || credentialHome !== undefined)
+      ? await runModuleWorker<AgyAccountProjection>({
+          moduleUrl: new URL(import.meta.url),
+          exportName: 'readAgyAccountProjection',
+          input,
+        }).catch(
+          (): AgyAccountProjection => ({
+            agyQuotaView: quotaProjectRoot ? { agyQuotaReady: false } : undefined,
+            agyLoginStatus: credentialHome === undefined ? undefined : 'unreadable',
+          }),
+        )
+      : await readAgyAccountProjection(input, options?.agyKeychainIdentityInspector);
+  return accountToView(id, account, apiKeyPresent, projectRoot, nativeDefault, agyProjection);
 }
 
 /** Derive a slug-like ID from display name, avoiding collisions with existing accounts. */

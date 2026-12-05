@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { busyReference, observeProcessRefs } from './worktree-process-refs.mjs';
 
 const MAX_BUFFER = 256 * 1024 * 1024;
@@ -36,6 +36,24 @@ export function safeRealpath(p) {
     return realpathSync.native(p);
   } catch {
     return p;
+  }
+}
+
+/** Resolve an absent path through its nearest existing parent without guessing about unresolved links. */
+export function realpathThroughMissing(input) {
+  let current = resolve(input);
+  const missing = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), ...missing);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (lstatSync(current, { throwIfNoEntry: false })) throw new Error('unresolved symlink in checked worktree path');
+      missing.unshift(basename(current));
+      const parent = dirname(current);
+      if (parent === current) throw error;
+      current = parent;
+    }
   }
 }
 
@@ -156,6 +174,23 @@ export function idleDays(dir, now) {
   const dirMs = mtimeMs(dir);
   if (gitMs === null || dirMs === null) return null;
   return (now - Math.max(gitMs, dirMs)) / 86_400_000;
+}
+
+/** A same-content write can leave Git and the checkout directory timestamps unchanged. */
+export function latestTrackedWriteMs(dir) {
+  const tracked = git(dir, ['ls-files', '--stage', '-z']);
+  if (!tracked.ok) return null;
+  let latest = 0;
+  try {
+    for (const entry of tracked.out.split('\0')) {
+      if (!entry.startsWith('100')) continue; // Skip symlinks and submodules.
+      const stat = lstatSync(join(dir, entry.slice(entry.indexOf('\t') + 1)), { throwIfNoEntry: false });
+      if (stat?.isFile()) latest = Math.max(latest, Math.trunc(stat.mtimeMs));
+    }
+  } catch {
+    return null;
+  }
+  return latest;
 }
 
 // The Host and Plugin publish to different branches. A contributor's same-named branch is not merge evidence.

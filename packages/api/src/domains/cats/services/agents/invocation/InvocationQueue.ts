@@ -90,6 +90,9 @@ type LifecycleTargetRetirementResult =
   | { outcome: 'retired'; rowStatus: 'claimed' | 'queued' | 'absent' }
   | { outcome: 'state_changed' };
 
+export type QueueSendStage = 'queueAdmissionLookup' | 'queueAdmissionTargets' | 'queueAdmissionAtomicWrite';
+type MeasureQueueSend = <T>(stage: QueueSendStage, operation: () => T | Promise<T>) => T | Promise<T>;
+
 export interface QueueEnqueueInput {
   /** Server-owned deliberate repeat keeps the originally selected recipient. */
   exactTargets?: boolean;
@@ -926,6 +929,7 @@ export class InvocationQueue {
     messageStore: IMessageStore,
     message: AppendMessageInput,
     input: QueueEnqueueInput,
+    measure: MeasureQueueSend = (_stage, operation) => operation(),
   ): Promise<EnqueueMessageResult> {
     if (
       (message.threadId ?? 'default') !== input.threadId ||
@@ -963,10 +967,13 @@ export class InvocationQueue {
       throw new Error('Exact Queue admission cannot use prose routing provenance');
     }
     const requestedTargetCats = [...input.targetCats];
-    const committed = message.idempotencyKey
-      ? await messageStore.getByIdempotencyKey(input.userId, messageIdempotencyScope(message), message.idempotencyKey)
-      : null;
-    const committedRow = committed ? await this.ledgerStore.get(input.threadId, queueEntryId(committed.id)) : null;
+    const { committed, committedRow } = await measure('queueAdmissionLookup', async () => {
+      const committed = message.idempotencyKey
+        ? await messageStore.getByIdempotencyKey(input.userId, messageIdempotencyScope(message), message.idempotencyKey)
+        : null;
+      const committedRow = committed ? await this.ledgerStore.get(input.threadId, queueEntryId(committed.id)) : null;
+      return { committed, committedRow };
+    });
     if (committed && !committedRow) {
       // The pending row retires when its receiver adopts the input. History still
       // owns the winning source: repeated send acknowledges it without resolving
@@ -975,51 +982,57 @@ export class InvocationQueue {
       assertQueueMessageReplay(committed, message);
       return { outcome: 'enqueued', message: committed, entries: [], deduped: true };
     }
-    if (!committed && !committedRow && !exactTargets && input.from.kind === 'system') {
-      input = this.resolveAdmissionInput(input, await this.admissionPolicy.resolveTargetKinds?.(input.targetCats));
-    }
-    input = {
-      ...input,
-      targetCats: committedRow
-        ? [...committedRow.targets]
-        : await this.resolveSendTargets(
-            input.targetCats,
-            input.threadId,
-            input.content,
-            exactTargets || input.allowConversationFallback === false,
-          ),
-    };
-    const targetKinds = committed ? undefined : await this.admissionPolicy.resolveTargetKinds?.(input.targetCats);
+    const targetKinds = await measure('queueAdmissionTargets', async () => {
+      if (!committed && !committedRow && !exactTargets && input.from.kind === 'system') {
+        input = this.resolveAdmissionInput(input, await this.admissionPolicy.resolveTargetKinds?.(input.targetCats));
+      }
+      input = {
+        ...input,
+        targetCats: committedRow
+          ? [...committedRow.targets]
+          : await this.resolveSendTargets(
+              input.targetCats,
+              input.threadId,
+              input.content,
+              exactTargets || input.allowConversationFallback === false,
+            ),
+      };
+      return committed ? undefined : this.admissionPolicy.resolveTargetKinds?.(input.targetCats);
+    });
     const enqueuedAt = this.nextEnqueuedAt();
-    const result = await messageStore.appendWithQueueLedgerAdmission(
-      message,
-      (messageId, replayEntries, replaySource) => {
-        // The store supplies the actual winner, including commits after our preflight.
-        // Only an unchanged prose request may reuse its derived expansion and intent.
-        const reuseProse = replaySource && reusesProseRouting(replaySource, message);
-        const replay = reuseProse ? replayEntries?.find((entry) => entry.id === queueEntryId(messageId)) : undefined;
-        // Async policy already selected canonical recipients. Validate those identities
-        // at commit without interpreting a newly disabled successor as another predecessor.
-        const admissionInput =
-          committed || replaySource ? input : this.resolveAdmissionInput({ ...input, exactTargets: true }, targetKinds);
-        return this.createLedgerRows(
-          {
-            ...(replay ? { ...admissionInput, intent: replay.execution.intent } : admissionInput),
-            ...(message.from.kind === 'user' && message.idempotencyKey
-              ? { clientMessageId: message.idempotencyKey }
-              : {}),
-          },
-          messageId,
-          enqueuedAt,
-          messageId,
-          replayEntries,
-          reuseResolvedTargets,
-          reuseProse ? (replay?.payload.requestedTargetCats ?? replaySource.mentions) : requestedTargetCats,
-          false,
-        );
-      },
-      this.ledgerStore,
-      input.from.kind === 'user' ? MAX_QUEUE_DEPTH : undefined,
+    const result = await measure('queueAdmissionAtomicWrite', () =>
+      messageStore.appendWithQueueLedgerAdmission(
+        message,
+        (messageId, replayEntries, replaySource) => {
+          // The store supplies the actual winner, including commits after our preflight.
+          // Only an unchanged prose request may reuse its derived expansion and intent.
+          const reuseProse = replaySource && reusesProseRouting(replaySource, message);
+          const replay = reuseProse ? replayEntries?.find((entry) => entry.id === queueEntryId(messageId)) : undefined;
+          // Async policy already selected canonical recipients. Validate those identities
+          // at commit without interpreting a newly disabled successor as another predecessor.
+          const admissionInput =
+            committed || replaySource
+              ? input
+              : this.resolveAdmissionInput({ ...input, exactTargets: true }, targetKinds);
+          return this.createLedgerRows(
+            {
+              ...(replay ? { ...admissionInput, intent: replay.execution.intent } : admissionInput),
+              ...(message.from.kind === 'user' && message.idempotencyKey
+                ? { clientMessageId: message.idempotencyKey }
+                : {}),
+            },
+            messageId,
+            enqueuedAt,
+            messageId,
+            replayEntries,
+            reuseResolvedTargets,
+            reuseProse ? (replay?.payload.requestedTargetCats ?? replaySource.mentions) : requestedTargetCats,
+            false,
+          );
+        },
+        this.ledgerStore,
+        input.from.kind === 'user' ? MAX_QUEUE_DEPTH : undefined,
+      ),
     );
     if (result.outcome === 'full') return { outcome: 'full' };
 
@@ -2452,8 +2465,39 @@ export class InvocationQueue {
 
   /** Exact process-local Queue snapshot fence used by explicit row actions. */
   snapshotRevision(threadId: string, userId: string): string {
+    // A claim fences its own row separately. Other rows should see the same
+    // revision before and during a reversible claim, and after its restoration.
+    const rows = this.list(threadId, userId).map(
+      ({
+        claimId,
+        claimedAt,
+        claimedTargetIds,
+        claimedFromTargetless,
+        retiringGroupId,
+        status,
+        delivery: { steerRequestedAt, ...delivery },
+        ...row
+      }) => ({
+        ...row,
+        delivery,
+        status: status === 'claimed' ? 'queued' : status,
+        ...(claimedFromTargetless ? { targets: [] } : {}),
+      }),
+    );
     return createHash('sha256')
-      .update(JSON.stringify(this.list(threadId, userId)))
+      .update(
+        JSON.stringify(rows, (_key, value: unknown) => {
+          // Redis can reorder object keys when it restores a claimed row.
+          // Keep queue and target order, but ignore object insertion order.
+          if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+          const fields = value as Record<string, unknown>;
+          return Object.fromEntries(
+            Object.keys(fields)
+              .sort()
+              .map((key) => [key, fields[key]]),
+          );
+        }),
+      )
       .digest('base64url');
   }
 

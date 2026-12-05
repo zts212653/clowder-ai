@@ -2743,6 +2743,7 @@ pdl:
                             act: accSwitch
                             args:
                               k: "@id"
+                              nativeIdentity: "@nativeIdentity"
                             why:
                               of: "@using"
                               map:
@@ -2777,6 +2778,7 @@ pdl:
                       act: accSwitch
                       args:
                         k: "@id"
+                        nativeIdentity: "@nativeIdentity"
                     when: "@canSwitch"
                   - type: component
                     use: v2Action
@@ -6363,6 +6365,10 @@ pdl:
                                     account_config: t:memberForm.runtime.source.account_config
                                 - $.form.preferences.effortLabel
                             when: $.form.preferences.effortLabel
+                          - text: t:memberForm.runtime.effortUnset
+                            when:
+                              - $.form.preferences.effortUnset
+                              - "!$.form.preferences.effortLabel"
                           - text: t:memberForm.runtime.invalidEffort
                             tone: danger
                             when: $.form.preferences.invalidEffort
@@ -6398,6 +6404,25 @@ pdl:
                                 "false": ""
                                 _: $.form.astra
                         when: $.form.speedOn
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-unreported
+                        control:
+                          - type: text
+                            variant: meta
+                            text: t:memberForm.runtime.fastUnreported
+                        when: $.form.speedUnreported
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-reported
+                        control:
+                          - type: text
+                            id: f-speed-reported
+                            variant: value
+                            text: $.form.speedReportedLabel
+                        foot:
+                          - text: t:memberForm.runtime.fastReadOnly
+                        when: $.form.speedReported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -6703,6 +6728,10 @@ pdl:
                                     account_config: t:memberForm.runtime.source.account_config
                                 - $.form.preferences.effortLabel
                             when: $.form.preferences.effortLabel
+                          - text: t:memberForm.runtime.effortUnset
+                            when:
+                              - $.form.preferences.effortUnset
+                              - "!$.form.preferences.effortLabel"
                           - text: t:memberForm.runtime.invalidEffort
                             tone: danger
                             when: $.form.preferences.invalidEffort
@@ -6738,6 +6767,25 @@ pdl:
                                 "false": ""
                                 _: $.form.astra
                         when: $.form.speedOn
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-unreported
+                        control:
+                          - type: text
+                            variant: meta
+                            text: t:memberForm.runtime.fastUnreported
+                        when: $.form.speedUnreported
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-reported
+                        control:
+                          - type: text
+                            id: f-speed-reported
+                            variant: value
+                            text: $.form.speedReportedLabel
+                        foot:
+                          - text: t:memberForm.runtime.fastReadOnly
+                        when: $.form.speedReported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -7610,6 +7658,22 @@ pdl:
                       v: key
                   - scope: t:accounts.create.localLoginHelp
       - kind: field
+        label: t:memberForm.fields.pluginClient
+        id: f-runtime
+        control:
+          type: component
+          use: v2Select
+          props:
+            id: f-runtime
+            value: $.form.runtimeChoice
+            change: memberRuntime
+            options:
+              - from: $.form.pluginRuntimes
+                item:
+                  v: "@id"
+                  label: "@label"
+        when: $.form.hasPluginRuntimes
+      - kind: field
         label: t:common.source
         control:
           type: component
@@ -7749,7 +7813,7 @@ pdl:
             when: $.form.invalid.agyDirs
         when: $.form.active.agyDirs
       - kind: field
-        label: t:memberForm.runtime.executionApproval
+        label: $.form.approval.label
         id: f-executionApproval
         control:
           type: component
@@ -7760,13 +7824,9 @@ pdl:
             change: md
             args:
               k: executionApproval
-            options:
-              - v: auto
-                label: t:memberForm.runtime.auto
-              - v: ask_user
-                label: t:memberForm.runtime.ask_user
+            options: $.form.approval.options
         when: $.form.active.executionApproval
-        help: t:memberForm.runtime.executionApprovalHelp
+        help: $.form.approval.help
       - kind: field
         label: t:market.detail.launchCommand
         id: f-acpCmd
@@ -7861,7 +7921,8 @@ pdl:
             use: v2Input
             props:
               id: f-model
-              value: $.form.d.model
+              value: $.form.modelDisplay
+              curValue: $.form.d.model
               input: md
               change: md
               args:
@@ -7911,7 +7972,9 @@ pdl:
                     tool_config: t:memberForm.runtime.source.tool_config
                     account_config: t:memberForm.runtime.source.account_config
                 - $.form.preferences.catalog.defaultModelLabel
-            when: $.form.preferences.catalog.defaultModelLabel
+            when:
+              - $.form.preferences.catalog.defaultModelLabel
+              - "!$.form.d.model"
           - text: $.form.dshSetupError
             tone: danger
             when: $.form.dshSetupError
@@ -12351,7 +12414,7 @@ pdl:
           use: v2Text
           props:
             parts:
-              - text: $.model
+              - text: $.modelLabel
                 variant: meta
           when: $.model
         - type: component
@@ -16996,7 +17059,7 @@ pdl:
                       cast: bool
                     tone: danger
     chat.ticks:
-      vm: chatTicks
+      vm: chatTickMarkers
       bare: true
       blocks:
         - type: component
@@ -17030,7 +17093,11 @@ pdl:
                   item:
                     who: "@who"
                     name: "@name"
-                    what: "@what"
+                    what:
+                      of: "@preparing"
+                      map:
+                        "true": t:queue.preparing
+                        _: "@what"
                     time: "@time"
                     ticking: "@ticking"
                     stop:
@@ -17041,6 +17108,7 @@ pdl:
                       act: cafeRunStop
                       args:
                         id: "@who"
+                        executionId: "@preparationExecutionId"
                         kind: "@kind"
                 when:
                   - "!$.home"
@@ -17088,9 +17156,32 @@ pdl:
                           unknown: true
                           not_accepted: true
                           _: "@dispatch"
+                  note:
+                    of: "@taskHandoffWait.phase"
+                    map:
+                      waiting:
+                        t: queue.handoff.waiting
+                        args: ["@taskHandoffWait.ownerName"]
+                      blocked:
+                        of: "@taskHandoffWait.reason"
+                        map:
+                          execution_active:
+                            t: queue.handoff.active
+                            args: ["@taskHandoffWait.ownerName"]
+                          _:
+                            t: queue.handoff.blocked
+                            args: ["@taskHandoffWait.ownerName"]
                   actions:
-                    - label: t:queue.item.label
-                      icon: send
+                    - label:
+                        of: "@taskHandoff"
+                        map:
+                          true: t:queue.handoff.check
+                          _: t:queue.item.label
+                      icon:
+                        of: "@taskHandoff"
+                        map:
+                          true: refresh
+                          _: send
                       act: cafeQueueSend
                       args:
                         i: "@index"
@@ -17102,7 +17193,11 @@ pdl:
                         v: edit
                         i: "@index"
                       when: "@recallable"
-                    - label: t:common.delete
+                    - label:
+                        of: "@taskHandoff"
+                        map:
+                          true: t:queue.handoff.withdraw
+                          _: t:common.delete
                       icon: delete
                       act: cafeQueue
                       args:
@@ -17119,6 +17214,7 @@ pdl:
                       when:
                         - "@queued"
                         - "@key"
+                        - "!@taskHandoff"
                 when:
                   - "!$.home"
                   - $.queue
@@ -17268,7 +17364,14 @@ pdl:
                 props:
                   label: t:v2a.sendTo
                   who: $.target.who
-                  name: $.target.name
+                  name:
+                    of: $.target.routingStatus
+                    map:
+                      loading: t:chat.routingRecipient.loading
+                      confirmation: t:chat.routingRecipient.confirmation
+                      error: t:chat.routingRecipient.error
+                      ready: t:chat.routingRecipient.empty
+                      _: $.target.name
                   act: popOpen
                   args:
                     pop: target
@@ -17862,7 +17965,27 @@ pdl:
     nav.threads:
       vm: navThreads
       bare: true
+      loading: t:common.loading
+      error: t:sidebarHistory.failed
+      retry:
+        act: sidebarRetry
       blocks:
+        - type: empty
+          when: $.readEmpty
+          text: t:sidebarHistory.empty
+        - type: notice
+          when: $.readNotice
+          text: $.readNotice
+          tone:
+            of: $.stale
+            map:
+              "true": warn
+              _: info
+          action:
+            type: button
+            when: $.stale
+            label: t:common.retry
+            act: sidebarRetry
         - type: component
           use: v2Threads
           props:
@@ -19965,6 +20088,7 @@ pdl:
                         role: meta
                     - type: component
                       use: v2Segments
+                      when: $.text.canRender
                       props:
                         value: $.text.mode
                         options:
@@ -20002,10 +20126,31 @@ pdl:
                   annotations: $.text.annotations
                 when:
                   - $.text
+                  - "!$.htmlPreview"
                   - of: $.text.mode
                     map:
                       src: false
                       _: true
+              - type: frame
+                title: $.title
+                html: $.htmlPreview.document
+                tall: true
+                when: $.htmlPreview.document
+              - type: notice
+                when:
+                  of: $.htmlPreview.load
+                  map:
+                    loading: true
+                    _: false
+                text: t:common.loading
+              - type: notice
+                when:
+                  of: $.htmlPreview.load
+                  map:
+                    error: true
+                    _: false
+                tone: warn
+                text: t:work.htmlPreviewFailed
               - type: component
                 use: v2Toolbar
                 props:
@@ -20033,6 +20178,7 @@ pdl:
                 when:
                   of: $.kind
                   map:
+                    html: false
                     text: false
                     image: false
                     video: false
@@ -23614,6 +23760,7 @@ pdl:
         act: accSwitch
         args:
           k: $.id
+          retry: true
       blocks:
         - type: component
           use: v2List
@@ -23757,6 +23904,16 @@ pdl:
         - text: $.text
       ok: $.label
       danger: true
+    dlg.threadStorageTrash:
+      title: t:chat.threadStorageTrash.title
+      text:
+        - text: $.title
+        - t: chat.threadStorageTrash.recovery
+        - when: $.transcript
+          t: chat.threadStorageTrash.transcript
+        - when: $.worktrees
+          t: chat.threadStorageTrash.worktrees
+      ok: t:chat.threadStorageTrash.title
     dlg.routingRedirect:
       title: t:chat.routingRedirect.title
       text:
@@ -24843,6 +25000,7 @@ pdl:
       bare: true
     file.body:
       vm: filePage
+      loading: t:common.loading
       error:
         of: $.readError
         map:
@@ -25138,6 +25296,7 @@ pdl:
                   - $.binary
                   - "!$.media"
                   - "!$.documentFrame"
+                  - "!$.inlineXlsx"
               - type: component
                 use: v2Action
                 props:
@@ -25160,6 +25319,12 @@ pdl:
                 src: $.documentFrame
                 tall: true
                 when: $.documentFrame
+              - type: component
+                use: workspaceXlsxPreview
+                props:
+                  worktreeId: $.worktreeId
+                  path: $.filePath
+                when: $.inlineXlsx
               - type: component
                 use: v2Each
                 props:
@@ -31202,6 +31367,7 @@ pdl:
                   of: $.rw.load
                   map:
                     loading: true
+                    partial: true
                     _: false
               - type: component
                 use: v2StatusText
@@ -31213,17 +31379,22 @@ pdl:
                     error: true
                     _: false
               - type: component
+                use: v2StatusText
+                props:
+                  text: t:home.recentWorksPartial
+                when:
+                  of: $.rw.load
+                  map:
+                    partial: true
+                    _: false
+              - type: component
                 use: v2Button
                 props:
                   label: t:v2a.retry
                   act: cafeRwRetry
                   args: {}
                   role: text
-                when:
-                  of: $.rw.load
-                  map:
-                    error: true
-                    _: false
+                when: $.rw.retry
               - type: component
                 use: v2StatusText
                 props:

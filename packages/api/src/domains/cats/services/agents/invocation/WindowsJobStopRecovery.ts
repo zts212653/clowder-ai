@@ -18,14 +18,14 @@
 import type { CliExecutionOwnerRef } from '../../../../../utils/cli-process-ownership.js';
 import {
   clearWindowsJobExecutionLink,
-  readWindowsJobExecutionLinks,
+  readWindowsJobLinkSnapshot,
   readWindowsJobNamesLinkedTo,
   type WindowsJobExecutionLinkEntry,
 } from '../../../../../utils/windows-job-execution-links.js';
 import {
   clearWindowsJobOwner,
   queryWindowsControllers,
-  queryWindowsJobStopEvidence,
+  queryWindowsJobsStopEvidence,
   readWindowsJobOwnerRecords,
   type WindowsControllerVerdict,
   type WindowsJobOwnerEntry,
@@ -55,20 +55,36 @@ export interface WindowsJobStopResolution {
   }>;
   /** The controlling API of each closed provider-host job, keyed by exact pid and birth. */
   controllers: Map<string, WindowsControllerVerdict>;
+  jobsLinkedTo(invocationId: string): string[] | null;
 }
 
 /** Resolve every durable job record except this process's own into a stop verdict. */
 export async function resolveWindowsJobStopEvidence(
   options: { dataDir?: string; currentJobName?: string; execute?: WindowsJobQueryExecute } = {},
 ): Promise<WindowsJobStopResolution> {
-  const { records, invalidPaths } = readWindowsJobOwnerRecords(options.dataDir);
-  const resolution: WindowsJobStopResolution = { verifiedStopped: [], unresolved: [], controllers: new Map() };
-  for (const job of records.filter((record) => record.jobName !== options.currentJobName)) {
-    const evidence = await queryWindowsJobStopEvidence(job, options);
-    const verifiedAt = Date.now();
-    const { links, invalidPaths: invalidLinkPaths } = readWindowsJobExecutionLinks(job.jobName, options.dataDir);
-    if (evidence.verdict === 'absent') resolution.verifiedStopped.push({ job, verifiedAt, links, invalidLinkPaths });
-    else
+  const { records, invalidPaths } = await readWindowsJobOwnerRecords(options.dataDir);
+  const jobs = await queryWindowsJobsStopEvidence(
+    records.filter((job) => job.jobName !== options.currentJobName),
+    options,
+  );
+  const verifiedAt = Date.now();
+  const controllerRecords = jobs.flatMap(({ job, evidence }) =>
+    evidence.verdict === 'absent' && job.controller ? [{ ...job.controller, sessionId: job.sessionId }] : [],
+  );
+  const controllers = await queryWindowsControllers(controllerRecords, options);
+  // Once a controller is proven gone its link set is final. Include any other job named by
+  // the same execution, even when that job is unreadable or has no usable owner record.
+  const { byJob, jobsLinkedTo } = await readWindowsJobLinkSnapshot(
+    jobs.map(({ job }) => job.jobName),
+    options.dataDir,
+  );
+  const resolution: WindowsJobStopResolution = { verifiedStopped: [], unresolved: [], controllers, jobsLinkedTo };
+  for (const { job, evidence } of jobs) {
+    const group = byJob.get(job.jobName);
+    const links = group?.links ?? [];
+    if (evidence.verdict === 'absent') {
+      resolution.verifiedStopped.push({ job, verifiedAt, links, invalidLinkPaths: group?.invalidPaths ?? [] });
+    } else {
       resolution.unresolved.push({
         jobName: job.jobName,
         verdict: evidence.verdict,
@@ -76,6 +92,7 @@ export async function resolveWindowsJobStopEvidence(
         invocationIds: links.map((link) => link.execution.invocationId),
         links,
       });
+    }
   }
   for (const path of invalidPaths) {
     resolution.unresolved.push({
@@ -85,12 +102,6 @@ export async function resolveWindowsJobStopEvidence(
       invocationIds: [],
     });
   }
-  // Read after the job queries: a controller seen gone from here on can no longer add a host, so the
-  // link set each release reads afterwards is final for that controller.
-  const controllers = resolution.verifiedStopped.flatMap(({ job }) =>
-    job.controller ? [{ ...job.controller, sessionId: job.sessionId }] : [],
-  );
-  resolution.controllers = await queryWindowsControllers(controllers, options);
   return resolution;
 }
 
@@ -102,7 +113,9 @@ function controllerGone(resolution: WindowsJobStopResolution, job: WindowsJobOwn
   return !job.controller || resolution.controllers.get(windowsControllerKey(job.controller)) === 'gone';
 }
 
-function matchesLinkedExecution(record: TurnExecutionRecord, execution: CliExecutionOwnerRef): boolean {
+type WindowsJobExecutionIdentity = Omit<CliExecutionOwnerRef, 'executionId'> & { parentInvocationId: string };
+
+function matchesLinkedExecution(record: WindowsJobExecutionIdentity, execution: CliExecutionOwnerRef): boolean {
   return (
     record.invocationId === execution.invocationId &&
     record.parentInvocationId === execution.executionId &&
@@ -134,13 +147,17 @@ function needsProviderStopProof(record: TurnExecutionRecord): boolean {
 }
 
 /** Pending Job ownership is independent of a turn verdict or its host's exit. */
-export function pendingWindowsJobLink(record: TurnExecutionRecord, dataDir?: string): 'none' | 'linked' | 'unknown' {
+export async function pendingWindowsJobLink(
+  record: TurnExecutionRecord,
+  dataDir?: string,
+): Promise<'none' | 'linked' | 'unknown'> {
   if (!needsProviderStopProof(record)) return 'none';
-  const jobs = readWindowsJobNamesLinkedTo(record.invocationId, dataDir);
+  const jobs = await readWindowsJobNamesLinkedTo(record.invocationId, dataDir);
   if (jobs === null) return process.platform === 'win32' ? 'unknown' : 'none';
   if (jobs.length === 0) return 'none';
-  return jobs.some((job) =>
-    readWindowsJobExecutionLinks(job, dataDir).links.some(({ execution }) => matchesLinkedExecution(record, execution)),
+  const { byJob } = await readWindowsJobLinkSnapshot(jobs, dataDir);
+  return [...byJob.values()].some(({ links }) =>
+    links.some(({ execution }) => matchesLinkedExecution(record, execution)),
   )
     ? 'linked'
     : 'unknown';
@@ -167,7 +184,7 @@ export async function recordVerifiedWindowsJobTeardowns(options: {
       ),
     ],
   };
-  const closedJobs = new Set(resolution.verifiedStopped.map(({ job }) => job.jobName));
+  const closedJobs = new Map(resolution.verifiedStopped.map(({ job }) => [job.jobName, job]));
   // One execution can be linked to several closed jobs; it is decided once.
   const candidates = [
     ...new Map(
@@ -189,16 +206,19 @@ export async function recordVerifiedWindowsJobTeardowns(options: {
       if (!needsProviderStopProof(record)) continue;
       // One closed job says nothing about a writer in another (a retry can rebuild the provider in a
       // new host): every job this execution ran in must be among the verifiably closed ones.
-      // Read only now, after the controller check: a host its API linked meanwhile is counted too.
-      const linkedJobs = readWindowsJobNamesLinkedTo(execution.invocationId, options.dataDir);
+      const linkedJobs = resolution.jobsLinkedTo(execution.invocationId);
       if (!linkedJobs || linkedJobs.some((jobName) => !closedJobs.has(jobName))) {
         pass.preserved.push({ invocationId: execution.invocationId, reason: 'linked_job_not_closed' });
         continue;
       }
       // Its API could still launch a new host into it: the execution keeps its protection until
       // every controlling API is verifiably gone.
-      const linkedClosed = resolution.verifiedStopped.filter(({ job }) => linkedJobs.includes(job.jobName));
-      if (linkedClosed.some(({ job }) => !controllerGone(resolution, job))) {
+      if (
+        linkedJobs.some((name) => {
+          const job = closedJobs.get(name);
+          return !job || !controllerGone(resolution, job);
+        })
+      ) {
         pass.preserved.push({ invocationId: execution.invocationId, reason: 'controller_not_gone' });
         continue;
       }
@@ -272,7 +292,7 @@ export async function findWindowsLiveOwner(options: {
         matchesLinkedExecution(current, link.execution) &&
         current.status !== 'running' &&
         current.providerTeardownAt !== undefined &&
-        readWindowsJobNamesLinkedTo(invocationId, options.dataDir)?.length === 0
+        (await readWindowsJobNamesLinkedTo(invocationId, options.dataDir))?.length === 0
       )
         return undefined;
       return { invocationId };
@@ -281,26 +301,21 @@ export async function findWindowsLiveOwner(options: {
   return owners.find((owner) => owner !== undefined);
 }
 
-/**
- * A user's Stop on one running execution whose provider started and whose stop is unconfirmed,
- * after its API died. Only a verifiably closed job that is linked to exactly this execution proves
- * its provider gone; then the execution is canceled with that proof and its link removed. A job
- * that is present, in another session or unknown, a missing link or a mismatched one stops nothing:
- * the execution keeps its occupancy and the caller reports the exact reason. Nothing is killed here.
- */
-export async function stopWithWindowsJobProof(options: {
-  store: Pick<ITurnExecutionStore, 'get' | 'recordProviderTeardown' | 'transitionTerminal'>;
-  record: TurnExecutionRecord;
+/** Read physical stop proof for one exact execution without settling it or retiring its links. */
+export async function readExactWindowsJobStopProof(options: {
+  record: WindowsJobExecutionIdentity;
   dataDir?: string;
   execute?: WindowsJobQueryExecute;
-}): Promise<{ stopped: true; record: TurnExecutionRecord } | { stopped: false; reason: string }> {
+}): Promise<
+  { stopped: true; verifiedAt: number; links: WindowsJobExecutionLinkEntry[] } | { stopped: false; reason: string }
+> {
   const { record } = options;
   const resolution = await resolveWindowsJobStopEvidence(options);
   // Every job this execution ran in must be verifiably closed: one closed job proves nothing about a
   // writer in another. A job still open names the reason the user sees.
   const owner = resolution.unresolved.find((job) => job.invocationIds.includes(record.invocationId));
   if (owner) return { stopped: false, reason: `job_${owner.verdict}:${owner.reason}` };
-  const linkedJobs = readWindowsJobNamesLinkedTo(record.invocationId, options.dataDir);
+  const linkedJobs = await readWindowsJobNamesLinkedTo(record.invocationId, options.dataDir);
   if (!linkedJobs) return { stopped: false, reason: 'links_unreadable' };
   if (linkedJobs.length === 0) return { stopped: false, reason: 'no_windows_job_link' };
   const closed = resolution.verifiedStopped.filter(({ job }) => linkedJobs.includes(job.jobName));
@@ -313,10 +328,23 @@ export async function stopWithWindowsJobProof(options: {
   if (links.length < linkedJobs.length) return { stopped: false, reason: 'link_unreadable' };
   if (links.some((link) => !matchesLinkedExecution(record, link.execution)))
     return { stopped: false, reason: 'link_identity_mismatch' };
+  return { stopped: true, verifiedAt: Math.max(...closed.map((job) => job.verifiedAt)), links };
+}
+
+/** Settle a user's Stop using exact Windows Job proof. Nothing is killed here. */
+export async function stopWithWindowsJobProof(options: {
+  store: Pick<ITurnExecutionStore, 'get' | 'recordProviderTeardown' | 'transitionTerminal'>;
+  record: TurnExecutionRecord;
+  dataDir?: string;
+  execute?: WindowsJobQueryExecute;
+}): Promise<{ stopped: true; record: TurnExecutionRecord } | { stopped: false; reason: string }> {
+  const { record } = options;
+  const proof = await readExactWindowsJobStopProof(options);
+  if (!proof.stopped) return proof;
+  const { links, verifiedAt } = proof;
   const current = await options.store.get(record.invocationId);
   if (!current || links.some((link) => !matchesLinkedExecution(current, link.execution)))
     return { stopped: false, reason: 'link_identity_mismatch' };
-  const verifiedAt = Math.max(...closed.map((job) => job.verifiedAt));
   // transitionTerminal intentionally preserves an earlier ending. Commit the independent physical
   // fact first, so a concurrent terminal cannot discard it before the last durable link is removed.
   await options.store.recordProviderTeardown(record.invocationId, verifiedAt);

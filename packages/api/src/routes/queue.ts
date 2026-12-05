@@ -1,4 +1,5 @@
-import { isTaskHandoffSource } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import { isTaskHandoffSource, OrdinaryTaskHandoffError } from '../domains/ball-custody/OrdinaryTaskHandoffContract.js';
+import type { OrdinaryTaskHandoffService } from '../domains/ball-custody/OrdinaryTaskHandoffService.js';
 /**
  * Queue Management API Routes (F39)
  *
@@ -99,6 +100,7 @@ export interface QueueRoutesOptions {
   threadStore: IThreadStore;
   invocationQueue: InvocationQueue;
   queueProcessor: QueueProcessor;
+  ordinaryTaskHandoffs?: Pick<OrdinaryTaskHandoffService, 'describeQueuedWait' | 'recheckQueuedHandoff'>;
   invocationTracker: InvocationTrackerLike;
   /** Exact concrete provider carrier used by active-turn delivery surfaces. */
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
@@ -225,9 +227,13 @@ function projectCanonicalLiveCandidate(
   fallbackUserId: string,
   candidate: ActiveInvocationProjection,
   tracker: InvocationTrackerLike,
+  queueProcessor: QueueRoutesOptions['queueProcessor'],
 ): LiveExecutionCandidate {
   const ownerUserId = tracker.getUserId(threadId, candidate.catId) ?? fallbackUserId;
   const trackerExecutionId = tracker.getExecutionId?.(threadId, candidate.catId);
+  const tracked = candidate.executionId && trackerExecutionId === candidate.executionId;
+  const preparing =
+    tracked && queueProcessor.isPreparingExecution?.(threadId, candidate.catId, ownerUserId, trackerExecutionId);
   const append = projectLifecycleAppendCapability({
     threadId,
     userId: fallbackUserId,
@@ -239,7 +245,8 @@ function projectCanonicalLiveCandidate(
     ...candidate,
     ...(candidate.turnInvocationId ? { invocationId: candidate.turnInvocationId } : {}),
     ownerUserId,
-    controlSource: candidate.executionId && trackerExecutionId === candidate.executionId ? 'tracker' : 'unavailable',
+    controlSource: tracked ? 'tracker' : 'unavailable',
+    ...(preparing ? { preparing: true } : {}),
     ...(append.available ? { inputCapabilities: { append: append.capability } } : {}),
   };
 }
@@ -265,7 +272,13 @@ async function resolveLiveExecutionCandidates(
   );
   const byExecution = new Map<string, LiveExecutionCandidate>();
   for (const candidate of canonical) {
-    const projected = projectCanonicalLiveCandidate(threadId, userId, candidate, opts.invocationTracker);
+    const projected = projectCanonicalLiveCandidate(
+      threadId,
+      userId,
+      candidate,
+      opts.invocationTracker,
+      opts.queueProcessor,
+    );
     byExecution.set(liveExecutionCandidateKey(projected), projected);
   }
   for (const owner of processOwnerSnapshot.owners) {
@@ -1030,7 +1043,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         responseProducers.has(child.invocationId)
       )
         continue;
-      const pendingJob = pendingWindowsJobLink(child);
+      const pendingJob = await pendingWindowsJobLink(child);
       if (pendingJob === 'unknown') throw new Error('windows_abandoned_turn_job_link_unknown');
       // A confirmed Job can still have a running child while its terminal write is in flight.
       const hasRecordedStop = child.providerStartedAt !== undefined && child.providerTeardownAt !== undefined;
@@ -1372,6 +1385,17 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       }
       if (finalizingStopReadFailed && !providerFinalizing) return { cancelled: false, controlPlaneUnavailable: true };
       if (candidate.controlSource === 'tracker' && invocationTracker.has(threadId, catId)) {
+        // Settle the exact queue preparation before provider start. An active
+        // Windows finalizer still owns the turn and its durable Stop receipt.
+        if (!providerFinalizing) {
+          const preparation = queueProcessor.requestPreparationStop?.(
+            threadId,
+            catId,
+            candidate.ownerUserId ?? userId,
+            executionId,
+          );
+          if (preparation) return { cancelled: true, phase: 'preparing', entryId: preparation.entryId };
+        }
         const turns = opts.turnExecutionStore;
         const controller = invocationTracker.getController?.(threadId, catId);
         const projectedChildId = candidate.activeRun?.invocationId;
@@ -1538,7 +1562,14 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
           const internal = queueEntries.find((candidate) => candidate.id === entry.id);
           if (!internal || !messageStore) return entry;
           const sources = await Promise.all(queueEntryMessageIds(internal).map((id) => messageStore.getById(id)));
-          if (sources.some(isTaskHandoffSource)) return entry;
+          const taskSource = sources.find(isTaskHandoffSource);
+          if (taskSource) {
+            const wait =
+              internal.status === 'queued'
+                ? await opts.ordinaryTaskHandoffs?.describeQueuedWait(taskSource, internal.enqueuedAt)
+                : undefined;
+            return { ...entry, taskHandoff: true, ...(wait ? { taskHandoffWait: wait } : {}) };
+          }
           const projection = projectLifecycleAppendAction({
             threadId,
             userId: guard.userId,
@@ -1589,6 +1620,8 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         };
       }
       const status = result.reason === 'custody_unavailable' ? 503 : result.reason === 'provider_rejected' ? 502 : 409;
+      const code = result.reason.toUpperCase();
+      request.log.info({ threadId, entryId, code }, 'Queue append rejected');
       reply.status(status);
       return {
         error:
@@ -1599,7 +1632,7 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
               : result.reason === 'provider_rejected'
                 ? '这次补充未能确认送达，正在核对消息状态'
                 : '暂时无法更新消息状态，请稍后核对',
-        code: result.reason.toUpperCase(),
+        code,
         ...(result.rejectedTargetIds ? { rejectedTargetIds: result.rejectedTargetIds } : {}),
       };
     },
@@ -1666,6 +1699,19 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
             if (!(await invocationQueue.restoreClaimedEntries(threadId, [entryId])))
               throw new Error('Scoped Queue withdrawal could not release its claim');
             return reply.code(409).send({ error: '该消息还对应其他目标，尚未撤回', code: 'ENTRY_SCOPE_CHANGED' });
+          }
+          if (source.extra?.taskHandoff && !source.extra.taskHandoffWithdrawn) {
+            await messageStore?.updateExtra(source.id, {
+              taskHandoffWithdrawn: {
+                v: 1,
+                sourceMessageId: source.id,
+                taskId: source.extra.taskHandoff.taskId,
+                targetCatId: expected.data.catId,
+                operatorUserId: guard.userId,
+                reason: 'user_withdrew',
+                at: Date.now(),
+              },
+            });
           }
         }
         const messageIds = queueEntryMessageIds(claimed);
@@ -1951,6 +1997,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { error: '该消息当前不可 Steer', code: 'STEER_ENTRY_UNAVAILABLE' };
       }
 
+      if (isTaskHandoffSource(source))
+        return reply.code(409).send({ error: '正式交接的接手成员由原授权指定', code: 'TASK_HANDOFF_TARGET_LOCKED' });
+
       const currentEntries = invocationQueue.list(threadId, guard.userId);
       const anchor = currentEntries.find((candidate) => candidate.id === entryId);
       if (
@@ -2195,6 +2244,29 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       }
 
       const targetCatId = parsed.data.targetCatId as CatId;
+      const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
+      const taskSource = taskSourceId ? await messageStore?.getById(taskSourceId) : null;
+      if (taskSource && isTaskHandoffSource(taskSource)) {
+        if (
+          taskSource.userId !== guard.userId ||
+          taskSource.threadId !== threadId ||
+          entry.targets.length !== 1 ||
+          entry.targets[0] !== targetCatId
+        )
+          return reply.code(409).send({ error: '交接来源或接手成员已变化', code: 'ENTRY_SCOPE_CHANGED' });
+        try {
+          if (!(await opts.ordinaryTaskHandoffs?.recheckQueuedHandoff(taskSource)))
+            return reply.code(409).send({
+              error: '尚未确认原执行已退出，交接仍在队列中',
+              code: 'TASK_HANDOFF_EXIT_UNCONFIRMED',
+            });
+        } catch (error) {
+          if (!(error instanceof OrdinaryTaskHandoffError)) throw error;
+          return reply.code(409).send({ error: '交接授权已变化', code: error.code });
+        }
+        await queueProcessor.requestDrain(threadId);
+        return { outcome: 'checked' };
+      }
       const currentTargets = queueEntryTargetCats(entry);
       if (
         !guard.thread.participants.includes(targetCatId) ||
@@ -2269,6 +2341,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         reply.status(409);
         return { error: '系统续接条目不可手动调整位置', code: 'ENTRY_POSITION_LOCKED' };
       }
+
+      const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
+      if (taskSourceId && isTaskHandoffSource(await messageStore?.getById(taskSourceId)))
+        return reply.code(409).send({ error: '正式交接请先核对原执行是否退出', code: 'TASK_HANDOFF_RECHECK_REQUIRED' });
 
       // Steer has exactly one meaning: cancel the current target invocation and
       // immediately start this same durable queue entry. Reordering remains a
@@ -2381,8 +2457,9 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
         return { error: `Cannot reorder entry ${entryId} (not found)` };
       }
       if (entry.status !== 'queued') {
+        request.log.info({ threadId, entryId, code: 'ENTRY_PROCESSING' }, 'Queue reorder rejected');
         reply.status(409);
-        return { error: `Cannot reorder entry ${entryId} (processing)` };
+        return { error: `Cannot reorder entry ${entryId} (processing)`, code: 'ENTRY_PROCESSING' };
       }
       if (isSystemPinnedQueueEntry(entry)) {
         reply.status(409);
@@ -2392,6 +2469,10 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
 
     for (const { entryId, position } of parseResult.data.positions) {
       if (!(await invocationQueue.setPositionDurable(threadId, guard.userId, entryId, position))) {
+        request.log.info(
+          { threadId, entryId, code: 'ENTRY_PROCESSING', reason: 'state_changed' },
+          'Queue reorder rejected',
+        );
         reply.status(409);
         return { error: `Cannot reorder entry ${entryId} (state changed)`, code: 'ENTRY_PROCESSING' };
       }
@@ -2494,6 +2575,21 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
       const { threadId, catId } = request.params;
       const guard = await guardThreadOwnership(request, reply, threadStore, threadId);
       if (!guard) return;
+
+      // A claimed entry that has not produced its first child is "preparing": it may own a
+      // tracker slot but no provider turn yet. Stopping it through the ordinary cancel path
+      // alone leaves its preparation running, so a preparation arriving after the Stop would
+      // start a provider the user already stopped. Abort that exact preparation first.
+      const preparationStop = queueProcessor.requestPreparationStop?.(threadId, catId, guard.userId);
+      if (preparationStop) {
+        if (invocationTracker.has(threadId, catId)) {
+          invocationTracker.cancel(threadId, catId, guard.userId, 'user_cancel');
+        }
+        for (const m of buildCancelMessages({ cancelled: true, catIds: [catId] })) {
+          socketManager.broadcastAgentMessage(m, threadId);
+        }
+        return { ok: true, cancelled: true, phase: 'preparing', entryId: preparationStop.entryId };
+      }
 
       if (!invocationTracker.has(threadId, catId)) {
         const retirePending = snapshotPendingPrivateStop(threadId, guard.userId, [catId]);
@@ -2858,15 +2954,12 @@ export const queueRoutes: FastifyPluginAsync<QueueRoutesOptions> = async (app, o
     const awaitingJobStop = await Promise.all(
       abandonedExecutions.map(async (executionId) => {
         const children = (await opts.turnExecutionStore?.listByParent(executionId)) ?? [];
-        return children.some(
+        const owned = children.filter(
           (child) =>
-            child.parentInvocationId === executionId &&
-            child.threadId === threadId &&
-            child.userId === guard.userId &&
-            pendingWindowsJobLink(child) !== 'none',
-        )
-          ? [executionId]
-          : [];
+            child.parentInvocationId === executionId && child.threadId === threadId && child.userId === guard.userId,
+        );
+        const pending = await Promise.all(owned.map((child) => pendingWindowsJobLink(child)));
+        return pending.some((state) => state !== 'none') ? [executionId] : [];
       }),
     );
     const lockRelease = releaseAgentSessionLocks({ threadId, userId: guard.userId }, request, 'force-reset', [

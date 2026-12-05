@@ -18,7 +18,13 @@ const messageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('owner-state') }),
   z.object({ type: z.literal('result'), result: z.union([receiptSchema, z.object({ reason: z.string() })]) }),
 ]);
-export type WorktreeOwnerState = { owned: boolean; pinned: boolean; working: boolean };
+export type WorktreeOwnerState = {
+  owned: boolean;
+  pinned: boolean;
+  working: boolean;
+  lastActiveAt?: number;
+  shared?: boolean;
+};
 type Subject = Pick<
   z.infer<typeof receiptSchema>,
   'key' | 'path' | 'head' | 'sourceRef' | 'owner' | 'userId' | 'threadId'

@@ -138,18 +138,22 @@ async function harness({
 test('owner catalog install/update and enable run the dormant migration before the replacement can start', async () => {
   const events = [];
   const digest = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
-  const detail = {
+  let detail = {
     ...listed.plugins[0],
     pluginId: 'official.chatgpt-dot',
     pluginInstanceId: 'pi_dot',
     packageDigest: digest,
     artifact: 'installed',
+    source: { kind: 'unknown', packageName: null, trust: 'unknown' },
+    intent: 'enabled',
+    live: 'running',
     lifecycleRevision: 4,
   };
   const { app } = await harness({
     overrides: {
       get: async () => ({ plugin: detail, catalog: listed.catalog }),
-      install: async () => {
+      install: async (_request, beforeCatalogInstall) => {
+        await beforeCatalogInstall(detail.pluginId);
         events.push('install');
         return { pluginId: detail.pluginId, pluginInstanceId: detail.pluginInstanceId };
       },
@@ -157,8 +161,9 @@ test('owner catalog install/update and enable run the dormant migration before t
         events.push('update');
         return { pluginId: detail.pluginId, pluginInstanceId: detail.pluginInstanceId };
       },
-      setEnabled: async () => {
-        events.push('enable');
+      setEnabled: async (_pluginId, request) => {
+        events.push(request.enabled ? 'enable' : 'disable');
+        if (!request.enabled) detail = { ...detail, intent: 'disabled', live: 'stopped' };
         return { pluginId: detail.pluginId, pluginInstanceId: detail.pluginInstanceId };
       },
     },
@@ -203,7 +208,15 @@ test('owner catalog install/update and enable run the dormant migration before t
       payload: { enabled: true, expectedRevision: 4 },
     });
     assert.equal(enabled.statusCode, 200, enabled.payload);
-    assert.deepEqual(events, ['install', 'migrate:pi_dot', 'update', 'migrate:pi_dot', 'migrate:pi_dot', 'enable']);
+    assert.deepEqual(events, [
+      'disable',
+      'install',
+      'migrate:pi_dot',
+      'update',
+      'migrate:pi_dot',
+      'migrate:pi_dot',
+      'enable',
+    ]);
   } finally {
     await app.close();
   }

@@ -117,6 +117,60 @@ describe('WorkspacePluginFilePreview', () => {
     expect(container.textContent).not.toContain('System application fallback');
   });
 
+  it.each([
+    'deliver',
+    'switch',
+    'mismatch',
+  ])('starts the XLSX renderer before the body arrives (%s)', async (outcome) => {
+    const preview = {
+      rendererOrigin: origin,
+      entrypointPath: '/packages/1a2b/assets/preview/index.html',
+      bridgeVersion: '1.0.0',
+      mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      fileName: '测试.xlsx',
+    };
+    const response = new Response(null, {
+      headers: { 'x-clowder-workspace-preview': encodeURIComponent(JSON.stringify(preview)) },
+    });
+    const body = Promise.withResolvers<{ bytesBase64: string } & typeof preview>();
+    vi.spyOn(response, 'json').mockReturnValue(body.promise);
+    vi.mocked(apiFetch).mockResolvedValueOnce(response);
+
+    await renderPreview('docs/测试.xlsx');
+    const frame = container.querySelector('iframe');
+    expect(frame?.title).toBe(preview.fileName);
+    const source = frame?.contentWindow;
+    if (!frame || !source) throw new Error('Renderer iframe missing');
+    const handshakeNonce = new URLSearchParams(new URL(frame.src).hash.slice(1)).get('cat-cafe-handshake');
+    expect(container.textContent).toContain('正在打开预览');
+    const ready = () =>
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source,
+          origin,
+          data: { v: 1, kind: 'cat-cafe-content-preview-ready', handshakeNonce, bridgeVersion: '1.0.0' },
+        }),
+      );
+    act(() => {
+      ready();
+      ready();
+    });
+    expect(port1.postMessage).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('正在打开预览');
+
+    if (outcome === 'switch') {
+      vi.mocked(apiFetch).mockImplementationOnce(() => new Promise(() => {}));
+      await renderPreview('docs/next.xlsx');
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(container.textContent).toContain('正在打开预览');
+    }
+    const fileName = outcome === 'mismatch' ? 'unexpected.xlsx' : preview.fileName;
+    await act(async () => body.resolve({ ...preview, fileName, bytesBase64: 'AAEC' }));
+    expect(port1.postMessage).toHaveBeenCalledTimes(outcome === 'deliver' ? 1 : 0);
+    if (outcome === 'deliver') expect(container.textContent).not.toContain('正在打开预览');
+    if (outcome === 'mismatch') expect(container.textContent).toContain('无法加载文件预览');
+  });
+
   it('shows the preview limit and points to the default application', async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 413 }));
     await renderPreview();
@@ -128,13 +182,21 @@ describe('WorkspacePluginFilePreview', () => {
 
   it('points a supported spreadsheet without a preview provider to plugin settings', async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await renderPreview('docs/report.XLSX', false);
-    expect(container.textContent).toContain('此格式暂不支持预览');
-    const actions = container.querySelector('[data-file-appearance="preview-fallback"]');
-    expect(actions?.getAttribute('data-file-owner')).toBe('project');
-    expect(actions?.getAttribute('data-file-path')).toBe('docs/report.XLSX');
-    expect(container.textContent).not.toContain('System application fallback');
-    expect(container.textContent).not.toContain('可在插件设置中检查预览插件');
+    await renderPreview('docs/report.XLSX', true);
+    expect(container.textContent).toContain('可在插件设置中检查预览插件');
+  });
+
+  it('identifies the workspace original and the separately saved collaborative DOCX', async () => {
+    await renderPreview('docs/report.docx', true);
+    expect(container.textContent).toContain('工作区原文件的只读预览');
+    expect(container.textContent).toContain('协作版本单独保存');
+  });
+
+  it('explains how to open a DOCX when the current preview provider is unavailable', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await renderPreview('docs/report.docx', true);
+    expect(container.textContent).toContain('当前没有可用的 DOCX 只读预览');
+    expect(container.textContent).toContain('协作编辑');
   });
 
   it('points a supported spreadsheet without a preview provider to plugin settings', async () => {

@@ -52,7 +52,7 @@ export const WORKTREE_NOTICE_COPY: { zh: NoticeDictionary; en: NoticeDictionary 
     },
     'merged-quarantined': {
       title: '已合入工位已隔离',
-      description: '原文件和 Git 工位登记已保留，可按恢复命令移回。永久清理须逐项确认。',
+      description: '原文件和 Git 工位登记已保留。请用原账号打开存储治理插件的工位隔离清单恢复。永久清理须逐项确认。',
       status: '可恢复',
     },
     'merged-removed': {
@@ -154,7 +154,7 @@ export function formatWorktreeNotice(notice: WorktreeNotice): string {
     `工位路径：${notice.path}`,
     `来源：${notice.sourceRef}`,
     ...(notice.archivePath ? [`恢复归档：${notice.archivePath}`] : []),
-    ...(notice.restore ? [`恢复命令：${notice.restore}`] : []),
+    ...(notice.restore && notice.kind !== 'merged-quarantined' ? [`恢复命令：${notice.restore}`] : []),
     ...(notice.reason ? [`核对原因：${notice.reason}`] : []),
   ].join('\n\n');
 }

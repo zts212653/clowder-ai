@@ -8,7 +8,7 @@ import { __resetOwnerMentionNotificationsForTests, useChatStore } from '@/stores
 
 const invalidateSidebarProjection = vi.fn(() => Promise.resolve(true));
 vi.mock('@/utils/sidebar-thread-snapshot', () => ({
-  invalidateSidebarProjection: () => invalidateSidebarProjection(),
+  scheduleSidebarBackgroundInvalidation: () => invalidateSidebarProjection(),
 }));
 
 const { isThreadMessageAppendedHint, observeThreadMessageAppended } = await import(
