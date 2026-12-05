@@ -646,12 +646,15 @@ Object.assign(PDL_BLOCKS, {
       })).filter(Boolean);
       return cellsHtml({ key: b.key, axis: 'row', items: items, saved: pdlCells(b.key), edit: S.editLayout, cls: BAR[v] });
     }
-    if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : ''); }
-    else inner = (v === 'head' && !b.key ? backTake('page') : '') + pvControls(b.items, sc, root) + pvParts(b.parts, sc, root);
+    const hidden = b.hidden != null && pvOk(b.hidden, sc, root);
+    const bk = v === 'head' && !b.key && !hidden ? backTake('page') : '';
+    if (b.left || b.right) { const right = pvControls(b.right, sc, root); inner = bk + pvControls(b.left, sc, root) + pvParts(b.parts, sc, root) + (right ? '<span class="grow"></span>' + right : ''); }
+    else inner = bk + pvControls(b.items, sc, root) + pvParts(b.parts, sc, root);
     if (!inner.replace(/<span class="grow"><\/span>/g, '') && b.id == null) return '';   /* 里面只剩撑开的空白（按钮都按条件藏了）：整条不画 */
     const tone = pv(b.tone, sc, root), tag = b.form ? 'form' : 'div', cls = BAR[v] + (tone ? ' vw-t-' + tone : '');
     /* id / hidden：保存栏这类由别处按 id 显示、隐藏的条 */
-    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (b.hidden != null && pvOk(b.hidden, sc, root) ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
+    const headSlot = v === 'head' ? fullHeadSlotIndex(b) : -1;
+    return '<' + tag + ' class="' + cls + '"' + (b.id ? ' id="' + b.id + '"' : '') + (headSlot >= 0 ? ' data-head-slot="' + headSlot + '"' : '') + (hidden ? ' hidden' : '') + (b.form ? ' data-form="' + b.form + '"' + pvArgs(b.args, sc, root) : '') + pvNote(pv(b.note, sc, root)) + '>' + inner + '</' + tag + '>';
   },
   section: function (b, sc, root) {
     /* 小节里直接是设置行（rows / from / row）：设置行组就是它的正文（系统配置这类按数据结构走的小节） */
@@ -983,3 +986,220 @@ function pvOpened(l, key, cover) {
   return '<div class="opened" data-opened="' + h(key) + '">' + (cover ? engineBack({ act: 'back', data: ' data-c="' + h(key) + '"' }) : '') + body + '</div>';
 }
 Object.assign(PV_DRAW, { node: pvNode, control: pvControl, load: pvLoad, toc: pvWithToc, viewLoad: pvViewLoad, state: viewState, opened: pvOpened });
+/* 铺满页的浮动胶囊（纯画布的 .back-head，以及声明为 variant: head 的工具条 .chat-head）：
+   复用组件库唯一的拖动机制（EDGE_DRAG，整块可拖，轻点照常触发按钮）；偏移按视图记在本地存储里，容器缩放时夹在可视区内 */
+const FULL_FLOAT_SEL = '.vw-page-full.page > .chat-head, :is(.cover-in, .main-col, .main, .layer:not(.layer-covered)):not(.layer-covered):has(> .vw-page-full.page, > .page > .vw-page-full.page) > .back-head';
+const FULL_FLOAT_POS = store.get('fullFloatPos', {}) || {};
+let FULL_FLOAT_ACTIVE = null;
+function fullHeadSlotIndex(b) {
+  const v = PV.viewId && pdlLoc(PDL_VIEWS[PV.viewId]), bs = v && Array.isArray(v.blocks) ? v.blocks : null;
+  if (!bs) return -1;
+  const heads = bs.filter(function (x) { return x && x.type === 'toolbar' && x.variant === 'head'; });
+  if (heads.length <= 1) return -1;
+  const idx = heads.indexOf(b);
+  return Number.isInteger(idx) && idx >= 0 ? idx : -1;
+}
+function fullFloatView(el) {
+  return el.closest('.vw-page-full') || (el.parentElement && el.parentElement.querySelector(':scope > .vw-page-full, :scope > .page > .vw-page-full'));
+}
+function fullFloatKey(el) {
+  const vw = fullFloatView(el), base = vw && vw.dataset.view ? vw.dataset.view : '';
+  if (!base || !el.classList.contains('chat-head')) return base;
+  const slot = el.dataset.headSlot;
+  if (slot != null) return el.id ? base + '#' + el.id : base + ':head:' + slot;
+  const heads = Array.prototype.slice.call(vw.querySelectorAll(':scope > .chat-head'));
+  if (heads.length > 1) return el.id ? base + '#' + el.id : base + ':head:' + heads.indexOf(el);
+  return base;
+}
+function fullFloatPad() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sp-xs')) || 4;
+}
+function clampFullFloat(el, p) {
+  const host = el.offsetParent; if (!host) return p;
+  const hr = host.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (!hr.width || !hr.height) return p;
+  const cx = parseFloat(el.style.getPropertyValue('--drag-x')) || 0, cy = parseFloat(el.style.getPropertyValue('--drag-y')) || 0;
+  const baseL = r.left - cx - hr.left, baseT = r.top - cy - hr.top, pad = fullFloatPad();
+  const minX = pad - baseL, maxX = Math.max(minX, hr.width - r.width - pad - baseL);
+  const minY = pad - baseT, maxY = Math.max(minY, hr.height - r.height - pad - baseT);
+  return { x: Math.round(Math.min(maxX, Math.max(minX, p.x))), y: Math.round(Math.min(maxY, Math.max(minY, p.y))) };
+}
+function ownsFullFloat(vw, drag) {
+  if (!vw || vw.dataset.view !== drag.base || vw.closest('.layer-covered, [inert]')) return false;
+  // A render can replace the whole view. A replacement in the same navigation container can resume the drag.
+  return vw === drag.view || (!drag.view?.isConnected && drag.container && vw.closest('[data-lc]')?.dataset.lc === drag.container);
+}
+function liveFullFloat(el, k, drag) {
+  if (el.isConnected && !el.hidden && ownsFullFloat(fullFloatView(el), drag)) return { el: el, key: k };
+  const all = document.querySelectorAll(FULL_FLOAT_SEL);
+  let fallback = null;
+  for (let i = 0; i < all.length; i++) {
+    const c = all[i], vw = fullFloatView(c);
+    if (c.hidden || !ownsFullFloat(vw, drag)) continue;
+    if (fullFloatKey(c) === k) return { el: c, key: k };
+    if (c.classList.contains('back-head') && !vw.querySelector(':scope > .chat-head:not([hidden])')) fallback = c;
+  }
+  return fallback ? { el: fallback, key: drag.base } : null;
+}
+function clearFullFloatStack(el) {
+  el.style.removeProperty('--float-stack-x');
+  el.style.removeProperty('--float-stack-y');
+  el.style.removeProperty('--float-max-h');
+}
+function stackFullFloats() {
+  const pad = fullFloatPad();
+  document.querySelectorAll('.vw-page-full.page').forEach(function (vw) {
+    const vr = vw.getBoundingClientRect(), W = vr.width, H = vr.height;
+    const pageGap = parseFloat(getComputedStyle(vw).getPropertyValue('--page-gap')) || 16;
+    const compact = H > 0 && H < 200;
+    const edgeX = compact ? Math.min(pageGap, pad * 2) : pageGap;
+    const edgeY = compact ? pad : pageGap;
+    const flow = [];
+    vw.querySelectorAll(':scope > .chat-head').forEach(function (el) {
+      if (el.hidden) { clearFullFloatStack(el); return; }
+      if (compact) { el.style.setProperty('--float-edge-x', edgeX + 'px'); el.style.setProperty('--float-edge-y', edgeY + 'px'); }
+      else { el.style.removeProperty('--float-edge-x'); el.style.removeProperty('--float-edge-y'); }
+      const k = fullFloatKey(el);
+      if (k && FULL_FLOAT_POS[k]) { clearFullFloatStack(el); return; }
+      flow.push(el);
+    });
+    if (flow.length <= 1) {
+      if (flow[0]) clearFullFloatStack(flow[0]);
+      vw._floatStackMax = 0; vw._floatStackScroll = 0; vw._floatStackRows = [];
+      return;
+    }
+    flow.forEach(clearFullFloatStack);
+    const availW = W > 0 ? Math.max(0, W - 2 * edgeX) : 0;
+    const availH = H > 0 ? Math.max(0, H - 2 * edgeY) : 0;
+    const rows = [];
+    let cur = [], rowX = 0, rowH = 0;
+    flow.forEach(function (el) {
+      const r = el.getBoundingClientRect(), w = Math.ceil(r.width), h = Math.ceil(r.height);
+      const wrap = cur.length && (availW > 0 ? rowX + w > availW : true);
+      if (wrap) { rows.push({ items: cur, h: rowH, cap: 0, y: 0 }); cur = []; rowX = 0; rowH = 0; }
+      cur.push({ el: el, w: w, h: h, x: rowX });
+      rowX += w > 0 ? w + pad : 0;
+      rowH = Math.max(rowH, h);
+    });
+    if (cur.length) rows.push({ items: cur, h: rowH, cap: 0, y: 0 });
+    const rawTotal = rows.reduce(function (s, row) { return s + row.h; }, 0) + Math.max(0, rows.length - 1) * pad;
+    if (availH > 0 && rawTotal > availH) {
+      const minRowH = 40;
+      let fixed = 0; const tall = [];
+      rows.forEach(function (row) { if (row.h <= 44) { row.cap = row.h; fixed += row.h; } else tall.push(row); });
+      if (tall.length) {
+        const rem = availH - fixed - Math.max(0, rows.length - 1) * pad;
+        const share = Math.max(minRowH, Math.floor(rem / tall.length));
+        tall.forEach(function (row) { row.cap = Math.min(row.h, share); });
+      }
+    }
+    let y = 0;
+    rows.forEach(function (row) {
+      const rh = row.cap || row.h;
+      row.y = y;
+      if (rh > 0) y += rh + pad;
+    });
+    const totalH = y > 0 ? y - pad : 0;
+    const maxScroll = availH > 0 ? Math.max(0, totalH - availH) : 0;
+    const scrollY = Math.min(maxScroll, Math.max(0, vw._floatStackScroll || 0));
+    vw._floatStackMax = maxScroll; vw._floatStackScroll = scrollY; vw._floatStackRows = rows;
+    rows.forEach(function (row) {
+      row.items.forEach(function (it) {
+        if (it.x > 0) it.el.style.setProperty('--float-stack-x', it.x + 'px');
+        else it.el.style.removeProperty('--float-stack-x');
+        const sy = row.y - scrollY;
+        if (sy !== 0) it.el.style.setProperty('--float-stack-y', sy + 'px');
+        else it.el.style.removeProperty('--float-stack-y');
+        if (row.cap && row.cap < row.h) it.el.style.setProperty('--float-max-h', row.cap + 'px');
+        else it.el.style.removeProperty('--float-max-h');
+      });
+    });
+  });
+}
+document.addEventListener('wheel', function (e) {
+  const head = e.target && e.target.closest && e.target.closest('.vw-page-full.page > .chat-head');
+  if (!head || !e.deltaY) return;
+  const vw = head.closest('.vw-page-full.page'), maxScroll = vw && vw._floatStackMax;
+  if (!maxScroll) return;
+  const down = e.deltaY > 0;
+  const selfScroll = head.scrollHeight > head.clientHeight + 1 && (down ? head.scrollTop + head.clientHeight < head.scrollHeight - 1 : head.scrollTop > 1);
+  if (selfScroll) return;
+  const prev = vw._floatStackScroll || 0, next = Math.min(maxScroll, Math.max(0, prev + e.deltaY));
+  if (next === prev) return;
+  e.preventDefault();
+  vw._floatStackScroll = next;
+  (vw._floatStackRows || []).forEach(function (row) {
+    row.items.forEach(function (it) {
+      const k = fullFloatKey(it.el);
+      if (!k || !FULL_FLOAT_POS[k]) it.el.style.setProperty('--float-stack-y', (row.y - next) + 'px');
+    });
+  });
+}, { passive: false });
+EDGE_DRAG.push({
+  find: function (t, e) {
+    if (!t || !t.closest || t.closest('input, textarea, select, label, [contenteditable]:not([contenteditable="false"])')) return null;
+    const el = t.closest(FULL_FLOAT_SEL);
+    if (!el || el.hidden) return null;
+    if (e && el.scrollHeight > el.clientHeight) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX >= r.left + el.clientLeft + el.clientWidth) return null;
+    }
+    return { el: el, whole: true };
+  },
+  start: function (el, e0) {
+    const vw = fullFloatView(el), base = vw && vw.dataset.view ? vw.dataset.view : '';
+    let activeKey = fullFloatKey(el), active = el;
+    const sx = e0.clientX, sy = e0.clientY;
+    let cur;
+    if (activeKey && FULL_FLOAT_POS[activeKey]) {
+      cur = clampFullFloat(el, FULL_FLOAT_POS[activeKey]);
+    } else {
+      const ox = parseFloat(el.style.getPropertyValue('--float-stack-x')) || 0;
+      const oy = parseFloat(el.style.getPropertyValue('--float-stack-y')) || 0;
+      clearFullFloatStack(el);
+      cur = clampFullFloat(el, { x: ox, y: oy });
+      if (ox || oy) dragOffset(el, cur);
+    }
+    let last = cur;
+    const drag = { view: vw, base: base, container: vw?.closest('[data-lc]')?.dataset.lc, last: last };
+    FULL_FLOAT_ACTIVE = drag;
+    return {
+      move: function (e) {
+        const res = liveFullFloat(active, activeKey, drag);
+        if (!res) return;
+        active = res.el; activeKey = res.key;
+        last = clampFullFloat(active, { x: cur.x + e.clientX - sx, y: cur.y + e.clientY - sy });
+        if (activeKey) FULL_FLOAT_POS[activeKey] = last;
+        drag.last = last;
+        dragOffset(active, last);
+      },
+      end: function () {
+        const res = liveFullFloat(active, activeKey, drag);
+        FULL_FLOAT_ACTIVE = null;
+        if (res) {
+          active = res.el; activeKey = res.key;
+          last = clampFullFloat(active, last);
+          dragOffset(active, last);
+        }
+        if (activeKey) { FULL_FLOAT_POS[activeKey] = last; store.set('fullFloatPos', FULL_FLOAT_POS); }
+      }
+    };
+  }
+});
+function restoreFullFloat(el) {
+  if (el.hidden) return;
+  const k = fullFloatKey(el);
+  let p = k && FULL_FLOAT_POS[k];
+  if (FULL_FLOAT_ACTIVE && el.classList.contains('back-head')) {
+    const vw = fullFloatView(el);
+    if (ownsFullFloat(vw, FULL_FLOAT_ACTIVE) && !vw.querySelector(':scope > .chat-head:not([hidden])')) p = FULL_FLOAT_ACTIVE.last;
+  }
+  if (p) dragOffset(el, clampFullFloat(el, p));
+}
+function restoreFullFloatPos() {
+  stackFullFloats();
+  document.querySelectorAll(FULL_FLOAT_SEL).forEach(restoreFullFloat);
+}
+onRender(restoreFullFloatPos);
+treeMatch('.vw-page-full.page', restoreFullFloatPos, true);
+window.addEventListener('resize', restoreFullFloatPos);

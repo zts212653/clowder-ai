@@ -694,6 +694,7 @@ import {
 import { MEMBER_TIMEOUT_REASON, MemberOutputTimeout, type MemberTimeoutEvent } from './member-output-timeout.js';
 import type { TaskProgressItem, TaskProgressStatus, TaskProgressStore } from './TaskProgressStore.js';
 import { assertToolExecutionPolicySupported, normalizeToolExecutionPolicy } from './tool-execution-policy.js';
+import { createLifecycleTranscriptFilter } from './transcript-recording/lifecycle-refresh.js';
 import { findWindowsLiveOwner } from './WindowsJobStopRecovery.js';
 
 function usesAgyNativeCarrier(service: AgentService): boolean {
@@ -4537,12 +4538,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
     };
 
+    const keepInTranscript = createLifecycleTranscriptFilter();
     const recordTranscriptEvent = async (msg: AgentMessage) => {
-      // F24 Phase C: Record event to transcript buffer (best-effort)
+      // F24 Phase C: Record event to the active session transcript (best-effort)
       if (deps.transcriptWriter && deps.sessionChainStore) {
         try {
           const activeRec = await deps.sessionChainStore.getActive(catId, threadId, userId);
-          if (activeRec) {
+          if (activeRec && keepInTranscript(msg, activeRec.id)) {
             const sessInfo: TranscriptSessionInfo = {
               sessionId: activeRec.id,
               threadId,
