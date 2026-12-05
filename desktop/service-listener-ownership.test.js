@@ -69,6 +69,62 @@ function managerFor(apiPort, frontendPort, onStatus) {
 
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
+test('a non-Clowder API listener stays healthy while both replacement child services become ready on the same installation', async (t) => {
+  const http = require('node:http');
+  const { createNativeStartupRecovery } = require('./startup-state');
+  const { withRecoveryPorts } = require('./startup-port-recovery');
+  const external = http.createServer((_request, response) => response.end('external fixture'));
+  external.listen(0, '127.0.0.1');
+  await once(external, 'listening');
+  t.after(() => new Promise((resolve) => external.close(resolve)));
+  const runtime = {
+    apiPort: external.address().port,
+    frontendPort: await freePort(),
+    redisPort: await freePort(),
+    instanceRoot: root,
+  };
+  const first = managerFor(runtime.apiPort, runtime.frontendPort);
+  const conflict = await first.startAll().then(
+    () => assert.fail('external listener was accepted'),
+    (error) => error,
+  );
+  assert.deepEqual(conflict.conflictingPorts, ['apiPort']);
+  let argv;
+  const native = createNativeStartupRecovery({
+    runtime,
+    userDataRoot: root,
+    app: {
+      relaunch: ({ args }) => {
+        argv = args;
+      },
+      exit() {},
+    },
+  });
+  assert.equal(
+    await native.showFailure(conflict.message, conflict, await first.stopAll({ verifyExit: true })),
+    'relaunch',
+  );
+  const next = withRecoveryPorts(runtime, argv);
+  const manager = managerFor(next.apiPort, next.frontendPort);
+  const start = (name, port) =>
+    manager._startProcess(name, process.execPath, ['-e', fixture], {
+      cwd: install,
+      envOverrides: { FIXTURE_PORT: String(port) },
+    });
+  manager._startApi = async (_node, _dataRoot, signal) => {
+    start('api', next.apiPort);
+    return manager._waitForHttpReady(next.apiPort, 'API', signal);
+  };
+  manager._startNextJs = () => start('web', next.frontendPort);
+  t.after(() => manager.stopAll());
+  await manager.startAll();
+  manager.assertStartupProcessesRunning();
+  for (const port of [next.apiPort, next.frontendPort]) await assertForeignHealthy({ port }, install);
+  assert.equal(next.redisPort, runtime.redisPort);
+  assert.equal(next.instanceRoot, runtime.instanceRoot);
+  assert.equal(await (await fetch(`http://127.0.0.1:${runtime.apiPort}/health`)).text(), 'external fixture');
+});
+
 for (const services of [['API'], ['Web'], ['API', 'Web']]) {
   test(`rejects occupied ${services.join(' and ')} ports before starting children`, async (t) => {
     const foreign = await listener(t, root);
@@ -83,6 +139,11 @@ for (const services of [['API'], ['Web'], ['API', 'Web']]) {
     manager._startNextJs = () => {};
     if (!services.includes('Web')) manager._waitForHttpReady = async () => {};
     await assert.rejects(manager.startAll(), (error) => {
+      assert.equal(
+        error.conflictingPorts,
+        undefined,
+        'another identified desktop must never trigger automatic replacement',
+      );
       for (const service of services)
         assert.match(error.message, new RegExp(`${service} ${service === 'API' ? foreign.port : another.port}`));
       return true;

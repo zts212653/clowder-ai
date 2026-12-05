@@ -122,7 +122,8 @@ function Assert-ApiDesktopBundle {
         (Join-Path $ApiRoot 'dist/index.desktop.js'),
         (Join-Path $ApiRoot 'dist/agent-hooks/index.desktop.js'),
         (Join-Path $ApiRoot 'dist/.startup-read-ahead.json'),
-        (Join-Path $ApiRoot 'dist/desktop-bundle.json')
+        (Join-Path $ApiRoot 'dist/desktop-bundle.json'),
+        (Join-Path $ApiRoot 'dist/native/ClowderJobInterop.dll')
     )
     foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -136,7 +137,12 @@ function Assert-ApiDesktopBundle {
     if ($receipt.entry -ne 'dist/index.desktop.js' -or $receipt.agentHooks.entry -ne 'dist/agent-hooks/index.desktop.js') {
         throw "Desktop API bundle receipt does not name both optimized entries."
     }
-    Write-Ok "Desktop API bundle complete (optimized entry + startup manifest + installer hooks)"
+    $interop = 'dist/native/ClowderJobInterop.dll'
+    $interopHash = (Get-FileHash -LiteralPath (Join-Path $ApiRoot $interop) -Algorithm SHA256).Hash
+    if ($receipt.windowsJobInterop.asset -ne $interop -or $receipt.windowsJobInterop.sha256 -ne $interopHash) {
+        throw "Desktop API bundle receipt does not match $interop."
+    }
+    Write-Ok "Desktop API bundle complete (optimized entry + startup manifest + installer hooks + Windows Job interop)"
 }
 
 # Step 1: Build web app
@@ -502,12 +508,12 @@ foreach ($t in $archiveTargets) {
         if ($LASTEXITCODE -ne 0) { throw "Runtime archive failed: $($t.Name)" }
         if ($t.Name -eq 'deploy-api') {
             $entries = @(& (Join-Path $env:SystemRoot 'System32/tar.exe') -tzf $archivePath)
-            foreach ($requiredEntry in @('./dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json')) {
+            foreach ($requiredEntry in @('./dist/index.desktop.js', './dist/agent-hooks/index.desktop.js', './dist/.startup-read-ahead.json', './dist/native/ClowderJobInterop.dll')) {
                 if (-not ($entries -contains $requiredEntry) -and -not ($entries -contains $requiredEntry.TrimStart('./'))) {
                     throw "deploy-api archive missing required entry: $requiredEntry"
                 }
             }
-            Write-Ok "deploy-api archive contains optimized desktop entry and startup manifest"
+            Write-Ok "deploy-api archive contains optimized desktop entry, startup manifest and Windows Job interop"
         }
         continue
     }

@@ -1,5 +1,11 @@
 const PREPARE = 'desktop-interface-reload:prepare';
 
+function getLiveContents(window) {
+  if (!window || window.isDestroyed()) return null;
+  const contents = window.webContents;
+  return contents && !contents.isDestroyed() ? contents : null;
+}
+
 function prepareRenderer(contents, MessageChannelMain, timeoutMs) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannelMain();
@@ -47,7 +53,8 @@ function reloadRenderer(contents, timeoutMs, retryUrl) {
     contents.once('render-process-gone', lostPage);
     contents.once('destroyed', lostPage);
     try {
-      if (retryUrl && contents.getURL() !== retryUrl) void contents.loadURL(retryUrl).catch(lostPage);
+      if (retryUrl && (contents.isCrashed() || contents.getURL() !== retryUrl))
+        void contents.loadURL(retryUrl).catch(lostPage);
       else contents.reloadIgnoringCache();
     } catch {
       lostPage();
@@ -65,36 +72,46 @@ function createInterfaceReloadHandler({ dialog, MessageChannelMain, prepareTimeo
     busy: '输入或发送尚未完成。请完成当前操作，再重新加载。',
   };
   let inProgress = false;
-  const handle = async (window) => {
+  const handle = async (window, { rendererExited = false, reopenWindow } = {}) => {
     if (inProgress) return;
     inProgress = true;
     try {
-      if (!window || window.isDestroyed()) {
+      const contents = getLiveContents(window);
+      if (!contents && !reopenWindow) {
         await dialog.showMessageBox({ type: 'info', title, message: '当前没有可重新加载的 Clowder AI 窗口。' });
         return;
       }
-      const contents = window.webContents;
-      const url = contents.getURL();
-      const status = await prepareRenderer(contents, MessageChannelMain, prepareTimeoutMs);
-      if (window.isDestroyed()) return;
-      if (typeof status === 'string' && Object.hasOwn(blocked, status)) {
-        await dialog.showMessageBox(window, { type: 'info', title, message: blocked[status] });
-        return;
+      const url = contents?.getURL();
+      const crashed = rendererExited || contents?.isCrashed();
+      const showNativeDialog = (options) =>
+        !crashed && getLiveContents(window) ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+      if (contents || crashed) {
+        const status = crashed ? undefined : await prepareRenderer(contents, MessageChannelMain, prepareTimeoutMs);
+        if (!getLiveContents(window) && !reopenWindow) return;
+        if (typeof status === 'string' && Object.hasOwn(blocked, status)) {
+          await showNativeDialog({ type: 'info', title, message: blocked[status] });
+          return;
+        }
+        if (status !== 'ready') {
+          const { response } = await showNativeDialog({
+            type: 'warning',
+            title,
+            message: crashed ? 'Clowder AI 界面已停止运行。' : '无法确认界面里是否有未保存的内容。',
+            detail: '重新加载可能丢失文档修改、未发送的文字或附件。',
+            buttons: ['先不重载', '仍然重新加载'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (response !== 1) return;
+        }
       }
-      if (status !== 'ready') {
-        const { response } = await dialog.showMessageBox(window, {
-          type: 'warning',
-          title,
-          message: '无法确认界面里是否有未保存的内容。重新加载可能丢失文档修改、未发送的文字或附件。',
-          buttons: ['先不重载', '仍然重新加载'],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        if (response !== 1 || window.isDestroyed()) return;
-      }
-      let loaded = await reloadRenderer(contents, loadTimeoutMs);
-      while (!loaded && !window.isDestroyed()) {
-        const { response } = await dialog.showMessageBox(window, {
+      const reload = (retryUrl) => {
+        const liveContents = getLiveContents(window);
+        return liveContents ? reloadRenderer(liveContents, loadTimeoutMs, retryUrl) : reopenWindow?.();
+      };
+      let loaded = await reload(crashed ? url : undefined);
+      while (!loaded && (getLiveContents(window) || reopenWindow)) {
+        const { response } = await showNativeDialog({
           type: 'error',
           title,
           message: '界面重新加载失败。请稍后重试。',
@@ -102,8 +119,12 @@ function createInterfaceReloadHandler({ dialog, MessageChannelMain, prepareTimeo
           defaultId: 1,
           cancelId: 0,
         });
-        if (response !== 1 || window.isDestroyed()) return;
-        loaded = await reloadRenderer(contents, loadTimeoutMs, url);
+        if (response !== 1) return;
+        loaded = await reload(url);
+      }
+      if (loaded && rendererExited && getLiveContents(window)) {
+        window.show();
+        window.focus();
       }
     } finally {
       inProgress = false;
