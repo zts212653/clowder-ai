@@ -14,7 +14,11 @@ function sanitizeCliSupervisorExecArgv(execArgv: string[]): string[] {
       continue;
     }
     if (arg.startsWith('--env-file=') || arg.startsWith('--env-file-if-exists=')) continue;
-    safeArgs.push(arg);
+    if (arg === 'tsx' && execArgv[index - 1] === '--import') {
+      safeArgs.push(import.meta.resolve('tsx'));
+      continue;
+    }
+    safeArgs.push(arg === '--import=tsx' ? '--import=' + import.meta.resolve('tsx') : arg);
   }
   return safeArgs;
 }

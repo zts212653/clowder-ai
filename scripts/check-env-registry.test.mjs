@@ -31,6 +31,8 @@ const ALLOWLIST = new Map([
     'Host-owned shell guard handoff preserving the original Zsh startup root; not user configuration',
   ],
   ['PATH', 'OS-provided executable search path'],
+  ['TEMP', 'Windows OS temporary directory passed to managed native client processes'],
+  ['TMP', 'Windows OS temporary directory alias passed to managed native client processes'],
   ['TMPDIR', 'OS-provided temporary directory passed to the isolated AGY CLI; not an app setting'],
   ['Path', 'Windows OS-provided PATH alias; executable search input, not an app setting'],
   ['USER', 'OS-provided username'],

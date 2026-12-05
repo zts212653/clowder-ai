@@ -1,8 +1,10 @@
 /** #1208 concrete-carrier capability and authoritative-usage coverage. */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { retiredAgentExecutionFailure } from '../../dist/domains/cats/services/agents/registry/retired-agent-execution.js';
 import { AgentRouter } from '../../dist/domains/cats/services/agents/routing/AgentRouter.js';
 import { setupBundledA2AMember } from '../helpers/bundled-a2a-member-fixture.js';
+import { setupBundledKimiMember } from '../helpers/bundled-kimi-member-fixture.js';
 
 const { resolveAuthoritativeContextUsage } = await import(
   '../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js'
@@ -16,9 +18,7 @@ const [
   { ClaudeInteractivePtyCarrierService },
   { CodexAgentService },
   { AgyNativeAgentService },
-  { KimiAgentService },
   { OpenCodeAgentService },
-  { CatAgentService },
   { AcpAgentService },
 ] = await Promise.all([
   import('../../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'),
@@ -26,9 +26,7 @@ const [
   import('../../dist/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js'),
   import('../../dist/domains/cats/services/agents/providers/CodexAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'),
-  import('../fixtures/legacy/KimiAgentService.mjs'),
   import('../../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/catagent/CatAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js'),
 ]);
 
@@ -209,6 +207,29 @@ describe('#1208 concrete Client/carrier capability matrix', () => {
     assert.equal(capability.observesCompression, false);
   });
 
+  it('kimi/cli registers its actual carrier and leaves unreported context capability unavailable', async (t) => {
+    const { catId, service } = await setupBundledKimiMember(t);
+    const router = { services: { [catId]: service } };
+    assert.equal(AgentRouter.prototype.freshnessCarrierCapability.call(router, catId).carrier, 'kimi_stream_json');
+    const capability = AgentRouter.prototype.contextCapability.call(router, catId);
+    assert.equal(capability.usageTelemetry, 'unavailable');
+    assert.equal(capability.reportsRuntimeWindow, false);
+    assert.equal(capability.authoritativeUsage, false);
+    assert.equal(capability.nativeWindowControl, false);
+    assert.equal(capability.nativeCompressionControl, false);
+    assert.equal(capability.observesCompression, false);
+  });
+
+  it('a retired CatAgent has no routable context authority', () => {
+    assert.equal(retiredAgentExecutionFailure({ clientId: 'catagent' })?.code, 'AGENT_EXECUTION_RETIRED');
+    const capability = AgentRouter.prototype.contextCapability.call({ services: {} }, 'catagent');
+    assert.equal(capability.usageTelemetry, 'unavailable');
+    assert.equal(capability.authoritativeUsage, false);
+    assert.equal(capability.nativeWindowControl, false);
+    assert.equal(capability.nativeCompressionControl, false);
+    assert.equal(capability.observesCompression, false);
+  });
+
   const call = (Service, state = {}) => Service.prototype.contextCapability.call(state);
   const rows = [
     ['anthropic/print', call(ClaudeAgentService), 'available', true, false, false, true],
@@ -232,9 +253,7 @@ describe('#1208 concrete Client/carrier capability matrix', () => {
       true,
     ],
     ['google/agy_stream_json', call(AgyNativeAgentService), 'available', true, false, true, true],
-    ['kimi/cli', call(KimiAgentService), 'available', true, false, false, true],
     ['opencode/cli', call(OpenCodeAgentService), 'available', true, true, true, false],
-    ['catagent/direct', call(CatAgentService), 'available', true, false, false, false],
     [
       'generic/acp-before-usage',
       call(AcpAgentService, { providerName: 'acp', observedUsageUpdate: false }),

@@ -262,7 +262,7 @@ test('resolveCliSupervisorNodeArgs falls back to source ts file under tsx runtim
 
     const args = resolveCliSupervisorNodeArgs(pathToFileURL(cliSpawnPath).href, ['--import', 'tsx']);
 
-    assert.deepEqual(args, ['--import', 'tsx', supervisorPath]);
+    assert.deepEqual(args, ['--import', import.meta.resolve('tsx'), supervisorPath]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -288,9 +288,16 @@ test('resolveCliSupervisorNodeArgs drops API env-file execArgv from source ts fa
       '--env-file-if-exists',
       '.env.optional',
       '--trace-warnings',
+      '--import=tsx',
     ]);
 
-    assert.deepEqual(args, ['--import', 'tsx', '--trace-warnings', supervisorPath]);
+    assert.deepEqual(args, [
+      '--import',
+      import.meta.resolve('tsx'),
+      '--trace-warnings',
+      '--import=' + import.meta.resolve('tsx'),
+      supervisorPath,
+    ]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

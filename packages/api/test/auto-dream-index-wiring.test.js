@@ -60,16 +60,16 @@ describe('F255 production bootstrap wiring', () => {
 
   it('populates CatRegistry before F255 restores persisted cat-life projections', () => {
     const templateResolution = source.indexOf('const templatePath = resolveRuntimeCatTemplatePath();');
-    const catalogBootstrap = source.indexOf('const catConfig = bootstrapDefaultCatCatalog(templatePath);');
+    const catalogRead = source.indexOf('const catConfig = loadRuntimeCatConfig(templatePath);');
     const registryPopulation = source.indexOf('registerCatalogSnapshot(');
     const autoDreamBootstrap = source.indexOf('await bootstrapAutoDream({');
 
     assert.notEqual(templateResolution, -1, 'production startup must resolve its runtime template source');
-    assert.notEqual(catalogBootstrap, -1, 'production startup must bootstrap the catalog from that template');
+    assert.notEqual(catalogRead, -1, 'production startup must read the catalog from that template');
     assert.notEqual(registryPopulation, -1, 'production startup must populate CatRegistry');
     assert.notEqual(autoDreamBootstrap, -1, 'F255 bootstrap must remain discoverable');
-    assert.ok(templateResolution < catalogBootstrap, 'runtime template resolution must precede catalog bootstrap');
-    assert.ok(catalogBootstrap < registryPopulation, 'catalog bootstrap must precede CatRegistry population');
+    assert.ok(templateResolution < catalogRead, 'runtime template resolution must precede catalog read');
+    assert.ok(catalogRead < registryPopulation, 'catalog read must precede CatRegistry population');
     assert.ok(
       registryPopulation < autoDreamBootstrap,
       'persisted cat-life projections resolve their cat during F255 bootstrap, so CatRegistry must already be populated',

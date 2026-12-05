@@ -142,6 +142,7 @@ test('the registered-agent fallback accepts only an unbound ACP member', () => {
   const services = tree(fallback.body).filter((node) => ts.isReturnStatement(node) && node.expression);
   assert.equal(services.length, 1, 'only one service may be returned from the generic fallback');
   let service = services[0].expression;
+  while (ts.isParenthesizedExpression(service)) service = service.expression;
   if (ts.isBinaryExpression(service) && service.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
     assert.equal(service.right.getText(source), 'undefined');
     service = service.left;

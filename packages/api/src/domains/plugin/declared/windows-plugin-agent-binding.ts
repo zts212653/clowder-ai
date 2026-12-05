@@ -3,8 +3,8 @@ import type { CatConfig } from '@cat-cafe/shared';
 import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
 import type { AcpVariantConfig } from '@clowder-ai/agent-contract';
 import type { AgentRegistrationFailure } from '../../cats/services/agents/registry/AgentServiceUnavailableError.js';
+import { retiredAgentExecutionFailure } from '../../cats/services/agents/registry/retired-agent-execution.js';
 import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
-import { retiredAgentExecutionFailure } from '../../cats/services/agents/session-contract/retired-agent-execution.js';
 
 const firstPartyAgentNames = new Map([
   ['anthropic', 'Claude Code'],

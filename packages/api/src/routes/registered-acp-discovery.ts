@@ -5,7 +5,7 @@ import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
 import { type AgentAccessDetection, agentAccessDetectionSchema } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
-import { retiredAgentExecutionFailure } from '../domains/cats/services/agents/session-contract/retired-agent-execution.js';
+import { retiredAgentExecutionFailure } from '../domains/cats/services/agents/registry/retired-agent-execution.js';
 import { resolveRuntimeMemberSessionRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
 import { resolveDshSetupLaunch } from './dsh-setup-launch.js';

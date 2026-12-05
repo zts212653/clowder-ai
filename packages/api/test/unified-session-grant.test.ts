@@ -12,8 +12,11 @@ import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-
 import { BUNDLED_AGENT_DEFINITIONS } from '../src/domains/plugin/bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../src/domains/plugin/carrier/runtime-carrier.js';
 import { createAgentAdapterV2Access } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import {
+  agentAdapterDeclaration,
+  agentAdapterEntries,
+} from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
-import { agentAdapterDeclaration, agentAdapterEntries } from '../src/domains/plugin/declared/agent-adapter-contract.js';
 import { grantAgentAdapterNativeRuntime } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { createUnifiedSessionGrant } from '../src/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 import { matchesOfficialNativeSession } from '../src/domains/plugin/declared/agent-adapter-native/verified-native-session-behavior.js';

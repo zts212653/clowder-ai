@@ -26,7 +26,7 @@ import { saveSpan } from '../../../../../../utils/member-save-diagnostics.js';
 import { prepareWindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import type { AgentRegistrationFailure } from '../../registry/AgentServiceUnavailableError.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../../registry/AgentServiceUnavailableError.js';
-import { retiredAgentExecutionFailure } from '../../session-contract/retired-agent-execution.js';
+import { retiredAgentExecutionFailure } from '../../registry/retired-agent-execution.js';
 import { prepareDshSecretPatch, verifyDshSecretPatch } from '../dsh-secret-patch.js';
 import { ensureKimiSecretHooks } from '../kimi-secret-hooks.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../opencode-acp-spawn-config.js';

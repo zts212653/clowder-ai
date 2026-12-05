@@ -1,6 +1,6 @@
 import { type CatConfig, resolveNativeToolKey } from '@cat-cafe/shared';
 import type { AcpVariantConfig } from '@clowder-ai/agent-contract';
-import type { AgentRegistrationFailure } from '../registry/AgentServiceUnavailableError.js';
+import type { AgentRegistrationFailure } from './AgentServiceUnavailableError.js';
 
 /** Persisted retired role identities remain readable, but cannot own a new execution. */
 export function retiredAgentExecutionFailure(
