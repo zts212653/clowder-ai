@@ -18,9 +18,7 @@ writeFileSync(join(stubBinDir, 'kimi'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 writeFileSync(join(stubBinDir, 'kimi-cli'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
 process.env.PATH = `${stubBinDir}${delimiter}${process.env.PATH}`;
 
-const { KimiAgentService, resolveKimiEffortLevel } = await import(
-  '../dist/domains/cats/services/agents/providers/KimiAgentService.js'
-);
+const { KimiAgentService } = await import('../dist/domains/cats/services/agents/providers/KimiAgentService.js');
 const { invalidateCliCommand } = await import('../dist/utils/cli-resolve.js');
 const { captureMemberExecutionPreferences } = await import(
   '../dist/domains/cats/services/agents/providers/member-execution-preferences.js'
@@ -29,28 +27,6 @@ const { captureMemberExecutionPreferences } = await import(
 function createKimiAgentService(options = {}) {
   return new KimiAgentService({ l0CompilerFn: async () => 'OWNED-TEST-IDENTITY', ...options });
 }
-
-test('declared Kimi tiers reject an invalid saved preference and leave an inherited native default alone', () => {
-  const preferences = captureMemberExecutionPreferences(
-    'fixture',
-    { clientId: 'kimi', cli: { effort: 'xhigh' } },
-    'native/k3.1',
-  );
-  assert.throws(
-    () => resolveKimiEffortLevel('fixture', 'native/k3.1', undefined, preferences, ['low', 'high', 'max']),
-    /kimi_effort_unsupported:xhigh/,
-  );
-  assert.equal(
-    resolveKimiEffortLevel('fixture', 'native/k3.1', undefined, { configurationSource: 'native_tool' }, [
-      'low',
-      'high',
-      'max',
-    ]),
-    undefined,
-  );
-  assert.equal(resolveKimiEffortLevel('fixture', 'native/k3.1', undefined, preferences, null), null);
-  assert.equal(resolveKimiEffortLevel('fixture', 'native/k3.1', undefined, undefined, ['low', 'medium']), undefined);
-});
 
 function writeCapabilitiesConfig(projectRoot, capabilities) {
   mkdirSync(join(projectRoot, '.cat-cafe'), { recursive: true });

@@ -1,15 +1,7 @@
 /** Kimi Code service — native identity channel and stream-json replies. */
 
 import { readFileSync } from 'node:fs';
-import {
-  type CatId,
-  type CliEffortPreset,
-  catRegistry,
-  createCatId,
-  getCliEffortOptionsForProvider,
-  resolveCliEffortOverride,
-} from '@cat-cafe/shared';
-import { getCatEffort } from '../../../../../config/cat-config-loader.js';
+import { type CatId, catRegistry, createCatId } from '@cat-cafe/shared';
 import { getCatModel } from '../../../../../config/cat-models.js';
 import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
@@ -20,6 +12,7 @@ import { isCliError, isCliTimeout, isLivenessWarning, spawnCli } from '../../../
 import type { SpawnFn } from '../../../../../utils/cli-types.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../../../utils/kimi-cli-runtime.js';
 import { readKimiModelMetadata } from '../../../../../utils/kimi-model-metadata.js';
+import { resolveKimiEffortLevel } from '../../../../plugin/declared/agent-adapter-native/kimi-effort.js';
 import { CliRawArchive } from '../../session/CliRawArchive.js';
 import type {
   AgentFreshnessCarrierCapability,
@@ -71,38 +64,6 @@ import { ensureKimiSecretHooks } from './kimi-secret-hooks.js';
 import { compileL0ViaSubprocess } from './l0-compiler.js';
 
 const log = createModuleLogger('kimi-agent');
-
-/**
- * Resolve the invocation effort once for every Kimi carrier.
- * Passed to kimi-code via the KIMI_MODEL_THINKING_EFFORT env override (the
- * CLI's operational effort channel; bypasses support_efforts but cannot
- * re-enable thinking the user turned off).
- *
- * Declared model tiers take precedence over legacy name-based compatibility.
- * Null means no tier control; undefined leaves the native configuration alone.
- */
-export function resolveKimiEffortLevel(
-  catId: string,
-  effectiveModel: string | null | undefined,
-  override: CliEffortPreset | null | undefined,
-  preferences?: AgentServiceOptions['executionPreferences'],
-  declaredEfforts?: readonly string[] | null,
-): string | null | undefined {
-  if (declaredEfforts !== undefined) {
-    if (!declaredEfforts?.length) return null;
-    // Frozen platform defaults are not a member choice. With declared tiers,
-    // leave their resolution to the CLI instead of validating a synthesized high.
-    const memberEffort = preferences ? preferences.effort : catRegistry.tryGet(catId)?.config.cli?.effort?.trim();
-    const inherited = preferences?.effortSource === 'platform_default' ? undefined : memberEffort;
-    const selected = override && declaredEfforts.includes(override) ? override : inherited;
-    if (!selected) return undefined;
-    if (!declaredEfforts.includes(selected)) throw new Error(`kimi_effort_unsupported:${selected}`);
-    return selected;
-  }
-  if (!getCliEffortOptionsForProvider('kimi', effectiveModel)) return null;
-  const inherited = preferences?.effort ?? getCatEffort(catId, undefined, 'kimi', effectiveModel);
-  return resolveCliEffortOverride('kimi', effectiveModel, inherited, override).effective;
-}
 
 interface KimiAgentServiceOptions {
   catId?: CatId;

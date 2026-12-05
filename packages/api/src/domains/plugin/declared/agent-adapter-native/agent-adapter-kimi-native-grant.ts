@@ -15,7 +15,6 @@ import { readKimiModelMetadata } from '../../../../utils/kimi-model-metadata.js'
 import { sanitizeRawEvent } from '../../../cats/services/agents/providers/codex-audit-hooks.js';
 import { collectImageAccessDirectories } from '../../../cats/services/agents/providers/image-cli-bridge.js';
 import { extractTrustedImagePaths } from '../../../cats/services/agents/providers/image-paths.js';
-import { resolveKimiEffortLevel } from '../../../cats/services/agents/providers/KimiAgentService.js';
 import {
   buildApiKeyEnv,
   readKimiConfiguredModel,
@@ -47,6 +46,7 @@ import type { AgentService, AgentServiceOptions } from '../../../cats/services/t
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
+import { resolveKimiEffortLevel } from './kimi-effort.js';
 
 export function kimiNativeMemberPreparation(catId: CatId) {
   const nativePreparation = {

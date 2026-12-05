@@ -9,13 +9,13 @@ import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
-import { resolveKimiEffortLevel } from '../../../cats/services/agents/providers/KimiAgentService.js';
 import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-config.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
 import { prepareKimiAdapterAcpAccount, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
+import { resolveKimiEffortLevel } from './kimi-effort.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
