@@ -10,7 +10,17 @@ const catId = 'codex';
 const nativeId = '019a643b-2c83-7d82-81fc-b1b6498e2f8a';
 const messageId = 'previous-role-response';
 
-async function fixture(t, { eligible = true, busy = false, imported = false } = {}) {
+async function fixture(
+  t,
+  {
+    eligible = true,
+    busy = false,
+    imported = false,
+    recovery = false,
+    eventNative = nativeId,
+    failureContent = 'Ownership of the saved Codex OAuth history could not be verified',
+  } = {},
+) {
   const app = Fastify();
   t.after(() => app.close());
   const sessionChainStore = new SessionChainStore();
@@ -30,26 +40,78 @@ async function fixture(t, { eligible = true, busy = false, imported = false } = 
   let currentText = 'The owner and this Codex member already discussed the work to resume.';
   let checked = 0;
   const guards = [];
+  const errorText = 'Ownership of the saved Codex OAuth history could not be verified';
+  const source = {
+    id: 'original-input',
+    threadId,
+    userId: owner,
+    catId: null,
+    from: { kind: 'user', userId: owner },
+    mentions: [catId],
+    content: 'Original role task with exact constraints',
+    timestamp: 3,
+  };
+  const failed = {
+    id: 'failed-reply',
+    threadId,
+    userId: owner,
+    catId,
+    from: { kind: 'agent', catId },
+    content: failureContent,
+    timestamp: 4,
+    replyTo: source.id,
+    lifecycle: { kind: 'response', status: 'failed', inputMessageIds: [source.id] },
+    extra: { turnExecution: { executionKind: 'ordinary', invocationId: 'original-failed-turn' } },
+  };
+  const context = {
+    id: messageId,
+    threadId,
+    userId: owner,
+    catId,
+    content: currentText,
+    timestamp: 1,
+    lifecycle: { kind: 'response', status: 'completed' },
+  };
+  const emptyCompletion = { ...context, id: 'empty-completion', content: '   ', timestamp: 2 };
+  let accepted;
   await app.register(sessionChainRoutes, {
     sessionChainStore,
     threadStore: { get: async (id) => (id === threadId ? { id, createdBy: owner } : null) },
+    ...(recovery
+      ? {
+          transcriptReader: {
+            readInvocationEventsForSessions: async () =>
+              new Map([
+                [
+                  old.id,
+                  [
+                    { type: 'error', error: errorText, errorCode: 'failed' },
+                    { type: 'done', errorCode: 'failed' },
+                  ].map((event) => ({
+                    threadId,
+                    catId,
+                    sessionId: old.id,
+                    invocationId: 'original-failed-turn',
+                    cliSessionId: eventNative,
+                    event,
+                  })),
+                ],
+              ]),
+          },
+        }
+      : {}),
     messageStore: {
-      getById: async (id) =>
-        id === messageId
-          ? {
-              id,
-              threadId,
-              userId: owner,
-              catId,
-              content: currentText,
-              timestamp: 1,
-              lifecycle: { kind: 'response', status: 'completed' },
-            }
-          : null,
+      ...(recovery
+        ? { getByThread: () => [context, emptyCompletion, source, failed], getByIdempotencyKey: () => accepted }
+        : {}),
+      getById: async (id) => {
+        if (id === messageId) return { ...context, content: currentText };
+        return recovery ? ([emptyCompletion, source, failed].find((message) => message.id === id) ?? null) : null;
+      },
     },
     sessionSealer: {
       requestSeal: async ({ sessionId, reason }) => {
-        assert.equal(reason, 'manual');
+        assert.equal(reason, recovery ? 'codex_legacy_history_recovery:failed-reply' : 'manual');
         assert.equal(guards.at(-1), 'acquired');
         assert.equal(sessionId, old.id);
         return { accepted: Boolean(sessionChainStore.transitionToSealing(sessionId, reason)) };
@@ -99,6 +161,10 @@ async function fixture(t, { eligible = true, busy = false, imported = false } = 
     currentText += ' Changed after preview.';
   };
   return {
+    recover: () => request('POST', '/api/threads/' + threadId + '/codex-history-recovery/failed-reply', {}),
+    setAccepted: (value) => {
+      accepted = value;
+    },
     old,
     sessionChainStore,
     preview,
@@ -244,4 +310,41 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
     false,
     'a known binding cannot be sealed by migration',
   );
+});
+
+test('old Codex recovery skips an empty completion, preserves the original request and reuses its durable send', async (t) => {
+  const f = await fixture(t, { recovery: true });
+  const first = await f.recover();
+  assert.equal(first.statusCode, 200);
+  const ready = first.json();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.submission.threadId, threadId);
+  assert.deepEqual(ready.submission.confirmedTargetCats, [catId]);
+  assert.match(ready.submission.content, /The owner and this Codex member already discussed the work to resume/u);
+  assert.match(ready.submission.content, /Original role task with exact constraints/u);
+  const persisted = f.sessionChainStore.get(f.old.id);
+  assert.deepEqual([persisted.status, persisted.cliSessionId], ['sealed', nativeId]);
+  assert.deepEqual((await f.recover()).json(), ready, 'a lost seal reply must not cause a second archive');
+  f.setAccepted({ id: 'one-accepted-source' });
+  assert.deepEqual((await f.recover()).json(), {
+    status: 'accepted',
+    idempotencyKey: ready.submission.idempotencyKey,
+    sourceMessageId: 'one-accepted-source',
+  });
+});
+
+test('old Codex recovery refuses generic failures, inactive plugins, running roles, and mismatched native transcripts', async (t) => {
+  for (const [options, expected] of [
+    [{ failureContent: 'provider failed' }, 'CODEX_MIGRATION_UNAVAILABLE'],
+    [{ eligible: false }, 'CODEX_MIGRATION_UNAVAILABLE'],
+    [{ busy: true }, 'SESSION_ACTIVE_INVOCATION'],
+    [{ imported: true }, 'CODEX_MIGRATION_UNAVAILABLE'],
+    [{ eventNative: '019a643b-2c83-7d82-81fc-b1b6498e2f8b' }, 'CODEX_MIGRATION_UNAVAILABLE'],
+  ]) {
+    const f = await fixture(t, { recovery: true, ...options });
+    const result = await f.recover();
+    assert.equal(result.statusCode, 409);
+    assert.equal(result.json().code, expected);
+    assert.equal(f.sessionChainStore.get(f.old.id).status, 'active');
+  }
 });
