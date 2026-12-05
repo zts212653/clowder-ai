@@ -25,6 +25,7 @@ import { filterRecallEvents } from '@/hooks/recall-tool-events';
 import type { CatData } from '@/hooks/useCatData';
 import type { RoutingPreviewState } from '@/hooks/useRoutingPreview';
 import rawTips from '@/lib/capability-tips.seed.json';
+import { dshModelLabel } from '@/lib/dsh-model-label';
 import type { ChatMessage, QueueEntry, Thread, ToolEvent } from '@/stores/chat-types';
 import { type CloudRecoveryBinding, cloudRecoveryView } from './cloud-models';
 import { deliveryView, supplementView } from './delivery-models';
@@ -561,6 +562,8 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
       avatarPath: cat.avatar,
       color: cat.color,
       model: cat.defaultModel,
+      // A DSH member stores an opaque [provider, model] ACP route; the card must not print that tuple.
+      modelLabel: dshModelLabel(cat.defaultModel),
       role: cat.roleDescription,
       breed: cat.breedDisplayName ?? '',
     }));
@@ -575,6 +578,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
           avatarPath: '',
           color: { primary: '', secondary: '' },
           model: '',
+          modelLabel: '',
           role: '',
           breed: '',
         });
@@ -1262,6 +1266,7 @@ export function chatModels(data: ChatData, ui: ChatUiState, input?: ChatProjecti
               who: member.id,
               rows: [{ who: member.id, name: member.name, breed: member.breed, handle: member.handle }],
               model: member.model,
+              modelLabel: member.modelLabel,
               role: member.role,
             }
           : null;

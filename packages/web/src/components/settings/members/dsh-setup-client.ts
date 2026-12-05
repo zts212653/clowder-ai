@@ -1,5 +1,8 @@
 import { apiFetch } from '@/utils/api-client';
 
+// Native Desktop inspection and preparation can exceed the shared mutation deadline.
+export const DSH_SETUP_TIMEOUT_MS = 90_000;
+
 export interface DshInspection {
   revision: string;
   provider?: string;
@@ -25,11 +28,15 @@ export async function dshSetupRequest<T>(action: 'inspect' | 'prepare', body: Re
   const reading = key ? pendingInspections.get(key) : undefined;
   if (reading) return reading as Promise<T>;
   const request = (async () => {
-    const response = await apiFetch(`/api/cats/dsh-setup/${action}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    const response = await apiFetch(
+      `/api/cats/dsh-setup/${action}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS },
+    );
     const data = await response.json();
     if (!response.ok) throw Error(data.error || 'dsh_setup_unavailable');
     return data as T;

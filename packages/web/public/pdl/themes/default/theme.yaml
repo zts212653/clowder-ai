@@ -5221,6 +5221,7 @@ pdl:
           act: accSwitch
           args:
             k: "@id"
+            nativeIdentity: "@nativeIdentity"
           why:
             of: "@using"
             map:
@@ -6156,6 +6157,20 @@ pdl:
                       items:
                         $frag: ADD_ACCOUNT_ITEMS
               - kind: field
+                label: t:memberForm.fields.pluginClient
+                id: f-runtime
+                control:
+                  type: select
+                  id: f-runtime
+                  value: $.form.runtimeChoice
+                  change: memberRuntime
+                  options:
+                    - from: $.form.pluginRuntimes
+                      item:
+                        v: "@id"
+                        label: "@label"
+                when: $.form.hasPluginRuntimes
+              - kind: field
                 label: t:common.source
                 control:
                   type: text
@@ -6281,7 +6296,7 @@ pdl:
                     when: $.form.invalid.agyDirs
                 when: $.form.active.agyDirs
               - kind: field
-                label: t:memberForm.runtime.executionApproval
+                label: $.form.approval.label
                 id: f-executionApproval
                 control:
                   type: select
@@ -6290,13 +6305,9 @@ pdl:
                   change: md
                   args:
                     k: executionApproval
-                  options:
-                    - v: auto
-                      label: t:memberForm.runtime.auto
-                    - v: ask_user
-                      label: t:memberForm.runtime.ask_user
+                  options: $.form.approval.options
                 when: $.form.active.executionApproval
-                help: t:memberForm.runtime.executionApprovalHelp
+                help: $.form.approval.help
               - kind: field
                 label: t:market.detail.launchCommand
                 id: f-acpCmd
@@ -6381,7 +6392,8 @@ pdl:
                 control:
                   - type: input
                     id: f-model
-                    value: $.form.d.model
+                    value: $.form.modelDisplay
+                    curValue: $.form.d.model
                     input: md
                     change: md
                     args:
@@ -6425,7 +6437,9 @@ pdl:
                           map:
                             $frag: MEMBER_MODEL_SOURCE
                         - $.form.preferences.catalog.defaultModelLabel
-                    when: $.form.preferences.catalog.defaultModelLabel
+                    when:
+                      - $.form.preferences.catalog.defaultModelLabel
+                      - "!$.form.d.model"
                   - text: $.form.dshSetupError
                     tone: danger
                     when: $.form.dshSetupError
@@ -7325,6 +7339,10 @@ pdl:
                             $frag: MEMBER_MODEL_SOURCE
                         - $.form.preferences.effortLabel
                     when: $.form.preferences.effortLabel
+                  - text: t:memberForm.runtime.effortUnset
+                    when:
+                      - $.form.preferences.effortUnset
+                      - "!$.form.preferences.effortLabel"
                   - text: t:memberForm.runtime.invalidEffort
                     tone: danger
                     when: $.form.preferences.invalidEffort
@@ -7358,6 +7376,25 @@ pdl:
                         "false": ""
                         _: $.form.astra
                 when: $.form.speedOn
+              - kind: field
+                label: t:threadSettings.speed
+                id: f-speed-unreported
+                control:
+                  type: text
+                  variant: meta
+                  text: t:memberForm.runtime.fastUnreported
+                when: $.form.speedUnreported
+              - kind: field
+                label: t:threadSettings.speed
+                id: f-speed-reported
+                control:
+                  type: text
+                  id: f-speed-reported
+                  variant: value
+                  text: $.form.speedReportedLabel
+                foot:
+                  - text: t:memberForm.runtime.fastReadOnly
+                when: $.form.speedReported
               - kind: field
                 label: t:memberForm.fields.extraCliArguments
                 help: t:memberForm.fields.extraCliArgumentsHelp
@@ -11451,9 +11488,12 @@ pdl:
               sep: " · "
         - type: text
           parts:
+            - text: $.modelLabel
+              variant: meta
+              when: $.modelLabel
             - text: $.model
               variant: meta
-          when: $.model
+              when: "!$.modelLabel"
         - type: text
           parts:
             - text: $.role
@@ -25854,7 +25894,7 @@ pdl:
               - text: $.breed
               - text: $.id
                 mono: true
-              - text: $.model
+              - text: $.modelLabel
               - control:
                   type: status
                   tone: warn
@@ -25967,6 +26007,7 @@ pdl:
         act: accSwitch
         args:
           k: $.id
+          retry: true
       blocks:
         - type: list
           label: t:runtime.affected
@@ -34893,8 +34934,38 @@ pdl:
           variant: meta
           when: "!@renaming"
       sub:
+        - text:
+            t: accounts.sources.count
+            args:
+              - "@sourceCount"
+          when: "@sources"
+        - text:
+            t: accounts.sources.kind
+            args:
+              - "@selectedSource.sourceKind"
+          when: "@selectedSource"
+        - text:
+            t: accounts.sources.kind
+            args:
+              - "@sourceKind"
+          when: "@sourceKind"
+        - text: t:accounts.sources.unconfirmed
+          when: "@identityUnconfirmed"
+        - text: t:accounts.quotaIdentityChanged
+          when: "@selectedSource.quotaIdentityChanged"
+        - text:
+            t: accounts.quotaFailure
+            args:
+              - "@selectedSource.quotaData.fail"
+          when: "@selectedSource.quotaData.fail"
         - control:
             $frag: ACCOUNT_QUOTA
+          when: "!@hideInlineQuota"
+        - text:
+            t: accounts.quotaFailure
+            args:
+              - "@quotaData.fail"
+          when: "@hideInlineQuota"
         - text:
             of: "@agyState"
             map:
@@ -34956,13 +35027,17 @@ pdl:
               expired: ""
               login: ""
               conflict: ""
+              identity_changed: t:accounts.sources.identityChanged
+              not_prepared: t:accounts.sources.notPrepared
+              unreadable: t:accounts.sources.unknown
               _: "@state"
           when:
-            of:
-              $frag: ACCOUNT_EXCEPTION
-            map:
-              "true": false
-              _: true
+            - "!@sources"
+            - of:
+                $frag: ACCOUNT_EXCEPTION
+              map:
+                "true": false
+                _: true
       cols:
         - v:
             - text: "@usersCount"
@@ -34987,8 +35062,13 @@ pdl:
           _: "@open"
       moreWhen: "@open"
       more:
+        - type: list
+          inline: true
+          from: "@sources"
+          row: accounts.account
+          when: "@sources"
         - type: settings
-          when: "@open"
+          when: "!@sources"
           rows:
             - label: t:accounts.detail.label
               ctls:
@@ -35093,9 +35173,15 @@ pdl:
                 - $frag: ACCOUNT_QUOTA
                 - type: text
                   variant: value
-                  text:
-                    of: "@quotaData.at"
-                    fmt: hm
+                  parts:
+                    - text:
+                        of: "@quotaData.fail"
+                        map:
+                          "": t:accounts.sources.observed
+                          _: t:accounts.sources.lastReading
+                    - text:
+                        of: "@quotaData.at"
+                        fmt: stamp
                   faint: true
                   num: true
                   when: "@quotaData.hasAt"
@@ -35120,10 +35206,16 @@ pdl:
                   - "@builtin"
               ctls:
                 - type: button
-                  label: t:accounts.switchTo
+                  label:
+                    of: "@sourceKind"
+                    map:
+                      managed: t:accounts.sources.use
+                      native: t:accounts.sources.use
+                      _: t:accounts.switchTo
                   act: accSwitch
                   args:
                     k: "@id"
+                    nativeIdentity: "@nativeIdentity"
                   when: "@canSwitch"
                 - type: button
                   label: t:accounts.resolve

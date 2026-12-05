@@ -2743,6 +2743,7 @@ pdl:
                             act: accSwitch
                             args:
                               k: "@id"
+                              nativeIdentity: "@nativeIdentity"
                             why:
                               of: "@using"
                               map:
@@ -2777,6 +2778,7 @@ pdl:
                       act: accSwitch
                       args:
                         k: "@id"
+                        nativeIdentity: "@nativeIdentity"
                     when: "@canSwitch"
                   - type: component
                     use: v2Action
@@ -6363,6 +6365,10 @@ pdl:
                                     account_config: t:memberForm.runtime.source.account_config
                                 - $.form.preferences.effortLabel
                             when: $.form.preferences.effortLabel
+                          - text: t:memberForm.runtime.effortUnset
+                            when:
+                              - $.form.preferences.effortUnset
+                              - "!$.form.preferences.effortLabel"
                           - text: t:memberForm.runtime.invalidEffort
                             tone: danger
                             when: $.form.preferences.invalidEffort
@@ -6398,6 +6404,25 @@ pdl:
                                 "false": ""
                                 _: $.form.astra
                         when: $.form.speedOn
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-unreported
+                        control:
+                          - type: text
+                            variant: meta
+                            text: t:memberForm.runtime.fastUnreported
+                        when: $.form.speedUnreported
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-reported
+                        control:
+                          - type: text
+                            id: f-speed-reported
+                            variant: value
+                            text: $.form.speedReportedLabel
+                        foot:
+                          - text: t:memberForm.runtime.fastReadOnly
+                        when: $.form.speedReported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -6703,6 +6728,10 @@ pdl:
                                     account_config: t:memberForm.runtime.source.account_config
                                 - $.form.preferences.effortLabel
                             when: $.form.preferences.effortLabel
+                          - text: t:memberForm.runtime.effortUnset
+                            when:
+                              - $.form.preferences.effortUnset
+                              - "!$.form.preferences.effortLabel"
                           - text: t:memberForm.runtime.invalidEffort
                             tone: danger
                             when: $.form.preferences.invalidEffort
@@ -6738,6 +6767,25 @@ pdl:
                                 "false": ""
                                 _: $.form.astra
                         when: $.form.speedOn
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-unreported
+                        control:
+                          - type: text
+                            variant: meta
+                            text: t:memberForm.runtime.fastUnreported
+                        when: $.form.speedUnreported
+                      - kind: field
+                        label: t:threadSettings.speed
+                        id: f-speed-reported
+                        control:
+                          - type: text
+                            id: f-speed-reported
+                            variant: value
+                            text: $.form.speedReportedLabel
+                        foot:
+                          - text: t:memberForm.runtime.fastReadOnly
+                        when: $.form.speedReported
                       - kind: field
                         label: t:memberForm.fields.extraCliArguments
                         help: t:memberForm.fields.extraCliArgumentsHelp
@@ -7610,6 +7658,22 @@ pdl:
                       v: key
                   - scope: t:accounts.create.localLoginHelp
       - kind: field
+        label: t:memberForm.fields.pluginClient
+        id: f-runtime
+        control:
+          type: component
+          use: v2Select
+          props:
+            id: f-runtime
+            value: $.form.runtimeChoice
+            change: memberRuntime
+            options:
+              - from: $.form.pluginRuntimes
+                item:
+                  v: "@id"
+                  label: "@label"
+        when: $.form.hasPluginRuntimes
+      - kind: field
         label: t:common.source
         control:
           type: component
@@ -7749,7 +7813,7 @@ pdl:
             when: $.form.invalid.agyDirs
         when: $.form.active.agyDirs
       - kind: field
-        label: t:memberForm.runtime.executionApproval
+        label: $.form.approval.label
         id: f-executionApproval
         control:
           type: component
@@ -7760,13 +7824,9 @@ pdl:
             change: md
             args:
               k: executionApproval
-            options:
-              - v: auto
-                label: t:memberForm.runtime.auto
-              - v: ask_user
-                label: t:memberForm.runtime.ask_user
+            options: $.form.approval.options
         when: $.form.active.executionApproval
-        help: t:memberForm.runtime.executionApprovalHelp
+        help: $.form.approval.help
       - kind: field
         label: t:market.detail.launchCommand
         id: f-acpCmd
@@ -7861,7 +7921,8 @@ pdl:
             use: v2Input
             props:
               id: f-model
-              value: $.form.d.model
+              value: $.form.modelDisplay
+              curValue: $.form.d.model
               input: md
               change: md
               args:
@@ -7911,7 +7972,9 @@ pdl:
                     tool_config: t:memberForm.runtime.source.tool_config
                     account_config: t:memberForm.runtime.source.account_config
                 - $.form.preferences.catalog.defaultModelLabel
-            when: $.form.preferences.catalog.defaultModelLabel
+            when:
+              - $.form.preferences.catalog.defaultModelLabel
+              - "!$.form.d.model"
           - text: $.form.dshSetupError
             tone: danger
             when: $.form.dshSetupError
@@ -12351,7 +12414,7 @@ pdl:
           use: v2Text
           props:
             parts:
-              - text: $.model
+              - text: $.modelLabel
                 variant: meta
           when: $.model
         - type: component
@@ -23614,6 +23677,7 @@ pdl:
         act: accSwitch
         args:
           k: $.id
+          retry: true
       blocks:
         - type: component
           use: v2List

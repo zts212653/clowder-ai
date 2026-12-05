@@ -1,12 +1,37 @@
+import { createHash } from 'node:crypto';
 import { providerRequiresThreadWorkspace } from '../../../../../config/account-resolver.js';
 import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
 import { resolvePersistentProjectPathDetailed } from '../../../../../utils/persistent-project-path.js';
 import { resolveBootcampWorkspaceRoot } from '../../bootcamp/workspace-root.js';
-import type { IThreadStore, Thread } from '../../stores/ports/ThreadStore.js';
+import { DEFAULT_THREAD_ID, type IThreadStore, type Thread } from '../../stores/ports/ThreadStore.js';
 import type { AgentService } from '../../types.js';
 import { AgyNativeAgentService } from '../providers/agy-native/AgyNativeAgentService.js';
 import { canUseDefaultThreadWorkspace, resolveDefaultThreadWorkspace } from './default-thread-workspace.js';
 import { preflightRace } from './invoke-helpers.js';
+
+export function defaultWorkspaceNotice(input: {
+  workingDirectory: string;
+  threadId: string;
+  userId: string;
+  sourceMessageId?: string;
+}) {
+  const { workingDirectory, threadId, userId, sourceMessageId } = input;
+  const timestamp = Date.now();
+  const content = threadId === DEFAULT_THREAD_ID ? '本次使用默认工作区。' : `本次使用默认工作区：${workingDirectory}`;
+  if (!sourceMessageId) return { type: 'system_info' as const, content, timestamp };
+
+  const key = createHash('sha256')
+    .update(JSON.stringify([userId, sourceMessageId, workingDirectory]))
+    .digest('hex');
+  return {
+    type: 'system_info' as const,
+    content: JSON.stringify({
+      type: 'default_workspace',
+      notice: { id: `default-workspace:${key}`, content, timestamp },
+    }),
+    timestamp,
+  };
+}
 
 export function requiresAgyThreadWorkspace(service: AgentService): boolean {
   const carrier = service.freshnessCarrierCapability?.().carrier;

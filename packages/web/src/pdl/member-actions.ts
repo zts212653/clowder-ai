@@ -32,7 +32,11 @@ import {
   toStrategyForm,
 } from '@/components/hub-cat-editor.model';
 import type { CatStrategyEntry } from '@/components/hub-strategy-types';
-import { type DshInspection, dshSetupRequest } from '@/components/settings/members/dsh-setup-client';
+import {
+  DSH_SETUP_TIMEOUT_MS,
+  type DshInspection,
+  dshSetupRequest,
+} from '@/components/settings/members/dsh-setup-client';
 import {
   type MemberDraft,
   persistMemberDraft,
@@ -42,8 +46,9 @@ import {
 import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import { memberRuntimeTools } from '@/components/settings/members/member-runtime-tools';
 import { saveMemberExtras } from '@/components/settings/members/member-save-extras';
-import { saveMemberRecord } from '@/components/settings/members/member-save-record';
+import { MEMBER_WRITE_TIMEOUT_MS, saveMemberRecord } from '@/components/settings/members/member-save-record';
 import { prepareNativeMember } from '@/components/settings/members/prepare-native-member';
+import { readMemberRuntimes } from '@/components/settings/members/read-member-runtimes';
 import type { MemberCatalog } from '@/components/settings/members/useRuntimeCatalog';
 import { agentClientConfigurationError } from '@/components/settings/plugin-manager/PluginAgentClientsField';
 import { configurationRequest } from '@/components/settings/plugin-manager/plugin-manager-live-api';
@@ -170,7 +175,7 @@ export async function readMemberSettings() {
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ config: ConfigData }>('/api/config'),
     request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-    request<{ runtimes: RuntimeChoice[] }>('/api/cats/native-runtimes'),
+    readMemberRuntimes().catch(() => []),
     request<{ libraries: AgentClientLibrary[] }>('/api/agent-providers'),
     // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
     request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
@@ -185,9 +190,14 @@ export async function readMemberSettings() {
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
-    runtimes: memberRuntimeTools(discovered.runtimes, libraries.libraries).map((runtime) => ({
+    runtimes: memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
       ...runtime,
-      ...(runtime.dshDesktop ? { discoveredId: discovered.runtimes.find((item) => item.dshDesktop)?.id } : {}),
+      ...(runtime.dshDesktop
+        ? {
+            discoveredId:
+              runtime.acp?.agentProvider ?? discovered.find((item) => item.dshDesktop && !item.acp?.agentProvider)?.id,
+          }
+        : {}),
       acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
       form: runtimeDefaults(runtime),
     })),
@@ -211,11 +221,11 @@ export async function saveMemberStrategy(catId: string, form: StrategyFormState)
 }
 
 export async function runMemberProviderSetup(op: string, body: string) {
-  const response = await apiFetch(`/api/cats/dsh-setup/${op}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-  });
+  const response = await apiFetch(
+    `/api/cats/dsh-setup/${op}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
+    op === 'inspect' || op === 'prepare' ? { mutationTimeoutMs: DSH_SETUP_TIMEOUT_MS } : undefined,
+  );
   const receipt = await response.json();
   if (!response.ok) throw Object.assign(new Error(receipt.error), { profiles: receipt.profiles });
   return op === 'prepare'
@@ -294,15 +304,19 @@ export function prepareNativePartner(partner: NativePartner) {
 }
 
 export async function createNativeMember(partner: NativePartner, journeyId: string) {
-  const receipt = await request<{ cat: CatData }>('/api/cats', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Cat-Cafe-Onboarding-Journey': journeyId,
-      'Idempotency-Key': `onboarding:${journeyId}:cat:${partner.creationRequestKey}`,
+  const receipt = await request<{ cat: CatData }>(
+    '/api/cats',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Cat-Cafe-Onboarding-Journey': journeyId,
+        'Idempotency-Key': `onboarding:${journeyId}:cat:${partner.creationRequestKey}`,
+      },
+      body: JSON.stringify(buildNativeCreationPayload(partner.creationForm ?? partner.form)),
     },
-    body: JSON.stringify(buildNativeCreationPayload(partner.creationForm ?? partner.form)),
-  });
+    { mutationTimeoutMs: MEMBER_WRITE_TIMEOUT_MS },
+  );
   await refreshCatsNow();
   return receipt.cat;
 }

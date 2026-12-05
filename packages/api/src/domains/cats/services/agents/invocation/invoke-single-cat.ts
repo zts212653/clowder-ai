@@ -14,7 +14,7 @@ import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { deepFreeze, type FrozenExecutionBinding, freezeExecutionAccountBinding } from './execution-account-binding.js';
-import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
+import { defaultWorkspaceNotice, freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
 import { captureHostExecutionBoundary, changedHostExecutionBoundary } from './host-execution-boundary.js';
 import { findSleepInterruption } from './host-sleep/HostSleepEvidence.js';
 import { InvocationServiceScope } from './invocation-service-scope.js';
@@ -3204,22 +3204,30 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const { workingDirectory, threadProjectPath } = frozenExecutionBinding.workspace;
     const hostExecutionBoundary = frozenExecutionBinding.hostExecutionBoundary;
     if (deps.sessionChainStore && !hostExecutionBoundary) throw new Error('execution_boundary_missing');
-    if (frozenExecutionBinding.workspace.usesDefaultWorkspace)
-      yield { type: 'system_info', catId, content: `本次使用默认工作区：${workingDirectory}`, timestamp: Date.now() };
+    if (frozenExecutionBinding.workspace.usesDefaultWorkspace && workingDirectory)
+      yield {
+        catId,
+        ...defaultWorkspaceNotice({
+          workingDirectory,
+          threadId,
+          userId,
+          sourceMessageId: originTriggerMessageId,
+        }),
+      };
     if (threadStore) {
       const thread = frozenExecutionBinding.workspace.thread;
       if (thread) {
-        if (
-          !isScopedMember &&
-          threadId !== DEFAULT_THREAD_ID &&
-          !thread.systemKind &&
-          thread.titleSource === 'temporary'
-        ) {
-          firstReplyNamingInstruction =
-            '这条对话尚未起名。如果只是寒暄，或还看不出用户要做什么，保留临时标题，直接回复，无需为了起名查找或调用工具。' +
-            '等到任务明确的那一轮，再调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。' +
-            '本轮还有必要的工具调用时，把起名和它们放在同一批发出。若要先查找命名工具，把查找和本来就要发出的调用一起做。' +
-            '用户自己填过或改过的名字会受保护；猫只起一次名。';
+        if (!isScopedMember && threadId !== DEFAULT_THREAD_ID && !thread.systemKind) {
+          if (thread.titleSource === 'temporary') {
+            firstReplyNamingInstruction =
+              '这条对话尚未起名。如果只是寒暄，或还看不出用户要做什么，保留临时标题，直接回复，无需为了起名查找或调用工具。' +
+              '等到任务明确的那一轮，再调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。' +
+              '本轮还有必要的工具调用时，把起名和它们放在同一批发出。若要先查找命名工具，把查找和本来就要发出的调用一起做。' +
+              '默认命名只执行一次，用户自己填过或改过的名字会受保护。';
+          } else if (thread.titleSource === 'cat') {
+            firstReplyNamingInstruction =
+              '这条对话由猫猫起名。任务阶段、关联 issue/PR 或重点实质变化时，可用 cat_cafe_set_thread_metadata 的 title 和 titleIntent=update 更新标题。';
+          }
         }
         if (thread.createdAt) threadCreatedAt = thread.createdAt;
         // #836: Reborn session strategy — force new session every invocation.

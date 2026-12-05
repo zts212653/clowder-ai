@@ -61,12 +61,17 @@ A.selToggle = function (d, el) {
 const COMBO = {};
 A.comboOpen = function (d, el) {
   const input = document.getElementById(d.for); if (!input) return;
-  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === input.value }; }) }; menuAnchor(el);
+  const cur = input.dataset.cur != null ? input.dataset.cur : input.value;   /* 显示值可以和候选值不同，当前选择由 data-cur 记 */
+  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor(el);
   render(true);
 };
 A.comboPick = function (d) {
   const input = document.getElementById(d.for); S.menu = null; if (!input) { render(true); return; }
-  input.value = d.v; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+  /* 第一个事件可能重绘输入框并显示标签，两个事件都要携带候选值。 */
+  const options = { bubbles: true, detail: { comboValue: d.v } };
+  input.value = d.v;
+  input.dispatchEvent(new CustomEvent('input', options));
+  input.dispatchEvent(new CustomEvent('change', options));
   render(true);
 };
 INPUTS.menuQ = function (e) { if (S.menu) { S.menu.q = e.target.value; render(true); } };
