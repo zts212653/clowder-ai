@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, stat, statfs } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { assertMemoryEvidenceLayout } from '@clowder-ai/plugin-memory-contract/evidence-layout';
 import Database from 'better-sqlite3';
@@ -28,8 +28,7 @@ export async function prepareLegacyEvidenceDatabase(dbPath: string): Promise<Dat
     if (version != null && version >= CURRENT_SCHEMA_VERSION) assertMemoryEvidenceLayout(db, 'host');
 
     if (version != null && version < CURRENT_SCHEMA_VERSION && dbPath !== ':memory:') {
-      const backupDir = await mkdtemp(join(dirname(dbPath), '.legacy-evidence-backup-'));
-      await db.backup(join(backupDir, basename(dbPath)));
+      await backupDatabases('.legacy-evidence-backup-', db);
     }
     db.exec(PRAGMA_SETUP);
     if (version == null || version < CURRENT_SCHEMA_VERSION) {
@@ -44,6 +43,32 @@ export async function prepareLegacyEvidenceDatabase(dbPath: string): Promise<Dat
     db.close();
     throw error;
   }
+}
+
+async function backupDatabases(
+  prefix: string,
+  first: Database.Database,
+  ...others: Database.Database[]
+): Promise<void> {
+  const directory = dirname(first.name);
+  const databases = [first, ...others];
+  const required = databases.reduce((bytes, db) => {
+    const pages = BigInt(db.pragma('page_count', { simple: true }) as number);
+    const pageSize = BigInt(db.pragma('page_size', { simple: true }) as number);
+    return bytes + pages * pageSize;
+  }, 0n);
+  const space = await statfs(directory, { bigint: true });
+  const available = space.bavail * space.bsize;
+  if (available < required) {
+    throw new Error(`SQLite backup in ${directory} needs ${required} bytes, but only ${available} are available.`);
+  }
+  const backupDir = await mkdtemp(join(directory, prefix));
+  const start = performance.now();
+  console.info(`Backing up ${databases.length} SQLite database(s) to ${backupDir} (${required} bytes).`);
+  for (const db of databases) {
+    await db.backup(join(backupDir, basename(db.name)));
+  }
+  console.info(`SQLite backup completed in ${Math.round(performance.now() - start)} ms at ${backupDir}.`);
 }
 
 const schedulerTables = [
@@ -143,18 +168,18 @@ function assertSchedulerBaseline(
   // An older sidecar can establish a baseline only if both copies still agree.
   if (actual !== (expected ?? schedulerFingerprint(scheduler))) {
     throw new Error(
-      'Scheduler copies diverged or have no verified baseline. Preserve both databases and reconcile before starting or rolling back the Host.',
+      'Scheduler copies diverged or have no verified baseline. Preserve both databases. For a known early split, run the stopped Host downgrade command with --legacy-baseline <pre-split snapshot>.',
     );
   }
   if (expected === null)
     scheduler.prepare('UPDATE host_scheduler_layout SET legacy_fingerprint = ? WHERE id = 1').run(actual);
 }
 
-function copySchedulerTables(source: Database.Database, target: Database.Database): void {
-  const placeholders = schedulerTables.map(() => '?').join(', ');
+function copySchedulerTables(source: Database.Database, target: Database.Database, tables = schedulerTables): void {
+  const placeholders = tables.map(() => '?').join(', ');
   const objects = source
     .prepare(`SELECT type, name, sql FROM sqlite_schema WHERE tbl_name IN (${placeholders}) AND sql IS NOT NULL`)
-    .all(...schedulerTables) as { type: string; name: string; sql: string }[];
+    .all(...tables) as { type: string; name: string; sql: string }[];
   for (const { name, sql } of objects.filter(({ type }) => type === 'table')) {
     target.exec(sql);
     // All names come from the fixed Host-owned table list.
@@ -167,14 +192,70 @@ function copySchedulerTables(source: Database.Database, target: Database.Databas
     for (const row of rows.iterate()) insert.run(...(row as unknown[]));
   }
   // Preserve run IDs when the newest rows of the legacy ledger were removed.
-  target.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${placeholders})`).run(...schedulerTables);
+  target.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${placeholders})`).run(...tables);
   const sequences = source
     .prepare(`SELECT name, seq FROM sqlite_sequence WHERE name IN (${placeholders})`)
     .raw()
     .safeIntegers();
   const insertSequence = target.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)');
-  for (const row of sequences.iterate(...schedulerTables)) insertSequence.run(...(row as unknown[]));
+  for (const row of sequences.iterate(...tables)) insertSequence.run(...(row as unknown[]));
   for (const { sql } of objects.filter(({ type }) => type !== 'table')) target.exec(sql);
+}
+
+function hasSchedulerRestore(db: Database.Database, transferId: string): boolean {
+  return (
+    !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_scheduler_restores'").get() &&
+    !!db.prepare('SELECT 1 FROM host_scheduler_restores WHERE transfer_id = ?').get(transferId)
+  );
+}
+
+/** Establish a missing early-split baseline from an independently saved pre-split snapshot. */
+export async function recoverLegacySchedulerBaseline(evidencePath: string, baselinePath: string): Promise<void> {
+  const schedulerPath = `${evidencePath}.scheduler.sqlite`;
+  const scheduler = new Database(schedulerPath, { fileMustExist: true });
+  try {
+    const layout = scheduler.prepare('SELECT * FROM host_scheduler_layout WHERE id = 1').get() as
+      | { legacy_fingerprint?: string | null; transfer_id?: string }
+      | undefined;
+    // The normal restore validates recorded baselines and completes interrupted transfers.
+    if (!layout || layout.legacy_fingerprint != null) return;
+
+    const evidence = new Database(evidencePath, { readonly: true, fileMustExist: true });
+    try {
+      if (layout.transfer_id && hasSchedulerRestore(evidence, layout.transfer_id)) return;
+
+      const [baselineFile, evidenceFile, schedulerFile] = await Promise.all(
+        [baselinePath, evidencePath, schedulerPath].map((path) => stat(path, { bigint: true })),
+      );
+      if ([evidenceFile, schedulerFile].some(({ dev, ino }) => dev === baselineFile.dev && ino === baselineFile.ino)) {
+        throw new Error('Select a distinct pre-split snapshot, taken before the scheduler was split.');
+      }
+      const actual = schedulerFingerprint(evidence);
+      const snapshot = new Database(baselinePath, { readonly: true, fileMustExist: true });
+      try {
+        if (schedulerFingerprint(snapshot) !== actual) {
+          throw new Error('The legacy scheduler has changed since the supplied snapshot. Preserve both databases.');
+        }
+      } finally {
+        snapshot.close();
+      }
+      await backupDatabases('.scheduler-recovery-backup-', evidence, scheduler);
+      scheduler
+        .transaction(() => {
+          ensureSchedulerTransferId(scheduler);
+          // Early candidates left tables such as the memory outbox in the legacy file.
+          const hasTable = scheduler.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?");
+          const missing = schedulerTables.filter((table) => !hasTable.get(table));
+          if (missing.length) copySchedulerTables(evidence, scheduler, missing);
+          scheduler.prepare('UPDATE host_scheduler_layout SET legacy_fingerprint = ? WHERE id = 1').run(actual);
+        })
+        .immediate();
+    } finally {
+      evidence.close();
+    }
+  } finally {
+    scheduler.close();
+  }
 }
 
 /** Requires a stopped Host. Restore scheduling state before starting a pre-split Host. */
@@ -194,12 +275,9 @@ export function restoreLegacySchedulerDatabase(evidencePath: string): boolean {
           evidence.pragma('foreign_keys = OFF');
           evidence
             .transaction(() => {
-              evidence.exec('CREATE TABLE IF NOT EXISTS host_scheduler_restores (transfer_id TEXT PRIMARY KEY)');
-              if (
-                evidence.prepare('SELECT 1 FROM host_scheduler_restores WHERE transfer_id = ?').get(layout.transfer_id)
-              )
-                return;
+              if (hasSchedulerRestore(evidence, layout.transfer_id)) return;
               assertSchedulerBaseline(evidence, scheduler, layout.legacy_fingerprint);
+              evidence.exec('CREATE TABLE IF NOT EXISTS host_scheduler_restores (transfer_id TEXT PRIMARY KEY)');
               for (const table of schedulerTables) evidence.exec(`DROP TABLE IF EXISTS "${table}"`);
               copySchedulerTables(scheduler, evidence);
               evidence.prepare('INSERT INTO host_scheduler_restores VALUES (?)').run(layout.transfer_id);
