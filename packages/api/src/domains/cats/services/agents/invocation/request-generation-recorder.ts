@@ -7,22 +7,34 @@ import type {
   RequestGenerationSourceRef,
   RequestGenerationTerminalEvent,
   SessionRecord,
+  ToolSurfaceMeasuredTelemetryV1,
+  ToolSurfaceTelemetryV1,
+  ToolSurfaceUsageV1,
 } from '@cat-cafe/shared';
 import {
+  canonicalJson,
   requestGenerationEnvelopeV1Schema,
   requestGenerationObservedEventSchema,
   requestGenerationTerminalEventSchema,
+  toolSurfaceTelemetryEventSchema,
 } from '@cat-cafe/shared';
+import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import type { NativeProfileOpeningDelivery } from '../../../../memory/profile/native-profile-opening.js';
 import type { TranscriptSessionInfo, TranscriptWriter } from '../../session/TranscriptWriter.js';
 import type { ISessionChainStore } from '../../stores/ports/SessionChainStore.js';
 import type { PreparedProviderRequestV1, ProviderRequestGenerationCommitV1 } from '../../types.js';
-
 import {
   type CapsuleSourceRepository,
   nativeOpeningCapsuleRevision,
   requestGenerationCapsuleSourceRefs,
 } from './request-generation-capsule-source.js';
+import {
+  buildDeclaredToolSurfaceTelemetry,
+  buildProviderSentToolSurfaceTelemetry,
+  withInvokedUsage,
+} from './tool-surface-telemetry.js';
+
+const log = createModuleLogger('request-generation-recorder');
 
 export interface RequestGenerationRecorderSnapshot {
   readonly continuity: RequestGenerationEnvelopeV1['continuity'];
@@ -43,8 +55,20 @@ export interface RequestGenerationRecorder {
   ): Promise<ProviderRequestGenerationCommitV1>;
   recordObserved(
     commit: ProviderRequestGenerationCommitV1,
-    evidence: { readonly evidenceRef: string; readonly runtimeSessionId?: string; readonly model?: string },
+    evidence: {
+      readonly evidenceRef: string;
+      readonly runtimeSessionId?: string;
+      readonly model?: string;
+      /** Provider-reported token usage; absent means unobserved, never invented. */
+      readonly usage?: ToolSurfaceUsageV1;
+    },
   ): Promise<void>;
+  /**
+   * Update provider-reported usage without claiming the request was observed.
+   * Usage often rides on a later message that is not by itself provider
+   * evidence (e.g. a synthetic end event); it still belongs on `invoked`.
+   */
+  recordUsage(commit: ProviderRequestGenerationCommitV1, usage: ToolSurfaceUsageV1): void;
   recordTerminal(
     commit: ProviderRequestGenerationCommitV1,
     outcome: RequestGenerationTerminalEvent['outcome'],
@@ -55,8 +79,14 @@ export interface RequestGenerationRecorder {
 interface GenerationState {
   readonly session: TranscriptSessionInfo;
   readonly runtime: PreparedProviderRequestV1['runtime'];
+  /** Measured at the launch boundary from ephemeral schemas, then the schemas are dropped. */
+  readonly declaredTelemetry?: ToolSurfaceMeasuredTelemetryV1;
+  /** Measured/unknown at the launch boundary; reported once the provider responds. */
+  readonly providerSentTelemetry?: ToolSurfaceTelemetryV1;
   observed: boolean;
   terminal: boolean;
+  /** Latest provider-reported usage; absent means unobserved, never invented. */
+  usage?: ToolSurfaceUsageV1;
   openingCapsuleRevision?: string;
 }
 
@@ -76,23 +106,35 @@ function transcriptSession(record: {
   };
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('request_generation_tool_schema_not_json');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-      .join(',')}}`;
-  }
-  throw new Error('request_generation_tool_schema_not_json');
+/** Pure construction of the observed lifecycle event, kept out of the recorder's control flow. */
+function buildObservedEvent(
+  commit: ProviderRequestGenerationCommitV1,
+  state: Pick<GenerationState, 'runtime'>,
+  evidence: {
+    readonly evidenceRef: string;
+    readonly runtimeSessionId?: string;
+    readonly model?: string;
+  },
+  observedAt: number,
+) {
+  const model = evidence.model ?? state.runtime.model;
+  return requestGenerationObservedEventSchema.parse({
+    type: 'request_generation_observed',
+    requestGenerationId: commit.requestGenerationId,
+    generationOrdinal: commit.generationOrdinal,
+    observedAt,
+    evidence: {
+      provider: state.runtime.provider,
+      carrier: state.runtime.carrier,
+      ...(model ? { model } : {}),
+      ...(evidence.runtimeSessionId ? { runtimeSessionId: evidence.runtimeSessionId } : {}),
+      evidenceRef: evidence.evidenceRef,
+    },
+  });
 }
 
+// canonicalJson comes from @cat-cafe/shared (types/tool-surface-telemetry.ts) —
+// the single shared implementation, so digests cannot drift across consumers.
 function canonicalSet(values: readonly unknown[]): string {
   return `[${values.map(canonicalJson).sort().join(',')}]`;
 }
@@ -198,11 +240,86 @@ export function createRequestGenerationRecorder(input: {
     return state;
   };
 
+  /**
+   * Observability must never break the invocation it observes. Each telemetry
+   * stage is validated and persisted best-effort: a schema rejection or a
+   * transient transcript write failure is logged and skipped, while the
+   * request-generation lifecycle events keep their existing durability contract.
+   */
+  const appendTelemetry = async (
+    session: TranscriptSessionInfo,
+    stage: {
+      readonly requestGenerationId: string;
+      readonly generationOrdinal: number;
+      readonly surfaceStage: 'declared' | 'provider_sent' | 'invoked';
+      readonly telemetry: ToolSurfaceTelemetryV1;
+    },
+  ): Promise<void> => {
+    try {
+      const event = toolSurfaceTelemetryEventSchema.parse({
+        type: 'tool_surface_telemetry',
+        requestGenerationId: stage.requestGenerationId,
+        generationOrdinal: stage.generationOrdinal,
+        surfaceStage: stage.surfaceStage,
+        telemetry: stage.telemetry,
+        recordedAt: (input.now ?? Date.now)(),
+      });
+      // The transcript envelope appends session.cliSessionId when present. Raw
+      // provider session ids are outside the telemetry contract, so telemetry
+      // events are written under the Host session identity only.
+      await input.transcriptWriter.appendDurableEvent(
+        {
+          sessionId: session.sessionId,
+          threadId: session.threadId,
+          catId: session.catId,
+          seq: session.seq,
+        },
+        event,
+        input.invocationId,
+      );
+    } catch (error) {
+      log.warn(
+        {
+          invocationId: input.invocationId,
+          requestGenerationId: stage.requestGenerationId,
+          generationOrdinal: stage.generationOrdinal,
+          surfaceStage: stage.surfaceStage,
+          error,
+        },
+        'Failed to persist tool-surface telemetry; invocation continues',
+      );
+    }
+  };
+
   const lifecycleSession = async (state: GenerationState): Promise<TranscriptSessionInfo> => {
     const active = await (input.resolveSession
       ? input.resolveSession()
       : input.sessionChainStore.getActive(input.catId, input.threadId, input.userId));
     return active ? transcriptSession(active) : state.session;
+  };
+
+  /**
+   * Measure the ephemeral tool surface once per generation. Measurement is
+   * best-effort observability: a failure must not block the launch, and no raw
+   * schema is retained — only the sanitized telemetry snapshot.
+   */
+  const measureToolSurface = (
+    prepared: PreparedProviderRequestV1,
+    boundary: RequestGenerationRecordBoundary,
+    requestGenerationId: string,
+  ): {
+    declared?: ToolSurfaceMeasuredTelemetryV1;
+    providerSent?: ToolSurfaceTelemetryV1;
+  } => {
+    try {
+      return {
+        declared: buildDeclaredToolSurfaceTelemetry(prepared, boundary),
+        providerSent: buildProviderSentToolSurfaceTelemetry(prepared, boundary),
+      };
+    } catch (error) {
+      log.warn({ invocationId: input.invocationId, requestGenerationId, error }, 'Failed to measure tool surface');
+      return {};
+    }
   };
 
   const profileSourceRefs = (body: string) =>
@@ -232,6 +349,64 @@ export function createRequestGenerationRecorder(input: {
       })),
     );
 
+  /** Assemble the durable request-generation envelope and the opening-capsule fence. */
+  const assembleEnvelope = async (
+    prepared: PreparedProviderRequestV1,
+    boundary: RequestGenerationRecordBoundary,
+    frame: {
+      readonly sessionId: string;
+      readonly generationOrdinal: number;
+      readonly requestGenerationId: string;
+    },
+  ): Promise<{ envelope: RequestGenerationEnvelopeV1; openingCapsuleRevision?: string }> => {
+    const snapshot = input.snapshot();
+    const digest = input.transcriptWriter.keyedContentDigest.bind(input.transcriptWriter);
+    const { channel: messageChannel, messageDigest } = await persistedMessageChannel({
+      message: {
+        ...prepared.message,
+        sourceRefs: [
+          ...(prepared.message.sourceRefs ?? snapshot.messageSourceRefs),
+          ...('body' in prepared.message ? await profileSourceRefs(prepared.message.body) : []),
+        ],
+      },
+      fallbackSourceRefs: snapshot.messageSourceRefs,
+      requestGenerationId: frame.requestGenerationId,
+      digest,
+    });
+    const nativeChannels = await persistedNativeChannels(prepared, snapshot);
+    const openingCapsuleRevision = input.onProfileOpeningObserved
+      ? nativeOpeningCapsuleRevision(prepared, snapshot.continuity, input.userId, input.profileRepository)
+      : undefined;
+    const tools = await persistedToolSurface(prepared.tools, digest);
+    const envelope = requestGenerationEnvelopeV1Schema.parse({
+      v: 1,
+      invocationId: input.invocationId,
+      sessionId: frame.sessionId,
+      generationOrdinal: frame.generationOrdinal,
+      requestGenerationId: frame.requestGenerationId,
+      promptGenerationId: messageDigest,
+      assembledAt: (input.now ?? Date.now)(),
+      continuity: snapshot.continuity,
+      channels: [
+        messageChannel,
+        ...nativeChannels,
+        {
+          channel: 'provider_native_hidden',
+          accuracy: prepared.providerNativeVisibility,
+          sourceRefs: [],
+        },
+      ],
+      presentations: [...snapshot.presentations],
+      runtime: {
+        requested: prepared.runtime,
+        providerNativeVisibility: prepared.providerNativeVisibility,
+      },
+      tools,
+      retryBoundary: persistedRetryBoundary(frame.generationOrdinal, boundary),
+    });
+    return { envelope, ...(openingCapsuleRevision ? { openingCapsuleRevision } : {}) };
+  };
+
   return {
     async recordPrepared(prepared, boundary) {
       const active = await (input.resolveSession
@@ -239,51 +414,11 @@ export function createRequestGenerationRecorder(input: {
         : input.sessionChainStore.getActive(input.catId, input.threadId, input.userId));
       if (!active) throw new Error('request_generation_active_session_unavailable');
       generationOrdinal += 1;
-      const snapshot = input.snapshot();
       const requestGenerationId = (input.createId ?? randomUUID)();
-      const digest = input.transcriptWriter.keyedContentDigest.bind(input.transcriptWriter);
-      const { channel: messageChannel, messageDigest } = await persistedMessageChannel({
-        message: {
-          ...prepared.message,
-          sourceRefs: [
-            ...(prepared.message.sourceRefs ?? snapshot.messageSourceRefs),
-            ...('body' in prepared.message ? await profileSourceRefs(prepared.message.body) : []),
-          ],
-        },
-        fallbackSourceRefs: snapshot.messageSourceRefs,
-        requestGenerationId,
-        digest,
-      });
-      const nativeChannels = await persistedNativeChannels(prepared, snapshot);
-      const openingCapsuleRevision = input.onProfileOpeningObserved
-        ? nativeOpeningCapsuleRevision(prepared, snapshot.continuity, input.userId, input.profileRepository)
-        : undefined;
-      const tools = await persistedToolSurface(prepared.tools, digest);
-      const envelope = requestGenerationEnvelopeV1Schema.parse({
-        v: 1,
-        invocationId: input.invocationId,
+      const { envelope, openingCapsuleRevision } = await assembleEnvelope(prepared, boundary, {
         sessionId: active.id,
         generationOrdinal,
         requestGenerationId,
-        promptGenerationId: messageDigest,
-        assembledAt: (input.now ?? Date.now)(),
-        continuity: snapshot.continuity,
-        channels: [
-          messageChannel,
-          ...nativeChannels,
-          {
-            channel: 'provider_native_hidden',
-            accuracy: prepared.providerNativeVisibility,
-            sourceRefs: [],
-          },
-        ],
-        presentations: [...snapshot.presentations],
-        runtime: {
-          requested: prepared.runtime,
-          providerNativeVisibility: prepared.providerNativeVisibility,
-        },
-        tools,
-        retryBoundary: persistedRetryBoundary(generationOrdinal, boundary),
       });
       const session = transcriptSession(active);
       await input.transcriptWriter.appendDurableEvent(
@@ -291,9 +426,22 @@ export function createRequestGenerationRecorder(input: {
         { type: 'request_generation_assembled', envelope },
         input.invocationId,
       );
+      // Measure the ephemeral tool surface once, keep only sanitized metadata,
+      // and let the raw schemas become collectable with `prepared`.
+      const { declared, providerSent } = measureToolSurface(prepared, boundary, requestGenerationId);
+      if (declared) {
+        await appendTelemetry(session, {
+          requestGenerationId,
+          generationOrdinal,
+          surfaceStage: 'declared',
+          telemetry: declared,
+        });
+      }
       generations.set(requestGenerationId, {
         session,
         runtime: prepared.runtime,
+        ...(declared ? { declaredTelemetry: declared } : {}),
+        ...(providerSent ? { providerSentTelemetry: providerSent } : {}),
         observed: false,
         terminal: false,
         ...(openingCapsuleRevision ? { openingCapsuleRevision } : {}),
@@ -302,22 +450,23 @@ export function createRequestGenerationRecorder(input: {
     },
     async recordObserved(commit, evidence) {
       const state = resolveState(commit);
+      // Usage often arrives on a later stream event than the first observation;
+      // keep the freshest provider-reported values without inventing any.
+      if (evidence.usage) state.usage = evidence.usage;
       if (state.observed) return;
       if (state.terminal) throw new Error('request_generation_observed_after_terminal');
-      const event = requestGenerationObservedEventSchema.parse({
-        type: 'request_generation_observed',
-        requestGenerationId: commit.requestGenerationId,
-        generationOrdinal: commit.generationOrdinal,
-        observedAt: (input.now ?? Date.now)(),
-        evidence: {
-          provider: state.runtime.provider,
-          carrier: state.runtime.carrier,
-          ...((evidence.model ?? state.runtime.model) ? { model: evidence.model ?? state.runtime.model } : {}),
-          ...(evidence.runtimeSessionId ? { runtimeSessionId: evidence.runtimeSessionId } : {}),
-          evidenceRef: evidence.evidenceRef,
-        },
-      });
-      await input.transcriptWriter.appendDurableEvent(await lifecycleSession(state), event, input.invocationId);
+      const event = buildObservedEvent(commit, state, evidence, (input.now ?? Date.now)());
+      const observedSession = await lifecycleSession(state);
+      // Lifecycle evidence stays durable and authoritative; telemetry is additive.
+      await input.transcriptWriter.appendDurableEvent(observedSession, event, input.invocationId);
+      if (state.providerSentTelemetry) {
+        await appendTelemetry(observedSession, {
+          requestGenerationId: commit.requestGenerationId,
+          generationOrdinal: commit.generationOrdinal,
+          surfaceStage: 'provider_sent',
+          telemetry: state.providerSentTelemetry,
+        });
+      }
       if (state.openingCapsuleRevision && input.onProfileOpeningObserved) {
         await input.onProfileOpeningObserved({
           scope: { ownerUserId: input.userId, threadId: input.threadId, invocationId: input.invocationId },
@@ -328,6 +477,11 @@ export function createRequestGenerationRecorder(input: {
         });
       }
       state.observed = true;
+    },
+    recordUsage(commit, usage) {
+      const state = resolveState(commit);
+      if (state.terminal) return;
+      state.usage = usage;
     },
     async recordTerminal(commit, outcome, reason) {
       const state = resolveState(commit);
@@ -340,7 +494,18 @@ export function createRequestGenerationRecorder(input: {
         outcome,
         ...(reason ? { reason: reason.slice(0, 160) } : {}),
       });
-      await input.transcriptWriter.appendDurableEvent(await lifecycleSession(state), event, input.invocationId);
+      const terminalSession = await lifecycleSession(state);
+      // `invoked` describes a generation the provider actually answered; a launch
+      // that never produced provider evidence stays declared/provider_sent only.
+      if (state.observed && state.declaredTelemetry) {
+        await appendTelemetry(terminalSession, {
+          requestGenerationId: commit.requestGenerationId,
+          generationOrdinal: commit.generationOrdinal,
+          surfaceStage: 'invoked',
+          telemetry: withInvokedUsage(state.declaredTelemetry, state.usage),
+        });
+      }
+      await input.transcriptWriter.appendDurableEvent(terminalSession, event, input.invocationId);
       state.terminal = true;
     },
   };

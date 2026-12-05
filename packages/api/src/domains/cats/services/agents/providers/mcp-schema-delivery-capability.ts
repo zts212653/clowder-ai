@@ -6,7 +6,12 @@ const execFileAsync = promisify(execFile);
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { MCP_SCHEMA_DELIVERY_REQUESTED_MODES, type RequestGenerationSchemaDeliveryV1 } from '@cat-cafe/shared';
+import {
+  canonicalJson,
+  MCP_SCHEMA_DELIVERY_REQUESTED_MODES,
+  type RequestGenerationSchemaDeliveryV1,
+  type ToolSurfaceClientV1,
+} from '@cat-cafe/shared';
 import { z } from 'zod';
 
 const nonEmpty = z.string().trim().min(1);
@@ -79,23 +84,8 @@ export interface McpSchemaDeliveryHealthEvent {
   readonly profileId: string;
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('mcp_schema_delivery_non_json_number');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-      .join(',')}}`;
-  }
-  throw new Error('mcp_schema_delivery_non_json_value');
-}
-
+// canonicalJson comes from @cat-cafe/shared — one shared implementation so
+// attestation digests cannot drift from the other canonical consumers.
 export function mcpSchemaDeliveryDigest(value: unknown): `sha256:${string}` {
   return `sha256:${createHash('sha256').update(canonicalJson(value)).digest('hex')}`;
 }
@@ -194,6 +184,25 @@ export function resolveMcpSchemaDeliveryForLaunch(input: {
       ref: input.attestationRef,
       digest: mcpSchemaDeliveryDigest(parsed.data),
     },
+  };
+}
+
+/**
+ * Build the sanitized telemetry client identity for a resolved schema
+ * delivery. Provider/carrier come from the launch subject (never from
+ * attestation payloads), and the probed host version rides along only when
+ * the delivery resolution actually observed one. Pure metadata — no config
+ * content, no credentials.
+ */
+export function mcpSchemaDeliveryTelemetryClient(input: {
+  readonly delivery: RequestGenerationSchemaDeliveryV1;
+  readonly provider: string;
+  readonly carrier: string;
+}): ToolSurfaceClientV1 {
+  return {
+    provider: input.provider,
+    carrier: input.carrier,
+    ...(input.delivery.hostVersion ? { hostVersion: input.delivery.hostVersion } : {}),
   };
 }
 

@@ -273,7 +273,7 @@ test('desktop startup shows a recovery prompt before loading services for a brok
             const runtime = require(id);
             return {
               ...runtime,
-              prepareDesktopStorage: (app, dialog) => runtime.prepareDesktopStorage(app, dialog, {}, program),
+              prepareDesktopLaunch: (app, dialog) => runtime.prepareDesktopLaunch(app, dialog, {}, program),
             };
           }
           assert.notEqual(id, './service-manager', 'must not load profile and Redis services');
