@@ -1034,8 +1034,11 @@ export class InvocationQueue {
           );
           const openingGeneration = replaySource
             ? replayEntries?.find((entry) => entry.id === queueEntryId(messageId))?.delivery.ownerOpeningGeneration
-            : input.ownerOpening && input.kind === 'conversation_input' && !input.sourceCategory &&
-                input.ownerAuthProvenance === 'strict' && input.from.kind === 'user'
+            : input.ownerOpening &&
+                input.kind === 'conversation_input' &&
+                !input.sourceCategory &&
+                input.ownerAuthProvenance === 'strict' &&
+                input.from.kind === 'user'
               ? this.ownerOpeningGeneration
               : undefined;
           if (openingGeneration) {

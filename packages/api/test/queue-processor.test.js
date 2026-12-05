@@ -491,7 +491,9 @@ describe('QueueProcessor over the source-row pending Queue', () => {
       const harness = createHarness({ invocationRecordStore: records });
       const { entry, message } = await admitMessage(harness, options);
       if (delivery === 'restart') {
-        Object.defineProperty(harness.queue, 'ownerOpeningGeneration', { value: new InvocationQueue().ownerOpeningGeneration });
+        Object.defineProperty(harness.queue, 'ownerOpeningGeneration', {
+          value: new InvocationQueue().ownerOpeningGeneration,
+        });
       }
       const { started } = await harness.processor.processNext('thread-1', 'user-1');
       assert.equal(started, true);

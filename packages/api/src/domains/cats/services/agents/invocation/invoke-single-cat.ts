@@ -2245,8 +2245,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // A pre-provider replacement can reuse the librarian's answer only while
         // the opening and its cited version are still visible to the same member.
         unsentQueuedOpening = resolvedEnvelopes
-          .filter(({ receipt }) =>
-            receipt.receipt.event.opportunityId === queuedOpeningId && receipt.receipt.event.resolverFamily === 'thread_overview',
+          .filter(
+            ({ receipt }) =>
+              receipt.receipt.event.opportunityId === queuedOpeningId &&
+              receipt.receipt.event.resolverFamily === 'thread_overview',
           )
           .map((item) => {
             const event = item.receipt.receipt.event;
