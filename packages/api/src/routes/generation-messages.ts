@@ -4,6 +4,7 @@ import {
   freshnessMessageFilter,
   isFreshnessCandidate,
 } from '../domains/cats/services/freshness/freshness-candidate.js';
+import { isSameUserWaveSiblingReply } from '../domains/cats/services/freshness/FreshnessRelevancePolicy.js';
 import { cursorFor } from '../domains/cats/services/stores/cursor.js';
 import { messageFrom } from '../domains/cats/services/stores/message-from.js';
 import type { IMessageStore } from '../domains/cats/services/stores/ports/MessageStore.js';
@@ -28,6 +29,8 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
       const initial = await messageStore.getById(lifecycle.inputMessageIds[0] ?? '');
       if (!initial || initial.threadId !== threadId || initial.visibilitySeq === undefined) return empty;
       const inputIds = new Set(lifecycle.inputMessageIds);
+      const parallelBatchId = response.extra?.stream?.parallelBatchId;
+      const siblingContext = { catId: lifecycle.targetId, coveredTriggerMessageIds: inputIds };
       const messageIds: string[] = [];
       const context = {
         catId: lifecycle.targetId,
@@ -52,16 +55,22 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
             if (message.id !== initial.id) hasAppendedInputs = true;
             continue;
           }
-          // Sibling parallel fan-out replies (e.g. `@all`) belong to the same triggering turn,
-          // not supplementary mid-turn inputs or cross-turn context.
-          if (
-            messageFrom(message).kind === 'agent' &&
-            (message.replyTo === initial.id ||
-              (message.lifecycle?.kind === 'response' &&
-                message.lifecycle.invocationId !== lifecycle.invocationId &&
-                message.lifecycle.inputMessageIds.some((id) => inputIds.has(id))))
-          ) {
-            continue;
+          if (messageFrom(message).kind === 'agent') {
+            const candidateBatchId = message.extra?.stream?.parallelBatchId;
+            if (parallelBatchId && candidateBatchId === parallelBatchId) continue;
+            if (isSameUserWaveSiblingReply(message, siblingContext)) continue;
+            // Older responses may only expose their initial input or reply anchor.
+            // Sharing a later appended input does not identify a parallel sibling.
+            const legacyTrigger =
+              (message.lifecycle?.kind === 'response' ? message.lifecycle.inputMessageIds[0] : undefined) ??
+              message.replyTo;
+            if (
+              !candidateBatchId &&
+              !message.extra?.causal &&
+              legacyTrigger === initial.id &&
+              !message.mentions?.includes(lifecycle.targetId as CatId) &&
+              !message.extra?.targetCats?.includes(lifecycle.targetId as CatId)
+            ) continue;
           }
           if (await isFreshnessCandidate(message, context)) messageIds.push(message.id);
         }

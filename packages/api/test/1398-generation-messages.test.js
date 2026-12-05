@@ -133,6 +133,7 @@ test('excludes sibling parallel @all responses triggered by the same prompt', as
   const codexResponse = append(1050, 'Hi from codex', {
     from: { kind: 'agent', catId: 'codex' },
     replyTo: prompt.id,
+    extra: { stream: { invocationId: 'parent', parallelBatchId: 'all-run' } },
     lifecycle: {
       kind: 'response',
       orderKey: '1050:codex',
@@ -175,6 +176,30 @@ test('excludes sibling parallel @all responses triggered by the same prompt', as
   });
   const appendedUser = append(1200, 'follow-up question');
   codexResponse.lifecycle.inputMessageIds.push(appendedUser.id);
+  append(1210, 'Same batch output without lifecycle', {
+    from: { kind: 'agent', catId: 'agy' },
+    extra: { stream: { invocationId: 'parent', parallelBatchId: 'all-run' } },
+  });
+  const independentReply = append(1220, 'Independent turn happened to share a later input', {
+    from: { kind: 'agent', catId: 'opencode' },
+    lifecycle: {
+      kind: 'response',
+      orderKey: '1220:opencode',
+      invocationId: 'inv-independent',
+      targetId: 'opencode',
+      inputEntryIds: ['e4', 'e5'],
+      inputMessageIds: ['independent-initial', appendedUser.id],
+      startedAt: 1200,
+      status: 'completed',
+      completedAt: 1220,
+    },
+  });
+  const directed = append(1230, 'An explicit note for @codex', {
+    from: { kind: 'agent', catId: 'claude-code' },
+    mentions: ['codex'],
+    replyTo: prompt.id,
+    extra: { causal: { kind: 'invocation_reply', triggerMessageId: prompt.id } },
+  });
   const laterIndependent = append(1250, 'unrelated user note');
   t.mock.timers.setTime(1300);
   codexResponse.lifecycle.status = 'completed';
@@ -187,6 +212,6 @@ test('excludes sibling parallel @all responses triggered by the same prompt', as
     headers: { 'x-cat-cafe-user': 'owner' },
   });
   assert.equal(res.statusCode, 200, res.body);
-  assert.deepEqual(res.json().messageIds, [laterIndependent.id]);
+  assert.deepEqual(res.json().messageIds, [independentReply.id, directed.id, laterIndependent.id]);
   assert.equal(res.json().hasAppendedInputs, true);
 });

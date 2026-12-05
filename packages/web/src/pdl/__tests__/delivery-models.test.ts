@@ -172,7 +172,7 @@ describe('precise lifecycle evidence in engine message components', () => {
       recalled: true,
     });
   });
-  it('excludes sibling parallel @all replies from supplementView while preserving real appended inputs', () => {
+  it('shows genuine supplement sources with exact or pending receipt labels', () => {
     const prompt: ChatMessage = { id: 'p0', type: 'user', content: '@all hi', timestamp: 1000 };
     const appended: ChatMessage = {
       id: 'p1',
@@ -243,7 +243,7 @@ describe('precise lifecycle evidence in engine message components', () => {
         invocationId: 'inv-kimi',
         targetId: 'kimi',
         inputEntryIds: ['e4'],
-        inputMessageIds: ['p0'],
+        inputMessageIds: ['independent-initial', 'p1'],
         status: 'completed',
         startedAt: 1000,
         completedAt: 1150,
@@ -254,17 +254,20 @@ describe('precise lifecycle evidence in engine message components', () => {
       [prompt, siblingClaude, siblingKimi, appended, codexReply],
       (id) => id,
       '用户',
-      { messageIds: ['r-claude', 'r-kimi'], complete: true },
+      { messageIds: ['r-kimi'], complete: true },
     );
-    expect(supp?.items.map((item) => item.mid)).toEqual(['p1']);
-    expect(supp?.items[0].state).toBe('read');
+    expect(supp?.items).toMatchObject([
+      { mid: 'p1', state: 'read', statusText: expect.stringMatching(/^已读 /) },
+      { mid: 'r-kimi', state: 'unknown', statusText: '状态待核对' },
+    ]);
+    expect(supp?.summary).toBe('1 条已读 · 1 条状态待核对');
     expect(
       supplementView(
         siblingClaude,
         [prompt, siblingClaude, siblingKimi, codexReply],
         (id) => id,
         '用户',
-        { messageIds: ['r-kimi'], complete: true },
+        { messageIds: [], complete: true },
       ),
     ).toBeNull();
   });

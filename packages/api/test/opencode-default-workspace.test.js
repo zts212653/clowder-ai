@@ -335,8 +335,14 @@ test('first-party plugin adapters resolve the default workspace on uncategorized
     ['anthropic', 'sdk', 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk'],
     ['anthropic', 'cli', 'plugin:official.agent-claude-code/claude-code'],
     ['openai', 'cli', 'plugin:official.agent-codex/codex'],
+    ['openai', 'app_server', 'plugin:local.agent-codex-app-server-candidate/codex-app-server'],
+    ['kimi', 'cli', 'plugin:official.agent-kimi/kimi'],
     ['kimi', 'acp', 'plugin:official.agent-kimi/kimi'],
     ['google', 'cli', 'plugin:official.agent-agy/agy'],
+    ['google', 'acp', 'plugin:official.agent-agy/agy'],
+    ['opencode', 'cli', 'plugin:official.agent-opencode/opencode'],
+    ['opencode', 'acp', 'plugin:official.agent-opencode/opencode'],
+    ['acp', 'acp', 'plugin:official.agent-dsh/dsh'],
   ];
   for (const [clientId, carrier, ref] of cases) {
     const catId = `plugin-default-${clientId}-${carrier}`;

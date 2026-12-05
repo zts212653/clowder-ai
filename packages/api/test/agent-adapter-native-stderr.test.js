@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAgentAdapterNativeProcess } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
 import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
+import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 
 test('surfaces sanitized native stderr detail when plugin fails without emitting an error event', async () => {
   const secretToken = 'sk-kimi-secret-1234567890abcdef1234567890';
@@ -22,7 +23,7 @@ test('surfaces sanitized native stderr detail when plugin fails without emitting
   for await (const frame of stream) frames.push(frame);
   assert.equal(frames.at(-1)?.kind, 'exit');
   assert.equal(frames.at(-1)?.code, 1);
-  assert.ok(failureCaptured?.message, 'expected non-empty failure detail');
+  assert.match(failureCaptured?.message ?? '', /authentication failed/i);
   assert.doesNotMatch(failureCaptured.message, /sk-kimi-secret/);
   assert.doesNotMatch(failureCaptured.message, /key=abc/);
 
@@ -80,3 +81,35 @@ test('does not duplicate error event when plugin already emitted a specific erro
   assert.equal(events.length, 2);
   assert.equal(events[0].message, 'Plugin explicit error');
 });
+
+for (const [version, createProvider] of [
+  ['V1', (invoke, signal) => createAgentAdapterV1SessionProvider(invoke, signal)],
+  ['V2', (invoke, signal) => createAgentAdapterSessionProvider(invoke, signal, false, 'fixture')],
+]) {
+  test(`${version} preserves the native terminal diagnostic after an earlier transient event`, async () => {
+    const { signal } = new AbortController();
+    const provider = createProvider(async (action, _params, _signal, scope) => {
+      if (action === 'describe') return { title: 'CLI diagnostic fixture' };
+      if (action === 'openSession') return { ok: true, binding: { state: 'pending_first_input' } };
+      assert.equal(action, 'startTurn');
+      return (async function* () {
+        yield { type: 'error', code: 'retrying', disposition: 'transient', message: 'Retrying connection' };
+        scope.recordNativeExitDetail({ code: 'auth_failed', message: 'CLI credentials have expired' });
+        yield { type: 'done', outcome: 'failed' };
+      })();
+    }, signal);
+    const sessionId = `${version}-fixture-session`;
+    const opened = await provider.openSession({ sessionId, instructions: 'inst', cwd: process.cwd() }, signal);
+    assert.equal(opened.ok, true);
+    const turn = await provider.startTurn(
+      sessionId,
+      { invocation: { invocationId: 'diagnostic-turn' }, prompt: { kind: 'frozen', text: 'hi' } },
+      signal,
+    );
+    assert.equal(turn.ok, true);
+    const events = await Array.fromAsync(turn.events);
+    assert.deepEqual(events.map((event) => event.type), ['error', 'error', 'done']);
+    assert.equal(events[1].disposition, 'terminal');
+    assert.equal(events[1].message, 'CLI credentials have expired');
+  });
+}

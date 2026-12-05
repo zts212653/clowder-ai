@@ -5,7 +5,7 @@ import {
   projectAppendedInputReceipts,
   projectMessageDispatchAvatars,
 } from '@/components/message-dispatch-projection';
-import { dispatchReceiptDisplay } from '@/lib/dispatch-receipt-display';
+import { dispatchReadSummary, dispatchReadText, dispatchReceiptDisplay } from '@/lib/dispatch-receipt-display';
 import type { ChatMessage } from '@/stores/chat-types';
 
 /** Read evidence and reply progress remain separate, as in the existing lifecycle projection. */
@@ -76,35 +76,23 @@ export function supplementView(
   memberName: (id: string) => string,
   userName: string,
   generation?: { messageIds: string[]; complete: boolean },
+  language: 'zh' | 'en' = 'zh',
 ) {
-  const sources = projectAppendedInputReceipts(response, timeline);
-  const responseInputs = response.lifecycle?.kind === 'response' ? response.lifecycle.inputMessageIds : undefined;
-  const initialInputId = responseInputs?.[0];
-  const generationIds = (generation?.complete ? generation.messageIds : []).filter((mid) => {
-    const source = timeline.find((message) => message.id === mid);
-    if (!source || !initialInputId) return true;
-    const isAgent = source.from?.kind === 'agent' || (source.type === 'assistant' && !!source.catId);
-    if (!isAgent) return true;
-    if (source.replyTo === initialInputId) return false;
-    if (
-      source.lifecycle?.kind === 'response' &&
-      responseInputs &&
-      source.lifecycle.inputMessageIds.some((id) => responseInputs.includes(id))
-    ) {
-      return false;
-    }
-    return true;
-  });
-  const ids = [...new Set([...sources.map((source) => source.id), ...generationIds])];
+  const appended = projectAppendedInputReceipts(response, timeline);
+  const byId = new Map(appended.map((source) => [source.id, appendedInputReadDisplay(source, response)]));
+  const generationIds = generation?.complete ? generation.messageIds : [];
+  const ids = [...new Set([...byId.keys(), ...generationIds])];
   if (!ids.length) return null;
-  const reads = sources.map((source) => appendedInputReadDisplay(source, response));
+  const unknown = dispatchReceiptDisplay(undefined, false);
+  const reads = ids.map((mid) => byId.get(mid) ?? unknown);
   return {
     key: `${response.id}:supp`,
     count: ids.length,
-    status: reads.map((r) => r.state),
-    items: ids.map((mid) => {
+    status: reads.map((read) => read.state),
+    summary: dispatchReadSummary(reads, language),
+    items: ids.map((mid, index) => {
       const source = timeline.find((message) => message.id === mid);
-      const receiptIndex = sources.findIndex((message) => message.id === mid);
+      const read = reads[index]!;
       const catId = source?.from?.kind === 'agent' ? source.from.catId : source?.catId;
       const user = source?.from?.kind === 'user' || source?.type === 'user';
       return {
@@ -115,7 +103,9 @@ export function supplementView(
         text: source && !source.extra?.recall ? source.content : '',
         recalled: !!source?.extra?.recall,
         unknown: !source,
-        state: receiptIndex >= 0 ? reads[receiptIndex].state : 'unknown', // no receipt for it: the delivery result is unknown
+        state: read.state,
+        read: read.state === 'read',
+        statusText: dispatchReadText(read, true, language),
       };
     }),
   };

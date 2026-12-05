@@ -132,7 +132,7 @@ export function createAgentAdapterSessionProvider(
     readNativeExitDetail: () => { code?: string; message: string } | undefined,
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
-    let emittedError = false;
+    let emittedTerminalError = false;
     for await (const raw of stream) {
       lifetime.throwIfAborted();
       const event = agentAdapterEventSchema.parse(raw);
@@ -145,7 +145,7 @@ export function createAgentAdapterSessionProvider(
         existing.nativeId = event.nativeSessionId;
         yield { ...event, scope: 'session', sessionId, seq: ++seq };
       } else {
-        if (event.type === 'done' && event.outcome === 'failed' && !emittedError) {
+        if (event.type === 'done' && event.outcome === 'failed' && !emittedTerminalError) {
           const detail = readNativeExitDetail();
           if (detail?.message) {
             yield {
@@ -160,7 +160,7 @@ export function createAgentAdapterSessionProvider(
             };
           }
         }
-        if (event.type === 'error') emittedError = true;
+        if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
         yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
         if (event.type === 'done') return;
       }

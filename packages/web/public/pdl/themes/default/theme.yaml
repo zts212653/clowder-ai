@@ -8623,9 +8623,9 @@ pdl:
                 args:
                   - "@supp.count"
               variant: meta
-            - text: t:chatMessage.supplement.status
+            - text: "@supp.summary"
               variant: meta
-              when: "@supp.read"
+              when: "@supp.summary"
         - type: fold
           shape: bottom
           key: "@supp.key"
@@ -8665,32 +8665,8 @@ pdl:
                   - v:
                       - icon: check
                         size: xs
-                        when:
-                          of: "@state"
-                          map:
-                            unknown: false
-                            _: true
-                      - text:
-                          of: "@state"
-                          map:
-                            read: t:delivery.read
-                            delivered: t:delivery.delivered
-                            received: t:delivery.received
-                            unknown: t:delivery.unknown
-                            _: "@state"
-                      - text:
-                          of: "@timestamp"
-                          map:
-                            "true":
-                              of: "@time"
-                              fmt: hm
-                            _: "@time"
-                        when:
-                          - "@time"
-                          - of: "@state"
-                            map:
-                              delivered: false
-                              _: true
+                        when: "@read"
+                      - text: "@statusText"
                     w: state
                 acts:
                   - label: t:reply.jump

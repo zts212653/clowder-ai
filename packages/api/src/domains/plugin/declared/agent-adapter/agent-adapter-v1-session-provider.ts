@@ -76,7 +76,7 @@ export function createAgentAdapterV1SessionProvider(
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
     let publishedTurnBinding = false;
-    let emittedError = false;
+    let emittedTerminalError = false;
     if (admitted)
       yield {
         type: 'native_bound',
@@ -141,7 +141,7 @@ export function createAgentAdapterV1SessionProvider(
         yield { ...event, errorCode: code, scope: 'turn', sessionId, turn, seq: ++seq };
         return;
       }
-      if (event.type === 'done' && event.outcome === 'failed' && !emittedError) {
+      if (event.type === 'done' && event.outcome === 'failed' && !emittedTerminalError) {
         const detail = readNativeExitDetail();
         if (detail?.message) {
           yield {
@@ -156,7 +156,7 @@ export function createAgentAdapterV1SessionProvider(
           };
         }
       }
-      if (event.type === 'error') emittedError = true;
+      if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
       yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
       if (event.type === 'done') return;
     }
