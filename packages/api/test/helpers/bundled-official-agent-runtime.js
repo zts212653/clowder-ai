@@ -12,7 +12,11 @@ import {
   createPluginManagerRuntimeComposition,
 } from '../../dist/domains/plugin/runtime-composition.js';
 
-export async function setupBundledOfficialAgentRuntime(t, pluginIds, { grantAgentAdapterNativeRuntime } = {}) {
+export async function setupBundledOfficialAgentRuntime(
+  t,
+  pluginIds,
+  { grantAgentAdapterNativeRuntime, resolveAgentAdapterV2Transport } = {},
+) {
   const registry = new SessionImplementationRegistry();
   const parent = resolve(tmpdir());
   const projectRoot = await mkdtemp(join(parent, 'official-agent-worker-test-'));
@@ -24,6 +28,7 @@ export async function setupBundledOfficialAgentRuntime(t, pluginIds, { grantAgen
     messageStore: new MessageStore(),
     agentSessionImplementations: registry,
     grantAgentAdapterNativeRuntime,
+    resolveAgentAdapterV2Transport,
   });
   t.after(async () => {
     try {
