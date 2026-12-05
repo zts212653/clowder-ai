@@ -46,6 +46,7 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
           unresolvedCursorPolicy: 'empty',
         });
         for (const message of batch) {
+          if (message.extra?.runtimeInteractionCard) continue;
           // Cat speech is published when authored; queued human work only at delivery.
           // visibilitySeq is an ordering token, not a wall-clock timestamp.
           const publishedAt =

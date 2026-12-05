@@ -47,6 +47,18 @@ test('generation notice counts only published, unadopted, cat-visible freshness 
   const privateOwn = append(1800, 'private to this cat', { visibility: 'whisper', whisperTo: ['codex'] });
   append(1850, 'not published', { deliveryStatus: 'queued' });
   append(1900, 'internal briefing', { origin: 'briefing' });
+  const approval = append(1950, 'Approval requested for a tool', {
+    from: { kind: 'agent', catId: 'agy' },
+    extra: {
+      rich: { v: 1, blocks: [{ id: 'approval-card', kind: 'card', v: 1, title: 'Tool approval' }] },
+      runtimeInteractionCard: {
+        version: 1,
+        interactionId: 'approval-request',
+        blockId: 'approval-card',
+        requestKind: 'approval',
+      },
+    },
+  });
   response.lifecycle.status = 'completed';
   response.lifecycle.completedAt = 2000;
   append(2100, 'arrived after completion');
@@ -58,6 +70,7 @@ test('generation notice counts only published, unadopted, cat-visible freshness 
   assert.equal(result.statusCode, 200, result.body);
   assert.deepEqual(result.json().messageIds, [other.id, parallelSelf.id, privateOwn.id]);
   assert.equal(result.json().hasAppendedInputs, true);
+  assert.equal(messages.getById(approval.id)?.extra?.runtimeInteractionCard?.interactionId, 'approval-request');
   assert.equal((await app.inject({ url, headers: { 'x-cat-cafe-user': 'another-owner' } })).statusCode, 404);
   assert.equal((await app.inject({ url })).statusCode, 401);
 });
