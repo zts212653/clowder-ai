@@ -1356,6 +1356,8 @@ export interface AgentService {
    * that link claim a stop it cannot prove.
    */
   readonly windowsProviderHosts?: boolean;
+  /** A saved transport may require a linked Windows Job for this turn only. */
+  windowsProviderHostForTurn?(options: AgentServiceOptions): boolean;
   /** The pinned Host provider's policy for the selected saved launch. */
   requiresExactSavedResume?(
     options: Pick<AgentServiceOptions, 'registeredAcpLaunch' | 'executionPreferences'>,

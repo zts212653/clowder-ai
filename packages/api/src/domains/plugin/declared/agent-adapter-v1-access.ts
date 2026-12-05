@@ -38,6 +38,7 @@ export type ResolveAgentAdapterV1Grant = (
       readonly restoreHistoryOnIdentityChange?: boolean;
       readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
       readonly windowsProviderHosts?: true;
+      readonly windowsProviderHostForTurn?: HostSessionImplementation['windowsProviderHostForTurn'];
       readonly sessionLifetime?: HostSessionImplementation['sessionLifetime'];
       readonly nativeDshPreferences?: true;
       finishNativeTurn?(request: {
@@ -217,6 +218,7 @@ export function registerAgentAdapterV1Session(
         ...(captureInvocationOptions ? { captureInvocationOptions } : {}),
         ...(grant.sessionLifetime ? { sessionLifetime: grant.sessionLifetime } : {}),
         ...(grant.windowsProviderHosts ? { windowsProviderHosts: grant.windowsProviderHosts } : {}),
+        ...(grant.windowsProviderHostForTurn ? { windowsProviderHostForTurn: grant.windowsProviderHostForTurn } : {}),
       };
       providers.set(catId, provider);
       return provider;

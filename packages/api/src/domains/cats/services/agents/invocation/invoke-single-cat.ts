@@ -6324,7 +6324,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       // while its record can still settle; nothing is launched until the seam takes the host.
       // An opt-in tmux carrier launches the provider in a pane, never in a host: no link for it.
       if (
-        service.windowsProviderHosts &&
+        (service.windowsProviderHosts || service.windowsProviderHostForTurn?.(options)) &&
         !spawnCliOverride &&
         !agentCarrierSessionFactory &&
         deps.turnExecutionStore?.markProviderStarted

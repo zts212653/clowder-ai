@@ -14,7 +14,11 @@ import {
   recordWindowsJobExecutionLink,
 } from '../../../../utils/windows-job-execution-links.js';
 import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
-import { prepareWindowsProviderHost, type WindowsProviderHost } from '../../../../utils/windows-provider-host.js';
+import {
+  prepareWindowsProviderHost,
+  type WindowsProviderHost,
+  windowsProviderHostScopeFor,
+} from '../../../../utils/windows-provider-host.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import {
   resolveAcpBootstrap,
@@ -290,6 +294,19 @@ export const resolveDshDesktopV1Grant: ResolveAgentAdapterV1Grant = ({ instance,
     return {
       requireExactSavedResume: true,
       nativeDshPreferences: true,
+      ...(process.platform === 'win32' && supportsStandalone
+        ? {
+            windowsProviderHostForTurn(options: AgentServiceOptions) {
+              const saved = options.registeredAcpLaunch;
+              return Boolean(
+                saved &&
+                  !options.executionAccount &&
+                  saved.config.transport !== 'httpstream' &&
+                  dshDesktopL0Compatibility(saved.config.command, saved.config.startupArgs)?.supported,
+              );
+            },
+          }
+        : {}),
       nativeRuntime(request) {
         const standalone = supportsStandalone && grantAgentAdapterDshCli(toPairedNativeRequest(request, instance));
         return standalone || (process.platform === 'win32' ? grantAgentAdapterDshDesktopStdio(request) : undefined);
@@ -548,7 +565,8 @@ const grantAgentAdapterDshDesktopStdio: AgentAdapterV1Grant = ({
     action === 'startTurn' && existing
       ? existing
       : { launch: { saved, cwd: scope.cwd, instructions: scope.instructions, catId, packageRoot } };
-  linkStdioExecution(record, audit);
+  const ownerScope = windowsProviderHostScopeFor(audit.invocationId);
+  if (!ownerScope) linkStdioExecution(record, audit);
   let prepared: Promise<Awaited<ReturnType<typeof prepareDshDesktop>>> | undefined;
   return {
     async prepare(input, signal) {
@@ -581,7 +599,7 @@ const grantAgentAdapterDshDesktopStdio: AgentAdapterV1Grant = ({
               while ((await host.close().catch(() => undefined))?.verdict !== 'absent')
                 await delay(300, undefined, { ref: false });
               clearExecution(record);
-              clearWindowsJobOwner(host.job.path);
+              if (!ownerScope) clearWindowsJobOwner(host.job.path);
               if (record.host === host) record.host = undefined;
             }
             await desktop.cleanup();
@@ -591,10 +609,10 @@ const grantAgentAdapterDshDesktopStdio: AgentAdapterV1Grant = ({
         try {
           await desktop.materialize();
           active.throwIfAborted();
-          host = await prepareWindowsProviderHost();
+          host = await (ownerScope?.take() ?? prepareWindowsProviderHost());
           record.host = host;
           active.throwIfAborted();
-          linkStdioExecution(record, audit);
+          if (!ownerScope) linkStdioExecution(record, audit);
           desktop.verifyBootstrapCwd();
           const child = launchWindowsAgentAdapterProcess(host, desktop.plan);
           const exited = (async () => {

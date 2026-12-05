@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { stringify } from 'yaml';
 import { resolveDshDesktopV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
@@ -11,6 +12,9 @@ import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/ag
 import { dshCliAcpAdapterDigest as dshCliArchiveDigest } from '../src/domains/plugin/declared/official-dsh-adapter.js';
 import { DSH_DESKTOP_RUNTIME } from '../src/routes/dsh-desktop-runtime.js';
 import { dshDesktopL0Compatibility } from '../src/utils/dsh-desktop-launch.js';
+import { readWindowsJobNamesLinkedTo } from '../src/utils/windows-job-execution-links.js';
+import { readWindowsJobOwnerRecords } from '../src/utils/windows-job-owner.js';
+import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
 
 function grantAgentAdapterNativeRuntime(request: Parameters<AgentAdapterRuntimeGrant>[0]) {
   const { pluginId, pluginInstanceId, packageDigest, ...scope } = request;
@@ -104,6 +108,10 @@ test(
           '  const frame = JSON.parse(line);',
           '  const reply = (result) => emit({ id: frame.id, result });',
           "  if (frame.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });",
+          "  if (frame.method === 'session/new') {",
+          "    require('node:fs').writeFileSync(require('node:path').join(frame.params.cwd, 'session-new-received'),",
+          "      frame.params.mcpServers[0]?.name ?? 'missing');",
+          '  }',
           "  if (frame.method === 'session/load') {",
           "    if (frame.params.sessionId !== 'desktop-native' || frame.params.mcpServers[0]?.name !== 'fixture') process.exit(4);",
           "    reply({ sessionId: 'desktop-native' });",
@@ -258,6 +266,57 @@ test(
     } finally {
       const release = grantAgentAdapterNativeRuntime({ ...actor, action: 'release', hostSession: scope });
       await release?.acp?.release('host');
+    }
+
+    const parkedExecution = {
+      ...options.auditContext,
+      executionId: 'parked-execution',
+      invocationId: 'parked-turn',
+    };
+    const jobScope = await createWindowsProviderHostScope({ execution: parkedExecution, dataDir: root });
+    const stop = new AbortController();
+    const parkedSignal = AbortSignal.any([stop.signal, AbortSignal.timeout(35_000)]);
+    const parked = bindWindowsProviderHostScope(async function* () {
+      const grant = grantAgentAdapterNativeRuntime({
+        ...actor,
+        hostSession: {
+          ...scope,
+          sessionId: 'parked-host',
+          hostOptions: { ...options, auditContext: parkedExecution },
+        },
+      });
+      assert.ok(grant?.acp);
+      yield await grant.acp.open({ hostSessionId: 'parked-host' }, parkedSignal);
+    }, jobScope);
+    const pending = parked.next();
+    void pending.catch(() => {});
+    try {
+      const marker = join(root, 'session-new-received');
+      const deadline = Date.now() + 15_000;
+      let overlay: string | undefined;
+      while (!overlay && Date.now() < deadline) {
+        overlay = await readFile(marker, 'utf8').catch(() => undefined);
+        if (!overlay) await delay(50);
+      }
+      assert.equal(overlay, 'fixture', 'Desktop child must reach session/new with the granted MCP overlay');
+      const { records } = readWindowsJobOwnerRecords(root);
+      assert.deepEqual(
+        records.filter((record) => record.controller?.pid === process.pid).map((record) => record.jobName),
+        readWindowsJobNamesLinkedTo(parkedExecution.invocationId, root),
+        'every provider Job for the parked Desktop launch must be linked to the original turn',
+      );
+      stop.abort(new Error('operator_stop'));
+      await assert.rejects(pending, /operator_stop/u);
+      assert.equal(await jobScope.close(), true);
+      assert.equal(
+        readWindowsJobNamesLinkedTo(parkedExecution.invocationId, root)?.length,
+        1,
+        'durable ownership must remain until the terminal settlement consumes it',
+      );
+    } finally {
+      stop.abort(new Error('test_cleanup'));
+      await pending.catch(() => {});
+      if (await jobScope.close()) jobScope.clearEvidence();
     }
   },
 );

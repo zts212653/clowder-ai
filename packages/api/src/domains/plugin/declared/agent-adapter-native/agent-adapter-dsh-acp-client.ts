@@ -1,10 +1,11 @@
+import { addAbortListener } from 'node:events';
 import { dirname, join } from 'node:path';
 import { inspectDshNativeLaunch } from '../../../../config/native-accounts/dsh-installation.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
-import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
+import { prepareWindowsProviderHost, type WindowsProviderHostScope } from '../../../../utils/windows-provider-host.js';
 import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {
@@ -24,7 +25,7 @@ export type DshAcpLaunch = {
   saved: NonNullable<AgentServiceOptions['registeredAcpLaunch']>;
   options: AgentServiceOptions;
   audit: DshAcpAudit;
-  desktop?: { packageRoot: string; instructions: string };
+  desktop?: { packageRoot: string; instructions: string; ownerScope?: WindowsProviderHostScope };
   nativeId?: string;
   readyFor?: string;
   turn?: { audit: DshAcpAudit; signal: AbortSignal; abort: AbortController };
@@ -134,7 +135,14 @@ export async function createDshAcpClient(
         configurationScope: desktop.configurationScope,
       }
     : standalonePlan(launch);
-  const host = desktop ? await prepareWindowsProviderHost() : undefined;
+  const ownerScope = launch.desktop?.ownerScope;
+  const host = desktop ? await (ownerScope?.take() ?? prepareWindowsProviderHost()) : undefined;
+  const stopPendingOpen =
+    host && ownerScope
+      ? addAbortListener(signal, () => {
+          void host.close().catch(() => {});
+        })
+      : undefined;
   const client = createTappedAcpClient(
     {
       ...plan,
@@ -177,7 +185,7 @@ export async function createDshAcpClient(
         const evidence = await host.close();
         if (evidence.verdict !== 'absent') throw new Error('DeepSeek Harness Desktop Job stop is unconfirmed');
         await desktop?.cleanup();
-        clearWindowsJobOwner(host.job.path);
+        if (!ownerScope) clearWindowsJobOwner(host.job.path);
       })());
   } else {
     const promptStream = client.promptStream.bind(client);
@@ -198,15 +206,19 @@ export async function createDshAcpClient(
     cwd: launch.cwd,
     configurationScope: plan.configurationScope,
     async openSession() {
-      await desktop?.materialize();
-      signal.throwIfAborted();
-      await client.initialize();
-      signal.throwIfAborted();
-      const result = resumeNativeSessionId
-        ? await client.loadSession(resumeNativeSessionId, launch.cwd, servers)
-        : await client.newSession(launch.cwd, servers);
-      launch.nativeId = result.sessionId;
-      return result;
+      try {
+        await desktop?.materialize();
+        signal.throwIfAborted();
+        await client.initialize();
+        signal.throwIfAborted();
+        const result = resumeNativeSessionId
+          ? await client.loadSession(resumeNativeSessionId, launch.cwd, servers)
+          : await client.newSession(launch.cwd, servers);
+        launch.nativeId = result.sessionId;
+        return result;
+      } finally {
+        stopPendingOpen?.[Symbol.dispose]();
+      }
     },
   };
 }

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { dshDesktopL0Compatibility } from '../../../../utils/dsh-desktop-launch.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import { resolveAcpBootstrap } from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
 import { describeDshResumeFailure } from '../../../cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
@@ -82,7 +83,7 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
     !scope.executionAccount &&
     (saved.executionApproval === 'ask_user' || options.frozenAcpMcpServers?.length) &&
     dshDesktopL0Compatibility(saved.config.command, saved.config.startupArgs)?.supported
-      ? { packageRoot, instructions: scope.instructions }
+      ? { packageRoot, instructions: scope.instructions, ownerScope: windowsProviderHostScopeFor(audit.invocationId) }
       : undefined);
   if (!desktop && !inspectStandaloneDsh(resolveAcpBootstrap(saved.projectRoot, catId, saved.config, prefs.model)))
     return;

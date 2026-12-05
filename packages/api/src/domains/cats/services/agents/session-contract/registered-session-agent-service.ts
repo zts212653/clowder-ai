@@ -55,6 +55,11 @@ export class RegisteredSessionAgentService implements AgentService {
     const service = source?.hostService?.();
     return service ? service.windowsProviderHosts : source?.windowsProviderHosts;
   }
+  get windowsProviderHostForTurn(): AgentService['windowsProviderHostForTurn'] {
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    const service = source?.hostService?.();
+    return service ? service.windowsProviderHostForTurn?.bind(service) : source?.windowsProviderHostForTurn;
+  }
   private cached?: SessionBridgeLifetime & { provider: AgentSessionProvider };
   private readonly activeTurnBridges = new Set<SessionBridgeLifetime>();
   constructor(private readonly input: RegisteredInput) {}
@@ -178,6 +183,9 @@ export class RegisteredSessionAgentService implements AgentService {
       cancellationMode: this.cancellationMode,
       usesSessionInstructions: provider?.usesSessionInstructions === true,
       windowsProviderHosts: service ? service.windowsProviderHosts : source?.windowsProviderHosts,
+      windowsProviderHostForTurn: service
+        ? service.windowsProviderHostForTurn?.bind(service)
+        : source?.windowsProviderHostForTurn,
       requiresExactSavedResume: binding.provider?.requiresExactSavedResume?.bind(binding.provider),
       forInvocation: () => view,
       implementationSnapshot: () => this.snapshot(binding),
@@ -278,7 +286,7 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
-    if (provider && options && source?.sessionLifetime === 'turn') {
+    if (provider && options && (source?.sessionLifetime === 'turn' || source?.windowsProviderHostForTurn?.(options))) {
       if (this.cached) await this.releaseAll('implementation_replaced');
       const bridge = new AgentSessionBridgeService({
         ...this.input,

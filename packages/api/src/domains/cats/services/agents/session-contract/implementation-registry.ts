@@ -7,6 +7,7 @@ import type { AgentSessionProvider } from './types.js';
 export interface HostSessionImplementation extends AgentSessionProvider {
   readonly sessionLifetime?: 'turn';
   readonly windowsProviderHosts?: true;
+  readonly windowsProviderHostForTurn?: AgentService['windowsProviderHostForTurn'];
   readonly codexWatcherModes?: AgentService['codexWatcherModes'];
   readonly codexMemoryCuration?: true;
   readonly captureInvocationOptions?: AgentService['captureInvocationOptions'];
