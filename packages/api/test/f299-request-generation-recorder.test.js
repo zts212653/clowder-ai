@@ -142,7 +142,11 @@ describe('F299 request-generation recorder', () => {
       generationOrdinal: 1,
       sessionId: active.id,
     });
-    assert.equal(appended.length, 1);
+    assert.equal(
+      appended.filter(({ event }) => event.type === 'request_generation_assembled').length,
+      1,
+      'exactly one assembled lifecycle event per prepared generation',
+    );
     assert.equal(appended[0].event.envelope.channels[0].body, 'message');
     assert.equal(appended[0].event.envelope.channels[1].body, 'native');
     assert.equal(appended[0].event.envelope.channels[2].accuracy, 'unsupported');
@@ -245,11 +249,13 @@ describe('F299 request-generation recorder', () => {
     await recorder.recordPrepared(prepared(), { attempt: 2, reason: 'missing_session' });
 
     assert.deepEqual(
-      appended.map(({ event }) => ({
-        sessionId: event.envelope.sessionId,
-        ordinal: event.envelope.generationOrdinal,
-        boundary: event.envelope.retryBoundary,
-      })),
+      appended
+        .filter(({ event }) => event.type === 'request_generation_assembled')
+        .map(({ event }) => ({
+          sessionId: event.envelope.sessionId,
+          ordinal: event.envelope.generationOrdinal,
+          boundary: event.envelope.retryBoundary,
+        })),
       [
         { sessionId: 'session-1', ordinal: 1, boundary: { attempt: 1 } },
         {
@@ -278,22 +284,23 @@ describe('F299 request-generation recorder', () => {
     await recorder.recordTerminal(commit, 'accepted');
     await recorder.recordTerminal(commit, 'error', 'must-not-overwrite');
 
+    const lifecycle = appended.filter(({ event }) => event.type !== 'tool_surface_telemetry');
     assert.deepEqual(
-      appended.map(({ session, event }) => ({ sessionId: session.sessionId, type: event.type })),
+      lifecycle.map(({ session, event }) => ({ sessionId: session.sessionId, type: event.type })),
       [
         { sessionId: 'session-1', type: 'request_generation_assembled' },
         { sessionId: 'session-2', type: 'request_generation_observed' },
         { sessionId: 'session-2', type: 'request_generation_terminal' },
       ],
     );
-    assert.deepEqual(appended[1].event.evidence, {
+    assert.deepEqual(lifecycle[1].event.evidence, {
       provider: 'openai',
       carrier: 'app_server',
       model: 'gpt-5.6-sol',
       runtimeSessionId: 'runtime-1',
       evidenceRef: 'provider_event:inv-1:1:session_init:124',
     });
-    assert.equal(appended[2].event.outcome, 'accepted');
+    assert.equal(lifecycle[2].event.outcome, 'accepted');
   });
 
   it('rejects secret-bearing runtime fields before persisting the assembled event', async () => {
@@ -383,8 +390,9 @@ describe('F299 request-generation recorder', () => {
       { attempt: 2, reason: 'provider_continuation' },
     );
 
-    assert.equal(appended[0].event.envelope.tools.schemaDelivery, undefined);
-    assert.deepEqual(appended[1].event.envelope.tools.schemaDelivery, {
+    const assembled = appended.filter(({ event }) => event.type === 'request_generation_assembled');
+    assert.equal(assembled[0].event.envelope.tools.schemaDelivery, undefined);
+    assert.deepEqual(assembled[1].event.envelope.tools.schemaDelivery, {
       profileClass: 'full',
       profileId: 'full',
       requestedMode: 'provider-native-deferred',
@@ -394,7 +402,7 @@ describe('F299 request-generation recorder', () => {
         digest: `sha256:${'d'.repeat(64)}`,
       },
     });
-    assert.ok(!JSON.stringify(appended[1].event.envelope.tools).includes('cat-cafe-signals'));
+    assert.ok(!JSON.stringify(assembled[1].event.envelope.tools).includes('cat-cafe-signals'));
   });
 
   it('rejects an unproven known schema-delivery claim before durable persistence', async () => {

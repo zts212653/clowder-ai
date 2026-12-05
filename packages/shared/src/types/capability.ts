@@ -76,6 +76,19 @@ export interface McpServerDescriptor {
   source: 'cat-cafe' | 'external' | 'plugin';
 }
 
+/**
+ * One source CLI's launch configuration for a discovered external MCP name.
+ * Same-name servers from different CLI configs keep their own command/args and
+ * effective switch instead of sharing a single merged launch config.
+ */
+export interface CapabilitySourceVariant {
+  /** Source config label written by tagged discovery (e.g. "claude", "codex"). */
+  discoveredFrom: string;
+  /** Effective enabled state declared by that source config. */
+  enabled: boolean;
+  mcpServer: Omit<McpServerDescriptor, 'name' | 'capabilityId' | 'enabled' | 'source'>;
+}
+
 /** Per-cat override for a capability */
 export interface CatCapabilityOverride {
   /** Cat ID */
@@ -148,6 +161,27 @@ export interface CapabilityEntry {
    * Absent for manually added or cat-cafe managed entries.
    */
   discoveredFrom?: string;
+  /**
+   * Other source config labels that also declared this same server name.
+   * Name-level dedupe keeps one entry, but every carrier whose own config
+   * listed the server has explicitly authorized it — those carriers may load
+   * it even without `allowCrossCarrier`.
+   */
+  discoveredFromAliases?: string[];
+  /**
+   * Per-source launch configuration and switch for a same-name discovered MCP.
+   * When present, carrier resolution MUST use the variant whose source owns the
+   * active carrier instead of the merged base `mcpServer`/`enabled`.
+   */
+  sourceVariants?: CapabilitySourceVariant[];
+  /**
+   * Explicit opt-in to load a discovered external MCP on carriers other than the
+   * one whose config file discovered it. Absent means strict source isolation:
+   * a server discovered from a Codex config is only declared to Codex, never
+   * broadcast to Claude/DSH/Kimi. Project-level `.mcp.json` entries are a
+   * separate, explicit authoring surface and are unaffected.
+   */
+  allowCrossCarrier?: boolean;
   /** F204: Skill source directory (parent of skill subdirs). Stored at registration
    *  time so mount-health checks don't need to reverse-lookup from plugin manifests.
    *  Relative to project root. Only for type: 'skill' with pluginId. */

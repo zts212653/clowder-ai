@@ -41,10 +41,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleAckMentions",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_act_artifact_review",
@@ -1315,10 +1315,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleAdmitEntrustedWork",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_advance_evolution_program_change",
@@ -2186,7 +2186,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleBootcampEnvCheck",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_bring_to_desk",
@@ -2934,10 +2934,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCloseEntrustedWork",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_constitute_evolution_program",
@@ -3155,7 +3155,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleContinueApprovedTask",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_create_rich_block",
@@ -3285,7 +3285,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCreateRichBlock",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_create_task",
@@ -3376,10 +3376,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCreateTask",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_cross_post_message",
@@ -3712,10 +3712,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleCrossPostMessage",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_development_return",
@@ -4386,7 +4386,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleDisposeDeferredPersonMemory",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_drill_person_memory",
@@ -4483,7 +4483,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleDrillPersonMemory",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_edit_office_document",
@@ -4673,7 +4673,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleFeatIndex",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_finance_query",
@@ -4830,7 +4830,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGenerateDocument",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_available_guides",
@@ -4866,7 +4866,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetAvailableGuides",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_custody_events",
@@ -4917,7 +4917,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetCustodyEvents",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_evolution_program",
@@ -5051,12 +5051,11 @@
         "full"
       ],
       "schemaDelivery": {
-        "candidate": "discoverable",
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetHoldStatus",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_message",
@@ -5119,10 +5118,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetMessage",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_pending_decisions",
@@ -5171,7 +5170,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPendingDecisions",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_pending_mentions",
@@ -5215,10 +5214,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPendingMentions",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_person_memory_proposal_status",
@@ -5269,7 +5268,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetPersonMemoryProposalStatus",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_recall_metrics",
@@ -5395,7 +5394,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetRunningWork",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_thread_cats",
@@ -5449,10 +5448,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadCats",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_thread_context",
@@ -5555,10 +5554,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadContext",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_thread_metadata",
@@ -5592,7 +5591,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetThreadMetadata",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_get_workflow_sop",
@@ -5641,7 +5640,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGetWorkflowSop",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_guide_control",
@@ -5689,7 +5688,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleGuideControl",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_hold_ball",
@@ -5834,10 +5833,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleHoldBall",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_home_action",
@@ -6748,7 +6747,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListLabels",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_list_paw_feel_inbox",
@@ -7028,10 +7027,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListTasks",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_list_threads",
@@ -7106,10 +7105,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleListThreads",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_manage_conversation_decision",
@@ -7665,10 +7664,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleMultiMention",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_offer_custody",
@@ -7728,7 +7727,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleOfferCustody",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_offer_suggestion",
@@ -9966,10 +9965,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handlePostMessage",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_prepare_artifact_review",
@@ -10105,7 +10104,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handlePrepareMemoryContext",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_prepare_request_review_consumption",
@@ -10724,7 +10723,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleProposeSessionHandoff",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_propose_thread",
@@ -10847,10 +10846,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleProposeThread",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_publish_harness_history",
@@ -12336,10 +12335,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/entrusted-work-read-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/entrusted-work-read-tools.js#handleReadEntrustedWork",
-      "protectedImplementationDigest": "sha256:38f789b9f9681a9533e784337edc93978d41aa6fa90dfe5e0e68869abb3417fe"
+      "protectedImplementationDigest": "sha256:57edced07287471a12c25793d1c53f98fd07c9ea7b657ace41718bf5ae1d22b3"
     },
     {
       "name": "cat_cafe_read_external_runtime_session",
@@ -12767,10 +12766,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/read-memory-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/read-memory-tools.js#handleReadMemory",
-      "protectedImplementationDigest": "sha256:fc79c370f5a0acfd2aa8c5c34ba0344089432169f64db517b2e23ec82b150343"
+      "protectedImplementationDigest": "sha256:6f820b806a3539b26b4e5d31527edb30ba5cb8a059b8cc2998c490a312fe3375"
     },
     {
       "name": "cat_cafe_read_session_digest",
@@ -13177,7 +13176,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRecallPersonRelationship",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_record_eval_lifecycle",
@@ -13701,7 +13700,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRecordMemoryCueOutcome",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_record_request_review_consumption",
@@ -14197,7 +14196,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRegisterDeploymentWait",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_register_external_runtime_session",
@@ -17255,7 +17254,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRetryCustodyAdmission",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_revise_person_memory",
@@ -17558,7 +17557,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleRevisePersonMemory",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_run_perspective",
@@ -17872,10 +17871,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/evidence-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/evidence-tools.js#handleSearchEvidence",
-      "protectedImplementationDigest": "sha256:e533818c05eeb82bb5fd9e44cfbb054f48754c329b49ea2330c123255c1155e7"
+      "protectedImplementationDigest": "sha256:15f90e22e80a66a7ab0ecce9c98d4f790a4cd8694cae8309f353264686d3f229"
     },
     {
       "name": "cat_cafe_set_read_mode",
@@ -17922,7 +17921,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleSetReadMode",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_set_thread_metadata",
@@ -18167,7 +18166,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleSetThreadMetadata",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_settle_present_loop",
@@ -18869,7 +18868,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleStartGuide",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_start_vote",
@@ -18947,7 +18946,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleStartVote",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_submit_evolution_preparation",
@@ -20685,7 +20684,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateBootcampState",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_update_entrusted_work",
@@ -20867,10 +20866,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateEntrustedWork",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_update_evolution_program",
@@ -21217,7 +21216,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateGuideState",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_update_scheduled_task_params",
@@ -21367,10 +21366,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateTask",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_update_workflow",
@@ -21520,7 +21519,7 @@
         "policy": "host-default"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleUpdateWorkflow",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_video_project_command",
@@ -22238,10 +22237,10 @@
       ],
       "schemaDelivery": {
         "evidenceRef": "file:packages/mcp-server/src/tools/callback-tools.ts",
-        "policy": "host-default"
+        "policy": "always-visible"
       },
       "implementationRef": "module:./tools/callback-tools.js#handleWithdrawThreadProposal",
-      "protectedImplementationDigest": "sha256:255108265db5da1affd001ad9b6df8649242fa9dfe478509ee467bbaf0c21ec0"
+      "protectedImplementationDigest": "sha256:ea44a75b66dea7e1907abc343255ba0d0976de07627c5b171b6039f57b2c184f"
     },
     {
       "name": "cat_cafe_work",

@@ -3553,6 +3553,7 @@ export const callbackTools = [
     handler: handlePostMessage,
     governance: {
       implementationExport: 'handlePostMessage',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'command',
       authority: 'callback-thread',
@@ -3575,6 +3576,7 @@ export const callbackTools = [
     handler: handleGetPendingMentions,
     governance: {
       implementationExport: 'handleGetPendingMentions',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'read',
       authority: 'callback-thread',
@@ -3592,6 +3594,7 @@ export const callbackTools = [
     handler: handleAckMentions,
     governance: {
       implementationExport: 'handleAckMentions',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'update',
       authority: 'callback-thread',
@@ -3613,6 +3616,7 @@ export const callbackTools = [
     handler: handleGetThreadContext,
     governance: {
       implementationExport: 'handleGetThreadContext',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'read',
       authority: 'callback-thread',
@@ -3686,6 +3690,7 @@ export const callbackTools = [
     handler: handleGetMessage,
     governance: {
       implementationExport: 'handleGetMessage',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'read',
       authority: 'callback-thread',
@@ -3709,6 +3714,7 @@ export const callbackTools = [
     handler: handleGetThreadCats,
     governance: {
       implementationExport: 'handleGetThreadCats',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'read',
       authority: 'callback-thread',
@@ -3730,6 +3736,7 @@ export const callbackTools = [
     handler: handleListThreads,
     governance: {
       implementationExport: 'handleListThreads',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'read',
       authority: 'callback-thread',
@@ -3792,6 +3799,7 @@ export const callbackTools = [
     handler: handleCrossPostMessage,
     governance: {
       implementationExport: 'handleCrossPostMessage',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-message',
       action: 'command',
       authority: 'callback-thread',
@@ -3868,6 +3876,7 @@ export const callbackTools = [
     handler: handleListTasks,
     governance: {
       implementationExport: 'handleListTasks',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'task-workflow',
       action: 'read',
       authority: 'callback-owner',
@@ -3892,6 +3901,7 @@ export const callbackTools = [
     handler: handleUpdateTask,
     governance: {
       implementationExport: 'handleUpdateTask',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'task-workflow',
       action: 'update',
       authority: 'callback-owner',
@@ -3924,6 +3934,7 @@ export const callbackTools = [
       authority: 'callback-owner',
       risk: { level: 'write', openWorld: false },
       runtimeProfiles: ['full', 'desktop:live-companion'],
+      schemaDelivery: 'always-visible',
       standaloneReason: {
         disposition: 'accepted-boundary',
         kind: 'authority-boundary',
@@ -3946,6 +3957,7 @@ export const callbackTools = [
       authority: 'callback-owner',
       risk: { level: 'write', openWorld: false },
       runtimeProfiles: ['full', 'desktop:live-companion'],
+      schemaDelivery: 'always-visible',
       standaloneReason: {
         disposition: 'accepted-boundary',
         kind: 'destructive-boundary',
@@ -3965,6 +3977,7 @@ export const callbackTools = [
     handler: handleUpdateEntrustedWork,
     governance: {
       implementationExport: 'handleUpdateEntrustedWork',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'task-workflow',
       action: 'update',
       authority: 'callback-owner',
@@ -4043,6 +4056,7 @@ export const callbackTools = [
     handler: handleCreateTask,
     governance: {
       implementationExport: 'handleCreateTask',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'task-workflow',
       action: 'create',
       authority: 'callback-owner',
@@ -4159,6 +4173,7 @@ export const callbackTools = [
     handler: handleMultiMention,
     governance: {
       implementationExport: 'handleMultiMention',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'collaboration-orchestration',
       action: 'command',
       authority: 'callback-owner',
@@ -4244,6 +4259,7 @@ export const callbackTools = [
     handler: handleProposeThread,
     governance: {
       implementationExport: 'handleProposeThread',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'thread-proposal',
       action: 'create',
       authority: 'callback-owner',
@@ -4269,6 +4285,7 @@ export const callbackTools = [
       authority: 'callback-owner',
       risk: { level: 'write', openWorld: false },
       runtimeProfiles: ['full'],
+      schemaDelivery: 'always-visible',
     },
   }),
   defineCanonicalTool({
@@ -4533,6 +4550,7 @@ export const callbackTools = [
     handler: handleHoldBall,
     governance: {
       implementationExport: 'handleHoldBall',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'task-workflow',
       action: 'wait',
       authority: 'callback-owner',
@@ -4572,12 +4590,12 @@ export const callbackTools = [
     handler: handleGetHoldStatus,
     governance: {
       implementationExport: 'handleGetHoldStatus',
+      schemaDelivery: 'always-visible',
       resourceFamily: 'task-workflow',
       action: 'read',
       authority: 'callback-owner',
       risk: { level: 'read', openWorld: false },
       runtimeProfiles: ['full'],
-      targetExposure: 'lazy-discoverable',
       standaloneReason: {
         disposition: 'accepted-boundary',
         kind: 'authority-boundary',
