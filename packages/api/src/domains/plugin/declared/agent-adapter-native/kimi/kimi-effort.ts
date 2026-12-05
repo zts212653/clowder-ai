@@ -4,8 +4,8 @@ import {
   getCliEffortOptionsForProvider,
   resolveCliEffortOverride,
 } from '@cat-cafe/shared';
-import { getCatEffort } from '../../../../config/cat-config-loader.js';
-import type { AgentServiceOptions } from '../../../cats/services/types.js';
+import { getCatEffort } from '../../../../../config/cat-config-loader.js';
+import type { AgentServiceOptions } from '../../../../cats/services/types.js';
 
 /**
  * Resolve the invocation effort once for every Kimi carrier.

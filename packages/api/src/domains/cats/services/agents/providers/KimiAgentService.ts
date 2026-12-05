@@ -12,7 +12,7 @@ import { isCliError, isCliTimeout, isLivenessWarning, spawnCli } from '../../../
 import type { SpawnFn } from '../../../../../utils/cli-types.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../../../utils/kimi-cli-runtime.js';
 import { readKimiModelMetadata } from '../../../../../utils/kimi-model-metadata.js';
-import { resolveKimiEffortLevel } from '../../../../plugin/declared/agent-adapter-native/kimi-effort.js';
+import { resolveKimiEffortLevel } from '../../../../plugin/declared/agent-adapter-native/kimi/kimi-effort.js';
 import { CliRawArchive } from '../../session/CliRawArchive.js';
 import type {
   AgentFreshnessCarrierCapability,

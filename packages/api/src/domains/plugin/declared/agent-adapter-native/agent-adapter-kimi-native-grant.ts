@@ -45,8 +45,8 @@ import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/
 import type { AgentService, AgentServiceOptions } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
+import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
-import { resolveKimiEffortLevel } from './kimi-effort.js';
 
 export function kimiNativeMemberPreparation(catId: CatId) {
   const nativePreparation = {

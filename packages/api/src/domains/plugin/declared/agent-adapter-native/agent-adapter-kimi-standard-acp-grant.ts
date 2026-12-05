@@ -14,8 +14,8 @@ import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
+import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
 import { prepareKimiAdapterAcpAccount, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
-import { resolveKimiEffortLevel } from './kimi-effort.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;

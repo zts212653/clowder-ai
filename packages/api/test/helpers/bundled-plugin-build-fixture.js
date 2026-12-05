@@ -49,9 +49,6 @@ export async function bundledBuildFixture(t, description, fromSource = false, { 
   );
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
   await copyBundledBuildDependencies(root, fromSource);
-  const agentArchive = join(workspace, 'packages/agent-access-plugin/dist/plugin/package.tgz');
-  await mkdir(dirname(agentArchive), { recursive: true });
-  await cp(join(api, '../agent-access-plugin/dist/plugin/package.tgz'), agentArchive);
   const producer = await readFile(
     join(
       api,
