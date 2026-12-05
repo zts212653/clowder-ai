@@ -97,6 +97,32 @@ async function fixture({ icon, iconBytes, readme, consoleFiles, extraDirectories
 }
 
 describe('F202 Plugin Manager package assets', () => {
+  it('ignores AppleDouble companions when reading the installed console', async () => {
+    const appleDouble = Buffer.from([0x00, 0x05, 0x16, 0x07, 0xff]);
+    const { assets, packageManifest } = await fixture({
+      icon: { type: 'svg', src: 'assets/icon.svg' },
+      iconBytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+      consoleFiles: {
+        'console/._pdl.yaml': appleDouble,
+        'console/pdl.yaml': 'id: memory\nns: memory\n',
+        'console/components/._workbench.css': appleDouble,
+        'console/components/workbench.css': '.memory { color: inherit; }',
+        'console/components/._workbench.js': appleDouble,
+        'console/components/workbench.js': '// verified console JavaScript',
+        'console/i18n/._zh.yaml': appleDouble,
+        'console/i18n/zh.yaml': 'title: Memory\n',
+      },
+    });
+
+    const result = await assets.readConsole(packageManifest.pluginId);
+    assert.equal(result.pdl.id, 'memory');
+    assert.deepEqual(result.components, {
+      js: ['// verified console JavaScript'],
+      css: ['.memory { color: inherit; }'],
+    });
+    assert.deepEqual(result.i18n, { zh: { title: 'Memory' } });
+  });
+
   it('serves an installed verified SVG through a bounded same-origin asset response', async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8H0z"/></svg>');
     const { assets, packageManifest } = await fixture({
