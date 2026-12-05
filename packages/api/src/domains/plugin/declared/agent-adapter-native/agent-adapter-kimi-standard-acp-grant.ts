@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
-import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
@@ -16,7 +15,7 @@ import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
-import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
+import { prepareKimiAdapterAcpAccount, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
@@ -61,20 +60,7 @@ function standardKimiAcpState(activation: AbortSignal) {
     const command = resolveCliCommand('kimi');
     if (!command) throw new Error('Kimi executable is unavailable');
 
-    if (current.authType === 'oauth') {
-      const link = join(launch.root, 'credentials');
-      await symlink(current.credentialDir, link, 'junction').catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error;
-      });
-    }
-    if (current.authType !== 'native_tool') {
-      const config = kimiAdapterPrivateConfig(
-        undefined,
-        launch.model,
-        current.authType === 'oauth' ? current.launchConfig : undefined,
-      );
-      writeFileAtomic(join(launch.root, 'config.toml'), config, { mode: 0o600 });
-    }
+    await prepareKimiAdapterAcpAccount(launch.root, launch.model, current);
 
     const catConfig = turnOptions?.auditContext?.catId
       ? catRegistry.tryGet(turnOptions.auditContext.catId)?.config

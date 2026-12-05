@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
+import { realpath, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
 import { findKimiManagedOAuthHome, readKimiManagedOAuthLaunch } from '../../../../config/kimi-managed-oauth.js';
+import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';
 import { providerProfileAccountSnapshot } from '../../../cats/services/agents/invocation/execution-account-binding.js';
 
@@ -78,4 +79,25 @@ export function kimiAdapterPrivateConfig(tools: string | undefined, model: strin
   return oauthConfig === undefined
     ? privateConfig
     : `default_model = ${JSON.stringify(model)}\n${privateConfig}${oauthConfig}`;
+}
+
+export async function prepareKimiAdapterAcpAccount(
+  root: string,
+  model: string,
+  current: Awaited<ReturnType<typeof resolveKimiAdapterAccount>>,
+) {
+  if (current.authType === 'oauth') {
+    const link = join(root, 'credentials');
+    await symlink(current.credentialDir, link, 'junction').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+  }
+  if (current.authType !== 'native_tool') {
+    const config = kimiAdapterPrivateConfig(
+      undefined,
+      model,
+      current.authType === 'oauth' ? current.launchConfig : undefined,
+    );
+    writeFileAtomic(join(root, 'config.toml'), config, { mode: 0o600 });
+  }
 }
