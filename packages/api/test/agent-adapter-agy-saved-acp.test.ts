@@ -10,6 +10,7 @@ import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/
 import { createAgentAdapterV1SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
 import { resolveSavedAgyAcpV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-acp-grant.js';
 import { resolveAgyNativeV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
+import { agyMcpAdapterDigest } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 import type { ResolveAgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
 import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
 
@@ -32,7 +33,7 @@ const admission = {
 test(
   'saved AGY ACP admits only the exact package and rejects attachments before launching',
   {
-    skip: process.platform !== 'win32',
+    timeout: 60_000,
   },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'saved-agy-acp-'));
@@ -90,6 +91,14 @@ test(
     assert.ok(grant.nativeRuntime({ ...request, hostSession: scope })?.acpStdio);
     const combined = resolveAgyNativeV1Grant(admission, declaration);
     assert.ok(combined?.nativeRuntime({ ...request, hostSession: scope })?.acpStdio);
+    const paired = resolveAgyNativeV1Grant(
+      {
+        instance: { ...admission.instance, packageDigest: agyMcpAdapterDigest },
+        packageRecord: { ...admission.packageRecord, packageDigest: agyMcpAdapterDigest },
+      },
+      declaration,
+    );
+    assert.ok(paired?.nativeRuntime({ ...request, hostSession: scope })?.acp);
     assert.ok(
       combined?.nativeRuntime({
         ...request,
@@ -126,7 +135,7 @@ test(
 
     const archive = process.env.CLOWDER_AGY_SAVED_ACP_ARCHIVE;
     await t.test(
-      'the installed alpha.4 on the normal V1 registry rejects attachments before Worker launch',
+      'the paired archive on the normal V1 registry rejects attachments before Worker launch',
       { skip: !archive },
       async (fixture) => {
         assert.ok(archive);
@@ -145,7 +154,14 @@ test(
             },
             request.lifetime,
           ),
-          HostProviderLaunchRejected,
+          (error) =>
+            error instanceof HostProviderLaunchRejected && error.message === 'AGY ACP 仅支持文本输入，本次请求未送出。',
+        );
+        await assert.rejects(
+          provider.openSession({ ...scope, executionAccount: undefined }, request.lifetime),
+          (error) =>
+            error instanceof HostProviderLaunchRejected &&
+            error.message === 'AGY ACP 未获准执行当前会话或回合，本次请求未送出。',
         );
         const active = (await manager.get(pluginId)).plugin;
         await manager.setEnabled(pluginId, { enabled: false, expectedRevision: active.lifecycleRevision });

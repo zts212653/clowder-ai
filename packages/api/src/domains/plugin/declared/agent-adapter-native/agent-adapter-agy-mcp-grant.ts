@@ -22,6 +22,7 @@ import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agent
 import { createAcpPermissionHandler } from '../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
 import { isInvocationBoundMcpLaunch } from '../../../cats/services/agents/providers/session-credential-file.js';
+import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions } from '../../../cats/services/types.js';
 import type { AgentAdapterSessionScope } from '../agent-adapter/agent-adapter-v1-session-provider.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
@@ -261,11 +262,14 @@ export const grantSavedAgyAcp: AgentAdapterRuntimeGrant = (request) => {
       options.requiredTools?.some((name) => !fileTools.includes(name)) ||
       options.cliConfigArgs?.length ||
       (options.toolExecutionPolicy && options.toolExecutionPolicy.mode !== 'read_only') ||
-      options.contentBlocks?.some((block) => block.type !== 'text') ||
       !isSavedAgyAcpTransport(saved.config, saved.environment) ||
       !isDeepStrictEqual(saved.config, getRegisteredAcpConfig(catId, saved.projectRoot, { persistMigrations: false }))
-    )
+    ) {
+      if (saved?.agyProfile) throw new HostProviderLaunchRejected('AGY ACP 未获准执行当前会话或回合，本次请求未送出。');
       return;
+    }
+    if (options.contentBlocks?.some((block) => block.type !== 'text'))
+      throw new HostProviderLaunchRejected('AGY ACP 仅支持文本输入，本次请求未送出。');
     if (!state && action === 'openSession') {
       const launches = new Map<string, Launch>();
       const acp = createAgentAdapterAcpRuntime(({ hostSessionId, resumeNativeSessionId }, signal) => {
