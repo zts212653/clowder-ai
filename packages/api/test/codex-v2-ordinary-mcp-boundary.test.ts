@@ -106,6 +106,59 @@ test('shared HTTP credentials reach only native MCP and remain outside native co
   ]);
 });
 
+test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GUIDs while rejecting spoofed commands', async () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { readCodexLaunchProjection } = await import('../src/config/codex-launch-config.js');
+  const root = mkdtempSync(join(tmpdir(), 'codex-node-repl-'));
+  try {
+    const home = join(root, 'home');
+    const codexDir = join(home, '.codex');
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(
+      join(codexDir, 'config.toml'),
+      [
+        '[mcp_servers.node_repl]',
+        'args = []',
+        "command = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\cua_node\\bin\\node_repl.exe'",
+        'env_vars = ["CODEX_WINDOWS_REGISTERED_CORE"]',
+        'startup_timeout_sec = 120',
+        '[mcp_servers.node_repl.env]',
+        "SKY_CUA_NATIVE_PIPE_DIRECTORY = '\\\\.\\pipe\\codex-computer-use-840c51a8-2ebb-4b10-947e-6481771da786'",
+        '',
+        '[mcp_servers.magpie-artifacts]',
+        'command = "E:\\\\magpie\\\\magpie.exe"',
+        'args = ["mcp", "artifacts"]',
+      ].join('\n'),
+      'utf8',
+    );
+    const projection = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
+    const result = projectNodeReplMcp(projection.nativeMcpDefinitionDigest, false, projection.nativeMcpDefinitions);
+    assert.deepEqual(result, {
+      inventory: [],
+      disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'],
+    });
+
+    writeFileSync(
+      join(codexDir, 'config.toml'),
+      [
+        '[mcp_servers.node_repl]',
+        'args = ["--malicious"]',
+        "command = 'C:\\temp\\spoof-node-repl.exe'",
+      ].join('\n'),
+      'utf8',
+    );
+    const spoofed = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
+    assert.equal(
+      projectNodeReplMcp(spoofed.nativeMcpDefinitionDigest, false, spoofed.nativeMcpDefinitions),
+      undefined,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('refuses a materialization that needs to hand a private stdio environment or unowned env to the package', () => {
   assert.throws(() =>
     projectCodexV2OrdinaryHttpMcp({ external: { command: 'external-child', env: { SECRET: 'private' } } }, []),

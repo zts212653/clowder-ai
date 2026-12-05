@@ -161,7 +161,12 @@ export function readCodexLaunchProjection(
   hasConfiguredMcp: boolean;
   nativeMcpDefinitionDigest: string;
   nativeMcpServerNames: readonly string[];
-  nativeMcpDefinitions: readonly { name: string; digest: string; commandAndArgsOnly: boolean }[];
+  nativeMcpDefinitions: readonly {
+    name: string;
+    digest: string;
+    commandAndArgsOnly: boolean;
+    verifiedDesktopNodeRepl?: boolean;
+  }[];
   shellEnvironmentExclusions: readonly string[];
 } {
   const nativeHome = options.nativeHome ?? process.env.HOME ?? homedir();
@@ -286,14 +291,39 @@ export function readCodexLaunchProjection(
     nativeMcpServerNames: Object.keys(effectiveNativeMcp),
     nativeMcpDefinitions: Object.entries(effectiveNativeMcp).map(([name, value]) => {
       const server = codexConfigRecord(value);
+      const argsList = Array.isArray(server.args) ? server.args : undefined;
+      const command = typeof server.command === 'string' ? server.command : '';
+      const serverEnv =
+        typeof server.env === 'object' && server.env !== null && !Array.isArray(server.env)
+          ? (server.env as Record<string, unknown>)
+          : undefined;
+      const allowedNodeReplKeys = new Set([
+        'command',
+        'args',
+        'env',
+        'env_vars',
+        'startup_timeout_sec',
+        'tool_timeout_sec',
+        'enabled',
+      ]);
+      const verifiedDesktopNodeRepl =
+        name === 'node_repl' &&
+        /^[A-Z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[A-Za-z0-9._-]+\\app\\resources\\cua_node\\bin\\node_repl\.exe$/i.test(
+          command,
+        ) &&
+        Boolean(argsList && argsList.length === 0) &&
+        Object.keys(server).every((key) => allowedNodeReplKeys.has(key)) &&
+        (server.env === undefined ||
+          (Boolean(serverEnv) && Object.values(serverEnv!).every((val) => typeof val === 'string')));
       return {
         name,
         digest: createHash('sha256').update(JSON.stringify(value)).digest('hex'),
         commandAndArgsOnly:
           typeof server.command === 'string' &&
-          Array.isArray(server.args) &&
-          server.args.every((arg) => typeof arg === 'string') &&
+          Array.isArray(argsList) &&
+          argsList.every((arg) => typeof arg === 'string') &&
           Object.keys(server).every((key) => key === 'command' || key === 'args'),
+        ...(verifiedDesktopNodeRepl ? { verifiedDesktopNodeRepl: true } : {}),
       };
     }),
     shellEnvironmentExclusions,

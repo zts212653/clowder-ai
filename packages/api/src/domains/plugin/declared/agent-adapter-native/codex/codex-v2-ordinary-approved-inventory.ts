@@ -19,11 +19,17 @@ const toolDigests = {
 export function projectNodeReplMcp(
   profileDigest: string,
   hasProjectNodeRepl: boolean,
-  definitions: readonly { name: string; digest: string; commandAndArgsOnly: boolean }[],
+  definitions: readonly {
+    name: string;
+    digest: string;
+    commandAndArgsOnly: boolean;
+    verifiedDesktopNodeRepl?: boolean;
+  }[],
 ) {
   if (profileDigest === approvedProfile) return;
   const nodeRepl = definitions.find(({ name }) => name === 'node_repl');
   const knownNodeRepl =
+    nodeRepl?.verifiedDesktopNodeRepl === true ||
     nodeRepl?.digest === 'de6ed57e33adb097d382fee198577ec95e14d0547004d4f2b3e5163f4236d4b2' ||
     (profileDigest === desktopSuppression.profile && nodeRepl?.digest === desktopSuppression.nodeRepl);
   if (
