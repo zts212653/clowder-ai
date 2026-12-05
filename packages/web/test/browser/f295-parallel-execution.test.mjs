@@ -64,7 +64,13 @@ const FIXED_API_FIXTURES = new Map([
   ['/api/config/conversation-view', { stored: null, effective: { mode: 'group' }, source: 'product' }],
   [
     '/api/concierge/work/decisions',
-    { status: 'available', items: [], totalCount: 0, attentionCount: 0, page: { offset: 0, limit: 20, hasMore: false } },
+    {
+      status: 'available',
+      items: [],
+      totalCount: 0,
+      attentionCount: 0,
+      page: { offset: 0, limit: 20, hasMore: false },
+    },
   ],
   ['/api/concierge/confirmations', { confirmations: [] }],
   ['/api/memory/recall', { records: [], hasMore: false, nextCursor: null }],
