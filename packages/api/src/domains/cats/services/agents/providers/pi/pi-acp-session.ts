@@ -6,8 +6,37 @@ import { piMcpExtension } from './pi-session-mcp.js';
 import { assertPiNativeIdentity, type PiSessionSlot } from './pi-session-store.js';
 
 type Option = { value: string; name: string };
+/** ACP image blocks and Pi ImageContent are field-compatible; only these three fields cross the bridge. */
+type PiImageContent = { type: 'image'; data: string; mimeType: string };
 function isUnknownModelPart(value: string): boolean {
   return value.trim().toLowerCase() === 'unknown';
+}
+/**
+ * Fail closed: send images only when the catalog positively declares image input.
+ * A missing or malformed `input` must not reach Pi's transport, which throws for
+ * text-only models and would mark the whole session unavailable instead of
+ * dropping the image.
+ */
+function acceptsImageInput(model: unknown): boolean {
+  const input = record(model).input;
+  return Array.isArray(input) && input.includes('image');
+}
+function imageOmissionNotice(count: number, model: unknown): string {
+  const modelName = typeof record(model).name === 'string' ? record(model).name : 'the selected model';
+  return `[${count} image attachment(s) were not sent: ${modelName} does not accept image input. Ask the user to switch to a vision-capable model to share images.]`;
+}
+function splitPromptBlocks(blocks: unknown): { texts: string[]; images: PiImageContent[] } {
+  if (!Array.isArray(blocks)) throw new Error('The Pi bridge accepts text and image prompts only');
+  const texts: string[] = [];
+  const images: PiImageContent[] = [];
+  for (const block of blocks) {
+    const value = record(block);
+    if (value.type === 'text' && typeof value.text === 'string') texts.push(value.text);
+    else if (value.type === 'image' && typeof value.data === 'string' && typeof value.mimeType === 'string')
+      images.push({ type: 'image', data: value.data, mimeType: value.mimeType });
+    else throw new Error('The Pi bridge accepts text and image prompts only');
+  }
+  return { texts, images };
 }
 function modelOption(value: unknown): Option | undefined {
   const model = record(value);
@@ -133,14 +162,19 @@ export class PiAcpSession {
   async prompt(blocks: unknown): Promise<PiRecord> {
     this.ensureAvailable();
     if (this.active) throw new Error('Pi is still completing the previous prompt');
-    await this.verifyIdentity();
+    const state = await this.verifyIdentity();
     if (this.active) throw new Error('Pi is still completing the previous prompt');
-    if (
-      !Array.isArray(blocks) ||
-      blocks.some((block) => record(block).type !== 'text' || typeof record(block).text !== 'string')
-    )
-      throw new Error('The Pi bridge currently accepts text prompts only');
-    const message = blocks.map((block) => record(block).text).join('\n');
+    const { texts, images } = splitPromptBlocks(blocks);
+    // The bridge can transport images, but the selected Pi model may still be
+    // text-only or undeclared. Do not fail the whole turn: keep the text and
+    // tell the model (and through it the user) that the attachments were omitted.
+    const sendImages = acceptsImageInput(state.model) ? images : [];
+    const message = [
+      ...texts,
+      ...(sendImages.length < images.length
+        ? [imageOmissionNotice(images.length - sendImages.length, state.model)]
+        : []),
+    ].join('\n');
     let cancelled = false,
       finished = false,
       definitivelyIdle = false;
@@ -183,7 +217,7 @@ export class PiAcpSession {
     };
     try {
       const accepted = await Promise.race([
-        this.rpc.request('prompt', { message }),
+        this.rpc.request('prompt', { message, ...(sendImages.length ? { images: sendImages } : {}) }),
         done.then((stopReason) => ({ stopReason })),
       ]);
       if ('stopReason' in accepted) return await this.completedTurn(String(accepted.stopReason), events);
@@ -242,7 +276,7 @@ export class PiAcpSession {
     if (this.unavailable) throw new Error('Pi 会话已结束，请新建会话；已有聊天记录仍保留。');
   }
 
-  private async verifyIdentity(): Promise<void> {
+  private async verifyIdentity(): Promise<PiRecord> {
     const state = await this.rpc.request('get_state');
     try {
       assertPiNativeIdentity(this.slot, state);
@@ -251,6 +285,7 @@ export class PiAcpSession {
       await this.rpc.close();
       throw error;
     }
+    return state;
   }
 
   private async completedTurn(stopReason: string, events: PiAcpEvents): Promise<PiRecord> {

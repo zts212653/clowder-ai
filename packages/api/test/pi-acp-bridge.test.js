@@ -7,9 +7,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PiAcpBridge } from '../dist/domains/cats/services/agents/providers/pi/pi-acp-bridge.js';
 
 const fakePi = fileURLToPath(new URL('./helpers/pi-rpc-fixture.mjs', import.meta.url));
-async function fixture(run, { shim = false, unknownModel = false } = {}) {
+async function fixture(run, { shim = false, unknownModel = false, textOnlyModel = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'pi acp bridge-'));
   if (unknownModel) writeFileSync(join(root, 'unknown-model'), 'yes');
+  if (textOnlyModel) writeFileSync(join(root, 'text-only-model'), 'yes');
   const outputs = [];
   let command = process.execPath,
     args = [fakePi, root];
@@ -50,7 +51,7 @@ test('Pi adapter advertises only implemented capabilities and discovers opaque n
   fixture(async ({ root, request }) => {
     const initialized = await request('i', 'initialize');
     assert.equal(initialized.result.agentCapabilities.loadSession, true);
-    assert.equal(initialized.result.agentCapabilities.promptCapabilities.image, undefined);
+    assert.equal(initialized.result.agentCapabilities.promptCapabilities.image, true);
     assert.equal(existsSync(join(root, 'started')), false, 'initialize does not start or authenticate Pi');
     const created = await request('s', 'session/new', { cwd: root, mcpServers: [] });
     const model = created.result.configOptions.find((option) => option.id === 'model');
@@ -160,7 +161,79 @@ test('Pi MCP injection is temporary and never replaces a user configuration file
     assert.equal(existsSync(dirname(seen.entry)), false);
   }));
 
-test('Pi rejects unsupported policy, mode, image and unadvertised model values before work', () =>
+test('Pi passes image blocks to the native RPC verbatim', () =>
+  fixture(async ({ root, request }) => {
+    const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
+    const image = { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' };
+    const prompted = await request('p', 'session/prompt', {
+      sessionId,
+      prompt: [{ type: 'text', text: 'what is this?' }, image],
+    });
+    assert.equal(prompted.error, undefined);
+    assert.equal(prompted.result.stopReason, 'end_turn');
+    const seen = JSON.parse(readFileSync(join(root, 'prompt-seen.json'), 'utf8'));
+    assert.equal(seen.message, 'what is this?');
+    assert.deepEqual(seen.images, [image]);
+  }));
+
+test('Pi forwards an image-only prompt as an empty message plus images', () =>
+  fixture(async ({ root, request }) => {
+    const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
+    const image = { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' };
+    const prompted = await request('p', 'session/prompt', { sessionId, prompt: [image] });
+    assert.equal(prompted.error, undefined);
+    assert.equal(prompted.result.stopReason, 'end_turn');
+    const seen = JSON.parse(readFileSync(join(root, 'prompt-seen.json'), 'utf8'));
+    assert.equal(seen.message, '');
+    assert.deepEqual(seen.images, [image]);
+  }));
+
+test('Pi keeps the text prompt when the selected model explicitly rejects image input', () =>
+  fixture(
+    async ({ root, request }) => {
+      const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
+      const prompted = await request('p', 'session/prompt', {
+        sessionId,
+        prompt: [
+          { type: 'text', text: 'describe the picture' },
+          { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+        ],
+      });
+      assert.equal(prompted.error, undefined);
+      assert.equal(prompted.result.stopReason, 'end_turn');
+      const seen = JSON.parse(readFileSync(join(root, 'prompt-seen.json'), 'utf8'));
+      assert.equal(seen.images, undefined);
+      assert.match(seen.message, /^describe the picture\n/);
+      assert.match(seen.message, /1 image attachment\(s\) were not sent: Native fixture does not accept image input/);
+    },
+    { textOnlyModel: true },
+  ));
+
+test('Pi drops images when the selected model has no declared input instead of risking a failed session', () =>
+  fixture(async ({ root, request }) => {
+    const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
+    const selected = await request('m', 'session/set_config_option', {
+      sessionId,
+      configId: 'model',
+      value: '["fixture","other"]',
+    });
+    assert.equal(selected.error, undefined);
+    const prompted = await request('p', 'session/prompt', {
+      sessionId,
+      prompt: [
+        { type: 'text', text: 'describe the picture' },
+        { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      ],
+    });
+    assert.equal(prompted.error, undefined);
+    assert.equal(prompted.result.stopReason, 'end_turn');
+    const seen = JSON.parse(readFileSync(join(root, 'prompt-seen.json'), 'utf8'));
+    assert.equal(seen.images, undefined);
+    assert.match(seen.message, /^describe the picture\n/);
+    assert.match(seen.message, /the selected model does not accept image input/);
+  }));
+
+test('Pi rejects unsupported policy, mode, audio and unadvertised model values before work', () =>
   fixture(async ({ root, request }) => {
     assert.ok(
       (await request('policy', 'session/new', { cwd: root, toolExecutionPolicy: { mode: 'read_only' } })).error,
@@ -169,7 +242,7 @@ test('Pi rejects unsupported policy, mode, image and unadvertised model values b
     const sessionId = (await request('s', 'session/new', { cwd: root, mcpServers: [] })).result.sessionId;
     assert.ok((await request('mode', 'session/set_mode', { sessionId, modeId: 'read_only' })).error);
     assert.ok(
-      (await request('image', 'session/prompt', { sessionId, prompt: [{ type: 'image', data: 'xxx' }] })).error,
+      (await request('audio', 'session/prompt', { sessionId, prompt: [{ type: 'audio', data: 'xxx' }] })).error,
     );
     assert.ok(
       (

@@ -45,7 +45,7 @@ export class PiAcpBridge {
             agentCapabilities: {
               loadSession: true,
               sessionCapabilities: { close: {} },
-              promptCapabilities: {},
+              promptCapabilities: { image: true },
               mcpCapabilities: { http: false, sse: false },
             },
           });
