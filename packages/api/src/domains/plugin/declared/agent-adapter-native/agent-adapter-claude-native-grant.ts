@@ -2,25 +2,19 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
-import {
-  assertClaudeAdapterAccount,
-  claudeExecutionAccountSnapshot,
-  redactClaudeLaunchToken,
-} from '../../../../config/claude-token-account.js';
+import { redactClaudeLaunchToken } from '../../../../config/claude-token-account.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import {
   ANTHROPIC_PROFILE_MODE_KEY,
-  buildClaudeEnvOverrides,
   resolveClaudeEffortLevel,
   resolveClaudeModelSelection,
   resolveDefaultClaudeMcpServerPath,
-  SUBSCRIPTION_MODE_DENY_KEYS,
 } from '../../../cats/services/agents/providers/ClaudeAgentService.js';
 import { resolveClaudeMcpConfig } from '../../../cats/services/agents/providers/claude-mcp-config.js';
 import { writeInvocationMcpConfigFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
+import { buildClaudePrintAccountEnv, readClaudePrintAccount } from './agent-adapter-claude-print-account.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -76,54 +70,14 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
     return;
 
   const model = options.executionPreferences?.model ?? scope.model;
-  const resolveManagedProfile = () => {
-    if (!account) return undefined;
-    const profile = resolveByAccountRef(projectRoot, account.accountRef);
-    if (!profile && isFirstPartyCli && options.executionPreferences?.nativeAuthentication) return undefined;
-    if (profile?.syntheticNative && isFirstPartyCli) return undefined;
-    return { profile, account };
-  };
-  const readAccount = (): { env: Record<string, string>; token?: string; baseUrl?: string; nativeAccount: boolean } => {
-    const managed = resolveManagedProfile();
-    if (!managed) {
-      if (!isFirstPartyCli) throw new Error('Claude Code account is unavailable or changed');
-      return { env: {}, nativeAccount: true };
-    }
-    const { profile, account: bound } = managed;
-    if (!profile || profile.authType !== bound.authType)
-      throw new Error('Claude Code account is unavailable or changed');
-    assertClaudeAdapterAccount(profile);
-    if (
-      validateRuntimeProviderBinding('anthropic', profile, model) ||
-      claudeExecutionAccountSnapshot(profile).accountRevision !== bound.accountRevision
-    )
-      throw new Error('Claude Code account is unavailable or changed');
-    if (profile.authType === 'oauth') {
-      const token = profile.envVars?.CLAUDE_CODE_OAUTH_TOKEN;
-      if (!token) throw new Error('Claude Code subscription is unavailable');
-      return { token, env: { CLAUDE_CODE_OAUTH_TOKEN: token }, nativeAccount: false };
-    }
-    if (!profile.baseUrl || !profile.apiKey) throw new Error('Claude Code gateway account is unavailable');
-    const url = new URL(profile.baseUrl);
-    const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
-    if (
-      (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      throw new Error('Claude Code gateway address is unavailable');
-    return {
-      baseUrl: profile.baseUrl,
-      nativeAccount: false,
-      env: {
-        ANTHROPIC_API_KEY: profile.apiKey,
-        ANTHROPIC_BASE_URL: profile.baseUrl,
-        ...(loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
-      },
-    };
-  };
+  const readAccount = () =>
+    readClaudePrintAccount({
+      account,
+      projectRoot,
+      model,
+      firstPartyCli: isFirstPartyCli,
+      nativeAuthentication: Boolean(options.executionPreferences?.nativeAuthentication),
+    });
 
   if (request.action === 'openSession') {
     return {
@@ -328,45 +282,7 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
           declaredMcpServerNames = Object.keys(mcpResolution.servers).sort();
         }
       }
-      const envOverrides = buildClaudeEnvOverrides(options.callbackEnv, {
-        contextNativeWindowTokens: options.contextNativeWindowTokens,
-      });
-      if (options.accountEnv) {
-        for (const [k, v] of Object.entries(options.accountEnv)) envOverrides[k] = v;
-      }
-      if (options.callbackEnv?.[ANTHROPIC_PROFILE_MODE_KEY] === 'subscription') {
-        for (const denyKey of SUBSCRIPTION_MODE_DENY_KEYS) envOverrides[denyKey] = null;
-      }
-      hostEnv = {
-        PATH: process.env.PATH ?? '',
-        SystemRoot: process.env.SystemRoot ?? null,
-        ComSpec: process.env.ComSpec ?? null,
-        PATHEXT: process.env.PATHEXT ?? null,
-        ...(nativeAccount
-          ? {
-              HOME: session.home,
-              USERPROFILE: session.home,
-              APPDATA: process.env.APPDATA ?? null,
-              LOCALAPPDATA: process.env.LOCALAPPDATA ?? null,
-              TEMP: process.env.TEMP ?? null,
-              TMP: process.env.TMP ?? null,
-              ...(process.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR } : {}),
-            }
-          : {
-              HOME: session.home,
-              USERPROFILE: session.home,
-              APPDATA: session.home,
-              LOCALAPPDATA: session.home,
-              TEMP: session.home,
-              TMP: session.home,
-              CLAUDE_CONFIG_DIR: session.home,
-            }),
-        ...envOverrides,
-        ...accountAuthEnv,
-        ...(readOnly ? { CAT_CAFE_READONLY: 'true' } : {}),
-        DISABLE_TELEMETRY: '1',
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-      };
+      hostEnv = buildClaudePrintAccountEnv(options, session.home, nativeAccount, accountAuthEnv, readOnly);
     }
 
     await options.beforeProviderLaunch?.({
