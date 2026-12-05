@@ -26,7 +26,6 @@ import { clearWindowsJobOwner, type WindowsJobOwnerRecord } from '../../../../..
 import type { WindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
-import { createAcpWireRedactor } from './lifecycle/acp-wire-redaction.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { describeDshResumeFailure } from './dsh/dsh-resume-failure.js';
 import {
@@ -47,6 +46,7 @@ import {
   shutdownAcpChild,
 } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
+import { createAcpWireRedactor } from './lifecycle/acp-wire-redaction.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -364,7 +364,7 @@ export class AcpClient {
 
   constructor(private readonly config: AcpClientConfig) {
     this.cwdIdentityTracker = new AcpCwdIdentityTracker(this.config.cwd);
-    this.wireRedactor = createAcpWireRedactor(config);
+    this.wireRedactor = createAcpWireRedactor({ ...process.env, ...config.preparedEnv, ...config.env });
   }
 
   /**

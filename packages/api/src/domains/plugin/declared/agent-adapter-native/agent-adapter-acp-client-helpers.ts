@@ -41,7 +41,11 @@ export function createTappedAcpClient(
     originalStderr.once('error', (error) => forwardedStderr.destroy(error));
     launched.child.onExit((code, signal) => {
       if (code !== 0 || signal !== null) {
-        const sanitized = sanitizeCliStderr(stderrTail).replace(/\s+/g, ' ').trim().slice(0, 600);
+        const sanitized = launched.wireRedactor
+          .text(sanitizeCliStderr(stderrTail))
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 600);
         if (sanitized) getOnFailure()?.({ message: sanitized });
       }
     });

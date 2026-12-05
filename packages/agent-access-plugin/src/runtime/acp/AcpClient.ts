@@ -32,6 +32,7 @@ import { respondToAcpPermission } from './permissions/acp-permission-response.js
 import type {
   AcpAgentRequest,
   AcpContentBlock,
+  AcpError,
   AcpInitializeResult,
   AcpMcpServer,
   AcpNewSessionResult,
@@ -125,6 +126,11 @@ interface AcpChildLaunch {
   child: AcpChildConnection;
   childEnv: NodeJS.ProcessEnv;
   spawnLog: AcpSpawnLogFields;
+  wireRedactor?: {
+    redact<T>(value: T): T | undefined;
+    text(value: string): string;
+    error(value: AcpError): AcpError;
+  };
 }
 
 interface AcpClientPlatform {
@@ -357,7 +363,7 @@ export class AcpClient {
   async initialize(): Promise<AcpInitializeResult> {
     this.liveSessions.clear();
     const launched = this.platform.launch(this.config, () => this.cwdIdentityTracker.capture());
-    const { child, childEnv, spawnLog } = launched instanceof Promise ? await launched : launched;
+    const { child, childEnv, spawnLog, wireRedactor } = launched instanceof Promise ? await launched : launched;
     this.child = child;
     this.childEnv = childEnv;
 
@@ -374,7 +380,8 @@ export class AcpClient {
           if (session && this.sessionPromptPendingIds.has(session)) this.failedProviderSessions.add(session);
         }
       }
-      const text = chunk.toString().trimEnd();
+      const raw = chunk.toString().trimEnd();
+      const text = wireRedactor?.text(raw) ?? raw;
       this.platform.log.warn({ pid: this.child?.pid }, '[acp stderr] %s', text);
       if (CAPACITY_RE.test(text)) {
         const signal: AcpCapacitySignal = { message: text.slice(0, 300), timestamp: Date.now() };
@@ -384,7 +391,7 @@ export class AcpClient {
     });
 
     this.child.onError((err) => {
-      this.platform.log.error('ACP process error: %s', err.message);
+      this.platform.log.error('ACP process error: %s', wireRedactor?.text(err.message) ?? err.message);
       this.closed = true;
       this.rejectAllPending(err);
     });
@@ -404,7 +411,7 @@ export class AcpClient {
       this.rejectAllPending(new Error(`ACP process exited: code=${code} signal=${signal}`));
     });
 
-    this.startReading();
+    this.startReading(wireRedactor);
 
     this.platform.log.info(spawnLog, 'ACP initialize: process spawned, sending initialize request');
     const resp = await this.sendRequest(ACP_METHODS.initialize, { protocolVersion: 1 });
@@ -1160,7 +1167,7 @@ export class AcpClient {
 
   // ── Internal ─────────────────────────────────────────────────
 
-  private startReading(): void {
+  private startReading(wireRedactor: AcpChildLaunch['wireRedactor']): void {
     if (!this.child?.stdout) throw new Error('ACP process has no stdout');
     this.rl = createInterface({ input: this.child.stdout });
 
@@ -1172,7 +1179,7 @@ export class AcpClient {
       try {
         msg = JSON.parse(trimmed) as Record<string, unknown>;
       } catch {
-        this.platform.log.warn('ACP stdout non-JSON: %s', trimmed.slice(0, 120));
+        this.platform.log.warn('ACP stdout non-JSON: %s', (wireRedactor?.text(trimmed) ?? trimmed).slice(0, 120));
         return;
       }
 
@@ -1214,7 +1221,8 @@ export class AcpClient {
         // Response to one of our requests
         const { resolve } = this.pending.get(idStr)!;
         this.pending.delete(idStr);
-        resolve(msg as unknown as AcpResponse);
+        const response = msg as unknown as AcpResponse;
+        resolve(wireRedactor && response.error ? { ...response, error: wireRedactor.error(response.error) } : response);
       } else if (method && hasId) {
         // Request from agent (permission, fs, terminal) — needs our response.
         // Checked before notifications so id:0 (Kimi) is not misrouted.
@@ -1239,10 +1247,15 @@ export class AcpClient {
             } as unknown as AcpNotification);
           }
         } else {
-          // Notification from agent (session/update)
-          this.liveSessions.notify(msg.params);
+          const notification = msg as unknown as AcpNotification;
+          if (wireRedactor && method === ACP_METHODS.sessionUpdate) {
+            const params = wireRedactor.redact(notification.params);
+            if (!params) return;
+            notification.params = { ...params, sessionId: notification.params.sessionId };
+          }
+          this.liveSessions.notify(notification.params);
           for (const listener of this.notificationListeners) {
-            listener(msg as unknown as AcpNotification);
+            listener(notification);
           }
         }
       }

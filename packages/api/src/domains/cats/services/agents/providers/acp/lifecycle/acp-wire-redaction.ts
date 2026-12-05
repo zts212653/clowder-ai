@@ -1,10 +1,9 @@
 import { configuredCredentialValues, inspectSecretValue } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
-import type { AcpClientConfig } from '../AcpClient.js';
 import type { AcpError } from '../types.js';
 
 /** Redact provider payloads after protocol routing has checked their coordinates. */
-export function createAcpWireRedactor(config: Pick<AcpClientConfig, 'preparedEnv' | 'env'>) {
-  const knownCredentials = configuredCredentialValues({ ...process.env, ...config.preparedEnv, ...config.env });
+export function createAcpWireRedactor(environment: NodeJS.ProcessEnv) {
+  const knownCredentials = configuredCredentialValues(environment);
   const redact = <T>(value: T): T | undefined => {
     try {
       const scanned = inspectSecretValue(value).value;

@@ -40,10 +40,10 @@ import {
 } from './AcpClient.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
-import { createAcpWireRedactor } from './lifecycle/acp-wire-redaction.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
+import { createAcpWireRedactor } from './lifecycle/acp-wire-redaction.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -108,7 +108,7 @@ export class AcpHttpStreamClient {
 
   constructor(private readonly config: AcpHttpStreamClientConfig) {
     this.cwdIdentityTracker = new AcpCwdIdentityTracker(this.config.cwd);
-    this.wireRedactor = createAcpWireRedactor(config);
+    this.wireRedactor = createAcpWireRedactor({ ...process.env, ...config.preparedEnv, ...config.env });
   }
 
   setSessionPermissionHandler(sessionId: string, handler?: AcpPermissionHandler): void {

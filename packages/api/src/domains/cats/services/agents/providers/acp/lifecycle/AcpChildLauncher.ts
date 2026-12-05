@@ -15,6 +15,7 @@ import { buildChildEnv } from '../../../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../../../utils/cli-supervised-process.js';
 import { shutdownAcpChild } from './acp-child-shutdown.js';
+import { createAcpWireRedactor } from './acp-wire-redaction.js';
 
 const log = createModuleLogger('acp-client');
 const IS_WINDOWS = process.platform === 'win32';
@@ -133,6 +134,7 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
         child.stdin.write(line, (error) => (error ? reject(error) : resolve()));
       }),
     childEnv: nativeHomes,
+    wireRedactor: createAcpWireRedactor(config.preparedEnv ?? config.env ?? {}),
     spawnLog: buildAcpSpawnLogFields({
       command: providerCommand,
       args: providerArgs,
