@@ -1275,7 +1275,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         reply,
         { threads: directory, hasOlderThreads, detailsDeferred: true },
         sidebarCompositionStartedAt,
-        sidebarTiming?.phases,
+        sidebarTiming,
       );
     }
     const readStateStore = opts.readStateStore;
