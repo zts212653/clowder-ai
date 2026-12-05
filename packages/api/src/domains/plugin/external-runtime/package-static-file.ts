@@ -130,6 +130,8 @@ export async function readVerifiedPackageConsoleFiles(input: StaticArchiveInput)
       if (path === 'package/plugin.yaml' || path === 'package/manifest.json') return true;
       if (!path.startsWith(prefix)) return false;
       const name = path.slice(prefix.length);
+      // AppleDouble sidecars are binary metadata with the original asset extension.
+      if (!isDirectory && posix.basename(name).startsWith('._')) return false;
       const [directory] = name.split('/', 1);
       if ((isDirectory || name.includes('/')) && (directory === 'components' || directory === 'i18n')) {
         directories.add(directory);
