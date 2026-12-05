@@ -8,8 +8,8 @@ import { SessionImplementationRegistry } from '../dist/domains/cats/services/age
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { resolveKimiV1Grant } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { readWindowsJobNamesLinkedTo } from '../dist/utils/windows-job-execution-links.js';
-import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../dist/utils/windows-job-owner.js';
+import { readWindowsJobNamesLinkedToSync } from '../dist/utils/windows-job-execution-links.js';
+import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecordsSync } from '../dist/utils/windows-job-owner.js';
 import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
 
 const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
@@ -115,7 +115,7 @@ test(
       const { record, descendantPid } = job;
       assert.equal((await queryWindowsJobStopEvidence(record)).verdict, 'absent');
       assert.throws(() => process.kill(descendantPid, 0), { code: 'ESRCH' });
-      assert.ok(!readWindowsJobOwnerRecords(state).records.some(({ jobName }) => jobName === record.jobName));
+      assert.ok(!readWindowsJobOwnerRecordsSync(state).records.some(({ jobName }) => jobName === record.jobName));
     };
     let allow = false;
     const launch = {
@@ -138,9 +138,9 @@ test(
           decisions.push({ owner: prompt.owner, data: JSON.parse(prompt.description) });
           if (process.platform === 'win32') {
             const { invocationId } = prompt.owner;
-            const names = readWindowsJobNamesLinkedTo(invocationId, state);
+            const names = readWindowsJobNamesLinkedToSync(invocationId, state);
             assert.equal(names?.length, 1);
-            const { records, invalidPaths } = readWindowsJobOwnerRecords(state);
+            const { records, invalidPaths } = readWindowsJobOwnerRecordsSync(state);
             assert.deepEqual(invalidPaths, []);
             const record = records.find(({ jobName }) => jobName === names[0]);
             assert.ok(record, 'the active execution references its durable Job owner');
@@ -180,8 +180,8 @@ test(
     if (process.platform === 'win32') {
       assert.ok(originalJob);
       assert.deepEqual(windowsJobs.get('warm-deny'), originalJob, 'ordinary turns reuse the same resident Job');
-      assert.deepEqual(readWindowsJobNamesLinkedTo('initial-deny', state), []);
-      assert.deepEqual(readWindowsJobNamesLinkedTo('warm-deny', state), []);
+      assert.deepEqual(readWindowsJobNamesLinkedToSync('initial-deny', state), []);
+      assert.deepEqual(readWindowsJobNamesLinkedToSync('warm-deny', state), []);
       assert.equal((await queryWindowsJobStopEvidence(originalJob.record)).verdict, 'present');
     }
     await member.releaseAll('verify durable reopen');
@@ -218,8 +218,8 @@ test(
     assert.ok(unavailable.at(-1)?.errorCode, 'a missing exact native ID fails closed');
     assert.equal(await readFile(join(home, 'method-new'), 'utf8'), 'fixture', 'failure cannot create a successor');
     if (resumedJob) {
-      assert.deepEqual(readWindowsJobNamesLinkedTo('missing-exact-resume', state), []);
-      assert.deepEqual(readWindowsJobOwnerRecords(state), { records: [], invalidPaths: [] });
+      assert.deepEqual(readWindowsJobNamesLinkedToSync('missing-exact-resume', state), []);
+      assert.deepEqual(readWindowsJobOwnerRecordsSync(state), { records: [], invalidPaths: [] });
       t.diagnostic(
         'Windows: active links covered the resident Job and live descendant; cold resume allocated a new Job; both retired with native absence.',
       );

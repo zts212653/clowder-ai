@@ -1,9 +1,9 @@
 /** Explicit owner finish removes a checkout after a verified original-only archive. */
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, rmdirSync, statfsSync } from 'node:fs';
-import { dirname, join, normalize, sep } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmdirSync, statfsSync } from 'node:fs';
+import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { parseWorktreePorcelain } from './worktree-reaper-core.mjs';
-import { git } from './worktree-reaper-probes.mjs';
+import { git, realpathThroughMissing, safeRealpath } from './worktree-reaper-probes.mjs';
 import {
   createReleaseArchive,
   RELEASE_ARCHIVES,
@@ -18,9 +18,87 @@ function freeBytes(path) {
   return st.bavail * st.bsize;
 }
 
+function outsideCheckout(realRoot, target) {
+  const within = relative(realRoot, target);
+  return !within || isAbsolute(within) || within === '..' || within.startsWith(`..${sep}`);
+}
+
+/**
+ * Refuse before archiving or removing when a dependency link resolves outside the checkout.
+ * Literal `lstat` entries are inspected; the external target itself is never traversed.
+ */
+export function requireNoExternalDependencyLinks(root) {
+  const realRoot = safeRealpath(root);
+  const stack = [root];
+  let seen = 0;
+  const inspectLink = (path) => {
+    if (!relative(root, path).split(sep).includes('node_modules')) return;
+    // A link to the checkout root itself is outside the checkout for this guard (fail-closed).
+    if (outsideCheckout(realRoot, realpathThroughMissing(resolve(dirname(path), readlinkSync(path)))))
+      throw new Error('dependency link outside the checkout; unlink it or retain');
+  };
+  const entries = (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true });
+    } catch {
+      throw new Error('dependency link inventory unknown');
+    }
+  };
+  while (stack.length) {
+    const dir = stack.pop();
+    for (const entry of entries(dir)) {
+      const path = join(dir, entry.name);
+      let link = entry.isSymbolicLink();
+      if (!link && entry.isDirectory()) {
+        // Windows junctions can be reported as directories; lstat is authoritative.
+        try {
+          link = lstatSync(path).isSymbolicLink();
+        } catch {
+          throw new Error('dependency link inventory unknown');
+        }
+      }
+      if (link) {
+        if (++seen > 50000) throw new Error('dependency link inventory unknown');
+        inspectLink(path);
+      } else if (entry.isDirectory()) {
+        // Directory entries only: the scan does not walk regular files.
+        if (++seen > 50000) throw new Error('dependency link inventory unknown');
+        stack.push(path);
+      }
+    }
+  }
+}
+
+/** Git for Windows can leave a dangling pnpm junction after successfully unregistering the checkout. */
+function removeDanglingDependencyDirectories(root) {
+  const directories = [];
+  function inspect(dir) {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      const entry = lstatSync(path);
+      if (entry.isSymbolicLink()) {
+        const target = realpathThroughMissing(resolve(dir, readlinkSync(path)));
+        if (
+          !relative(root, path).split(sep).includes('node_modules') ||
+          outsideCheckout(root, target) ||
+          existsSync(target)
+        )
+          throw new Error('unexpected link remains after removing disposable worktree');
+        directories.push(path);
+      } else if (entry.isDirectory()) inspect(path);
+      else throw new Error('unexpected file remains after removing disposable worktree');
+    }
+    directories.push(dir);
+  }
+  if (!lstatSync(root).isDirectory()) throw new Error('disposable root changed during removal');
+  inspect(root);
+  for (const dir of directories) rmdirSync(dir);
+}
+
 export function removeFinishedWorktree({ repo, root, entry, validate, actor, authorizationRef, clock = Date.now }) {
   if (typeof actor !== 'string' || !actor.trim() || typeof authorizationRef !== 'string' || !authorizationRef.trim())
     throw new Error('release actor and authorization source required');
+  requireNoExternalDependencyLinks(entry.path);
   const txn = randomUUID();
   const archivePath = join(dirname(root), RELEASE_ARCHIVES, txn);
   const restore = releaseRestoreCommand(repo, entry, archivePath);
@@ -62,7 +140,10 @@ export function removeFinishedWorktree({ repo, root, entry, validate, actor, aut
     validate();
     if (automatic) append(root, { ...base, state: 'pending', phase: 'removing', manifestSha256 }, clock());
     phase = 'removing';
-    const result = git(repo, ['worktree', 'remove', entry.path]);
+    const longPaths = process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [];
+    const result = git(repo, [...longPaths, 'worktree', 'remove', entry.path]);
+    if (result.ok && longPaths.length && entry.lifecycle?.policy === 'disposable' && existsSync(entry.path))
+      removeDanglingDependencyDirectories(entry.path);
     if (!result.ok || existsSync(entry.path)) throw new Error('git worktree remove refused');
     const after = freeBytes(dirname(entry.path));
     done = { ...base, state: 'done', manifestSha256, diskFreeBytesBefore: before, diskFreeBytesAfter: after };

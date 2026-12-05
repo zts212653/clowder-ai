@@ -727,7 +727,7 @@ export interface QueueEntry {
   /** #1354 structured routing feedback retained on the inline Queue payload. */
   routingWarnings?: readonly CatRoutingError[];
   intent: string;
-  status: 'queued';
+  status: 'queued' | 'processing';
   /** Pending-target delivery preference. History dispatchRefs own actual delivery. */
   authorIntentByTarget?: Record<string, QueueAuthorIntentReceipt>;
   createdAt: number;
@@ -755,6 +755,13 @@ export interface QueueEntry {
   };
   /** Server-owned executable recovery projection; absent only on legacy cached snapshots. */
   recoveryActions?: QueueRecoveryAction[];
+  taskHandoff?: boolean;
+  taskHandoffWait?: {
+    phase: 'waiting' | 'blocked';
+    reason: 'execution_active' | 'exit_unconfirmed';
+    ownerCatId: string;
+    deadlineAt: number;
+  };
   /** Server-authored explicit lifecycle actions; never inferred from client liveness. */
   lifecycleActions?: {
     append?: LifecycleAppendAction;

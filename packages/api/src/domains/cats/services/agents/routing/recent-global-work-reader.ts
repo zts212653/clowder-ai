@@ -1,8 +1,9 @@
 import type { GlobalArtifactDTO } from '@cat-cafe/shared';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
+import { workspaceDeliveryLinks } from '../../../../workspace/workspace-link-artifacts.js';
 import type { BoundedOwnerMessagePage, IMessageStore, StoredMessage } from '../../stores/ports/MessageStore.js';
 import { getTimelineOrderTime, isThreadMessageVisibleToViewer } from '../../stores/visibility.js';
-import { projectRecentMessageArtifactPage } from './thread-artifacts-aggregator.js';
+import { projectRecentMessageArtifactPage, type WorkspaceLinkArtifactReader } from './thread-artifacts-aggregator.js';
 
 const SCAN_PAGE_SIZE = 64;
 const SCAN_MESSAGE_LIMIT = 512;
@@ -11,7 +12,9 @@ const PROJECT_THREAD_LIMIT = 32;
 
 /** Invalidate on material publications, not streamed prose or thinking. Admission stays in the original projector. */
 export function hasRecentWorkPublication(message: StoredMessage): boolean {
-  return projectRecentMessageArtifactPage(message, 1).artifacts.length > 0;
+  return (
+    projectRecentMessageArtifactPage(message, 1).artifacts.length > 0 || workspaceDeliveryLinks(message).length > 0
+  );
 }
 
 export interface RecentGlobalWorkScanResult {
@@ -21,20 +24,25 @@ export interface RecentGlobalWorkScanResult {
   scannedMessages: number;
 }
 
-function projectPage(
+async function projectPage(
   messages: readonly StoredMessage[],
   threadTitles: ReadonlyMap<string, string>,
   limit: number,
-): { artifacts: GlobalArtifactDTO[]; complete: boolean } {
+  readLinked?: WorkspaceLinkArtifactReader,
+) {
   let artifacts: GlobalArtifactDTO[] = [];
   let total = 0;
   for (const message of messages) {
     const threadTitle = threadTitles.get(message.threadId);
     if (!threadTitle) continue;
     const page = projectRecentMessageArtifactPage(message, limit);
-    total += page.total;
+    const linked = readLinked ? await readLinked(message) : [];
+    total += page.total + linked.length;
     artifacts = projectRecentWorks(
-      [...artifacts, ...page.artifacts.map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle }))],
+      [
+        ...artifacts,
+        ...[...page.artifacts, ...linked].map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle })),
+      ],
       'unavailable',
       limit,
     );
@@ -66,18 +74,19 @@ function cursorAdvanced(
   return page.nextCursor.timestamp !== cursorTime || page.nextCursor.id !== cursorId;
 }
 
-function finishScan(input: {
+async function finishScan(input: {
   messages: readonly StoredMessage[];
   boundaryPage: BoundedOwnerMessagePage | undefined;
   threadTitles: ReadonlyMap<string, string>;
+  readLinked?: WorkspaceLinkArtifactReader;
   artifactLimit: number;
   messageComplete: boolean;
   scannedMessages: number;
-}): RecentGlobalWorkScanResult {
+}): Promise<RecentGlobalWorkScanResult> {
   const canonicalMessages = input.boundaryPage
     ? canonicalMessagesAtBoundary(input.messages, input.boundaryPage)
     : input.messages;
-  const projection = projectPage(canonicalMessages, input.threadTitles, input.artifactLimit);
+  const projection = await projectPage(canonicalMessages, input.threadTitles, input.artifactLimit, input.readLinked);
   return {
     artifacts: projection.artifacts,
     messages: canonicalMessages,
@@ -96,6 +105,7 @@ export async function collectRecentGlobalWorkCandidates(input: {
   store: Pick<IMessageStore, 'getOwnerBeforeBounded'>;
   userId: string;
   threadTitles: ReadonlyMap<string, string>;
+  readLinked?: WorkspaceLinkArtifactReader;
   limit: number;
   pageSize?: number;
   messageLimit?: number;
@@ -118,7 +128,7 @@ export async function collectRecentGlobalWorkCandidates(input: {
     const readLimit = Math.min(pageSize, messageLimit - scannedMessages);
     const page = await input.store.getOwnerBeforeBounded(input.userId, cursorTime, readLimit, cursorId, readLimit, {
       includeQueuedCatMessages: true,
-      artifactProjection: true,
+      artifactProjection: input.readLinked ? 'with-content' : true,
     });
     if (!isValidBoundedPage(page, readLimit)) {
       break;
@@ -146,9 +156,33 @@ export async function collectRecentGlobalWorkCandidates(input: {
     messages: scannedVisibleMessages,
     boundaryPage,
     threadTitles: input.threadTitles,
+    readLinked: input.readLinked,
     artifactLimit,
     messageComplete,
     scannedMessages,
+  });
+}
+
+/** Reauthorize remembered candidate messages against the current thread and viewer snapshots. */
+export function mergeRecentWorkHistory(input: {
+  recent: RecentGlobalWorkScanResult;
+  history: { messages: readonly StoredMessage[]; complete: boolean };
+  userId: string;
+  threadTitles: ReadonlyMap<string, string>;
+  readLinked?: WorkspaceLinkArtifactReader;
+}) {
+  const { recent, history, userId, threadTitles } = input;
+  const visible = history.messages.filter(
+    (message) => threadTitles.has(message.threadId) && isThreadMessageVisibleToViewer(message, userId),
+  );
+  return finishScan({
+    messages: [...new Map([...recent.messages, ...visible].map((message) => [message.id, message])).values()],
+    boundaryPage: undefined,
+    threadTitles,
+    readLinked: input.readLinked,
+    artifactLimit: SCAN_ARTIFACT_LIMIT,
+    messageComplete: history.complete,
+    scannedMessages: recent.scannedMessages,
   });
 }
 
@@ -157,6 +191,7 @@ export async function collectRecentProjectWorkCandidates(input: {
   store: Pick<IMessageStore, 'getByThreadBeforeBounded'>;
   userId: string;
   threadTitles: ReadonlyMap<string, string>;
+  readLinked?: WorkspaceLinkArtifactReader;
 }): Promise<RecentGlobalWorkScanResult> {
   const threadIds = [...input.threadTitles.keys()].slice(0, PROJECT_THREAD_LIMIT);
   const perThreadLimit = Math.floor(SCAN_MESSAGE_LIMIT / threadIds.length);
@@ -173,7 +208,7 @@ export async function collectRecentProjectWorkCandidates(input: {
       undefined,
       input.userId,
       perThreadLimit,
-      { includeQueuedCatMessages: true, artifactProjection: true },
+      { includeQueuedCatMessages: true, artifactProjection: input.readLinked ? 'with-content' : true },
     );
     messages.push(...page.messages);
     scannedMessages += page.scannedCount;
@@ -191,5 +226,6 @@ export async function collectRecentProjectWorkCandidates(input: {
     messageComplete,
     scannedMessages,
     threadTitles: input.threadTitles,
+    readLinked: input.readLinked,
   });
 }

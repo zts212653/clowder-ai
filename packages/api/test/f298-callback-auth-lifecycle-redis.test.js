@@ -114,16 +114,18 @@ after(async () => {
 
 describe('F298 Redis callback auth lifecycle', { skip: SKIP }, () => {
   function backendWithExpiryBeforeRead(invocationId) {
+    const key = `auth:inv:${invocationId}`;
     let expired = false;
     const client = new Proxy(redis, {
       get(target, property) {
-        if (property === 'hgetall') {
-          return async (key) => {
-            if (key === `auth:inv:${invocationId}`) {
+        if (property === 'scan') {
+          return async (...args) => {
+            const result = await redis.scan(...args);
+            if (!expired && result[1].includes(`${KEY_PREFIX}${key}`)) {
               assert.equal(await redis.pexpire(key, 0), 1, 'record must exist in the SCAN snapshot');
               expired = true;
             }
-            return redis.hgetall(key);
+            return result;
           };
         }
         const value = Reflect.get(target, property, target);

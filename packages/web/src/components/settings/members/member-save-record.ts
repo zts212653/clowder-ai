@@ -1,7 +1,7 @@
 import type { CatData } from '@/hooks/useCatData';
 import { apiFetch } from '@/utils/api-client';
 import type { MemberSaveTrace } from '@/utils/member-save-trace';
-import { buildCatPayload, type HubCatEditorFormState } from '../../hub-cat-editor.model';
+import { buildCatPayload, type HubCatEditorFormState, standaloneMemberRuntime } from '../../hub-cat-editor.model';
 import { buildMemberPatchPayload, type CatPayloadContext } from '../../hub-cat-editor.payload';
 import { type MemberDraft, rebaseMemberDraft } from './member-editor-state';
 import { readMemberResponse } from './member-save-extras';
@@ -28,6 +28,13 @@ export async function saveMemberRecord(input: {
     return body.cats.find((member) => member.id === id);
   };
   const adopted = (member: CatData, intent: NonNullable<MemberDraft['pendingWrite']>) => {
+    const native = standaloneMemberRuntime(intent.form.acpAgentProvider);
+    if (
+      native?.clientId === intent.form.clientId &&
+      native.carrier === intent.form.carrier &&
+      member.agentProvider !== intent.form.acpAgentProvider
+    )
+      return false;
     const remaining = buildMemberPatchPayload(intent.form, member, intent.context) as Record<string, unknown>;
     return Object.entries(intent.payload).every(([key, value]) => {
       if (key === 'catId' || key === 'expectedRevision') return true;
@@ -41,6 +48,22 @@ export async function saveMemberRecord(input: {
   if (snapshot.pendingWrite) {
     const pending = snapshot.pendingWrite;
     const member = await read(pending.catId);
+    if (standaloneMemberRuntime(pending.form.acpAgentProvider)) {
+      // Older drafts could encode a native plugin as ACP or lose its reference or Read consent.
+      try {
+        const expected = baseline
+          ? buildMemberPatchPayload(pending.form, baseline, pending.context)
+          : buildCatPayload(pending.form, null, pending.context);
+        for (const field of ['agentProvider', 'executionApproval'] as const) {
+          const intended = Object.hasOwn(expected, field) ? expected[field] : baseline?.[field];
+          const previous = Object.hasOwn(pending.payload, field) ? pending.payload[field] : baseline?.[field];
+          if (intended !== previous) throw new Error('上次保存的插件或权限与成员草稿不一致，请重新选择插件后保存。');
+        }
+      } catch (error) {
+        commit({ ...snapshot, pendingWrite: undefined });
+        throw error;
+      }
+    }
     if (member && adopted(member, pending)) {
       if (
         Object.entries(form).some(

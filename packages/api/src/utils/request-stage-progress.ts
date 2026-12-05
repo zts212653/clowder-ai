@@ -1,0 +1,83 @@
+import type { FastifyRequest } from 'fastify';
+
+/**
+ * Optional request-scoped stage timeline (#2102 cold-start diagnosis).
+ *
+ * A route handler registers one tracker, then wraps its stages with `track`.
+ * `connection_diagnostic` snapshots the tracker inside its pending/aborted
+ * records, so an unfinished request names the fixed stage it is inside plus
+ * the completed stages and their counts. Nothing is logged on the fast path:
+ * the snapshot only materializes when a diagnostic is already being emitted.
+ * Stage names and numbers are the only data recorded — never request bodies
+ * or plugin content.
+ */
+export interface RequestStageSnapshot {
+  /** The stage in flight when the diagnostic was emitted, and elapsed time inside it. */
+  readonly current?: { readonly name: string; readonly elapsedMs: number };
+  /** Completed stages, consecutive same-name spans merged with their count. */
+  readonly completed: readonly { readonly name: string; readonly ms: number; readonly count: number }[];
+}
+
+export interface RequestStageTracker {
+  track<T>(name: string, span: () => T | Promise<T>): Promise<T>;
+  snapshot(): RequestStageSnapshot;
+}
+
+const trackers = new WeakMap<FastifyRequest, RequestStageTracker>();
+
+export function requestStageProgress(request: FastifyRequest): RequestStageSnapshot | undefined {
+  return trackers.get(request)?.snapshot();
+}
+
+export function createRequestStageTracker(request: FastifyRequest): RequestStageTracker {
+  const started = performance.now();
+  const completed: { readonly name: string; readonly ms: number }[] = [];
+  const inFlight: { name: string; atMs: number }[] = [];
+  const tracker: RequestStageTracker = {
+    async track<T>(name: string, span: () => T | Promise<T>): Promise<T> {
+      const atMs = performance.now() - started;
+      inFlight.push({ name, atMs });
+      try {
+        return await span();
+      } finally {
+        inFlight.pop();
+        completed.push({ name, ms: Math.max(0, Math.round(performance.now() - started - atMs)) });
+      }
+    },
+    snapshot() {
+      const merged: { name: string; ms: number; count: number }[] = [];
+      for (const span of completed) {
+        const last = merged[merged.length - 1] as { name: string; ms: number; count: number } | undefined;
+        if (last?.name === span.name) {
+          last.ms += span.ms;
+          last.count += 1;
+        } else {
+          merged.push({ name: span.name, ms: span.ms, count: 1 });
+        }
+      }
+      const current = inFlight[inFlight.length - 1];
+      return {
+        ...(current
+          ? {
+              current: {
+                name: current.name,
+                elapsedMs: Math.max(0, Math.round(performance.now() - started - current.atMs)),
+              },
+            }
+          : {}),
+        completed: merged,
+      };
+    },
+  };
+  trackers.set(request, tracker);
+  return tracker;
+}
+
+/** Runs `span` inside `name` when a tracker exists; identical semantics otherwise. */
+export async function trackStage<T>(
+  tracker: RequestStageTracker | undefined,
+  name: string,
+  span: () => T | Promise<T>,
+): Promise<T> {
+  return tracker ? tracker.track(name, span) : span();
+}

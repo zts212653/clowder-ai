@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mockSetThreads = vi.fn();
 const mockInitThreadUnread = vi.fn();
@@ -23,7 +24,9 @@ import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import {
   __resetSidebarRefreshForTests,
   invalidateSidebarProjection,
+  readEarlierSidebarThreads,
   refreshSidebarThreadSnapshot,
+  scheduleSidebarBackgroundInvalidation,
 } from '../sidebar-thread-snapshot';
 
 interface Deferred<T> {
@@ -56,6 +59,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
     __resetSidebarRefreshForTests();
     useSidebarProjectionStore.setState({
@@ -68,6 +72,10 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
   });
 
   afterEach(() => {
+    __resetSidebarRefreshForTests();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     globalThis.fetch = originalFetch;
   });
 
@@ -75,7 +83,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     const business = deferred<Response>();
     let businessCalls = 0;
     globalThis.fetch = vi.fn((url: string) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       businessCalls += 1;
       return business.promise;
     }) as typeof fetch;
@@ -93,7 +101,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     const generations = [deferred<Response>(), deferred<Response>()];
     let businessCalls = 0;
     globalThis.fetch = vi.fn((url: string) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       return generations[businessCalls++]?.promise ?? Promise.reject(new Error('unexpected generation'));
     }) as typeof fetch;
 
@@ -110,13 +118,34 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('trailing');
   });
 
+  it('lets a successful trailing generation clear an older shared failure', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let businessCalls = 0;
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
+      return (++businessCalls === 1 ? first : second).promise;
+    }) as typeof fetch;
+    const current = refreshSidebarThreadSnapshot();
+    await vi.waitFor(() => expect(businessCalls).toBe(1));
+    const trailing = invalidateSidebarProjection();
+    const peer = refreshSidebarThreadSnapshot();
+    first.resolve(Response.json({}, { status: 503 }));
+    await expect(Promise.all([current, peer])).resolves.toEqual([false, false]);
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(true);
+    await vi.waitFor(() => expect(businessCalls).toBe(2));
+    second.resolve(snapshot('recovered'));
+    await expect(trailing).resolves.toBe(true);
+    expect(useSidebarProjectionStore.getState().readFailed).toBe(false);
+  });
+
   it('keeps conditional invalidations to one active and one trailing observation', async () => {
     const etag = '"sidebar-seed"';
     const unchanged = [deferred<Response>(), deferred<Response>()];
     const conditionalHeaders: Array<string | null> = [];
     let businessCalls = 0;
     globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       conditionalHeaders.push(new Headers(init?.headers).get('if-none-match'));
       businessCalls += 1;
       if (businessCalls === 1) return Promise.resolve(snapshot('seed', etag));
@@ -148,7 +177,7 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     let inFlight = 0;
     let maxInFlight = 0;
     globalThis.fetch = vi.fn((url: string, init?: RequestInit) => {
-      if (url.includes('/api/session')) return Promise.resolve(new Response('{}'));
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
       const callIndex = businessCalls++;
       conditionalHeaders.push(new Headers(init?.headers).get('if-none-match'));
       inFlight += 1;
@@ -185,5 +214,108 @@ describe('sidebar snapshot callers sharing a real apiFetch generation', () => {
     expect(conditionalHeaders).toEqual([null, etag1, etag1, etag2]);
     expect(mockSetThreads).toHaveBeenCalledTimes(2);
     expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('changed');
+  });
+
+  it('coalesces background socket hints before the first physical read without postponing the window', async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
+      urls.push(url);
+      return Promise.resolve(snapshot('new'));
+    }) as typeof fetch;
+
+    scheduleSidebarBackgroundInvalidation('agent_message');
+    await vi.advanceTimersByTimeAsync(100);
+    scheduleSidebarBackgroundInvalidation('message_lifecycle_updated');
+    scheduleSidebarBackgroundInvalidation('agent_message');
+    scheduleSidebarBackgroundInvalidation('read_latest');
+    await vi.advanceTimersByTimeAsync(149);
+    expect(urls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(urls).toHaveLength(1);
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('new');
+    expect(log).toHaveBeenCalledWith(
+      '[F297] Sidebar projection trace',
+      expect.objectContaining({
+        stage: 'background_invalidation_batch',
+        scope: 'startup',
+        eventCounts: { agent_message: 2, message_lifecycle_updated: 1, read_latest: 1 },
+      }),
+    );
+  });
+
+  it('keeps a later socket batch behind an in-flight read and never delays explicit invalidation', async () => {
+    vi.useFakeTimers();
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    let businessCalls = 0;
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
+      return (++businessCalls === 1 ? first : second).promise;
+    }) as typeof fetch;
+
+    const immediate = invalidateSidebarProjection();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(businessCalls).toBe(1);
+
+    scheduleSidebarBackgroundInvalidation('thread_message_appended');
+    scheduleSidebarBackgroundInvalidation('active_execution.finalizing_changed');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(businessCalls).toBe(1);
+    first.resolve(snapshot('first'));
+    await expect(immediate).resolves.toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(businessCalls).toBe(2);
+    second.resolve(snapshot('late'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('late');
+  });
+
+  it('drops the old owner’s scheduled hints and keeps the full read after expansion', async () => {
+    vi.useFakeTimers();
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
+      urls.push(url);
+      return Promise.resolve(snapshot('expanded'));
+    }) as typeof fetch;
+
+    scheduleSidebarBackgroundInvalidation('thread_message_appended');
+    observeApiSessionOwner('other-owner');
+    observeApiSessionOwner('sidebar-reader');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls).toHaveLength(0);
+
+    await expect(readEarlierSidebarThreads()).resolves.toBe(true);
+    expect(urls).toHaveLength(1);
+    scheduleSidebarBackgroundInvalidation('thread_message_appended');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toMatch(/\/api\/threads\?view=sidebar$/);
+  });
+
+  it('reads the current deep link once when hints straddle a route change', async () => {
+    vi.useFakeTimers();
+    const location = { pathname: '/thread/first' };
+    vi.stubGlobal('window', { location });
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn((url: string) => {
+      if (url.includes('/api/session')) return Promise.resolve(Response.json({ userId: 'sidebar-reader' }));
+      urls.push(url);
+      return Promise.resolve(snapshot('second'));
+    }) as typeof fetch;
+
+    scheduleSidebarBackgroundInvalidation('thread_updated');
+    await vi.advanceTimersByTimeAsync(80);
+    location.pathname = '/thread/second';
+    scheduleSidebarBackgroundInvalidation('thread_created');
+    await vi.advanceTimersByTimeAsync(250);
+
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('activeThreadId=second');
+    expect(useSidebarProjectionStore.getState().rows[0]?.id).toBe('second');
   });
 });

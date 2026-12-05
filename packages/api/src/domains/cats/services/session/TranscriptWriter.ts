@@ -300,6 +300,7 @@ export class TranscriptWriter {
     const events: TranscriptEvent[] = [];
     const compact: CompactTranscriptEvent[] = [];
     for (const entry of log?.unwritten() ?? []) {
+      const event = bufferedEvent(entry).event;
       const envelope: TranscriptEvent = {
         v: 1,
         t: entry.timestamp,
@@ -307,8 +308,13 @@ export class TranscriptWriter {
         catId: session.catId,
         sessionId: session.sessionId,
         eventNo: entry.eventNo,
-        event: bufferedEvent(entry).event,
-        ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
+        event,
+        // Telemetry events stay under Host session identity only; neither the
+        // live append nor the sealing rebuild may reintroduce the raw provider
+        // session id.
+        ...(session.cliSessionId && event.type !== 'tool_surface_telemetry'
+          ? { cliSessionId: session.cliSessionId }
+          : {}),
         ...(entry.invocationId !== undefined ? { invocationId: entry.invocationId } : {}),
       };
       // During a disk outage every index read sees the same backlog: decode and hash each entry once.
@@ -341,7 +347,9 @@ export class TranscriptWriter {
       threadId: session.threadId,
       catId: session.catId,
       sessionId: session.sessionId,
-      ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
+      ...(session.cliSessionId && entry.event.type !== 'tool_surface_telemetry'
+        ? { cliSessionId: session.cliSessionId }
+        : {}),
       ...(entry.invocationId ? { invocationId: entry.invocationId } : {}),
       eventNo: entry.eventNo,
       event: entry.event,
@@ -524,7 +532,12 @@ export class TranscriptWriter {
         threadId: session.threadId,
         catId: session.catId,
         sessionId: session.sessionId,
-        ...(session.cliSessionId ? { cliSessionId: session.cliSessionId } : {}),
+        // Telemetry events stay under Host session identity only; neither the
+        // live append nor the sealing rebuild may reintroduce the raw provider
+        // session id.
+        ...(session.cliSessionId && entry.event.type !== 'tool_surface_telemetry'
+          ? { cliSessionId: session.cliSessionId }
+          : {}),
         invocationId: entry.invocationId,
         eventNo: entry.eventNo,
         event: entry.event,

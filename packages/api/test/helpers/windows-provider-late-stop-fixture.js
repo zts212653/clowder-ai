@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pendingProviderStops } from '../../dist/domains/cats/services/agents/invocation/pending-provider-stops.js';
 import { InMemoryTurnExecutionStore } from '../../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { DraftStore } from '../../dist/domains/cats/services/stores/ports/DraftStore.js';
 import { createLifecycleDelivery } from '../../dist/domains/messaging/lifecycle-delivery.js';
@@ -27,6 +28,7 @@ export async function startWindowsLateStopQueue(
     proofBeforeStop,
     singleTarget,
     stopDuringProofWrite,
+    memberFailure,
     stopDuringTerminalWrite,
     stopsAfterDeadline,
     successWinsStop,
@@ -46,7 +48,14 @@ export async function startWindowsLateStopQueue(
   const status = Promise.withResolvers();
   const entered = Promise.withResolvers();
   // These observations are updated by the provider and read by the test.
-  const state = { calls: 0, proofMayReturn: false, negativeChecks: 0, positiveChecks: 0, teardownWrites: 0 };
+  const state = {
+    calls: 0,
+    proofMayReturn: false,
+    negativeChecks: 0,
+    positiveChecks: 0,
+    teardownWrites: 0,
+    memberReceiptWrites: 0,
+  };
   let scope;
   const childId = 'late-job-child';
   const threadId = 'thread-1';
@@ -309,7 +318,26 @@ export async function startWindowsLateStopQueue(
         },
       },
     )) {
-      if (event.providerTeardown === 'unconfirmed') status.resolve();
+      if (event.providerTeardown === 'unconfirmed') {
+        if (stopDuringProofWrite) {
+          const stop = pendingProviderStops.get(event);
+          assert.equal(stop?.invocationId, childId);
+          pendingProviderStops.set(event, {
+            ...stop,
+            async settleMemberReceipt(messageId) {
+              assert.equal(messageId, state.responseId);
+              const { lifecycle } = h.store.getById(messageId);
+              assert.equal(lifecycle.invocationId, childId);
+              assert.equal(lifecycle.status, 'canceled');
+              assert.equal(lifecycle.reason, 'user_cancel');
+              state.memberReceiptWrites++;
+              if (memberFailure === 'pending' || (memberFailure === 'retry' && state.memberReceiptWrites === 1))
+                throw new Error('member receipt storage is unavailable');
+            },
+          });
+        }
+        status.resolve();
+      }
       if (event.type !== 'done') yield event;
     }
   });

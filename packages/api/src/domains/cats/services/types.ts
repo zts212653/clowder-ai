@@ -5,6 +5,7 @@
 
 import type {
   A2ARoutingProjection,
+  AcpProviderTeardownEvidence,
   CatId,
   CliEffortPreset,
   ClientId,
@@ -1115,10 +1116,8 @@ export interface AgentServiceOptions {
     readonly agyProfile?: import('@cat-cafe/shared').AgyProfileConfig;
     readonly executionApproval?: 'auto' | 'ask_user';
   };
-  /** Exit of the exact direct ACP child after the stop grace period. Host-local only. */
-  onAcpCarrierLateExit?: (
-    exit: Promise<{ exitedAt: number; code: number | null; signal: NodeJS.Signals | null }>,
-  ) => void;
+  /** Host-local, exact lease retirement that can outlive the ACP iterator. */
+  onAcpCarrierLateExit?: (exit: Promise<Omit<AcpProviderTeardownEvidence, 'execution'>>) => void;
   /** Host-only observer for recall arguments received before the tool result. */
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */
@@ -1150,7 +1149,7 @@ export interface AgentServiceOptions {
   hostSessionId?: string;
   /** Binding restored from the canonical SessionRecord, including across API restarts. */
   nativeSessionBinding?: import('@cat-cafe/shared').NativeSessionBinding;
-  /** Host-only proof for importing an existing Windows AGY ACP session. */
+  /** Host-owned session store and installed Desktop's legacy data root for a bound AGY ACP turn. */
   agyAcpRecovery?: import('./agents/providers/acp/agy/agy-acp-session-recovery.js').AgyAcpRecoveryContext;
   /** Imported histories must never be silently replaced by a fresh native session. */
   requireExactResume?: boolean;

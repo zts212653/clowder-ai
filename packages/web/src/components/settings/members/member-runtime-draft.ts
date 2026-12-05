@@ -72,7 +72,7 @@ function runtimeKey(form: RuntimeFields): string {
           form.acpTransport,
           Object.entries(form.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
         ]
-      : null,
+      : (form.acpAgentProvider ?? null),
   ]);
 }
 
@@ -171,6 +171,8 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
 
 /** Switching changes only the draft. Returning to a tool restores its exact binding and overrides. */
 export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): MemberDraft {
+  if (next.memberCarrier && draft.form.clientId === next.clientId && draft.form.carrier === next.memberCarrier)
+    return { ...draft, form: { ...draft.form, acpAgentProvider: next.id } };
   const defaults = runtimeDefaults(next);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });
   const currentKey = runtimeKey(draft.form);

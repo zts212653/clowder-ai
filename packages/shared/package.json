@@ -26,6 +26,10 @@
       "import": "./dist/types/index.js",
       "types": "./dist/types/index.d.ts"
     },
+    "./tool-surface-digest": {
+      "import": "./dist/tool-surface-digest.js",
+      "types": "./dist/tool-surface-digest.d.ts"
+    },
     "./schemas": {
       "import": "./dist/schemas/index.js",
       "types": "./dist/schemas/index.d.ts"

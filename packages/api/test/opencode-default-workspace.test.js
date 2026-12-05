@@ -76,7 +76,8 @@ after(async () => {
   if (root) await rm(root, { recursive: true, force: true });
 });
 
-async function dispatchProvider(provider, threadStore, threadId = 'default', userId = 'user-1', afterAdmission) {
+async function dispatchProvider(provider, threadStore, threadId = 'default', userId = 'user-1', options = {}) {
+  const { afterAdmission, messageStore, triggerMessageId } = options;
   const catId = fixtureCatId(provider);
   const optionsSeen = [],
     messages = [];
@@ -112,6 +113,7 @@ async function dispatchProvider(provider, threadStore, threadId = 'default', use
       delete: async () => {},
     },
     threadStore,
+    messageStore,
     apiUrl: 'http://127.0.0.1:1',
   };
   const params = {
@@ -122,6 +124,7 @@ async function dispatchProvider(provider, threadStore, threadId = 'default', use
     userId,
     threadId,
     isLastCat: true,
+    ...(triggerMessageId ? { executionCausal: { triggerMessageId } } : {}),
   };
   if (afterAdmission) {
     params.executionBinding = await prepareInvocationExecutionBinding(deps, params);
@@ -131,6 +134,47 @@ async function dispatchProvider(provider, threadStore, threadId = 'default', use
 
   return { optionsSeen, messages };
 }
+
+test('a default workspace has one live notice per input and directory and leaves no history row', async () => {
+  const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+  const threadStore = new ThreadStore();
+  const messageStore = new MessageStore();
+  const userId = 'user-1';
+  const { id: threadId } = threadStore.create(userId);
+  const from = { kind: 'user', userId };
+  const appendSource = (content) =>
+    messageStore.append({ from, userId, threadId, content, mentions: [], timestamp: 1 });
+  const [first, second] = ['@all first', '@all second'].map(appendSource);
+  const dispatch = (provider, source) =>
+    dispatchProvider(provider, threadStore, threadId, userId, { messageStore, triggerMessageId: source.id });
+  const notice = (run) => {
+    const event = run.messages.find(
+      (event) => event.type === 'system_info' && event.content?.includes('本次使用默认工作区'),
+    );
+    return JSON.parse(event.content).notice;
+  };
+  const sameWorkspace = await Promise.all(providers.map((provider) => dispatch(provider, first)));
+  const [firstNotice, replay] = sameWorkspace.map(notice);
+  assert.equal(firstNotice.id, replay.id);
+  assert.equal(firstNotice.content, `本次使用默认工作区：${workspace}`);
+  const anotherWorkspace = await realpath(await mkdtemp(join(root, 'another-project-')));
+  process.env.CAT_CAFE_WORKSPACE_ROOT = anotherWorkspace;
+  try {
+    const otherPath = notice(await dispatch('google', first));
+    const otherSource = notice(await dispatch('opencode', second));
+    assert.equal(otherPath.content, `本次使用默认工作区：${anotherWorkspace}`);
+    assert.equal(new Set([firstNotice.id, otherPath.id, otherSource.id]).size, 3);
+    for (const reader of [userId, 'other-owner']) {
+      const history = messageStore.getByThread(threadId, 100, reader);
+      assert.equal(
+        history.some((message) => message.from?.kind === 'system'),
+        false,
+      );
+    }
+  } finally {
+    process.env.CAT_CAFE_WORKSPACE_ROOT = workspace;
+  }
+});
 
 for (const provider of providers)
   describe(`${provider} default workspace admission`, () => {
@@ -149,7 +193,7 @@ for (const provider of providers)
       assert.equal(result.optionsSeen[0].workingDirectory, workspace);
       assert.equal(store.get('default').projectPath, before.projectPath);
       assert.ok(
-        result.messages.some((message) => message.type === 'system_info' && message.content?.includes(workspace)),
+        result.messages.some((message) => message.type === 'system_info' && message.content === '本次使用默认工作区。'),
       );
     });
 
@@ -214,7 +258,9 @@ for (const provider of providers)
       const selected = await realpath(await mkdtemp(join(root, 'later-project-')));
       const store = new ThreadStore();
       const thread = store.create('user-1');
-      const result = await dispatch(store, thread.id, 'user-1', () => store.updateProjectPath(thread.id, selected));
+      const result = await dispatch(store, thread.id, 'user-1', {
+        afterAdmission: () => store.updateProjectPath(thread.id, selected),
+      });
       assert.equal(
         result.optionsSeen.length,
         1,

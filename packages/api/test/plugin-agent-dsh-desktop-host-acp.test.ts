@@ -299,17 +299,17 @@ test(
         if (!overlay) await delay(50);
       }
       assert.equal(overlay, 'fixture', 'Desktop child must reach session/new with the granted MCP overlay');
-      const { records } = readWindowsJobOwnerRecords(root);
+      const { records } = await readWindowsJobOwnerRecords(root);
       assert.deepEqual(
         records.filter((record) => record.controller?.pid === process.pid).map((record) => record.jobName),
-        readWindowsJobNamesLinkedTo(parkedExecution.invocationId, root),
+        await readWindowsJobNamesLinkedTo(parkedExecution.invocationId, root),
         'every provider Job for the parked Desktop launch must be linked to the original turn',
       );
       stop.abort(new Error('operator_stop'));
       await assert.rejects(pending, /operator_stop/u);
       assert.equal(await jobScope.close(), true);
       assert.equal(
-        readWindowsJobNamesLinkedTo(parkedExecution.invocationId, root)?.length,
+        (await readWindowsJobNamesLinkedTo(parkedExecution.invocationId, root))?.length,
         1,
         'durable ownership must remain until the terminal settlement consumes it',
       );

@@ -1,10 +1,12 @@
 import { type CatId, watcherUsageSchema } from '@cat-cafe/shared';
+import { z } from 'zod';
 import { assertResponseSettlement, responseSettlementReady } from '../ports/TurnExecutionSettlement.js';
 import {
   assertCoveredMessageIds,
   assertCreateTurnExecutionInput,
   assertTurnExecutionTerminalInput,
   isTurnOutputFence,
+  matchesAcpTeardownEvidence,
   serializeTurnExecutionIdentity,
   type TurnExecutionCausalRefs,
   type TurnExecutionKind,
@@ -32,6 +34,7 @@ export interface RedisTurnExecutionHash {
   endedAt?: string;
   terminalReason?: string;
   providerTeardownAt?: string;
+  providerTeardownEvidence?: string;
   userStopRequestedAt?: string;
   providerStartedAt?: string;
   providerLifecycleTracked?: string;
@@ -78,6 +81,29 @@ function parseCoveredMessageIds(raw: string): string[] {
   assertCoveredMessageIds(parsed);
   return [...parsed];
 }
+
+const acpTeardownEvidenceSchema = z.object({
+  v: z.literal(1),
+  kind: z.literal('acp_child_exit'),
+  execution: z.object({
+    invocationId: z.string().min(1),
+    parentInvocationId: z.string().min(1),
+    threadId: z.string().min(1),
+    userId: z.string().min(1),
+    catId: z
+      .string()
+      .min(1)
+      .transform((value) => value as CatId),
+    startedAt: z.number().int(),
+  }),
+  leaseId: z.string().min(1),
+  carrierGeneration: z.string().min(1),
+  hostGeneration: z.string().min(1),
+  carrierStartedAt: z.number().int(),
+  exitedAt: z.number().int(),
+  code: z.number().int().nullable(),
+  signal: z.string().min(1).nullable(),
+});
 
 function hasValidLifecycle(record: TurnExecutionRecord): boolean {
   if (record.status === 'running') {
@@ -145,6 +171,15 @@ export function hydrateTurnExecution(data: RedisTurnExecutionHash): TurnExecutio
       : legacyRecord;
     assertCreateTurnExecutionInput(record);
     if (!hasValidLifecycle(record)) return null;
+    if (data.providerTeardownEvidence !== undefined) {
+      const evidence = acpTeardownEvidenceSchema.parse(JSON.parse(data.providerTeardownEvidence));
+      if (
+        record.providerTeardownAt === undefined ||
+        !matchesAcpTeardownEvidence(record, record.providerTeardownAt, evidence)
+      )
+        return null;
+      record.providerTeardownEvidence = evidence;
+    }
     if (hasCoverageIdentity && data.coveredMessageIdsIdentity !== serializeTurnExecutionIdentity(record)) return null;
     if (data.pendingResponseSettlement) {
       const pending: unknown = JSON.parse(data.pendingResponseSettlement);

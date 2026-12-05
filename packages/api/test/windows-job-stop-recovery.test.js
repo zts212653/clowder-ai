@@ -7,7 +7,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -145,6 +146,56 @@ test('a verifiably closed job releases exactly its linked executions, and they s
   // Repeating recovery finds nothing left to prove and changes nothing.
   const again = await recordVerifiedWindowsJobTeardowns({ store, dataDir, execute: ABSENT });
   assert.deepEqual([again.released, again.resolution.verifiedStopped], [[], []]);
+});
+
+test('startup batches closed jobs and reads links once after checking their controllers', async (t) => {
+  const { dataDir, store, start } = fixture(t);
+  const providerJob = JOB.replace('ClowderApiJob-', 'ClowderProviderJob-');
+  const secondJob = `${JOB}-other`;
+  const ownerDir = resolveWindowsJobDirectory(dataDir);
+  const linkDir = resolveWindowsJobLinksDirectory(dataDir);
+  const owner = { v: 1, apiPid: 4321, helperPid: 4322, sessionId: 1, createdAt: 1 };
+  const controller = { pid: 200, createdAt: '2026-11-27T01:00:00.0000000Z' };
+  writeFileSync(join(ownerDir, 'owner.json'), JSON.stringify({ ...owner, jobName: providerJob, controller }));
+  writeFileSync(join(ownerDir, 'other.json'), JSON.stringify({ ...owner, jobName: secondJob }));
+  recordWindowsJobExecutionLink({ dataDir, jobName: providerJob, execution: start('released') });
+  const late = start('late.link');
+  recordWindowsJobExecutionLink({ dataDir, jobName: providerJob, execution: late });
+  recordWindowsJobExecutionLink({ dataDir, jobName: secondJob, execution: start('second') });
+  const syncRead = t.mock.method(fs, 'readdirSync');
+  const asyncRead = t.mock.method(fs.promises, 'readdir');
+  const syncFileRead = t.mock.method(fs, 'readFileSync');
+  const asyncFileRead = t.mock.method(fs.promises, 'readFile');
+  syncBuiltinESMExports();
+  t.after(() => {
+    syncRead.mock.restore();
+    asyncRead.mock.restore();
+    syncFileRead.mock.restore();
+    asyncFileRead.mock.restore();
+    syncBuiltinESMExports();
+  });
+  let probes = 0;
+  const execute = async (_command, args) => {
+    probes++;
+    const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+    if (script.includes('Get-CimInstance')) {
+      recordWindowsJobExecutionLink({ dataDir, jobName: `${JOB}-unobserved`, execution: late });
+      return answer({ sessionId: 1, verdicts: { [`${controller.pid}:${controller.createdAt}`]: 'gone' } })();
+    }
+    const hits = [providerJob, secondJob].filter((job) => script.includes(`'${job}'`));
+    const rows = hits.map((jobName) => ({ jobName, state: 'absent', nativeError: 2, sessionId: 1 }));
+    return answer(rows.length === 1 ? rows[0] : rows)();
+  };
+  const pass = await recordVerifiedWindowsJobTeardowns({ store, dataDir, execute });
+  assert.equal(probes, 2, 'one job batch plus one controller batch');
+  assert.equal(syncRead.mock.calls.filter(({ arguments: [path] }) => path === linkDir || path === ownerDir).length, 0);
+  assert.equal(asyncRead.mock.calls.filter(({ arguments: [path] }) => path === linkDir).length, 1);
+  const isEvidenceRead = ({ arguments: [path] }) =>
+    typeof path === 'string' && (path.startsWith(linkDir) || path.startsWith(ownerDir));
+  assert.equal(syncFileRead.mock.calls.filter(isEvidenceRead).length, 0);
+  assert.equal(asyncFileRead.mock.calls.filter(isEvidenceRead).length, 5, 'each known owner or link is read once');
+  assert.deepEqual(pass.released.sort(), ['released', 'second']);
+  assert.deepEqual(pass.preserved, [{ invocationId: 'late.link', reason: 'linked_job_not_closed' }]);
 });
 
 test('a live, other-session or unknown job releases nothing and names what it protects', async (t) => {

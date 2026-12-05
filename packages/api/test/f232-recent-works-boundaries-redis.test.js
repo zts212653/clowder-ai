@@ -7,11 +7,13 @@
 
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { projectRecentWorks } from '@cat-cafe/shared/recent-works';
 import Fastify from 'fastify';
 import Redis from 'ioredis';
 import { projectMessageArtifacts } from '../dist/domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { RedisRecentWorkCandidates } from '../dist/domains/cats/services/stores/redis/redis-recent-work-candidates.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
 import {
   assertRedisIsolationOrThrow,
@@ -27,11 +29,38 @@ const THREADS = [
 ];
 const AUTH = { 'x-cat-cafe-user': OWNER };
 
+it('paces one historical Redis slice at a time across owners', async () => {
+  let active = 0;
+  let peak = 0;
+  const order = [];
+  const index = new RedisRecentWorkCandidates({
+    async eval(_script, _keys, _ownerKey, _messageKey, _time, before, _limit, owner) {
+      order.push(owner);
+      peak = Math.max(peak, ++active);
+      await wait(35);
+      active--;
+      return before ? [0, '', '', 1, 1, []] : [1, `${owner}-cursor`, '1', 0, 1, []];
+    },
+  });
+  const readiness = ['alice', 'bob'].map((owner) => Promise.withResolvers());
+  const keepAlive = setTimeout(() => {}, 1_000);
+  try {
+    for (const [i, owner] of ['alice', 'bob'].entries())
+      assert.equal(index.read(owner, readiness[i].resolve), 'pending');
+    await Promise.all(readiness.map(({ promise }) => promise));
+    assert.equal(peak, 1);
+    assert.deepEqual(order, ['alice', 'bob', 'alice', 'bob']);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
 describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolationSkipReason(REDIS_URL) }, () => {
   let app;
   let redis;
   let store;
   let hydratedRawMessages = 0;
+  let invalidations;
 
   const registerApp = async (artifactWorkLineage, acceptedWorkspaceArtifacts) => {
     app = Fastify();
@@ -42,6 +71,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
         getThreadMemory: async () => null,
       },
       messageStore: store,
+      socketManager: { emitToUser: (...event) => invalidations.push(event) },
       acceptedWorkspaceArtifacts,
       taskStore: { listByThread: async () => [], listByThreadPage: async () => ({ tasks: [] }) },
       artifactWorkLineage: {
@@ -69,6 +99,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
       return hydrate(ids, options);
     };
     hydratedRawMessages = 0;
+    invalidations = [];
     await registerApp();
   });
 
@@ -119,6 +150,20 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     return response.json();
   };
 
+  const waitForHistory = async () => {
+    for (let attempt = 0; attempt < 100 && !invalidations.length; attempt += 1) await wait(20);
+    assert.deepEqual(invalidations, [
+      [
+        OWNER,
+        'entrusted_work_projection_invalidated',
+        {
+          ownerUserId: OWNER,
+          reason: 'works_changed',
+        },
+      ],
+    ]);
+  };
+
   const familyCoordinate = (artifact) => {
     const match = /^family-(\d+)\.png$/.exec(artifact.name);
     return match
@@ -137,7 +182,7 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     });
   };
 
-  it('recovers structured Markdown and HTML beyond the homepage budget only through the paged catalogue', async () => {
+  it('keeps the first homepage request bounded and discovers older structured works after background preparation', async () => {
     const time = Date.now() - 1000;
     const html = await store.append({
       userId: OWNER,
@@ -166,13 +211,21 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
         timestamp: time + index,
       });
     }
+    const first = await read();
+    assert.deepEqual(first.artifacts, []);
+    assert.equal(first.complete, false);
+    assert.equal(first.historyPending, true);
+    assert.equal(hydratedRawMessages, 512);
+    await waitForHistory();
+
     for (const scope of ['', '&projectId=%2Ftarget']) {
       hydratedRawMessages = 0;
-      const first = await read(scope);
-      assert.equal(first.complete, false);
-      assert.deepEqual(first.artifacts, []);
-      assert.equal(first.nextCursor, undefined);
-      assert.equal(hydratedRawMessages, 512);
+      const warm = await read(scope);
+      assert.deepEqual(warm.artifacts.map((item) => item.name).sort(), ['Delivered page', 'published.md']);
+      assert.ok(warm.artifacts.every((item) => item.sourceMessageId === html.id));
+      assert.equal(warm.nextCursor, undefined);
+      assert.equal(warm.historyPending, undefined);
+      assert.equal(hydratedRawMessages, 513, 'only the publication should hydrate during history lookup');
     }
 
     const found = [];
@@ -200,6 +253,8 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     });
     assert.equal(opened.statusCode, 200);
     assert.equal(opened.json().block.html, '<p>Delivered</p>');
+    await store.softDelete(html.id, OWNER);
+    assert.deepEqual((await read()).artifacts, []);
   });
 
   it('late rich publication invalidates material projections while prose and thinking updates do not', async () => {
@@ -248,11 +303,19 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     }
 
     hydratedRawMessages = 0;
-    const result = await read();
+    const cold = await read();
+    assert.deepEqual(cold.artifacts, []);
+    assert.equal(cold.complete, false);
+    assert.equal(hydratedRawMessages, 512);
+    await waitForHistory();
 
-    assert.ok(hydratedRawMessages <= 512, `raw hydration ${hydratedRawMessages} exceeds the 512-message budget`);
-    assert.equal(result.complete, false);
-    assert.deepEqual(result.artifacts, []);
+    hydratedRawMessages = 0;
+    const result = await read();
+    assert.equal(hydratedRawMessages, 513, 'queued human attachments should not hydrate during history lookup');
+    assert.deepEqual(
+      result.artifacts.map((item) => item.name),
+      ['old-visible-work.pdf'],
+    );
   });
 
   it('reads the selected thread index, preserving gallery and applied-receipt fields', async () => {
@@ -481,25 +544,66 @@ describe('F232 recent works — bounded Redis boundaries', { skip: redisIsolatio
     hydratedRawMessages = 0;
     const result = await read();
 
-    assert.ok(hydratedRawMessages <= 512, `raw hydration ${hydratedRawMessages} exceeds the 512-message budget`);
+    assert.ok(hydratedRawMessages <= 512 + 256, 'one bounded candidate slice may inspect the gap');
     assert.equal(result.complete, false);
     assert.deepEqual(
       result.artifacts.map((artifact) => artifact.name),
       ['safe-newest.pdf', 'safe-older.pdf'],
     );
+    await waitForHistory();
   });
 
-  it('keeps foreign-owner and unlisted-thread works private', async () => {
+  it('keeps historical candidates inside the authorized owner and project', async () => {
     const time = Date.now();
-    await appendFile(time, 'owned.pdf');
-    await appendFile(time + 1, 'foreign-owner.pdf', { userId: 'foreign-owner' });
+    const owned = await appendFile(time, 'owned.pdf');
+    await appendFile(time + 1, 'other-project.pdf', { threadId: 'thread-z' });
     await appendFile(time + 2, 'unlisted-thread.pdf', { threadId: 'foreign-thread' });
+    const foreign = await appendFile(time + 3, 'foreign-owner.pdf', { userId: 'foreign-owner' });
+    await appendFile(time + 4, 'expired-workspace.png', {
+      extra: {
+        rich: {
+          v: 1,
+          blocks: [
+            {
+              kind: 'media_gallery',
+              v: 1,
+              id: 'expired-gallery',
+              items: [
+                {
+                  url: '/api/workspace/file/raw?worktreeId=expired-worktree&path=missing.png',
+                  alt: 'Expired screenshot',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    // Even a stale owner-index entry must not authorize another account's message.
+    await redis.zadd('msg:user:' + OWNER, time + 3, foreign.id);
+    for (let index = 0; index < 520; index += 1) {
+      await store.append({
+        threadId: 'thread-a',
+        userId: OWNER,
+        from: { kind: 'user', userId: OWNER },
+        content: 'Ordinary discussion',
+        mentions: [],
+        timestamp: time + 5 + index,
+      });
+    }
 
-    const result = await read();
-
+    const cold = await read('&projectId=%2Ftarget');
+    assert.deepEqual(cold.artifacts, []);
+    await waitForHistory();
+    const result = await read('&projectId=%2Ftarget');
     assert.deepEqual(
-      result.artifacts.map((artifact) => artifact.name),
-      ['owned.pdf'],
+      result.artifacts.map((artifact) => [artifact.name, artifact.sourceMessageId]),
+      [['owned.pdf', owned.id]],
+    );
+    const lobby = await read();
+    assert.deepEqual(
+      lobby.artifacts.map((artifact) => artifact.name),
+      ['other-project.pdf', 'owned.pdf'],
     );
   });
 });

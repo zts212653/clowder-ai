@@ -1,4 +1,3 @@
-import { readdir, readFile } from 'node:fs/promises';
 /**
  * #1838: durable Windows API job ownership and cross-restart stop evidence.
  *
@@ -19,35 +18,30 @@ import { readdir, readFile } from 'node:fs/promises';
  * WMI `Win32_Process.Create`) is not a member and is not claimed.
  */
 
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { promisify } from 'node:util';
 import { resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import {
-  controllerQueryScript,
   HELPER_READY,
   HELPER_TIMEOUT,
   JOB_NAME_PREFIX,
   jobOwnerScript,
-  jobQueryScript,
   PROVIDER_JOB_NAME_PREFIX,
   powershellArgs,
   WORKING_DIRECTORY_HELD,
 } from './windows-job-native.js';
-
-const execFileAsync = promisify(execFile);
 
 const WINDOWS_JOB_DIRECTORY = 'windows-api-jobs';
 // Adoption blocks startup before listen and normally takes about 1s (PowerShell + Add-Type). A
 // stalled helper costs this whole bound and then falls back to the pre-#1838 manual stop check, so
 // it matches the restart query's bound instead of adding up to 30s to a slow start.
 const HELPER_TIMEOUT_MS = 10_000;
-const QUERY_TIMEOUT_MS = 10_000;
 
 export type WindowsJobStopVerdict = 'absent' | 'present' | 'unknown';
 
@@ -281,29 +275,7 @@ export function readWindowsJobOwnerRecord(path: string): WindowsJobOwnerRecord |
 }
 
 /** Every durable owner record. Anything unreadable is reported, never read as "nothing there". */
-export function readWindowsJobOwnerRecords(dataDir?: string): {
-  records: WindowsJobOwnerEntry[];
-  invalidPaths: string[];
-} {
-  const directory = resolveWindowsJobDirectory(dataDir);
-  let names: string[];
-  try {
-    names = readdirSync(directory).filter((name) => name.endsWith('.json'));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { records: [], invalidPaths: [] };
-    return { records: [], invalidPaths: [directory] };
-  }
-  const entries = names.map((name) => {
-    const path = join(directory, name);
-    return { path, record: readWindowsJobOwnerRecord(path) };
-  });
-  return {
-    records: entries.flatMap(({ path, record }) => (record ? [{ ...record, path }] : [])),
-    invalidPaths: entries.filter(({ record }) => !record).map(({ path }) => path),
-  };
-}
-
-export async function readWindowsJobOwnerRecordsAsync(dataDir?: string): Promise<{
+export async function readWindowsJobOwnerRecords(dataDir?: string): Promise<{
   records: WindowsJobOwnerEntry[];
   invalidPaths: string[];
 }> {
@@ -339,92 +311,34 @@ export function clearWindowsJobOwner(path: string): void {
   rmSync(path, { force: true });
 }
 
-export type WindowsJobQueryExecute = typeof execFileAsync;
-
-/**
- * Query a recorded job from this (fresh) process.
- *
- * `absent` needs the exact native code AND the recording session: a `Local\` name resolves per
- * session, so from any other session a live job answers ERROR_FILE_NOT_FOUND too. Every other
- * outcome — present, another session, a failed or unparseable probe — keeps the execution protected.
- */
-export async function queryWindowsJobStopEvidence(
-  record: Pick<WindowsJobOwnerRecord, 'jobName' | 'sessionId'>,
-  options: { execute?: WindowsJobQueryExecute } = {},
-): Promise<WindowsJobStopEvidence> {
-  const unknown = (reason: string): WindowsJobStopEvidence => ({ verdict: 'unknown', activeProcesses: 0, reason });
-  const run = options.execute ?? execFileAsync;
-  let parsed: unknown;
+/** Synchronous counterpart for callers that hold a synchronous lease transaction. */
+export function readWindowsJobOwnerRecordsSync(
+  dataDir?: string,
+): Awaited<ReturnType<typeof readWindowsJobOwnerRecords>> {
+  const directory = resolveWindowsJobDirectory(dataDir);
+  let names: string[];
   try {
-    const { stdout } = await run('powershell.exe', powershellArgs(jobQueryScript(record.jobName)), {
-      timeout: QUERY_TIMEOUT_MS,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    });
-    parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '');
+    names = readdirSync(directory).filter((name) => name.endsWith('.json'));
   } catch (error) {
-    return unknown(error instanceof SyntaxError ? 'job_query_unparseable' : `job_query_failed:${String(error)}`);
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { records: [], invalidPaths: [] }
+      : { records: [], invalidPaths: [directory] };
   }
-  const observed = asRecord(parsed);
-  if (!observed) return unknown('job_query_unparseable');
-  // A missing session can never equal the recorded one, so it reads as another session.
-  if (observed.sessionId !== record.sessionId) {
-    return unknown(`job_query_other_session:${String(observed.sessionId)}!=${record.sessionId}`);
-  }
-  if (observed.state === 'absent') {
-    // A bare label, or any other native code, is not proof that the owner is gone.
-    return observed.nativeError === 2
-      ? { verdict: 'absent', activeProcesses: 0, reason: 'job_closed_owner_gone' }
-      : unknown(`absent_without_error_file_not_found:${String(observed.nativeError)}`);
-  }
-  if (observed.state === 'present') {
-    return isNonNegativeSafeInteger(observed.activeProcesses)
-      ? { verdict: 'present', activeProcesses: observed.activeProcesses, reason: 'job_still_owns_members' }
-      : { verdict: 'present', activeProcesses: 0, reason: 'job_present_count_unusable' };
-  }
-  return unknown(`job_query_error:${String(observed.nativeError ?? 'unknown')}`);
+  const entries = names.map((name) => {
+    const path = join(directory, name);
+    return { path, record: readWindowsJobOwnerRecord(path) };
+  });
+  return {
+    records: entries.flatMap(({ path, record }) => (record ? [{ ...record, path }] : [])),
+    invalidPaths: entries.filter(({ record }) => !record).map(({ path }) => path),
+  };
 }
 
-export type WindowsControllerVerdict = 'alive' | 'gone' | 'unknown';
-
-/** One controller API exactly: pid alone could name a later process. */
-export function windowsControllerKey(controller: { pid: number; createdAt: string }): string {
-  return `${controller.pid}:${controller.createdAt}`;
-}
-
-/**
- * Whether each recorded controller API still exists. Only `gone` seen from the controller's own
- * session permits anything; a failed or unparseable probe, or another session, stays `unknown`.
- */
-export async function queryWindowsControllers(
-  controllers: ReadonlyArray<{ pid: number; createdAt: string; sessionId: number }>,
-  options: { execute?: WindowsJobQueryExecute } = {},
-): Promise<Map<string, WindowsControllerVerdict>> {
-  const verdicts = new Map<string, WindowsControllerVerdict>(
-    controllers.map((controller) => [windowsControllerKey(controller), 'unknown']),
-  );
-  if (controllers.length === 0) return verdicts;
-  const run = options.execute ?? execFileAsync;
-  let parsed: unknown;
-  try {
-    const { stdout } = await run('powershell.exe', powershellArgs(controllerQueryScript(controllers)), {
-      timeout: QUERY_TIMEOUT_MS,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    });
-    parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '');
-  } catch {
-    return verdicts;
-  }
-  const observed = asRecord(parsed);
-  const reported = asRecord(observed?.verdicts);
-  if (!observed || !reported) return verdicts;
-  for (const controller of controllers) {
-    const key = windowsControllerKey(controller);
-    const verdict = reported[key];
-    // A process of another session may be invisible here, so its absence proves nothing.
-    if (observed.sessionId === controller.sessionId && (verdict === 'alive' || verdict === 'gone'))
-      verdicts.set(key, verdict);
-  }
-  return verdicts;
-}
+export {
+  queryWindowsControllers,
+  queryWindowsJobStopEvidence,
+  queryWindowsJobsStopEvidence,
+  type WindowsControllerVerdict,
+  type WindowsJobQueryExecute,
+  windowsControllerKey,
+} from './windows-job-queries.js';

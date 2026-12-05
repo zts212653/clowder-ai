@@ -3,6 +3,7 @@
 import { registerHooks } from 'node:module';
 import { isMainThread, threadId } from 'node:worker_threads';
 import { readAheadApi } from './api-startup-read-ahead.mjs';
+import { listenForDesktopStop } from './owned-service-shutdown.js';
 
 const started = performance.now();
 const moduleGroups = new Map();
@@ -86,6 +87,7 @@ globalThis.__clowderStartupMilestone = milestone;
 milestone('node-bootstrap');
 process.once('exit', (code) => milestone(`exit:${code}`));
 if (isMainThread) {
+  listenForDesktopStop();
   milestone('program-read-ahead-start');
   const heartbeat = setInterval(() => milestone('program-read-ahead-progress'), 5000);
   try {

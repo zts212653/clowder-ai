@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markApiGetGeneration } from '@/utils/api-get-generation';
+import { apiSessionIdentity, observeApiSessionOwner } from '@/utils/api-session-identity';
 
 const mockApiFetch = vi.fn();
 const mockApplySidebarSnapshot = vi.fn(() => true);
@@ -39,6 +40,7 @@ vi.mock('@/stores/sidebarProjectionStore', () => ({
       rows,
       failSidebarCommand: mockFailSidebarCommand,
       setRefreshing: mockSetRefreshing,
+      setReadFailed: vi.fn(),
     }),
   },
 }));
@@ -86,6 +88,7 @@ function notModified(etag: string): Response {
 
 describe('sidebar snapshot refresh controller', () => {
   beforeEach(() => {
+    observeApiSessionOwner('sidebar-reader');
     vi.clearAllMocks();
     __resetSidebarRefreshForTests();
     nextMockGetGeneration = 0;
@@ -103,12 +106,24 @@ describe('sidebar snapshot refresh controller', () => {
     const first = refreshSidebarThreadSnapshot();
     const second = refreshSidebarThreadSnapshot();
     expect(mockApiFetch).toHaveBeenCalledTimes(2);
-    expect(mockApiFetch).toHaveBeenNthCalledWith(1, '/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: false,
-    });
-    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: false,
-    });
+    expect(mockApiFetch).toHaveBeenNthCalledWith(
+      1,
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: false,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
+    expect(mockApiFetch).toHaveBeenNthCalledWith(
+      2,
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: false,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
 
     responseReady.resolve(undefined);
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
@@ -124,9 +139,15 @@ describe('sidebar snapshot refresh controller', () => {
     const first = refreshSidebarThreadSnapshot();
     const invalidated = invalidateSidebarProjection();
     expect(mockApiFetch).toHaveBeenCalledTimes(2);
-    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: true,
-    });
+    expect(mockApiFetch).toHaveBeenNthCalledWith(
+      2,
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: true,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
 
     firstResponse.resolve(ok([{ id: 'first' }]));
     secondResponse.resolve(ok([{ id: 'second' }]));
@@ -147,10 +168,16 @@ describe('sidebar snapshot refresh controller', () => {
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
     await expect(invalidateSidebarProjection()).resolves.toBe(true);
 
-    expect(mockApiFetch).toHaveBeenNthCalledWith(2, '/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: true,
-      ifNoneMatch: etag,
-    });
+    expect(mockApiFetch).toHaveBeenNthCalledWith(
+      2,
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: true,
+        ifNoneMatch: etag,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
     expect(parse304).not.toHaveBeenCalled();
     expect(mockApplySidebarSnapshot).toHaveBeenCalledTimes(1);
     expect(mockSetThreads).toHaveBeenCalledTimes(1);
@@ -255,9 +282,15 @@ describe('sidebar snapshot refresh controller', () => {
     rows = [serverTitle];
     mockApiFetch.mockResolvedValueOnce(ok(rows, 3));
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
-    expect(mockApiFetch).toHaveBeenNthCalledWith(3, '/api/threads?view=sidebar&scope=startup', undefined, {
-      afterCurrentGet: true,
-    });
+    expect(mockApiFetch).toHaveBeenNthCalledWith(
+      3,
+      '/api/threads?view=sidebar&scope=startup',
+      { signal: expect.any(AbortSignal) },
+      {
+        afterCurrentGet: true,
+        sessionIdentity: apiSessionIdentity.getSnapshot(),
+      },
+    );
     expect(mockFailSidebarCommand).toHaveBeenCalledWith('local-receipt');
     expect(mockUpdateThreadTitle).toHaveBeenLastCalledWith('thread', 'remote latest');
   });

@@ -55,6 +55,23 @@ export interface CreateTurnExecutionInput {
   outputFence?: TurnOutputFence;
 }
 
+/** Host-observed late exit of the actual carrier retired by this ACP lease. */
+export interface AcpProviderTeardownEvidence {
+  v: 1;
+  kind: 'acp_child_exit';
+  execution: Pick<
+    CreateTurnExecutionInput,
+    'invocationId' | 'parentInvocationId' | 'threadId' | 'userId' | 'catId' | 'startedAt'
+  >;
+  leaseId: string;
+  carrierGeneration: string;
+  hostGeneration: string;
+  carrierStartedAt: number;
+  exitedAt: number;
+  code: number | null;
+  signal: string | null;
+}
+
 export interface TurnExecutionRecord extends CreateTurnExecutionInput {
   watcherModelAttempts?: Record<string, { startedAt: number; usage?: import('./watcher.js').WatcherUsage }>;
   watcherUsage?: import('./watcher.js').WatcherUsage;
@@ -64,6 +81,7 @@ export interface TurnExecutionRecord extends CreateTurnExecutionInput {
   /** Written only after the exact provider iterator has actually closed; a cancel receipt is insufficient. */
   providerStartedAt?: number;
   providerTeardownAt?: number;
+  providerTeardownEvidence?: AcpProviderTeardownEvidence;
   /** Explicit Stop for this exact turn. It is independent of provider exit and terminal state. */
   userStopRequestedAt?: number;
   /** Output settlement belongs to this child, independently of the parent route. */

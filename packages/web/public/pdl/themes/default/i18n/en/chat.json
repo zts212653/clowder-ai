@@ -1,10 +1,14 @@
 {
+  "home": {
+    "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."
+  },
   "threadSettings": {
     "reveal": {
       "title": "Reveal private messages"
     }
   },
   "runtime": {
+    "dismissUpdateNotice": "Dismiss the update notice",
     "hooks": {
       "label": "Agent hooks",
       "sync": "Sync Agent hooks",
@@ -24,6 +28,10 @@
       "dsh_setup_credential_missing": "The selected route has no authentication. Sign in or configure credentials in DSH Desktop, then retry.",
       "dsh_setup_credential_invalid": "Unable to read Desktop credentials. Repair authentication in DSH Desktop, then retry.",
       "dsh_setup_auth_refresh_required": "Desktop authentication needs renewal. Sign in again in DSH Desktop, then retry.",
+      "dsh_setup_bootstrap_root_invalid": "The DSH startup directory must be on the same volume as this isolated instance.",
+      "dsh_setup_bootstrap_root_untrusted": "The DSH startup directory failed its privacy or parent permissions check.",
+      "dsh_setup_bootstrap_startup_unverified": "The DSH installation, launch arguments, or environment did not pass the isolated startup check.",
+      "dsh_setup_bootstrap_startup_changed": "The verified DSH startup conditions changed. The connection check stopped.",
       "dsh_setup_model_unavailable": "The selected route or model is unavailable. Refresh model settings and select it again. Your draft is preserved.",
       "dsh_setup_busy": "Another Desktop configuration is being read. Retry shortly. Your draft is preserved.",
       "default": "Unable to prepare Desktop configuration. Check model and authentication settings in DSH Desktop, then retry. The current configuration is preserved."
@@ -49,6 +57,12 @@
     }
   },
   "chat": {
+    "routingRecipient": {
+      "loading": "Pending",
+      "confirmation": "Confirm",
+      "error": "Read failed",
+      "empty": "Unassigned"
+    },
     "legacyDraftRestore": {
       "title": "Restore a local draft",
       "text": "Your account owns this conversation. Restore the draft only if you wrote it. The original copy stays on this device.",
@@ -154,6 +168,7 @@
     "sourceInventory": "Registered directories cannot be verified",
     "sourceConnection": "Original directory is not connected",
     "sourceChecking": "Verifying the original file location",
+    "htmlPreviewFailed": "Page preview is unavailable. You can view the source or download the file.",
     "sourceUnknown": "Original file location could not be verified"
   },
   "proposalRecovery": {

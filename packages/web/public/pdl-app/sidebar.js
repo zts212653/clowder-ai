@@ -86,16 +86,18 @@ function sidebarMatch(t, query) {
   const q = (query || '').trim().toLowerCase();
   if (!q) return true;
   const title = t.title || '';
-  if (!/^f\d+$/i.test(q)) return (title + ' ' + t.id + ' ' + t.projectPath).toLowerCase().includes(q);
+  const featureNumber = /^f\s*0*(0|[1-9]\d*)$/i;
+  const number = featureNumber.exec(q)?.[1];
+  if (!number) return (title + ' ' + t.id + ' ' + t.projectPath).toLowerCase().includes(q);
   const board = chatDataSnapshot.project && chatDataSnapshot.project.board;
   return (
-    new RegExp('\\b' + q + '\\b', 'i').test(title) ||
+    new RegExp('\\bf\\s*0*' + number + '\\b', 'i').test(title) ||
     (!!board &&
       board.items.some(function (item) {
         return (
           item.id === t.backlogItemId &&
           item.tags.some(function (tag) {
-            return tag.toLowerCase() === q;
+            return featureNumber.exec(tag)?.[1] === number;
           })
         );
       }))
@@ -360,7 +362,10 @@ function bindSidebar() {
   VM.navThreads = function () {
     const data = sidebarData();
     if (data.load) return { load: data.load };
-    const model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag }),
+    if (data.readState === 'empty') return { readEmpty: true, sections: [] };
+    const stale = data.readState === 'stale',
+      readNotice = stale ? tc('sidebarHistory.stale') : '',
+      model = Object.assign({}, baseNav(), { group: CS.group, route: S.route, tag: CS.tag, stale, readNotice }),
       o = owner();
     if (CS.group !== 'recent' || !o) return model;
     const groupRows = groups(o),
@@ -505,6 +510,9 @@ function bindSidebar() {
   };
   VM.cafeNavEarlier = function () {
     return sidebarData().hasOlderThreads;
+  };
+  A.sidebarRetry = function () {
+    return chatAction('sidebarRetry');
   };
   A.sidebarLoadEarlier = async function () {
     if ((await chatAction('sidebarLoadEarlier')) === false) toast(tc('common.dataError'));

@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../../../config/win32-fs-security.js';
 import type { UnixProcessIdentity } from '../../../../../../../utils/cli-process-ownership.js';
 import {
-  readWindowsJobNamesLinkedToAsync as readWindowsJobNamesLinkedTo,
-  readWindowsJobNamesLinkedTo as readWindowsJobNamesLinkedToSync,
+  readWindowsJobNamesLinkedTo,
+  readWindowsJobNamesLinkedToSync,
 } from '../../../../../../../utils/windows-job-execution-links.js';
 import { jobQueryScript, powershellArgs } from '../../../../../../../utils/windows-job-native.js';
 import {
   queryWindowsJobStopEvidence,
-  readWindowsJobOwnerRecordsAsync as readWindowsJobOwnerRecords,
-  readWindowsJobOwnerRecords as readWindowsJobOwnerRecordsSync,
+  readWindowsJobOwnerRecords,
+  readWindowsJobOwnerRecordsSync,
   type WindowsJobOwnerRecord,
   type WindowsJobQueryExecute,
   type WindowsJobStopEvidence,
@@ -189,7 +189,7 @@ function queryWindowsJobStopEvidenceSync(
   record: Pick<WindowsJobOwnerRecord, 'jobName' | 'sessionId'>,
 ): WindowsJobStopEvidence {
   const unknown = (reason: string): WindowsJobStopEvidence => ({ verdict: 'unknown', activeProcesses: 0, reason });
-  const result = spawnSync(windowsPowerShellPath(), powershellArgs(jobQueryScript(record.jobName)), {
+  const result = spawnSync(windowsPowerShellPath(), powershellArgs(jobQueryScript([record.jobName])), {
     encoding: 'utf8',
     timeout: POWERSHELL_TIMEOUT_MS,
     windowsHide: true,

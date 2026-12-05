@@ -19,9 +19,11 @@ import type {
   CapabilitiesConfig,
   CapabilityConfigUnreadableCause,
   CapabilityEntry,
+  CapabilitySourceVariant,
   McpServerDescriptor,
 } from '@cat-cafe/shared';
 import { catRegistry } from '@cat-cafe/shared';
+import { resolveKimiRuntimePaths } from '../../utils/kimi-cli-runtime.js';
 import { resolveCatCafeSkillsSource } from '../../utils/skill-source.js';
 import { configEventBus, createChangeSetId } from '../config-event-bus.js';
 import { migrateCapabilitiesV1ToV2 } from '../governance/capabilities-migration.js';
@@ -843,6 +845,72 @@ export interface DiscoveryPaths {
   antigravityConfig?: string; // e.g. ~/.gemini/antigravity/mcp_config.json
 }
 
+const MCP_DISCOVERY_VERSION = 2;
+
+export function projectMcpDiscoveryPaths(projectRoot: string): DiscoveryPaths {
+  return {
+    claudeConfig: join(projectRoot, '.mcp.json'),
+    codexConfig: join(projectRoot, '.codex', 'config.toml'),
+    geminiConfig: join(projectRoot, '.gemini', 'settings.json'),
+    kimiConfig: join(projectRoot, '.kimi-code', 'mcp.json'),
+  };
+}
+
+/** Start with user declarations, then overlay project declarations for the same CLI source. */
+async function discoverProjectAndUserMcpServers(projectPaths: DiscoveryPaths, home: string) {
+  const [userTagged, projectTagged] = await Promise.all([
+    discoverExternalMcpServersTagged({
+      ...projectMcpDiscoveryPaths(home),
+      claudeConfig: join(home, '.claude', 'mcp.json'),
+      kimiConfig: join(resolveKimiRuntimePaths(process.env, home).shareDir, 'mcp.json'),
+      antigravityConfig: join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+    }),
+    discoverExternalMcpServersTagged(projectPaths),
+  ]);
+  const desired = new Map<string, TaggedMcpServer>();
+  for (const tagged of [...userTagged, ...projectTagged]) {
+    const name = tagged.server.name;
+    const sources = new Map(desired.get(name)?.sources.map((source) => [source.discoveredFrom, source]));
+    for (const source of tagged.sources) sources.set(source.discoveredFrom, source);
+    desired.set(name, { ...tagged, sources: [...sources.values()] });
+  }
+  return desired;
+}
+
+type McpDiscoveryMode = 'refresh' | 'backfill';
+
+export async function refreshExternalMcpDiscovery(
+  config: CapabilitiesConfig,
+  projectRoot: string,
+  home: string,
+  mode: McpDiscoveryMode = 'refresh',
+) {
+  const desired = await discoverProjectAndUserMcpServers(projectMcpDiscoveryPaths(projectRoot), home);
+  const builtins = new Set(['cat-cafe', ...CAT_CAFE_SPLIT_ENTRYPOINTS.keys()]);
+  const byId = new Map(config.capabilities.filter((entry) => entry.type === 'mcp').map((entry) => [entry.id, entry]));
+  const added: string[] = [];
+  const updated: string[] = [];
+  for (const [name, tagged] of desired) {
+    if (builtins.has(name)) continue;
+    const existing = byId.get(name);
+    if (existing) {
+      if (mergeDiscoveryProvenance(existing, tagged, mode)) updated.push(name);
+      continue;
+    }
+    config.capabilities.push(discoveredMcpEntry(tagged));
+    added.push(name);
+  }
+  return { added, updated, count: added.length + updated.length };
+}
+
+/** Import missing sources once without replacing a launch configuration saved by Settings. */
+export async function backfillExternalMcpDiscovery(config: CapabilitiesConfig, projectRoot: string, home: string) {
+  if ((config.discoveryVersion ?? 0) >= MCP_DISCOVERY_VERSION) return false;
+  await refreshExternalMcpDiscovery(config, projectRoot, home, 'backfill');
+  config.discoveryVersion = MCP_DISCOVERY_VERSION;
+  return true;
+}
+
 /**
  * Discover external MCP servers from all CLI configs.
  * Merges by name; if same name appears in multiple, first wins.
@@ -852,10 +920,84 @@ export async function discoverExternalMcpServers(paths: DiscoveryPaths): Promise
   return tagged.map(({ server }) => server);
 }
 
+export interface TaggedMcpSource {
+  discoveredFrom: string;
+  server: McpServerDescriptor;
+}
+
 export interface TaggedMcpServer {
   server: McpServerDescriptor;
   /** Source config label, e.g. "claude", "codex", "gemini", "kimi", "antigravity" */
   discoveredFrom: string;
+  /** Every source config that declared this name, including the winner. */
+  sources: TaggedMcpSource[];
+  /** Other labels that also declared this same name; each one is an explicit authorization. */
+  alsoDiscoveredFrom?: string[];
+}
+
+function sourceVariant(source: TaggedMcpSource): CapabilitySourceVariant {
+  const { server } = source;
+  return {
+    discoveredFrom: source.discoveredFrom,
+    enabled: server.enabled !== false,
+    mcpServer: {
+      command: server.command,
+      args: [...(server.args ?? [])],
+      ...(server.transport ? { transport: server.transport } : {}),
+      ...(server.resolver ? { resolver: server.resolver } : {}),
+      ...(server.url ? { url: server.url } : {}),
+      ...(server.headers ? { headers: { ...server.headers } } : {}),
+      ...(server.env ? { env: { ...server.env } } : {}),
+      ...(server.workingDir ? { workingDir: server.workingDir } : {}),
+    },
+  };
+}
+
+function discoveredMcpEntry(tagged: TaggedMcpServer): CapabilityEntry {
+  // CLI switches belong to their source variants. Discovery does not close the master switch.
+  const entry = toCapabilityEntry({ ...tagged.server, enabled: true });
+  entry.discoveredFrom = tagged.discoveredFrom;
+  const aliases = tagged.sources
+    .map((source) => source.discoveredFrom)
+    .filter((label) => label !== tagged.discoveredFrom)
+    .sort();
+  if (aliases.length > 0) entry.discoveredFromAliases = aliases;
+  entry.sourceVariants = tagged.sources.map(sourceVariant);
+  return entry;
+}
+
+/** Merge a same-name per-source discovery into an existing capability entry. */
+export function mergeDiscoveryProvenance(
+  existing: CapabilityEntry,
+  tagged: TaggedMcpServer,
+  mode: McpDiscoveryMode = 'refresh',
+): boolean {
+  let changed = false;
+  const aliases = new Set(existing.discoveredFromAliases ?? []);
+  const variants = new Map((existing.sourceVariants ?? []).map((variant) => [variant.discoveredFrom, variant]));
+  for (const source of tagged.sources) {
+    const previousVariant = variants.get(source.discoveredFrom);
+    // The saved base already serves its own carrier if no variant exists.
+    if (
+      mode === 'backfill' &&
+      (previousVariant || (source.discoveredFrom === existing.discoveredFrom && existing.mcpServer))
+    )
+      continue;
+    const previousAliases = aliases.size;
+    if (source.discoveredFrom !== existing.discoveredFrom) aliases.add(source.discoveredFrom);
+    const variant = sourceVariant(source);
+    if (!previousVariant || JSON.stringify(previousVariant) !== JSON.stringify(variant)) {
+      variants.set(source.discoveredFrom, variant);
+      changed = true;
+    } else if (aliases.size !== previousAliases) {
+      changed = true;
+    }
+  }
+  if (changed) {
+    existing.discoveredFromAliases = [...aliases].sort();
+    existing.sourceVariants = [...variants.values()];
+  }
+  return changed;
 }
 
 /**
@@ -879,10 +1021,14 @@ export async function discoverExternalMcpServersTagged(paths: DiscoveryPaths): P
     { servers: antigravity, tag: 'antigravity' },
   ];
   const all: TaggedMcpServer[] = [];
+  const sourcesByName = new Map<string, Map<string, McpServerDescriptor>>();
   for (const { servers, tag } of batches) {
     for (const server of servers) {
       if (!hasUsableTransport(server)) continue;
-      all.push({ server: { ...server, source: 'external' as const }, discoveredFrom: tag });
+      all.push({ server: { ...server, source: 'external' as const }, discoveredFrom: tag, sources: [] });
+      const sources = sourcesByName.get(server.name) ?? new Map<string, McpServerDescriptor>();
+      if (!sources.has(tag)) sources.set(tag, { ...server, source: 'external' as const });
+      sourcesByName.set(server.name, sources);
     }
   }
   // Deduplicate using the same enabled-preference logic as deduplicateDiscoveredMcpServers.
@@ -894,7 +1040,22 @@ export async function discoverExternalMcpServersTagged(paths: DiscoveryPaths): P
       byName.set(tagged.server.name, tagged);
     }
   }
-  return [...byName.values()];
+  // Name-level dedupe must not erase per-source launch configs or the
+  // authorization each source config gave explicitly.
+  return [...byName.values()].map((tagged) => {
+    const sources = [...(sourcesByName.get(tagged.server.name) ?? new Map())].map(
+      ([discoveredFrom, server]): TaggedMcpSource => ({ discoveredFrom, server }),
+    );
+    const aliases = sources
+      .map((source) => source.discoveredFrom)
+      .filter((label) => label !== tagged.discoveredFrom)
+      .sort();
+    return {
+      ...tagged,
+      sources,
+      ...(aliases.length > 0 ? { alsoDiscoveredFrom: aliases } : {}),
+    };
+  });
 }
 
 /**
@@ -924,6 +1085,74 @@ const CAT_CAFE_SPLIT_SERVER_IDS = [
   'cat-cafe-audio',
   'cat-cafe-finance',
 ] as const;
+
+// Discovered-from labels are written by `discoverExternalMcpServersTagged`.
+// They name the CLI whose config file carried the server, so the owner carrier
+// is derivable without guessing. Unknown labels intentionally have no owner:
+// those keep the historical behavior instead of silently disappearing.
+const DISCOVERED_FROM_CLIENT_ID: Readonly<Record<string, string>> = {
+  claude: 'anthropic',
+  codex: 'openai',
+  gemini: 'google',
+  antigravity: 'antigravity',
+  kimi: 'kimi',
+};
+
+/**
+ * Source-isolation guard for discovered external MCP servers.
+ *
+ * A server discovered from one CLI's config must not be auto-broadcast to a
+ * different carrier (the reported `node_repl` leak: discoveredFrom "codex"
+ * appeared in DSH/Claude tool surfaces). Explicit cross-carrier opt-in on the
+ * capability, or the user's own project `.mcp.json`, remains the escape hatch.
+ * Entries without a proven owner keep the previous behavior.
+ */
+export function isExternalMcpServerAllowedForCarrier(
+  cap: Pick<
+    CapabilityEntry,
+    'source' | 'discoveredFrom' | 'discoveredFromAliases' | 'sourceVariants' | 'allowCrossCarrier'
+  >,
+  clientId: string | undefined,
+): boolean {
+  if (cap.source !== 'external') return true;
+  if (cap.allowCrossCarrier === true) return true;
+  const labels = [
+    ...new Set([
+      ...(cap.discoveredFrom ? [cap.discoveredFrom] : []),
+      ...(cap.discoveredFromAliases ?? []),
+      ...(cap.sourceVariants?.map((variant) => variant.discoveredFrom) ?? []),
+    ]),
+  ];
+  if (labels.length === 0) return true;
+  const owners = labels
+    .map((label) => DISCOVERED_FROM_CLIENT_ID[label])
+    .filter((owner): owner is string => owner !== undefined);
+  if (owners.length === 0 || !clientId) return true;
+  return owners.includes(clientId);
+}
+
+/**
+ * Resolve the launch config + switch of the source variant that owns this
+ * carrier. Returns `undefined` when the capability has no per-source variants
+ * (legacy configs) or when cross-carrier sharing was explicitly opted in.
+ */
+export function resolveDiscoveredVariant(
+  cap: Pick<CapabilityEntry, 'source' | 'sourceVariants' | 'allowCrossCarrier'>,
+  clientId: string | undefined,
+): { readonly mcpServer: CapabilitySourceVariant['mcpServer']; readonly enabled: boolean } | undefined {
+  if (cap.source !== 'external' || !cap.sourceVariants?.length) return undefined;
+  if (cap.allowCrossCarrier === true) return undefined;
+  if (!clientId) return undefined;
+  const variant = cap.sourceVariants.find(
+    (candidate) => DISCOVERED_FROM_CLIENT_ID[candidate.discoveredFrom] === clientId,
+  );
+  return variant ? { mcpServer: variant.mcpServer, enabled: variant.enabled } : undefined;
+}
+
+/** Client (carrier) id for a cat, or undefined when the cat is unknown. */
+export function resolveClientIdForCat(catId: string): string | undefined {
+  return catRegistry.tryGet(catId)?.config.clientId;
+}
 
 const CAT_CAFE_SUPPLEMENTAL_SPLIT_SERVERS = [
   { id: 'cat-cafe-limb', entrypoint: 'limb.js' },
@@ -1361,7 +1590,7 @@ export function realignManagedCatCafeServerPaths(
 export async function bootstrapCapabilities(
   projectRoot: string,
   discoveryPaths: DiscoveryPaths,
-  opts?: { catCafeRepoRoot?: string },
+  opts?: { catCafeRepoRoot?: string; homeDir?: string },
 ): Promise<CapabilitiesConfig> {
   // `projectRoot` is the workspace project root (where capabilities.json gets
   // written). It is NOT the binary root — those are conceptually different
@@ -1371,7 +1600,9 @@ export async function bootstrapCapabilities(
   //   3. process.cwd() (API process's location — == binary root by default)
   const catCafeRepoRoot = resolveBinaryRoot(opts?.catCafeRepoRoot);
   const catCafeServers = buildCatCafeSplitMcpDescriptors(catCafeRepoRoot);
-  const externals = await discoverExternalMcpServers(discoveryPaths);
+  const externals = opts?.homeDir
+    ? (await discoverProjectAndUserMcpServers(discoveryPaths, opts.homeDir)).values()
+    : await discoverExternalMcpServersTagged(discoveryPaths);
 
   const capabilities: CapabilityEntry[] = [];
 
@@ -1385,13 +1616,20 @@ export async function bootstrapCapabilities(
 
   // Add discovered external MCP servers
   const splitNames = new Set(catCafeServers.map((s) => s.name));
-  for (const ext of externals) {
+  for (const tagged of externals) {
+    const ext = tagged.server;
     // Skip built-in server names if already discovered from existing config
     if (ext.name === 'cat-cafe' || splitNames.has(ext.name)) continue;
-    capabilities.push(toCapabilityEntry(ext));
+    // Preserve discovery provenance through bootstrap: without it, the first
+    // start broadcasts every CLI-discovered server to every carrier.
+    capabilities.push(discoveredMcpEntry(tagged));
   }
 
-  const config: CapabilitiesConfig = { version: 2, capabilities };
+  const config: CapabilitiesConfig = {
+    version: 2,
+    ...(opts?.homeDir ? { discoveryVersion: MCP_DISCOVERY_VERSION } : {}),
+    capabilities,
+  };
   const resolverMigrated = migrateResolverBackedCapabilities(config);
   // Fill globalEnabled for fresh entries (matches readCapabilitiesConfig in-memory migration)
   for (const cap of resolverMigrated.config.capabilities) {
@@ -1412,7 +1650,7 @@ export async function bootstrapCapabilities(
  *
  * Unlike `migrateLegacyCatCafeCapability` (requires legacy `cat-cafe` entry) or
  * `ensureCatCafeMainServer` (requires core 3 splits to already exist), this
- * function unconditionally ensures ALL 6 managed split servers are present.
+ * function unconditionally ensures all 6 managed split servers are present.
  *
  * Newly added entries inherit enabled/blockedCats from the first existing
  * managed split (if any), maintaining user intent for the managed MCP surface.
@@ -1665,8 +1903,10 @@ export function resolveServersForCat(
     if (cap.type !== 'mcp') continue;
     if (isRetiredGithubMcpCapability(cap)) continue;
 
-    // Priority: mcpServerOverride > mcpServer
-    const mcpServer = cap.mcpServerOverride ?? cap.mcpServer;
+    // Priority: project mcpServerOverride (explicit per-project replacement) >
+    // per-source variant > base mcpServer.
+    const variant = resolveDiscoveredVariant(storedCapability, provider);
+    const mcpServer = cap.mcpServerOverride ?? variant?.mcpServer ?? cap.mcpServer;
     if (!mcpServer) continue;
 
     // Per-cat access: single source of truth via isMcpEnabledForCat
@@ -1677,7 +1917,14 @@ export function resolveServersForCat(
           (STREAMABLE_HTTP_PROVIDERS.has(provider) || entry?.config.agyProfile?.carrier === 'native') &&
           !!mcpServer.url?.trim()
         : hasUsableTransport(mcpServer);
-    const enabled = enabledFromConfig && transportSupported && localActivationAvailable;
+    // F286/F333 source isolation: a server discovered from another CLI's config
+    // stays bound to that carrier unless the capability explicitly opts in.
+    const carrierAllowed = isExternalMcpServerAllowedForCarrier(storedCapability, provider);
+    // A source variant carries the switch its own CLI config declared; the
+    // base switch still acts as a master off for every carrier.
+    const sourceSwitch = variant?.enabled ?? true;
+    const enabled =
+      enabledFromConfig && sourceSwitch && transportSupported && localActivationAvailable && carrierAllowed;
 
     // MCP server names must not contain colons — Codex uses `mcp:<name>/<tool>`
     // convention, so colons in the name break tool resolution. Plugin capability

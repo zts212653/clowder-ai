@@ -1,4 +1,5 @@
 import type {
+  AcpProviderTeardownEvidence,
   CreateTurnExecutionInput,
   CreateTurnExecutionResult,
   InterruptRunningTurnExecutionsInput,
@@ -144,7 +145,11 @@ export interface ITurnExecutionStore {
   listRunningByUser(userId: string): TurnExecutionRecord[] | Promise<TurnExecutionRecord[]>;
   markProviderStarted(invocationId: string, at: number): boolean | Promise<boolean>;
   recordUserStopRequested(invocationId: string, at: number): boolean | Promise<boolean>;
-  recordProviderTeardown(invocationId: string, at: number): void | Promise<void>;
+  recordProviderTeardown(
+    invocationId: string,
+    at: number,
+    evidence?: AcpProviderTeardownEvidence,
+  ): void | Promise<void>;
   transitionTerminal(
     invocationId: string,
     input: TurnExecutionTerminalInput,
@@ -310,6 +315,9 @@ export function cloneTurnExecutionRecord(record: TurnExecutionRecord): TurnExecu
     ...(record.providerLifecycleTracked ? { providerLifecycleTracked: true } : {}),
     ...(record.providerStartedAt !== undefined ? { providerStartedAt: record.providerStartedAt } : {}),
     ...(record.providerTeardownAt !== undefined ? { providerTeardownAt: record.providerTeardownAt } : {}),
+    ...(record.providerTeardownEvidence
+      ? { providerTeardownEvidence: structuredClone(record.providerTeardownEvidence) }
+      : {}),
     ...(record.userStopRequestedAt !== undefined ? { userStopRequestedAt: record.userStopRequestedAt } : {}),
     ...(record.responseSettlement ? { responseSettlement: { ...record.responseSettlement } } : {}),
     ...(record.pendingResponseSettlement ? { pendingResponseSettlement: { ...record.pendingResponseSettlement } } : {}),
@@ -340,6 +348,26 @@ export function cloneTurnExecutionRecord(record: TurnExecutionRecord): TurnExecu
     ...(record.terminalReason !== undefined ? { terminalReason: record.terminalReason } : {}),
     ...(record.outputFence !== undefined ? { outputFence: record.outputFence } : {}),
   };
+}
+
+export function matchesAcpTeardownEvidence(
+  record: TurnExecutionRecord,
+  at: number,
+  evidence: AcpProviderTeardownEvidence,
+): boolean {
+  const { execution } = evidence;
+  return (
+    execution.invocationId === record.invocationId &&
+    execution.parentInvocationId === record.parentInvocationId &&
+    execution.threadId === record.threadId &&
+    execution.userId === record.userId &&
+    execution.catId === record.catId &&
+    execution.startedAt === record.startedAt &&
+    record.providerStartedAt !== undefined &&
+    at >= record.providerStartedAt &&
+    at === evidence.exitedAt &&
+    evidence.carrierStartedAt <= at
+  );
 }
 
 function copyRoutingPreflight(provenance: NonNullable<TurnExecutionCausalRefs['routingPreflight']>) {
