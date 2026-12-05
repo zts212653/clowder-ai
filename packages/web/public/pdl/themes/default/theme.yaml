@@ -19943,6 +19943,16 @@ pdl:
                     at: $.rp.annotation.at
                   goLabel: t:common.save
                   when: $.rp.annotation
+            - type: notice
+              tone: warn
+              text: t:wsReplay.partial
+              when: $.partial
+              action:
+                type: button
+                label: t:common.retry
+                act: refresh
+                args:
+                  k: replay
             - type: box
               variant: scroll
               follow: true

@@ -18686,6 +18686,20 @@ pdl:
                         goLabel: t:common.save
                       when: $.rp.annotation
               - type: component
+                use: v2Notice
+                props:
+                  tone: warn
+                  text: t:wsReplay.partial
+                  action:
+                    type: component
+                    use: v2Button
+                    props:
+                      label: t:common.retry
+                      act: refresh
+                      args:
+                        k: replay
+                when: $.partial
+              - type: component
                 use: v2Box
                 props:
                   follow: true
