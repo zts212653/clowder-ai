@@ -30,7 +30,7 @@ function json(route, body, status = 200) {
 }
 
 const FIXED_API_FIXTURES = new Map([
-  ['/api/session', { userId: 'f295-parallel-user' }],
+  ['/api/session', { userId: 'f295-parallel-user', csrfToken: 'fixture-only' }],
   ['/api/health', { status: 'ok' }],
   ['/api/ready', { status: 'ok' }],
   [
@@ -54,6 +54,22 @@ const FIXED_API_FIXTURES = new Map([
     },
   ],
   ['/api/config/cat-order', { catOrder: ['codex-sol'] }],
+  ['/api/plugin-manager/plugins', { plugins: [] }],
+  ['/api/accounts', { providers: [] }],
+  ['/api/config/quota-pin', { pinned: false, selectedAccountRefs: null }],
+  ['/api/config/onboarding', { completed: true }],
+  ['/api/config/onboarding/entry', { show: false }],
+  ['/api/config', { ui: { bubbleDefaults: { thinking: 'collapsed', cliOutput: 'collapsed' } } }],
+  ['/api/config/thread-attention', { open: {}, collapsedPeek: {} }],
+  ['/api/config/conversation-view', { stored: null, effective: { mode: 'group' }, source: 'product' }],
+  [
+    '/api/concierge/work/decisions',
+    { status: 'available', items: [], totalCount: 0, attentionCount: 0, page: { offset: 0, limit: 20, hasMore: false } },
+  ],
+  ['/api/concierge/confirmations', { confirmations: [] }],
+  ['/api/memory/recall', { records: [], hasMore: false, nextCursor: null }],
+  ['/api/services', { items: [] }],
+  ['/api/labels', []],
   ['/api/messages', { messages: [], hasMore: false }],
   ['/api/tasks', { tasks: [] }],
   ['/api/bootcamp/threads', { threads: [] }],
@@ -77,7 +93,18 @@ function fixtureForApi(url) {
   if (url.pathname === '/api/workspace/tree') return { tree: [] };
   if (url.pathname === '/api/workspace/search') return { results: [] };
   if (url.pathname === '/api/preview/status') return { available: false, gatewayPort: 0 };
+  if (url.pathname.startsWith('/api/accounts/') && url.pathname.endsWith('/members')) return { members: [] };
   if (url.pathname === `/api/threads/${THREAD_ID}/artifacts`) return { threadId: THREAD_ID, artifacts: [] };
+  if (url.pathname === '/api/config/console-themes') return { themes: { active: 'pkg:default', customs: [] } };
+  if (url.pathname === '/api/console-themes/packages') return { packages: themePackagesFixture };
+  if (url.pathname.startsWith('/api/console-themes/packages/')) {
+    const pkg = themePackageDataFixture.get(url.pathname.split('/').at(-1));
+    if (pkg) return pkg;
+  }
+  if (url.pathname === '/api/config/chat-background') return { threads: {} };
+  if (url.pathname === '/api/config/chat-background/images') return { images: [] };
+  if (url.pathname === '/api/plugin-ui') return { entries: [] };
+  if (url.pathname === '/api/plugin-manager/addressed-targets') return { targets: [], knownTargets: [] };
   return {};
 }
 
@@ -87,8 +114,13 @@ let baseUrl;
 let productionBuildId;
 let testDistDirPath;
 let testTsconfigPath;
+let themePackagesFixture = [];
+let themePackageDataFixture = new Map();
 
 before(async () => {
+  const { listPackages, readPackage, themeRoots } = await import(
+    '../../../api/dist/domains/console-themes/packages.js'
+  );
   const sync = spawnSync(process.execPath, [path.resolve(WEB_ROOT, 'scripts/sync-vendor-assets.mjs')], {
     cwd: WEB_ROOT,
     encoding: 'utf8',
@@ -96,6 +128,11 @@ before(async () => {
   assert.equal(sync.status, 0, `vendor token sync failed:\n${sync.stdout}\n${sync.stderr}`);
   productionBuildId = await readProductionBuildId();
   testDistDirPath = await mkdtemp(path.join(WEB_ROOT, '.next-test-f295-parallel-'));
+  const themes = themeRoots(testDistDirPath, path.join(WEB_ROOT, 'public/pdl/themes'));
+  themePackagesFixture = await listPackages(themes);
+  themePackageDataFixture = new Map(
+    await Promise.all(['default', 'v2'].map(async (id) => [id, await readPackage(themes, id)])),
+  );
   const testDistDir = path.basename(testDistDirPath);
   testTsconfigPath = path.join(WEB_ROOT, `tsconfig.${testDistDir.slice(1)}.json`);
   await writeFile(
@@ -117,7 +154,8 @@ before(async () => {
     cwd: WEB_ROOT,
     env: {
       ...process.env,
-      NEXT_PUBLIC_API_URL: '',
+      NEXT_PUBLIC_API_URL: `http://127.0.0.1:${port}`,
+      API_SERVER_PORT: '',
       CAT_CAFE_DEPLOYMENT_ID: 'feature-test',
       CAT_CAFE_WEB_TEST_DIST_DIR: testDistDir,
       CAT_CAFE_WEB_TEST_TSCONFIG: path.basename(testTsconfigPath),
@@ -161,6 +199,12 @@ for (const theme of ['default', 'v2']) {
       const page = await context.newPage();
       await page.route('**/api/**', async (route) => {
         const url = new URL(route.request().url());
+        if (url.pathname === '/api/config/console-themes') {
+          return json(route, { themes: { active: `pkg:${theme}`, customs: [] } });
+        }
+        if (url.pathname.startsWith('/api/console-themes/packages/') && url.pathname.includes('/assets/')) {
+          return route.fulfill({ status: 404 });
+        }
         if (url.pathname === cancelPath) {
           stopped = true;
           return json(route, { ok: true, cancelled: true, phase: 'preparing', entryId: 'claimed-row' });
@@ -210,6 +254,11 @@ for (const theme of ['default', 'v2']) {
       });
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       const stop = page.locator('[data-act="cafeRunStop"]').first();
+      if (theme === 'default') {
+        const cap = page.locator('.cap').filter({ has: stop }).first();
+        await cap.waitFor({ state: 'visible', timeout: 30_000 });
+        await cap.hover();
+      }
       await stop.waitFor({ state: 'visible', timeout: 30_000 });
       const request = page.waitForRequest((candidate) => new URL(candidate.url()).pathname === cancelPath);
       await stop.click();
