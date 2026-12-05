@@ -30,7 +30,7 @@ function metadataContractRuntime() {
   };
 }
 
-async function fixture({ icon, iconBytes, readme, catalogOnly = false }) {
+async function fixture({ icon, iconBytes, readme, consoleFiles, extraDirectories, catalogOnly = false }) {
   const packageManifest = manifest({
     description: 'Verified package asset fixture',
     icon,
@@ -38,9 +38,11 @@ async function fixture({ icon, iconBytes, readme, catalogOnly = false }) {
   });
   const archive = await packageArchive({
     packageManifest,
+    extraDirectories,
     extraFiles: {
       [icon.src]: iconBytes,
       ...(readme === undefined ? {} : { 'README.md': Buffer.from(readme) }),
+      ...consoleFiles,
     },
   });
   const entry = catalogEntry(archive.integrity, {
@@ -139,6 +141,52 @@ describe('F202 Plugin Manager package assets', () => {
     });
 
     assert.equal(await assets.readReadme(packageManifest.pluginId), readme);
+  });
+
+  it('distinguishes an empty README from a missing README', async () => {
+    for (const readme of ['', undefined]) {
+      const { assets, packageManifest } = await fixture({
+        icon: { type: 'svg', src: 'assets/icon.svg' },
+        iconBytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        readme,
+      });
+      if (readme === '') {
+        await assert.rejects(() => assets.readReadme(packageManifest.pluginId), { code: 'INVALID_ASSET' });
+      } else {
+        assert.equal(await assets.readReadme(packageManifest.pluginId), undefined);
+      }
+    }
+  });
+
+  for (const name of ['pdl.yaml', 'components/empty.js', 'components/empty.css', 'i18n/en.yaml']) {
+    it(`rejects a zero-byte console file ${name}`, async () => {
+      const { assets, packageManifest } = await fixture({
+        icon: { type: 'svg', src: 'assets/icon.svg' },
+        iconBytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        consoleFiles: { [`console/${name}`]: '' },
+      });
+      await assert.rejects(() => assets.readConsole(packageManifest.pluginId), { code: 'INVALID_ASSET' });
+    });
+  }
+
+  it('projects existing components and i18n directories over inline values, even when no files match', async () => {
+    for (const exists of [true, false]) {
+      const { assets, packageManifest } = await fixture({
+        icon: { type: 'svg', src: 'assets/icon.svg' },
+        iconBytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        extraDirectories: exists ? ['console/i18n'] : [],
+        consoleFiles: {
+          'console/pdl.yaml':
+            'id: memory\nns: memory\ncomponents:\n  js: [inline]\n  css: []\ni18n:\n  en: { title: Inline }\n',
+          ...(exists ? { 'console/components/notes.txt': 'Not a console asset.' } : {}),
+        },
+      });
+      const result = await assets.readConsole(packageManifest.pluginId);
+      assert.deepEqual(result.pdl.components, { js: ['inline'], css: [] });
+      assert.deepEqual(result.pdl.i18n, { en: { title: 'Inline' } });
+      assert.deepEqual(result.components, exists ? { js: [], css: [] } : undefined);
+      assert.deepEqual(result.i18n, exists ? {} : undefined);
+    }
   });
 
   it('fails closed when declared PNG bytes do not match their media type', async () => {
