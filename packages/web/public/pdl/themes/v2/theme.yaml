@@ -26374,6 +26374,29 @@ pdl:
                         args:
                           path: wc.gitView
               - type: component
+                use: v2Text
+                when: $.gitLoading
+                props:
+                  text: t:common.loading
+              - type: component
+                use: v2Notice
+                when: $.gitError
+                props:
+                  tone: warn
+                  text:
+                    of: $.gitError
+                    map:
+                      git_worktree_required: t:wsGit.worktreeRequired
+                      git_unavailable: t:wsGit.unavailable
+                      git_base_unavailable: t:wsGit.baseUnavailable
+                      _: t:wsGit.readFailed
+                  action:
+                    type: button
+                    label: t:common.retry
+                    act: refresh
+                    args:
+                      k: git
+              - type: component
                 use: v2Toolbar
                 props:
                   items:
@@ -26420,10 +26443,12 @@ pdl:
                             split: true
                             _: false
                 when:
-                  of: $.view
-                  map:
-                    status: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      status: true
+                      _: false
               - type: component
                 use: v2Box
                 props:
@@ -26619,10 +26644,52 @@ pdl:
                           hasParent: true
                           slot: ws.changes.file
                           actsCtx: "@"
+                          act: gitDiff
+                          args:
+                            path: "@path"
                           expand:
                             lit:
                               - type: component
+                                use: v2Action
+                                when:
+                                  of: "@diff.load"
+                                  map:
+                                    idle: true
+                                    _: false
+                                props:
+                                  label: t:wsGit.showDiff
+                                  act: gitDiff
+                                  args:
+                                    path: "@diff.path"
+                              - type: component
+                                use: v2Text
+                                when:
+                                  of: "@diff.load"
+                                  map:
+                                    loading: true
+                                    _: false
+                                props:
+                                  text: t:common.loading
+                              - type: component
+                                use: v2Notice
+                                when:
+                                  of: "@diff.load"
+                                  map:
+                                    error: true
+                                    _: false
+                                props:
+                                  tone: warn
+                                  text: t:wsGit.readFailed
+                                  action:
+                                    type: button
+                                    label: t:common.retry
+                                    act: gitDiff
+                                    args:
+                                      path: "@diff.path"
+                                      op: retry
+                              - type: component
                                 use: v2Diff
+                                when: "!@diff.load"
                                 props:
                                   hunks: "@diff.hunks"
                                   mode: "@diff.mode"
@@ -26636,10 +26703,12 @@ pdl:
                                       _: "@st"
                         row: file.row
                 when:
-                  of: $.view
-                  map:
-                    status: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      status: true
+                      _: false
               - type: component
                 use: v2List
                 props:
@@ -26648,6 +26717,8 @@ pdl:
                   row: file.row
                   empty: t:wsGit.clean
                 when:
+                  - "!$.gitError"
+                  - "!$.gitLoading"
                   - of: $.view
                     map:
                       status: true
@@ -26704,20 +26775,27 @@ pdl:
                             hasParent: true
                           row: file.row
                 when:
-                  of: $.view
-                  map:
-                    commits: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      commits: true
+                      _: false
               - type: component
                 use: v2Label
                 props:
-                  text: t:wsGit.behindMain
+                  text:
+                    t: wsGit.behindBase
+                    args:
+                      - $.baseBranch
                   count: $.behind.length
                 when:
-                  of: $.view
-                  map:
-                    health: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      health: true
+                      _: false
               - type: component
                 use: v2List
                 props:
@@ -26735,20 +26813,24 @@ pdl:
                           mono: true
                         w: id
                 when:
-                  of: $.view
-                  map:
-                    health: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      health: true
+                      _: false
               - type: component
                 use: v2Label
                 props:
                   text: t:wsGit.mergedBranches
                   count: $.stale.length
                 when:
-                  of: $.view
-                  map:
-                    health: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      health: true
+                      _: false
               - type: component
                 use: v2List
                 props:
@@ -26766,20 +26848,24 @@ pdl:
                       - v: "@date"
                         w: time
                 when:
-                  of: $.view
-                  map:
-                    health: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      health: true
+                      _: false
               - type: component
                 use: v2Label
                 props:
                   text: t:wsGit.worktrees
                   count: $.wts.length
                 when:
-                  of: $.view
-                  map:
-                    health: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      health: true
+                      _: false
               - type: component
                 use: v2List
                 props:
@@ -26822,10 +26908,12 @@ pdl:
                             "false": ""
                             _: "@orphan"
                 when:
-                  of: $.view
-                  map:
-                    health: true
-                    _: false
+                  - "!$.gitError"
+                  - "!$.gitLoading"
+                  - of: $.view
+                    map:
+                      health: true
+                      _: false
           when: "!$.prChanges"
       bare: true
     ws.terminal:
