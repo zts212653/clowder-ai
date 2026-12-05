@@ -1,9 +1,6 @@
 import {
   AGENT_ACCESS_PLUGIN_ID,
-  type AgentAccessDiscoveryHost,
-  type AgentAccessRoleStore,
-  type AgentAdapterDeclaration as AgentAdapterV1Declaration,
-  OFFICIAL_AGENT_ACCESS_OPERATIONS,
+  type AgentAdapterDeclaration,
   parseAgentAdapterDeclaration,
 } from '@clowder-ai/agent-contract';
 import {
@@ -19,13 +16,12 @@ import type { IThreadStore } from '../../../cats/services/stores/ports/ThreadSto
 import type { EntrustedWorkChangeReason } from '../../../growing/EntrustedWorkLifecycleService.js';
 import type { MessagingService } from '../../../messaging/messaging-service.js';
 import type { SubscriptionDelivery } from '../../../messaging/subscription-delivery.js';
-import { createAgentAccessDiscoveryHost } from '../../agent-access/discovery-host.js';
-import { createAgentAccessRoleStore, type DeclaredAgentProviderAvailability } from '../../agent-access/role-store.js';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
 import {
-  type AgentAdapterDeclaration,
+  type AgentAdapterDeclaration as AgentAdapterV2Declaration,
+  agentAdapterActionName,
   agentAdapterDeclaration,
+  agentAdapterEntries,
 } from '../../declared/agent-adapter/agent-adapter-contract.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
@@ -97,11 +93,6 @@ import {
   runModuleTeardown,
 } from './module-plugin-teardown.js';
 
-// Exact bundled Agent Access 1.1.0 from the Windows Runtime frozen build (f4f14350b).
-// Existing installation records keep this digest; only the current build can be newly installed.
-const FROZEN_WINDOWS_AGENT_ACCESS_DIGEST =
-  'sha512-uSVrNVYdcdaZ1hk/QnPO+3/sy8RUmDu7q/xDWVkxQTHFcsAfH8lirTUJNi3Shxqw4EXQg1WoddjcSnLEktfodw==';
-
 /**
  * What the module at `runtime.entrypoint` must export by default.
  *
@@ -123,8 +114,6 @@ export interface ModulePluginHostShape {
   readonly secrets: { get(key: string): Promise<string | undefined> };
   readonly storage: PluginStorageHost;
   readonly tasks: PluginTaskHost;
-  readonly agentAccess?: AgentAccessDiscoveryHost;
-  readonly agentRoleStore?: AgentAccessRoleStore;
   readonly members?: PluginNeutralHost['members'];
   readonly memberSessions?: PluginNeutralHost['memberSessions'];
   readonly usage?: PluginNeutralHost['usage'];
@@ -164,10 +153,6 @@ export interface PluginModuleDefinitionShape extends ModulePluginSettingsFactory
 }
 
 export interface ModulePluginRuntimeOptions {
-  readonly legacyAgentAccess?: {
-    readonly projectRoot: string;
-    readonly isDeclaredAgentProviderAvailable: DeclaredAgentProviderAvailability;
-  };
   readonly taskArtifactReader?: import('../../../growing/ports/PreparedArtifactReader.js').PreparedArtifactReader;
   readonly onTaskDataChanged?: (task: import('@cat-cafe/shared').TaskItem, reason?: EntrustedWorkChangeReason) => void;
   readonly packages: VerifiedPluginPackageLocator;
@@ -214,7 +199,7 @@ export interface ModulePluginRuntimeOptions {
 
 interface LoadedModule {
   readonly agentAdapter?: AgentAdapterDeclaration;
-  readonly agentAdapterV1?: AgentAdapterV1Declaration;
+  readonly agentAdapterV2?: AgentAdapterV2Declaration;
   readonly packageRecord: ExecutablePluginPackageRecord;
   readonly packageDigest: string;
   readonly manifest: PluginManifest;
@@ -303,6 +288,9 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     pluginInstanceId: string,
     packageRecord: ExecutablePluginPackageRecord,
   ): Promise<VerifiedPluginPackage> {
+    if (packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID) {
+      throw new ExternalPluginRuntimeError('UNSUPPORTED_TRANSPORT', 'Legacy Agent Access runtime is retired');
+    }
     const provenance = packageRecord.provenance;
     const packageName = provenance?.packageName;
     if (provenance === undefined || packageName === undefined || this.options.materializer === undefined) {
@@ -328,23 +316,6 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     // These are Host-owned authority values, never the caller's or the module's mutable objects.
     // Capture before package resolution yields, and retain them through every admission phase.
     const packageRecord = snapshotModuleAuthority(admittedPackage);
-    const legacyAccess = packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID ? this.options.legacyAgentAccess : undefined;
-    if (packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID) {
-      const archive = BUNDLED_PACKAGE_ARCHIVES['agent-access'];
-      const acceptedDigest =
-        (packageRecord.packageDigest === archive?.packageDigest && packageRecord.version === archive.version) ||
-        (packageRecord.packageDigest === FROZEN_WINDOWS_AGENT_ACCESS_DIGEST && packageRecord.version === '1.1.0');
-      if (
-        !legacyAccess ||
-        !archive ||
-        !acceptedDigest ||
-        packageRecord.provenance?.kind !== 'catalog' ||
-        packageRecord.provenance.catalogId !== archive.catalogId ||
-        packageRecord.provenance.dependencyClosure !== 'shipped' ||
-        packageRecord.provenance.packageName !== '@clowder-ai/agent-access'
-      )
-        throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Agent Access requires the verified Host archive');
-    }
     const originalLocated = await this.#resolvePackage(pluginInstanceId, packageRecord);
     let execution: ModuleExecutionLease | undefined;
     let ownsExecution = () => false;
@@ -369,16 +340,14 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     let subscriptions: PluginMessagingSubscriptionSession | undefined;
     try {
       const { entrypoint } = await verifyPackageEntrypoint(packageRecord, located);
-      // Keep executable admission adjacent to sending the verified private path to the worker.
+      // Validate the private package tree before reading its activation metadata.
       await located.verifyIntegrity();
-      const [rawAdapter, rawAdapterV1] = await Promise.all([
-        readPackageAgentAdapterDeclaration(located.rootDir),
-        readPackageAgentAdapterV1Declaration(located.rootDir),
-      ]);
-      const adapterV1 = rawAdapterV1 === undefined ? undefined : parseAgentAdapterDeclaration(rawAdapterV1);
-      if (adapterV1?.success === false)
+      const rawAdapter = await readPackageAgentAdapterV1Declaration(located.rootDir);
+      const adapter = rawAdapter === undefined ? undefined : parseAgentAdapterDeclaration(rawAdapter);
+      if (adapter?.success === false)
         throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Invalid Agent adapter declaration');
-      const adapter = rawAdapter === undefined ? undefined : agentAdapterDeclaration.parse(rawAdapter);
+      const rawAdapterV2 = await readPackageAgentAdapterDeclaration(located.rootDir);
+      const adapterV2 = rawAdapterV2 === undefined ? undefined : agentAdapterDeclaration.parse(rawAdapterV2);
       await located.verifyIntegrity();
       const loadedExecution = await loadExecutionDefinition<PluginModuleDefinitionShape>(
         this.#execution,
@@ -466,17 +435,6 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       assertActivation();
       const host: ModulePluginHostShape = {
         ...neutral,
-        ...(legacyAccess
-          ? {
-              agentAccess: createAgentAccessDiscoveryHost(legacyAccess.projectRoot, pluginInstanceId, assertActivation),
-              agentRoleStore: createAgentAccessRoleStore(
-                legacyAccess.projectRoot,
-                pluginInstanceId,
-                assertActivation,
-                legacyAccess.isDeclaredAgentProviderAvailable,
-              ),
-            }
-          : {}),
         pluginInstanceId,
         config: settingsHost.config,
         secrets: settingsHost.secrets,
@@ -526,6 +484,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
           `${packageRecord.pluginId} start() must return an actions table and stop()`,
         );
       }
+      activation = candidate;
       if (packageRecord.manifest.call !== undefined && typeof deliver !== 'function') {
         throw new ExternalPluginRuntimeError(
           'INVALID_ENTRYPOINT',
@@ -547,28 +506,33 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
           `${packageRecord.pluginId} exposes webhook without a fixed webhook declaration`,
         );
       }
-      activation = candidate;
-      assertActivation();
-      if (
-        legacyAccess &&
-        OFFICIAL_AGENT_ACCESS_OPERATIONS.some(
-          (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
-        )
-      )
-        throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Agent Access lacks a required protocol operation');
-      const missingOperation = (adapter ?? adapterV1?.data)?.operations.find(
+      const missingAdapterOperation = adapter?.data.operations.find(
         (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
       );
-      if (missingOperation)
+      if (missingAdapterOperation)
         throw new ExternalPluginRuntimeError(
           'INVALID_ENTRYPOINT',
-          `Agent adapter lacks declared operation ${missingOperation}`,
+          `Agent adapter package lacks declared operation ${missingAdapterOperation}`,
+        );
+      assertActivation();
+      const v2Actions = adapterV2
+        ? agentAdapterEntries(adapterV2).flatMap((entry) =>
+            entry.operations.map((operation) => agentAdapterActionName(adapterV2, entry, operation)),
+          )
+        : [];
+      const missingOperationV2 = v2Actions.find(
+        (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
+      );
+      if (missingOperationV2)
+        throw new ExternalPluginRuntimeError(
+          'INVALID_ENTRYPOINT',
+          `Agent adapter lacks declared operation ${missingOperationV2}`,
         );
       this.#loaded.set(pluginInstanceId, {
-        agentAdapter: adapter,
-        agentAdapterV1: adapterV1?.data,
         packageRecord,
         located,
+        ...(adapter === undefined ? {} : { agentAdapter: adapter.data }),
+        ...(adapterV2 === undefined ? {} : { agentAdapterV2: adapterV2 }),
         definition: plugin,
         activation,
         publicActions: actions,
@@ -734,6 +698,8 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
   }
 
   async uninstall(pluginInstanceId: string, packageRecord: ExecutablePluginPackageRecord): Promise<void> {
+    // Manager may remove the inventory entry without running retired package hooks.
+    if (packageRecord.pluginId === AGENT_ACCESS_PLUGIN_ID) return;
     const located = await this.#resolvePackage(pluginInstanceId, packageRecord);
     let execution: ModuleExecutionLease | undefined;
     let disposed = false;
@@ -848,20 +814,18 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapter;
   }
 
-  agentAdapterV1(pluginInstanceId: string, packageDigest: string): AgentAdapterV1Declaration | undefined {
+  agentAdapterV2(pluginInstanceId: string, packageDigest: string): AgentAdapterV2Declaration | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
-    if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapterV1;
+    if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapterV2;
   }
 
   agentAdapterPackageRoot(pluginInstanceId: string, packageDigest: string): string | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
-    if (loaded?.agentAdapter && loaded.packageDigest === packageDigest && !loaded.execution.exited)
-      return loaded.located.rootDir;
-  }
-
-  agentAdapterV1PackageRoot(pluginInstanceId: string, packageDigest: string): string | undefined {
-    const loaded = this.#loaded.get(pluginInstanceId);
-    if (loaded?.agentAdapterV1 && loaded.packageDigest === packageDigest && !loaded.execution.exited)
+    if (
+      (loaded?.agentAdapter || loaded?.agentAdapterV2) &&
+      loaded.packageDigest === packageDigest &&
+      !loaded.execution.exited
+    )
       return loaded.located.rootDir;
   }
 

@@ -24,6 +24,7 @@ import { watcherPanelContext } from './watcher-panel-context.js';
 import { watcherPanelTerminalOutcome } from './watcher-panel-outcomes.js';
 import { watcherPanelToolPolicy } from './watcher-panel-policy.js';
 import { type WatcherPanelGuidance, watcherPanelPrompt } from './watcher-panel-prompt.js';
+import { openWatcherPanelTools } from './watcher-panel-tools.js';
 
 export interface WatcherPanelMemberOwners {
   registry: InvocationRegistry;
@@ -65,13 +66,7 @@ const fail = (failure: string, extra: Partial<WatcherPanelMemberResult> = {}): W
 
 /** Both settings and dispatch require an enabled member with an admitted panel transport. */
 export function watcherPanelMemberSupported(catId: string, service: AgentService | undefined): boolean {
-  const config = catRegistry.tryGet(catId)?.config;
-  return (
-    config?.clientId === 'openai' &&
-    config.provider !== 'openai-chatgpt-pro' &&
-    isCatAvailable(catId) &&
-    service?.codexWatcherModes?.panel === true
-  );
+  return Boolean(catRegistry.tryGet(catId)) && isCatAvailable(catId) && service?.watcherPanel === true;
 }
 
 /** Proposals, desk deliveries and memory writes are counted from successful tool results, not self-report. */
@@ -100,6 +95,7 @@ export async function runWatcherPanelMember(
   let session: SessionRecord | undefined;
   let invocationId: string | undefined;
   let outcome: WatcherPanelMemberResult | undefined;
+  let panelTools: Awaited<ReturnType<typeof openWatcherPanelTools>> | undefined;
   try {
     let accountSelection: { accountRef: string; authType: 'oauth' | 'api_key' } | undefined;
     if (input.accountRef) {
@@ -175,6 +171,7 @@ export async function runWatcherPanelMember(
     };
     const launch = await watcherProviderLaunch(owners.threads, catConfig.id, source, scopeEnv, input.signal, {
       accountSelection,
+      panel: true,
     });
     const { workspace, binding, callbackEnv } = launch;
     const pluginOptions = await capturePluginWatcherOptions(
@@ -196,6 +193,20 @@ export async function runWatcherPanelMember(
       ...(round.quiet ? { quiet: round.quiet } : {}),
       guidance: input.guidance,
     });
+    panelTools = await openWatcherPanelTools({
+      invocationId,
+      callbackToken: auth.callbackToken,
+      apiUrl: owners.apiUrl,
+      catId,
+      userId: round.userId,
+      threadId: round.threadId,
+      authorizeTool: async () => {
+        input.signal.throwIfAborted();
+        const current = await owners.registry.verifyLatest(auth.invocationId, auth.callbackToken);
+        if (!current.ok || current.record.toolExecutionPolicy?.mode !== 'watcher_panel')
+          throw new Error('Watcher panel invocation is no longer authorized');
+      },
+    });
     const actions = { proposed: 0, broughtToDesk: 0, remembered: 0 };
     const pending = new Map<string, keyof typeof actions>();
     for await (const message of invokeWatcherProvider(owners.executions, service, prompt, {
@@ -208,6 +219,7 @@ export async function runWatcherPanelMember(
       frozenL0Input,
       systemPrompt: renderFrozenL0Input(frozenL0Input),
       toolExecutionPolicy,
+      panelWatcher: panelTools.port,
       ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
       ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
       ...pluginOptions,
@@ -260,6 +272,7 @@ export async function runWatcherPanelMember(
       await Promise.resolve(owners.sessions.update(session.id, { status: 'sealed' })).catch(() => undefined);
     outcome = input.signal.aborted ? { status: 'interrupted', failure: message.slice(0, 500) } : fail(message);
   } finally {
+    await panelTools?.close().catch(() => undefined);
     if (invocationId) {
       const record = await settleWatcherPanelExecution(
         owners.executions,

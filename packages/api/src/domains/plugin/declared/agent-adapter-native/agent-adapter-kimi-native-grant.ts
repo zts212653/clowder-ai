@@ -44,43 +44,9 @@ import {
 import { ensureKimiSecretHooks } from '../../../cats/services/agents/providers/kimi-secret-hooks.js';
 import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/l0-compiler.js';
 import type { AgentService, AgentServiceOptions } from '../../../cats/services/types.js';
-import { kimiAdapter, matchesOfficialKimiSource } from '../agent-adapter-official-clients.js';
-import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
-import { toPairedNativeRequest } from '../agent-adapter-v1-paired-types.js';
-import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
-import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
+import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
-
-export const resolveKimiV1Grant: ResolveAgentAdapterV1Grant = ({ instance, packageRecord }, declaration) => {
-  if (
-    instance.pluginId !== kimiAdapter.pluginId ||
-    packageRecord.pluginId !== kimiAdapter.pluginId ||
-    packageRecord.packageDigest !== instance.packageDigest ||
-    declaration.id !== kimiAdapter.contributionId ||
-    !matchesOfficialKimiSource(packageRecord.provenance, instance.packageDigest)
-  )
-    return;
-  return {
-    restoreHistoryOnIdentityChange: true,
-    requireExactSavedResume: (options) =>
-      options.executionPreferences?.carrier === 'acp' ||
-      options.executionPreferences?.workspaceWriteApproval === 'ask_user',
-    requiresReopenForExecutionPreferences: (previous, current) =>
-      previous?.workspaceWriteApproval !== current?.workspaceWriteApproval,
-    nativeRuntime(request) {
-      const workspace = grantKimiWorkspaceAcp(request, instance.pluginInstanceId);
-      if (!workspace) {
-        const standard = grantKimiStandardAcp(toPairedNativeRequest(request, instance));
-        if (standard || request.hostSession?.hostOptions?.executionPreferences?.carrier === 'acp') return standard;
-        return grantAgentAdapterKimiPrint(request);
-      }
-      if (workspace.acp && request.action === 'openSession')
-        return { ...grantAgentAdapterKimiPrint(request), acp: workspace.acp };
-      return workspace;
-    },
-  };
-};
 
 export function kimiNativeMemberPreparation(catId: CatId) {
   const nativePreparation = {
@@ -133,7 +99,7 @@ const workspaceTools = JSON.stringify(['select_tools', 'mcp__clowder-workspace__
 /** Kimi 2.6.3 needs deferred discovery to deliver the read tool schema on a fresh session. */
 export function kimiWorkspaceMcpConfig(
   workspace: string,
-  serverPath = fileURLToPath(new URL('./codex-workspace-read-server.js', import.meta.url)),
+  serverPath = fileURLToPath(new URL('./codex/codex-workspace-read-server.js', import.meta.url)),
 ): string {
   return JSON.stringify({
     mcpServers: {
@@ -170,12 +136,12 @@ function cleanup(session: Session) {
 }
 
 /** Private Kimi print with one Host-owned workspace reader and an explicitly selected account. */
-export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
+export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) => {
   const scope = request.hostSession;
   const catId = request.catId;
-  if (!scope || !catId || request.lifetime.aborted) return;
+  if (!scope || !catId || request.activationSignal.aborted) return;
   const key = JSON.stringify([catId, scope.sessionId]);
-  let sessions = activations.get(request.lifetime);
+  let sessions = activations.get(request.activationSignal);
   if (request.action === 'release') {
     const prior = sessions?.get(key);
     sessions?.delete(key);
@@ -238,7 +204,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
     return {
       async prepare(input, signal) {
         signal.throwIfAborted();
-        request.lifetime.throwIfAborted();
+        request.activationSignal.throwIfAborted();
         const resume = input.resumeNativeSessionId;
         if (
           input.hostSessionId !== scope.sessionId ||
@@ -332,13 +298,13 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
             await writeFile(session.agentFile, identity, { mode: 0o600, flag: 'wx' });
           }
           signal.throwIfAborted();
-          request.lifetime.throwIfAborted();
-          sessions ??= activations.get(request.lifetime);
+          request.activationSignal.throwIfAborted();
+          sessions ??= activations.get(request.activationSignal);
           if (!sessions) {
             const owned = new Map<string, Session>();
             sessions = owned;
-            activations.set(request.lifetime, owned);
-            request.lifetime.addEventListener(
+            activations.set(request.activationSignal, owned);
+            request.activationSignal.addEventListener(
               'abort',
               () => {
                 for (const prior of owned.values()) cleanup(prior);
@@ -501,7 +467,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
         ? { kimiResumeDiagnostic: { nativeSessionId: resume, report: scope.recordNativeExitDiagnostic } }
         : {}),
       async assertLaunchCurrent() {
-        request.lifetime.throwIfAborted();
+        request.activationSignal.throwIfAborted();
         await scopedLaunch?.assertCurrent();
         const approved = await readLaunchAccount().catch(() => rejectAccountLaunch(false));
         if (
@@ -517,7 +483,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
 
   return {
     async run(input, signal) {
-      const lifetime = AbortSignal.any([signal, request.lifetime]);
+      const lifetime = AbortSignal.any([signal, request.activationSignal]);
       return (async function* () {
         const current = await readLaunchAccount().catch(() => {
           const beforeLaunch = !launched;
@@ -549,9 +515,9 @@ export const grantAgentAdapterKimiPrint: AgentAdapterV1Grant = (request) => {
               const event = normalizeKimiEvent(frame.value);
               if (event.kind !== 'ignored' && event.sessionId && nativeId.test(event.sessionId)) {
                 observed = event.sessionId;
-                recordKimiL0Fingerprint(session.home, catId, observed, session.fingerprint);
+                recordKimiL0Fingerprint(session.home, catId, event.sessionId, session.fingerprint);
                 if (mcpPlan && current.authType === 'native_tool')
-                  recordKimiL0Fingerprint(current.cliHome, catId, observed, session.fingerprint);
+                  recordKimiL0Fingerprint(current.cliHome, catId, event.sessionId, session.fingerprint);
               }
             }
             if (

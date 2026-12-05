@@ -19,7 +19,11 @@ export {
   parseAgentAdapterDetection,
   parseAgentAdapterQuota,
 } from './adapter-declaration.js';
-export type { AgentAdapterNativeRuntime, AgentAdapterProcess } from './adapter-native-runtime.js';
+export type {
+  AgentAdapterLiveRuntime,
+  AgentAdapterNativeRuntime,
+  AgentAdapterProcess,
+} from './adapter-native-runtime.js';
 export {
   agentAdapterCancelResultSchema,
   agentAdapterEventSchema,
@@ -33,17 +37,7 @@ export const AGENT_ACCESS_PROTOCOL_VERSION = 1;
 export const AGENT_ACCESS_ACP_PROCESS_ACTION = 'acpProcessV2';
 export const AGENT_ACCESS_ACP_SESSION_ACTION = 'acpSessionV2';
 
-export const AGENT_ACCESS_OPERATIONS = [
-  'detect',
-  'configure',
-  'login',
-  'readRoles',
-  'writeRole',
-  'openSession',
-  'startTurn',
-  'cancel',
-  'release',
-] as const;
+export const AGENT_ACCESS_OPERATIONS = ['configure', 'openSession', 'startTurn', 'cancel', 'release'] as const;
 
 /** Operations called by the Host's first-party Agent Access integration. */
 export const OFFICIAL_AGENT_ACCESS_OPERATIONS = [
@@ -57,8 +51,6 @@ export const OFFICIAL_AGENT_ACCESS_OPERATIONS = [
   'planCodexExec',
   'planCodexAppServerThread',
   'planCodexAppServerTurn',
-  'planCodexLogin',
-  'projectCatAgentOutput',
   'projectClaudeBatch',
   'projectClaudeOutput',
   'selectAcpModel',
@@ -423,7 +415,8 @@ export const agentAccessNativeEventRequestSchema = z.discriminatedUnion('client'
 export type AgentAccessNativeEventRequest = z.infer<typeof agentAccessNativeEventRequestSchema>;
 
 export const agentAccessClientDirectorySchema = z.object({
-  clients: z.array(z.object({ id: clientIdSchema, label: z.string() })),
+  clients: z.array(z.object({ id: clientIdSchema.or(z.literal('a2a')), label: z.string() })),
+  windowsPluginOnlyRouting: z.boolean().optional(),
 });
 export type AgentAccessClientDirectory = z.infer<typeof agentAccessClientDirectorySchema>;
 
@@ -465,7 +458,7 @@ export const agentAccessDetectionSchema = z.object({
     z.object({
       id: z.string(),
       label: z.string(),
-      clientId: clientIdSchema,
+      clientId: clientIdSchema.or(z.literal('a2a')),
       installed: z.boolean(),
       models: z.array(z.string()),
       command: z.string().optional(),
@@ -519,7 +512,6 @@ export type AgentAccessDetection = z.infer<typeof agentAccessDetectionSchema>;
 
 export interface AgentAccessDetectionContext {
   readonly projectRoot: string;
-  readonly piBridgeEntry: string;
   readonly omitDshDesktopOnboarding?: true;
   readonly members: readonly {
     readonly id: string;
@@ -533,6 +525,7 @@ export interface AgentAccessDetectionContext {
       readonly command: string;
       readonly startupArgs: string[];
       readonly transport?: 'stdio' | 'httpstream';
+      readonly protocolAdapter?: 'icode';
       readonly agentProvider?: string | null;
     };
   }[];
@@ -558,9 +551,9 @@ export interface AcpVariantConfig {
   /** Explicit plugin permission policy; native clients retain their existing policy. */
   permissionPolicy?: 'deny' | 'auto_allow';
   supportsMultiplexing?: boolean;
-  /** iCode protocol adapter: switches AcpAgentService onto iCode's ACP dialect (session/set_model, per-turn session/close, no stdio MCP injection). */
+  /** Historical iCode launcher identity. Parsed for persisted member compatibility only. */
   protocolAdapter?: 'icode';
-  /** iCode: model configuration id sent to session/set_model (distinct from defaultModel). */
+  /** Historical iCode model profile identifier. */
   modelProfileId?: string;
   /** Phase C: optional pool config overrides */
   pool?: {

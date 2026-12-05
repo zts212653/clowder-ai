@@ -10,6 +10,7 @@ import { inlineToml } from '../../../../cats/services/agents/providers/codex-con
 import { CODEX_LIVE_DISABLED_FEATURES } from '../../../../cats/services/agents/providers/codex-live-policy.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import type { AuditContext } from '../../../../cats/services/types.js';
+import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
@@ -21,6 +22,7 @@ type WatcherContext = AgentAdapterV2HostContext & {
     watcher?: {
       mode: 'watcher' | 'watcher_panel';
       bounded?: BoundedWatcherRunPort;
+      panel?: PanelWatcherRunPort;
       audit?: AuditContext;
       callbackEnv?: Record<string, string>;
     };
@@ -84,8 +86,8 @@ export async function readCodexV2WatcherScope(
         launch.codexOrdinary.interactionPort ||
         launch.codexOrdinary.mcp
       : context?.toolExecutionPolicy?.mode !== watcher?.mode) ||
-    (watcher?.mode === 'watcher' && !watcher.bounded) ||
-    (watcher?.mode === 'watcher_panel' && watcher.bounded) ||
+    (watcher?.mode === 'watcher' && (!watcher.bounded || Boolean(watcher.panel))) ||
+    (watcher?.mode === 'watcher_panel' && (Boolean(watcher.bounded) || !watcher.panel)) ||
     launch.catId !== owner.catId ||
     context?.invocationId !== owner.invocationId ||
     audit.executionId !== owner.executionId ||
@@ -127,8 +129,7 @@ export async function planCodexV2WatcherProcess(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  if (scope.mode === 'watcher_panel')
-    rejected('watcher panel has no native transport for its authorized callback tools');
+  const panel = scope.mode === 'watcher_panel';
   const { account, cwd } = scope;
   const curation = scope.mode === 'summarize' || scope.mode === 'recall';
   const nativePolicy = { sandbox: 'read-only', approvalPolicy: 'never' } as const;
@@ -157,8 +158,8 @@ export async function planCodexV2WatcherProcess(
     curation ? '--disable' : '--enable',
     'code_mode_host',
     ...Object.entries({
-      model_provider: curation ? 'openai' : provider,
-      ...(curation ? {} : { model_providers: { [provider]: providerConfig }, model_context_window: 30000 }),
+      model_provider: curation || panel ? 'openai' : provider,
+      ...(curation || panel ? {} : { model_providers: { [provider]: providerConfig }, model_context_window: 30000 }),
       forced_login_method: 'chatgpt',
       cli_auth_credentials_store: 'file',
       chatgpt_base_url: authEndpoint,
@@ -211,5 +212,13 @@ export async function planCodexV2WatcherProcess(
     transportEnv: Object.fromEntries(proxyKeys.flatMap((name) => (env[name] ? [[name, env[name]]] : []))),
   };
   signal.throwIfAborted();
-  return { args, env, nativePolicy, mcpPolicy, disabledMcpServers: mcpServers, providerInput, assertCurrent: scope.assertCurrent };
+  return {
+    args,
+    env,
+    nativePolicy,
+    mcpPolicy,
+    disabledMcpServers: mcpServers,
+    providerInput,
+    assertCurrent: scope.assertCurrent,
+  };
 }

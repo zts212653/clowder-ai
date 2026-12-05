@@ -1,146 +1,44 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createOfficialNativeAdapterDetection } from '../dist/domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
-import { resolveAgyNativeV1Grant } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
-import { registerAgentAccessDetectionRoutes } from '../dist/routes/agent-access-detection-routes.js';
+import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
 import { registerAgentClientLibraryRoutes } from '../dist/routes/agent-client-library-routes.js';
-import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
+import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-test('Host permits V1 version inspection only for a current trusted official package', async () => {
-  const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
-  const instance = {
-    pluginInstanceId: 'instance',
-    lifecycleRevision: 2,
-    packageDigest: 'matching-digest',
-    lifecycleState: 'installed',
-    activationState: 'enabled',
-    runtimeState: 'healthy',
-  };
-  const packageRecord = {
-    pluginId: ref.pluginId,
-    packageDigest: instance.packageDigest,
-    provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-kimi' },
-  };
-  const activation = new AbortController();
-  let shouldReplace = false;
-  let inspected = 0;
-  const observe = createOfficialNativeAdapterDetection(
-    { readCurrentAuthority: async () => ({ instance, packageRecord }) },
-    {
-      agentAdapterV1: () => ({ id: ref.contributionId }),
-      operationActivationSignal: () => activation.signal,
-      async invoke(instanceId, operation, input, { nativeRuntime, signal }) {
-        assert.equal(instanceId, instance.pluginInstanceId);
-        assert.equal(operation, 'detect');
-        assert.deepEqual(input, { refresh: true });
-        assert.deepEqual(Object.keys(nativeRuntime), ['inspect']);
-        const state = await nativeRuntime.inspect(signal);
-        if (shouldReplace) instance.lifecycleRevision++;
-        return { candidates: [{ id: 'kimi', label: 'Kimi', state }] };
-      },
-    },
-    async (command, signal) => {
-      assert.equal(command, 'kimi');
-      assert.equal(signal.aborted, false);
-      inspected++;
-      return { status: 'ready', version: '1.2.3' };
-    },
-  );
-  const signal = new AbortController().signal;
-  assert.equal(await observe(ref, signal, true), undefined);
-  assert.equal(inspected, 0);
-  packageRecord.provenance = { ...packageRecord.provenance, kind: 'catalog', catalogId: ref.pluginId };
-  assert.equal((await observe(ref, signal, true)).binding.lifecycleRevision, 2);
-  shouldReplace = true;
-  assert.equal(await observe(ref, signal, true), undefined);
-  assert.equal(inspected, 2);
-  instance.activationState = 'disabled';
-  assert.equal(await observe(ref, signal, true), undefined);
-  assert.equal(inspected, 2);
-});
-
-const packRoot = process.env.AGENT_ADAPTER_P258_PACK_ROOT;
+const clients = [
+  ['agy', 'agy'],
+  ['codex', 'codex'],
+  ['claude-code', 'claude'],
+  ['kimi', 'kimi'],
+];
 
 test(
-  'installed P258 V1 Workers observe only the frozen local version command, with no account inheritance',
-  { skip: !packRoot, timeout: 90_000 },
+  'installed official V2 Workers inspect only the frozen version command and publish the active binding',
+  { timeout: 90_000 },
   async (t) => {
-    const root = await mkdtemp(join(tmpdir(), 'h9-native-detection-'));
-    const bin = join(root, 'bin');
-    await mkdir(bin);
-    const previousPath = process.env.PATH;
-    process.env.PATH = bin + delimiter + (previousPath ?? '');
+    const parent = resolve(tmpdir());
+    const bin = await mkdtemp(join(parent, 'h9-native-detection-'));
+    const savedEnv = { PATH: process.env.PATH, H9_DETECT_TEST_SECRET: process.env.H9_DETECT_TEST_SECRET };
+    process.env.PATH = bin + delimiter + (savedEnv.PATH ?? '');
     process.env.H9_DETECT_TEST_SECRET = 'fixture-credential';
-    t.after(() => {
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
-      delete process.env.H9_DETECT_TEST_SECRET;
+    t.after(async () => {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      for (const [, executable] of clients) invalidateCliCommand(executable);
+      assert.equal(dirname(bin), parent);
+      await rm(bin, { recursive: true, force: true, maxRetries: 3 });
     });
-
-    const registry = new SessionImplementationRegistry();
-    const { runtime, manager } = await setupAgentAdapterV1Archive(t, registry, resolveAgyNativeV1Grant);
-    const app = Fastify();
-    t.after(() => app.close());
-    app.addHook('preHandler', async (request) => {
-      request.sessionUserId = request.headers['x-test-session'];
-    });
-    const noOtherNativeRuntimes = async () => ({ runtimes: [], authenticationStatus: 'local_checked' });
-    registerAgentAccessDetectionRoutes(app, runtime.officialDshAdapter, noOtherNativeRuntimes, {
-      inventory: runtime.inventoryStore,
-      access: runtime.agentAdapters,
-      observeOfficial: runtime.detectOfficialNativeAdapter,
-      readOfficialAgyMemberAdapter: runtime.readOfficialAgyMemberAdapter,
-    });
-    registerAgentClientLibraryRoutes(app, {
-      inventory: runtime.inventoryStore,
-      configuration: runtime.configuration,
-      packages: runtime.packages,
-      registry,
-      readOfficialAgyMemberAdapter: runtime.readOfficialAgyMemberAdapter,
-    });
-    const header = { host: 'localhost', 'x-test-session': process.env.DEFAULT_OWNER_USER_ID ?? 'fixture-owner' };
-    const readAgyChoices = async (carriers) => {
-      const response = await app.inject({
-        method: 'GET',
-        url: '/api/agent-providers',
-        headers: header,
-        remoteAddress: '127.0.0.1',
-      });
-      assert.equal(response.statusCode, 200, response.payload);
-      const listed = response
-        .json()
-        .libraries.flatMap(({ clients }) => clients)
-        .find(({ ref }) => ref === 'plugin:official.agent-agy/agy');
-      const aggregate = await app.inject({
-        method: 'POST',
-        url: '/api/agent-access/v1/detect',
-        headers: header,
-        payload: {},
-      });
-      assert.equal(aggregate.statusCode, 200);
-      const candidate = aggregate.json().candidates.find(({ id }) => id === 'plugin:official.agent-agy/agy');
-      assert.deepEqual(listed?.agyCarriers, carriers);
-      assert.deepEqual(candidate?.agyCarriers, carriers);
-    };
-    const clients = [
-      ['agy', 'agy', '0.1.0-alpha.3'],
-      ['codex', 'codex', '0.1.0-alpha.2'],
-      ['claude-code', 'claude', '0.1.0-alpha.2'],
-      ['kimi', 'kimi', '0.1.0-alpha.4'],
-    ];
-
-    const savedAgyArchive = process.env.CLOWDER_AGY_APPROVED_ACP_ARCHIVE;
-    if (savedAgyArchive && process.platform === 'win32') clients.push(['agy', 'agy', '0.1.0-alpha.4', savedAgyArchive]);
-
-    for (const [id, executable, version, extraArchive] of clients) {
-      const argv = JSON.stringify(process.execPath);
-      const script = join(bin, `${id}.cjs`);
+    for (const [id, executable] of clients) {
+      const node = JSON.stringify(process.execPath);
+      const script = join(bin, id + '.cjs');
+      const wrapper = join(bin, executable + (process.platform === 'win32' ? '.cmd' : ''));
       await writeFile(
         script,
         [
@@ -150,45 +48,87 @@ test(
         ].join('\n'),
       );
       await writeFile(
-        join(bin, executable + (process.platform === 'win32' ? '.cmd' : '')),
+        wrapper,
         process.platform === 'win32'
-          ? `@echo off\r\n${argv} "%~dp0${id}.cjs" %*\r\n`
-          : `#!/bin/sh\nexec ${argv} "${script}" "$@"\n`,
+          ? '@echo off\r\n' + node + ' "%~dp0' + id + '.cjs" %*\r\n'
+          : '#!/bin/sh\nexec ' + node + ' "' + script + '" "$@"\n',
         { mode: 0o755 },
       );
-      const archive = extraArchive ?? join(packRoot, `clowder-ai-agent-${id}-${version}.tgz`);
-      const digest =
-        'sha512-' +
-        createHash('sha512')
-          .update(await readFile(archive))
-          .digest('base64');
-      await manager.install({ source: { kind: 'local-archive', path: archive } });
-      const pluginId = `official.agent-${id}`;
-      const toggle = async (enabled) => {
-        const { plugin } = await manager.get(pluginId);
-        await manager.setEnabled(pluginId, { enabled, expectedRevision: plugin.lifecycleRevision });
-      };
-      const post = () =>
-        app.inject({
-          method: 'POST',
-          url: '/api/agent-access/v1/detect',
-          payload: { adapterRef: `plugin:${pluginId}/${id}`, refresh: true },
-          headers: header,
-        });
-      assert.equal((await post()).statusCode, 503);
-      await toggle(true);
-      const selected = await post();
-      assert.equal(selected.statusCode, 200, selected.payload);
-      assert.equal(selected.json().adapterOrigin.packageDigest, digest);
-      assert.deepEqual(selected.json().candidates[0].state, { status: 'ready', version: '1.2.3' });
-      if (id === 'agy') await readAgyChoices(extraArchive ? ['native', 'acp'] : ['native']);
-      await toggle(false);
-      assert.equal((await post()).statusCode, 503);
-      if (id === 'agy') {
-        await readAgyChoices(undefined);
-        const { plugin } = await manager.get(pluginId);
-        await manager.uninstall(pluginId, { expectedRevision: plugin.lifecycleRevision });
+      invalidateCliCommand(executable);
+      const found = resolveCliCommand(executable);
+      assert.ok(found, executable);
+      assert.equal(await realpath(found), await realpath(wrapper), 'only the isolated version fixture may run');
+    }
+
+    const { runtime, registry, setEnabled } = await setupBundledOfficialAgentRuntime(
+      t,
+      clients.map(([id]) => 'official.agent-' + id),
+    );
+    const app = Fastify();
+    t.after(() => app.close());
+    app.addHook('preHandler', async (request) => {
+      request.sessionUserId = request.headers['x-test-session'];
+    });
+    registerAgentAccessRoutes(app, {
+      inventory: runtime.inventoryStore,
+      agentAdaptersV2: runtime.agentAdaptersV2,
+      readCustomAcp: () => [],
+    });
+    registerAgentClientLibraryRoutes(app, {
+      inventory: runtime.inventoryStore,
+      configuration: runtime.configuration,
+      packages: runtime.packages,
+      registry,
+      agentAdaptersV2: runtime.agentAdaptersV2,
+    });
+    const headers = { host: 'localhost', 'x-test-session': process.env.DEFAULT_OWNER_USER_ID ?? 'fixture-owner' };
+    const detect = (adapterRef) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/agent-access/v1/detect',
+        headers,
+        remoteAddress: '127.0.0.1',
+        payload: adapterRef ? { adapterRef, refresh: true } : {},
+      });
+    const assertAgyMemberChoice = async (enabled) => {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/agent-providers',
+        headers,
+        remoteAddress: '127.0.0.1',
+      });
+      assert.equal(response.statusCode, 200, response.payload);
+      const ref = 'plugin:official.agent-agy/agy';
+      const entry = response
+        .json()
+        .libraries.flatMap(({ clients }) => clients)
+        .find((client) => client.ref === ref);
+      const detected = await detect();
+      assert.equal(detected.statusCode, 200, detected.payload);
+      const candidate = detected.json().candidates.find(({ id }) => id === ref);
+      if (enabled) {
+        assert.deepEqual(entry?.carriers, ['cli', 'acp']);
+        assert.equal(entry?.available, true);
+        assert.equal(candidate?.clientId, 'google');
+        assert.equal(candidate?.acp?.agentProvider, ref);
+      } else {
+        assert.equal(entry?.available ?? false, false);
+        assert.equal(candidate, undefined);
       }
+    };
+
+    for (const [id] of clients) {
+      const pluginId = 'official.agent-' + id;
+      const ref = 'plugin:' + pluginId + '/' + id;
+      const { admission } = officialAgentArchiveFixture(pluginId, id);
+      const selected = await detect(ref);
+      assert.equal(selected.statusCode, 200, selected.payload);
+      assert.equal(selected.json().adapterOrigin.packageDigest, admission.instance.packageDigest);
+      assert.deepEqual(selected.json().candidates[0].state, { status: 'ready', version: '1.2.3' });
+      if (id === 'agy') await assertAgyMemberChoice(true);
+      await setEnabled(pluginId, false);
+      assert.equal((await detect(ref)).statusCode, 503);
+      if (id === 'agy') await assertAgyMemberChoice(false);
     }
   },
 );

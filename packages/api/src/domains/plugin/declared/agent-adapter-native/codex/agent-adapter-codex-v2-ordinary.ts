@@ -24,7 +24,13 @@ import { captureCodexMcpInput } from '../../../../cats/services/agents/providers
 import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
-import { codexV2OAuthNativeId, codexV2OAuthReceipt, codexV2OAuthRoleRef } from './agent-adapter-codex-v2-oauth.js';
+import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
+import {
+  codexV2OAuthNativeId,
+  codexV2OAuthReceipt,
+  codexV2OAuthRoleRef,
+  hasCodexAppServerBinding,
+} from './agent-adapter-codex-v2-oauth.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
 import { approvedCodexNativeMcpInventory, projectNodeReplMcp } from './codex-v2-ordinary-approved-inventory.js';
@@ -34,7 +40,8 @@ import { projectCodexV2OrdinaryHttpMcp } from './codex-v2-ordinary-mcp.js';
 export function ordinaryCodexRole(catId: string | undefined) {
   if (!catId) return;
   const role = catRegistry.tryGet(catId)?.config;
-  return role?.agentProvider === codexV2OAuthRoleRef &&
+  return role &&
+    hasCodexAppServerBinding(role) &&
     role.clientId === 'openai' &&
     role.carrier === 'app_server' &&
     usesNativeToolConfiguration(role) &&
@@ -45,7 +52,7 @@ export function ordinaryCodexRole(catId: string | undefined) {
 
 export function captureOrdinaryCodexOptions(
   catId: string,
-  supportsWatcher = false,
+  capabilities: { watcher: boolean; liveCompanion: boolean; memoryCuration: boolean },
 ): AgentService['captureInvocationOptions'] {
   if (!ordinaryCodexRole(catId)) return;
   return async ({
@@ -60,9 +67,10 @@ export function captureOrdinaryCodexOptions(
     signal,
   }) => {
     const watcher =
-      supportsWatcher && (toolExecutionPolicy?.mode === 'watcher' || toolExecutionPolicy?.mode === 'watcher_panel');
+      capabilities.watcher &&
+      (toolExecutionPolicy?.mode === 'watcher' || toolExecutionPolicy?.mode === 'watcher_panel');
     const curation =
-      supportsWatcher &&
+      capabilities.memoryCuration &&
       (memoryCuration === 'summarize' || memoryCuration === 'recall') &&
       toolExecutionPolicy?.mode === 'read_only' &&
       mcpSupport === false;
@@ -71,7 +79,7 @@ export function captureOrdinaryCodexOptions(
       !workingDirectory ||
       accountRef ||
       (memoryCuration ? !curation : toolExecutionPolicy && !watcher) ||
-      liveCompanion
+      (liveCompanion && (!capabilities.liveCompanion || watcher || curation))
     )
       rejected('ordinary Codex role coordinates unavailable');
     const codexOrdinaryNativeProfile = captureCodexOrdinaryNativeProfile(workingDirectory, {
@@ -81,7 +89,7 @@ export function captureOrdinaryCodexOptions(
     signal?.throwIfAborted();
     return {
       codexOrdinaryNativeProfile,
-      ...(!watcher && mcpSupport !== false
+      ...(!liveCompanion && !watcher && mcpSupport !== false
         ? { frozenCodexMcpInput: await captureCodexMcpInput(catId, workingDirectory, usesDefaultWorkspace) }
         : {}),
     };
@@ -120,7 +128,7 @@ export async function canRecoverOrdinaryCodexHistory(record: SessionRecord, bind
     !workingDirectory ||
     !profile ||
     binding.executionAccount ||
-    binding.implementation?.key !== codexV2OAuthRoleRef ||
+    !matchesRuntimeOfficialAgentProvider(binding.implementation?.key, codexV2OAuthRoleRef) ||
     !ordinaryCodexRole(record.catId) ||
     !record.cliSessionId ||
     !codexV2OAuthNativeId.test(record.cliSessionId)

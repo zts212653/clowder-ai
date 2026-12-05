@@ -11,7 +11,9 @@ import type { FileProfileRepository } from '../../cats/services/profile/ProfileR
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
-import { codexAdapter, matchesScopedCodexSource } from '../declared/agent-adapter-official-clients.js';
+import { agentAdapterEntries } from '../declared/agent-adapter/agent-adapter-contract.js';
+import { verifyOfficialNativeSession } from '../declared/agent-adapter-native/verified-native-session-behavior.js';
+import { codexAdapter } from '../declared/agent-adapter-official-clients.js';
 import { RedisPluginPrivateStorage } from '../host-surface/plugin-private-storage.js';
 import type { DormantPluginRuntimeComposition } from '../runtime-composition.js';
 import { createMemberSessionHost } from './host.js';
@@ -84,6 +86,11 @@ export function createRootMemberSessions(deps: {
       const authority = await runtime.inventoryStore.readCurrentAuthority(codexAdapter.pluginId);
       const instance = authority?.instance;
       const rootPackage = authority?.packageRecord;
+      const declaration =
+        instance && runtime.agentAdaptersV2.declaration(instance.pluginInstanceId, instance.packageDigest);
+      const contribution =
+        declaration && agentAdapterEntries(declaration).find(({ id }) => id === codexAdapter.contributionId);
+      const member = createCatId(catId);
       const ready =
         instance?.pluginId === codexAdapter.pluginId &&
         instance.lifecycleState === 'installed' &&
@@ -92,13 +99,11 @@ export function createRootMemberSessions(deps: {
         instance.configReadiness === 'ready' &&
         rootPackage?.packageDigest === instance.packageDigest &&
         rootPackage.packageState === 'installed' &&
-        registry.has(codexAdapter) &&
-        matchesScopedCodexSource(
-          rootPackage.provenance,
-          runtime.readApprovedV1AgentArchive({ instance, packageRecord: rootPackage }),
-        );
+        contribution !== undefined &&
+        verifyOfficialNativeSession({ instance, packageRecord: rootPackage }, contribution) !== undefined &&
+        registry.resolve(codexAdapter, { catId: member })?.windowsProviderHosts === true;
       return new RegisteredSessionAgentService({
-        catId: createCatId(catId),
+        catId: member,
         ref: codexAdapter,
         registry,
         metadata: { provider: 'openai', model: config.defaultModel },

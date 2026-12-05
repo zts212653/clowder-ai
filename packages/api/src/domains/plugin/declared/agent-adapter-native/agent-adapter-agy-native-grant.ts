@@ -1,65 +1,20 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
-import { catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
+import { isAbsolute, join, win32 } from 'node:path';
+import { type CatConfig, catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
 import { encodeAgyStreamJsonUserMessage } from '@clowder-ai/agent-access/runtime/agy/agy-stream-json-parser';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveAgyFileAccountOwner } from '../../../../config/agy-quota-identity.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { hostAgyNativeAgentName } from '../../../cats/services/agents/providers/agy-native/launch/agy-session-compatibility.js';
-import { agyAdapter, agyMcpAdapterDigest, matchesOfficialAgyNativeSource } from '../agent-adapter-official-clients.js';
-import type { AgentAdapterV1Grant, ResolveAgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
-import { toPairedNativeRequest } from '../agent-adapter-v1-paired-types.js';
-import { resolveSavedAgyAcpV1Grant } from './agent-adapter-agy-acp-grant.js';
-import { grantSavedAgyAcp } from './agent-adapter-agy-mcp-grant.js';
+import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
+import { SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
+import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
+import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
+import { agyAdapterRef, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
+import { grantSavedAgyAcp, grantSavedAgyStdio } from './agent-adapter-agy-acp-grant.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
-
-export const resolveAgyNativeV1Grant: ResolveAgentAdapterV1Grant = (admission, declaration) => {
-  const { instance, packageRecord } = admission;
-  const pairedMcp = instance.packageDigest === agyMcpAdapterDigest;
-  if (
-    pairedMcp &&
-    instance.pluginId === agyAdapter.pluginId &&
-    packageRecord.pluginId === agyAdapter.pluginId &&
-    packageRecord.packageDigest === instance.packageDigest &&
-    declaration.id === agyAdapter.contributionId &&
-    matchesOfficialAgyNativeSource(packageRecord.provenance, instance.packageDigest)
-  ) {
-    return {
-      sessionLifetime: 'turn',
-      requireExactSavedResume: true,
-      nativeRuntime(request) {
-        const saved = grantSavedAgyAcp(toPairedNativeRequest(request, instance));
-        if (saved || request.hostSession?.hostOptions?.registeredAcpLaunch?.agyProfile) return saved;
-        return grantAgentAdapterAgy(request, instance.pluginInstanceId);
-      },
-    };
-  }
-  const savedAcp = resolveSavedAgyAcpV1Grant(admission, declaration);
-  if (savedAcp) {
-    return {
-      requireExactSavedResume: true,
-      nativeRuntime(request) {
-        if (request.hostSession?.hostOptions?.registeredAcpLaunch) return savedAcp.nativeRuntime(request);
-        // The release scope does not carry launch options. Clear whichever session exists.
-        if (request.action === 'release') savedAcp.nativeRuntime(request);
-        return grantAgentAdapterAgy(request, instance.pluginInstanceId);
-      },
-    };
-  }
-  if (
-    instance.pluginId !== agyAdapter.pluginId ||
-    packageRecord.pluginId !== agyAdapter.pluginId ||
-    packageRecord.packageDigest !== instance.packageDigest ||
-    declaration.id !== agyAdapter.contributionId ||
-    !matchesOfficialAgyNativeSource(packageRecord.provenance, instance.packageDigest)
-  )
-    return;
-  return {
-    requireExactSavedResume: true,
-    nativeRuntime: (request) => grantAgentAdapterAgy(request, instance.pluginInstanceId),
-  };
-};
+import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
 
 const nativeId = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
 type Session = {
@@ -73,16 +28,25 @@ type Session = {
 };
 const activations = new WeakMap<AbortSignal, Map<string, Session>>();
 
+export function supportsAgyCliToolPolicy(member: CatConfig | undefined, policy: ToolExecutionPolicy): boolean {
+  if (policy.mode !== 'read_only' || member?.clientId !== 'google' || member.carrier !== 'cli') return false;
+  const ref = resolveRuntimeMemberSessionRef(member);
+  return ref !== undefined && sessionImplementationKey(ref) === agyAdapterRef;
+}
+
 /** The independent adapter translates stream-json. The Host owns the selected login, cwd, argv and read-only policy. */
-function grantAgentAdapterAgy(
-  request: Parameters<AgentAdapterV1Grant>[0],
-  pluginInstanceId: string,
-): ReturnType<AgentAdapterV1Grant> {
+export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
   const scope = request.hostSession;
-  const activation = request.lifetime;
-  if (!scope || !request.catId || activation.aborted || scope.hostOptions?.registeredAcpLaunch) return;
+  const activation = request.activationSignal;
+  if (!scope || !request.catId || activation.aborted) return;
+  const bundled = sessionImplementationKey(request) === agyAdapterRef && matchesOfficialNativeSession(request);
+  if (bundled && request.action === 'openSession' && scope.hostOptions?.frozenAcpMcpServers?.length)
+    return grantSavedAgyAcp(request);
+  const occupiedMcpSession = bundled && request.action !== 'openSession' ? grantSavedAgyAcp(request) : undefined;
+  const savedAcp = occupiedMcpSession ?? (bundled ? grantSavedAgyStdio(request) : grantSavedAgyAcp(request));
+  if (savedAcp || scope.hostOptions?.registeredAcpLaunch?.agyProfile) return savedAcp;
   const catId = createCatId(request.catId);
-  const key = JSON.stringify([pluginInstanceId, catId, scope.sessionId]);
+  const key = JSON.stringify([request.pluginInstanceId, catId, scope.sessionId]);
   let sessions = activations.get(activation);
   if (request.action === 'release') {
     sessions?.get(key)?.lifetime.abort();
@@ -91,12 +55,26 @@ function grantAgentAdapterAgy(
   }
   const account = scope.executionAccount;
   const opts = scope.hostOptions;
+  const toolPolicy = opts?.toolExecutionPolicy;
   const project = opts?.executionAccountProjectRoot;
   const selected = opts?.agyAccount;
   const model = opts?.executionPreferences?.model ?? scope.model;
   const isFirstPartyCli =
     opts?.executionPreferences?.clientId === 'google' &&
     (!opts.executionPreferences.carrier || opts.executionPreferences.carrier === 'cli');
+  const member = isFirstPartyCli ? catRegistry.tryGet(catId)?.config : undefined;
+  const saved = member?.agyProfile;
+  const profile = saved?.enabled && saved.carrier === 'native' && saved.model?.trim() ? saved : undefined;
+  const legacyGemini = /^gemini(?:\.(?:cmd|exe|bat|ps1))?$/i.test(win32.basename(member?.cli?.command ?? ''));
+  const hasManagedAccount = Boolean(account && selected && account.authType === 'oauth');
+  if (isFirstPartyCli && !profile && (saved || legacyGemini || !hasManagedAccount)) {
+    if (request.action === 'openSession')
+      throw new SessionFailure(
+        'AGY_NATIVE_SETUP_REQUIRED',
+        '旧 Gemini CLI / AGY 执行入口已退役。请在成员设置保存已登录的 AGY Native Profile、模型和权限；历史会话仍可查看。',
+      );
+    return;
+  }
   if (
     !model ||
     !project ||
@@ -106,22 +84,22 @@ function grantAgentAdapterAgy(
     opts.pluginNativeLaunch ||
     opts.boundedWatcher ||
     opts.liveCompanion ||
+    (toolPolicy && !supportsAgyCliToolPolicy(member, toolPolicy)) ||
     opts.contentBlocks?.some((block) => block.type !== 'text') ||
     (!isFirstPartyCli &&
       (!account ||
         account.authType !== 'oauth' ||
         !selected ||
         opts.requiredTools?.length ||
-        opts.cliConfigArgs?.length ||
-        opts.toolExecutionPolicy))
+        opts.cliConfigArgs?.length))
   )
     return;
-  const readOnly = isFirstPartyCli ? opts.toolExecutionPolicy?.mode === 'read_only' : true;
-  const saved = isFirstPartyCli ? catRegistry.tryGet(catId)?.config.agyProfile : undefined;
-  const profile = saved?.enabled && saved.carrier === 'native' ? saved : undefined;
+  const readOnly = !isFirstPartyCli || toolPolicy?.mode === 'read_only';
   const autoApprove =
-    !readOnly && profile?.autoApprove === true && opts.executionPreferences?.workspaceWriteApproval !== 'ask_user';
-  const hasManagedAccount = Boolean(account && selected && account.authType === 'oauth');
+    !readOnly &&
+    profile?.autoApprove === true &&
+    member?.executionApproval !== 'ask_user' &&
+    opts.executionPreferences?.workspaceWriteApproval !== 'ask_user';
   if (!hasManagedAccount && (!isFirstPartyCli || !opts.executionPreferences?.nativeAuthentication)) return;
   const agentName = hostAgyNativeAgentName(catId, readOnly ? 'readonly' : 'normal');
   const readAccount = () => {
@@ -149,7 +127,7 @@ function grantAgentAdapterAgy(
       createHash('sha256')
         .update(
           JSON.stringify([
-            pluginInstanceId,
+            request.pluginInstanceId,
             catId,
             project,
             cwd,
@@ -301,15 +279,21 @@ function grantAgentAdapterAgy(
           },
         });
         try {
-          await opts.beforeProviderLaunch?.(plan.preparedRequest);
+          const { stdinInput, ...cliOptions } = plan.cliOptions;
+          if (stdinInput === undefined) throw new Error('AGY launch omitted its frozen input');
+          let writeInput: ((input: string) => void) | undefined;
+          const assertLaunchCurrent = async () => {
+            active.throwIfAborted();
+            readAccount();
+            if ((await realpath(scope.cwd)) !== cwd) throw new Error('AGY workspace changed');
+          };
           const run = createAgentAdapterNativeProcess(() => ({
-            ...plan.cliOptions,
-            onFailure: scope.recordNativeExitDetail,
-            assertLaunchCurrent: async () => {
-              active.throwIfAborted();
-              readAccount();
-              if ((await realpath(scope.cwd)) !== cwd) throw new Error('AGY workspace changed');
+            ...cliOptions,
+            onStdinReady(write) {
+              writeInput = write;
             },
+            onFailure: scope.recordNativeExitDetail,
+            assertLaunchCurrent,
           }));
           const stream = await run(input, active);
           let bound: string | undefined;
@@ -329,6 +313,8 @@ function grantAgentAdapterAgy(
                   bound !== undefined,
                 );
                 if (!nativeId.test(bound)) throw new Error('Invalid AGY conversation ID');
+                if (!writeInput) throw new Error('AGY stdin capacity was not available after native init');
+                await assertLaunchCurrent();
                 await plan.bindSession(bound);
                 const dir = join(state.root, 'bindings');
                 await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -337,6 +323,9 @@ function grantAgentAdapterAgy(
                 });
                 state.native = { ...plan.binding, cliSessionId: bound };
                 scope.recordNativeBinding?.(state.native);
+                await opts.beforeProviderLaunch?.(plan.preparedRequest);
+                await assertLaunchCurrent();
+                writeInput(stdinInput);
               } else if (record.event === 'result') verifyAgyNativeResult(record, bound ?? null);
             }
             yield frame;
@@ -347,4 +336,4 @@ function grantAgentAdapterAgy(
       })();
     },
   };
-}
+};

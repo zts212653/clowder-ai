@@ -213,8 +213,8 @@ test('Native delivers uploaded image and file references with actual read access
     assert.equal(result.at(-1).errorCode, undefined, JSON.stringify(result));
     const launch = f.launches[0];
     const input = JSON.parse(launch.stdinInput);
-    assert.ok(input.message.content[0].text.includes(join(uploadDir, 'sample.png')));
-    assert.ok(input.message.content[0].text.includes(join(uploadDir, 'notes.txt')));
+    assert.ok(input.message.content[0].text.includes(JSON.stringify(realpathSync(join(uploadDir, 'sample.png')))));
+    assert.ok(input.message.content[0].text.includes(JSON.stringify(realpathSync(join(uploadDir, 'notes.txt')))));
     assert.ok(
       launch.args.includes(realpathSync(uploadDir)),
       'the uploaded bytes must be accessible to the native file tool',

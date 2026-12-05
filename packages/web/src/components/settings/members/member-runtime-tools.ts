@@ -18,40 +18,50 @@ export function memberRuntimeTools(
   runtimeDrafts?: RuntimeDrafts,
   form?: HubCatEditorFormState,
 ): RuntimeChoice[] {
-  const clients = libraries.flatMap((library) => library.clients);
-  const enrich = (runtime: RuntimeChoice): RuntimeChoice => {
-    const library = clients.find((client) => client.ref === runtime.id);
-    const meta = officialFirstPartyPluginMeta(runtime.id);
+  const libraryClients = libraries.flatMap((library) => library.clients);
+  const enrichedRuntimes = runtimes.map((item): RuntimeChoice => {
+    if (!item.id.startsWith('plugin:')) return item;
+    const client = libraryClients.find((entry) => entry.ref === item.id);
+    const meta = officialFirstPartyPluginMeta(item.id);
+    const carriers = client?.carriers ?? meta?.memberCarriers ?? item.memberCarriers;
     return {
-      ...runtime,
-      ...(library
-        ? { installed: runtime.installed && library.available, pluginProtocolVersion: library.protocolVersion }
-        : {}),
-      ...(meta
-        ? {
-            ...meta,
-            ...(meta.memberCarriers.length === 1 ? { memberCarrier: meta.memberCarriers[0] } : {}),
-          }
-        : {}),
+      ...item,
+      installed: item.installed && (client?.available ?? true),
+      clientId: client?.clientId ?? meta?.clientId ?? item.clientId,
+      ...(client?.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
+      memberCarriers: carriers,
+      memberCarrier: carriers?.length === 1 ? carriers[0] : undefined,
+      pluginProtocolVersion: client?.protocolVersion,
+      isFirstParty: (client?.isFirstParty ?? meta?.isFirstParty ?? item.isFirstParty) === true ? true : undefined,
     };
-  };
-  const enrichedRuntimes = runtimes.map(enrich);
-  const pluginTools = clients
-    .filter((client) => !enrichedRuntimes.some((row) => row.id === client.ref))
-    .map((client) => {
-      const meta = officialFirstPartyPluginMeta(client.ref);
-      return enrich({
-        id: client.ref,
-        label: client.name,
-        clientId: meta?.clientId ?? 'acp',
-        installed: client.available,
-        models: [],
-        ...(client.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
-        ...(!meta || meta.memberCarriers.includes('acp')
-          ? { acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] } }
-          : {}),
-      });
-    });
+  });
+  const existingIds = new Set(enrichedRuntimes.map((item) => item.id));
+  const pluginTools: RuntimeChoice[] = libraries.flatMap((library) =>
+    library.clients
+      .filter((client) => !existingIds.has(client.ref))
+      .map((client) => {
+        const meta = officialFirstPartyPluginMeta(client.ref);
+        const carriers = client.carriers ?? meta?.memberCarriers;
+        const includeAcp = !carriers || carriers.includes('acp');
+        return {
+          id: client.ref,
+          label: client.name,
+          clientId: client.clientId ?? meta?.clientId ?? 'acp',
+          ...(client.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
+          installed: client.available,
+          pluginProtocolVersion: client.protocolVersion,
+          models: [],
+          ...(carriers
+            ? {
+                memberCarriers: [...carriers],
+                ...(carriers.length === 1 ? { memberCarrier: carriers[0] } : {}),
+              }
+            : {}),
+          ...((client.isFirstParty ?? meta?.isFirstParty) ? { isFirstParty: true } : {}),
+          ...(includeAcp ? { acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] } } : {}),
+        };
+      }),
+  );
   const tools = [
     ...enrichedRuntimes,
     ...pluginTools,

@@ -13,17 +13,16 @@ import { buildClaudeCompactionLaunchPlan } from '../src/domains/cats/services/ag
 import { captureMemberExecutionPreferences } from '../src/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { claudeSessionTranscriptPath } from '../src/domains/cats/services/session/import/claude-transcript-path.js';
 import { createAgentAdapterSessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
-import { claudeNativeWorkspaceSettings } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-acl.js';
+import { claudeNativeWorkspaceSettings } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
 import {
   type ClaudeNativeProfileRequest,
   claudeNativeLoginMethod,
   claudeNativeProfileArgs,
   prepareClaudeNativeProfileLease,
-} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile.js';
-import * as nativeProfileTransport from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
-import { claudeNativeProfileArchiveDigest } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
-import { createClaudeV2CanaryTransport } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
-import { resolvePinnedClaudeExecutable } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-process.js';
+} from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile.js';
+import * as nativeProfileTransport from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
+import { createClaudeSdkTransport } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import { resolvePinnedClaudeExecutable } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
@@ -32,11 +31,13 @@ import {
   windowsWorkingDirectory,
 } from '../src/utils/windows-provider-host.js';
 
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+
 const nativeUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
 const foreignUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ef';
 const signal = new AbortController().signal;
 const executable = process.env.CLOWDER_FIXTURE_PINNED_CLAUDE;
-const bundle = process.env.CLOWDER_FIXTURE_PLUGIN_ENTRY ?? process.env.CLOWDER_FIXTURE_PLUGIN_ALPHA7;
+const bundle = process.env.CLOWDER_FIXTURE_PLUGIN_ENTRY;
 const protocol = process.env.CLOWDER_FIXTURE_ALPHA7_STDIO;
 const execution = {
   invocationId: 'fixed-private-invocation',
@@ -180,41 +181,19 @@ test('native login admission ties the original CLI login to the exact physical c
   }
 });
 
-test('only exact native profile local archives receive the transport', { skip: process.platform !== 'win32' }, () => {
-  const pluginId = 'local.agent-claude-code-sdk-candidate';
-  const declaration = { id: 'claude-sdk', protocolVersion: 2 };
+test('native profile transport requires the verified Claude SDK archive', () => {
+  const { admission, declaration } = officialAgentArchiveFixture('official.agent-claude-code', 'claude-sdk');
   const invoke = async () => assert.fail('Detection must not execute the worker');
-  const resolve = createClaudeV2CanaryTransport('', { owner: execution.userId, mcpServerPath: 'C:/unused/mcp.js' });
-  const digest = claudeNativeProfileArchiveDigest;
-  const admission = {
-    instance: { pluginId, packageDigest: digest },
-    packageRecord: { pluginId, packageDigest: digest, provenance: { kind: 'local-archive' } },
-  };
-  assert.equal(createClaudeV2CanaryTransport('')(admission, declaration, invoke), undefined);
+  const resolve = createClaudeSdkTransport([], { owner: execution.userId, mcpServerPath: 'C:/unused/mcp.js' });
   assert.equal(resolve(admission, declaration, invoke)?.windowsProviderHosts, true);
-  assert.equal(
-    resolve(
-      { ...admission, packageRecord: { ...admission.packageRecord, provenance: { kind: 'local-directory' } } },
-      declaration,
-      invoke,
-    ),
-    undefined,
-  );
-  for (const replaced of [
-    'sha512-S+1eQIwjpX9PWPrRFotKGSchRff50H/mz7Ue/tQoDQGCyGzAzrZl/Cpmps+E2NJHsxfAQANOjqczAyeFk9ZywQ==',
-    'sha512-a+ZiSTfhescZHAlMbL0bBp2BeFF4BJZiURq0RezlswGkS2ChxdeWiOPKSobyHb2ZYLuvAe30SMcVKoHad13ndw==',
+  for (const provenance of [
+    { kind: 'local-directory' as const },
+    { kind: 'local-archive' as const, packageName: '@clowder-ai/agent-claude-code' },
+    { ...admission.packageRecord.provenance, catalogId: 'untrusted.agent-claude-code' },
   ]) {
     assert.equal(
-      resolve(
-        {
-          instance: { pluginId, packageDigest: replaced },
-          packageRecord: { pluginId, packageDigest: replaced, provenance: { kind: 'local-archive' } },
-        },
-        declaration,
-        invoke,
-      ),
+      resolve({ ...admission, packageRecord: { ...admission.packageRecord, provenance } }, declaration, invoke),
       undefined,
-      'archives that read settings do not receive the native profile transport',
     );
   }
 });
@@ -304,9 +283,9 @@ test(
       model: 'opus',
       nativeProfileLaunch: opened.workerLaunch,
     };
-    assert.equal((await actions.openSession(open, context)).ok, true);
+    assert.equal((await actions['claude-sdk.openSession'](open, context)).ok, true);
     const events = await Array.fromAsync(
-      actions.startTurn(
+      actions['claude-sdk.startTurn'](
         {
           sessionId: execution.invocationId,
           invocationId: execution.invocationId,
@@ -556,6 +535,67 @@ test(
   },
 );
 
+test('an implicit official SDK role reaches the native profile L0 gate without granting a process', async (t) => {
+  const catId = createCatId('implicit-native-claude-sdk-fixture');
+  const previous = catRegistry.getAllConfigs();
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, saved] of Object.entries(previous)) catRegistry.register(id, saved);
+  });
+  const role = {
+    id: catId,
+    displayName: 'Fixture native Claude',
+    color: '#aabbcc',
+    clientId: 'anthropic',
+    carrier: 'sdk',
+    configurationSource: 'native_tool',
+    defaultModel: 'opus',
+    mcpSupport: false,
+  } as CatConfig;
+  const cwd = process.cwd();
+  const mcpServerPath = join(cwd, '../mcp-server/dist/index.js');
+  const transport = nativeProfileTransport.createClaudeNativeProfileTurnTransport(
+    async () => assert.fail('no Worker action before successful authorisation'),
+    { owner: execution.userId, mcpServerPath },
+  );
+  const job: WindowsProviderHostScope = {
+    execution: { ...execution, catId },
+    async take() {
+      assert.fail('no native host before successful authorisation');
+    },
+    async close() {
+      return true;
+    },
+    clearEvidence() {},
+  };
+  const open = (saved: CatConfig) =>
+    bindWindowsProviderHostScope(async function* () {
+      yield await transport.open({ sessionId: execution.invocationId, cwd }, signal, {
+        action: 'openSession',
+        roleId: catId,
+        invocationId: execution.invocationId,
+        cwd,
+        toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
+        nativeLaunch: {
+          catId,
+          durableSessionId: 'fixture-durable-session',
+          projectRoot: cwd,
+          workingDirectory: cwd,
+          executionPreferences: captureMemberExecutionPreferences(catId, saved),
+          claudeNativeProfile: {},
+          unsupportedFeatures: false,
+        },
+      });
+    }, job).next();
+
+  catRegistry.register(catId, role);
+  await assert.rejects(open(role), /Frozen L0 input is required/);
+  for (const agentProvider of [null, 'plugin:official.agent-claude-code/claude-code']) {
+    role.agentProvider = agentProvider;
+    await assert.rejects(open(role), /saved role or frozen execution coordinates are unavailable/);
+  }
+});
+
 test(
   'ordinary Claude V2 admits the frozen compaction plan, member L0 and MCP',
   { skip: process.platform !== 'win32' || !executable || !bundle, timeout: 90_000 },
@@ -577,7 +617,6 @@ test(
       clientId: 'anthropic',
       carrier: 'sdk',
       configurationSource: 'native_tool',
-      agentProvider: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
       defaultModel: 'opus',
       mcpSupport: true,
       cli: { command: executable },
@@ -605,13 +644,13 @@ test(
     const transport = nativeProfileTransport.createClaudeNativeProfileTurnTransport(
       async (action, params, signal, nativeRuntime) => {
         paramsSeen.push(params);
-        return installed.actions[action](params, { signal, nativeRuntime });
+        return installed.actions['claude-sdk.' + action](params, { signal, nativeRuntime });
       },
       { owner: execution.userId, mcpServerPath },
     );
     const provider = createAgentAdapterSessionProvider(
       async (action, params, signal, context) => {
-        if (action === 'describe') return installed.actions.describe();
+        if (action === 'describe') return installed.actions['claude-sdk.describe']();
         if (action === 'openSession') return transport.open(params, signal!, context);
         throw new Error('Unexpected action ' + action);
       },

@@ -92,14 +92,25 @@ export class RegisteredSessionAgentService implements AgentService {
       this.input.nativePreparation?.captureInvocationOptions
     );
   }
-  get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
-    const service = this.hostService();
+  private toolPolicySupport({ service, source }: PreparedBinding): AgentService['supportsToolExecutionPolicy'] {
     return (
-      service?.supportsToolExecutionPolicy?.bind(service) ?? this.input.nativePreparation?.supportsToolExecutionPolicy
+      service?.supportsToolExecutionPolicy?.bind(service) ??
+      source?.supportsToolExecutionPolicy ??
+      this.input.nativePreparation?.supportsToolExecutionPolicy
     );
+  }
+  get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    return this.toolPolicySupport({ source, service: source?.hostService?.() });
   }
   get codexWatcherModes(): AgentService['codexWatcherModes'] {
     return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.codexWatcherModes;
+  }
+  get watcherPanel(): AgentService['watcherPanel'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.watcherPanel;
+  }
+  get liveCompanion(): AgentService['liveCompanion'] {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.liveCompanion;
   }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
     if (this.codexWatcherModes?.bounded) return approvedBoundedWatcherCapability;
@@ -194,11 +205,11 @@ export class RegisteredSessionAgentService implements AgentService {
         service?.captureInvocationOptions?.bind(service) ??
         source?.captureInvocationOptions ??
         this.input.nativePreparation?.captureInvocationOptions,
-      supportsToolExecutionPolicy:
-        service?.supportsToolExecutionPolicy?.bind(service) ??
-        this.input.nativePreparation?.supportsToolExecutionPolicy,
+      supportsToolExecutionPolicy: this.toolPolicySupport(binding),
       codexWatcherModes: source?.codexWatcherModes,
-      codexMemoryCuration: source?.codexMemoryCuration,
+      watcherPanel: source?.watcherPanel,
+      liveCompanion: source?.liveCompanion,
+      memoryCuration: source?.memoryCuration,
       boundedWatcherSessionCapability: source?.codexWatcherModes?.bounded
         ? approvedBoundedWatcherCapability
         : service?.boundedWatcherSessionCapability?.bind(service),
@@ -251,19 +262,19 @@ export class RegisteredSessionAgentService implements AgentService {
     const toolPolicy = options?.toolExecutionPolicy;
     const watcherAuthorized =
       (toolPolicy?.mode === 'watcher' && source?.codexWatcherModes?.bounded && options?.boundedWatcher) ||
-      (toolPolicy?.mode === 'watcher_panel' && source?.codexWatcherModes?.panel);
+      (toolPolicy?.mode === 'watcher_panel' && source?.watcherPanel && options?.panelWatcher);
     const failure = this.bindingFailure(binding);
     if (failure) {
       if (failure === 'session_implementation_unavailable') await this.releaseAll('implementation_unavailable');
       code = failure;
     } else if (source?.prepareHostService && !binding?.service) code = 'session_host_service_unavailable';
     else if (!provider) code = 'session_host_service_unavailable';
+    else if (options?.liveCompanion && !source?.liveCompanion) code = 'live_carrier_unavailable';
     else if (
       toolPolicy &&
       !watcherAuthorized &&
-      !(toolPolicy.mode === 'read_only' && options?.memoryCuration && source?.codexMemoryCuration) &&
-      (binding.service?.supportsToolExecutionPolicy?.(toolPolicy) ??
-        this.input.nativePreparation?.supportsToolExecutionPolicy?.(toolPolicy)) !== true
+      !(toolPolicy.mode === 'read_only' && options?.memoryCuration && source?.memoryCuration) &&
+      this.toolPolicySupport(binding)?.(toolPolicy) !== true
     )
       code = 'read_only_tool_policy_unavailable';
     else if (!options?.hostSessionId) code = 'host_session_unavailable';

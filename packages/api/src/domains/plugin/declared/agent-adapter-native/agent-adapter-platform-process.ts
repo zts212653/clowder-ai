@@ -1,13 +1,16 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, lstatSync, realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
+import { readCliExecutionStopEvidence } from '../../../../utils/cli-execution-stop-evidence.js';
+import {
+  CLI_EXECUTION_OWNER_BINDING_ENV,
+  type CliExecutionOwnerRef,
+  resolveCatCafeDataRoot,
+} from '../../../../utils/cli-process-ownership.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../utils/cli-supervised-process.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import type {
@@ -47,30 +50,6 @@ export function isPrivateDirectorySecure(directories: readonly string[]): boolea
       return false;
     }
   });
-}
-
-/** Stable SHA-512 over the validated unpacked file tree, independent of gzip and locale. */
-export function canonicalPackageContentDigestSync(packageRoot: string | undefined): string | undefined {
-  if (!packageRoot || !existsSync(packageRoot)) return undefined;
-  const hash = createHash('sha512');
-  function walk(current: string, relPrefix: string) {
-    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
-    for (const entry of entries) {
-      const fullPath = join(current, entry.name);
-      const relPath = relPrefix ? relPrefix + '/' + entry.name : entry.name;
-      if (entry.isDirectory()) {
-        walk(fullPath, relPath);
-      } else if (entry.isFile()) {
-        const bytes = readFileSync(fullPath);
-        hash.update(JSON.stringify([relPath, bytes.length]) + '\n');
-        hash.update(bytes);
-      } else {
-        throw new Error('Unsupported plugin archive entry: ' + relPath);
-      }
-    }
-  }
-  walk(packageRoot, '');
-  return 'sha512-' + hash.digest('base64');
 }
 
 export async function probeCliVersion(command: string, signal: AbortSignal): Promise<string | undefined> {
@@ -144,9 +123,14 @@ export function launchPlatformAgentAdapterProcess(
   };
 }
 
-export function createUnixProviderHost(dataDir = resolveCatCafeDataRoot()): WindowsProviderHost {
+export function createUnixProviderHost(
+  dataDir = resolveCatCafeDataRoot(),
+  execution?: CliExecutionOwnerRef,
+): WindowsProviderHost {
+  const ownerDataDir = resolveCatCafeDataRoot(dataDir);
   let child: ChildProcess | undefined;
   let closed: Promise<void> | undefined;
+  let supervisorExited = false;
   return {
     job: {
       v: 1,
@@ -164,7 +148,9 @@ export function createUnixProviderHost(dataDir = resolveCatCafeDataRoot()): Wind
     launch(plan) {
       if (child) throw new Error('unix_provider_host_already_launched');
       const supervised = buildUnixSupervisedSpawnPlan(plan.command, plan.args, {
-        env: plan.env,
+        env: execution
+          ? { ...plan.env, [CLI_EXECUTION_OWNER_BINDING_ENV]: JSON.stringify({ execution, dataDir: ownerDataDir }) }
+          : plan.env,
         killGraceMs: UNIX_KILL_GRACE_MS,
       });
       child = spawn(supervised.command, supervised.args, {
@@ -172,9 +158,12 @@ export function createUnixProviderHost(dataDir = resolveCatCafeDataRoot()): Wind
         env: supervised.env,
         stdio: [plan.stdin === 'ignore' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       });
-      closed = once(child, 'exit')
-        .then(() => undefined)
-        .catch(() => undefined);
+      closed = once(child, 'exit').then(
+        () => {
+          supervisorExited = true;
+        },
+        () => undefined,
+      );
       return child;
     },
     async close() {
@@ -192,7 +181,11 @@ export function createUnixProviderHost(dataDir = resolveCatCafeDataRoot()): Wind
           await (closed ?? Promise.resolve());
         }
       }
-      return { verdict: 'absent', activeProcesses: 0, reason: 'supervised_process_exited' };
+      if (!execution || child?.pid === undefined)
+        return { verdict: 'absent', activeProcesses: 0, reason: 'unix_provider_no_scoped_process' };
+      if (supervisorExited && readCliExecutionStopEvidence(execution, ownerDataDir, child.pid))
+        return { verdict: 'absent', activeProcesses: 0, reason: 'unix_provider_tree_stopped' };
+      return { verdict: 'unknown', activeProcesses: 0, reason: 'unix_provider_tree_stop_unconfirmed' };
     },
   };
 }
@@ -207,14 +200,14 @@ export function createUnixProviderHostScope(options: {
     execution: options.execution,
     async take() {
       if (closing) throw new Error('unix_provider_scope_closing');
-      const host = createUnixProviderHost(options.dataDir);
+      const host = createUnixProviderHost(options.dataDir, options.execution);
       hosts.push(host);
       return host;
     },
     async close() {
       closing = true;
-      await Promise.allSettled(hosts.map((host) => host.close()));
-      return true;
+      const observations = await Promise.allSettled(hosts.map((host) => host.close()));
+      return observations.every((result) => result.status === 'fulfilled' && result.value.verdict === 'absent');
     },
     clearEvidence() {
       /* Unix supervisor manages its own manifest cleanup on exit */

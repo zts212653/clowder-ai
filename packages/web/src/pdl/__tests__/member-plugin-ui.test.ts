@@ -13,7 +13,7 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     // Auto-binds legacy member without saved agentProvider on open
     S.param = 'codex-legacy';
     const legacyVm = VM.member() as { form: { runtimeChoice: string; hasPluginRuntimes: boolean; fromPlugin: string } };
-    expect(legacyVm.form.runtimeChoice).toBe('plugin:local.agent-codex-app-server-candidate/codex-app-server');
+    expect(legacyVm.form.runtimeChoice).toBe('plugin:official.agent-codex/codex-app-server');
     expect(legacyVm.form.hasPluginRuntimes).toBe(false);
     expect(legacyVm.form.fromPlugin).toBe('');
   });
@@ -30,14 +30,14 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     // Switch carrier cli -> sdk
     CHANGES.md({ type: 'change', target: { dataset: { k: 'carrier' }, value: 'sdk' } });
     const sdkVm = VM.memberNew() as { form: { runtimeChoice: string; hasPluginRuntimes: boolean } };
-    expect(sdkVm.form.runtimeChoice).toBe('plugin:local.agent-claude-code-sdk-candidate/claude-sdk');
+    expect(sdkVm.form.runtimeChoice).toBe('plugin:official.agent-claude-code/claude-sdk');
     expect(sdkVm.form.hasPluginRuntimes).toBe(false);
     expect(sdkVm.form).toMatchObject({ d: { executionApproval: 'auto' } });
 
     // Switch clientId anthropic -> openai (first carrier = app_server)
     CHANGES.md({ type: 'change', target: { dataset: { k: 'clientId' }, value: 'openai' } });
     const openaiVm = VM.memberNew() as { form: { runtimeChoice: string; fromPlugin: string } };
-    expect(openaiVm.form.runtimeChoice).toBe('plugin:local.agent-codex-app-server-candidate/codex-app-server');
+    expect(openaiVm.form.runtimeChoice).toBe('plugin:official.agent-codex/codex-app-server');
     expect(openaiVm.form.fromPlugin).toBe('');
     CHANGES.md({ type: 'change', target: { dataset: { k: 'carrier' }, value: 'cli' } });
     expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: 'plugin:official.agent-codex/codex' } });
@@ -45,42 +45,45 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: 'plugin:official.agent-opencode/opencode' } });
   });
 
-  it.each(['ask_user', 'auto', undefined] as const)(
-    'requires native approval when clearing a managed Claude SDK account with saved %s',
-    async (previousApproval) => {
-      const { VM, CHANGES, testCats } = await createMembersHarness();
-      const cat = testCats[0];
-      Object.assign(cat, { clientId: 'anthropic', carrier: 'sdk' });
-      Object.assign(cat.form, {
-        clientId: 'anthropic',
-        carrier: 'sdk',
-        acpAgentProvider: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
-        configurationSource: 'managed_account',
-        accountRef: 'managed-claude',
-        executionApproval: previousApproval,
-      });
-      const change = (k: string, value: string) => CHANGES.md({ type: 'change', target: { dataset: { k }, value } });
-      expect(VM.member()).toMatchObject({ form: { d: { executionApproval: previousApproval ?? '' } } });
-      change('executionApproval', 'auto');
-      expect(VM.member()).toMatchObject({ form: { d: { executionApproval: 'auto' } } });
-      change('accountRef', '');
-      expect(VM.member()).toMatchObject({
-        form: {
-          configurationSource: 'native_tool',
-          active: { executionApproval: true },
-          d: { executionApproval: '' },
-          approval: { options: [{ v: '' }, { v: 'auto' }] },
-        },
-      });
-      change('executionApproval', 'auto');
-      expect(VM.member()).toMatchObject({ form: { active: { executionApproval: true }, d: { executionApproval: 'auto' } } });
-      change('accountRef', 'managed-claude');
-      change('accountRef', '');
-      expect(VM.member()).toMatchObject({ form: { active: { executionApproval: true }, d: { executionApproval: '' } } });
-    },
-  );
+  it.each([
+    'ask_user',
+    'auto',
+    undefined,
+  ] as const)('requires native approval when clearing a managed Claude SDK account with saved %s', async (previousApproval) => {
+    const { VM, CHANGES, testCats } = await createMembersHarness();
+    const cat = testCats[0];
+    Object.assign(cat, { clientId: 'anthropic', carrier: 'sdk' });
+    Object.assign(cat.form, {
+      clientId: 'anthropic',
+      carrier: 'sdk',
+      acpAgentProvider: 'plugin:official.agent-claude-code/claude-sdk',
+      configurationSource: 'managed_account',
+      accountRef: 'managed-claude',
+      executionApproval: previousApproval,
+    });
+    const change = (k: string, value: string) => CHANGES.md({ type: 'change', target: { dataset: { k }, value } });
+    expect(VM.member()).toMatchObject({ form: { d: { executionApproval: previousApproval ?? '' } } });
+    change('executionApproval', 'auto');
+    expect(VM.member()).toMatchObject({ form: { d: { executionApproval: 'auto' } } });
+    change('accountRef', '');
+    expect(VM.member()).toMatchObject({
+      form: {
+        configurationSource: 'native_tool',
+        active: { executionApproval: true },
+        d: { executionApproval: '' },
+        approval: { options: [{ v: '' }, { v: 'auto' }] },
+      },
+    });
+    change('executionApproval', 'auto');
+    expect(VM.member()).toMatchObject({
+      form: { active: { executionApproval: true }, d: { executionApproval: 'auto' } },
+    });
+    change('accountRef', 'managed-claude');
+    change('accountRef', '');
+    expect(VM.member()).toMatchObject({ form: { active: { executionApproval: true }, d: { executionApproval: '' } } });
+  });
 
-  it('shows dropdown only with multiple compatible plugins, excluding unrelated first-party & 3rd-party ACP plugins', async () => {
+  it('lists compatible choices without opening the selector for the implicit official plugin', async () => {
     const { VM, S, meta } = await createMembersHarness();
     (meta.runtimes as unknown[]).push({
       id: 'plugin:custom.kimi/alt',
@@ -93,7 +96,7 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
     S.route = 'member';
     S.param = 'kimi-cat';
     const vm = VM.member() as { form: { pluginRuntimes: { id: string }[]; hasPluginRuntimes: boolean } };
-    expect(vm.form.hasPluginRuntimes).toBe(true);
+    expect(vm.form.hasPluginRuntimes).toBe(false);
     expect(vm.form.pluginRuntimes.map((item) => item.id)).toEqual([
       'plugin:official.agent-kimi/kimi',
       'plugin:custom.kimi/alt',
@@ -149,6 +152,29 @@ describe('Phase 3B members.js plugin UI filtering and auto-binding', () => {
       clientChoice: 'dsh',
       hasPluginRuntimes: false,
     });
+  });
+
+  it('requires explicit selection when only a compatible extension is available', async () => {
+    const ref = 'plugin:dev.claude/cli';
+    const { VM, CHANGES, S } = await createMembersHarness({
+      runtimes: [
+        {
+          id: ref,
+          label: 'Developer Claude',
+          clientId: 'anthropic',
+          memberCarriers: ['cli'],
+          pluginProtocolVersion: 2,
+          installed: true,
+        },
+      ],
+    });
+    S.route = 'memberNew';
+    S.param = '';
+    expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: '', hasPluginRuntimes: true } });
+    CHANGES.memberRuntime({ target: { value: ref } });
+    expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: ref, hasPluginRuntimes: true } });
+    CHANGES.memberRuntime({ target: { value: '' } });
+    expect(VM.memberNew()).toMatchObject({ form: { runtimeChoice: ref } });
   });
 
   it('hides the unique binding on POSIX and rejects unrelated plugin selections', async () => {

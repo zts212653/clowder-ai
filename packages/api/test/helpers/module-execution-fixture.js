@@ -98,5 +98,5 @@ export async function executionFixture(t, source, options = {}) {
   });
   const carrier = new BundledPluginRuntimeCarrier({ inventory, runtimes: [runtime] });
   Object.assign(cleanup, { runtime, carrier });
-  return { runtime, carrier, inventory, record, events, writes, manifest };
+  return { root, runtime, carrier, inventory, record, events, writes, manifest };
 }

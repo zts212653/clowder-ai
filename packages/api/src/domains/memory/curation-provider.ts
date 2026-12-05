@@ -10,7 +10,6 @@ import { captureCodexLaunchPolicy } from '../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../../config/codex-execution-account.js';
 import { readCurationPreference } from '../../config/user-preferences-curation.js';
 import { readUserPreferencesStrict } from '../../config/user-preferences-store.js';
-import { CodexAgentService } from '../cats/services/agents/providers/CodexAgentService.js';
 import {
   extractUserEnvTemplates,
   hasSupportedEnvTemplate,
@@ -19,9 +18,9 @@ import {
 import { captureMemberExecutionPreferences } from '../cats/services/agents/providers/member-execution-preferences.js';
 import type { AgentRegistry } from '../cats/services/agents/registry/AgentRegistry.js';
 import { sessionImplementationKey } from '../cats/services/agents/session-contract/implementation-registry.js';
-import { parsePluginAgentRef } from '../cats/services/agents/session-contract/plugin-agent-provider.js';
 import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';
 import type { AgentServiceOptions } from '../cats/services/types.js';
+import { resolveRuntimeMemberSessionRef } from '../plugin/declared/agent-adapter-official-clients.js';
 import { lunaReadOnlyToolPolicy } from './curation/LunaNativeRun.js';
 import { invokeLunaPlugin, type LunaPluginExecution } from './curation/LunaPluginExecution.js';
 import type { CurationProvider } from './LunaCurationClient.js';
@@ -32,8 +31,6 @@ export function resolveRuntimeCurationProvider(
   agents: AgentRegistry,
   background?: LunaPluginExecution,
 ): CurationProvider {
-  if (process.platform !== 'win32') return resolveCurationProvider(projectRoot, catId);
-
   const { registered, service } = registeredCurator(catId, agents);
   if (!background) throw new Error('curation_background_session_unavailable');
   const binding = resolveCurationBinding(projectRoot, catId, true);
@@ -65,8 +62,9 @@ export function resolveRuntimeCurationProvider(
 
 function registeredCurator(catId: string, agents: AgentRegistry) {
   const config = catRegistry.tryGet(catId)?.config;
-  const ref = parsePluginAgentRef(config?.agentProvider);
-  if (config?.clientId !== 'openai' || !ref) throw new Error('curation_plugin_binding_required');
+  const ref = config && resolveRuntimeMemberSessionRef(config);
+  if (config?.clientId !== 'openai' || !ref || !('pluginId' in ref))
+    throw new Error('curation_plugin_binding_required');
   if (!isCatAvailable(catId)) throw new Error('curation_member_unavailable');
   const registered = agents.get(catId);
   if (
@@ -76,7 +74,7 @@ function registeredCurator(catId: string, agents: AgentRegistry) {
     throw new Error('curation_plugin_binding_required');
   const service = registered.forInvocation();
   service.implementationSnapshot?.();
-  if (service.codexMemoryCuration !== true) {
+  if (service.memoryCuration !== true) {
     if (service.supportsToolExecutionPolicy?.(lunaReadOnlyToolPolicy) !== true)
       throw new Error('curation_read_only_agent_unavailable');
     throw new Error('curation_background_session_unavailable');
@@ -88,8 +86,8 @@ function registeredCurator(catId: string, agents: AgentRegistry) {
 export function canSelectLunaCurator(projectRoot: string, catId: string, agents: AgentRegistry): boolean {
   try {
     if (!isCatAvailable(catId)) return false;
-    if (process.platform === 'win32') registeredCurator(catId, agents);
-    resolveCurationBinding(projectRoot, catId, process.platform === 'win32');
+    registeredCurator(catId, agents);
+    resolveCurationBinding(projectRoot, catId, true);
     return true;
   } catch {
     return false;
@@ -97,15 +95,7 @@ export function canSelectLunaCurator(projectRoot: string, catId: string, agents:
 }
 
 /** Same member account/model resolution as ordinary native invocations; no new account layer. */
-export function resolveCurationProvider(projectRoot: string, catId: string) {
-  const binding = resolveCurationBinding(projectRoot, catId);
-  return {
-    ...binding,
-    service: new CodexAgentService({ catId: binding.catConfig.id, model: binding.model, carrierMode: 'exec_json' }),
-  };
-}
-
-function resolveCurationBinding(projectRoot: string, catId: string, forPlugin = false) {
+export function resolveCurationBinding(projectRoot: string, catId: string, forPlugin = false) {
   const config = catRegistry.tryGet(catId)?.config;
   if (!config || config.clientId !== 'openai') throw new Error(`Curator ${catId} needs an OpenAI native member`);
   const model = getCatModel(catId);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
-import { launchWindowsAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-process.js';
+import { launchWindowsAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
 import { launchCodexV2AppServer } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
 import { prepareWindowsProviderHost } from '../dist/utils/windows-provider-host.js';
 

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,8 +33,8 @@ test('Windows DSH startup admits the exact managed guard overlay, then rejects a
   }
 });
 
-test('only the exact built-in Pi bridge shape admits the volume policy', windows, () => {
-  assert.equal(auditedWindowsAcpStartup(process.execPath, args, cleanEnv), 'builtin-pi');
+test('the retired Pi bridge no longer receives a shared-volume startup exception', windows, () => {
+  assert.equal(auditedWindowsAcpStartup(process.execPath, args, cleanEnv), undefined);
   for (const invalid of [
     args.slice(0, 1),
     [...args, '--extension', 'unsafe.js'],
@@ -55,54 +54,27 @@ test('only the exact built-in Pi bridge shape admits the volume policy', windows
   }
 });
 
-test('persistent builtin Pi scope flags retain the exact Windows startup audit', windows, () => {
-  const root = join(tmpdir(), 'pi-persistent-state');
-  const persistent = [...args, '--session-root', root, '--session-scope', 'a'.repeat(64)];
-  assert.equal(auditedWindowsAcpStartup(process.execPath, persistent, cleanEnv), 'builtin-pi');
-  for (const invalid of [
-    [...persistent, '--extension', 'untrusted.js'],
-    [...args, '--session-root', 'relative', '--session-scope', 'a'.repeat(64)],
-    [...args, '--session-root', root, '--session-scope', '../escape'],
-  ])
-    assert.equal(auditedWindowsAcpStartup(process.execPath, invalid, cleanEnv), undefined);
-});
-
-test('Pi initialize completes without launching Pi or using ancestor instructions', windows, () => {
-  const root = mkdtempSync(join(tmpdir(), 'acp-pi-policy-'));
-  try {
-    const cwd = join(root, 'private');
-    mkdirSync(cwd);
-    writeFileSync(join(root, 'AGENTS.md'), 'UNTRUSTED_ANCESTOR_SENTINEL');
-    mkdirSync(join(root, '.agents', 'skills', 'sentinel'), { recursive: true });
-    writeFileSync(join(root, '.agents', 'skills', 'sentinel', 'SKILL.md'), 'UNTRUSTED_ANCESTOR_SENTINEL');
-    // A nonexistent Pi command makes any accidental early launch observable.
-    const output = execFileSync(process.execPath, [bridge, '--pi-command', join(root, 'never-installed-pi.exe')], {
-      cwd,
-      input: `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1 } })}\n`,
-      encoding: 'utf8',
-      timeout: 10_000,
-      windowsHide: true,
-    });
-    const response = JSON.parse(output.trim());
-    assert.equal(response.result.agentInfo.name, 'clowder-pi-bridge');
-    assert.equal(output.includes('UNTRUSTED_ANCESTOR_SENTINEL'), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('cold-start verification fails closed if the admitted startup environment changes', windows, () => {
+test('cold-start verification fails closed if the admitted DSH startup environment changes', windows, (t) => {
+  const entry = process.env.ACP_DSH_AUDITED_ENTRY;
+  if (!entry) return t.skip('requires the audited DSH installation');
+  const dshArgs = [entry, '--profile', 'acp'];
   const root = mkdtempSync(join(tmpdir(), 'acp-policy-recheck-'));
-  const env = { ...cleanEnv };
+  const env = { ...cleanEnv, DSH_HOME: join(root, 'native-home') };
   const previousMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
   process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
   try {
     const context = verifyAcpBootstrap(
-      { projectRoot: root, command: process.execPath, args, poolKey: { projectPath: root, providerProfile: 'pi' } },
-      'pi',
+      {
+        projectRoot: root,
+        command: process.execPath,
+        args: dshArgs,
+        poolKey: { projectPath: root, providerProfile: 'dsh' },
+      },
+      'dsh',
       join(root, 'bootstrap'),
       env,
     );
+    assert.equal(context.isolation, 'dsh-0.2.0-rc.2');
     env.NODE_OPTIONS = '--require unsafe.js';
     assert.throws(() => context.verifyCwd(), /startup.*changed/i);
   } finally {

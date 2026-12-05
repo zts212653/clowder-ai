@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { registerAgentAccessDetectionRoutes } from '../dist/routes/agent-access-detection-routes.js';
+import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
 
 test('only the current registered V2 activation gives discovery an inspect-only grant', async () => {
   const ref = { pluginId: 'local.fixture', contributionId: 'fixture' };
@@ -26,10 +26,10 @@ test('only the current registered V2 activation gives discovery an inspect-only 
   const transportCalls = [];
   const moduleCalls = [];
   const registry = new SessionImplementationRegistry();
-  const access = createAgentAdapterAccess(
+  const access = createAgentAdapterV2Access(
     { readCurrentAuthority: async () => ({ instance }) },
     {
-      agentAdapter: () => declaration,
+      agentAdapterV2: () => declaration,
       operationActivationSignal: () => activation.signal,
       async invoke(_id, action, params, { nativeRuntime, signal }) {
         moduleCalls.push([action, Object.keys(nativeRuntime ?? {})]);
@@ -66,7 +66,6 @@ test('only the current registered V2 activation gives discovery an inspect-only 
   );
 
   assert.deepEqual(await access.detect(ref), { status: 'not-installed' });
-  assert.equal(await access.detectRegistered(ref, new AbortController().signal), undefined);
   const unregister = access.registerSession({ instance }, registry);
   assert.deepEqual(await access.detect(ref), { status: 'ready', version: '1.2.3' });
   assert.deepEqual(await access.describe(ref), { title: 'Fixture' });
@@ -96,19 +95,13 @@ test('only the current registered V2 activation gives discovery an inspect-only 
     ['release', []],
   ]);
 
-  const observed = await access.detectRegistered(ref, signal);
-  assert.equal(observed.binding.lifecycleRevision, instance.lifecycleRevision);
-  assert.deepEqual(observed.candidates, [
-    { id: ref.contributionId, label: 'Fixture', state: { status: 'ready', version: '1.2.3' } },
-  ]);
-
   const inspectionStarted = Promise.withResolvers();
   const lateReady = Promise.withResolvers();
   inspectNative = (signal) => {
     inspectionStarted.resolve(signal);
     return lateReady.promise;
   };
-  const pendingDetection = access.detectRegistered(ref, signal);
+  const pendingDetection = access.detect(ref);
   const inspectionSignal = await inspectionStarted.promise;
   unregister();
   lateReady.resolve({ status: 'ready', version: '9.9.9' });
@@ -128,34 +121,116 @@ test('only the current registered V2 activation gives discovery an inspect-only 
   unregisterSecond();
 });
 
-test('typed detection exposes admitted adapter readiness and refuses unavailable or unregistered split workers', async (t) => {
+test('catalog uses only the current declared V2 transport and releases its open process grant on unregister', async () => {
+  const ref = { pluginId: 'local.catalog-fixture', contributionId: 'catalog-fixture' };
+  const instance = {
+    pluginId: ref.pluginId,
+    pluginInstanceId: 'catalog-fixture',
+    packageDigest: 'catalog-digest',
+    lifecycleRevision: 1,
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+  };
+  const declaration = {
+    protocolVersion: 2,
+    id: ref.contributionId,
+    operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release', 'catalog'],
+  };
+  const activation = new AbortController();
+  const pkg = { instance };
+  const registry = new SessionImplementationRegistry();
+  const started = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const snapshot = {
+    status: 'live',
+    models: [{ value: 'sonnet', label: 'Sonnet', efforts: [{ value: 'high', label: 'high' }] }],
+    defaultModel: 'sonnet',
+    defaultModelSource: 'tool_config',
+  };
+  let hold = false;
+  let startCount = 0;
+  let decline = false;
+  const access = createAgentAdapterV2Access(
+    { readCurrentAuthority: async () => pkg },
+    {
+      agentAdapterV2: () => declaration,
+      operationActivationSignal: () => activation.signal,
+      async invoke(_id, action, params, { nativeRuntime, signal }) {
+        assert.equal(action, 'catalog');
+        assert.deepEqual(params, { requestId: 'fixture-catalog' });
+        assert.deepEqual(Object.keys(nativeRuntime), ['openProcess']);
+        startCount += 1;
+        if (hold) {
+          started.resolve(signal);
+          return finished.promise;
+        }
+        return decline ? { ...snapshot, credential: 'must-not-cross' } : snapshot;
+      },
+    },
+    (_admission, _declaration, invokeModule) => (action, params, signal, hostContext) => {
+      assert.equal(action, 'catalog');
+      assert.deepEqual(params, { model: 'sonnet[1m]' });
+      assert.deepEqual(hostContext, { action: 'catalog', cwd: 'fixture-project', command: 'claude' });
+      return invokeModule(action, { requestId: 'fixture-catalog' }, signal, {
+        inspect: () => assert.fail('No inspection may escape the catalog operation'),
+        openProcess: () => assert.fail('The Worker decided it needs no native process'),
+      });
+    },
+  );
+  const target = { cwd: 'fixture-project', command: 'claude', model: 'sonnet[1m]' };
+  assert.equal(await access.catalogGeneration(ref), undefined);
+  assert.equal(await access.catalog(ref, target), undefined);
+  const unregister = access.registerSession(pkg, registry);
+  const generation = await access.catalogGeneration(ref);
+  assert.ok(generation);
+  assert.equal(await access.catalog(ref, { ...target, generation: 'stale' }), undefined);
+  assert.equal(startCount, 0);
+  assert.deepEqual(await access.catalog(ref, { ...target, generation }), snapshot);
+  decline = true;
+  await assert.rejects(access.catalog(ref, target));
+  decline = false;
+  hold = true;
+  const pending = access.catalog(ref, target);
+  const operationSignal = await started.promise;
+  unregister();
+  finished.resolve(snapshot);
+  await assert.rejects(pending, { code: 'INSTANCE_NOT_RUNNABLE' });
+  assert.equal(operationSignal.aborted, true);
+  assert.equal(await access.catalogGeneration(ref), undefined);
+  assert.equal(await access.catalog(ref, target), undefined);
+  assert.equal(startCount, 3);
+});
+
+test('V2 detection exposes admitted readiness and refuses unavailable or unregistered workers', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
   app.addHook('preHandler', async (request) => {
     request.sessionUserId = request.headers['x-test-session'];
   });
+  const ref = { pluginId: 'local.fixture', contributionId: 'fixture' };
+  const adapterRef = 'plugin:local.fixture/fixture';
   const instance = {
-    pluginId: 'local.fixture',
-    pluginInstanceId: 'instance',
+    pluginId: ref.pluginId,
+    pluginInstanceId: 'fixture-instance',
     packageDigest: 'fixture-digest',
     lifecycleRevision: 1,
     lifecycleState: 'installed',
     activationState: 'enabled',
     runtimeState: 'healthy',
   };
-  let state = { status: 'login-required' };
-  let nativeAvailable = true;
-  let workerCalls = 0;
-  const activation = new AbortController();
   const registry = new SessionImplementationRegistry();
+  const activation = new AbortController();
   const inventory = {
     readCurrentAuthority: async () => ({ instance }),
     snapshot: async () => ({ instances: [instance] }),
   };
-  const access = createAgentAdapterAccess(inventory, {
-    agentAdapter: () => ({
+  let state = { status: 'login-required' };
+  let workerCalls = 0;
+  const access = createAgentAdapterV2Access(inventory, {
+    agentAdapterV2: () => ({
       protocolVersion: 2,
-      id: 'fixture',
+      id: ref.contributionId,
       operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
     }),
     operationActivationSignal: () => activation.signal,
@@ -166,19 +241,11 @@ test('typed detection exposes admitted adapter readiness and refuses unavailable
       return state;
     },
   });
-  registerAgentAccessDetectionRoutes(
-    app,
-    { observe: async () => ({ ownsDesktop: false }) },
-    async () => {
-      if (!nativeAvailable) throw Error('fixture legacy discovery failed');
-      return {
-        runtimes: [{ id: 'legacy', label: 'Legacy', clientId: 'acp', installed: true, models: [] }],
-        authenticationStatus: 'local_checked',
-      };
-    },
-    { inventory, access },
-  );
-  const adapterRef = 'plugin:local.fixture/fixture';
+  registerAgentAccessRoutes(app, {
+    inventory,
+    agentAdaptersV2: access,
+    readCustomAcp: () => [{ id: 'legacy', label: 'Legacy', clientId: 'acp', installed: true, models: [] }],
+  });
   const post = (payload, authenticated = true) =>
     app.inject({
       method: 'POST',
@@ -186,7 +253,6 @@ test('typed detection exposes admitted adapter readiness and refuses unavailable
       headers: authenticated ? { 'x-test-session': 'fixture-user' } : {},
       payload,
     });
-
   assert.equal((await post({}, false)).statusCode, 401);
   assert.equal((await post({ adapterRef: 'invalid' })).statusCode, 400);
   assert.equal((await post({ adapterRef })).statusCode, 503);
@@ -204,17 +270,22 @@ test('typed detection exposes admitted adapter readiness and refuses unavailable
 
   const selected = await post({ adapterRef });
   assert.equal(selected.statusCode, 200);
-  assert.equal(selected.json().adapterOrigin.packageDigest, instance.packageDigest);
+  assert.deepEqual(selected.json().adapterOrigin, {
+    ref: adapterRef,
+    pluginInstanceId: instance.pluginInstanceId,
+    packageDigest: instance.packageDigest,
+    lifecycleRevision: instance.lifecycleRevision,
+  });
   assert.equal(selected.json().candidates[0].state.status, 'login-required');
 
   state = { status: 'unavailable' };
   assert.equal((await post({ adapterRef })).statusCode, 503);
   assert.deepEqual((await post({})).json().partialFailures, [{ id: adapterRef }]);
-  nativeAvailable = false;
-  assert.deepEqual((await post({})).json().readiness, { state: 'failed', action: 'retry' });
-
   unregister();
   assert.equal((await post({ adapterRef })).statusCode, 503);
   instance.activationState = 'disabled';
-  assert.deepEqual((await post({})).json(), { readiness: { state: 'failed', action: 'retry' }, candidates: [] });
+  assert.deepEqual(
+    (await post({})).json().candidates.map(({ id }) => id),
+    ['legacy'],
+  );
 });

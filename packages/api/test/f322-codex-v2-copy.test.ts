@@ -201,124 +201,135 @@ test(
   },
 );
 
-test(
-  'Codex F322 keeps native locator and launch bound to the selected account and live implementation',
-  { skip: process.platform !== 'win32' },
-  async (t) => {
-    const { root, cwd, gateway } = await isolatedGateway();
-    const overrides = {
-      CAT_CAFE_GLOBAL_CONFIG_ROOT: root,
-      CAT_CAFE_CONFIG_ROOT: root,
-      CODEX_HOME: join(root, 'native-home'),
-      HOME: root,
-      USERPROFILE: root,
-    };
-    const previous = Object.keys(overrides).map((key) => [key, process.env[key]] as const);
-    Object.assign(process.env, overrides);
-    t.after(() => {
-      for (const [key, value] of previous) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    });
-    const config = join(root, '.cat-cafe');
-    await mkdir(config);
-    const accountRef = 'synthetic-codex-gateway';
-    await writeFile(
-      join(config, 'accounts.json'),
-      JSON.stringify({ [accountRef]: { clientId: 'openai', authType: 'api_key', baseUrl: gateway.baseUrl } }),
-    );
-    await writeFile(join(config, 'credentials.json'), JSON.stringify({ [accountRef]: { apiKey: gateway.apiKey } }));
-    const catId = createCatId('codex-f322-orchestration');
-    const catConfig = {
-      id: catId,
-      provider: 'openai',
-      clientId: 'openai',
-      carrier: 'app_server',
-      configurationSource: 'managed_account',
-      accountBindingMode: 'override',
-      accountRef,
-      agentProvider: codexV2F322RoleRef,
-    } as CatConfig;
-    catRegistry.register(catId, catConfig);
-    const profile = resolveByAccountRef(root, accountRef);
-    assert.ok(profile?.baseUrl);
-    const descriptor = resolveCodexAccountLaunch(profile, { cwd });
-    const implementation = { key: codexV2F322RoleRef, generation: 'installed-fixture' };
-    const facts = {
-      catConfig,
-      projectRoot: root,
-      workspace: { usesDefaultWorkspace: false, workingDirectory: cwd, workingProjectRoot: cwd },
-      resolvedAccount: profile,
-      codexAccountLaunch: descriptor,
-      executionAccount: codexExecutionAccountSnapshot(profile, descriptor),
-      implementation,
-    };
-    const binding = { ...facts, hostExecutionBoundary: captureHostExecutionBoundary(facts, 'app_server') };
-    const sessionId = '01a2396e-b56f-7602-9f56-e9267dd2b966';
-    const legacyHome = resolveCodexApiExecutionHome(descriptor, profile.baseUrl, cwd, {});
-    const source = join(legacyHome, 'sessions', '2026', '12', '03', `rollout-2026-12-03T09-00-00-${sessionId}.jsonl`);
-    await mkdir(dirname(source), { recursive: true });
-    await mkdir(join(legacyHome, 'thread-writer-locks'));
-    await writeFile(join(legacyHome, 'thread-writer-locks', '.coordination.lock'), '', { flag: 'wx' });
-    const transcript = `${JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd, model_provider: 'custom' } })}\n`;
-    await writeFile(source, transcript, { flag: 'wx' });
-    const permitted = resolveCodexV2F322Gateway(binding, sessionId);
-    const metadata = await inspectCodexV2LegacyLocalSession(permitted, sessionId);
-    await assert.rejects(
-      prepareCodexV2F322Import(binding, JSON.parse(JSON.stringify(metadata)), () => implementation),
-      /no admitted execution scope/,
-    );
-    let current = { ...implementation, generation: 'replaced-fixture' };
-    const offer = await prepareCodexV2F322Import(binding, metadata, () => current);
-    assert.ok('prepareNativeHistory' in offer);
-    const record = new SessionChainStore().create({
-      catId,
-      threadId: 'thread-fixture',
-      userId: 'owner-fixture',
-      cliSessionId: sessionId,
-    });
-    await assert.rejects(
-      offer.prepareNativeHistory(record, async () => {}),
-      /adapter changed/,
-    );
-    current = implementation;
-    await offer.prepareNativeHistory(record, async () => {});
-    const home = await createPrivateCodexV2Home(cwd, resolveCodexV2F322Gateway(binding, record.id), 'custom');
-    assert.equal(await readFile(join(home, 'sessions', '2026', '12', '03', basename(source)), 'utf8'), transcript);
-    assert.equal(await readFile(source, 'utf8'), transcript);
+for (const roleRef of [codexV2F322RoleRef, 'plugin:official.agent-codex/codex-app-server']) {
+  test(
+    `Codex F322 keeps native locator and launch bound to the selected account and live implementation (${roleRef})`,
+    { skip: process.platform !== 'win32' },
+    async (t) => {
+      const { root, cwd, gateway } = await isolatedGateway();
+      const overrides = {
+        CAT_CAFE_GLOBAL_CONFIG_ROOT: root,
+        CAT_CAFE_CONFIG_ROOT: root,
+        CODEX_HOME: join(root, 'native-home'),
+        HOME: root,
+        USERPROFILE: root,
+      };
+      const previous = Object.keys(overrides).map((key) => [key, process.env[key]] as const);
+      Object.assign(process.env, overrides);
+      t.after(() => {
+        for (const [key, value] of previous) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      });
+      const config = join(root, '.cat-cafe');
+      await mkdir(config);
+      const accountRef = 'synthetic-codex-gateway';
+      await writeFile(
+        join(config, 'accounts.json'),
+        JSON.stringify({ [accountRef]: { clientId: 'openai', authType: 'api_key', baseUrl: gateway.baseUrl } }),
+      );
+      await writeFile(join(config, 'credentials.json'), JSON.stringify({ [accountRef]: { apiKey: gateway.apiKey } }));
+      const catId = createCatId(roleRef === codexV2F322RoleRef ? 'codex-f322-legacy' : 'codex-f322-official');
+      const catConfig = {
+        id: catId,
+        provider: 'openai',
+        clientId: 'openai',
+        carrier: 'app_server',
+        configurationSource: 'managed_account',
+        accountBindingMode: 'override',
+        accountRef,
+        agentProvider: roleRef,
+      } as CatConfig;
+      catRegistry.register(catId, catConfig);
+      const profile = resolveByAccountRef(root, accountRef);
+      assert.ok(profile?.baseUrl);
+      const descriptor = resolveCodexAccountLaunch(profile, { cwd });
+      const implementation = { key: roleRef, generation: 'installed-fixture' };
+      const facts = {
+        catConfig,
+        projectRoot: root,
+        workspace: { usesDefaultWorkspace: false, workingDirectory: cwd, workingProjectRoot: cwd },
+        resolvedAccount: profile,
+        codexAccountLaunch: descriptor,
+        executionAccount: codexExecutionAccountSnapshot(profile, descriptor),
+        implementation,
+      };
+      const binding = { ...facts, hostExecutionBoundary: captureHostExecutionBoundary(facts, 'app_server') };
+      const sessionId = '01a2396e-b56f-7602-9f56-e9267dd2b966';
+      const legacyHome = resolveCodexApiExecutionHome(descriptor, profile.baseUrl, cwd, {});
+      const source = join(legacyHome, 'sessions', '2026', '12', '03', `rollout-2026-12-03T09-00-00-${sessionId}.jsonl`);
+      await mkdir(dirname(source), { recursive: true });
+      await mkdir(join(legacyHome, 'thread-writer-locks'));
+      await writeFile(join(legacyHome, 'thread-writer-locks', '.coordination.lock'), '', { flag: 'wx' });
+      const transcript = `${JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd, model_provider: 'custom' } })}\n`;
+      await writeFile(source, transcript, { flag: 'wx' });
+      const permitted = resolveCodexV2F322Gateway(binding, sessionId);
+      const metadata = await inspectCodexV2LegacyLocalSession(permitted, sessionId);
+      const replacedBinding = {
+        ...binding,
+        catConfig: { ...catConfig, carrier: 'cli' as const, agentProvider: 'plugin:official.agent-codex/codex' },
+        implementation: { ...implementation, key: 'plugin:official.agent-codex/codex' },
+      };
+      await assert.rejects(
+        prepareCodexV2F322Import(replacedBinding, metadata, () => replacedBinding.implementation),
+        /import role changed/,
+      );
+      await assert.rejects(
+        prepareCodexV2F322Import(binding, JSON.parse(JSON.stringify(metadata)), () => implementation),
+        /no admitted execution scope/,
+      );
+      let current = { ...implementation, generation: 'replaced-fixture' };
+      const offer = await prepareCodexV2F322Import(binding, metadata, () => current);
+      assert.ok('prepareNativeHistory' in offer);
+      const record = new SessionChainStore().create({
+        catId,
+        threadId: 'thread-fixture',
+        userId: 'owner-fixture',
+        cliSessionId: sessionId,
+      });
+      await assert.rejects(
+        offer.prepareNativeHistory(record, async () => {}),
+        /adapter changed/,
+      );
+      current = implementation;
+      await offer.prepareNativeHistory(record, async () => {});
+      const home = await createPrivateCodexV2Home(cwd, resolveCodexV2F322Gateway(binding, record.id), 'custom');
+      assert.equal(await readFile(join(home, 'sessions', '2026', '12', '03', basename(source)), 'utf8'), transcript);
+      assert.equal(await readFile(source, 'utf8'), transcript);
 
-    const approved = binding.hostExecutionBoundary;
-    const completedImport = {
-      cliSessionId: sessionId,
-      clientId: 'openai' as const,
-      firstPrompt: metadata.firstPrompt,
-      projectPath: cwd,
-      lastActivityAt: metadata.lastActivityAt,
-      importedAt: Date.now(),
-    };
-    assert.equal(resolveCodexImportedHistory(record, approved, sessionId), undefined);
-    for (const oldBoundary of [
-      undefined,
-      { ...approved, implementationKey: 'builtin:openai/app_server' },
-      { ...approved, accountRef: 'other-previous-account' },
-    ]) {
+      const approved = binding.hostExecutionBoundary;
+      const completedImport = {
+        cliSessionId: sessionId,
+        clientId: 'openai' as const,
+        firstPrompt: metadata.firstPrompt,
+        projectPath: cwd,
+        lastActivityAt: metadata.lastActivityAt,
+        importedAt: Date.now(),
+      };
+      assert.equal(resolveCodexImportedHistory(record, approved, sessionId), undefined);
+      for (const oldBoundary of [
+        undefined,
+        { ...approved, implementationKey: 'builtin:openai/app_server' },
+        { ...approved, accountRef: 'other-previous-account' },
+      ]) {
+        assert.deepEqual(
+          resolveCodexImportedHistory(
+            { externalImport: completedImport, hostExecutionBoundary: oldBoundary },
+            approved,
+            sessionId,
+          ),
+          { nativeSessionId: sessionId, published: false },
+        );
+      }
       assert.deepEqual(
         resolveCodexImportedHistory(
-          { externalImport: completedImport, hostExecutionBoundary: oldBoundary },
+          { externalImport: completedImport, hostExecutionBoundary: approved },
           approved,
           sessionId,
         ),
-        { nativeSessionId: sessionId, published: false },
+        { nativeSessionId: sessionId, published: true },
       );
-    }
-    assert.deepEqual(
-      resolveCodexImportedHistory(
-        { externalImport: completedImport, hostExecutionBoundary: approved },
-        approved,
-        sessionId,
-      ),
-      { nativeSessionId: sessionId, published: true },
-    );
-  },
-);
+    },
+  );
+}

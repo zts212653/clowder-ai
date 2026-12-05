@@ -87,6 +87,7 @@ import {
   turnCustodySourceSemantic,
 } from '../../../../../infrastructure/telemetry/turn-custody-shadow-telemetry.js';
 import { detectUserMention } from '../../../../../routes/user-mention.js';
+import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import type { IBallCustodyIngest } from '../../../../ball-custody/BallCustodyIngest.js';
 import {
@@ -204,7 +205,6 @@ import { recordTurnOutputVerdict, requireTurnOutputAllowed } from '../invocation
 import { responseProducers } from '../invocation/response-producer-registry.js';
 import { resolveManagedSessionPolicySnapshot } from '../invocation/session-policy-snapshot.js';
 import { settleChildResponse } from '../invocation/settle-child-response.js';
-import { resolveDefaultClaudeMcpServerPath } from '../providers/ClaudeAgentService.js';
 import {
   AgentServiceUnavailableError,
   ExecutionAdmissionConflict,
@@ -540,7 +540,7 @@ export async function* routeSerial(
   const sameRouteOutputMessageIds = new Set<string>();
   const thinkingMode = options.thinkingMode ?? 'play';
   // P2-3 fix: also consider default MCP server path (ClaudeAgentService has fallback resolution)
-  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
   const incrementalMode = Boolean(currentUserMessageId && deps.deliveryCursorStore);
 
   // The route worklist contains only this admitted batch. Downstream A2A work is

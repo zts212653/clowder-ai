@@ -21,7 +21,13 @@ for (const client of clients) {
     assert.equal(result.library.configurationKey, 'connection');
     assert.equal(result.library.defaultClient.id, client.id);
     assert.deepEqual(result.library.clients, [
-      { id: client.id, name: client.id, ref: `plugin:${client.pluginId}/${client.id}`, available: true },
+      {
+        id: client.id,
+        name: client.id,
+        ref: `plugin:${client.pluginId}/${client.id}`,
+        protocolVersion: 1,
+        available: true,
+      },
     ]);
     const local = await f.run(entry, 'local');
     assert.equal(local.status, 201, JSON.stringify(local.body));

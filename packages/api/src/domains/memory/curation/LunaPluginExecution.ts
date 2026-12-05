@@ -10,6 +10,7 @@ import {
 } from '../../../utils/windows-provider-host.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions } from '../../cats/services/types.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import { memoryOperationsThreadId } from '../MemoryOperationsThread.js';
 import { lunaReadOnlyToolPolicy } from './LunaNativeRun.js';
 
@@ -83,7 +84,10 @@ export async function* invokeLunaPlugin(
   let disconnect: ReturnType<typeof addAbortListener> | undefined;
   try {
     options.signal?.throwIfAborted();
-    scope = await (background.createJob ?? createWindowsProviderHostScope)({ execution: audit });
+    const createScope =
+      background.createJob ??
+      (process.platform === 'win32' ? createWindowsProviderHostScope : createUnixProviderHostScope);
+    scope = await createScope({ execution: audit });
     const job = scope;
     if (options.signal) disconnect = addAbortListener(options.signal, () => void job.close().catch(() => undefined));
     await assertBindingCurrent();

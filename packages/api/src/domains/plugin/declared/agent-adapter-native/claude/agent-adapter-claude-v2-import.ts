@@ -1,0 +1,199 @@
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { copyFile, link, lstat, realpath, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { isLocalSessionId, type SessionRecord } from '@cat-cafe/shared';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import type {
+  captureImportedSessionBinding,
+  ImportedSessionPreparation,
+} from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
+import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
+import {
+  type ClaudeInspectedLocalSession,
+  claudeInspectedTranscript,
+  hasClaudeRegisteredSessionWriter,
+} from '../../../../cats/services/session/import/LocalSessionInspection.js';
+import type { LocalSessionMetadata } from '../../../../cats/services/types.js';
+import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
+import {
+  assertClaudeV2ImportRoleCurrent,
+  claudeV2CanaryRoleRef,
+  hasClaudeSdkBinding,
+  prepareClaudeV2ImportDestination,
+} from './agent-adapter-claude-v2-process.js';
+
+const copyScript = [
+  "$ErrorActionPreference = 'Stop'",
+  'try {',
+  '  $source = [IO.File]::Open($env:CLOWDER_CLAUDE_IMPORT_SOURCE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)',
+  '} catch {',
+  '  $cause = $_.Exception.GetBaseException()',
+  '  if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -eq 32) { exit 32 }',
+  '  throw',
+  '}',
+  'try {',
+  '  $target = [IO.File]::Open($env:CLOWDER_CLAUDE_IMPORT_STAGING, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)',
+  '  try { $source.CopyTo($target); $target.Flush($true) } finally { $target.Dispose() }',
+  '} finally { $source.Dispose() }',
+].join('\n');
+const execFileAsync = promisify(execFile);
+
+function activeWriter(): never {
+  throw Object.assign(new Error('This session is running in Claude Code'), { code: 'SESSION_ACTIVE_WRITER' });
+}
+
+async function sourceIdentity(path: string) {
+  const entry = await lstat(path, { bigint: true });
+  if (!entry.isFile() || !pathsEqual(await realpath(path), path)) throw new Error('Transcript path is unsafe');
+  return [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join('/');
+}
+
+async function verifyExistingSnapshot(staging: string, destination: string, allowAppendedTurns: boolean) {
+  const identity = await sourceIdentity(destination);
+  const length = (await lstat(staging)).size;
+  const destinationSize = (await lstat(destination)).size;
+  if (length === 0 || destinationSize < length || (!allowAppendedTurns && destinationSize !== length))
+    throw new Error('Existing private session does not match the authorized snapshot');
+  const digest = async (path: string) => {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path, { end: length - 1 })) hash.update(chunk);
+    return hash.digest('hex');
+  };
+  const [source, target] = await Promise.all([digest(staging), digest(destination)]);
+  if (source !== target || (await sourceIdentity(destination)) !== identity)
+    throw new Error('Existing private session does not match the authorized snapshot');
+}
+
+/** Copy through a read handle that disallows writes and deletes, then publish without replacing a destination. */
+export async function publishClaudeV2Snapshot(
+  source: string,
+  destination: string,
+  assertCurrent: () => Promise<void>,
+  existing?: 'exact' | 'appended',
+) {
+  const staging = join(dirname(destination), `.clowder-import-${randomUUID()}.tmp`);
+  try {
+    if (process.platform === 'win32') {
+      const powershell = join(
+        process.env.SystemRoot ?? 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe',
+      );
+      await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-Command', copyScript], {
+        env: { ...process.env, CLOWDER_CLAUDE_IMPORT_SOURCE: source, CLOWDER_CLAUDE_IMPORT_STAGING: staging },
+        timeout: 30_000,
+        maxBuffer: 65_536,
+        windowsHide: true,
+      }).catch((error: NodeJS.ErrnoException) => {
+        if (Number(error.code) === 32) activeWriter();
+        throw new Error('Could not snapshot the original Claude transcript');
+      });
+    } else {
+      await copyFile(source, staging).catch(() => {
+        throw new Error('Could not snapshot the original Claude transcript');
+      });
+    }
+    await assertCurrent();
+    if (existing === 'appended') {
+      await verifyExistingSnapshot(staging, destination, true);
+      await assertCurrent();
+      return;
+    }
+    // A link on the same filesystem creates the final name atomically and fails if it exists.
+    await link(staging, destination).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST' || !existing) throw error;
+      await verifyExistingSnapshot(staging, destination, false);
+      await assertCurrent();
+    });
+  } finally {
+    await unlink(staging).catch(() => {});
+  }
+}
+
+type ImportBinding = Awaited<ReturnType<typeof captureImportedSessionBinding>>;
+
+/** Called only during the owner-authorized F322 bind request, never from normal resume. */
+export async function prepareClaudeV2LocalImport(
+  binding: ImportBinding,
+  metadata: LocalSessionMetadata,
+  readCurrentImplementation: () => ImportBinding['implementation'],
+): Promise<ImportedSessionPreparation> {
+  const { catConfig, executionAccount, executionPreferences, implementation, workspace, projectRoot } = binding;
+  const boundary = binding.hostExecutionBoundary;
+  if (metadata.clientId !== 'anthropic' || !catConfig || !hasClaudeSdkBinding(catConfig)) return boundary;
+  const { sessionId } = metadata;
+  const inspected = (metadata as Partial<ClaudeInspectedLocalSession>)[claudeInspectedTranscript];
+  const cwd = workspace.workingDirectory;
+  const model = executionPreferences?.model;
+  if (
+    !implementation ||
+    !matchesRuntimeOfficialAgentProvider(implementation.key, claudeV2CanaryRoleRef) ||
+    !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, claudeV2CanaryRoleRef) ||
+    !executionAccount ||
+    boundary.accountRef !== executionAccount.accountRef ||
+    !cwd ||
+    !model ||
+    !inspected ||
+    !isLocalSessionId('anthropic', sessionId)
+  )
+    throw new Error('Claude import has no admitted execution scope');
+  const physicalCwd = await realpath(cwd);
+  if (
+    !pathsEqual(await realpath(metadata.projectPath), physicalCwd) ||
+    !pathsEqual(await realpath(inspected.cwd), physicalCwd)
+  )
+    throw new Error('Claude import workspace changed');
+  const legacyRoot = await realpath(inspected.root);
+  const source = claudeSessionTranscriptPath(legacyRoot, inspected.cwd, sessionId);
+  const identity = await sourceIdentity(source);
+
+  return {
+    boundary,
+    async prepareNativeHistory(record: SessionRecord, assertOwner: () => Promise<void>) {
+      if (record.catId !== catConfig.id || record.cliSessionId !== sessionId)
+        throw new Error('Claude import no longer owns the selected native session');
+      const scope = {
+        catId: catConfig.id,
+        durableSessionId: record.id,
+        invocationId: record.id,
+        projectRoot,
+        cwd,
+        executionAccount,
+        model,
+        resumeNativeSessionId: sessionId,
+        unsupportedFeatures: false,
+      };
+      const assertCurrent = async () => {
+        await assertOwner();
+        const current = readCurrentImplementation();
+        if (current?.key !== implementation.key || current.generation !== implementation.generation)
+          throw new Error('Claude import session adapter changed');
+        assertClaudeV2ImportRoleCurrent(scope);
+        if (!pathsEqual(await realpath(cwd), physicalCwd) || !pathsEqual(await realpath(inspected.cwd), physicalCwd))
+          throw new Error('Claude import workspace changed');
+      };
+      await assertCurrent();
+      if (await hasClaudeRegisteredSessionWriter(legacyRoot, sessionId)) activeWriter();
+      if ((await sourceIdentity(source)) !== identity) throw new Error('Original transcript changed');
+      const destination = await prepareClaudeV2ImportDestination(scope, physicalCwd, sessionId);
+      const existing =
+        record.externalImport?.cliSessionId === sessionId &&
+        record.externalImport.clientId === 'anthropic' &&
+        pathsEqual(record.externalImport.projectPath, physicalCwd);
+      await publishClaudeV2Snapshot(
+        source,
+        destination,
+        async () => {
+          if ((await sourceIdentity(source)) !== identity) throw new Error('Original transcript changed');
+          await assertCurrent();
+        },
+        existing ? 'appended' : 'exact',
+      );
+    },
+  };
+}

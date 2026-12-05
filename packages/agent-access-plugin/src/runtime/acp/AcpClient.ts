@@ -29,7 +29,6 @@ import {
   parseDshTurnSteerResult,
 } from './dsh/dsh-turn-protocol.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
-import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from './pi-bridge-contract.js';
 import type {
   AcpAgentRequest,
   AcpContentBlock,
@@ -76,12 +75,6 @@ export type AcpPermissionHandler = (
   respond: (result: { optionId: string } | { cancelled: true }) => void,
   options?: { signal?: AbortSignal },
 ) => void | Promise<void>;
-
-/**
- * Callback for agent-initiated session-scoped requests (e.g. iCode `_chrys/request_input`).
- * Return value is written back verbatim as the JSON-RPC result.
- */
-export type AcpSessionRequestHandler = (req: AcpAgentRequest) => Promise<Record<string, unknown>>;
 
 export interface AcpClientConfig {
   /** CLI command (e.g. 'gemini') */
@@ -332,12 +325,6 @@ export class AcpClient {
    * could be reused while the old request is unresolved.
    */
   private readonly sessionPromptPendingIds = new Map<string, string>();
-  /**
-   * Session-scoped handlers for agent-initiated requests (iCode `_chrys/request_input`).
-   * Keyed by sessionId so a request is only answerable while that session is
-   * actively driven by us; clearing the entry invalidates late requests.
-   */
-  private readonly sessionRequestHandlers = new Map<string, AcpSessionRequestHandler>();
   /** Client-level capacity signal — always captured regardless of listeners.
    *  Fallback for delayed stderr arriving after invoke listener is removed. */
   private _recentCapacitySignal: AcpCapacitySignal | null = null;
@@ -543,14 +530,6 @@ export class AcpClient {
       cwd: effectiveCwd,
       mcpServers: compatible,
       ...(meta ? { _meta: meta } : {}),
-    }).catch((error: unknown) => {
-      if (
-        this.initResult?.agentInfo?.name === PI_BRIDGE_NAME &&
-        error instanceof AcpProtocolError &&
-        error.code === PI_SESSION_BINDING_ERROR
-      )
-        throw new AcpSessionBindingError(error.message, { cause: error });
-      throw error;
     });
     this.platform.log.info(
       { sessionId, durationMs: Date.now() - t0, hasResult: !!resp.result },
@@ -662,20 +641,6 @@ export class AcpClient {
       { sessionId: trimmedSessionId, durationMs: Date.now() - t0 },
       'ACP session/set_model: response received',
     );
-  }
-
-  /**
-   * Register (or clear) the handler for agent-initiated session-scoped
-   * requests such as iCode `_chrys/request_input`. Requests for sessions
-   * without a handler are answered with an honest JSON-RPC error instead of
-   * being silently dropped or auto-answered.
-   */
-  setSessionRequestHandler(sessionId: string, handler: AcpSessionRequestHandler | undefined): void {
-    if (handler === undefined) {
-      this.sessionRequestHandlers.delete(sessionId);
-    } else {
-      this.sessionRequestHandlers.set(sessionId, handler);
-    }
   }
 
   /**
@@ -1087,7 +1052,7 @@ export class AcpClient {
     if (this.child?.pid !== undefined && !this.exited)
       await this.child.shutdown(
         this.config.stdinShutdownGraceMs ?? ACP_CHILD_SHUTDOWN_GRACE_MS,
-        this.config.stdinShutdownGraceMs !== undefined || this.initResult?.agentInfo?.name === PI_BRIDGE_NAME,
+        this.config.stdinShutdownGraceMs !== undefined,
       );
   }
 
@@ -1384,8 +1349,6 @@ export class AcpClient {
           this.child?.write(`${JSON.stringify(response)}\n`);
         },
       }).catch((error: unknown) => this.platform.log.warn({ error }, 'ACP permission response failed'));
-    } else if (req.method === ACP_METHODS.chrysRequestInput) {
-      this.handleChrysRequestInput(req);
     } else {
       // Unknown agent request — respond with method not found
       this.platform.log.warn('Unhandled agent request: %s', req.method);
@@ -1396,56 +1359,6 @@ export class AcpClient {
       };
       this.child?.write(JSON.stringify(response) + '\n');
     }
-  }
-
-  /** Write a JSON-RPC response to the agent, tolerating a dead/destroyed pipe. */
-  private writeAgentResponse(response: Record<string, unknown>): void {
-    if (!this.child?.isWritable()) {
-      this.platform.log.warn(
-        { id: response['id'] },
-        'ACP client dropped a response: agent stdin is no longer writable',
-      );
-      return;
-    }
-    this.child.write(JSON.stringify(response) + '\n');
-  }
-
-  /** Dispatch `_chrys/request_input` to the session-scoped handler, if any. */
-  private handleChrysRequestInput(req: AcpAgentRequest): void {
-    const params = (req.params ?? {}) as { sessionId?: string };
-    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
-    const handler = sessionId ? this.sessionRequestHandlers.get(sessionId) : undefined;
-
-    if (!handler) {
-      this.platform.log.warn(
-        { method: req.method, id: req.id, sessionId: sessionId || null },
-        'ACP request_input: no handler registered for session — answering with error',
-      );
-      const response = {
-        jsonrpc: '2.0' as const,
-        id: req.id,
-        error: { code: -32603, message: `No request handler for session ${sessionId || '<missing>'}` },
-      };
-      this.writeAgentResponse(response);
-      return;
-    }
-
-    void (async () => {
-      try {
-        const result = await handler(req);
-        const response = { jsonrpc: '2.0' as const, id: req.id, result };
-        this.writeAgentResponse(response);
-        this.platform.log.debug({ id: req.id, sessionId }, 'ACP request_input: answered');
-      } catch (err) {
-        this.platform.log.error('request_input handler threw: %s', (err as Error).message);
-        const response = {
-          jsonrpc: '2.0' as const,
-          id: req.id,
-          error: { code: -32603, message: `request_input handler error: ${(err as Error).message}` },
-        };
-        this.writeAgentResponse(response);
-      }
-    })();
   }
 
   private rejectAllPending(error: Error): void {

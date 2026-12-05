@@ -1,16 +1,25 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { getResolvedCats } from '../config/resolved-cats.js';
 import { AuditEventTypes, getEventAuditLog } from '../domains/cats/services/orchestration/EventAuditLog.js';
-import { dshDesktopAdapterRef, type OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
+import type { createAgentAdapterV2Discovery } from '../domains/plugin/declared/agent-adapter/agent-adapter-v2-discovery.js';
+import { dshDesktopAdapterRef, officialDshClient } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveDshDesktopHome } from '../utils/dsh-desktop-launch.js';
 import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
+import type { registerAgentAccessRoutes } from './agent-access-routes.js';
 import { type DshDesktopSource, prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
 import { type DshSetupLaunch, resolveDshSetupLaunch } from './dsh-setup-launch.js';
-import { type PreparedDshSetup, prepareDshSetup, readDshSetup, testDshSetup } from './dsh-setup-service.js';
+import {
+  type PreparedDshSetup,
+  prepareDshSetup,
+  type RunDshConnection,
+  readDshSetup,
+  runDshSetupConnection,
+  testDshSetup,
+} from './dsh-setup-service.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
 import { requestLifetime } from './plugin/plugin-webhook-forwarding-routes.js';
 
@@ -37,51 +46,60 @@ const preferences = z.object({
   effort: z.string().min(1).max(160).optional(),
 });
 const test = preferences.extend({ id: z.string().uuid() }).strict();
-async function desktopSourceFor(id: string): Promise<DshDesktopSource> {
-  const cwd = resolveActiveProjectRoot();
-  const runtime = (await discoverNativeRuntimes(cwd)).runtimes.find((item) => item.id === id);
-  if (!runtime?.installed || !('dshDesktop' in runtime) || !runtime.dshDesktop || !runtime.command)
-    throw Error('dsh_setup_custom_startup');
-  return { command: runtime.command, cwd, ...(await resolveDshDesktopHome(runtime.command)) };
-}
+type DshSetupRequest = {
+  request: FastifyRequest;
+  reply: FastifyReply;
+  operator: string;
+  signal: AbortSignal;
+  generation?: string;
+};
 
-async function launchFor(id: string) {
-  const root = resolveActiveProjectRoot();
-  const runtime = (await discoverNativeRuntimes(root)).runtimes.find((item) => item.id === id);
-  if (!runtime?.installed || !('acp' in runtime) || !runtime.acp || runtime.acp.transport === 'httpstream')
-    throw Error('dsh_setup_custom_startup');
-  return resolveDshSetupLaunch(runtime.acp.command, runtime.acp.startupArgs, root);
-}
-
-const inspect = selection.extend({
-  savedModel: z.union([z.string().max(512), z.tuple([z.string().max(256), z.string().max(512)])]).optional(),
-});
-
-interface DshSetupRouteOptions {
-  adapter?: () => OfficialDshAdapter;
+export interface DshSetupRouteOptions {
   readDesktop?: typeof readDshDesktopSetup;
   prepareDesktop?: typeof prepareDshDesktopSetup;
+  readAdapterModelCatalog?: ReturnType<typeof createAgentAdapterV2Discovery>['modelCatalog'];
   resolveLaunch?: (id: string) => DshSetupLaunch | Promise<DshSetupLaunch>;
   resolveDesktopLaunch?: (id: string) => DshDesktopSource | Promise<DshDesktopSource>;
   audit?: (target: string, owner: string) => Promise<unknown>;
+  runConnection?: RunDshConnection;
+  readConnectionGeneration?: () => Promise<string | undefined>;
+  readDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
+  readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
+  dshDesktopOnboardingOwned?: () => Promise<boolean>;
 }
 export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRouteOptions = {}) {
-  const resolveLaunch = options.resolveLaunch ?? launchFor;
-  const readDesktop = options.readDesktop ?? readDshDesktopSetup;
-  const prepareDesktop = options.prepareDesktop ?? prepareDshDesktopSetup;
-  async function resolveDesktop(runtimeId: string, signal: AbortSignal) {
-    if (!runtimeId.startsWith('plugin:'))
-      return { source: await (options.resolveDesktopLaunch ?? desktopSourceFor)(runtimeId) };
-    if (runtimeId !== dshDesktopAdapterRef) throw Error('dsh_setup_custom_startup');
-    const adapter = await options.adapter?.().observe(signal);
-    if (!adapter?.candidate) throw Error('dsh_setup_custom_startup');
-    const command = adapter.candidate.command;
-    const source = options.resolveDesktopLaunch
-      ? await options.resolveDesktopLaunch(runtimeId)
-      : { command, cwd: resolveActiveProjectRoot(), ...(await resolveDshDesktopHome(command)) };
-    if (source.command !== command || !(await adapter.isCurrent())) throw Error('dsh_setup_changed');
-    return { source, adapter };
+  async function runtimeFor(id: string, root: string, context: DshSetupRequest) {
+    if (!options.readDetection) return (await discoverNativeRuntimes(root)).runtimes.find((item) => item.id === id);
+    const detected = await options.readDetection(context.request, context.reply, context.operator, {}, root);
+    if (detected.readiness.state !== 'ready') throw Error('dsh_setup_unavailable');
+    return detected.candidates.find((item) => item.id === id);
   }
+  const resolveLaunch =
+    options.resolveLaunch ??
+    (async (id: string, context: DshSetupRequest) => {
+      const root = resolveActiveProjectRoot();
+      const runtime = await runtimeFor(id, root, context);
+      if (!runtime?.installed || !('acp' in runtime) || !runtime.acp || runtime.acp.transport === 'httpstream')
+        throw Error('dsh_setup_custom_startup');
+      return resolveDshSetupLaunch(runtime.acp.command, runtime.acp.startupArgs, root);
+    });
+  const resolveDesktop = async (id: string, context: DshSetupRequest): Promise<DshDesktopSource> => {
+    const adapter = id.startsWith('plugin:');
+    if (adapter && id !== dshDesktopAdapterRef) throw Error('dsh_setup_custom_startup');
+    if (!adapter && options.resolveDesktopLaunch) return options.resolveDesktopLaunch(id);
+    const cwd = resolveActiveProjectRoot();
+    const runtime = adapter
+      ? await options.readDshAdapterDesktop?.(context.request, context.reply, id)
+      : await runtimeFor(id, cwd, context);
+    if (!runtime?.installed || !('dshDesktop' in runtime) || !runtime.dshDesktop || !runtime.command)
+      throw Error('dsh_setup_custom_startup');
+    if (options.resolveDesktopLaunch) {
+      const source = await options.resolveDesktopLaunch(id);
+      if (source.command !== runtime.command) throw Error('dsh_setup_custom_startup');
+      return source;
+    }
+    return { command: runtime.command, cwd, ...(await resolveDshDesktopHome(runtime.command)) };
+  };
   const audit =
     options.audit ??
     ((target: string, owner: string) =>
@@ -89,15 +107,18 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
         type: AuditEventTypes.CONFIG_UPDATED,
         data: { target, operator: owner },
       }));
-  const receipts = new Map<
-    string,
-    { owner: string; at: number; value: PreparedDshSetup; adapterCurrent?: () => Promise<boolean> }
-  >();
+  const receipts = new Map<string, { owner: string; at: number; value: PreparedDshSetup; generation?: string }>();
+  const assertCurrent = async ({ signal, generation }: DshSetupRequest) => {
+    signal.throwIfAborted();
+    if (options.readConnectionGeneration && (await options.readConnectionGeneration()) !== generation)
+      throw Error('dsh_setup_changed');
+    signal.throwIfAborted();
+  };
   let busy = false;
   function route<T>(
     action: string,
     schema: z.ZodType<T>,
-    handler: (data: T, owner: string, signal: AbortSignal) => Promise<unknown>,
+    handler: (data: T, context: DshSetupRequest) => Promise<unknown>,
   ) {
     app.post(`/api/cats/dsh-setup/${action}`, async (request, reply) => {
       if (!isDirectLoopbackRequest(request)) return reply.code(403).send({ error: 'dsh_setup_local_only' });
@@ -109,8 +130,16 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       busy = true;
       const lifetime = requestLifetime(request, reply);
       try {
+        const generation = await options.readConnectionGeneration?.();
+        if (options.readConnectionGeneration && !generation) throw Error('dsh_setup_unavailable');
         for (const [id, receipt] of receipts) if (Date.now() - receipt.at > 10 * 60_000) receipts.delete(id);
-        return await handler(parsed.data, owner.userId, lifetime.signal);
+        return await handler(parsed.data, {
+          request,
+          reply,
+          operator: owner.userId,
+          signal: lifetime.signal,
+          generation,
+        });
       } catch (error) {
         const code =
           error instanceof Error && /^dsh_[a-z_]+$/.test(error.message) ? error.message : 'dsh_setup_unavailable';
@@ -122,59 +151,74 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       }
     });
   }
-  route('inspect', inspect, async (data, _owner, signal) => {
-    if (data.sourceProfile !== undefined)
-      return (await readDshSetup(await resolveLaunch(data.runtimeId), data.sourceProfile)).view;
-    const { source, adapter } = await resolveDesktop(data.runtimeId, signal);
-    const { view } = await readDesktop(source);
-    if (!adapter) return view;
-    signal.throwIfAborted();
-    if (!(await adapter.isCurrent())) throw Error('dsh_setup_changed');
+  const inspect = selection.extend({
+    savedModel: z.union([z.string().max(512), z.tuple([z.string().max(256), z.string().max(512)])]).optional(),
+  });
+  route('inspect', inspect, async (data, context) => {
+    if (data.sourceProfile !== undefined) {
+      const launch = await resolveLaunch(data.runtimeId, context);
+      await assertCurrent(context);
+      const { view } = await readDshSetup(launch, data.sourceProfile);
+      await assertCurrent(context);
+      return view;
+    }
+    const desktop = await resolveDesktop(data.runtimeId, context);
+    await assertCurrent(context);
+    const { view } = await (options.readDesktop ?? readDshDesktopSetup)(desktop);
+    await assertCurrent(context);
+    if (data.runtimeId !== dshDesktopAdapterRef || !options.readAdapterModelCatalog) return view;
     const providers = view.providers
       .filter(({ credential }) => credential !== 'missing')
       .map(({ id, models }) => ({ id, models }));
-    const modelCatalog = await adapter.modelCatalog(
+    const modelCatalog = await options.readAdapterModelCatalog(
+      officialDshClient,
       { provider: view.provider, model: view.model, providers, savedModel: data.savedModel },
-      signal,
+      { catalog: officialDshClient },
     );
+    await assertCurrent(context);
     return modelCatalog ? { ...view, modelCatalog } : view;
   });
-  route('prepare', prepare, async (input, owner, signal) => {
+  route('prepare', prepare, async (input, context) => {
     if (
       input.memberId === undefined &&
       input.sourceProfile === undefined &&
       input.runtimeId !== dshDesktopAdapterRef &&
-      (await options.adapter?.().ownsDesktop())
+      (await options.dshDesktopOnboardingOwned?.())
     )
       throw Error('dsh_setup_adapter_required');
-    await audit('dsh-acp-preparation', owner);
-    const desktop = input.sourceProfile === undefined ? await resolveDesktop(input.runtimeId, signal) : undefined;
-    const root = desktop?.source.cwd ?? resolveActiveProjectRoot();
+    await audit('dsh-acp-preparation', context.operator);
+    const desktop = input.sourceProfile === undefined ? await resolveDesktop(input.runtimeId, context) : undefined;
+    const root = desktop?.cwd ?? resolveActiveProjectRoot();
     const existing = input.memberId ? getResolvedCats(root)[input.memberId] : undefined;
     const existingAcp = input.memberId ? getRegisteredAcpConfig(input.memberId, root) : undefined;
     if (
       input.memberId &&
       (!existing ||
         !desktop ||
-        existingAcp?.command !== desktop.source.command ||
+        existingAcp?.command !== desktop.command ||
         ((existing.agentProvider ?? existingAcp.agentProvider) === dshDesktopAdapterRef &&
           input.runtimeId !== dshDesktopAdapterRef))
     )
       throw Error('dsh_setup_changed');
-    const value = desktop
-      ? await prepareDesktop(desktop.source, input.revision, input.provider, input.model, existing?.env?.DSH_HOME)
-      : await prepareDshSetup(
-          await resolveLaunch(input.runtimeId),
-          input.sourceProfile!,
-          input.revision,
-          input.provider,
-          input.model,
-        );
-    const adapterCurrent = desktop?.adapter?.isCurrent;
-    if (adapterCurrent && !(await adapterCurrent())) throw Error('dsh_setup_changed');
+    let value: PreparedDshSetup;
+    if (desktop) {
+      await assertCurrent(context);
+      value = await (options.prepareDesktop ?? prepareDshDesktopSetup)(
+        desktop,
+        input.revision,
+        input.provider,
+        input.model,
+        existing?.env?.DSH_HOME,
+      );
+    } else {
+      const launch = await resolveLaunch(input.runtimeId, context);
+      await assertCurrent(context);
+      value = await prepareDshSetup(launch, input.sourceProfile!, input.revision, input.provider, input.model);
+    }
     const oldest = receipts.keys().next().value;
     if (receipts.size >= 64 && oldest) receipts.delete(oldest);
-    receipts.set(value.id, { owner, at: Date.now(), value, adapterCurrent });
+    await assertCurrent(context);
+    receipts.set(value.id, { owner: context.operator, at: Date.now(), value, generation: context.generation });
     return {
       id: value.id,
       command: value.launch.command,
@@ -184,12 +228,19 @@ export function registerDshSetupRoutes(app: FastifyInstance, options: DshSetupRo
       model: value.model,
     };
   });
-  route('test', test, async (data, owner) => {
+  route('test', test, async (data, context) => {
+    const { operator: owner, generation } = context;
     const receipt = receipts.get(data.id);
-    if (!receipt || receipt.owner !== owner || (receipt.adapterCurrent && !(await receipt.adapterCurrent())))
-      throw Error('dsh_setup_expired');
+    if (!receipt || receipt.owner !== owner) throw Error('dsh_setup_expired');
+    if (receipt.generation !== generation) throw Error('dsh_setup_changed');
     await audit('dsh-acp-connection-test', owner);
-    await testDshSetup(receipt.value, { model: data.model, effort: data.effort });
+    const runConnection = options.runConnection ?? runDshSetupConnection;
+    await testDshSetup(receipt.value, { model: data.model, effort: data.effort }, async (...args) => {
+      await assertCurrent(context);
+      const result = await runConnection(...args);
+      await assertCurrent(context);
+      return result;
+    });
     return { ok: true };
   });
 }

@@ -11,31 +11,34 @@ import { FileProfileRepository } from '../src/domains/cats/services/profile/Prof
 import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
+import { codexAdapter } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 import { NativePluginActions } from '../src/domains/plugin/declared/native-plugin-actions.js';
+import type { PluginPackageProvenance } from '../src/domains/plugin/host-inventory/types.js';
 import { pluginSentMessageStorageKey } from '../src/domains/plugin/host-surface/plugin-sent-message-read.js';
 import { createRootMemberSessions } from '../src/domains/plugin/member-sessions/root.js';
 import { memberExecutionKey } from '../src/domains/plugin/member-sessions/validation.js';
 import type { DormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
 import { migrateStoredProjectPath } from '../src/utils/persistent-project-path.js';
 import { FakeStorageRedis } from './helpers/fake-plugin-storage-redis.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 import { memberSessionFixture } from './helpers/plugin-member-session-fixture.js';
 
 test('production Root creates a protected thread using canonical profiles and existing account metadata, without models or login copies', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'member-root-'));
   const workspace = await mkdtemp(join(tmpdir(), 'member-persistent-'));
-  const oldRuntime = process.env.CAT_CAFE_RUNTIME_ROOT,
-    oldWorkspace = process.env.CAT_CAFE_WORKSPACE_ROOT;
-  process.env.CAT_CAFE_RUNTIME_ROOT = root;
-  process.env.CAT_CAFE_WORKSPACE_ROOT = workspace;
-  const previous = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
-  process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+  const fixtureEnv = {
+    CAT_CAFE_RUNTIME_ROOT: root,
+    CAT_CAFE_WORKSPACE_ROOT: workspace,
+    CAT_CAFE_GLOBAL_CONFIG_ROOT: root,
+  };
+  const previous = Object.keys(fixtureEnv).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, fixtureEnv);
   t.after(async () => {
-    if (previous === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
-    else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previous;
-    if (oldRuntime === undefined) delete process.env.CAT_CAFE_RUNTIME_ROOT;
-    else process.env.CAT_CAFE_RUNTIME_ROOT = oldRuntime;
-    if (oldWorkspace === undefined) delete process.env.CAT_CAFE_WORKSPACE_ROOT;
-    else process.env.CAT_CAFE_WORKSPACE_ROOT = oldWorkspace;
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await rm(workspace, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   });
@@ -67,51 +70,51 @@ test('production Root creates a protected thread using canonical profiles and ex
     packageState: 'installed',
     manifest: { contributions: [{ type: 'mcp', id: 'player-tools' }] },
   };
-  const codexRef = { pluginId: 'official.agent-codex', contributionId: 'codex' };
-  const scopedDigest =
-    'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==';
-  const currentScopedDigest =
-    'sha512-/YBb6y2khZ2y8I/v7iMH4iDND0jd6+nImOLBwLdaamTVIerOOLxMtSxAajgam6sYhE4xw9wL//YsarATXfZ5vg==';
+  const authority = {
+    instance: {
+      pluginInstanceId: 'installed',
+      packageDigest: 'package-v1',
+      activationState: 'enabled',
+      lifecycleState: 'installed',
+      configReadiness: 'ready',
+    },
+    packageRecord: pkg,
+  };
+  const codexRef = codexAdapter;
+  const bundled = BUNDLED_PACKAGE_ARCHIVES[codexRef.catalogId];
+  assert.ok(bundled);
+  const { admission: deployed, declaration } = officialAgentArchiveFixture(codexRef.pluginId, codexRef.contributionId);
+  const officialSource = deployed.packageRecord.provenance;
+  assert.equal(deployed.instance.packageDigest, bundled.packageDigest);
+  let activeCodexVersion = bundled.version;
   let activeCodexDigest: string | undefined;
+  let provenance: PluginPackageProvenance = officialSource;
+  let windowsProviderHosts: true | undefined = true;
   const sessionImplementations = new SessionImplementationRegistry();
-  sessionImplementations.register(codexRef, () => ({ usesSessionInstructions: true }) as never);
+  sessionImplementations.register(codexRef, () => ({ usesSessionInstructions: true, windowsProviderHosts }) as never);
   const runtime = {
-    readApprovedV1AgentArchive: ({ instance }: { instance: { packageDigest: string } }) =>
-      instance.packageDigest === 'fixture-repacked-codex' ? currentScopedDigest : instance.packageDigest,
+    agentAdaptersV2: {
+      declaration: () => ({ protocolVersion: 2, adapters: [declaration] }),
+    },
     inventoryStore: {
       readCurrentAuthority: async (pluginId: string) => {
         assert.equal(pluginId, codexRef.pluginId);
         if (!activeCodexDigest) return;
         return {
-          instance: {
-            pluginId,
-            pluginInstanceId: 'codex-adapter',
-            packageDigest: activeCodexDigest,
-            lifecycleState: 'installed',
-            activationState: 'enabled',
-            configReadiness: 'ready',
-            runtimeState: 'healthy',
-          },
+          instance: { ...deployed.instance, packageDigest: activeCodexDigest, configReadiness: 'ready' },
           packageRecord: {
+            ...deployed.packageRecord,
+            version: activeCodexVersion,
+            manifest: { ...deployed.packageRecord.manifest, version: activeCodexVersion },
             packageDigest: activeCodexDigest,
             packageState: 'installed',
-            provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-codex' },
+            provenance,
           },
         };
       },
       readAuthority: async (pluginInstanceId: string) => {
-        assert.equal(pluginInstanceId, 'installed');
-        return {
-          instance: {
-            pluginInstanceId,
-            pluginId: 'fixture.member',
-            packageDigest: pkg.packageDigest,
-            lifecycleState: 'installed',
-            activationState: 'enabled',
-            configReadiness: 'ready',
-          },
-          packageRecord: pkg,
-        };
+        assert.equal(pluginInstanceId, authority.instance.pluginInstanceId);
+        return authority;
       },
     },
     supervisor: {
@@ -165,34 +168,38 @@ test('production Root creates a protected thread using canonical profiles and ex
     accountSelection: { accountRef: 'subscription', authType: 'oauth' as const },
   };
   const f = memberSessionFixture();
-  for (const digest of [
-    undefined,
-    'sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==',
-  ]) {
+  const readResources = (key: string) =>
+    f.owner(() => host.forInstance(scope).describe({ catId: 'codex' }), key, false);
+  for (const [digest, source, job] of [
+    [undefined, officialSource, true],
+    [
+      'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==',
+      { kind: 'local-archive', packageName: codexRef.packageName },
+      true,
+    ],
+    [bundled.packageDigest, { kind: 'local-archive', packageName: codexRef.packageName }, true],
+    [bundled.packageDigest, officialSource, undefined],
+  ] as const) {
     activeCodexDigest = digest;
-    const unavailable = await f.owner(
-      () => host.forInstance(scope).describe({ catId: 'codex' }),
-      'owner-unavailable',
-      false,
-    );
+    provenance = source;
+    windowsProviderHosts = job;
+    const unavailable = await readResources('owner-unavailable');
     assert.equal(unavailable.available, false);
     assert.equal(unavailable.reason, 'member_native_carrier_unavailable');
   }
-  activeCodexDigest = 'fixture-repacked-codex';
-  const repacked = await f.owner(
-    () => host.forInstance(scope).describe({ catId: 'codex' }),
-    'owner-resource-repacked',
-    false,
-  );
-  assert.equal(repacked.available, true);
-  activeCodexDigest = scopedDigest;
-  const resources = await f.owner(
-    () => host.forInstance(scope).describe({ catId: 'codex' }),
-    'owner-resource-read',
-    false,
-  );
+  activeCodexDigest = bundled.packageDigest;
+  provenance = officialSource;
+  windowsProviderHosts = true;
+  const resources = await readResources('owner-resource-read');
   assert.equal(resources.available, true);
   assert.equal(resources.runtime?.carrier, 'codex_exec_json');
+  activeCodexVersion = '0.2.1';
+  activeCodexDigest = 'sha512-' + Buffer.alloc(64, 19).toString('base64');
+  const updated = await readResources('owner-upgrade');
+  assert.equal(updated.available, true);
+  assert.equal(updated.runtime?.carrier, 'codex_exec_json');
+  activeCodexVersion = bundled.version;
+  activeCodexDigest = bundled.packageDigest;
   const option = resources.accounts.find((account) => account.accountRef === 'subscription');
   assert.ok(option?.available && option.selection);
   assert.deepEqual(resources.memory, [{ ...refs[0], bytes: Buffer.byteLength('APPROVED_OWNER_HISTORY') }]);
@@ -206,16 +213,6 @@ test('production Root creates a protected thread using canonical profiles and ex
     content: 'Please prepare a cheap game round.',
     timestamp: Date.now(),
   });
-  const authority = {
-    instance: {
-      pluginInstanceId: 'installed',
-      packageDigest: 'package-v1',
-      activationState: 'enabled',
-      lifecycleState: 'installed',
-      configReadiness: 'ready',
-    },
-    packageRecord: pkg,
-  };
   const native = new NativePluginActions(async () => authority as never);
   native.activate(authority as never, 0, () => host.forInstance(scope).describe({ catId: 'codex' }));
   const token = native.environment('installed', 'player-tools').CLOWDER_PLUGIN_ACTION_TOKEN;

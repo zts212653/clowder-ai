@@ -34,7 +34,7 @@ function firstUserPreview(db: Database.Database, sessionId: string, modern: bool
 
 /** Use the same database precedence as the execution adapter; never create or migrate native data. */
 export function resolveOpenCodeLocalIndex(): string {
-  if (process.platform === 'win32' && process.env.CAT_CAFE_OPENCODE_DATA_HOME !== undefined) {
+  if (process.env.CAT_CAFE_OPENCODE_DATA_HOME !== undefined) {
     const authority = openCodeDataAuthority(process.env);
     if (!authority) throw new Error('OpenCode session index unavailable');
     const path = join(realpathSync(authority.root), ...authority.parts, 'opencode', 'opencode.db');

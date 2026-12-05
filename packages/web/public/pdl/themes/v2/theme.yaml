@@ -7507,7 +7507,18 @@ pdl:
                     item:
                       v: "@id"
                       label: "@label"
+                      disabled: "@disabled"
             when: $.form.hasPluginRuntimes
+          - kind: field
+            label: t:memberForm.fields.pluginClient
+            control:
+              type: component
+              use: v2Button
+              props:
+                label: t:memberForm.fields.choosePluginRuntime
+                act: memberRuntimeChoose
+                role: text
+            when: $.form.choosePluginRuntime
           - kind: field
             label: t:common.source
             control:

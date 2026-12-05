@@ -105,10 +105,8 @@ function bindMembers() {
         return entry.id === id;
       });
       const initialForm = pdlClone(cat ? cat.form : meta.blank);
-      if (!cat) bindPreferredPlugin(initialForm);
+      if (cat?.identityProtection?.kind !== 'builtin-cloud') bindPreferredPlugin(initialForm);
       const originalForm = pdlClone(initialForm);
-      if (cat && meta.windowsPluginOnlyRouting && cat.identityProtection?.kind !== 'builtin-cloud')
-        bindPreferredPlugin(initialForm);
       editor = {
         key: key,
         member: cat,
@@ -323,10 +321,13 @@ function bindMembers() {
       !!f.accountRef
     );
   }
-  const standaloneClaudeSdkAdapter = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  const standaloneClaudeSdkAdapters = new Set([
+    'plugin:official.agent-claude-code/claude-sdk',
+    'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+  ]);
   function isStandaloneClaudeSdkRole(form) {
     return (
-      form.clientId === 'anthropic' && form.carrier === 'sdk' && form.acpAgentProvider === standaloneClaudeSdkAdapter
+      form.clientId === 'anthropic' && form.carrier === 'sdk' && standaloneClaudeSdkAdapters.has(form.acpAgentProvider)
     );
   }
   function isStandaloneClaudeReadRole(form) {
@@ -336,10 +337,10 @@ function bindMembers() {
     const { form, original } = state;
     return Boolean(
       state.id &&
-      isStandaloneClaudeReadRole(original) &&
-      isStandaloneClaudeSdkRole(form) &&
-      form.configurationSource === 'native_tool' &&
-      !form.accountRef.trim()
+        isStandaloneClaudeReadRole(original) &&
+        isStandaloneClaudeSdkRole(form) &&
+        form.configurationSource === 'native_tool' &&
+        !form.accountRef.trim(),
     );
   }
   const officialDshAdapter = 'plugin:official.agent-dsh/dsh';
@@ -351,12 +352,16 @@ function bindMembers() {
   }
   function selectedRuntime(form) {
     if (form.clientId === 'acp' && form.carrier === 'acp' && form.acpAgentProvider === officialDshAdapter)
-      return meta.runtimes.find((row) => row.dshDesktop && row.form?.acpAgentProvider === officialDshAdapter &&
-        row.form.acpCommand === form.acpCommand);
-    if (form.acpAgentProvider && FIRST_PARTY_CLIENTS.has(form.clientId))
+      return meta.runtimes.find(
+        (row) =>
+          row.dshDesktop &&
+          row.form?.acpAgentProvider === officialDshAdapter &&
+          row.form.acpCommand === form.acpCommand,
+      );
+    if (form.clientId === 'acp' && form.agyAcpEnabled && form.acpAgentProvider === officialAgyAdapter)
+      return meta.runtimes.find((row) => row.form?.acpAgentProvider === officialAgyAdapter);
+    if (form.acpAgentProvider)
       return matchingPluginRuntimesFor(form.clientId, form.carrier).find((row) => row.id === form.acpAgentProvider);
-    if (form.agyAcpEnabled && form.acpAgentProvider === officialAgyAdapter)
-      return meta.runtimes.find((row) => row.form.acpAgentProvider === officialAgyAdapter);
     return meta.runtimes.find(function (row) {
       return (
         !runtimeCarriers(row) &&
@@ -469,30 +474,39 @@ function bindMembers() {
         }))
     );
   }
-  const FIRST_PARTY_CLIENTS = new Set(['anthropic', 'openai', 'google', 'kimi', 'opencode']);
+  function implicitPluginRef(clientId, carrier) {
+    return meta?.implicitBindings?.find((entry) => entry.clientId === clientId && entry.carrier === carrier)?.ref;
+  }
+  function canClearPlugin(f) {
+    return !meta.windowsPluginOnlyRouting || !implicitPluginRef(f.clientId, f.carrier);
+  }
   function runtimeCarriers(row) {
     if (Array.isArray(row.memberCarriers) && row.memberCarriers.length) return row.memberCarriers;
     return row.memberCarrier ? [row.memberCarrier] : null;
   }
   function matchingPluginRuntimesFor(clientId, carrier) {
     if (!meta || !Array.isArray(meta.runtimes)) return [];
-    const strictFirstParty = FIRST_PARTY_CLIENTS.has(clientId) && meta.windowsPluginOnlyRouting;
+    const strictFirstParty = meta.windowsPluginOnlyRouting && implicitPluginRef(clientId, carrier);
     return meta.runtimes.filter(function (row) {
       if (
-        !row.installed || row.clientId !== clientId ||
+        !row.installed ||
+        !row.id.startsWith('plugin:') ||
+        row.clientId !== clientId ||
         (strictFirstParty && row.pluginProtocolVersion === 1 && !row.isFirstParty) ||
         (row.id === officialAgyAdapter && carrier === 'acp' && row.agyCarriers && !row.agyCarriers.includes('acp'))
-      ) return false;
+      )
+        return false;
       const carriers = runtimeCarriers(row);
-      return carriers ? carriers.includes(carrier) : clientId === 'acp' && carrier === 'acp' && !!row.acp?.agentProvider;
+      return carriers
+        ? carriers.includes(carrier)
+        : clientId === 'acp' && carrier === 'acp' && !!row.acp?.agentProvider;
     });
   }
   function bindPreferredPlugin(f) {
-    if (!FIRST_PARTY_CLIENTS.has(f.clientId)) return;
-    if (!f.acpAgentProvider) {
-      const matches = matchingPluginRuntimesFor(f.clientId, f.carrier);
-      const preferred = matches.find((row) => row.isFirstParty) || (matches.length === 1 ? matches[0] : undefined);
-      if (preferred) f.acpAgentProvider = preferred.id;
+    if (f.acpAgentProvider === undefined) {
+      const ref = implicitPluginRef(f.clientId, f.carrier);
+      if (ref && matchingPluginRuntimesFor(f.clientId, f.carrier).some((row) => row.isFirstParty && row.id === ref))
+        f.acpAgentProvider = ref;
     }
     if (f.clientId === 'google' && f.carrier === 'acp' && f.acpAgentProvider === officialAgyAdapter) {
       f.agyAcpEnabled = true;
@@ -872,19 +886,28 @@ function bindMembers() {
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
       shared = clientSettingsState(),
       genericAcp = f.clientId === 'acp' && f.carrier === 'acp' && !isDsh,
-      matchedPluginRows = matchingPluginRuntimesFor(f.clientId, f.carrier).filter(
-        (row) => isDsh ? row.id === officialDshAdapter : !genericAcp || !row.isFirstParty,
+      matchedPluginRows = matchingPluginRuntimesFor(f.clientId, f.carrier).filter((row) =>
+        isDsh ? row.id === officialDshAdapter : !genericAcp || !row.isFirstParty,
       ),
-      pluginRuntimes = matchedPluginRows.map((row) => ({ id: row.id, label: row.label }));
-    if (genericAcp) {
-      const legacyAgy = meta.runtimes.find((row) => row.id === officialAgyAdapter && row.installed && row.agyCarriers?.includes('native'));
-      if (!meta.windowsPluginOnlyRouting && legacyAgy && !pluginRuntimes.some((row) => row.id === legacyAgy.id))
-        pluginRuntimes.push({ id: legacyAgy.id, label: legacyAgy.label });
-      if (f.acpAgentProvider && !pluginRuntimes.some((row) => row.id === f.acpAgentProvider))
-        pluginRuntimes.unshift({ id: f.acpAgentProvider, label: f.acpAgentProvider });
-      if (pluginRuntimes.length) pluginRuntimes.unshift({ id: '', label: tc('memberForm.fields.pluginClientNone') });
-    }
-    const hasPluginRuntimes = genericAcp ? pluginRuntimes.length > 0 : matchedPluginRows.length > 1;
+      implicitRef = implicitPluginRef(f.clientId, f.carrier),
+      implicitSelected =
+        f.acpAgentProvider &&
+        f.acpAgentProvider === implicitRef &&
+        matchedPluginRows.some((row) => row.id === implicitRef && row.isFirstParty),
+      hasRuntimeAlternatives = matchedPluginRows.some((row) => row.id !== implicitRef),
+      choosePluginRuntime = implicitSelected && hasRuntimeAlternatives && !state.showPluginRuntimes,
+      hasPluginRuntimes = isDsh
+        ? false
+        : implicitSelected
+          ? hasRuntimeAlternatives && !!state.showPluginRuntimes
+          : matchedPluginRows.length > 0,
+      pluginRuntimes = matchedPluginRows.map(function (row) {
+        return { id: row.id, label: row.label };
+      });
+    if (!isDsh && f.acpAgentProvider && !pluginRuntimes.some((row) => row.id === f.acpAgentProvider))
+      pluginRuntimes.unshift({ id: f.acpAgentProvider, label: f.acpAgentProvider });
+    if (!isDsh && !matchedPluginRows.some((row) => row.id === implicitRef && row.isFirstParty))
+      pluginRuntimes.unshift({ id: '', label: tc('memberForm.fields.pluginClientNone'), disabled: !canClearPlugin(f) });
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
         return [key, f[memberFields[key]]];
@@ -893,12 +916,11 @@ function bindMembers() {
     const claudeReadApproval = isStandaloneClaudeReadRole(f);
     const savedClaudeReadApproval = state.id && isStandaloneClaudeReadRole(state.original);
     const nativeClaudeApprovalChoice = needsNativeClaudeApproval(state);
-    d.executionApproval =
-      nativeClaudeApprovalChoice
-        ? (f.nativeClaudeSdkApproval ?? '')
-        : claudeReadApproval && !savedClaudeReadApproval
-          ? (f.standaloneClaudeReadApproval ?? 'ask_user')
-          : (f.executionApproval ?? (claudeReadApproval ? '' : 'auto'));
+    d.executionApproval = nativeClaudeApprovalChoice
+      ? (f.nativeClaudeSdkApproval ?? '')
+      : claudeReadApproval && !savedClaudeReadApproval
+        ? (f.standaloneClaudeReadApproval ?? 'ask_user')
+        : (f.executionApproval ?? (claudeReadApproval ? '' : 'auto'));
     const approval = nativeClaudeApprovalChoice
       ? {
           label: tc('memberForm.runtime.claudeNativeApproval'),
@@ -909,25 +931,25 @@ function bindMembers() {
           ],
         }
       : claudeReadApproval
-      ? {
-          label: tc('memberForm.runtime.claudeReadApproval'),
-          help: tc('memberForm.runtime.claudeReadApprovalHelp'),
-          options: [
-            ...(savedClaudeReadApproval && !state.original.executionApproval
-              ? [{ v: '', label: tc('memberForm.runtime.claudeReadUnset') }]
-              : []),
-            { v: 'auto', label: tc('memberForm.runtime.claudeReadAuto') },
-            { v: 'ask_user', label: tc('memberForm.runtime.claudeReadOff') },
-          ],
-        }
-      : {
-          label: tc('memberForm.runtime.executionApproval'),
-          help: tc('memberForm.runtime.executionApprovalHelp'),
-          options: [
-            { v: 'auto', label: tc('memberForm.runtime.auto') },
-            { v: 'ask_user', label: tc('memberForm.runtime.ask_user') },
-          ],
-        };
+        ? {
+            label: tc('memberForm.runtime.claudeReadApproval'),
+            help: tc('memberForm.runtime.claudeReadApprovalHelp'),
+            options: [
+              ...(savedClaudeReadApproval && !state.original.executionApproval
+                ? [{ v: '', label: tc('memberForm.runtime.claudeReadUnset') }]
+                : []),
+              { v: 'auto', label: tc('memberForm.runtime.claudeReadAuto') },
+              { v: 'ask_user', label: tc('memberForm.runtime.claudeReadOff') },
+            ],
+          }
+        : {
+            label: tc('memberForm.runtime.executionApproval'),
+            help: tc('memberForm.runtime.executionApprovalHelp'),
+            options: [
+              { v: 'auto', label: tc('memberForm.runtime.auto') },
+              { v: 'ask_user', label: tc('memberForm.runtime.ask_user') },
+            ],
+          };
     d.aliases = splitList(f.mentionPatterns);
     d.tags = splitList(f.strengths);
     d.color = { primary: f.colorPrimary, secondary: f.colorSecondary };
@@ -1000,6 +1022,7 @@ function bindMembers() {
       approval,
       pluginRuntimes,
       hasPluginRuntimes,
+      choosePluginRuntime,
       runtimeChoice: f.acpAgentProvider || '',
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
@@ -1139,12 +1162,34 @@ function bindMembers() {
     const changesRuntime = key === 'clientId' || key === 'carrier';
     if (changesRuntime || key === 'accountRef') delete state.form.nativeClaudeSdkApproval;
     if (changesRuntime) {
+      state.showPluginRuntimes = false;
       const f = state.form;
       const fields = [
-        'acpAgentProvider', 'accountRef', 'accountBindingMode', 'configurationSource', 'cliEffort', 'defaultModel',
-        'commandArgs', 'cliConfigArgs', 'codexSpeed', 'provider', 'acpCommand', 'acpStartupArgs', 'acpTransport',
-        'acpMaxLiveProcesses', 'acpIdleTtlMinutes', 'env', 'agyAcpEnabled', 'agyNativeEnabled',
-        'standaloneClaudeReadApproval', 'executionApproval', 'agyProfileEnabled', 'agyAutoApprove', 'agyProfileId', 'agyHomeRoot', 'agyTrustedWorkspaces',
+        'acpAgentProvider',
+        'accountRef',
+        'accountBindingMode',
+        'configurationSource',
+        'cliEffort',
+        'defaultModel',
+        'commandArgs',
+        'cliConfigArgs',
+        'codexSpeed',
+        'provider',
+        'acpCommand',
+        'acpStartupArgs',
+        'acpTransport',
+        'acpMaxLiveProcesses',
+        'acpIdleTtlMinutes',
+        'env',
+        'agyAcpEnabled',
+        'agyNativeEnabled',
+        'standaloneClaudeReadApproval',
+        'executionApproval',
+        'agyProfileEnabled',
+        'agyAutoApprove',
+        'agyProfileId',
+        'agyHomeRoot',
+        'agyTrustedWorkspaces',
       ];
       state.nativeBindings ??= new Map();
       const pair = isDshDraft(state) ? 'dsh/acp' : f.clientId + '/' + f.carrier;
@@ -1291,6 +1336,10 @@ function bindMembers() {
     draft().shared[e.target.dataset.k] = e.target.value;
     render(true);
   };
+  A.memberRuntimeChoose = function () {
+    draft().showPluginRuntimes = true;
+    render(true);
+  };
   CHANGES.memberRuntime = function (e) {
     const state = draft(),
       f = state.form,
@@ -1299,10 +1348,14 @@ function bindMembers() {
       choice = e.target.value,
       runtime = matchingPluginRuntimesFor(f.clientId, f.carrier).find((row) => row.id === choice);
     if (choice !== f.acpAgentProvider) delete f.nativeClaudeSdkApproval;
-    const legacyAgy = genericAcp && choice === officialAgyAdapter &&
+    const legacyAgy =
+      genericAcp &&
+      choice === officialAgyAdapter &&
       (!meta.windowsPluginOnlyRouting || f.acpAgentProvider === officialAgyAdapter) &&
       meta.runtimes.find((row) => row.id === choice && row.installed && row.agyCarriers?.includes('native'));
-    const legacyTool = !meta.windowsPluginOnlyRouting && !choice.startsWith('plugin:') &&
+    const legacyTool =
+      !meta.windowsPluginOnlyRouting &&
+      !choice.startsWith('plugin:') &&
       meta.runtimes.find((row) => row.id === choice && row.form);
     if (legacyTool) {
       Object.assign(f, pdlClone(legacyTool.form));
@@ -1327,7 +1380,7 @@ function bindMembers() {
       return;
     }
     if (isDsh && choice !== officialDshAdapter) return;
-    if (genericAcp && !choice) {
+    if (!isDsh && !choice && canClearPlugin(f)) {
       f.acpAgentProvider = null;
       if (f.acpCommand === 'plugin-agent') f.acpCommand = '';
     } else if (!runtime || (genericAcp && runtime.isFirstParty)) {
@@ -1348,6 +1401,7 @@ function bindMembers() {
         f.configurationSource = 'native_tool';
       }
     }
+    state.showPluginRuntimes = false;
     bindPreferredPlugin(f);
     commitModel(state.form);
     render(true);
@@ -1665,6 +1719,7 @@ function bindMembers() {
     const state = draft();
     try {
       state.form = await act('memberTemplate', { id: data.id, value: JSON.stringify(state.form) });
+      state.showPluginRuntimes = false;
       bindPreferredPlugin(state.form);
       tpl = data.id;
       render(true);

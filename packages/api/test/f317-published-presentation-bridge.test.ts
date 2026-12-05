@@ -10,7 +10,7 @@ import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageS
 import { CompanionHostBridge } from '../src/domains/concierge/live/CompanionHostBridge.js';
 import { LivePresentationObservations } from '../src/domains/concierge/live/live-presentation-observations.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
-import { COMPANION_DEFAULTS } from './helpers/companion-configuration-fixture.js';
+import { COMPANION_DEFAULTS, fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 
 async function fixture(t: TestContext) {
   const previousOwner = process.env.DEFAULT_OWNER_USER_ID;
@@ -56,6 +56,7 @@ async function fixture(t: TestContext) {
     },
   });
   const bridge = new CompanionHostBridge({
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     app,
     ownerUserId: 'presentation-owner',
     origin: 'http://localhost:5102',

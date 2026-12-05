@@ -1,5 +1,5 @@
 import type { AgentAccessAcpChildHandle, AgentAccessDshConnectionInput } from '@clowder-ai/agent-contract/acp';
-import { AcpClient, AcpProtocolError } from '../AcpClient.js';
+import { AcpClient } from '../AcpClient.js';
 import { applySessionConfiguration } from '../session-configuration.js';
 import { attachWorkerChildConnection } from '../worker-child-connection.js';
 import { matchDshMissingCredential } from './credential-error.js';
@@ -37,9 +37,9 @@ export async function checkDshConnection(
     if (result.stopReason !== 'end_turn' || !text.includes('DSH_CONNECTION_OK')) throw Error('dsh_setup_test_failed');
     return { sessionId: session.sessionId };
   } catch (error) {
-    const detail =
-      error instanceof AcpProtocolError ? JSON.stringify(error.data) : error instanceof Error ? error.message : '';
-    if (/dsh_desktop_auth_read_only|Credential store modify failed/.test(detail))
+    const message = error instanceof Error ? error.message : '';
+    const data = error instanceof Error && 'data' in error ? JSON.stringify(error.data) : '';
+    if (/dsh_desktop_auth_read_only|Credential store modify failed/.test(`${message}\n${data ?? ''}`))
       throw Error('dsh_setup_auth_refresh_required');
     if (error instanceof Error && matchDshMissingCredential(error.message)) throw Error('dsh_setup_credential_missing');
     throw Error(initialized ? 'dsh_setup_test_failed' : 'dsh_setup_start_failed');

@@ -13,8 +13,9 @@ import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadSt
 import { MemoryConciergeConfigStore } from '../dist/domains/concierge/ConciergeConfigStore.js';
 import { watcherRoutes } from '../dist/routes/watcher.js';
 import { bindWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-const pluginId = 'local.agent-codex-app-server-candidate';
+const pluginId = 'official.agent-codex';
 const contributionId = 'codex-app-server';
 const ref = 'plugin:' + pluginId + '/' + contributionId;
 const identity = { userId: 'watched-user', workspaceId: 'watched-workspace' };
@@ -22,21 +23,13 @@ const digest = (value) => createHash('sha256').update(JSON.stringify(value)).dig
 const fixture = Symbol.for('clowder.test.watcher-managed-oauth');
 const windows = { skip: process.platform !== 'win32' };
 const canaryUrl = new URL(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js',
+  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js',
   import.meta.url,
 );
 
 function resolveTransport(canary, invoke) {
-  const packageDigest = canary.codexV2WatcherArchiveDigest;
-  const admission = {
-    instance: { pluginId, packageDigest },
-    packageRecord: { pluginId, packageDigest, provenance: { kind: 'local-archive' } },
-  };
-  const transport = canary.createCodexV2CanaryTransport()(
-    admission,
-    { id: contributionId, protocolVersion: 2 },
-    invoke,
-  );
+  const { admission, declaration } = officialAgentArchiveFixture(pluginId, contributionId);
+  const transport = canary.createCodexAppServerTransport()(admission, declaration, invoke);
   assert.ok(transport);
   return transport;
 }

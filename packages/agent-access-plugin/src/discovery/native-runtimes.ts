@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { getCliEffortOptionsForProvider, inferGoogleModelEffort } from '@cat-cafe/shared';
+import { getCliEffortOptionsForProvider, inferGoogleModelEffort, resolveNativeToolKey } from '@cat-cafe/shared';
 import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
 import type { AgentAccessDetectionContext } from '@clowder-ai/agent-contract';
 import { parse } from 'smol-toml';
@@ -41,7 +41,7 @@ export function safeNativeStartup(command: string, startupArgs: readonly string[
 }
 /** Discovery is read-only. No auth files, full agent launches, prompts or login probes. */
 export async function discoverNativeRuntimes(
-  { projectRoot, members, piBridgeEntry, omitDshDesktopOnboarding }: AgentAccessDetectionContext,
+  { projectRoot, members, omitDshDesktopOnboarding }: AgentAccessDetectionContext,
   commandFor = resolveCliCommand,
 ) {
   const home = homedir();
@@ -81,6 +81,8 @@ export async function discoverNativeRuntimes(
   const acp = members.flatMap((cat) => {
     const config = cat.acp;
     if (!config || (cat.agentProvider !== undefined ? cat.agentProvider : config.agentProvider)) return [];
+    if (config.protocolAdapter === 'icode' || resolveNativeToolKey({ clientId: 'acp', acp: config }) === 'pi')
+      return [];
     const command = isAbsolute(config.command) ? config.command : commandFor(config.command);
     const agy = cat.clientId === 'google' && cat.agyProfile?.carrier === 'acp';
     const entry = config.startupArgs.find((arg) => /(?:\.m?js|\.cjs)$/.test(arg));
@@ -160,7 +162,7 @@ export async function discoverNativeRuntimes(
     };
   });
   return {
-    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(home, commandFor, { piBridgeEntry })],
+    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(home, commandFor)],
     authenticationStatus: 'not_checked',
   };
 }

@@ -12,6 +12,7 @@ import {
   isManagedStandaloneClaudeSdkRole,
   matchesOfficialFirstPartyPlugin,
   normalizeMentionPattern,
+  officialFirstPartyPluginMeta,
   splitCommandArgs,
   splitMentionPatterns,
   splitStrengthTags,
@@ -116,7 +117,8 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat?: CatData | nu
     (usesSavedAgyAdapter ? 'agy' : officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');
   const startupArgs = splitCommandArgs(
-    trimText(form.acpStartupArgs) || (usesSavedAgyAdapter ? 'acp' : officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
+    trimText(form.acpStartupArgs) ||
+      (usesSavedAgyAdapter ? 'acp' : officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
   );
   const maxLiveProcesses = optionalPositiveInteger(form.acpMaxLiveProcesses, 'ACP Max Processes');
   const idleTtlMinutes = optionalPositiveInteger(form.acpIdleTtlMinutes, 'ACP Idle TTL');
@@ -185,7 +187,7 @@ function switchingClaudeSdkToNative(form: HubCatEditorFormState, cat?: CatData |
     isManagedStandaloneClaudeSdkRole(cat) &&
     form.clientId === 'anthropic' &&
     form.carrier === 'sdk' &&
-    form.acpAgentProvider === cat?.agentProvider &&
+    standaloneMemberRuntime(form.acpAgentProvider)?.carrier === 'sdk' &&
     form.configurationSource === 'native_tool' &&
     !resolveFormAccountRef(form)
   );
@@ -201,8 +203,7 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     (form.clientId !== savedStandalone.clientId || form.carrier !== savedStandalone.carrier);
   let draft = leavingSavedStandalone ? { ...form, acpAgentProvider: null } : form;
   if (switchingClaudeSdkToNative(draft, cat)) {
-    if (draft.nativeClaudeSdkApproval !== 'auto')
-      throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
+    if (draft.nativeClaudeSdkApproval !== 'auto') throw new Error('切换到本机 Claude SDK 前，请明确选择自动审批。');
     draft = { ...draft, executionApproval: draft.nativeClaudeSdkApproval };
   }
   validateStandaloneMemberRuntime(draft, context.accountAuthType);
@@ -241,6 +242,11 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
         : changedRuntime
           ? null
           : undefined;
+  const allowProviderRef =
+    form.carrier === 'acp' ||
+    matchesStandalone ||
+    matchesOfficial ||
+    (agentProvider?.startsWith('plugin:') && !officialFirstPartyPluginMeta(agentProvider));
   const firstClaudeSdk = matchesStandalone && standalone.carrier === 'sdk' && !nativeTool && !savedClaudeSdk;
   const executionApproval = firstClaudeSdk
     ? (form.standaloneClaudeReadApproval ?? (cat?.executionApproval === 'auto' ? 'ask_user' : undefined))
@@ -292,9 +298,7 @@ function projectCatPayload(form: HubCatEditorFormState, cat?: CatData | null, co
   const common = {
     ...(form.env && JSON.stringify(form.env) !== JSON.stringify(cat?.env) ? { env: form.env } : {}),
     ...(changedApproval && executionApproval ? { executionApproval } : {}),
-    ...(agentProvider !== undefined
-      ? { agentProvider: form.carrier === 'acp' || matchesOfficial ? agentProvider || null : null }
-      : {}),
+    ...(agentProvider !== undefined ? { agentProvider: allowProviderRef ? agentProvider || null : null } : {}),
     ...(form.configurationSource && !cat?.identityProtection ? { configurationSource: form.configurationSource } : {}),
     displayName,
     variantLabel: trimText(form.variantLabel),

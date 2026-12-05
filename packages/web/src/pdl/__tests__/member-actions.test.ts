@@ -76,6 +76,7 @@ const template = {
 let writes: { path: string; body: Record<string, unknown> }[], rejectWrite: boolean;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(refreshCatsNow).mockResolvedValue({ cats, fromApi: true });
   sessionStorage.clear();
   writes = [];
   rejectWrite = false;
@@ -688,15 +689,34 @@ it('separates managed Native OAuth from personal ACP OAuth and reads the saved O
 });
 
 it.each([
-  ['plugin:local.agent-claude-code-sdk-candidate/claude-sdk', 'anthropic', 'sdk', 'api-one'],
-  ['plugin:local.agent-codex-app-server-candidate/codex-app-server', 'openai', 'app_server', 'oauth-one'],
-  ['plugin:local.agent-opencode-run-json-candidate/opencode-run-json', 'opencode', 'cli', ''],
+  ['plugin:official.agent-claude-code/claude-sdk', 'anthropic', 'sdk', 'api-one'],
+  ['plugin:official.agent-codex/codex-app-server', 'openai', 'app_server', 'oauth-one'],
+  ['plugin:official.agent-opencode/opencode-run-json', 'opencode', 'cli', ''],
+  ['plugin:dev.kimi/cli', 'kimi', 'cli', ''],
 ] as const)('binds the existing member to %s without replacing its runtime or account', async (ref, clientId, carrier, accountRef) => {
+  const isFirstParty = ref !== 'plugin:dev.kimi/cli';
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation((path, init) =>
     path === '/api/agent-providers'
       ? Promise.resolve(
-          Response.json({ libraries: [{ clients: [{ ref, name: 'Standalone client', available: true }] }] }),
+          Response.json({
+            libraries: [
+              {
+                clients: [
+                  {
+                    ref,
+                    name: 'Standalone client',
+                    available: true,
+                    clientId,
+                    carriers: [carrier],
+                    isFirstParty,
+                    protocolVersion: 2,
+                  },
+                ],
+              },
+            ],
+            implicitBindings: isFirstParty ? [{ ref, clientId, carrier }] : [],
+          }),
         )
       : base(path, init),
   );
@@ -705,11 +725,13 @@ it.each([
     clientId,
     carrier,
     accountRef,
-    configurationSource: clientId === 'opencode' ? ('native_tool' as const) : ('managed_account' as const),
+    configurationSource: accountRef ? ('managed_account' as const) : ('native_tool' as const),
     mcpSupport: false,
     defaultModel: 'saved-model',
   };
-  const runtime = (await readMemberSettings()).runtimes.find((row) => row.id === ref);
+  const settings = await readMemberSettings();
+  expect(settings.implicitBindings).toEqual(isFirstParty ? [{ ref, clientId, carrier }] : []);
+  const runtime = settings.runtimes.find((row) => row.id === ref);
   expect(runtime?.form).toMatchObject({ clientId, carrier, acpAgentProvider: ref });
   expect(runtime?.acp).toBeUndefined();
   await saveMember({ ...initialState(member), acpAgentProvider: ref }, member, member.configurationRevision);
@@ -992,47 +1014,48 @@ it.each([
   expect(writes.at(-1)?.body).not.toHaveProperty('executionApproval');
 });
 
-it.each(['ask_user', 'auto', undefined] as const)(
-  'requires dedicated native approval when switching a managed Claude SDK member with saved %s',
-  async (previousApproval) => {
-    const cat = {
-      ...cats[0],
-      clientId: 'anthropic' as const,
-      carrier: 'sdk' as const,
-      agentProvider: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
-      configurationSource: 'managed_account' as const,
-      accountRef: 'api-one',
-      accountBindingMode: 'override' as const,
-      executionApproval: previousApproval,
-      mcpSupport: false,
-    };
-    const draft = {
-      ...initialState(cat),
-      configurationSource: 'native_tool' as const,
-      accountRef: '',
-      accountBindingMode: undefined,
-    };
-    await expect(saveMember(draft, cat, cat.configurationRevision)).rejects.toThrow(/请明确选择自动审批/);
-    await expect(saveMember({ ...draft, executionApproval: 'auto' }, cat, cat.configurationRevision)).rejects.toThrow(
-      /请明确选择自动审批/,
-    );
-    expect(writes).toEqual([]);
+it.each([
+  'ask_user',
+  'auto',
+  undefined,
+] as const)('requires dedicated native approval when switching a managed Claude SDK member with saved %s', async (previousApproval) => {
+  const cat = {
+    ...cats[0],
+    clientId: 'anthropic' as const,
+    carrier: 'sdk' as const,
+    agentProvider: 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk',
+    configurationSource: 'managed_account' as const,
+    accountRef: 'api-one',
+    accountBindingMode: 'override' as const,
+    executionApproval: previousApproval,
+    mcpSupport: false,
+  };
+  const draft = {
+    ...initialState(cat),
+    configurationSource: 'native_tool' as const,
+    accountRef: '',
+    accountBindingMode: undefined,
+  };
+  await expect(saveMember(draft, cat, cat.configurationRevision)).rejects.toThrow(/请明确选择自动审批/);
+  await expect(saveMember({ ...draft, executionApproval: 'auto' }, cat, cat.configurationRevision)).rejects.toThrow(
+    /请明确选择自动审批/,
+  );
+  expect(writes).toEqual([]);
 
-    const confirmed = { ...draft, nativeClaudeSdkApproval: 'auto' as const };
-    await saveMember(confirmed, cat, cat.configurationRevision);
-    expect(writes).toEqual([
-      {
-        path: '/api/cats/' + cat.id,
-        body: {
-          accountRef: null,
-          configurationSource: 'native_tool',
-          executionApproval: 'auto',
-          expectedRevision: cat.configurationRevision,
-        },
+  const confirmed = { ...draft, nativeClaudeSdkApproval: 'auto' as const };
+  await saveMember(confirmed, cat, cat.configurationRevision);
+  expect(writes).toEqual([
+    {
+      path: '/api/cats/' + cat.id,
+      body: {
+        accountRef: null,
+        configurationSource: 'native_tool',
+        executionApproval: 'auto',
+        expectedRevision: cat.configurationRevision,
       },
-    ]);
-  },
-);
+    },
+  ]);
+});
 
 it.each([
   {
@@ -1158,4 +1181,52 @@ it.each([
       body: { agentProvider: ref, expectedRevision: cat.configurationRevision },
     },
   ]);
+});
+
+it.each([
+  ['plugin:official.agent-opencode/opencode', 'opencode'],
+  ['plugin:official.agent-opencode/other', 'acp'],
+  ['plugin:acme/agent', 'acp'],
+])('projects and saves the exact plugin runtime %s as %s', async (ref, clientId) => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((path, init) =>
+    path === '/api/agent-providers'
+      ? Promise.resolve(
+          Response.json({
+            libraries: [
+              {
+                clients: [
+                  {
+                    ref,
+                    name: 'Plugin client',
+                    available: true,
+                    ...(clientId === 'opencode'
+                      ? { clientId, carriers: ['acp'], isFirstParty: true, protocolVersion: 2 }
+                      : {}),
+                  },
+                ],
+              },
+            ],
+          }),
+        )
+      : base(path, init),
+  );
+
+  const settings = await readMemberSettings();
+  const runtime = settings.runtimes.find((candidate) => candidate.id === ref);
+  expect(runtime).toMatchObject({ clientId, acp: { agentProvider: ref } });
+  expect(runtime?.form).toMatchObject({ clientId, carrier: 'acp', acpAgentProvider: ref });
+  const saved = await saveMember(
+    { ...initialState(cats[0]), ...runtime?.form, catId: 'plugin-acp-member' },
+    null,
+    undefined,
+  );
+  expect(writes.at(-1)?.body).toMatchObject({
+    catId: 'plugin-acp-member',
+    clientId,
+    carrier: 'acp',
+    agentProvider: ref,
+    acp: { command: 'plugin-agent', startupArgs: [] },
+  });
+  expect(initialState(saved)).toMatchObject({ clientId, carrier: 'acp', acpAgentProvider: ref });
 });

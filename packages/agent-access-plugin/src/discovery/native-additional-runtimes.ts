@@ -1,14 +1,9 @@
 import { resolveCliCommand } from '../workstation/cli-resolve.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../workstation/kimi-cli-runtime.js';
 import { readKimiModelMetadata } from '../workstation/kimi-model-metadata.js';
-import { discoverPiRuntime } from './native-pi-discovery.js';
 
 /** Reads model metadata; credentials and full configs never leave this boundary. */
-export function discoverAdditionalRuntimes(
-  home: string,
-  commandFor: typeof resolveCliCommand = resolveCliCommand,
-  options: { piBridgeEntry?: string } = {},
-) {
+export function discoverAdditionalRuntimes(home: string, commandFor: typeof resolveCliCommand = resolveCliCommand) {
   const kimiRuntime = resolveKimiCliRuntime(commandFor);
   const kimi = readKimiModelMetadata(resolveKimiRuntimePaths(process.env, home).configPath);
   const configuredModel = kimi?.defaultModel;
@@ -37,5 +32,5 @@ export function discoverAdditionalRuntimes(
       transport: 'stream_json',
     },
   ];
-  return [...native, discoverPiRuntime({ home, commandFor, bridgeEntry: options.piBridgeEntry })];
+  return native;
 }

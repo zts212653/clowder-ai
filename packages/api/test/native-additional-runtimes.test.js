@@ -24,9 +24,9 @@ test('a known Kimi boolean model advertises no tiers instead of an unknown capab
   }
 });
 
-test('detects Kimi and bridged Pi without disclosing authentication or probing OpenCode', () => {
+test('detects Kimi without disclosing authentication or probing OpenCode or retired Pi', () => {
   const root = mkdtempSync(join(tmpdir(), 'additional-runtime-'));
-  const keys = ['KIMI_CODE_HOME', 'KIMI_SHARE_DIR', 'KIMI_CONFIG_FILE', 'PI_CODING_AGENT_DIR'];
+  const keys = ['KIMI_CODE_HOME', 'KIMI_SHARE_DIR', 'KIMI_CONFIG_FILE'];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];
   try {
@@ -35,13 +35,11 @@ test('detects Kimi and bridged Pi without disclosing authentication or probing O
       join(root, '.kimi-code/config.toml'),
       'default_model="kimi-code/k3.1-pro"\n[thinking]\nenabled=true\neffort="high"\n[models."kimi-code/k3.1-pro"]\nprovider="native"\nsupport_efforts=["low","high","max"]\ndefault_effort="low"\n[providers.native]\napi_key="sensitive-sentinel"\n',
     );
-    const bridge = join(root, 'pi-acp-bridge.js');
-    writeFileSync(bridge, '// owned bundled adapter');
-    const command = (name) => (name === 'pi-acp' ? null : join(root, `${name}.cmd`));
-    const found = discoverAdditionalRuntimes(root, command, { piBridgeEntry: bridge });
+    const command = (name) => join(root, `${name}.cmd`);
+    const found = discoverAdditionalRuntimes(root, command);
     assert.deepEqual(
       found.map((r) => r.id),
-      ['kimi', 'pi'],
+      ['kimi'],
     );
     assert.deepEqual(
       found.slice(0, 1).map((r) => r.configuredModel),
@@ -52,16 +50,11 @@ test('detects Kimi and bridged Pi without disclosing authentication or probing O
       found[0].modelCatalog[0].efforts.map((item) => item.value),
       ['low', 'high', 'max'],
     );
-    assert.equal(found[1].installed, true);
-    assert.equal(found[1].discoveryStatus, 'configured');
-    assert.equal(found[1].acp.command, process.execPath);
     assert.doesNotMatch(JSON.stringify(found), /sensitive-sentinel|api_key/);
     // Current kimi-code migrates to ~/.kimi-code; the old ~/.kimi may still exist.
     writeFileSync(join(root, '.kimi-code/config.toml'), 'default_model="native-current-model"\n');
     const modernOnly = (name) => (name === 'kimi-cli' ? null : command(name));
     assert.equal(discoverAdditionalRuntimes(root, modernOnly)[0].configuredModel, 'native-current-model');
-    const bridged = discoverAdditionalRuntimes(root, (name) => join(root, `${name}.cmd`));
-    assert.deepEqual(bridged[1].acp, { command: join(root, 'pi-acp.cmd'), startupArgs: [], transport: 'stdio' });
   } finally {
     for (const [key, value] of Object.entries(previous))
       if (value === undefined) delete process.env[key];

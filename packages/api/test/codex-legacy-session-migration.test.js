@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { sessionChainRoutes } from '../dist/routes/session-chain.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 const owner = 'default-user';
 const threadId = 'old-codex-thread';
@@ -240,26 +241,20 @@ test('the actual ordinary transport admits recovery only for the exact saved sco
       else process.env[key] = value;
     }
   });
-  const pluginId = 'local.agent-codex-app-server-candidate';
+  const pluginId = 'official.agent-codex';
   const roleRef = 'plugin:' + pluginId + '/codex-app-server';
   t.mock.method(catRegistry, 'tryGet', () => ({
     config: { clientId: 'openai', carrier: 'app_server', configurationSource: 'native_tool', agentProvider: roleRef },
   }));
   const nativeDir = '../dist/domains/plugin/declared/agent-adapter-native/codex/';
-  const { codexV2OrdinaryArchiveDigest: digest, createCodexV2CanaryTransport } = await import(
-    nativeDir + 'agent-adapter-codex-v2-canary.js'
-  );
+  const { createCodexAppServerTransport } = await import(nativeDir + 'agent-adapter-codex-app-server-transport.js');
   const { canRecoverOrdinaryCodexHistory, readOrdinaryCodexScope } = await import(
     nativeDir + 'agent-adapter-codex-v2-ordinary.js'
   );
   const { codexV2OAuthReceipt } = await import(nativeDir + 'agent-adapter-codex-v2-oauth.js');
-  const transport = createCodexV2CanaryTransport()(
-    {
-      instance: { pluginId, packageDigest: digest },
-      packageRecord: { pluginId, packageDigest: digest, provenance: { kind: 'local-archive' } },
-    },
-    { protocolVersion: 2, id: 'codex-app-server' },
-    async () => assert.fail('preview opened a Worker or exposed the historical UUID'),
+  const officialPackage = officialAgentArchiveFixture(pluginId, 'codex-app-server');
+  const transport = createCodexAppServerTransport()(officialPackage.admission, officialPackage.declaration, async () =>
+    assert.fail('preview opened a Worker or exposed the historical UUID'),
   );
   const accountEnv = { HOME: root, CODEX_HOME: home };
   const providerOptions = await transport.captureInvocationOptionsFor(catId)({

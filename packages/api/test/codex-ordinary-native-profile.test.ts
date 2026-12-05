@@ -13,10 +13,7 @@ import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
 import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
 import { captureCodexOrdinaryNativeProfile } from '../src/config/codex-ordinary-native-profile.js';
-import {
-  codexV2OrdinaryArchiveDigest,
-  createCodexV2CanaryTransport,
-} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js';
+import { createCodexAppServerTransport } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   codexV2OAuthReceipt,
   readCodexV2OAuthScope,
@@ -27,6 +24,9 @@ import {
   readOrdinaryCodexScope,
 } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 import { bindWindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+
+const officialPackage = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
 
 test('freezes selected native profile coordinates without reading authentication bytes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'codex-native-profile-'));
@@ -113,25 +113,18 @@ test('an ordinary saved UUID with no matching native account receipt never enter
   });
   const profileEnv = { HOME: root, CODEX_HOME: home };
   await mkdir(join(home, 'auth.json'));
-  const pluginId = 'local.agent-codex-app-server-candidate';
-  const digest = codexV2OrdinaryArchiveDigest;
   const catId = 'fixture-codex';
   t.mock.method(catRegistry, 'tryGet', () => ({
     config: {
       clientId: 'openai',
       carrier: 'app_server',
       configurationSource: 'native_tool',
-      agentProvider: 'plugin:local.agent-codex-app-server-candidate/codex-app-server',
+      agentProvider: 'plugin:official.agent-codex/codex-app-server',
       mcpSupport: false,
     },
   }));
-  const transport = createCodexV2CanaryTransport()(
-    {
-      instance: { pluginId, packageDigest: digest },
-      packageRecord: { pluginId, packageDigest: digest, provenance: { kind: 'local-archive' } },
-    },
-    { protocolVersion: 2, id: 'codex-app-server' },
-    async () => assert.fail('unowned session reached the Worker'),
+  const transport = createCodexAppServerTransport()(officialPackage.admission, officialPackage.declaration, async () =>
+    assert.fail('unowned session reached the Worker'),
   );
   assert.ok(transport);
   const capture = transport.captureInvocationOptionsFor?.(catId);
@@ -267,12 +260,9 @@ test('an ordinary saved UUID with no matching native account receipt never enter
     code: 'failed',
     reason: 'Ownership of the saved Codex OAuth history could not be verified',
   });
-  const early = createCodexV2CanaryTransport()(
-    {
-      instance: { pluginId, packageDigest: digest },
-      packageRecord: { pluginId, packageDigest: digest, provenance: { kind: 'local-archive' } },
-    },
-    { protocolVersion: 2, id: 'codex-app-server' },
+  const early = createCodexAppServerTransport()(
+    officialPackage.admission,
+    officialPackage.declaration,
     async (_action, params, signal, grant) => {
       assert.deepEqual(params.mcpPolicy, [], 'ordinary MCP-off still issues a private inventory plan');
       const refused = grant
@@ -326,8 +316,7 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
     }
   });
 
-  const pluginId = 'local.agent-codex-app-server-candidate';
-  const roleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  const roleRef = 'plugin:official.agent-codex/codex-app-server';
   const roles = {
     ordinary: { id: 'ordinary', configurationSource: 'native_tool', mcpSupport: false },
     oauth: {
@@ -383,17 +372,13 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
     join(root, '.cat-cafe', 'credentials.json'),
     JSON.stringify({ [roles.gateway.accountRef]: { apiKey } }),
   );
-  const resolver = createCodexV2CanaryTransport();
-  const digest = codexV2OrdinaryArchiveDigest;
+  const resolver = createCodexAppServerTransport();
   const NativeId = '019a643b-2c83-7d82-81fc-b1b6498e2f8a';
   const sent: { resume: unknown; accountProofPort: boolean }[] = [];
   const handled = { ok: false, code: 'failed', reason: 'fixture reached the selected module' };
   const transport = resolver(
-    {
-      instance: { pluginId, packageDigest: digest },
-      packageRecord: { pluginId, packageDigest: digest, provenance: { kind: 'local-archive' } },
-    },
-    { protocolVersion: 2, id: 'codex-app-server' },
+    officialPackage.admission,
+    officialPackage.declaration,
     async (_action, params, _signal, grant) => {
       assert.equal(typeof grant?.openProcess, 'function');
       sent.push({ resume: params.resume, accountProofPort: Boolean(grant?.authorizeAccount) });

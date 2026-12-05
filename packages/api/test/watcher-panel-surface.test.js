@@ -195,7 +195,7 @@ async function ownerApp(register) {
 }
 const ownerHeaders = { host: 'localhost', origin: 'http://localhost:3171' };
 
-test('settings accept only Codex members with an approved panel transport and restart from now when the panel switches', async () => {
+test('settings accept only members with an approved panel transport and restart from now when the panel switches', async () => {
   const turns = new InMemoryTurnExecutionStore();
   const configStore = new MemoryConciergeConfigStore();
   const templatePath = fileURLToPath(new URL('../../../cat-template.json', import.meta.url));
@@ -204,10 +204,15 @@ test('settings accept only Codex members with an approved panel transport and re
   const unapprovedCatId = createCatId('watcher-panel-unapproved-codex');
   const cloudCatId = createCatId('watcher-panel-cloud-codex');
   const claudeCatId = createCatId('watcher-panel-claude');
-  for (const catId of [...approvedCats, unapprovedCatId]) catRegistry.register(catId, { ...role, id: catId });
+  for (const catId of [...approvedCats, unapprovedCatId])
+    catRegistry.register(catId, {
+      ...role,
+      id: catId,
+      ...(catId === approvedCats[1] ? { clientId: 'anthropic' } : {}),
+    });
   catRegistry.register(cloudCatId, { ...role, id: cloudCatId, provider: 'openai-chatgpt-pro' });
   catRegistry.register(claudeCatId, { ...role, id: claudeCatId, clientId: 'anthropic' });
-  const panelService = { codexWatcherModes: { panel: true } };
+  const panelService = { watcherPanel: true };
   const app = await ownerApp((app) =>
     app.register(watcherRoutes, {
       turnExecutionStore: turns,
@@ -223,7 +228,8 @@ test('settings accept only Codex members with an approved panel transport and re
     const settings = (await app.inject({ url: '/api/watcher/config', headers: ownerHeaders })).json();
     assert.equal(settings.config.panel, undefined);
     assert.equal(settings.panelDefaults.enabled, false);
-    assert.equal(settings.members.find((member) => member.catId === approvedCats[0]).panelSupported, true);
+    for (const catId of approvedCats)
+      assert.equal(settings.members.find((member) => member.catId === catId).panelSupported, true);
     assert.equal(settings.members.find((member) => member.catId === unapprovedCatId).panelSupported, false);
     assert.equal(settings.members.find((member) => member.catId === claudeCatId).panelSupported, false);
     assert.equal(settings.members.find((member) => member.catId === cloudCatId).panelSupported, false);

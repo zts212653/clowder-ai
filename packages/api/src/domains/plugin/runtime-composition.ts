@@ -51,21 +51,16 @@ import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
 import {
-  createAgentAdapterAccess,
+  createAgentAdapterV2Access,
   type ResolveAgentAdapterV2Transport,
 } from './declared/agent-adapter/agent-adapter-access.js';
-import {
-  createOfficialAgyMemberReader,
-  createOfficialNativeAdapterDetection,
-} from './declared/agent-adapter/official-native-adapter-detection.js';
-import { readApprovedAgentArchive } from './declared/agent-adapter-archive-identity.js';
-import { createKimiAdapterQuotaReader } from './declared/agent-adapter-kimi-quota.js';
-import { type ResolveAgentAdapterV1Grant, registerAgentAdapterV1Session } from './declared/agent-adapter-v1-access.js';
+import { type AgentAdapterRuntimeGrant, createAgentAdapterAccess } from './declared/agent-adapter-access.js';
+import { grantAgentAdapterNativeRuntime } from './declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { createUnifiedSessionGrant } from './declared/agent-adapter-native/unified-session-grant.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
 import type { DeclaredScheduleTaskRunner } from './declared/declared-runtime-contributions.js';
-import { createOfficialDshAdapter } from './declared/official-dsh-adapter.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { OwnerDesktop } from './desktop-window-runtime/owner-desktop.js';
 import { validateHostPluginManifest as validateManifest } from './desktop-window-runtime/presentation-manifest.js';
@@ -164,9 +159,6 @@ export interface DormantPluginRuntimeCompositionOptions {
     'usageIndex'
   >;
   readonly agentSessionImplementations?: SessionImplementationRegistry;
-  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
-  readonly resolveAgentAdapterV1Grant?: ResolveAgentAdapterV1Grant;
-  readonly captureKimiQuotaTerminal?: Parameters<typeof createKimiAdapterQuotaReader>[2];
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -230,6 +222,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Live Host registries consumed by package-declared runtime contributions. */
   readonly limbRegistry?: LimbRegistry;
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
+  readonly grantAgentAdapterNativeRuntime?: AgentAdapterRuntimeGrant;
+  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly agentSessionProviders?: (
     packages: VerifiedPluginPackageLocator,
     configuration: PluginRuntimeConfigurationPort,
@@ -280,13 +274,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
 
 export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
-  readApprovedV1AgentArchive(
-    admission: Parameters<typeof readApprovedAgentArchive>[0] & { instance: { pluginInstanceId: string } },
-  ): string;
-  readonly officialDshAdapter: ReturnType<typeof createOfficialDshAdapter>;
-  readonly detectOfficialNativeAdapter: ReturnType<typeof createOfficialNativeAdapterDetection>;
-  readonly readOfficialAgyMemberAdapter: ReturnType<typeof createOfficialAgyMemberReader>;
-  readonly kimiAdapterQuota: ReturnType<typeof createKimiAdapterQuotaReader>;
+  readonly agentAdaptersV2: ReturnType<typeof createAgentAdapterV2Access>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
   readonly configuration: PluginRuntimeConfigurationPort;
@@ -568,10 +556,6 @@ export function createDormantPluginRuntimeComposition(
       : undefined;
   const usageIndex = options.invocationRecordStore?.usageIndex;
   const moduleRuntime = new ModulePluginRuntime({
-    legacyAgentAccess: {
-      projectRoot: options.projectRoot,
-      isDeclaredAgentProviderAvailable: (reference) => options.agentSessionImplementations?.has(reference) === true,
-    },
     ...(options.taskArtifactReader ? { taskArtifactReader: options.taskArtifactReader } : {}),
     ...(options.onTaskDataChanged ? { onTaskDataChanged: options.onTaskDataChanged } : {}),
     taskAdmission: (pluginInstanceId, packageDigest, assertActivation) =>
@@ -701,7 +685,21 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
-  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.resolveAgentAdapterV2Transport);
+  const agentAdapters = createAgentAdapterAccess(
+    inventoryStore,
+    moduleRuntime,
+    options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
+  );
+  const agentAdaptersV2 = createAgentAdapterV2Access(
+    inventoryStore,
+    moduleRuntime,
+    options.resolveAgentAdapterV2Transport,
+    (request) =>
+      createUnifiedSessionGrant({
+        ...request,
+        grant: options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
+      }),
+  );
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(
     inventoryStore,
@@ -723,14 +721,7 @@ export function createDormantPluginRuntimeComposition(
       agentSessionProviders: options.agentSessionProviders?.(packages, configuration),
       registerAgentAdapter: registry
         ? (admission) =>
-            agentAdapters.registerSession(admission, registry) ??
-            registerAgentAdapterV1Session(
-              admission,
-              registry,
-              inventoryStore,
-              moduleRuntime,
-              options.resolveAgentAdapterV1Grant,
-            )
+            agentAdaptersV2.registerSession(admission, registry) ?? agentAdapters.registerSession(admission, registry)
         : undefined,
       ...(options.cloudConversationHosts === undefined
         ? {}
@@ -808,15 +799,7 @@ export function createDormantPluginRuntimeComposition(
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
     agentAdapters,
-    readApprovedV1AgentArchive: (admission) =>
-      readApprovedAgentArchive(
-        admission,
-        moduleRuntime.agentAdapterV1PackageRoot(admission.instance.pluginInstanceId, admission.instance.packageDigest),
-      ),
-    kimiAdapterQuota: createKimiAdapterQuotaReader(inventoryStore, moduleRuntime, options.captureKimiQuotaTerminal),
-    officialDshAdapter: createOfficialDshAdapter({ inventory: inventoryStore, runtime: moduleRuntime }),
-    detectOfficialNativeAdapter: createOfficialNativeAdapterDetection(inventoryStore, moduleRuntime),
-    readOfficialAgyMemberAdapter: createOfficialAgyMemberReader(inventoryStore, moduleRuntime, registry),
+    agentAdaptersV2,
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),

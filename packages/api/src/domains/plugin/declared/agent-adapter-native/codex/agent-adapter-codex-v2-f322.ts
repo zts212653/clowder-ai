@@ -6,7 +6,8 @@ import type {
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
 import type { LocalSessionMetadata } from '../../../../cats/services/types.js';
-import { resolveCodexV2Gateway } from './agent-adapter-codex-v2-canary.js';
+import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
+import { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
 
 export const codexV2F322RoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
@@ -38,8 +39,10 @@ export function resolveCodexV2F322Gateway(binding: FrozenGateway, durableSession
   } = binding;
   const cwd = workspace.workingDirectory;
   if (
-    catConfig?.agentProvider !== codexV2F322RoleRef ||
-    implementation?.key !== codexV2F322RoleRef ||
+    !catConfig ||
+    !matchesRuntimeOfficialAgentProvider(catConfig.agentProvider, codexV2F322RoleRef) ||
+    !implementation ||
+    !matchesRuntimeOfficialAgentProvider(implementation.key, codexV2F322RoleRef) ||
     !cwd ||
     !resolvedAccount?.baseUrl ||
     !resolvedAccount.apiKey
@@ -67,6 +70,18 @@ export function resolveCodexV2F322Gateway(binding: FrozenGateway, durableSession
   );
 }
 
+export function isCodexAppServerHistoryImport(
+  agentProvider: string | null | undefined,
+  metadata: LocalSessionMetadata,
+): boolean {
+  const matches =
+    metadata.clientId === 'openai' && matchesRuntimeOfficialAgentProvider(agentProvider, codexV2F322RoleRef);
+  if (Object.hasOwn(metadata, codexV2InspectedLegacyRollout) && !matches) {
+    throw new Error('Codex App Server import role changed after inspection');
+  }
+  return matches;
+}
+
 /** Called by the owner-authorized bind route with the exact metadata selected during native inspection. */
 export async function prepareCodexV2F322Import(
   binding: ImportedBinding,
@@ -74,15 +89,16 @@ export async function prepareCodexV2F322Import(
   readCurrentImplementation: () => ImportedBinding['implementation'],
 ): Promise<ImportedSessionPreparation> {
   const { catConfig, implementation, hostExecutionBoundary: boundary, executionAccount } = binding;
-  if (metadata.clientId !== 'openai' || catConfig?.agentProvider !== codexV2F322RoleRef) return boundary;
+  if (!isCodexAppServerHistoryImport(catConfig?.agentProvider, metadata) || !catConfig) return boundary;
   const { sessionId } = metadata;
   const source = (metadata as LocalSessionMetadata & { [codexV2InspectedLegacyRollout]?: string })[
     codexV2InspectedLegacyRollout
   ];
   if (
     !source ||
-    implementation?.key !== codexV2F322RoleRef ||
-    boundary.implementationKey !== codexV2F322RoleRef ||
+    !implementation ||
+    !matchesRuntimeOfficialAgentProvider(implementation.key, codexV2F322RoleRef) ||
+    !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, codexV2F322RoleRef) ||
     !executionAccount ||
     boundary.accountRef !== executionAccount.accountRef
   )

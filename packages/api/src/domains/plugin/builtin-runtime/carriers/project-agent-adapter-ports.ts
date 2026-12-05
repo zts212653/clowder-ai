@@ -1,0 +1,55 @@
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import type { AgentAdapterEntry, AgentAdapterOperation } from '../../declared/agent-adapter/agent-adapter-contract.js';
+
+/** The resolver provides authorized ports; this projection narrows them to the current action. */
+export function projectAgentAdapterPorts(
+  entry: AgentAdapterEntry,
+  action: AgentAdapterOperation,
+  signal: AbortSignal,
+  native: AgentAdapterNativeRuntime | undefined,
+): AgentAdapterNativeRuntime | undefined {
+  if (!native) return;
+  const scopedSignal = (requested: AbortSignal) => AbortSignal.any([signal, requested]);
+  const inspect = native.inspect?.bind(native);
+  if (action === 'detect') return inspect ? { inspect: (requested) => inspect(scopedSignal(requested)) } : undefined;
+
+  const sessionAction = action === 'openSession' || action === 'startTurn';
+  const capability = 'clientId' in entry ? entry.capabilities : undefined;
+  const legacy = !('clientId' in entry);
+  const ports: AgentAdapterNativeRuntime = {};
+  if (sessionAction || action === 'catalog') ports.openProcess = native.openProcess?.bind(native);
+  if (action === 'catalog' && 'catalogProbe' in entry && entry.catalogProbe) {
+    const readCatalog = native.readCatalog?.bind(native);
+    if (readCatalog) ports.readCatalog = (requested) => readCatalog(scopedSignal(requested));
+  }
+  if (sessionAction && (legacy || capability?.watcher || capability?.watcherPanel)) ports.watcher = native.watcher;
+  if (action === 'startTurn' && capability?.liveCompanion) ports.live = native.live;
+  if (action === 'openSession') {
+    const authorize = native.authorizeAccount?.bind(native);
+    if (authorize) ports.authorizeAccount = (proof, requested) => authorize(proof, scopedSignal(requested));
+  }
+  if (action === 'startTurn' && (legacy || capability?.interaction)) {
+    const interact = native.requestInteraction?.bind(native);
+    if (interact) ports.requestInteraction = (input, requested) => interact(input, scopedSignal(requested));
+  }
+
+  if (!legacy && sessionAction) {
+    ports.prepare = native.prepare?.bind(native);
+    ports.run = native.run?.bind(native);
+    ports.recordSessionFingerprint = native.recordSessionFingerprint?.bind(native);
+  }
+  if (!legacy && (sessionAction || action === 'cancel' || action === 'release')) {
+    ports.acp = native.acp;
+    ports.acpStdio = native.acpStdio;
+  }
+  if (!legacy && action === 'startTurn') {
+    ports.authorizeTurn = native.authorizeTurn?.bind(native);
+    const requestJson = native.requestJson?.bind(native);
+    if (requestJson && capability?.remoteHttp) {
+      ports.requestJson = (input, requested) => requestJson(input, scopedSignal(requested));
+    }
+  }
+  if (!legacy && action === 'quota') ports.terminal = native.terminal;
+  const available = Object.entries(ports).filter(([, port]) => port !== undefined);
+  return available.length > 0 ? Object.fromEntries(available) : undefined;
+}

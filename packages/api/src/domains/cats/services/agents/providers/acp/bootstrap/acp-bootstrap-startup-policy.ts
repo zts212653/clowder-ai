@@ -9,7 +9,6 @@ import { verifyDshDesktopStartupPatch } from '../../../../../../../routes/dsh-ch
 import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
 import { verifyDshSecretPatch } from '../../dsh-secret-patch.js';
-import { isBuiltinPiBridgeArgs } from '../../pi/pi-bridge-launch.js';
 
 const DSH_HASHES = {
   entry: '1a03dee18683483ff6a1b27b2a1e650230da6bcca9a0f55f7d81b3308c3f307f',
@@ -178,7 +177,7 @@ export function auditedWindowsAcpStartup(
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
   explicitDshRoot?: string,
-): 'builtin-pi' | 'dsh-0.2.0-rc.2' | typeof DESKTOP_RC5 | undefined {
+): 'dsh-0.2.0-rc.2' | typeof DESKTOP_RC5 | undefined {
   if (process.platform !== 'win32') return undefined;
   try {
     const variable = (name: string): string | undefined => {
@@ -193,7 +192,6 @@ export function auditedWindowsAcpStartup(
     if (plan.shell || !/^node(?:\.exe)?$/i.test(basename(plan.command))) return undefined;
     const [entry, ...rest] = plan.args;
     if (!entry || !isAbsolute(entry)) return undefined;
-    if (isBuiltinPiBridgeArgs(plan.args)) return 'builtin-pi';
     const managedPatch =
       rest.length === 4 && rest[2] === '--patch' && typeof rest[3] === 'string' && verifyDshSecretPatch(rest[3]);
     if (

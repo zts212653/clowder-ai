@@ -1,3 +1,4 @@
+import { resolveCliEffortOverride } from '@cat-cafe/shared';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
@@ -14,91 +15,14 @@ import {
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
 } from './agent-adapter-session-wire.js';
+import { projectNativeLaunch } from './project-agent-native-launch.js';
 
 type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'input' | 'cancel' | 'release';
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
-function projectNativeLaunch(catId: string | undefined, options: HostOptions | undefined) {
-  if (!catId || !options) return;
-  const clientId = options.executionPreferences?.clientId;
-  const mode = options.toolExecutionPolicy?.mode;
-  const memoryCuration = options.memoryCuration
-    ? { purpose: options.memoryCuration, audit: options.auditContext, callbackEnv: options.callbackEnv }
-    : undefined;
-  const watcher =
-    mode === 'watcher' || mode === 'watcher_panel'
-      ? ({
-          mode,
-          bounded: options.boundedWatcher,
-          audit: options.auditContext,
-          callbackEnv: options.callbackEnv,
-        } as const)
-      : undefined;
-  if (
-    !watcher &&
-    !memoryCuration &&
-    !options.codexAccountLaunch &&
-    !options.codexOrdinaryNativeProfile &&
-    clientId !== 'anthropic' &&
-    clientId !== 'opencode'
-  )
-    return;
-  return {
-    catId,
-    ...(watcher ? { watcher } : {}),
-    ...(memoryCuration ? { memoryCuration } : {}),
-    descriptor: options.codexAccountLaunch,
-    ...(options.codexOrdinaryNativeProfile
-      ? {
-          codexOrdinary: {
-            profile: options.codexOrdinaryNativeProfile,
-            mcp: options.frozenCodexMcpInput,
-            policy: options.codexLaunchPolicy,
-            callbackEnv: options.callbackEnv,
-            audit: options.auditContext,
-            interactionPort: options.runtimeInteractionPort,
-            resolveEntrustedWorkTaskRef: options.resolveEntrustedWorkTaskRef,
-          },
-        }
-      : {}),
-    durableSessionId: options.hostSessionId,
-    projectRoot: options.executionAccountProjectRoot,
-    credentialVersion: options.codexGatewayCredentialVersion,
-    ...(options.codexImportedHistory ? { codexImportedHistory: options.codexImportedHistory } : {}),
-    workingDirectory: options.workingDirectory,
-    executionPreferences: options.executionPreferences,
-    ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'
-      ? { openCodeInstructionsConfig: options.callbackEnv.OPENCODE_CONFIG }
-      : {}),
-    ...(clientId === 'anthropic' && options.executionPreferences?.nativeAuthentication
-      ? {
-          claudeNativeProfile: {
-            callbackEnv: options.callbackEnv,
-            frozenL0Input: options.frozenL0Input,
-            frozenNativeMcpConfig: options.frozenNativeMcpConfig,
-            systemPrompt: options.systemPrompt,
-            compactionPlan: options.compactionLaunchPlan?.ready ? options.compactionLaunchPlan : undefined,
-          },
-        }
-      : {}),
-    reasoningEffortOverride: options.reasoningEffortOverride,
-    beforeProviderLaunch: options.beforeProviderLaunch,
-    ...(options.assertSessionBindingCurrent
-      ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
-      : {}),
-    unsupportedFeatures: Boolean(
-      options.pluginNativeLaunch ||
-        (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || options.frozenCodexMcpInput)) ||
-        (options.boundedWatcher && mode !== 'watcher') ||
-        options.liveCompanion ||
-        options.requiredTools?.length ||
-        options.cliConfigArgs?.length ||
-        options.contentBlocks?.some((block) => block.type !== 'text'),
-    ),
-  };
-}
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
 export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+  roleId?: string;
 } & (
     | {
         action: 'openSession';
@@ -111,9 +35,17 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         cwd?: HostOptions['workingDirectory'];
         invocationId: TurnInput['invocation']['invocationId'];
         prepareWorkerTurn?: () => Promise<unknown>;
+        beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
+        onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
         recordNativeExitDetail?: (detail: { code?: string; message: string }) => void;
       }
-    | { action: 'catalog'; cwd: string; command: string; invocationId?: never; requestedNativeSessionId?: never }
+    | {
+        action: 'catalog';
+        cwd: string;
+        command: string;
+        invocationId?: never;
+        requestedNativeSessionId?: never;
+      }
   );
 type Invoke = (
   action: SessionOperation,
@@ -122,12 +54,13 @@ type Invoke = (
   hostContext?: AgentAdapterV2HostContext,
 ) => Promise<unknown>;
 
-export function createAgentAdapterSessionProvider(
+export function createAgentAdapterV2SessionProvider(
   invoke: Invoke,
   lifetime: AbortSignal,
   declaresInput: boolean,
-  catId?: string,
+  catId: string,
   portableRef?: string,
+  declaresRemoteHttp = false,
 ): AgentSessionProvider {
   const bindings = new Map<string, { nativeId?: string; instructions: string; model?: string; effort?: string }>();
   let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
@@ -173,6 +106,7 @@ export function createAgentAdapterSessionProvider(
     }
   }
   return {
+    // The V2 wire always sends onUnavailable=fail. Keep the same rule in the Host's retry policy.
     requiresExactSavedResume: () => true,
     usesExecutionPreferences: true,
     requiresReopenForExecutionPreferences(previous, next) {
@@ -181,7 +115,7 @@ export function createAgentAdapterSessionProvider(
         (previous?.effort !== next?.effort && description?.applies?.options !== 'live')
       );
     },
-    async openSession({ sessionId, cwd, instructions, model, config, resume, hostOptions }, signal) {
+    async openSession({ sessionId, cwd, instructions, model, config, resume, executionAccount, hostOptions }, signal) {
       description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
       const nativeLaunch = projectNativeLaunch(catId, hostOptions);
       const result = agentAdapterOpenResultSchema.parse(
@@ -198,10 +132,11 @@ export function createAgentAdapterSessionProvider(
           signal,
           {
             action: 'openSession',
+            ...(declaresRemoteHttp ? { roleId: catId } : {}),
             cwd,
             invocationId: hostOptions?.invocationId,
             ...(resume ? { requestedNativeSessionId: resume.nativeSessionId } : {}),
-            executionAccount: hostOptions?.executionAccount,
+            executionAccount: executionAccount ?? hostOptions?.executionAccount,
             accountEnv: hostOptions?.accountEnv,
             toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
             ...(nativeLaunch ? { nativeLaunch } : {}),
@@ -229,6 +164,16 @@ export function createAgentAdapterSessionProvider(
       const { hostOptions } = input;
       const nativeLaunch = projectNativeLaunch(catId, hostOptions);
       const preferences = hostOptions?.executionPreferences;
+      const liveEffort = description?.applies?.options === 'live';
+      const effort =
+        liveEffort && preferences
+          ? resolveCliEffortOverride(
+              preferences.clientId,
+              preferences.model,
+              preferences.effort,
+              hostOptions?.reasoningEffortOverride,
+            ).effective
+          : undefined;
       const body = input.prompt.text;
       const prepare = hostOptions?.beforeProviderLaunch;
       let nativeExitDetail: { code?: string; message: string } | undefined;
@@ -239,11 +184,18 @@ export function createAgentAdapterSessionProvider(
           invocationId: turn.invocationId,
           prompt: body,
           ...(description?.applies?.model === 'live' ? { model: preferences?.model } : {}),
-          ...(description?.applies?.options === 'live' ? { effort: preferences?.effort } : {}),
+          ...(liveEffort ? { effort } : {}),
         },
         signal,
         {
           action: 'startTurn',
+          ...(declaresRemoteHttp
+            ? {
+                roleId: catId,
+                beforeRemoteLaunch: hostOptions?.beforeProviderLaunch,
+                onRemoteExecutionDispatched: hostOptions?.onRemoteExecutionDispatched,
+              }
+            : {}),
           ...(portableRef && prepare
             ? {
                 prepareWorkerTurn: () =>
@@ -256,8 +208,7 @@ export function createAgentAdapterSessionProvider(
                       carrier: 'worker',
                       protocol: 'agent-adapter-v2',
                       model: (description?.applies?.model === 'live' ? preferences?.model : opened.model) || undefined,
-                      reasoningEffort:
-                        (description?.applies?.options === 'live' ? preferences?.effort : opened.effort) || undefined,
+                      reasoningEffort: (liveEffort ? effort : opened.effort) || undefined,
                     },
                     tools: { finalSurface: 'unknown' },
                     providerNativeVisibility: 'unsupported',
@@ -277,7 +228,11 @@ export function createAgentAdapterSessionProvider(
       )) as AsyncIterable<unknown> | undefined;
       if (typeof stream?.[Symbol.asyncIterator] !== 'function')
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter must return an event stream');
-      return { ok: true, turn, events: readEvents(stream, sessionId, turn, () => (signal?.aborted ? undefined : nativeExitDetail)) };
+      return {
+        ok: true,
+        turn,
+        events: readEvents(stream, sessionId, turn, () => (signal?.aborted ? undefined : nativeExitDetail)),
+      };
     },
     async cancelTurn(sessionId, expected, reason) {
       return agentAdapterCancelResultSchema.parse(

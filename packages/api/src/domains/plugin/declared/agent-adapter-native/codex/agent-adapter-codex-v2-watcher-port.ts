@@ -4,6 +4,7 @@ import type {
   BoundedWatcherRunPort,
 } from '../../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
 import { asCodexAppServerRecord } from '../../../../cats/services/agents/providers/CodexAppServerEventMapper.js';
+import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 type Watcher = NonNullable<AgentAdapterNativeRuntime['watcher']>;
@@ -99,6 +100,77 @@ export function watcherTurnPort(
       if (turnId !== turn) rejected('watcher checkpoint belongs to another turn');
       phase = 'finished';
       await owner.completed({ threadId, turnId, client: checkpointClient(threadId, history), usage });
+    },
+  };
+}
+
+export function watcherPanelOpenPort(
+  panel: PanelWatcherRunPort,
+  instructions: string,
+  authorized: () => boolean,
+  disabledMcpServers: Record<string, { enabled: false }>,
+): Watcher {
+  let prepared = false;
+  return {
+    async prepare() {
+      if (prepared || !authorized()) rejected('watcher panel provider preparation unavailable');
+      prepared = true;
+      return {
+        mode: 'panel',
+        instructions,
+        tools: panel.tools,
+        outputSchema: {},
+        config: { model_provider: 'openai', mcp_servers: disabledMcpServers },
+      };
+    },
+  };
+}
+
+export function watcherPanelTurnPort(
+  panel: PanelWatcherRunPort,
+  nativeId: string,
+  signal: AbortSignal,
+  active: () => boolean,
+  authorizeTurn: () => Promise<void>,
+): Watcher {
+  let currentTurn: string | undefined;
+  let ready = false;
+  let finished = false;
+  const assertActive = (threadId: unknown) => {
+    signal.throwIfAborted();
+    if (threadId !== nativeId || !active() || finished) rejected('watcher panel native thread is unavailable');
+  };
+  return {
+    async beforeTurn({ threadId }) {
+      assertActive(threadId);
+      if (ready) rejected('watcher panel turn is already prepared');
+      await authorizeTurn();
+      assertActive(threadId);
+      ready = true;
+      return true;
+    },
+    async accepted({ threadId, turnId }) {
+      assertActive(threadId);
+      if (!ready || currentTurn || typeof turnId !== 'string' || !turnId)
+        rejected('watcher panel native turn is unavailable');
+      currentTurn = turnId;
+    },
+    async callTool({ threadId, turnId, tool, arguments: args, callId }) {
+      assertActive(threadId);
+      if (
+        !currentTurn ||
+        turnId !== currentTurn ||
+        typeof tool !== 'string' ||
+        typeof callId !== 'string' ||
+        !panel.tools.some((candidate) => candidate.name === tool)
+      )
+        rejected('watcher panel tool is outside the authorized turn');
+      return panel.callTool(tool, args, callId, signal);
+    },
+    async completed({ threadId, turnId }) {
+      assertActive(threadId);
+      if (!currentTurn || turnId !== currentTurn) rejected('watcher panel completion changed native turn');
+      finished = true;
     },
   };
 }

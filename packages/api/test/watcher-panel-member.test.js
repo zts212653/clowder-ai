@@ -19,7 +19,7 @@ async function memberWorld(stream = () => []) {
   const cutoff = await w.messages.getById(source.responseSettlement.messageId);
   const invocations = [];
   const service = {
-    codexWatcherModes: { panel: true },
+    watcherPanel: true,
     async *invoke(prompt, options) {
       invocations.push({ prompt, options });
       yield { type: 'session_init', catId: MEMBER, sessionId: 'native-1', timestamp: Date.now() };
@@ -54,7 +54,7 @@ async function memberWorld(stream = () => []) {
   return { ...w, source, cutoff, invocations, run };
 }
 
-test('a member runs as an ordinary read-only Codex turn behind the panel fence', async () => {
+test('a member runs through its admitted panel port behind the read-only fence', async () => {
   const f = await memberWorld();
   const admitted = [];
   const result = await f.run({ onAdmitted: (invocationId) => admitted.push(invocationId) });
@@ -65,6 +65,12 @@ test('a member runs as an ordinary read-only Codex turn behind the panel fence',
 
   const [{ prompt, options }] = f.invocations;
   assert.equal(options.toolExecutionPolicy.mode, 'watcher_panel');
+  const tools = options.panelWatcher.tools.map(({ name }) => name);
+  assert.ok(tools.includes('cat_cafe_offer_suggestion'));
+  assert.ok(tools.includes('cat_cafe_bring_to_desk'));
+  assert.ok(tools.includes('cat_cafe_remember'));
+  assert.ok(!tools.includes('cat_cafe_post_message'));
+  assert.ok(!tools.includes('cat_cafe_update_task'));
   assert.equal(typeof options.systemPrompt, 'string');
   assert.ok(options.systemPrompt.trim().length > 0);
   assert.equal(options.frozenCodexMcpInput, undefined);

@@ -6,32 +6,13 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { stringify } from 'yaml';
-import { resolveDshDesktopV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
-import type { ResolveAgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
-import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-v1-paired-types.js';
-import { dshCliAcpAdapterDigest as dshCliArchiveDigest } from '../src/domains/plugin/declared/official-dsh-adapter.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
+import { grantAgentAdapterNativeRuntime } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { DSH_DESKTOP_RUNTIME } from '../src/routes/dsh-desktop-runtime.js';
 import { dshDesktopL0Compatibility } from '../src/utils/dsh-desktop-launch.js';
 import { readWindowsJobNamesLinkedTo } from '../src/utils/windows-job-execution-links.js';
 import { readWindowsJobOwnerRecords } from '../src/utils/windows-job-owner.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
-
-function grantAgentAdapterNativeRuntime(request: Parameters<AgentAdapterRuntimeGrant>[0]) {
-  const { pluginId, pluginInstanceId, packageDigest, ...scope } = request;
-  const admission = {
-    instance: { pluginId, pluginInstanceId, packageDigest },
-    packageRecord: {
-      pluginId,
-      packageDigest,
-      provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-dsh' },
-    },
-  } as Parameters<ResolveAgentAdapterV1Grant>[0];
-  return resolveDshDesktopV1Grant(admission, {
-    id: 'dsh',
-    protocolVersion: 1,
-    operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
-  })?.nativeRuntime({ ...scope, lifetime: request.activationSignal });
-}
 
 test(
   'managed DSH Desktop with ask_user or frozen MCP uses the Host ACP broker',
@@ -156,7 +137,7 @@ test(
       pluginId: 'official.agent-dsh',
       contributionId: 'dsh',
       pluginInstanceId: 'fixture',
-      packageDigest: dshCliArchiveDigest,
+      packageDigest: BUNDLED_PACKAGE_ARCHIVES['official.agent-dsh'].packageDigest,
       packageProvenance: {
         kind: 'catalog' as const,
         catalogId: 'official.agent-dsh',

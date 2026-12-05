@@ -21,6 +21,7 @@ import {
   conciergeVerifiedToolActions,
   conciergeVerifiedToolTargetsPerReply,
 } from '../../../../../infrastructure/telemetry/instruments.js';
+import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { estimateTokens } from '../../../../../utils/token-counter.js';
 import { conciergeContextForCat, prepareConciergeContext } from '../../../../concierge/ConciergeRoutingInterceptor.js';
 import { createConciergeMessageSearch } from '../../../../concierge/concierge-message-search.js';
@@ -112,7 +113,6 @@ import { type RouteResponseProducers, responseProducers } from '../invocation/re
 import { resolveManagedSessionPolicySnapshot } from '../invocation/session-policy-snapshot.js';
 import { settleChildResponse } from '../invocation/settle-child-response.js';
 import { mergeStreams } from '../invocation/stream-merge.js';
-import { resolveDefaultClaudeMcpServerPath } from '../providers/ClaudeAgentService.js';
 import {
   AgentServiceUnavailableError,
   ExecutionAdmissionConflict,
@@ -403,7 +403,7 @@ async function* routeParallelPrepared(
   const causalTriggerMessage = causalTriggerMessageId ? await deps.messageStore.getById(causalTriggerMessageId) : null;
   const causalTriggerThreadId = causalTriggerMessage?.threadId === threadId ? threadId : undefined;
   // P2-3 fix: also consider default MCP server path (ClaudeAgentService has fallback resolution)
-  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
+  const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultMcpServerPath();
   const incrementalMode = Boolean(currentUserMessageId && deps.deliveryCursorStore);
   const parallelBatchId = options.parallelBatchId ?? crypto.randomUUID();
   const exactPromptMessageIdsByCat = new Map<string, string[]>();

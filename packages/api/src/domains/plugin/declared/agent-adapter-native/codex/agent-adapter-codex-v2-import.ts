@@ -10,7 +10,7 @@ import { resolveCodexApiExecutionHome } from '../../../../../config/codex-accoun
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { LocalSessionMetadata } from '../../../../cats/services/types.js';
-import type { resolveCodexV2Gateway } from './agent-adapter-codex-v2-canary.js';
+import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';
 
 const copyTranscript = [

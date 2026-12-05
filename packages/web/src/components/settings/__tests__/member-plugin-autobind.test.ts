@@ -23,6 +23,16 @@ describe('Phase 3B member editor official plugin binding', () => {
   });
 
   it('matchesOfficialFirstPartyPlugin validates client and carrier ownership', () => {
+    expect(
+      matchesOfficialFirstPartyPlugin('plugin:official.agent-codex/codex-app-server', 'openai', 'app_server'),
+    ).toBe(true);
+    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-claude-code/claude-sdk', 'anthropic', 'sdk')).toBe(
+      true,
+    );
+    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-opencode/opencode-run-json', 'opencode', 'cli')).toBe(
+      true,
+    );
+    expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-a2a/a2a', 'a2a', 'cli')).toBe(true);
     expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'kimi', 'cli')).toBe(true);
     expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'kimi', 'acp')).toBe(true);
     expect(matchesOfficialFirstPartyPlugin('plugin:official.agent-kimi/kimi', 'openai', 'app_server')).toBe(false);
@@ -106,17 +116,30 @@ describe('Phase 3B member editor official plugin binding', () => {
       {
         pluginId: 'official.agent-kimi',
         configurationKey: null,
-        clients: [{ id: 'kimi', ref: 'plugin:official.agent-kimi/kimi', name: 'Kimi Code', available: true }],
+        clients: [
+          {
+            id: 'kimi',
+            ref: 'plugin:official.agent-kimi/kimi',
+            name: 'Kimi Code',
+            available: true,
+            clientId: 'kimi',
+            carriers: ['cli', 'acp'],
+            isFirstParty: true,
+          },
+        ],
       },
       {
-        pluginId: 'official.agent-codex-v2',
+        pluginId: 'official.agent-codex',
         configurationKey: null,
         clients: [
           {
             id: 'codex-app-server',
-            ref: 'plugin:local.agent-codex-app-server-candidate/codex-app-server',
-            name: 'Codex App Server Candidate',
+            ref: 'plugin:official.agent-codex/codex-app-server',
+            name: 'Codex App Server',
             available: true,
+            clientId: 'openai',
+            carriers: ['app_server'],
+            isFirstParty: true,
           },
         ],
       },
@@ -144,7 +167,7 @@ describe('Phase 3B member editor official plugin binding', () => {
       memberCarriers: ['cli', 'acp'],
       isFirstParty: true,
     });
-    const codexV2 = tools.find((item) => item.id === 'plugin:local.agent-codex-app-server-candidate/codex-app-server');
+    const codexV2 = tools.find((item) => item.id === 'plugin:official.agent-codex/codex-app-server');
     expect(codexV2).toMatchObject({
       clientId: 'openai',
       memberCarrier: 'app_server',
@@ -158,6 +181,11 @@ describe('Phase 3B member editor official plugin binding', () => {
       acp: { agentProvider: 'plugin:local.third-party/agent' },
     });
     expect(thirdParty?.isFirstParty).toBeUndefined();
+    const untrusted = memberRuntimeTools(
+      [],
+      [{ ...libraries[1]!, clients: [{ ...libraries[1]!.clients[0]!, isFirstParty: false }] }],
+    );
+    expect(untrusted.find((row) => row.id === codexV2?.id)?.isFirstParty).toBeUndefined();
 
     const switched = switchMemberRuntime(
       { version: 1, form: initialState(), baseline: null, section: 'runtime', templateId: null },
@@ -167,5 +195,29 @@ describe('Phase 3B member editor official plugin binding', () => {
     expect(switched.form.carrier).toBe('cli');
     expect(switched.form.acpAgentProvider).toBe('plugin:official.agent-kimi/kimi');
     expect(runtimeDefaults(kimiEntries[0]!).acpAgentProvider).toBe('plugin:official.agent-kimi/kimi');
+
+    const existingAcp = {
+      ...initialState(),
+      clientId: 'kimi' as const,
+      carrier: 'acp' as const,
+      defaultModel: 'saved-kimi-model',
+      accountRef: 'saved-kimi-account',
+      acpCommand: 'existing-command',
+    };
+    const rebound = switchMemberRuntime(
+      { version: 1, form: existingAcp, baseline: null, section: 'runtime', templateId: null },
+      kimiEntries[0]!,
+    );
+    expect(rebound.form).toEqual({ ...existingAcp, acpAgentProvider: 'plugin:official.agent-kimi/kimi' });
   });
+});
+
+it('persists a deliberately selected third-party CLI adapter', () => {
+  const form = {
+    ...initialState(),
+    clientId: 'kimi' as const,
+    carrier: 'cli' as const,
+    acpAgentProvider: 'plugin:dev.kimi/cli',
+  };
+  expect(buildCatPayload(form)).toMatchObject({ agentProvider: 'plugin:dev.kimi/cli' });
 });

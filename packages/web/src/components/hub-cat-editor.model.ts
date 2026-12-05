@@ -1,4 +1,5 @@
 export { matchesOfficialFirstPartyPlugin, officialFirstPartyPluginMeta } from './member-official-agent-choices';
+
 import {
   builtinAccountFamilyForClient,
   type CatCarrier,
@@ -15,7 +16,16 @@ import { defaultAcpCommandForClient, defaultAcpStartupArgsForClient, serializeCo
 import { defaultMcpSupportForClient } from './hub-cat-editor.protocols';
 import type { CatStrategyEntry, StrategyType } from './hub-strategy-types';
 
-export type ClientId = 'anthropic' | 'openai' | 'google' | 'kimi' | 'opencode' | 'antigravity' | 'catagent' | 'acp';
+export type ClientId =
+  | 'anthropic'
+  | 'openai'
+  | 'google'
+  | 'kimi'
+  | 'opencode'
+  | 'antigravity'
+  | 'catagent'
+  | 'a2a'
+  | 'acp';
 /** @deprecated Use ClientId instead. */
 export type ClientValue = ClientId;
 export type SessionChainValue = 'true' | 'false';
@@ -115,7 +125,6 @@ export const CLIENT_OPTIONS: Array<{ value: ClientId; label: string }> = [
   { value: 'google', label: 'Google / AGY Native' },
   { value: 'kimi', label: 'Kimi' },
   { value: 'opencode', label: 'OpenCode' },
-  { value: 'catagent', label: 'CatAgent' },
   { value: 'acp', label: 'ACP Client' },
 ];
 
@@ -388,10 +397,13 @@ export function autoSlug(name: string, currentId?: string): string {
 export function standaloneMemberRuntime(ref?: string | null) {
   switch (ref) {
     case 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk':
+    case 'plugin:official.agent-claude-code/claude-sdk':
       return { clientId: 'anthropic', carrier: 'sdk' } as const;
     case 'plugin:local.agent-codex-app-server-candidate/codex-app-server':
+    case 'plugin:official.agent-codex/codex-app-server':
       return { clientId: 'openai', carrier: 'app_server' } as const;
     case 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json':
+    case 'plugin:official.agent-opencode/opencode-run-json':
       return { clientId: 'opencode', carrier: 'cli' } as const;
   }
 }
@@ -522,7 +534,9 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpMaxLiveProcesses: acpConfig?.pool?.maxLiveProcesses !== undefined ? String(acpConfig.pool.maxLiveProcesses) : '',
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
-    executionApproval: isManagedStandaloneClaudeSdkRole(cat) ? cat?.executionApproval : (cat?.executionApproval ?? 'auto'),
+    executionApproval: isManagedStandaloneClaudeSdkRole(cat)
+      ? cat?.executionApproval
+      : (cat?.executionApproval ?? 'auto'),
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',

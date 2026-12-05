@@ -80,6 +80,17 @@ export async function createMembersHarness(metaOverrides: Record<string, unknown
     libraries: [],
     accounts: [],
     dshMembers: [],
+    implicitBindings: [
+      { clientId: 'anthropic', carrier: 'cli', ref: 'plugin:official.agent-claude-code/claude-code' },
+      { clientId: 'anthropic', carrier: 'sdk', ref: 'plugin:official.agent-claude-code/claude-sdk' },
+      { clientId: 'openai', carrier: 'cli', ref: 'plugin:official.agent-codex/codex' },
+      { clientId: 'openai', carrier: 'app_server', ref: 'plugin:official.agent-codex/codex-app-server' },
+      { clientId: 'google', carrier: 'cli', ref: 'plugin:official.agent-agy/agy' },
+      { clientId: 'google', carrier: 'acp', ref: 'plugin:official.agent-agy/agy' },
+      { clientId: 'kimi', carrier: 'cli', ref: 'plugin:official.agent-kimi/kimi' },
+      { clientId: 'kimi', carrier: 'acp', ref: 'plugin:official.agent-kimi/kimi' },
+      { clientId: 'opencode', carrier: 'acp', ref: 'plugin:official.agent-opencode/opencode' },
+    ],
     clients: [
       {
         id: 'anthropic',
@@ -122,20 +133,8 @@ export async function createMembersHarness(metaOverrides: Record<string, unknown
     ],
     runtimes: [
       officialRuntime('official.agent-claude-code/claude-code', 'anthropic', 'Claude Code', ['cli']),
-      officialRuntime(
-        'local.agent-claude-code-sdk-candidate/claude-sdk',
-        'anthropic',
-        'Claude Code SDK Candidate',
-        ['sdk'],
-        2,
-      ),
-      officialRuntime(
-        'local.agent-codex-app-server-candidate/codex-app-server',
-        'openai',
-        'Codex App Server Candidate',
-        ['app_server'],
-        2,
-      ),
+      officialRuntime('official.agent-claude-code/claude-sdk', 'anthropic', 'Claude Code SDK', ['sdk'], 2),
+      officialRuntime('official.agent-codex/codex-app-server', 'openai', 'Codex App Server', ['app_server'], 2),
       officialRuntime('official.agent-codex/codex', 'openai', 'Codex', ['cli']),
       officialRuntime('official.agent-agy/agy', 'google', 'AGY', ['cli', 'acp']),
       officialRuntime('official.agent-kimi/kimi', 'kimi', 'Kimi Code', ['cli', 'acp']),

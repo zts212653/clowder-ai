@@ -1,0 +1,397 @@
+{
+  "packages": [
+    {
+      "packageName": "@clowder-ai/agent-agy",
+      "pluginId": "official.agent-agy",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-agy-0.2.0-alpha.1.tgz",
+      "sha256": "b3c9a706749b5e2ba8203828e32a7804f08ff744a64e0053c3ed7df6dc722063",
+      "sri": "sha512-nAobRu2/cwP+/iCFpwXtOioN2VhxKRa99LFSrErp/TzL/di9rp9xrGjeuT1oHGLfPco9yPDDH6lYsw8S0zMomg==",
+      "contentSri": "sha512-bWjzBOWv0xRsZRXzrnrirlEfj8KEmoMDEL2N11eJojiO9+N+3g2f4ZqNKW883MaAsCUHEAr+DOkJFFbyuBK6EQ==",
+      "size": 52924,
+      "manifest": {
+        "pluginId": "official.agent-agy",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "Antigravity",
+        "icon": {
+          "type": "png",
+          "src": "assets/icon.png"
+        },
+        "description": {
+          "default": "接入 Antigravity CLI 和 ACP 原生会话。",
+          "translations": {
+            "en": "Adapt native Antigravity CLI and ACP sessions."
+          }
+        },
+        "features": [
+          {
+            "id": "agy",
+            "name": "Antigravity",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "src/index.mjs",
+          "dataDirectory": "agent-agy"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "agy",
+            "clientId": "google",
+            "carriers": ["cli", "acp"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"]
+          }
+        ]
+      }
+    },
+    {
+      "packageName": "@clowder-ai/agent-claude-code",
+      "pluginId": "official.agent-claude-code",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.1.tgz",
+      "sha256": "c102b7a244aaf9c880ee49fc54d8a2c0d0a5b739f532f7824b154c6a350cbf42",
+      "sri": "sha512-Q7fNLRykXvj/g2nVUihgxpPUWlSpRuNKpTyp8JjPK3UnhDTjlnN0oFKRqGDoyAa/MQx1K3K9hjfjpRW0eW1hsg==",
+      "contentSri": "sha512-oaEgqW7+ZFxjBVXvS0qxN8Mf0EzIBZPR6I9BlktzgerSqvCuCDpV0mZrIhrbr0XfHzjrtjNILX88LCHe6OF5nw==",
+      "size": 402479,
+      "manifest": {
+        "pluginId": "official.agent-claude-code",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "Claude Code",
+        "icon": {
+          "type": "png",
+          "src": "assets/icon.png"
+        },
+        "description": {
+          "default": "接入 Claude Code CLI 和 SDK 原生会话。",
+          "translations": {
+            "en": "Adapt native Claude Code CLI and SDK sessions."
+          }
+        },
+        "features": [
+          {
+            "id": "claude-code",
+            "name": "Claude Code",
+            "resources": []
+          },
+          {
+            "id": "claude-sdk",
+            "name": "Claude Code SDK",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "dist/entrypoint.mjs",
+          "dataDirectory": "agent-claude-code"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "claude-code",
+            "clientId": "anthropic",
+            "carriers": ["cli"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"]
+          },
+          {
+            "id": "claude-sdk",
+            "clientId": "anthropic",
+            "carriers": ["sdk"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release", "catalog", "input"],
+            "legacyRefs": ["plugin:local.agent-claude-code-sdk-candidate/claude-sdk"]
+          }
+        ]
+      }
+    },
+    {
+      "packageName": "@clowder-ai/agent-codex",
+      "pluginId": "official.agent-codex",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-codex-0.2.0-alpha.1.tgz",
+      "sha256": "30e2d508778abb4f3c2a8607c24d56b653d74d5c9bbb18fcb06969e83e280cf4",
+      "sri": "sha512-OOgsv64DCmCWSVmJIo2Xc8zoeqtqfdIfeg2pnDIi/c5S64nl1YT+BdJyrqPwofPXeacqhgF23MRDRPCGnvK0NQ==",
+      "contentSri": "sha512-L8phN84nvjzOB16JfetQfTvXe5p4j3yK0ew4+KVCuewaSrdUVT87QOLea5hGT8o0UEI6CfoaKRSmzmMVyNrl6w==",
+      "size": 59579,
+      "manifest": {
+        "pluginId": "official.agent-codex",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "Codex",
+        "icon": {
+          "type": "png",
+          "src": "assets/icon.png"
+        },
+        "description": {
+          "default": "接入 Codex CLI 和 App Server 原生会话。",
+          "translations": {
+            "en": "Adapt native Codex CLI and App Server sessions."
+          }
+        },
+        "features": [
+          {
+            "id": "codex",
+            "name": "Codex",
+            "resources": []
+          },
+          {
+            "id": "codex-app-server",
+            "name": "Codex App Server",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "src/index.mjs",
+          "dataDirectory": "agent-codex"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "codex",
+            "clientId": "openai",
+            "carriers": ["cli"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release", "login", "catalog"],
+            "catalogProbe": {
+              "args": ["debug", "models"],
+              "result": {
+                "list": "models",
+                "fields": ["visibility", "slug", "display_name", "description"],
+                "nested": {
+                  "name": "supported_reasoning_levels",
+                  "fields": ["effort", "description"]
+                }
+              }
+            }
+          },
+          {
+            "id": "codex-app-server",
+            "clientId": "openai",
+            "carriers": ["app_server"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release", "input"],
+            "legacyRefs": ["plugin:local.agent-codex-app-server-candidate/codex-app-server"],
+            "capabilities": {
+              "interaction": true,
+              "watcher": true,
+              "watcherPanel": true,
+              "liveCompanion": true,
+              "memoryCuration": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "packageName": "@clowder-ai/agent-dsh",
+      "pluginId": "official.agent-dsh",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.1.tgz",
+      "sha256": "41440806956d18a34613da1325e4a71a5f16ebd99736db6288856fe17740ac94",
+      "sri": "sha512-3WnFn2NVqVXWzzPUIGWECpiy/Ua/EbWyvew6BLqa/AIT4ZDR/Fu5IaRVujHeD82oMGRkIZ9PjEWd1izc4KM+4Q==",
+      "contentSri": "sha512-jgcFcOFs/Gmkzwm00zYJPzdmeuOyrer9de5Id/jc4kZwIFvXpP7u3xqhJt6QJs6yFgH0XX3Vs+Huv7NGCDnVxA==",
+      "size": 12591,
+      "manifest": {
+        "pluginId": "official.agent-dsh",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "DeepSeek Harness",
+        "icon": {
+          "type": "png",
+          "src": "assets/icon.png"
+        },
+        "description": {
+          "default": "接入 DeepSeek Harness Desktop 和独立 ACP 原生会话。",
+          "translations": {
+            "en": "Adapt DeepSeek Harness Desktop and standalone ACP sessions."
+          }
+        },
+        "features": [
+          {
+            "id": "dsh",
+            "name": "DeepSeek Harness",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "src/index.mjs",
+          "dataDirectory": "agent-dsh"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "dsh",
+            "clientId": "acp",
+            "carriers": ["acp"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release", "catalog"],
+            "implicitBinding": false
+          }
+        ]
+      }
+    },
+    {
+      "packageName": "@clowder-ai/agent-kimi",
+      "pluginId": "official.agent-kimi",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.1.tgz",
+      "sha256": "2a4afe9337c98bd52c392d633271b1d12fdbeb5ff9fbc5a60bd14291f8f7cb5e",
+      "sri": "sha512-UIjszfJS/uw/AJQ+WcHiwVHmeZRvuwRmOCE4WX9s4SqHdUXWn9xnNLfildRH/Ba0NyaXHpcefe/Q1NRYJLd0qQ==",
+      "contentSri": "sha512-HXfMwk7Lc0f5K43eFwQ6FP0OFZ0I1trMlY6f5MpEt5SvJc6Rjxvul70dvHsICyc/USLfe8+MoAdgUWaWhA6o3w==",
+      "size": 42318,
+      "manifest": {
+        "pluginId": "official.agent-kimi",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "Kimi Code",
+        "icon": {
+          "type": "png",
+          "src": "assets/icon.png"
+        },
+        "description": {
+          "default": "接入 Kimi Code CLI 和 ACP 原生会话。",
+          "translations": {
+            "en": "Adapt native Kimi Code CLI and ACP sessions."
+          }
+        },
+        "features": [
+          {
+            "id": "kimi",
+            "name": "Kimi Code",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "src/index.mjs",
+          "dataDirectory": "agent-kimi"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "kimi",
+            "clientId": "kimi",
+            "carriers": ["cli", "acp"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release", "quota"]
+          }
+        ]
+      }
+    },
+    {
+      "packageName": "@clowder-ai/agent-opencode",
+      "pluginId": "official.agent-opencode",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.1.tgz",
+      "sha256": "fed3840eec75b9db68d3e61c8dbd0f2de437c2d290591c20d342d9649717c91f",
+      "sri": "sha512-Hrrykw56edRpF/AS9kv87SQUl6pIv8QbK4Dqvm9kPHe3DduKozmY1/Ta3ogmoLnHbyxGpjbpG0ZKk5JkObX2Jg==",
+      "contentSri": "sha512-pefGLVorlR0tLf+CwbJrhdL46zq7qeeFZGA/NH+ZA5wkWUdgHJKQy4XtIjYk0ItMJTB83Mm0s4I71hujAUgoDg==",
+      "size": 6717,
+      "manifest": {
+        "pluginId": "official.agent-opencode",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "OpenCode",
+        "description": {
+          "default": "接入 OpenCode CLI 和 ACP 原生会话。",
+          "translations": {
+            "en": "Adapt native OpenCode CLI and ACP sessions."
+          }
+        },
+        "features": [
+          {
+            "id": "opencode",
+            "name": "OpenCode",
+            "resources": []
+          },
+          {
+            "id": "opencode-run-json",
+            "name": "OpenCode Run JSON",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "src/index.mjs",
+          "dataDirectory": "agent-opencode"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "opencode",
+            "clientId": "opencode",
+            "carriers": ["acp"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"]
+          },
+          {
+            "id": "opencode-run-json",
+            "clientId": "opencode",
+            "carriers": ["cli"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"],
+            "legacyRefs": ["plugin:local.agent-opencode-run-json-candidate/opencode-run-json"]
+          }
+        ]
+      }
+    },
+    {
+      "packageName": "@clowder-ai/agent-a2a",
+      "pluginId": "official.agent-a2a",
+      "version": "0.2.0-alpha.1",
+      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.1.tgz",
+      "sha256": "f62f8004adb5c484b7d47d2fd7cad1614c66a13f75b0932a7954a5b6199953e6",
+      "sri": "sha512-kfWFQhWrLshbOVyjjGdbqdLSjLP3HKkPkYl0zHKYUS4xLBPVFieoCHOqaeX1L/mYWbkypu2VN6b2HUK54FQDPQ==",
+      "contentSri": "sha512-ZshwD1RKUL71Q/KfYD3piWOefvfPCRJUmQgbec+5fPVLtj3xorJdkGxg9GItwyo7oR8e2HNgiQaHrLxYPkuowg==",
+      "size": 3703,
+      "manifest": {
+        "pluginId": "official.agent-a2a",
+        "version": "0.2.0-alpha.1",
+        "contractVersion": "0.4.0-candidate.2",
+        "name": "HTTP A2A",
+        "description": {
+          "default": "接入使用 HTTP A2A 的远端 Agent。",
+          "translations": {
+            "en": "Connect remote agents over HTTP A2A."
+          }
+        },
+        "features": [
+          {
+            "id": "a2a",
+            "name": "HTTP A2A",
+            "resources": []
+          }
+        ],
+        "runtime": {
+          "transport": "builtin",
+          "entrypoint": "src/index.mjs",
+          "dataDirectory": "agent-a2a"
+        }
+      },
+      "adapterDeclaration": {
+        "protocolVersion": 2,
+        "adapters": [
+          {
+            "id": "a2a",
+            "clientId": "a2a",
+            "carriers": ["cli"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"],
+            "capabilities": {
+              "remoteHttp": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

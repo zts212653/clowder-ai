@@ -10,15 +10,14 @@ import { pathsEqual } from '../../../../utils/project-path.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { createWindowsResidentAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/windows-resident-acp-client.js';
 import type { AuditContext } from '../../../cats/services/types.js';
-import { kimiAdapter } from '../agent-adapter-official-clients.js';
-import type { AgentAdapterV1Grant } from '../agent-adapter-v1-access.js';
+import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
 import { resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 import { kimiWorkspaceWriter, kimiWorkspaceWriterId, openKimiWorkspaceMcp } from './kimi-workspace-mcp.js';
 import { writeKimiWorkspaceFile } from './kimi-workspace-write.js';
 
-type Request = Parameters<AgentAdapterV1Grant>[0];
+type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
 type Options = NonNullable<Scope['hostOptions']>;
 const exec = promisify(execFile);
@@ -147,10 +146,10 @@ function workspaceClientState(activation: AbortSignal) {
 }
 
 /** Undefined means ordinary print mode. A switched or old workspace session fails closed. */
-export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string): ReturnType<AgentAdapterV1Grant> {
-  const { lifetime: activation, action, catId, hostSession: scope } = request;
+export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
+  const { activationSignal: activation, action, catId, hostSession: scope } = request;
   if (!scope || !catId || activation.aborted) return;
-  const key = JSON.stringify([pluginInstanceId, catId, scope.sessionId]);
+  const key = JSON.stringify([request.pluginInstanceId, catId, scope.sessionId]);
   const previous = activations.get(activation)?.launches.get(key);
   const options = scope.hostOptions;
   const audit = options?.auditContext;
@@ -211,7 +210,7 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
             JSON.stringify([
               audit.userId,
               audit.threadId,
-              kimiAdapter.pluginId,
+              request.pluginId,
               catId,
               projectRoot,
               workspace,
@@ -373,4 +372,4 @@ export function grantKimiWorkspaceAcp(request: Request, pluginInstanceId: string
       },
     },
   };
-}
+};

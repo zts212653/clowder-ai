@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { validateManifest } from '@clowder-ai/plugin-contract';
 import Fastify from 'fastify';
-import { parse, stringify } from 'yaml';
+import { stringify } from 'yaml';
 import { getResolvedCats } from '../dist/config/resolved-cats.js';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
@@ -17,17 +14,16 @@ import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
 } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { resolveDshDesktopV1Grant } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
-import {
-  createDormantPluginRuntimeComposition,
-  createPluginManagerRuntimeComposition,
-} from '../dist/domains/plugin/index.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
+import { createPluginManagerRuntimeComposition } from '../dist/domains/plugin/index.js';
+import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
 import { catsRoutes } from '../dist/routes/cats.js';
 import { prepareDshDesktopSetup, readDshDesktopSetup } from '../dist/routes/dsh-desktop-setup.js';
+import { createAgentRoleWrite } from '../dist/routes/member-role-routes.js';
 import { readWindowsJobNamesLinkedTo } from '../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../dist/utils/windows-job-owner.js';
-import { catalogEntry } from './plugin-official-package-installer.fixture.js';
+import { setup } from './helpers/agent-adapter-archive.js';
 
 const archive = process.env.CLOWDER_DSH_CANDIDATE_ARCHIVE;
 const desktop = process.env.CLOWDER_DSH_TEST_DESKTOP_ROOT;
@@ -47,20 +43,13 @@ test(
     t.diagnostic('DSH Desktop ' + desktopVersion);
 
     const registry = new SessionImplementationRegistry();
-    const root = await mkdtemp(join(tmpdir(), 'h9-dsh-default-grant-'));
-    const runtime = createDormantPluginRuntimeComposition({
-      projectRoot: root,
-      agentSessionImplementations: registry,
-      resolveAgentAdapterV1Grant: resolveDshDesktopV1Grant,
-      messageStore: new MessageStore(),
-      contract: { manifestContractRange: '0.4.0-candidate.0', validateManifest },
-    });
-    t.after(() => runtime.shutdown('dsh-default-grant-fixture'));
+    const { runtime } = await setup(t, registry);
+    const root = runtime.projectRoot;
     const workspace = join(root, 'workspace');
     const nativeHome = join(root, 'fixture-desktop-home');
     const nativeCwd = join(nativeHome, 'profiles', 'desktop');
     // Let the strict ACP guard create its own private same-volume root with the required DACL.
-    const bootstrapRoot = join(win32.parse(root).root, 'cat-cafe-acp-h9-fixture-' + randomUUID());
+    const bootstrapRoot = join(dirname(root), `cat-cafe-acp-h9-fixture-${randomUUID()}`);
     const template = join(root, 'cat-template.json');
     await mkdir(nativeCwd, { recursive: true });
     await mkdir(workspace);
@@ -179,14 +168,20 @@ test(
     const prepared = await prepareDshDesktopSetup(source, inspected.view.revision, 'fixture', 'selected-model');
 
     const bytes = await readFile(archive);
-    const manifest = parse(execFileSync('tar.exe', ['-xOf', archive, 'package/plugin.yaml'], { encoding: 'utf8' }));
-    const entry = catalogEntry('sha512-' + createHash('sha512').update(bytes).digest('base64'), {
-      catalogId: 'official.agent-dsh',
-      packageName: '@clowder-ai/agent-dsh',
+    const definition = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === ref.pluginId);
+    assert.ok(definition);
+    const { catalogId, manifest, producer } = definition;
+    const { archiveUrl, packageDigest } = BUNDLED_PACKAGE_ARCHIVES[catalogId];
+    assert.equal('sha512-' + createHash('sha512').update(bytes).digest('base64'), packageDigest);
+    const entry = {
+      catalogId,
+      packageName: producer.packageName,
       version: manifest.version,
       pluginId: ref.pluginId,
-      archiveUrl: 'https://registry.npmjs.org/@clowder-ai/agent-dsh/-/agent-dsh-' + manifest.version + '.tgz',
-    });
+      distribution: 'bundled',
+      archiveUrl,
+      packageDigest,
+    };
     const { manager } = createPluginManagerRuntimeComposition({
       runtime,
       catalogManifests: [manifest],
@@ -200,7 +195,22 @@ test(
     app.addHook('preHandler', async (request) => {
       request.sessionUserId = owner;
     });
-    await app.register(catsRoutes);
+    const { dshDesktopOnboardingOwned } = registerAgentAccessRoutes(app, {
+      inventory: runtime.inventoryStore,
+      agentAdaptersV2: runtime.agentAdaptersV2,
+      findDshDesktop: async () => ({
+        command,
+        startupArgs: ['--profile', 'acp'],
+        state: { status: 'ready', version: desktopVersion },
+      }),
+    });
+    await app.register(catsRoutes, {
+      agentRoleWrite: createAgentRoleWrite(
+        runtime.inventoryStore,
+        { isDeclaredAgentProviderAvailable: (ref) => registry.has(ref) },
+        dshDesktopOnboardingOwned,
+      ),
+    });
 
     const catId = 'dsh-fixture';
     const request = {

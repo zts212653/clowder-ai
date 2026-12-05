@@ -9,7 +9,7 @@ import { pathsEqual } from '../../../../utils/project-path.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/providers/opencode-acp-spawn-config.js';
-import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
+import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 

@@ -18,6 +18,7 @@ import { awaitStoreRead } from '../../cats/services/stores/ports/StoreReadOption
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions, AuditContext } from '../../cats/services/types.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherSourceExecution, watcherSourceParent } from './watcher-source-result.js';
 import { watcherToolSurface } from './watcher-surface.js';
@@ -99,23 +100,25 @@ export async function watcherProviderLaunch(
   source: TurnExecutionRecord,
   scopeEnv: Record<string, string>,
   signal: AbortSignal,
-  options?: { accountSelection?: ExecutionAccountSelection; requiresAppServerWorkspace?: true },
+  options?: { accountSelection?: ExecutionAccountSelection; requiresAppServerWorkspace?: true; panel?: true },
 ) {
+  const catConfig = catRegistry.tryGet(catId)?.config;
   const workspace = await freezeExecutionWorkspace({
     threadStore: threads,
     threadId: source.threadId,
     userId: source.userId,
-    provider: 'openai',
+    provider: options?.panel ? catConfig?.provider : 'openai',
     requiresAppServerWorkspace: options?.requiresAppServerWorkspace,
     signal,
   });
   const binding = freezeExecutionAccountBinding({
     catId,
     model: getCatModel(catId),
-    catConfig: catRegistry.tryGet(catId)?.config,
+    catConfig,
     workspace,
     ...(options?.accountSelection ? { accountSelection: options.accountSelection } : {}),
   });
+  if (options?.panel) return { workspace, binding, callbackEnv: scopeEnv };
   const account = binding.resolvedAccount;
   const providerEnv =
     account?.authType === 'api_key'
@@ -165,7 +168,7 @@ export async function capturePluginWatcherOptions(
   const { workspace, binding } = launch;
   const mode = policy.mode;
   if (mode !== 'watcher' && mode !== 'watcher_panel') throw new Error('watcher_tool_policy_mismatch');
-  if (!(mode === 'watcher' ? service.codexWatcherModes?.bounded : service.codexWatcherModes?.panel)) return {};
+  if (!(mode === 'watcher' ? service.codexWatcherModes?.bounded : service.watcherPanel)) return {};
   const { codexOrdinaryNativeProfile } =
     (await service.captureInvocationOptions?.({
       signal,
@@ -204,10 +207,12 @@ export async function* invokeWatcherProvider(
 ) {
   const owner = options.auditContext;
   options.signal?.throwIfAborted();
-  const scope =
-    process.platform === 'win32' && service.codexWatcherModes && service.windowsProviderHosts
+  const processOwned = service.windowsProviderHosts && (service.codexWatcherModes?.bounded || service.watcherPanel);
+  const scope = processOwned
+    ? process.platform === 'win32'
       ? await createWindowsProviderHostScope({ execution: owner })
-      : undefined;
+      : createUnixProviderHostScope({ execution: owner })
+    : undefined;
   try {
     options.signal?.throwIfAborted();
     if (!controlOnly && !(await executions.markProviderStarted(owner.invocationId, Date.now())) && scope)

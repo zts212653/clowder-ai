@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { posix, win32 } from 'node:path';
 import type { CatConfig } from '@cat-cafe/shared';
 
 export const openCodeV2CanaryRole = {
@@ -35,12 +35,14 @@ const incompatibleEnv = [
   'OPENCODE_PERMISSION',
 ];
 
-export function openCodeDataAuthority(env: NodeJS.ProcessEnv) {
+export function openCodeDataAuthority(env: NodeJS.ProcessEnv, platform = process.platform) {
   if (incompatibleEnv.some((key) => env[key])) return;
+  const path = platform === 'win32' ? win32 : posix;
   const dataHome = env.CAT_CAFE_OPENCODE_DATA_HOME ?? env.XDG_DATA_HOME;
-  if (dataHome !== undefined) return isAbsolute(dataHome) ? { root: dataHome, parts: [] } : undefined;
+  if (dataHome !== undefined) return path.isAbsolute(dataHome) ? { root: dataHome, parts: [] } : undefined;
   // Pinned Windows OpenCode uses USERPROFILE, even when HOME is set to a different directory.
-  if (env.USERPROFILE && isAbsolute(env.USERPROFILE)) return { root: env.USERPROFILE, parts: ['.local', 'share'] };
+  const home = platform === 'win32' ? env.USERPROFILE : env.HOME;
+  if (home && path.isAbsolute(home)) return { root: home, parts: ['.local', 'share'] };
 }
 
 export function supportsOpenCodeRunJsonRole(role: Partial<OpenCodeRunJsonRole>): boolean {
@@ -58,11 +60,14 @@ export function supportsOpenCodeRunJsonRole(role: Partial<OpenCodeRunJsonRole>):
   );
 }
 
-export function usesDefaultOpenCodeRunJson(role: Partial<OpenCodeRunJsonRole>, env = process.env): boolean {
+export function usesDefaultOpenCodeRunJson(
+  role: Partial<OpenCodeRunJsonRole>,
+  env = process.env,
+  platform = process.platform,
+): boolean {
   const model = role.defaultModel?.trim();
   const args = role.cli?.defaultArgs;
   return (
-    process.platform === 'win32' &&
     role.agentProvider === undefined &&
     supportsOpenCodeRunJsonRole(role) &&
     role.contextWindow === undefined &&
@@ -73,6 +78,6 @@ export function usesDefaultOpenCodeRunJson(role: Partial<OpenCodeRunJsonRole>, e
     !env.OPENCODE_TEST_HOME &&
     !env.OPENCODE_API_KEY &&
     !env.OPENCODE_BASE_URL &&
-    Boolean(openCodeDataAuthority(env))
+    Boolean(openCodeDataAuthority(env, platform))
   );
 }

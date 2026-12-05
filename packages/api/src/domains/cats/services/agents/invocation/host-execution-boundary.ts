@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { SessionRecord } from '@cat-cafe/shared';
+import {
+  matchesRuntimeOfficialAgentProvider,
+  officialAgentBindings,
+} from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { FrozenExecutionBinding } from './execution-account-binding.js';
 
 type Boundary = NonNullable<SessionRecord['hostExecutionBoundary']>;
@@ -49,16 +53,23 @@ export function resolveCodexImportedHistory(
   boundary: Boundary | undefined,
   nativeSessionId: string | undefined,
 ) {
+  const legacy = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
   if (
     !nativeSessionId ||
     record?.externalImport?.cliSessionId !== nativeSessionId ||
     record.externalImport.clientId !== 'openai' ||
-    boundary?.implementationKey !== 'plugin:local.agent-codex-app-server-candidate/codex-app-server'
+    !boundary ||
+    !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, legacy)
   )
     return;
+  const previous = record.hostExecutionBoundary;
   return {
     nativeSessionId,
-    published: changedHostExecutionBoundary(record.hostExecutionBoundary, boundary).length === 0,
+    published:
+      changedHostExecutionBoundary(
+        previous && officialAgentBindings.normalizeHistory(previous),
+        officialAgentBindings.normalizeHistory(boundary),
+      ).length === 0,
   };
 }
 

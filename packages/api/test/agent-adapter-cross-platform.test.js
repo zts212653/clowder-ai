@@ -1,23 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { agentAdapterDetection } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
-  approvedLocalContentArchives,
-  resolveApprovedAgentArchive,
-} from '../dist/domains/plugin/declared/agent-adapter-archive-identity.js';
-import {
-  canonicalPackageContentDigestSync,
   createUnixProviderHostScope,
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
-import { claudeNativeWorkspaceSettings } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-acl.js';
-import { scopedCodexExecDigest } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
-import { findDesktop } from '../dist/domains/plugin/declared/official-dsh-adapter.js';
+import { claudeNativeWorkspaceSettings } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
+import { findDshAdapterDesktop } from '../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
 
 test('agentAdapterDetection schema accepts optional reason field', () => {
   const ready = agentAdapterDetection.parse({ status: 'ready', version: '2.4.4' });
@@ -29,103 +23,60 @@ test('agentAdapterDetection schema accepts optional reason field', () => {
   assert.equal(blocked.reason, 'dsh_windows_only');
 });
 
-test('canonicalPackageContentDigest is identical across identical directory copies and sensitive to content changes', async () => {
-  const rootA = await mkdtemp(join(tmpdir(), 'pkg-digest-a-'));
-  const rootB = await mkdtemp(join(tmpdir(), 'pkg-digest-b-'));
-  try {
-    await mkdir(join(rootA, 'src'), { recursive: true });
-    await writeFile(join(rootA, 'package.json'), '{"name":"demo","version":"1.0.0"}\n', 'utf8');
-    await writeFile(join(rootA, 'src', 'index.mjs'), 'export default 1;\n', 'utf8');
-
-    // Create files in reverse order in rootB.
-    await mkdir(join(rootB, 'src'), { recursive: true });
-    await writeFile(join(rootB, 'src', 'index.mjs'), 'export default 1;\n', 'utf8');
-    await writeFile(join(rootB, 'package.json'), '{"name":"demo","version":"1.0.0"}\n', 'utf8');
-
-    const asyncA = canonicalPackageContentDigestSync(rootA);
-    const asyncB = canonicalPackageContentDigestSync(rootB);
-    assert.ok(asyncA.startsWith('sha512-'));
-    assert.equal(asyncA, asyncB);
-
-    await writeFile(join(rootB, 'src', 'index.mjs'), 'export default 2;\n', 'utf8');
-    const changed = canonicalPackageContentDigestSync(rootB);
-    assert.notEqual(changed, asyncA);
-  } finally {
-    await rm(rootA, { recursive: true, force: true });
-    await rm(rootB, { recursive: true, force: true });
-  }
-});
-
-test('native archive identity requires matching unpacked content and plugin owner', () => {
-  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
-  const contentDigest = 'sha512-test-cross-zlib-content-digest==';
-
-  const knownArchive = scopedCodexExecDigest;
-  approvedLocalContentArchives.set(contentDigest, { pluginId: ref.pluginId, archiveDigest: knownArchive });
-  try {
-    assert.equal(resolveApprovedAgentArchive(ref.pluginId, 'sha512-other-zlib==', contentDigest), knownArchive);
-    assert.equal(
-      resolveApprovedAgentArchive('official.agent-agy', 'sha512-other-zlib==', contentDigest),
-      'sha512-other-zlib==',
-    );
-  } finally {
-    approvedLocalContentArchives.delete(contentDigest);
-  }
-});
-
-test('launchPlatformAgentAdapterProcess captures stderr non-destructively on unix scope failure', async () => {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'unix-host-')));
-  const scope = createUnixProviderHostScope({
-    execution: {
-      invocationId: 'inv-unix-1',
-      userId: 'user-1',
-      threadId: 'thread-1',
-      catId: 'cat-1',
-      startedAt: Date.now(),
-    },
-    dataDir: dir,
-  });
-  try {
-    hardenPrivateDirectory(dir);
-    assert.equal(isPrivateDirectorySecure([dir]), true);
-
-    const host = await scope.take();
-    const failures = [];
-    const childProc = launchPlatformAgentAdapterProcess(
-      host,
-      {
-        command: process.execPath,
-        args: ['-e', 'process.stderr.write("fatal: config broken\\n"); process.exit(2);'],
-        cwd: dir,
-        env: { ...process.env },
+for (const code of [0, 2]) {
+  test(`native process exit ${code} keeps stderr and reports detail only for failures`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'unix-host-'));
+    const scope = createUnixProviderHostScope({
+      execution: {
+        executionId: 'exec-unix-1',
+        invocationId: 'inv-unix-1',
+        userId: 'user-1',
+        threadId: 'thread-1',
+        catId: 'cat-1',
       },
-      {
-        enforceJobAbsent: false,
-        onFailure: (detail) => failures.push(detail),
-      },
-    );
+      dataDir: dir,
+    });
+    try {
+      hardenPrivateDirectory(dir);
+      assert.equal(isPrivateDirectorySecure([dir]), true);
 
-    const stderrChunks = [];
-    childProc.stderr.on('data', (chunk) => stderrChunks.push(String(chunk)));
-    let exitStatus;
-    for await (const status of childProc.exit) {
-      exitStatus = status;
+      const host = await scope.take();
+      const failures = [];
+      const childProc = launchPlatformAgentAdapterProcess(
+        host,
+        {
+          command: process.execPath,
+          args: ['-e', `process.stderr.write("fixture stderr\\n"); process.exit(${code});`],
+          cwd: dir,
+          env: { ...process.env },
+        },
+        {
+          enforceJobAbsent: false,
+          onFailure: (detail) => failures.push(detail),
+        },
+      );
+
+      const stderrChunks = [];
+      childProc.stderr.on('data', (chunk) => stderrChunks.push(String(chunk)));
+      let exitStatus;
+      for await (const status of childProc.exit) {
+        exitStatus = status;
+      }
+      assert.equal(exitStatus?.code, code);
+      assert.deepEqual(failures, code === 0 ? [] : [{ message: 'fixture stderr' }]);
+      assert.match(stderrChunks.join(''), /fixture stderr/);
+    } finally {
+      await scope.close();
+      await rm(dir, { recursive: true, force: true });
     }
-    assert.equal(exitStatus?.code, 2);
-    assert.equal(failures.length, 1);
-    assert.match(failures[0].message, /config broken/);
-    assert.match(stderrChunks.join(''), /config broken/);
-  } finally {
-    await scope.close();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+  });
+}
 
 test('findDshAdapterDesktop reports dsh_windows_only gracefully on non-win32 platforms', async () => {
   const original = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
   try {
-    const detected = await findDesktop();
+    const detected = await findDshAdapterDesktop();
     assert.deepEqual(detected, { state: { status: 'unavailable', reason: 'dsh_windows_only' } });
   } finally {
     if (original) Object.defineProperty(process, 'platform', original);
@@ -133,20 +84,25 @@ test('findDshAdapterDesktop reports dsh_windows_only gracefully on non-win32 pla
 });
 
 test(
-  'POSIX Claude refuses a workspace settings directory redirected by a symlink',
+  'POSIX Claude refuses a linked workspace settings directory',
   { skip: process.platform === 'win32' },
   async (t) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'claude-profile-owner-')));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    t.mock.method(process, 'env', process.env);
+    const parent = await realpath(process.env.RUNNER_TEMP ?? tmpdir());
+    const root = await mkdtemp(join(parent, 'claude-profile-owner-'));
+    const previousHome = process.env.HOME;
+    process.env.HOME = root;
+    t.after(() => {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      return rm(root, { recursive: true, force: true });
+    });
+    assert.equal(homedir(), root);
     const profile = join(root, 'profile');
     const workspace = join(root, 'workspace');
-    const outside = join(root, 'outside');
-    await mkdir(profile, { mode: 0o700 });
-    await mkdir(workspace);
-    await mkdir(outside);
+    const empty = join(root, 'empty');
+    await Promise.all([mkdir(profile, { mode: 0o700 }), mkdir(workspace), mkdir(empty)]);
     assert.equal(await claudeNativeWorkspaceSettings(profile, workspace, true), 'user,project,local');
-    await symlink(outside, join(workspace, '.claude'));
+    await symlink(empty, join(workspace, '.claude'));
     assert.equal(await claudeNativeWorkspaceSettings(profile, workspace, true), 'workspace_unsafe');
   },
 );

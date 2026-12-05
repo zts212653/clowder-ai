@@ -123,10 +123,7 @@ describe('Phase 3B member plugin autobind on switch & create', () => {
       }),
     });
     assert.equal(toCodexAppServer.statusCode, 200, toCodexAppServer.body);
-    assert.equal(
-      toCodexAppServer.json().cat.agentProvider,
-      'plugin:local.agent-codex-app-server-candidate/codex-app-server',
-    );
+    assert.equal(toCodexAppServer.json().cat.agentProvider, 'plugin:official.agent-codex/codex-app-server');
 
     // 3. Switch to anthropic/sdk then to anthropic/cli -> rebinds to official.agent-claude-code/claude-code
     rev = toCodexAppServer.json().cat.configurationRevision;
@@ -143,6 +140,7 @@ describe('Phase 3B member plugin autobind on switch & create', () => {
       }),
     });
     assert.equal(toClaudeSdk.statusCode, 200, toClaudeSdk.body);
+    assert.equal(toClaudeSdk.json().cat.agentProvider, 'plugin:official.agent-claude-code/claude-sdk');
 
     rev = toClaudeSdk.json().cat.configurationRevision;
     const toClaudeCli = await app.inject({

@@ -1,17 +1,22 @@
 import type { RedisClient } from '@cat-cafe/shared/utils';
+import { projectRoleCard } from '../domains/cats/roles/role-card.js';
 import { auditL0Budget } from '../domains/cats/services/context/l0-budget-audit.js';
 import type { MemberCanonService } from '../domains/collaborative-content/asset-canon/member-service.js';
-import { agyAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveMemberAgentProvider } from '../domains/plugin/declared/member-agent-provider-choice.js';
-import type { OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import { withTargetAliasMutation } from '../domains/plugin/manager/addressing/target-alias-mutation.js';
+import type { registerAgentAccessRoutes } from './agent-access-routes.js';
 import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
 import { registerDshSetupRoutes } from './dsh-setup-route.js';
 import { registerMemberCanonResponse } from './member-canon-response.js';
-import { registerDshMemberConnectionChecks } from './member-connection-check.js';
+import { type ResolveDshMemberConnectionClient, registerDshMemberConnectionChecks } from './member-connection-check.js';
+import {
+  AgentProviderUnavailable,
+  type AgentRoleRead,
+  type AgentRoleWrite,
+  memberRoleAccessError,
+} from './member-role-routes.js';
 import { dshLauncherProfileState, InvalidDshProfile } from './native-dsh-profile.js';
 import { discoverNativeRuntimesWithReadiness } from './native-runtimes.js';
-import { requestLifetime } from './plugin/plugin-webhook-forwarding-routes.js';
 import { registerRuntimeCatalogRoute } from './runtime-catalog-route.js';
 /**
  * Cats API Routes
@@ -68,7 +73,6 @@ import {
   removeDeletedCatFromBlockedMcps,
 } from '../config/capabilities/capability-orchestrator.js';
 import { resolveBoundAccountRefForCat } from '../config/cat-account-binding.js';
-import { bootstrapCatCatalog } from '../config/cat-catalog-store.js';
 import {
   getAcpConfig,
   getDefaultCatId,
@@ -76,6 +80,7 @@ import {
   getRoster,
   loadCatConfig,
   loadResolvedCatConfig,
+  loadRuntimeCatConfig,
   readResolvedTemplateSource,
   resolveCatCarrier,
   toAllCatConfigs,
@@ -111,6 +116,21 @@ import {
   setRuntimeOverride,
 } from '../config/session-strategy-overrides.js';
 import type { InvocationCapacitySnapshot } from '../domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
+import { sessionImplementationKey } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
+import { resolveSavedAgentProvider } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
+import {
+  isSavedAgyAcpTransport,
+  resolveSavedAgyAcpCommand,
+} from '../domains/plugin/declared/agent-adapter-native/agent-adapter-agy-saved-launch.js';
+import {
+  agyAdapterRef,
+  claudeAdapterRef,
+  codexAdapterRef,
+  dshDesktopAdapterRef,
+  officialFirstPartyPluginMetadata,
+  resolveCanonicalFirstPartyPluginRef,
+  resolveRuntimeMemberSessionRef,
+} from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { saveSpan } from '../utils/member-save-diagnostics.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
@@ -139,7 +159,17 @@ const cliSchema = z.object({
 });
 const catCarrierSchema = z.enum(CAT_CARRIERS);
 
-const clientSchema = z.enum(['anthropic', 'openai', 'google', 'kimi', 'antigravity', 'opencode', 'catagent', 'acp']);
+const clientSchema = z.enum([
+  'anthropic',
+  'openai',
+  'google',
+  'kimi',
+  'antigravity',
+  'opencode',
+  'catagent',
+  'a2a',
+  'acp',
+]);
 
 /** F161: ACP transport config schema — matches AcpVariantConfig from cat-config-loader. */
 const acpConfigSchema = z
@@ -510,8 +540,7 @@ function buildCatResponseMetadataResolver(projectRoot: string) {
   let roster: Record<string, RosterEntry> = {};
   try {
     const templatePath = resolveProjectTemplatePath(projectRoot);
-    bootstrapCatCatalog(projectRoot, templatePath);
-    roster = getRoster(loadResolvedCatConfig(templatePath));
+    roster = getRoster(loadRuntimeCatConfig(templatePath));
   } catch {
     roster = {};
   }
@@ -727,8 +756,31 @@ async function validateAccountBindingOrThrow(
   accountRef?: string | null,
   defaultModel?: string | null,
   providerName?: string | null,
-  options?: { legacyCompat?: boolean; nativeTool?: boolean },
+  options?: { legacyCompat?: boolean; nativeTool?: boolean; agentProvider?: string | null; carrier?: CatCarrier },
 ): Promise<void> {
+  const remote =
+    options?.carrier &&
+    resolveRuntimeMemberSessionRef({
+      clientId: client,
+      carrier: options.carrier,
+      agentProvider: options.agentProvider,
+    });
+  if (remote && 'pluginId' in remote && officialFirstPartyPluginMetadata(remote)?.remoteHttp) {
+    if (accountRef?.trim()) throw new Error('远程 Agent 使用宿主提供的连接配置，无需选择模型账号。');
+    return;
+  }
+  const agyAdapter = client === 'acp' && options?.agentProvider === agyAdapterRef;
+  if (agyAdapter) {
+    client = 'google';
+    if (!accountRef?.trim()) throw new Error('请为 AGY 插件成员选择受管 AGY OAuth 账号。');
+  }
+  const codexAdapter = client === 'acp' && options?.agentProvider === codexAdapterRef;
+  const claudeAdapter = client === 'acp' && options?.agentProvider === claudeAdapterRef;
+  if (claudeAdapter) client = 'anthropic';
+  if (codexAdapter) {
+    client = 'openai';
+    if (!accountRef?.trim()) throw new Error('请为 Codex 插件成员选择 Codex 账号。');
+  }
   if (options?.nativeTool) {
     if (!catClientSupportsNativeTool(client))
       throw new Error('此客户端暂不支持本机工具模式，请使用指定服务账号或受支持的 ACP 适配器');
@@ -998,10 +1050,17 @@ interface CatsRoutesOptions {
     | undefined;
   onCatalogChanged?: (cats: Record<string, CatConfig>) => Promise<void> | void;
   resolveContextCapacitySnapshot?: (catId: CatId) => InvocationCapacitySnapshot | undefined;
-  nativeRuntimeDiscovery?: typeof discoverNativeRuntimesWithReadiness;
+  agentRoleRead?: AgentRoleRead;
+  agentRoleWrite?: AgentRoleWrite;
+  readDshConnectionGeneration?: () => Promise<string | undefined>;
+  resolveDshMemberConnectionClient?: ResolveDshMemberConnectionClient;
+  nativeRuntimeDiscovery?: ReturnType<typeof registerAgentAccessRoutes>['readLegacyNativeRuntimes'];
+  agentAccessDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
+  readAdapterModelCatalog?: import('./dsh-setup-route.js').DshSetupRouteOptions['readAdapterModelCatalog'];
+  readDshAdapterDesktop?: ReturnType<typeof registerAgentAccessRoutes>['readDshAdapterDesktop'];
+  dshDesktopOnboardingOwned?: (command?: string) => Promise<boolean>;
   isAgentProviderRegistered?: (ref: string) => boolean;
-  dshAdapter?: () => OfficialDshAdapter;
-  claudeAdapters?: Parameters<typeof registerRuntimeCatalogRoute>[1];
+  runtimeCatalog?: Parameters<typeof registerRuntimeCatalogRoute>[1];
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
 }
 
@@ -1017,22 +1076,34 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
     }
   });
   if (opts.memberAssets) registerMemberCanonResponse(app, opts.memberAssets);
-  registerRuntimeCatalogRoute(app, opts.claudeAdapters);
-  registerDshSetupRoutes(app, { adapter: opts.dshAdapter });
+  registerRuntimeCatalogRoute(app, opts.runtimeCatalog);
+  registerDshSetupRoutes(app, {
+    readConnectionGeneration: opts.readDshConnectionGeneration,
+    readDetection: opts.agentAccessDetection,
+    readDshAdapterDesktop: opts.readDshAdapterDesktop,
+    dshDesktopOnboardingOwned: opts.dshDesktopOnboardingOwned,
+    readAdapterModelCatalog: opts.readAdapterModelCatalog,
+  });
   registerDshMemberConnectionChecks(app, {
     redis: opts.connectionCheckRedis,
     resolvePluginMcpView: opts.resolvePluginMcpView,
+    resolveClient: opts.resolveDshMemberConnectionClient,
+    readConnectionGeneration: opts.readDshConnectionGeneration,
   });
   app.get('/api/cats/native-runtimes', async (request, reply) => {
-    if (!resolveHeaderUserId(request)) return reply.code(401).send({ error: '需要登录后检查本机工具' });
-    const result = await (opts.nativeRuntimeDiscovery ?? discoverNativeRuntimesWithReadiness)(
-      resolveProjectRoot(),
-      (request.query as { refresh?: string }).refresh === '1',
-    );
-    if (!(await opts.dshAdapter?.().ownsDesktop())) return result;
+    const operator = resolveHeaderUserId(request);
+    if (!operator) return reply.code(401).send({ error: '需要登录后检查本机工具' });
+    const root = resolveProjectRoot();
+    const refresh = (request.query as { refresh?: string }).refresh === '1';
+    const result = opts.nativeRuntimeDiscovery
+      ? await opts.nativeRuntimeDiscovery(root, refresh, request, reply, operator)
+      : await discoverNativeRuntimesWithReadiness(root, refresh);
+    if (!(await opts.dshDesktopOnboardingOwned?.())) return result;
     return {
       ...result,
-      runtimes: result.runtimes.filter((item) => !('dshDesktop' in item && item.dshDesktop)),
+      runtimes: result.runtimes.filter(
+        (item) => item.id === dshDesktopAdapterRef || !('dshDesktop' in item && item.dshDesktop),
+      ),
     };
   });
   // GET /api/cat-templates - 获取角色模板（纯灵魂层，不含 client/model 绑定）
@@ -1107,6 +1178,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         reply.status(400);
         return { error: 'Identity required (X-Cat-Cafe-User header)' };
       }
+      const denied = opts.agentRoleWrite && memberRoleAccessError(request, operator);
+      if (denied) return reply.code(denied.status).send({ error: denied.error });
 
       if (request.body != null && typeof request.body === 'object' && Object.hasOwn(request.body, 'sessionChain')) {
         reply.status(400);
@@ -1213,36 +1286,39 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
       const accountRef = resolveAccountRef(body);
       try {
         const createRuntimeCatSerialized = async (input: Parameters<typeof createRuntimeCat>[1]) => {
-          const result = await withRuntimeCatMutationLock(projectRoot, () =>
-            createOwnedRuntimeCat(projectRoot, { ...input, agentProvider: body.agentProvider }, receipt, async () => {
-              if (chosen.blocked) throw new MemberCreateConflict('此客户端接入方式需要已启用的匹配插件。');
-              if (body.configurationSource !== 'native_tool' || !('acp' in body) || !body.acp) return;
-              const acp = body.acp;
-              if (
-                dshLauncherProfileState(acp.command, acp.startupArgs, projectRoot, body.env?.DSH_HOME) ===
-                'acp_profile_invalid'
-              )
-                throw new InvalidDshProfile('DSH 的现有 ACP profile 无效，请先在客户端修复配置。');
-              const agentProvider = body.agentProvider === undefined ? acp.agentProvider : body.agentProvider;
-              if (
-                !opts.dshAdapter ||
-                agentProvider ||
-                acp.transport === 'httpstream' ||
-                !isDshLauncher(acp.command, acp.startupArgs) ||
-                !(await isManagedDshDesktopAcpStartup(projectRoot, acp.startupArgs, body.env?.DSH_HOME))
-              )
-                return;
-              const lifetime = requestLifetime(request, reply);
-              try {
-                const desktop = await opts.dshAdapter().observe(lifetime.signal, false, acp.command);
-                if (desktop.candidate && (await desktop.isCurrent()))
-                  throw new MemberCreateConflict('请重新检测客户端，选择 DSH Desktop 插件后再创建成员。');
-                lifetime.signal.throwIfAborted();
-              } finally {
-                lifetime.close();
-              }
-            }),
-          );
+          const normalized = { ...input, agentProvider: body.agentProvider };
+          const validateNew = async () => {
+            if (chosen.blocked) throw new MemberCreateConflict('此客户端接入方式需要已启用的匹配插件。');
+            if (body.configurationSource !== 'native_tool' || !('acp' in body) || !body.acp) return;
+            const acp = body.acp;
+            if (
+              dshLauncherProfileState(acp.command, acp.startupArgs, projectRoot, body.env?.DSH_HOME) ===
+              'acp_profile_invalid'
+            )
+              throw new InvalidDshProfile('DSH 的现有 ACP profile 无效，请先在客户端修复配置。');
+            if (
+              !normalized.agentProvider &&
+              !acp.agentProvider &&
+              acp.transport !== 'httpstream' &&
+              isDshLauncher(acp.command, acp.startupArgs) &&
+              (await isManagedDshDesktopAcpStartup(projectRoot, acp.startupArgs, body.env?.DSH_HOME)) &&
+              (await opts.dshDesktopOnboardingOwned?.(acp.command))
+            )
+              throw new MemberCreateConflict('请重新检测客户端，选择 DSH Desktop 插件后再创建成员。');
+          };
+          const writeRole = opts.agentRoleWrite;
+          const result = await withRuntimeCatMutationLock(projectRoot, async () => {
+            if (!writeRole) return createOwnedRuntimeCat(projectRoot, normalized, receipt, validateNew);
+            const saved = await writeRole(
+              request,
+              reply,
+              operator,
+              { kind: 'create', input: normalized, receipt },
+              validateNew,
+            );
+            if (saved.status !== 'committed') throw new Error('Host did not create the requested role');
+            return { id: saved.catId, replayed: saved.replayed === true };
+          });
           body.catId = result.id;
           replayed = result.replayed;
           managedIdsBefore.delete(result.id);
@@ -1263,7 +1339,11 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           accountRef,
           body.defaultModel,
           providerNameForValidation,
-          { nativeTool: body.configurationSource === 'native_tool' },
+          {
+            nativeTool: body.configurationSource === 'native_tool',
+            agentProvider: body.agentProvider,
+            carrier: requestedCarrier,
+          },
         );
         validateServiceTierMutationOrThrow(
           projectRoot,
@@ -1472,6 +1552,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         reply.status(400);
         return { error: 'Identity required (X-Cat-Cafe-User header)' };
       }
+      const denied = opts.agentRoleWrite && memberRoleAccessError(request, operator);
+      if (denied) return reply.code(denied.status).send({ error: denied.error });
 
       if (request.body != null && typeof request.body === 'object' && Object.hasOwn(request.body, 'sessionChain')) {
         reply.status(400);
@@ -1666,18 +1748,24 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           }
         }
       }
-      const chosen = currentIdentityProtection || restoringBuiltinCloudIdentity
-        ? { provider: body.agentProvider }
-        : resolveMemberAgentProvider({
-            clientId: effectiveClient,
-            carrier: effectiveCarrier,
-            requested: body.agentProvider === undefined ? body.acp?.agentProvider : body.agentProvider,
-            current: currentCat,
-            isRegistered: opts.isAgentProviderRegistered,
-            strict: process.platform === 'win32',
-          });
+      const chosen =
+        currentIdentityProtection || restoringBuiltinCloudIdentity
+          ? { provider: body.agentProvider }
+          : resolveMemberAgentProvider({
+              clientId: effectiveClient,
+              carrier: effectiveCarrier,
+              requested: body.agentProvider === undefined ? body.acp?.agentProvider : body.agentProvider,
+              current: currentCat,
+              isRegistered: opts.isAgentProviderRegistered,
+              strict: process.platform === 'win32',
+            });
       if (chosen.blocked)
-        return reply.code(409).send({ code: 'agent_provider_unavailable', error: '此客户端接入方式需要已启用的匹配插件。' });
+        return reply
+          .code(409)
+          .send({ code: 'agent_provider_unavailable', error: '此客户端接入方式需要已启用的匹配插件。' });
+      const effectiveAgentProviderPatch = chosen.provider;
+      const effectiveAgentProvider =
+        effectiveAgentProviderPatch === undefined ? currentCat.agentProvider : effectiveAgentProviderPatch;
       const providerConfigTouched =
         chosen.provider !== undefined ||
         body.configurationSource !== undefined ||
@@ -1712,7 +1800,12 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             effectiveAccountRef,
             effectiveDefaultModel,
             effectiveProviderName,
-            { legacyCompat, nativeTool },
+            {
+              legacyCompat,
+              nativeTool,
+              agentProvider: effectiveAgentProvider,
+              carrier: effectiveCarrier,
+            },
           );
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -1777,6 +1870,30 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
             : nativeDsh
               ? { ...currentCat.env, ...body.env }
               : body.env;
+      if (
+        effectiveClient === 'google' &&
+        usesAcpTransport &&
+        effectiveAcpConfig &&
+        (effectiveAgentProviderPatch !== undefined ||
+          body.acp !== undefined ||
+          body.env !== undefined ||
+          body.agyProfile !== undefined) &&
+        resolveSavedAgentProvider(effectiveAgentProvider, effectiveAcpConfig.agentProvider) === agyAdapterRef
+      ) {
+        const profile = body.agyProfile === undefined ? currentCat.agyProfile : body.agyProfile;
+        if (
+          !profile?.enabled ||
+          profile.carrier !== 'acp' ||
+          !isSavedAgyAcpTransport(effectiveAcpConfig, effectiveEnvironment) ||
+          !(await resolveSavedAgyAcpCommand(effectiveAcpConfig.command))
+        )
+          return reply.code(409).send({
+            code: 'agy_acp_launch_unsupported',
+            error:
+              '此旧 AGY 成员的启动配置不能由官方插件接管。请核对个人 ACP profile 和已检测的本机 AGY 客户端，使用 agy acp 的标准输入输出模式，再选择插件。',
+          });
+      }
+
       const launchChanged =
         effectiveAcpConfig?.command !== currentAcpConfig?.command ||
         JSON.stringify(effectiveAcpConfig?.startupArgs) !== JSON.stringify(currentAcpConfig?.startupArgs) ||
@@ -1989,6 +2106,8 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
       reply.status(400);
       return { error: 'Identity required (X-Cat-Cafe-User header)' };
     }
+    const denied = opts.agentRoleWrite && memberRoleAccessError(request, operator);
+    if (denied) return reply.code(denied.status).send({ error: denied.error });
 
     const projectRoot = resolveProjectRoot();
     const currentCat = getResolvedCats(projectRoot)[request.params.id] ?? catRegistry.tryGet(request.params.id)?.config;

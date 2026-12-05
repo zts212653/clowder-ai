@@ -4,14 +4,13 @@
   "type": "module",
   "private": true,
   "exports": {
-    "./manifest.json": "./manifest.json",
     "./discovery/*": {
       "types": "./dist/discovery/*.d.ts",
       "import": "./dist/discovery/*.js"
     },
-    "./roles/*": {
-      "types": "./dist/roles/*.d.ts",
-      "import": "./dist/roles/*.js"
+    "./roles/agy-gemini-models": {
+      "types": "./dist/roles/agy-gemini-models.d.ts",
+      "import": "./dist/roles/agy-gemini-models.js"
     },
     "./runtime/*": {
       "types": "./dist/runtime/*.d.ts",
@@ -23,7 +22,7 @@
     }
   },
   "scripts": {
-    "build": "tsc && node scripts/bundle.mjs && node scripts/pack.mjs",
+    "build": "tsc",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -35,7 +34,6 @@
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
-    "esbuild": "0.27.2",
     "typescript": "^5.3.3"
   }
 }

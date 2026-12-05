@@ -24,8 +24,9 @@ function wire(Client, config = {}) {
     ...config,
   });
   const replies = [];
-  if (Client === AcpClient) client.child = { stdin: { write: (line) => replies.push(JSON.parse(line)) } };
-  else
+  if (Client === AcpClient) {
+    client.child = { stdin: { writable: true, write: (line) => replies.push(JSON.parse(line)) } };
+  } else
     client.sendAgentResponse = async (value) => {
       replies.push(value);
     };
@@ -75,6 +76,30 @@ for (const Client of [AcpClient, AcpHttpStreamClient]) {
     });
     assert.deepEqual((await f.send()).result, { outcome: { outcome: 'cancelled' } });
     assert.equal(f.replies.length, 1);
+  });
+  test(`${Client.name}: Stop fences late permissions for the cancelled session until the next turn`, async () => {
+    const f = wire(Client);
+    assert.equal((await f.send()).result.outcome.optionId, 'yes');
+    f.client.cancelSession('session-a');
+    assert.deepEqual((await f.send()).result, { outcome: { outcome: 'cancelled' } });
+    assert.equal((await f.send(request('session-b'))).result.outcome.optionId, 'yes');
+    f.client.setSessionPermissionHandler('session-a');
+    assert.equal((await f.send()).result.outcome.optionId, 'yes');
+  });
+  test(`${Client.name}: an approval in progress cannot allow after Stop`, async () => {
+    const f = wire(Client);
+    const entered = Promise.withResolvers();
+    const returnDecision = Promise.withResolvers();
+    f.client.setSessionPermissionHandler('session-a', async (_req, respond) => {
+      entered.resolve();
+      await returnDecision.promise;
+      respond({ optionId: 'yes' });
+    });
+    const waiting = f.send();
+    await entered.promise;
+    f.client.cancelSession('session-a');
+    returnDecision.resolve();
+    assert.deepEqual((await waiting).result, { outcome: { outcome: 'cancelled' } });
   });
   test(`${Client.name}: async handler failure returns a protocol error`, async () => {
     const f = wire(Client, {

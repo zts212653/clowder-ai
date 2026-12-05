@@ -6,17 +6,14 @@ import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { memoryOperationsThreadId } from '../dist/domains/memory/MemoryOperationsThread.js';
-import {
-  codexV2OrdinaryArchiveDigest,
-  codexV2WatcherArchiveDigest,
-  createCodexV2CanaryTransport,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js';
+import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   planCodexV2WatcherProcess,
   readCodexV2WatcherScope,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-const pluginId = 'local.agent-codex-app-server-candidate';
+const pluginId = 'official.agent-codex';
 const catId = createCatId('qa-native-memory-cat');
 const cwd = await mkdtemp(join(tmpdir(), 'cw-luna-native-'));
 const privateHome = join(cwd, 'home');
@@ -36,21 +33,21 @@ catRegistry.register(catId, {
   carrier: 'app_server',
   accountRef: undefined,
 });
-const transport = (digest, pkg = pluginId) =>
-  createCodexV2CanaryTransport()(
-    {
-      instance: { pluginId: pkg, packageDigest: digest },
-      packageRecord: { pluginId: pkg, provenance: { kind: 'local-archive' }, packageDigest: digest },
-    },
-    { id: 'codex-app-server', protocolVersion: 2 },
-    () => assert.fail('rejected action reached the Worker'),
-  );
+const { admission, declaration } = officialAgentArchiveFixture(pluginId, 'codex-app-server');
+const transport = (adapter = declaration, install = admission) =>
+  createCodexAppServerTransport()(install, adapter, () => assert.fail('rejected action reached the Worker'));
+const onlyWatcher = { ...declaration, capabilities: { watcher: true, watcherPanel: true } };
+const onlyCuration = { ...declaration, capabilities: { memoryCuration: true } };
 
-test('only the pinned Codex archive offers native memory curation', () => {
-  assert.equal(transport(codexV2WatcherArchiveDigest)?.codexMemoryCurationFor?.(catId), true);
-  assert.equal(transport(codexV2WatcherArchiveDigest)?.codexMemoryCurationFor?.('missing-role'), undefined);
-  assert.equal(transport(codexV2OrdinaryArchiveDigest)?.codexMemoryCurationFor?.(catId), undefined);
-  assert.equal(transport(codexV2WatcherArchiveDigest, 'third.party'), undefined);
+test('only the independently declared memory capability offers native curation', () => {
+  assert.equal(transport()?.memoryCurationFor?.(catId), true);
+  assert.equal(transport()?.memoryCurationFor?.('missing-role'), undefined);
+  assert.equal(transport(onlyWatcher)?.memoryCurationFor?.(catId), undefined);
+  assert.equal(transport(onlyCuration)?.memoryCurationFor?.(catId), true);
+  assert.equal(
+    transport(declaration, { ...admission, instance: { ...admission.instance, pluginId: 'third.party' } }),
+    undefined,
+  );
 });
 
 test('the memory Job keeps its owner and purpose, disables local tools and keeps the selected provider', async () => {
@@ -67,7 +64,7 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
     CODEX_HOME: credentialHome,
     CODEX_SQLITE_HOME: privateHome,
   };
-  const capture = transport(codexV2WatcherArchiveDigest).captureInvocationOptionsFor(catId);
+  const capture = transport().captureInvocationOptionsFor(catId);
   const input = {
     workingDirectory: cwd,
     usesDefaultWorkspace: false,
@@ -80,7 +77,7 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
   assert.equal(captured.frozenCodexMcpInput, undefined);
   await assert.rejects(capture({ ...input, memoryCuration: undefined }));
   await assert.rejects(capture({ ...input, mcpSupport: true }));
-  await assert.rejects(transport(codexV2OrdinaryArchiveDigest).captureInvocationOptionsFor(catId)(input));
+  await assert.rejects(transport(onlyWatcher).captureInvocationOptionsFor(catId)(input));
   let active = true;
   const nativeLaunch = {
     catId,

@@ -1,6 +1,8 @@
 /** #1208 concrete-carrier capability and authoritative-usage coverage. */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { AgentRouter } from '../../dist/domains/cats/services/agents/routing/AgentRouter.js';
+import { setupBundledA2AMember } from '../helpers/bundled-a2a-member-fixture.js';
 
 const { resolveAuthoritativeContextUsage } = await import(
   '../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js'
@@ -9,7 +11,6 @@ const { resolveContextLifecycleSupport, resolveSessionExecutionStatus } = await 
   '../../dist/domains/cats/services/agents/context-lifecycle-capability.js'
 );
 const [
-  { A2AAgentService },
   { ClaudeAgentService },
   { ClaudeBgCarrierService },
   { ClaudeInteractivePtyCarrierService },
@@ -20,13 +21,12 @@ const [
   { CatAgentService },
   { AcpAgentService },
 ] = await Promise.all([
-  import('../../dist/domains/cats/services/agents/providers/A2AAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/ClaudeBgCarrierService.js'),
   import('../../dist/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js'),
   import('../../dist/domains/cats/services/agents/providers/CodexAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/KimiAgentService.js'),
+  import('../fixtures/legacy/KimiAgentService.mjs'),
   import('../../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/catagent/CatAgentService.js'),
   import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js'),
@@ -197,6 +197,18 @@ describe('#1329 policy-preserving execution status', () => {
 });
 
 describe('#1208 concrete Client/carrier capability matrix', () => {
+  it('a2a/remote only projects capabilities the official registered provider can supply', async (t) => {
+    const catId = 'remote-capability-fixture';
+    const { service } = await setupBundledA2AMember(t, { catId });
+    const capability = AgentRouter.prototype.contextCapability.call({ services: { [catId]: service } }, catId);
+    assert.equal(capability.usageTelemetry, 'unavailable');
+    assert.equal(capability.reportsRuntimeWindow, false);
+    assert.equal(capability.authoritativeUsage, false);
+    assert.equal(capability.nativeWindowControl, false);
+    assert.equal(capability.nativeCompressionControl, false);
+    assert.equal(capability.observesCompression, false);
+  });
+
   const call = (Service, state = {}) => Service.prototype.contextCapability.call(state);
   const rows = [
     ['anthropic/print', call(ClaudeAgentService), 'available', true, false, false, true],
@@ -223,7 +235,6 @@ describe('#1208 concrete Client/carrier capability matrix', () => {
     ['kimi/cli', call(KimiAgentService), 'available', true, false, false, true],
     ['opencode/cli', call(OpenCodeAgentService), 'available', true, true, true, false],
     ['catagent/direct', call(CatAgentService), 'available', true, false, false, false],
-    ['a2a/remote', call(A2AAgentService), 'unavailable', false, false, false, false],
     [
       'generic/acp-before-usage',
       call(AcpAgentService, { providerName: 'acp', observedUsageUpdate: false }),

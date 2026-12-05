@@ -6,7 +6,10 @@ import {
   inspectAcpBootstrapDirectory,
   isExplicitAcpBootstrapRoot,
 } from '../domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
-import type { SessionImplementationRegistry } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
+import {
+  type SessionImplementationRegistry,
+  sessionImplementationKey,
+} from '../domains/cats/services/agents/session-contract/implementation-registry.js';
 import {
   AGENT_PROVIDER_DECLARATION_FILE,
   type AgentClientProfile,
@@ -15,28 +18,34 @@ import {
   readAgentClientProfileList,
   readAgentProviderConfiguration,
 } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
-import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import type { createOfficialAgyMemberReader } from '../domains/plugin/declared/agent-adapter/official-native-adapter-detection.js';
+import { BUNDLED_AGENT_BINDINGS } from '../domains/plugin/bundled-plugin-definitions.js';
+import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agentAdapterEntries } from '../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
+import { isVerifiedAgentArchive } from '../domains/plugin/declared/agent-adapter-native/verified-agent-archive.js';
+import {
+  officialFirstPartyPluginMetadata,
+  resolveCanonicalFirstPartyPluginRef,
+} from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import {
   readAgentClientLibraryConfiguration,
   resolveAgentClientLibrary,
 } from '../domains/plugin/declared/agent-client-library.js';
 import { readDeclaration } from '../domains/plugin/declared/declared-agent-session-providers.js';
 import { resolvePackageFile } from '../domains/plugin/declared/declared-resource-paths.js';
-import { officialV1MemberAdapter } from '../domains/plugin/declared/member-agent-provider-choice.js';
 import type { VerifiedPluginPackageLocator } from '../domains/plugin/external-runtime/types.js';
 import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';
 import type { PluginRuntimeConfigurationPort } from '../domains/plugin/manifest-configuration-projection.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveCatCafeDataRoot } from '../utils/cli-process-ownership.js';
 import { pluginAccessError, requirePluginOwnerLocalAccess } from './plugin-access-guards.js';
-import { probeRuntimeCatalog } from './runtime-catalog-probe.js';
+import type { CatalogTarget } from './runtime-catalog-probe.js';
 import { createCatalogCache } from './runtime-catalog-route.js';
+import type { RuntimeModelCatalog } from './runtime-model-catalog.js';
 
 const adapterRef = z
   .string()
   .max(256)
-  .transform(parsePluginAgentRef)
+  .transform((value) => officialFirstPartyPluginMetadata(value)?.ref ?? parsePluginAgentRef(value))
   .refine((value) => value !== undefined);
 const modelRequest = z
   .object({
@@ -55,13 +64,12 @@ export function registerAgentClientLibraryRoutes(
     packages: VerifiedPluginPackageLocator;
     configuration: Pick<PluginRuntimeConfigurationPort, 'readConfig'>;
     registry: SessionImplementationRegistry;
-    agentAdapters?: ReturnType<typeof createAgentAdapterAccess>;
-    readOfficialAgyMemberAdapter?: ReturnType<typeof createOfficialAgyMemberReader>;
+    agentAdaptersV2?: ReturnType<typeof createAgentAdapterV2Access>;
     projectRoot?: () => string;
-    probe?: typeof probeRuntimeCatalog;
+    probe?: (target: CatalogTarget) => Promise<RuntimeModelCatalog>;
   },
 ): void {
-  const cached = createCatalogCache(input.probe);
+  const cached = input.probe && createCatalogCache(input.probe);
   app.post('/api/agent-providers/models', async (request, reply) => {
     const access = requirePluginOwnerLocalAccess(request, 'read');
     if ('error' in access) return pluginAccessError(reply, access);
@@ -83,10 +91,10 @@ export function registerAgentClientLibraryRoutes(
       return reply.code(409).send({ error: '插件未启用或客户端尚未注册，请先修复插件配置' });
     if (parsed.data.customStartup)
       return { status: 'configured', models: [], message: 'custom_startup', contextDelivery: 'prompt_compatibility' };
-    const adapter = input.agentAdapters?.declaration(instance.pluginInstanceId, instance.packageDigest);
-    if (adapter?.id === ref.contributionId) {
+    const adapter = input.agentAdaptersV2?.declaration(instance.pluginInstanceId, instance.packageDigest);
+    if (adapter && agentAdapterEntries(adapter).some((entry) => entry.id === ref.contributionId)) {
       try {
-        const value = await input.agentAdapters?.options(ref, {
+        const value = await input.agentAdaptersV2?.options(ref, {
           model,
           refresh,
           ...(accountRef && {
@@ -110,6 +118,13 @@ export function registerAgentClientLibraryRoutes(
         contextDelivery: 'prompt_compatibility',
       };
     }
+    const packageUnavailable = {
+      status: 'configured' as const,
+      models: [],
+      message: 'plugin_unavailable',
+      contextDelivery: 'prompt_compatibility' as const,
+    };
+    if (!cached) return packageUnavailable;
     let located: Awaited<ReturnType<VerifiedPluginPackageLocator['resolveInstalledPackage']>> | undefined;
     try {
       located = await input.packages.resolveInstalledPackage(record.packageDigest);
@@ -129,7 +144,7 @@ export function registerAgentClientLibraryRoutes(
       });
       const profile = profiles.find((item) => item.id === ref.contributionId);
       if (!profile) return reply.code(409).send({ error: '插件客户端不存在，请重新读取工具列表' });
-      const target = {
+      const target: CatalogTarget = {
         kind: 'acp' as const,
         command: profile.acp.command,
         args: profile.acp.startupArgs,
@@ -145,6 +160,17 @@ export function registerAgentClientLibraryRoutes(
         target,
       ]);
       const result = await cached(key, target, refresh);
+      const current = (await input.inventory.snapshot()).instances.find(
+        (item) => item.pluginInstanceId === instance.pluginInstanceId && item.lifecycleState === 'installed',
+      );
+      if (
+        !current ||
+        current.activationState !== 'enabled' ||
+        current.lifecycleRevision !== instance.lifecycleRevision ||
+        current.packageDigest !== instance.packageDigest ||
+        !input.registry.has(ref)
+      )
+        return packageUnavailable;
       return { ...result, contextDelivery: 'prompt_compatibility' as const };
     } catch {
       return reply.code(409).send({ error: '插件程序包或连接配置不可用，请修正后重新读取模型' });
@@ -152,8 +178,8 @@ export function registerAgentClientLibraryRoutes(
       await located?.release();
     }
   });
-  if (input.agentAdapters) {
-    const adapters = input.agentAdapters;
+  if (input.agentAdaptersV2) {
+    const adapters = input.agentAdaptersV2;
     app.post('/api/agent-providers/detect', async (request, reply) => {
       const access = requirePluginOwnerLocalAccess(request, 'read');
       if ('error' in access) return pluginAccessError(reply, access);
@@ -201,54 +227,30 @@ export function registerAgentClientLibraryRoutes(
   app.get('/api/agent-providers', async (request, reply) => {
     const access = requirePluginOwnerLocalAccess(request, 'read');
     if ('error' in access) return pluginAccessError(reply, access);
-    const [snapshot, agy] = await Promise.all([
-      input.inventory.snapshot({ currentOnly: true }),
-      input.readOfficialAgyMemberAdapter?.(),
-    ]);
+    const snapshot = await input.inventory.snapshot({ currentOnly: true });
     const libraries = [];
     for (const instance of snapshot.instances.filter((instance) => instance.lifecycleState === 'installed')) {
-      if (
-        agy?.binding.pluginInstanceId === instance.pluginInstanceId &&
-        agy.binding.packageDigest === instance.packageDigest &&
-        agy.binding.lifecycleRevision === instance.lifecycleRevision
-      ) {
-        libraries.push({
-          pluginId: agy.pluginId,
-          presets: [],
-          configurationKey: null,
-          clients: [
-            {
-              id: agy.id,
-              name: agy.name,
-              ref: agy.ref,
-              available: agy.available,
-              agyCarriers: agy.agyCarriers,
-              protocolVersion: 1,
-            },
-          ],
-        });
-        continue;
-      }
       const record = snapshot.packages.find((record) => record.packageDigest === instance.packageDigest);
       if (!record?.manifest) continue;
       const pluginName = record.manifest.name;
-      const adapter = input.agentAdapters?.declaration(instance.pluginInstanceId, instance.packageDigest);
-      const nativeV1 = officialV1MemberAdapter(instance.pluginId);
-      const ref = adapter ? { pluginId: instance.pluginId, contributionId: adapter.id } : nativeV1;
-      if (ref) {
+      const adapter = input.agentAdaptersV2?.declaration(instance.pluginInstanceId, instance.packageDigest);
+      if (adapter) {
         libraries.push({
           pluginId: instance.pluginId,
           presets: [],
           configurationKey: null,
-          clients: [
-            {
-              id: ref.contributionId,
+          clients: agentAdapterEntries(adapter).map((entry) => {
+            const ref = { pluginId: instance.pluginId, contributionId: entry.id };
+            const isFirstParty = isVerifiedAgentArchive({ instance, packageRecord: record }, entry);
+            return {
+              id: entry.id,
               name: pluginName,
-              protocolVersion: adapter?.protocolVersion ?? 1,
-              ref: `plugin:${instance.pluginId}/${ref.contributionId}`,
-              available: input.registry.has(ref),
-            },
-          ],
+              ref: sessionImplementationKey(ref),
+              protocolVersion: adapter.protocolVersion,
+              available: input.registry.has(ref) && (isFirstParty || !officialFirstPartyPluginMetadata(ref)),
+              ...('clientId' in entry ? { clientId: entry.clientId, carriers: entry.carriers, isFirstParty } : {}),
+            };
+          }),
         });
         continue;
       }
@@ -289,6 +291,7 @@ export function registerAgentClientLibraryRoutes(
             id: profile.id,
             name: profile.name ?? (defaultClient ? pluginName : profile.id),
             ref: `plugin:${instance.pluginId}/${profile.id}`,
+            protocolVersion: 1,
             available: input.registry.has({ pluginId: instance.pluginId, contributionId: profile.id }),
           })),
         });
@@ -305,6 +308,15 @@ export function registerAgentClientLibraryRoutes(
         });
       }
     }
-    return { libraries, windowsPluginOnlyRouting: process.platform === 'win32' };
+    const implicitBindings = BUNDLED_AGENT_BINDINGS.flatMap(({ pluginId, contributions }) =>
+      contributions.flatMap(({ id, clientId, carriers }) => {
+        const ref = sessionImplementationKey({ pluginId, contributionId: id });
+        return carriers.flatMap((carrier) => {
+          const candidate = resolveCanonicalFirstPartyPluginRef(clientId, carrier);
+          return candidate && sessionImplementationKey(candidate) === ref ? [{ clientId, carrier, ref }] : [];
+        });
+      }),
+    );
+    return { libraries, implicitBindings };
   });
 }

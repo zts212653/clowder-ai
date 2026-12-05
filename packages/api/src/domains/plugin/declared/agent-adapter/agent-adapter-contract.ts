@@ -1,20 +1,101 @@
+import { CAT_CARRIERS } from '@cat-cafe/shared';
+import { agentAccessModelCatalogSchema } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
 const required = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
-const operation = z.enum([...required, 'options', 'account', 'input', 'catalog']);
-export const agentAdapterDeclaration = z.strictObject({
-  protocolVersion: z.literal(2),
-  id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+const operation = z.enum([
+  ...required,
+  'options',
+  'account',
+  'input',
+  'catalog',
+  'quota',
+  'login',
+  'inspectInput',
+  'compact',
+]);
+const segment = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const identity = {
+  id: z.string().regex(segment),
   operations: z
     .array(operation)
     .refine(
       (operations) => new Set(operations).size === operations.length && required.every((op) => operations.includes(op)),
       'Required operations must be present and unique',
     ),
+};
+const singletonAdapter = z.strictObject({ protocolVersion: z.literal(2), ...identity });
+const catalogField = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/i);
+const catalogFields = z.array(catalogField).min(1).max(16);
+const catalogProbe = z.strictObject({
+  args: z.array(z.string().min(1).max(128)).min(1).max(16),
+  result: z.strictObject({
+    list: catalogField,
+    fields: catalogFields,
+    nested: z.strictObject({ name: catalogField, fields: catalogFields }).optional(),
+  }),
 });
+export type DeclaredCatalogProbe = z.infer<typeof catalogProbe>;
+const adapterEntry = z
+  .strictObject({
+    ...identity,
+    clientId: z.string().regex(segment),
+    carriers: z
+      .array(z.enum(CAT_CARRIERS))
+      .nonempty()
+      .refine((carriers) => new Set(carriers).size === carriers.length, 'Carriers must be unique'),
+    implicitBinding: z.boolean().optional(),
+    catalogProbe: catalogProbe.optional(),
+    legacyRefs: z
+      .array(z.string().regex(/^plugin:[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,63}$/))
+      .max(16)
+      .refine((refs) => new Set(refs).size === refs.length, 'Legacy references must be unique')
+      .optional(),
+    capabilities: z
+      .strictObject({
+        interaction: z.boolean().optional(),
+        watcher: z.boolean().optional(),
+        watcherPanel: z.boolean().optional(),
+        liveCompanion: z.boolean().optional(),
+        memoryCuration: z.boolean().optional(),
+        remoteHttp: z.boolean().optional(),
+      })
+      .optional(),
+  })
+  .refine(
+    (declaration) => !declaration.catalogProbe || declaration.operations.includes('catalog'),
+    'A native catalog probe requires a catalog operation',
+  );
+const packageAdapters = z.strictObject({
+  protocolVersion: z.literal(2),
+  adapters: z
+    .array(adapterEntry)
+    .nonempty()
+    .max(16)
+    .refine((entries) => {
+      const ids = entries.map(({ id }) => id);
+      const carriers = entries.flatMap(({ clientId, carriers }) => carriers.map((carrier) => `${clientId}/${carrier}`));
+      return new Set(ids).size === ids.length && new Set(carriers).size === carriers.length;
+    }, 'Adapter IDs and client/carrier pairs must be unique within the package'),
+});
+
+export const agentAdapterDeclaration = z.union([singletonAdapter, packageAdapters]);
 export type AgentAdapterDeclaration = z.infer<typeof agentAdapterDeclaration>;
 export type AgentAdapterOperation = z.infer<typeof operation>;
+export type AgentAdapterEntry = z.infer<typeof adapterEntry> | z.infer<typeof singletonAdapter>;
+
+export function agentAdapterEntries(declaration: AgentAdapterDeclaration): readonly AgentAdapterEntry[] {
+  return 'adapters' in declaration ? declaration.adapters : [declaration];
+}
+
+export function agentAdapterActionName(
+  declaration: AgentAdapterDeclaration,
+  entry: AgentAdapterEntry,
+  operation: AgentAdapterOperation,
+): string {
+  return 'adapters' in declaration ? `${entry.id}.${operation}` : operation;
+}
 
 const label = z.string().trim().min(1).max(120);
 const value = z.string().min(1).max(512);
@@ -34,34 +115,7 @@ export const agentAdapterOptions = z.strictObject({
   models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional() })).max(256),
   effortOptions: z.array(choice).max(32).optional(),
 });
-const catalogEffort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
-const catalogEnvironment = z.strictObject({
-  ANTHROPIC_MODEL: value.optional(),
-  CLAUDE_CODE_EFFORT_LEVEL: catalogEffort.optional(),
-});
-export const agentAdapterCatalog = z.strictObject({
-  models: z
-    .array(
-      z.strictObject({
-        value,
-        resolvedModel: value.optional(),
-        displayName: z.string().min(1).max(256).optional(),
-        description: z.string().min(1).max(1024).optional(),
-        supportsEffort: z.boolean().optional(),
-        supportedEffortLevels: z.array(catalogEffort).max(5).optional(),
-      }),
-    )
-    .max(256),
-  settings: z
-    .strictObject({
-      model: value.optional(),
-      effortLevel: catalogEffort.optional(),
-      env: catalogEnvironment.optional(),
-      modelSettings: z.record(value, z.strictObject({ effortLevel: catalogEffort })).optional(),
-    })
-    .optional(),
-  env: catalogEnvironment.optional(),
-});
+export const agentAdapterCatalog = agentAccessModelCatalogSchema.strict();
 export const agentAdapterAccount = z.strictObject({
   protocols: z.array(label).max(16),
   // Locations are relative to the Host-owned account directory.

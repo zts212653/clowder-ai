@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { AcpHttpStreamClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.js';
@@ -13,11 +13,7 @@ for (const Client of [AcpClient, AcpHttpStreamClient]) {
     async () => {
       const root = mkdtempSync(join(tmpdir(), 'acp-spawn-recheck-'));
       const cwd = join(root, 'lost-private-cwd');
-      const args = [
-        resolve('packages/api/dist/domains/cats/services/agents/providers/pi/pi-acp-bridge.js'),
-        '--pi-command',
-        process.execPath,
-      ];
+      const args = [join(root, 'fixture-agent.js'), '--acp'];
       const sentinel = new Error('native privacy verifier refused');
       let verified = false;
       const client = new Client({

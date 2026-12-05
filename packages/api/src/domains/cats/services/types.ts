@@ -1124,6 +1124,8 @@ export interface AgentServiceOptions {
   onRecallInputUpdate?: (message: AgentMessage) => Promise<void>;
   /** Host-only bounded observer lifecycle, distinct from the ordinary work and Live roles. */
   boundedWatcher?: import('./agents/providers/BoundedWatcherRunPort.js').BoundedWatcherRunPort;
+  /** Invocation-bound panel tools only. Transport credentials stay in the Host. */
+  panelWatcher?: import('../../concierge/watcher/panel/watcher-panel-tools.js').PanelWatcherRunPort;
   /** Host-only purpose for the fixed Codex memory plugin. No callback tools are issued. */
   memoryCuration?: 'summarize' | 'recall';
   /** Host-selected external Claude program; never fall back to the SDK's bundled engine. */
@@ -1345,7 +1347,9 @@ export interface AgentService {
   readonly usesSessionInstructions?: boolean;
   /** Present only for an approved Codex plugin transport. */
   readonly codexWatcherModes?: { readonly bounded?: true; readonly panel?: true };
-  readonly codexMemoryCuration?: true;
+  readonly watcherPanel?: true;
+  readonly liveCompanion?: true;
+  readonly memoryCuration?: true;
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */
@@ -1357,6 +1361,13 @@ export interface AgentService {
    * that link claim a stop it cannot prove.
    */
   readonly windowsProviderHosts?: boolean;
+  /** The native transport starts its own subprocess and cannot use a tmux launch override. */
+  readonly usesOwnProcessTransport?: true;
+  readonly retryPolicy?: {
+    readonly allowNativeAuthContinuation?: true;
+    readonly nativeResumeMismatchCode?: string;
+    readonly canRetryStartupFailure?: (message: AgentMessage) => boolean;
+  };
   /** A saved transport may require a linked Windows Job for this turn only. */
   windowsProviderHostForTurn?(options: AgentServiceOptions): boolean;
   /** The pinned Host provider's policy for the selected saved launch. */

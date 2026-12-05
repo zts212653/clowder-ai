@@ -9,8 +9,11 @@ export interface HostSessionImplementation extends AgentSessionProvider {
   readonly windowsProviderHosts?: true;
   readonly windowsProviderHostForTurn?: AgentService['windowsProviderHostForTurn'];
   readonly codexWatcherModes?: AgentService['codexWatcherModes'];
-  readonly codexMemoryCuration?: true;
+  readonly watcherPanel?: true;
+  readonly liveCompanion?: true;
+  readonly memoryCuration?: true;
   readonly captureInvocationOptions?: AgentService['captureInvocationOptions'];
+  readonly supportsToolExecutionPolicy?: AgentService['supportsToolExecutionPolicy'];
   prepareHostService?(): Promise<AgentService>;
   hostService?(): AgentService | undefined;
   bindHostService?(service: AgentService): AgentSessionProvider | undefined;

@@ -118,6 +118,8 @@ export interface MachineOfficialPluginCatalogOptions {
   readonly validateCatalog: (value: unknown) => MachineCatalogValidationResult;
   /** Host-shipped packages have no remote archive; installation still uses Host inventory. */
   readonly bundledEntries?: readonly OfficialPluginCatalogEntry[];
+  /** Host-approved bundled identities that can advance through the official registry. */
+  readonly registryUpgradeIds?: readonly string[];
   readonly now?: () => number;
 }
 
@@ -247,7 +249,16 @@ export class MachineOfficialPluginCatalog implements OfficialPluginCatalogProvid
   }
 
   private project(): OfficialPluginCatalogSnapshot {
-    const bundled = this.options.bundledEntries ?? [];
+    const bundled = (this.options.bundledEntries ?? []).filter(
+      (entry) =>
+        !this.options.registryUpgradeIds?.includes(entry.pluginId) ||
+        !this.lastGoodEntries.some(
+          (release) =>
+            release.pluginId === entry.pluginId &&
+            release.packageName === entry.packageName &&
+            compareOfficialPluginVersions(release.version, entry.version) === 1,
+        ),
+    );
     const reservedIds = new Set(bundled.map((entry) => entry.pluginId));
     return {
       entries: structuredClone([

@@ -5,12 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { inspectDshNativeLaunch } from '../src/config/native-accounts/dsh-installation.js';
 import { resolveAcpBootstrap } from '../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
-import { resolveDshDesktopV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-dsh-native-grant.js';
-import type {
-  AgentAdapterV1Grant,
-  ResolveAgentAdapterV1Grant,
-} from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
-import { dshCliAcpAdapterDigest, dshStdioArchiveDigests } from '../src/domains/plugin/declared/official-dsh-adapter.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
+import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 
 const catId = 'dsh-cli-parity';
 const nativeId = 'expected-native-session';
@@ -102,50 +98,21 @@ test('saved DSH CLI uses the admitted ACP port, exact native history and only th
     pluginInstanceId: 'dsh-test',
     catId,
     activationSignal: activation.signal,
-    packageDigest: dshCliAcpAdapterDigest,
+    packageDigest: BUNDLED_PACKAGE_ARCHIVES['official.agent-dsh'].packageDigest,
     packageProvenance: {
       kind: 'catalog' as const,
       catalogId: 'official.agent-dsh',
       packageName: '@clowder-ai/agent-dsh',
     },
   };
-  const grant = (request: typeof args & Pick<Parameters<AgentAdapterV1Grant>[0], 'action' | 'hostSession'>) => {
-    const admission = {
-      instance: {
-        pluginId: request.pluginId,
-        pluginInstanceId: request.pluginInstanceId,
-        packageDigest: request.packageDigest,
-      },
-      packageRecord: {
-        pluginId: request.pluginId,
-        packageDigest: request.packageDigest,
-        provenance: request.packageProvenance,
-      },
-    } as Parameters<ResolveAgentAdapterV1Grant>[0];
-    const resolve = resolveDshDesktopV1Grant(admission, {
-      id: 'dsh',
-      protocolVersion: 1,
-      operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
-    });
-    return resolve?.nativeRuntime({
-      catId: request.catId,
-      action: request.action,
-      lifetime: request.activationSignal,
-      packageRoot: root,
-      hostSession: request.hostSession,
-    });
-  };
   const scope = { sessionId: 'host', cwd: workspace, instructions: 'Fixture identity', hostOptions: options };
   const signal = AbortSignal.timeout(30_000);
-  assert.equal(
-    grant({
-      ...args,
-      packageDigest: [...dshStdioArchiveDigests].find((digest) => digest !== dshCliAcpAdapterDigest)!,
-      action: 'openSession',
-      hostSession: scope,
-    })?.acp,
-    undefined,
-  );
+  for (const untrusted of [
+    { ...args, packageDigest: 'sha512-unverified-dsh-fixture' },
+    { ...args, packageProvenance: { kind: 'local-archive' as const, packageName: args.packageProvenance.packageName } },
+  ]) {
+    assert.equal(grant({ ...untrusted, action: 'openSession', hostSession: scope }), undefined);
+  }
   const open = grant({ ...args, action: 'openSession', hostSession: { ...scope, resumeNativeSessionId: nativeId } });
   assert.ok(open?.acp);
   assert.deepEqual(await open.acp.open({ hostSessionId: 'host', resumeNativeSessionId: nativeId }, signal), {

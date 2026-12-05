@@ -11,9 +11,10 @@ import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-acc
 import { writeCredential } from '../src/config/credentials.js';
 import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
-import { resolveCodexScopedV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-codex-native-grant.js';
-import { codexAdapter, scopedCodexExecDigest } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
-import type { AgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
+import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
+import { grantAgentAdapterNativeRuntime } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { codexAdapter } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 import { invalidateCliCommand, resolveCliCommand } from '../src/utils/cli-resolve.js';
 import { findMonorepoRoot } from '../src/utils/monorepo-root.js';
 import {
@@ -173,62 +174,63 @@ test(
         return { requestGenerationId: 'fixture-request', generationOrdinal: 1, sessionId: invocationId };
       },
     } satisfies AgentServiceOptions;
-    const admission = {
-      instance: { pluginId: codexAdapter.pluginId, packageDigest: scopedCodexExecDigest },
-      packageRecord: {
-        provenance: { kind: 'local-archive', packageName: codexAdapter.packageName },
-      },
-    } satisfies Parameters<typeof resolveCodexScopedV1Grant>[0];
-    const adapter = { id: codexAdapter.contributionId };
-    const grant = resolveCodexScopedV1Grant(admission, adapter);
-    assert.ok(grant);
+    const bundled = BUNDLED_PACKAGE_ARCHIVES[codexAdapter.catalogId];
+    assert.ok(bundled);
     const request = {
-      lifetime: t.signal,
-      packageRoot: root,
+      ...codexAdapter,
+      pluginInstanceId: 'reviewed-codex',
+      packageDigest: bundled.packageDigest,
+      packageProvenance: { kind: 'catalog', catalogId: bundled.catalogId, packageName: codexAdapter.packageName },
+      activationSignal: t.signal,
       catId: 'codex',
       action: 'openSession',
       hostSession: { sessionId: invocationId, cwd: workspace, instructions, executionAccount, hostOptions },
-    } satisfies Parameters<AgentAdapterV1Grant>[0];
+    } satisfies Parameters<AgentAdapterRuntimeGrant>[0];
+    const localProvenance = { kind: 'local-archive', packageName: codexAdapter.packageName } as const;
+    assert.equal(grantAgentAdapterNativeRuntime({ ...request, packageProvenance: localProvenance }), undefined);
+    assert.equal(
+      grantAgentAdapterNativeRuntime({
+        ...request,
+        packageDigest:
+          'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==',
+        packageProvenance: localProvenance,
+      }),
+      undefined,
+    );
     const plan = {
       hostSessionId: invocationId,
       args: ['exec', '--json', '-c', 'developer_instructions=' + JSON.stringify(instructions), '--', '-'],
       stdin: prompt,
     };
-    const open = grant.nativeRuntime(request);
+    const open = grantAgentAdapterNativeRuntime(request);
     assert.ok(open?.prepare);
     assert.deepEqual(await open.prepare({ hostSessionId: invocationId, instructions }, t.signal), {
       scopedMcpServer: 'game',
     });
     assert.equal(
-      resolveCodexScopedV1Grant(
-        {
-          ...admission,
-          instance: {
-            ...admission.instance,
-            packageDigest:
-              'sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==',
-          },
-        },
-        adapter,
-      ),
+      grantAgentAdapterNativeRuntime({
+        ...request,
+        packageDigest:
+          'sha512-TdIsSWJNo/Z7VIn5nTe//IOfBYF5NVl6XCPBK07dy53ibgo2YMjZU4yOAG3Iip45ASRag0S69rkbH9HgH2q4DA==',
+      }),
       undefined,
     );
     assert.equal(
-      grant.nativeRuntime({
+      grantAgentAdapterNativeRuntime({
         ...request,
         hostSession: { ...request.hostSession, resumeNativeSessionId: 'ordinary-native-id' },
       }),
       undefined,
     );
     assert.equal(
-      grant.nativeRuntime({
+      grantAgentAdapterNativeRuntime({
         ...request,
         hostSession: { ...request.hostSession, cwd: bin },
       }),
       undefined,
     );
     assert.equal(
-      grant.nativeRuntime({
+      grantAgentAdapterNativeRuntime({
         ...request,
         hostSession: {
           ...request.hostSession,
@@ -252,13 +254,24 @@ test(
         ...request,
         action: 'startTurn',
         hostSession: { ...request.hostSession, prompt, hostOptions: options },
-      }) satisfies Parameters<AgentAdapterV1Grant>[0];
+      }) satisfies Parameters<AgentAdapterRuntimeGrant>[0];
     if (windowsScope) {
-      assert.throws(() => grant.nativeRuntime(turnRequest(hostOptions)), /requires its Windows provider Job/);
+      const launchWithoutOwner = (options: AgentServiceOptions) => grantAgentAdapterNativeRuntime(turnRequest(options));
+      assert.throws(() => launchWithoutOwner(hostOptions), /requires its Windows provider Job/);
+      const otherScope = {
+        ...windowsScope,
+        execution: { ...windowsScope.execution, invocationId: 'other-invocation' },
+      };
+      await assert.rejects(
+        bindWindowsProviderHostScope(async function* () {
+          yield launchWithoutOwner(hostOptions);
+        }, otherScope).next(),
+        /requires its Windows provider Job/,
+      );
     }
     const start = async (options: AgentServiceOptions = hostOptions) => {
       const admitted = await bindWindowsProviderHostScope(async function* () {
-        yield grant.nativeRuntime(turnRequest(options))?.run;
+        yield grantAgentAdapterNativeRuntime(turnRequest(options))?.run;
       }, windowsScope).next();
       return admitted.value;
     };

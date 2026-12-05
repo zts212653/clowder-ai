@@ -7,11 +7,11 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { claudeNativeProfileArchiveDigest } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-native-profile-transport.js';
 import {
   claudeV2CatalogRef,
   createClaudeV2CanaryTransport,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
+import { claudeNativeProfileArchiveDigest } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,

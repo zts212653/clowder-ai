@@ -170,7 +170,6 @@ export const ACP_METHODS = {
   fsWriteTextFile: 'fs/write_text_file',
 
   // iCode (Chrys) private extension requests
-  chrysRequestInput: '_chrys/request_input',
 } as const;
 
 // ─── Initialize ────────────────────────────────────────────────

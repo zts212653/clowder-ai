@@ -4,37 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
-import type { AgentAdapterDeclaration } from '@clowder-ai/agent-contract';
-import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/session-contract/types.js';
-import { createAgentAdapterV1SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
-import { resolveSavedAgyAcpV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-acp-grant.js';
-import { resolveAgyNativeV1Grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-native-grant.js';
-import { agyMcpAdapterDigest } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
-import type { ResolveAgentAdapterV1Grant } from '../src/domains/plugin/declared/agent-adapter-v1-access.js';
-import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
+import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
+import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-const packageDigest = 'sha512-DYQtrZuirXlde2L/T6hB981ckpSrYPkFalZzZXDHgcjMkakvgRV9Mkqc/O/s6wCHWGRMzX3UwBjUyiSnrH35YQ==';
-const pluginId = 'official.agent-agy';
-const declaration: AgentAdapterDeclaration = {
-  protocolVersion: 1,
-  id: 'agy',
-  operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
-};
-const admission = {
-  instance: { pluginId, pluginInstanceId: 'agy-fixture', packageDigest },
-  packageRecord: {
-    pluginId,
-    packageDigest,
-    provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-agy' },
-  },
-} as Parameters<ResolveAgentAdapterV1Grant>[0];
+const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
+const { admission } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
+const attachmentRejected = 'AGY ACP 仅支持文本输入，本次请求未送出。';
+const accountRejected = 'AGY ACP 未获准执行当前会话或回合，本次请求未送出。';
 
 test(
-  'saved AGY ACP admits only the exact package and rejects attachments before launching',
-  {
-    timeout: 60_000,
-  },
+  'saved AGY ACP rejects a foreign package, fallback resume, and attachments before launch',
+  { timeout: 60_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'saved-agy-acp-'));
     const template = join(root, 'cat-template.json');
@@ -43,9 +26,21 @@ test(
     const model = 'gemini-4-argon-high';
     writeFileSync(template, JSON.stringify({ breeds: [{ catId, variants: [{ acp: config }] }] }));
     const original = catRegistry.getAllConfigs();
-    const fixture = Object.values(original)[0];
-    assert.ok(fixture);
-    catRegistry.register(catId, { ...fixture, id: catId, configurationTemplatePath: template });
+    catRegistry.register(catId, {
+      id: catId,
+      name: 'AGY ACP fixture',
+      displayName: 'AGY ACP fixture',
+      avatar: '/fixture.png',
+      color: { primary: '#000000', secondary: '#ffffff' },
+      mentionPatterns: [],
+      clientId: 'acp',
+      carrier: 'acp',
+      defaultModel: model,
+      mcpSupport: false,
+      roleDescription: 'Fixture',
+      personality: 'Fixture',
+      configurationTemplatePath: template,
+    });
     t.after(() => {
       catRegistry.reset();
       Object.entries(original).forEach(([id, item]) => {
@@ -53,16 +48,6 @@ test(
       });
       rmSync(root, { recursive: true, force: true });
     });
-
-    assert.equal(
-      resolveSavedAgyAcpV1Grant(
-        { ...admission, instance: { ...admission.instance, packageDigest: 'unreviewed' } },
-        declaration,
-      ),
-      undefined,
-    );
-    const grant = resolveSavedAgyAcpV1Grant(admission, declaration);
-    assert.ok(grant?.requireExactSavedResume);
     const scope = {
       sessionId: 'saved-host',
       cwd: root,
@@ -83,24 +68,38 @@ test(
       },
     };
     const request = {
-      action: 'openSession' as const,
+      ...ref,
+      action: 'openSession',
       catId,
-      lifetime: new AbortController().signal,
-      packageRoot: root,
-    };
-    assert.ok(grant.nativeRuntime({ ...request, hostSession: scope })?.acpStdio);
-    const combined = resolveAgyNativeV1Grant(admission, declaration);
-    assert.ok(combined?.nativeRuntime({ ...request, hostSession: scope })?.acpStdio);
-    const paired = resolveAgyNativeV1Grant(
-      {
-        instance: { ...admission.instance, packageDigest: agyMcpAdapterDigest },
-        packageRecord: { ...admission.packageRecord, packageDigest: agyMcpAdapterDigest },
-      },
-      declaration,
+      pluginInstanceId: admission.instance.pluginInstanceId,
+      packageDigest: admission.instance.packageDigest,
+      packageProvenance: admission.packageRecord.provenance,
+      activationSignal: t.signal,
+      hostSession: scope,
+    } satisfies Parameters<AgentAdapterRuntimeGrant>[0];
+    assert.equal(grant({ ...request, packageDigest: 'unreviewed' }), undefined);
+    assert.equal(
+      grant({
+        ...request,
+        packageProvenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-agy' },
+      }),
+      undefined,
     );
-    assert.ok(paired?.nativeRuntime({ ...request, hostSession: scope })?.acp);
+    assert.ok(grant(request)?.acpStdio);
     assert.ok(
-      combined?.nativeRuntime({
+      grant({
+        ...request,
+        hostSession: {
+          ...scope,
+          hostOptions: {
+            ...scope.hostOptions,
+            frozenAcpMcpServers: [{ name: 'fixture', type: 'http', url: 'https://example.invalid/mcp', headers: [] }],
+          },
+        },
+      })?.acp,
+    );
+    assert.ok(
+      grant({
         ...request,
         hostSession: {
           ...scope,
@@ -112,85 +111,32 @@ test(
       })?.prepare,
     );
     assert.equal(
-      grant.nativeRuntime({
+      grant({
         ...request,
         hostSession: { ...scope, resumeNativeSessionId: 'old-uuid', resumePolicy: 'start_new' },
       }),
       undefined,
     );
+    const attached = {
+      ...scope.hostOptions,
+      contentBlocks: [{ type: 'image' as const, url: 'fixture.png' }],
+    };
     assert.throws(
-      () =>
-        grant.nativeRuntime({
-          ...request,
-          hostSession: {
-            ...scope,
-            hostOptions: {
-              ...scope.hostOptions,
-              contentBlocks: [{ type: 'image', url: 'fixture.png' }],
-            },
-          },
-        }),
-      HostProviderLaunchRejected,
+      () => grant({ ...request, hostSession: { ...scope, hostOptions: attached } }),
+      (error) => error instanceof HostProviderLaunchRejected && error.message === attachmentRejected,
     );
 
-    const archive = process.env.CLOWDER_AGY_SAVED_ACP_ARCHIVE;
-    await t.test(
-      'the paired archive on the normal V1 registry rejects attachments before Worker launch',
-      { skip: !archive },
-      async (fixture) => {
-        assert.ok(archive);
-        const registry = new SessionImplementationRegistry();
-        const { manager } = await setupAgentAdapterV1Archive(fixture, registry, resolveAgyNativeV1Grant);
-        await manager.install({ source: { kind: 'local-archive', path: archive } });
-        const installed = (await manager.get(pluginId)).plugin;
-        await manager.setEnabled(pluginId, { enabled: true, expectedRevision: installed.lifecycleRevision });
-        const provider = registry.resolve({ pluginId, contributionId: 'agy' }, { catId });
-        assert.ok(provider);
-        await assert.rejects(
-          provider.openSession(
-            {
-              ...scope,
-              hostOptions: { ...scope.hostOptions, contentBlocks: [{ type: 'image', url: 'fixture.png' }] },
-            },
-            request.lifetime,
-          ),
-          (error) =>
-            error instanceof HostProviderLaunchRejected && error.message === 'AGY ACP 仅支持文本输入，本次请求未送出。',
-        );
-        await assert.rejects(
-          provider.openSession({ ...scope, executionAccount: undefined }, request.lifetime),
-          (error) =>
-            error instanceof HostProviderLaunchRejected &&
-            error.message === 'AGY ACP 未获准执行当前会话或回合，本次请求未送出。',
-        );
-        const active = (await manager.get(pluginId)).plugin;
-        await manager.setEnabled(pluginId, { enabled: false, expectedRevision: active.lifecycleRevision });
-      },
-    );
+    const { registry, setEnabled } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+    const provider = registry.resolve(ref, { catId });
+    assert.ok(provider);
+    const { hostOptions, ...session } = scope;
+    await assert.rejects(provider.openSession({ ...session, hostOptions: attached }, t.signal), {
+      message: attachmentRejected,
+    });
+    await assert.rejects(provider.openSession({ ...session, hostOptions, executionAccount: undefined }, t.signal), {
+      message: accountRejected,
+    });
+    await setEnabled(ref.pluginId, false);
+    assert.equal(registry.has(ref), false);
   },
 );
-
-test('an unavailable saved AGY native ID never opens a successor in V1', async () => {
-  const opens: unknown[] = [];
-  const signal = new AbortController().signal;
-  const provider = createAgentAdapterV1SessionProvider(
-    async (action, params) => {
-      assert.equal(action, 'openSession');
-      opens.push(params.resume);
-      return { ok: false, code: 'resume_unavailable', reason: 'Fixture conversation unavailable' };
-    },
-    signal,
-    { requireExactSavedResume: true },
-  );
-  const result = await provider.openSession(
-    {
-      sessionId: 'original-host',
-      cwd: tmpdir(),
-      instructions: 'Isolated role',
-      resume: { nativeSessionId: 'original-native', onUnavailable: 'start_new' },
-    },
-    signal,
-  );
-  assert.equal(result.ok, false);
-  assert.deepEqual(opens, [{ nativeSessionId: 'original-native', onUnavailable: 'fail' }]);
-});

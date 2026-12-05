@@ -1,14 +1,18 @@
 import { execFile } from 'node:child_process';
 import type { Dir } from 'node:fs';
 import { opendir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { humanSessionFirstLine } from '@cat-cafe/shared';
 import type { LocalSessionMetadata } from '../../types.js';
+import { claudeLocalConfigRoot, claudeSessionTranscriptPath } from './claude-transcript-path.js';
 
 const execFileAsync = promisify(execFile);
 const WINDOWS_SHARING_VIOLATION = 32;
+export const claudeInspectedTranscript = Symbol('claudeInspectedTranscript');
+export type ClaudeInspectedLocalSession = LocalSessionMetadata & {
+  readonly [claudeInspectedTranscript]: { root: string; cwd: string };
+};
 const windowsWriterProbe = [
   "$ErrorActionPreference = 'Stop'",
   'try {',
@@ -89,16 +93,17 @@ export async function hasClaudeRegisteredSessionWriter(root: string, sessionId: 
   return false;
 }
 
-export async function inspectClaudeLocalSession(sessionId: string): Promise<LocalSessionMetadata> {
+export async function inspectClaudeLocalSession(sessionId: string): Promise<ClaudeInspectedLocalSession> {
+  const root = claudeLocalConfigRoot();
   const { getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk');
   const info = await getSessionInfo(sessionId);
   if (!info?.cwd || !isAbsolute(info.cwd)) throw new Error('The original Claude Code session metadata is unavailable');
-  const root = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-  const path = join(root, 'projects', info.cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+  const path = claudeSessionTranscriptPath(root, info.cwd, sessionId);
   if ((await hasClaudeRegisteredSessionWriter(root, sessionId)) || (await hasClaudeSessionWriter(path))) {
     throw Object.assign(new Error('This session is running in Claude Code'), { code: 'SESSION_ACTIVE_WRITER' });
   }
   return {
+    [claudeInspectedTranscript]: { root, cwd: info.cwd },
     sessionId: info.sessionId,
     clientId: 'anthropic',
     firstPrompt: humanSessionFirstLine(info.firstPrompt ?? ''),

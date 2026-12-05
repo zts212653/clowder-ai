@@ -10,8 +10,11 @@ import type {
   ContextSourceIngress,
 } from '../../../../memory/cue/ContextSourceAdmission.js';
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
-import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
-import { agyAdapterRef, kimiAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
+import {
+  agyAdapterRef,
+  kimiAdapterRef,
+  matchesRuntimeOfficialAgentProvider,
+} from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
 import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
@@ -120,6 +123,7 @@ import { resolveActiveProjectRoot } from '../../../../../utils/active-project-ro
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCliTimeoutMs } from '../../../../../utils/cli-timeout.js';
 import { withEnvironmentReferenceOverrides } from '../../../../../utils/env-references.js';
+import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
 import { findMonorepoRoot, isSameProject } from '../../../../../utils/monorepo-root.js';
 import { readProcessActivity } from '../../../../../utils/process-activity-registry.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
@@ -152,6 +156,7 @@ import {
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
 import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import {
   classifyRoutingDispatchFailure,
   type RoutingDispatchFailureClass,
@@ -187,19 +192,16 @@ import {
   CAT_CAFE_SYSTEM_PROMPT_SOURCE_REF,
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
-import { AgyNativeAgentService } from '../providers/agy-native/AgyNativeAgentService.js';
-import { resolveDefaultClaudeMcpServerPath } from '../providers/ClaudeAgentService.js';
-import { ClaudeSdkAgentService } from '../providers/ClaudeSdkAgentService.js';
 import { buildClaudeCompactionLaunchPlan } from '../providers/claude-compaction-launch-plan.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
 import { servedFactsPayload } from '../providers/codex-served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
-import { OC_INSTRUCTIONS_ONLY_ENV } from '../providers/OpenCodeAgentService.js';
 import {
   deriveOpenCodeApiType,
   OC_API_KEY_ENV,
   OC_BASE_URL_ENV,
+  OC_INSTRUCTIONS_ONLY_ENV,
   safeProviderName,
   summarizeOpenCodeRuntimeConfigForDebug,
 } from '../providers/opencode-config-template.js';
@@ -699,7 +701,6 @@ import {
   isPromptTokenLimitExceededError,
   isSessionNotFoundDiagnostic,
   isTransientAcpPromptFailure,
-  isTransientAgyNativePreInitFailure,
   isTransientCliExitCode1,
   preflightRace,
 } from './invoke-helpers.js';
@@ -708,10 +709,6 @@ import type { TaskProgressItem, TaskProgressStatus, TaskProgressStore } from './
 import { assertToolExecutionPolicySupported, normalizeToolExecutionPolicy } from './tool-execution-policy.js';
 import { createLifecycleTranscriptFilter } from './transcript-recording/lifecycle-refresh.js';
 import { findWindowsLiveOwner } from './WindowsJobStopRecovery.js';
-
-function usesAgyNativeCarrier(service: AgentService): boolean {
-  return service instanceof AgyNativeAgentService;
-}
 
 async function getOrCreateManagedSessionRecord(
   store: ISessionChainStore,
@@ -1470,7 +1467,7 @@ export interface InvocationParams {
  */
 function resolveInvocationMcpServerPath() {
   const configured = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim();
-  return configured ? resolve(process.cwd(), configured) : resolveDefaultClaudeMcpServerPath();
+  return configured ? resolve(process.cwd(), configured) : resolveDefaultMcpServerPath();
 }
 
 export async function prepareInvocationExecutionBinding(
@@ -1522,8 +1519,8 @@ export async function prepareInvocationExecutionBinding(
         catConfig?.clientId === 'openai' &&
           catConfig.carrier === 'app_server' &&
           usesNativeToolConfiguration(catConfig) &&
-          declaredImplementation?.key === codexV2OAuthRoleRef &&
-          catConfig.agentProvider === codexV2OAuthRoleRef &&
+          matchesRuntimeOfficialAgentProvider(declaredImplementation?.key, codexV2OAuthRoleRef) &&
+          matchesRuntimeOfficialAgentProvider(catConfig.agentProvider, codexV2OAuthRoleRef) &&
           !input.toolExecutionPolicy &&
           !input.liveCompanion,
       ),
@@ -1739,11 +1736,7 @@ export async function* invokeSingleCat(deps: InvocationDeps, params: InvocationP
     try {
       executionBinding =
         params.executionBinding ?? (await prepareInvocationExecutionBinding(invocationDeps, { ...params, service }));
-      if (
-        deps.threadStore &&
-        !executionBinding.workspace.workingDirectory &&
-        (usesAgyNativeCarrier(service) || service.freshnessCarrierCapability?.().carrier === 'agy_acp')
-      )
+      if (deps.threadStore && !executionBinding.workspace.workingDirectory && requiresAgyThreadWorkspace(service))
         throw new Error('AGY requires a thread projectPath before provider startup.');
     } catch (error) {
       yield {
@@ -1778,7 +1771,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       : params.toolExecutionPolicy;
   const scopedMemberLaunch = captureScopedMemberLaunch(params, frozenExecutionBinding.workspace.workingDirectory);
   const isScopedMember = scopedMemberLaunch !== undefined;
-  const usesOpenCodeRunJson = !isScopedMember && frozenExecutionBinding.implementation?.key === openCodeV2CanaryRoleRef;
+  const usesOpenCodeRunJson =
+    !isScopedMember &&
+    matchesRuntimeOfficialAgentProvider(frozenExecutionBinding.implementation?.key, openCodeV2CanaryRoleRef);
   const requiresStrictSavedResume =
     !isScopedMember &&
     service.requiresExactSavedResume?.({
@@ -1786,7 +1781,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       executionPreferences: frozenExecutionBinding.executionPreferences,
     }) === true;
   await scopedMemberLaunch?.assertCurrent();
-  const isAgyNative = usesAgyNativeCarrier(service);
+  const retryPolicy = service.retryPolicy;
   assertToolExecutionPolicySupported(service, effectiveToolExecutionPolicy);
   const freshnessCarrierCapability = service.freshnessCarrierCapability?.(
     params.liveCompanion ? { liveCompanion: params.liveCompanion } : undefined,
@@ -4431,10 +4426,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // F089 Phase 2+3: Create tmux spawn override for agent-in-pane execution
     let spawnCliOverride: AgentServiceOptions['spawnCliOverride'];
     let agentCarrierSessionFactory: AgentServiceOptions['agentCarrierSessionFactory'];
-    // The official SDK owns its bidirectional subprocess. CLI-only tmux
-    // wrappers cannot be supplied to its query transport.
-    const sdkOwnsTransport: boolean = service instanceof ClaudeSdkAgentService;
-    if (deps.tmuxGateway && workingDirectory && !sdkOwnsTransport) {
+    const providerOwnsTransport = service.windowsProviderHosts || service.usesOwnProcessTransport;
+    if (deps.tmuxGateway && workingDirectory && !providerOwnsTransport) {
       const { resolveWorktreeIdByPath } = await import('../../../../workspace/workspace-security.js');
       const { createTmuxSpawnOverride } = await import('../../../../terminal/tmux-agent-spawner.js');
       const { createTmuxAgentCarrierSessionFactory } = await import(
@@ -5921,7 +5914,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             timestamp: msg.timestamp,
           });
         }
-        outputs.push({ ...msg, isFinal: isLastCat });
+        // A provider's generic cancellation cannot erase a Stop reason already known by the Host.
+        const localStopReason = signal.aborted ? signal.reason : undefined;
+        const useHostStopReason =
+          msg.providerOutcome === 'cancelled' &&
+          msg.errorCode === 'cancelled' &&
+          (localStopReason === MEMBER_TIMEOUT_REASON ||
+            localStopReason === 'user_cancel' ||
+            localStopReason === 'cancel_all');
+        outputs.push({ ...msg, ...(useHostStopReason ? { errorCode: localStopReason } : {}), isFinal: isLastCat });
       } else {
         // F153 Phase I: agent_loop is telemetry-only — record marker, never push to outputs
         // (no user-visible signal, no transcript write, no downstream forwarding).
@@ -6538,7 +6539,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         }
         if (suppressedNativeAuthError && msg.type === 'done') break;
         if (
-          isAgyNative &&
+          retryPolicy?.allowNativeAuthContinuation &&
           usesProviderContinuityPreflight &&
           !nativeAuthContinuation &&
           !requiresImportedHistory &&
@@ -6643,7 +6644,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           msg.type === 'error' &&
           (isMissingClaudeSessionError(msg.error) ||
             isSessionNotFoundDiagnostic(msg.metadata) ||
-            (((isAgyNative && msg.errorCode === 'AGY_NATIVE_RESUME_MISMATCH') ||
+            (((msg.errorCode !== undefined && msg.errorCode === retryPolicy?.nativeResumeMismatchCode) ||
               (isRegisteredKimiPrint && msg.errorCode === 'resume_requires_history')) &&
               !attemptHasContentOutput &&
               deps.sessionChainStore &&
@@ -6675,9 +6676,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           allowTransientRetry &&
           !attemptHasContentOutput &&
           msg.type === 'error' &&
-          (isAgyNative
-            ? isTransientAgyNativePreInitFailure(msg)
-            : isTransientCliExitCode1(msg.error) || isTransientAcpPromptFailure(msg.error))
+          (retryPolicy?.canRetryStartupFailure?.(msg) ??
+            (isTransientCliExitCode1(msg.error) || isTransientAcpPromptFailure(msg.error)))
         ) {
           suppressedTransientCliError = msg;
           continue;

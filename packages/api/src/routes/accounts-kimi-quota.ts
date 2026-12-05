@@ -7,8 +7,7 @@ import {
 } from '../config/kimi-managed-oauth.js';
 import { resolveKimiQuotaExecutionOwner } from '../config/kimi-quota-identity.js';
 import { readKimiQuota, recordKimiQuota } from '../config/kimi-quota-store.js';
-import { readActiveAgentAdapter } from '../domains/plugin/declared/agent-adapter/agent-adapter-cutover.js';
-import type { createKimiAdapterQuotaReader } from '../domains/plugin/declared/agent-adapter-kimi-quota.js';
+import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
 import { type CodexUsageItem, probeKimiQuotaViaCli } from './quota.js';
@@ -19,19 +18,12 @@ export type KimiAccountQuotaSampler = (
   launchEnv: Readonly<Record<string, string>>,
 ) => Promise<{ observedAt: number; items: CodexUsageItem[] }>;
 
-type AccountAdapterQuota = ReturnType<typeof createKimiAdapterQuotaReader>;
-type SelectedAdapter = NonNullable<Awaited<ReturnType<typeof readActiveAgentAdapter>>>;
+type AdapterAccess = ReturnType<typeof createAgentAdapterV2Access>;
+type AccountAdapterQuota = AdapterAccess['quota'];
+type SelectedAdapter = Awaited<ReturnType<AdapterAccess['quotaAdapter']>>;
 export interface KimiAccountQuotaDispatch {
   resolve(): Promise<SelectedAdapter | undefined>;
   quota: AccountAdapterQuota;
-}
-
-export function createAccountAdapterQuotaDispatch(
-  dataDir: string,
-  client: string,
-  quota: AccountAdapterQuota,
-): KimiAccountQuotaDispatch {
-  return { resolve: () => readActiveAgentAdapter(dataDir, client), quota };
 }
 
 const defaultKimiAccountQuotaSampler: KimiAccountQuotaSampler = async (launchEnv) => {

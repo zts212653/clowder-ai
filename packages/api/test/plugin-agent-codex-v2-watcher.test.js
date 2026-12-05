@@ -3,38 +3,33 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
-import {
-  codexV2ImportArchiveDigest,
-  codexV2OAuthArchiveDigest,
-  codexV2OrdinaryArchiveDigest,
-  codexV2SupportsHistoryImport,
-  codexV2WatcherArchiveDigest,
-  createCodexV2CanaryTransport,
-} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-canary.js';
+import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { hasCodexAppServerBinding } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   watcherOpenPort,
+  watcherPanelOpenPort,
+  watcherPanelTurnPort,
   watcherTurnPort,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-port.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-test('all verified history-capable Codex archives retain their existing import path', () => {
-  for (const digest of [
-    codexV2ImportArchiveDigest,
-    codexV2OAuthArchiveDigest,
-    codexV2OrdinaryArchiveDigest,
-    codexV2WatcherArchiveDigest,
-  ])
-    assert.equal(codexV2SupportsHistoryImport(digest), true);
-  assert.equal(codexV2SupportsHistoryImport('unverified'), false);
-  assert.equal(codexV2SupportsHistoryImport(undefined), false);
+test('App Server consumes the same implicit role binding and rejects null or different carriers', () => {
+  const role = { clientId: 'openai', carrier: 'app_server' };
+  const official = 'plugin:official.agent-codex/codex-app-server';
+  assert.equal(hasCodexAppServerBinding(role), true);
+  assert.equal(hasCodexAppServerBinding({ ...role, agentProvider: official }), true);
+  assert.equal(hasCodexAppServerBinding({ ...role, agentProvider: null }), false);
+  assert.equal(hasCodexAppServerBinding({ ...role, carrier: 'cli', agentProvider: official }), false);
+  assert.equal(hasCodexAppServerBinding({ ...role, clientId: 'anthropic', agentProvider: official }), false);
 });
 
 test(
-  'only the selected Codex archive carries the bounded watcher capability',
+  'only the selected Codex archive carries the declared watcher capabilities',
   { skip: process.platform !== 'win32' },
   async () => {
-    const select = createCodexV2CanaryTransport();
-    const pluginId = 'local.agent-codex-app-server-candidate';
-    const declaration = { id: 'codex-app-server', protocolVersion: 2 };
+    const select = createCodexAppServerTransport();
+    const pluginId = 'official.agent-codex';
+    const { admission, declaration } = officialAgentArchiveFixture(pluginId, 'codex-app-server');
     const inherited = toAllCatConfigs(
       loadResolvedCatConfig(resolve(import.meta.dirname, '../../../cat-template.json'), { persistMigrations: false }),
     ).codex;
@@ -42,7 +37,7 @@ test(
     catRegistry.register(catId, {
       ...inherited,
       id: catId,
-      agentProvider: 'plugin:' + pluginId + '/codex-app-server',
+      agentProvider: undefined,
       configurationSource: 'native_tool',
       accountBindingMode: 'inherit',
       clientId: 'openai',
@@ -50,22 +45,22 @@ test(
       accountRef: undefined,
     });
 
-    for (const [installed, authority, expected] of [
-      [codexV2OrdinaryArchiveDigest, codexV2OrdinaryArchiveDigest, undefined],
-      [codexV2WatcherArchiveDigest, codexV2WatcherArchiveDigest, { bounded: true }],
-      [codexV2WatcherArchiveDigest, codexV2OrdinaryArchiveDigest, undefined],
-      ['other', 'other', undefined],
-    ]) {
-      const transport = select(
-        {
-          instance: { pluginId, packageDigest: installed },
-          packageRecord: { pluginId, packageDigest: authority, provenance: { kind: 'local-archive' } },
-        },
+    const { instance, packageRecord } = admission;
+    for (const [candidate, adapter, expected] of [
+      [admission, { ...declaration, capabilities: { ...declaration.capabilities, watcher: false } }, undefined],
+      [admission, declaration, { bounded: true }],
+      [{ instance, packageRecord: { ...packageRecord, packageDigest: 'unverified' } }, declaration, undefined],
+      [
+        { instance, packageRecord: { ...packageRecord, provenance: { kind: 'local-archive' } } },
         declaration,
-        () => assert.fail('denied action reached the Worker'),
-      );
+        undefined,
+      ],
+    ]) {
+      const transport = select(candidate, adapter, () => assert.fail('denied action reached the Worker'));
       assert.deepEqual(transport?.codexWatcherModesFor?.(catId), expected);
       assert.equal(transport?.codexWatcherModesFor?.('missing-member'), undefined);
+      assert.equal(transport?.watcherPanelFor?.(catId), candidate === admission ? true : undefined);
+      assert.equal(transport?.watcherPanelFor?.('missing-member'), undefined);
       if (!transport) continue;
       for (const watcher of [{ mode: 'watcher_panel' }, { mode: 'watcher' }])
         await assert.rejects(
@@ -212,4 +207,48 @@ test('opening a watcher preserves disabled ambient native MCP servers in thread 
     'magpie-memory': { enabled: false },
     node_repl: { enabled: false },
   });
+});
+
+test('the panel port binds tools and completion to its admitted native turn', async () => {
+  const tools = [{ name: 'cat_cafe_offer_suggestion', inputSchema: { type: 'object' } }];
+  const calls = [];
+  const signal = new AbortController().signal;
+  const panel = {
+    tools,
+    callTool: async (...args) => {
+      calls.push(args);
+      return { success: true };
+    },
+  };
+  const prepare = watcherPanelOpenPort(panel, 'Watch the selected thread', () => true, { ambient: { enabled: false } });
+  const plan = await prepare.prepare();
+  assert.equal(plan.mode, 'panel');
+  assert.equal(plan.tools, tools);
+  assert.deepEqual(plan.config, { model_provider: 'openai', mcp_servers: { ambient: { enabled: false } } });
+  await assert.rejects(prepare.prepare(), /unavailable/);
+  const checks = [];
+  const port = watcherPanelTurnPort(
+    panel,
+    'native-one',
+    signal,
+    () => true,
+    async () => {
+      checks.push('admitted');
+    },
+  );
+  const identity = { threadId: 'native-one', turnId: 'turn-one' };
+  const request = { ...identity, tool: tools[0].name, callId: 'call-one', arguments: {} };
+  await assert.rejects(port.callTool(request), /outside the authorized turn/);
+  assert.equal(
+    await port.beforeTurn({ threadId: 'native-one', history: { read: assert.fail, revert: assert.fail } }),
+    true,
+  );
+  await port.accepted(identity);
+  await assert.rejects(port.callTool({ ...request, tool: 'cat_cafe_post_message' }), /outside the authorized turn/);
+  await assert.rejects(port.callTool({ ...request, turnId: 'another' }), /outside the authorized turn/);
+  assert.deepEqual(await port.callTool(request), { success: true });
+  assert.deepEqual(calls, [[request.tool, {}, request.callId, signal]]);
+  assert.deepEqual(checks, ['admitted']);
+  await port.completed(identity);
+  await assert.rejects(port.callTool(request), /native thread is unavailable/);
 });

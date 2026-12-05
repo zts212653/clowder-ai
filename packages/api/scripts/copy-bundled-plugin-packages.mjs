@@ -27,12 +27,9 @@ const { preflightPluginArchive } = await import(
     ? '../src/domains/plugin/external-runtime/archive-preflight.ts'
     : '../dist/domains/plugin/external-runtime/archive-preflight.js'
 );
-const builtArchives = new Map([
-  ['agent-access', new URL('../../agent-access-plugin/dist/plugin/package.tgz', import.meta.url)],
-]);
 for (const { catalogId, manifest, agentProvider, prebuilt } of definitions) {
   assert.equal(validateManifest(manifest).valid, true, `invalid ${catalogId} manifest`);
-  if (prebuilt || builtArchives.has(catalogId)) continue; // checked when the verified archive is installed
+  if (prebuilt) continue; // checked when the verified archive is installed
   const packageRoot = fileURLToPath(
     new URL(`../src/domains/plugin/bundled-packages/${catalogId}/${manifest.version}/`, import.meta.url),
   );
@@ -87,8 +84,31 @@ const formatWithBiome = (source, stdinFilePath) => {
 await generateBundledPluginArtifacts(new URL('../dist/domains/plugin/', import.meta.url), definitions, {
   sourceRoot: new URL('../src/domains/plugin/', import.meta.url),
   check: process.argv.includes('--check'),
-  validatePrebuiltArchive: preflightPluginArchive,
-  builtArchives,
+  validatePrebuiltArchive: async (sourcePath, { manifest, producer }) => {
+    if (!producer) {
+      await preflightPluginArchive(sourcePath);
+      return;
+    }
+    const metadataPaths = ['package/plugin.yaml', 'package/package.json', 'package/agent-adapter-v2.json'];
+    const files = await preflightPluginArchive(sourcePath, undefined, (path) => metadataPaths.includes(path));
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const payloads = metadataPaths.map((path) => {
+      const bytes = files.get(path);
+      assert.ok(bytes, `${manifest.pluginId} is missing ${path}`);
+      return decoder.decode(bytes);
+    });
+    const { parse } = await import('yaml');
+    const [yaml, packageJson, declarationJson] = payloads;
+    assert.deepEqual(parse(yaml), producer.manifest, `${manifest.pluginId} manifest differs from producer receipt`);
+    const metadata = JSON.parse(packageJson);
+    assert.equal(metadata.name, producer.packageName, `${manifest.pluginId} package name differs from receipt`);
+    assert.equal(metadata.version, manifest.version, `${manifest.pluginId} package version differs from receipt`);
+    assert.deepEqual(
+      JSON.parse(declarationJson),
+      producer.adapterDeclaration,
+      `${manifest.pluginId} adapter declaration differs from producer receipt`,
+    );
+  },
   formatManifest: (source) =>
     formatWithBiome(source, 'packages/api/src/domains/plugin/bundled-packages/plugin/manifest.json'),
 });

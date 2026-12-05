@@ -3120,6 +3120,7 @@
   },
   "memberForm": {
     "fields": {
+      "choosePluginRuntime": "Choose another plugin",
       "client": "Clients",
       "unsavedChanges": "{0} unsaved changes",
       "nickname": "Nickname",

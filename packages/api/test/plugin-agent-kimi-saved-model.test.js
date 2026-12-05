@@ -10,15 +10,13 @@ import { writeCredential } from '../dist/config/credentials.js';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
 import { captureKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
 import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import {
   grantAgentAdapterKimiPrint,
   kimiNativeMemberPreparation,
-  resolveKimiV1Grant,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { registerAgentAdapterV1Session } from '../dist/domains/plugin/declared/agent-adapter-v1-access.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { bundledAgentRegistry } from './helpers/bundled-agent-registry.js';
 
 test('Kimi API-key launch keeps the saved bare model with the real workspace MCP plan', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'kimi-model-binding-'));
@@ -104,8 +102,8 @@ test('Kimi API-key launch keeps the saved bare model with the real workspace MCP
   };
   const request = {
     catId,
-    packageRoot: root,
-    lifetime: activation.signal,
+    pluginInstanceId: 'isolated-kimi-instance',
+    activationSignal: activation.signal,
     hostSession,
   };
   try {
@@ -180,38 +178,11 @@ test('a qualified Kimi member follows CLI defaults and collects ACP tools after 
   catRegistry.register(catId, role);
   const preferences = captureMemberExecutionPreferences(catId, role);
   assert.equal(preferences.model, '');
-  const packageDigest =
-    'sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==';
-  const admission = {
-    instance: {
-      pluginId: ref.pluginId,
-      pluginInstanceId: 'kimi-fixture-approved',
-      lifecycleRevision: 1,
-      lifecycleState: 'installed',
-      activationState: 'enabled',
-      runtimeState: 'healthy',
-      packageDigest,
-    },
-    packageRecord: {
-      pluginId: ref.pluginId,
-      packageDigest,
-      provenance: { kind: 'local-archive', packageName: '@clowder-ai/agent-kimi' },
-    },
-  };
-  const registry = new SessionImplementationRegistry();
-  const unregister = registerAgentAdapterV1Session(
-    admission,
-    registry,
-    { readCurrentAuthority: async () => admission },
-    {
-      agentAdapterV1: () => ({ id: ref.contributionId, protocolVersion: 1, operations: ['openSession'] }),
-      agentAdapterV1PackageRoot: () => root,
-      operationActivationSignal: () => activation.signal,
-    },
-    resolveKimiV1Grant,
-  );
-  assert.ok(unregister);
-  t.after(unregister);
+  const registry = bundledAgentRegistry({
+    ref,
+    pluginInstanceId: 'kimi-fixture-approved',
+    lifetime: activation.signal,
+  });
   const service = new RegisteredSessionAgentService({ catId, ref, registry, ...kimiNativeMemberPreparation(catId) });
   const callbackEnv = { KIMI_CODE_HOME: nativeHome, CAT_CAFE_CAT_ID: catId };
   const input = { accountEnv: callbackEnv, workingDirectory: cwd, mcpSupport: false };
@@ -239,8 +210,8 @@ test('a qualified Kimi member follows CLI defaults and collects ACP tools after 
   };
   const request = {
     catId,
-    packageRoot: root,
-    lifetime: activation.signal,
+    pluginInstanceId: 'kimi-fixture-approved',
+    activationSignal: activation.signal,
     hostSession: scope,
   };
   try {

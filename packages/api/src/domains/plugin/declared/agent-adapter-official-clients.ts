@@ -1,93 +1,112 @@
+import type { CatConfig } from '@cat-cafe/shared';
+import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { BUNDLED_AGENT_BINDINGS } from '../bundled-plugin-definitions.js';
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
+import { createOfficialAgentBindings } from './agent-adapter/official-agent-bindings.js';
 import { openCodeV2CanaryRole } from './agent-adapter-native/opencode-run-json-role.js';
 
 export const codexV2CanaryPluginId = 'local.agent-codex-app-server-candidate';
 export const claudeV2CanaryPluginId = 'local.agent-claude-code-sdk-candidate';
 
+export const officialDshClient = {
+  pluginId: 'official.agent-dsh',
+  contributionId: 'dsh',
+  catalogId: 'official.agent-dsh',
+  packageName: '@clowder-ai/agent-dsh',
+  command: 'dsh',
+} as const;
+export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
+export const agyAdapterRef = 'plugin:official.agent-agy/agy';
+export const codexAdapter = {
+  pluginId: 'official.agent-codex',
+  contributionId: 'codex',
+  catalogId: 'official.agent-codex',
+  packageName: '@clowder-ai/agent-codex',
+} as const;
+export const codexAdapterRef = 'plugin:official.agent-codex/codex';
+export const claudeAdapterRef = 'plugin:official.agent-claude-code/claude-code';
+export const openCodeAdapter = {
+  pluginId: 'official.agent-opencode',
+  contributionId: 'opencode',
+  catalogId: 'official.agent-opencode',
+  packageName: '@clowder-ai/agent-opencode',
+  command: 'opencode',
+} as const;
+export const openCodeAdapterRef = `plugin:${openCodeAdapter.pluginId}/${openCodeAdapter.contributionId}` as const;
 export const kimiAdapter = { pluginId: 'official.agent-kimi', contributionId: 'kimi' } as const;
 export const kimiAdapterRef = `plugin:${kimiAdapter.pluginId}/${kimiAdapter.contributionId}` as const;
 
-export function defaultKimiNativeAdapter(member: { clientId?: string; carrier?: string }) {
-  return member.clientId === 'kimi' && member.carrier !== 'acp' ? kimiAdapter : undefined;
+export const officialAgentBindings = createOfficialAgentBindings(BUNDLED_AGENT_BINDINGS);
+
+export const resolveCanonicalFirstPartyPluginRef = officialAgentBindings.implicit;
+export const officialFirstPartyPluginMetadata = officialAgentBindings.metadata;
+
+export function matchesRuntimeOfficialAgentProvider(saved: string | null | undefined, historicalRef: string): boolean {
+  if (saved === historicalRef) return true;
+  const expected = officialAgentBindings.metadata(historicalRef);
+  return expected !== undefined && officialAgentBindings.metadata(saved) === expected;
 }
 
-const kimiPackageName = '@clowder-ai/agent-kimi';
-const approvedKimiArchives = new Set([
-  'sha512-QIdp2St30y/uCDD+leBAE7D/Wzw74WsDVMThM8CuaJ0FY0ConhFjC7eeWqFsNNUryqizo+WSXYHWZzZLUPDgTA==',
-  'sha512-BGvOPCPp/ecLP5CyWF8iIarXWk9XTigi+2Ox4m17z2VX5STuQ/x4w7+X1/rRB4lHRoqcArjeIe0LN+M4hmaywg==',
-  'sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==',
-]);
-
-export function matchesOfficialKimiSource(source: PluginPackageProvenance | undefined, digest: string) {
-  return (
-    source?.packageName === kimiPackageName &&
-    ((source.kind === 'catalog' && source.catalogId === kimiAdapter.pluginId) ||
-      (source.kind === 'local-archive' && approvedKimiArchives.has(digest)))
-  );
+/** Resolve execution ownership without mutating the saved member or consulting plugin readiness. */
+export function resolveRuntimeMemberSessionRef(
+  member: Pick<CatConfig, 'clientId' | 'carrier' | 'agentProvider'>,
+  legacy?: SessionImplementationRef,
+  nested?: unknown,
+): SessionImplementationRef | undefined {
+  return officialAgentBindings.resolve(member, legacy, nested);
 }
 
-export const agyAdapter = { pluginId: 'official.agent-agy', contributionId: 'agy' } as const;
-export const agyAdapterRef = `plugin:${agyAdapter.pluginId}/${agyAdapter.contributionId}` as const;
-const agyPackageName = '@clowder-ai/agent-agy';
-export const agyMcpAdapterDigest =
-  'sha512-lzv3Fq0jx4oAvViU3bUiAGEztGMHMkHWnSZsNc8vOFQkVC549RVnBvhYDhnoBNvNGNZtREdn1tE7ayrivVeRyQ==';
-const approvedSavedAgyAcpDigest =
-  'sha512-DYQtrZuirXlde2L/T6hB981ckpSrYPkFalZzZXDHgcjMkakvgRV9Mkqc/O/s6wCHWGRMzX3UwBjUyiSnrH35YQ==';
+export const officialNativeClients = [
+  {
+    ...kimiAdapter,
+    legacyDiscoveryId: 'kimi',
+    catalogId: 'official.agent-kimi',
+    packageName: '@clowder-ai/agent-kimi',
+    command: 'kimi',
+    terminalCommand: '/usage',
+  },
+  {
+    ...codexAdapter,
+    legacyDiscoveryId: 'codex',
+    command: 'codex',
+    terminalCommand: undefined,
+  },
+  {
+    pluginId: 'official.agent-claude-code',
+    legacyDiscoveryId: 'claude',
+    contributionId: 'claude-code',
+    catalogId: 'official.agent-claude-code',
+    packageName: '@clowder-ai/agent-claude-code',
+    command: 'claude',
+    terminalCommand: undefined,
+  },
+  {
+    pluginId: 'official.agent-agy',
+    legacyDiscoveryId: 'agy-native',
+    contributionId: 'agy',
+    catalogId: 'official.agent-agy',
+    packageName: '@clowder-ai/agent-agy',
+    command: 'agy',
+    terminalCommand: undefined,
+  },
+  { ...openCodeAdapter, legacyDiscoveryId: undefined, terminalCommand: undefined },
+  { ...officialDshClient, legacyDiscoveryId: undefined, terminalCommand: undefined },
+];
 
-export function matchesOfficialSavedAgyAcpSource(source: PluginPackageProvenance | undefined, digest: string) {
-  return (
-    (digest === approvedSavedAgyAcpDigest ||
-      digest === 'sha512-Ee62SZuU2w8ZpFWHa2rpYU7KlWwXq9GNzrsTz5A7C6e/gS1ImEDYdnrnMbycYXjlnuiJT3j/nZ7KW9K4/nvT3Q==') &&
-    source?.packageName === agyPackageName &&
-    (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === agyAdapter.pluginId))
-  );
-}
-const approvedAgyNativeArchives = new Set([
-  agyMcpAdapterDigest,
-  'sha512-Ee62SZuU2w8ZpFWHa2rpYU7KlWwXq9GNzrsTz5A7C6e/gS1ImEDYdnrnMbycYXjlnuiJT3j/nZ7KW9K4/nvT3Q==',
-  'sha512-xP2z513dMsWAhdfGj9dRvcJqEk3adcJpASu0VYnBKKI4goujtSOJwZyRLDaSPKVEoiQ2CO+l3Frv47QPaPKpmQ==',
-  'sha512-MsliivGPT8QcJmKhpekAT1nNksOC9Ndgx1C1kkvzWjeIL6mKXN3g6ZVA5XtxWr6O3BjRhQXg7hmt+8gv7FgLXA==',
-  'sha512-MxS+2ASOVDBpjeqeX5hvZ68YiXsi1a/s6CghKRBV1d2K7y1/xSeUn/WEZvG8RkgUjItBKorndGVJ67Ju5lntyA==',
-]);
-
-export function matchesOfficialAgyNativeSource(source: PluginPackageProvenance | undefined, digest: string) {
-  return (
-    source?.packageName === agyPackageName &&
-    ((source.kind === 'catalog' && source.catalogId === agyAdapter.pluginId) ||
-      (source.kind === 'local-archive' && approvedAgyNativeArchives.has(digest)))
-  );
-}
-
-/** A rejected native archive cannot receive a member prompt through portable Worker dispatch. */
+/** A rejected native archive must never receive a role prompt through the portable Worker path. */
 export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
-  kimiAdapter.pluginId,
-  agyAdapter.pluginId,
-  'official.agent-codex',
-  'official.agent-claude-code',
-  'official.agent-dsh',
-  'official.agent-opencode',
+  ...BUNDLED_AGENT_BINDINGS.map(({ pluginId }) => pluginId),
+  ...officialNativeClients.map(({ pluginId }) => pluginId),
   codexV2CanaryPluginId,
   claudeV2CanaryPluginId,
   openCodeV2CanaryRole.pluginId,
 ]);
 
-export const codexAdapter = {
-  pluginId: 'official.agent-codex',
-  contributionId: 'codex',
-  packageName: '@clowder-ai/agent-codex',
-} as const;
-export const scopedCodexExecDigest =
-  'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==';
-
-export const scopedCodexExecDigests: ReadonlySet<string> = new Set([
-  scopedCodexExecDigest,
-  'sha512-/YBb6y2khZ2y8I/v7iMH4iDND0jd6+nImOLBwLdaamTVIerOOLxMtSxAajgam6sYhE4xw9wL//YsarATXfZ5vg==',
-]);
-
-export function matchesScopedCodexSource(source: PluginPackageProvenance | undefined, digest: string) {
+export function matchesOfficialAgentCatalog(
+  client: Pick<(typeof officialNativeClients)[number], 'catalogId' | 'packageName'>,
+  source: PluginPackageProvenance | undefined,
+) {
   return (
-    scopedCodexExecDigests.has(digest) &&
-    source?.packageName === codexAdapter.packageName &&
-    ((source.kind === 'catalog' && source.catalogId === codexAdapter.pluginId) || source.kind === 'local-archive')
+    source?.kind === 'catalog' && source.catalogId === client.catalogId && source.packageName === client.packageName
   );
 }

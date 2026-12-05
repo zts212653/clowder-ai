@@ -57,9 +57,10 @@ import { readMemberRuntimes } from '@/components/settings/members/read-member-ru
 import type { MemberCatalog } from '@/components/settings/members/useRuntimeCatalog';
 import { agentClientConfigurationError } from '@/components/settings/plugin-manager/PluginAgentClientsField';
 import { configurationRequest } from '@/components/settings/plugin-manager/plugin-manager-live-api';
-import type { AgentClientLibrary, AgentClientProfile } from '@/hooks/useAgentClientLibraries';
+import type { AgentClientDirectory, AgentClientProfile } from '@/hooks/useAgentClientLibraries';
 import { type CatData, refreshCatsNow, saveCatOrder } from '@/hooks/useCatData';
 import { primeCoCreatorConfigCache } from '@/hooks/useCoCreatorConfig';
+import { isDshMember } from '@/lib/member-model-display';
 import { API_URL, apiFetch } from '@/utils/api-client';
 import { apiSessionIdentity } from '@/utils/api-session-identity';
 import { beginMemberSave } from '@/utils/member-save-trace';
@@ -175,18 +176,37 @@ export async function readVoiceChoices() {
 }
 
 export async function readMemberSettings() {
-  const [accounts, templates, snapshot, strategies, discovered, libraries, l0] = await Promise.all([
-    request<AccountsResponse>('/api/accounts'),
-    request<{ templates: TemplateCard[] }>('/api/cat-templates'),
-    request<{ config: ConfigData }>('/api/config'),
-    request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-    readMemberRuntimes().catch(() => []),
-    request<{ libraries: AgentClientLibrary[]; windowsPluginOnlyRouting?: boolean }>('/api/agent-providers'),
-    // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
-    request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
-      () => null,
-    ),
-  ]);
+  const [accounts, templates, snapshot, strategies, discovered, directory, libraries, l0, { cats }] = await Promise.all(
+    [
+      request<AccountsResponse>('/api/accounts'),
+      request<{ templates: TemplateCard[] }>('/api/cat-templates'),
+      request<{ config: ConfigData }>('/api/config'),
+      request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
+      readMemberRuntimes().catch(() => []),
+      request<{
+        clients: { id: (typeof CLIENT_OPTIONS)[number]['value']; label: string }[];
+        windowsPluginOnlyRouting?: boolean;
+      }>('/api/agent-access/v1/clients').catch(() => null),
+      request<AgentClientDirectory>('/api/agent-providers'),
+      // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
+      request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
+        () => null,
+      ),
+      refreshCatsNow().catch(() => ({ cats: [] })),
+    ],
+  );
+  const runtimes = memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
+    ...runtime,
+    ...(runtime.dshDesktop
+      ? {
+          discoveredId:
+            runtime.acp?.agentProvider ?? discovered.find((item) => item.dshDesktop && !item.acp?.agentProvider)?.id,
+        }
+      : {}),
+    acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
+    form: runtimeDefaults(runtime),
+  }));
+  const clients = directory?.clients.map(({ id, label }) => ({ value: id, label })) ?? CLIENT_OPTIONS;
   return {
     accounts: accounts.providers,
     l0,
@@ -195,19 +215,11 @@ export async function readMemberSettings() {
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
-    windowsPluginOnlyRouting: Boolean(libraries.windowsPluginOnlyRouting),
-    runtimes: memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
-      ...runtime,
-      ...(runtime.dshDesktop
-        ? {
-            discoveredId:
-              runtime.acp?.agentProvider ?? discovered.find((item) => item.dshDesktop && !item.acp?.agentProvider)?.id,
-          }
-        : {}),
-      acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
-      form: runtimeDefaults(runtime),
-    })),
-    clients: CLIENT_OPTIONS.map((client) => ({
+    implicitBindings: libraries.implicitBindings ?? [],
+    runtimes,
+    windowsPluginOnlyRouting: Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting),
+    dshMembers: cats.filter((cat) => isDshMember(cat, runtimes)).map((cat) => cat.id),
+    clients: clients.map((client) => ({
       id: client.value,
       acpMaxDefault: defaultAcpPoolMaxProcesses(client.value),
       label: client.label,

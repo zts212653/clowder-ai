@@ -14,12 +14,22 @@ import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
+import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
+import {
+  matchesRuntimeOfficialAgentProvider,
+  resolveRuntimeMemberSessionRef,
+} from '../../agent-adapter-official-clients.js';
 import { hardenPrivateDirectory, isPrivateDirectorySecure } from '../agent-adapter-platform-process.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
 export const codexV2OAuthNativeId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+export function hasCodexAppServerBinding(member: Parameters<typeof resolveRuntimeMemberSessionRef>[0]) {
+  const ref = resolveRuntimeMemberSessionRef(member);
+  return ref !== undefined && matchesRuntimeOfficialAgentProvider(sessionImplementationKey(ref), codexV2OAuthRoleRef);
+}
 
 export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, workspaceId: string) {
   assertNoWindowsCodexManagedPolicies(credentialHome);
@@ -84,7 +94,8 @@ export async function readCodexV2OAuthScope(
     rejected('managed OAuth execution coordinates are unavailable');
   const role = catRegistry.tryGet(launch.catId)?.config;
   if (
-    role?.agentProvider !== codexV2OAuthRoleRef ||
+    !role ||
+    !hasCodexAppServerBinding(role) ||
     role.clientId !== 'openai' ||
     role.carrier !== 'app_server' ||
     role.configurationSource !== 'managed_account' ||

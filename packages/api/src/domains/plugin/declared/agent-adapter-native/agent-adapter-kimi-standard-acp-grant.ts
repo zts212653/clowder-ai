@@ -11,7 +11,7 @@ import { materializeSessionMcpServers } from '../../../cats/services/agents/prov
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { resolveKimiEffortLevel } from '../../../cats/services/agents/providers/KimiAgentService.js';
 import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-config.js';
-import type { AgentAdapterRuntimeGrant } from '../agent-adapter-v1-paired-types.js';
+import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';

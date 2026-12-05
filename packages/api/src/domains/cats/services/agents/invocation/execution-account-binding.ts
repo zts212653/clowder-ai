@@ -31,14 +31,21 @@ import {
 } from '../../../../../config/codex-account-launch.js';
 import { type CodexLaunchPolicy, captureCodexLaunchPolicy } from '../../../../../config/codex-cli.js';
 import { codexExecutionAccountSnapshot } from '../../../../../config/codex-execution-account.js';
+import { isKimiManagedOAuthDirectory } from '../../../../../config/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
-import { agyAdapterRef } from '../../../../plugin/declared/agent-adapter-official-clients.js';
-import { dshDesktopAdapterRef } from '../../../../plugin/declared/official-dsh-adapter.js';
+import {
+  agyAdapterRef,
+  dshDesktopAdapterRef,
+  kimiAdapterRef,
+  resolveRuntimeMemberSessionRef,
+} from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
 import {
   captureMemberExecutionPreferences,
   type MemberExecutionPreferences,
 } from '../providers/member-execution-preferences.js';
+import { sessionImplementationKey } from '../session-contract/implementation-registry.js';
+import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
 
@@ -216,7 +223,14 @@ export function freezeExecutionAccountBinding(input: {
     throw new Error(
       `account "${account.id}" is configured as api_key but has no API key set — add the key in Hub > account settings`,
     );
+  const activeImplementation = catConfig?.clientId === 'kimi' ? resolveRuntimeMemberSessionRef(catConfig) : undefined;
+  const nativeKimi =
+    activeImplementation !== undefined && sessionImplementationKey(activeImplementation) === kimiAdapterRef;
+  if (nativeKimi && account?.syntheticNative && account.authType === 'oauth' && !effectiveAccountRef) account = null;
   const resolvedAccount = account ? deepFreeze(structuredClone(account)) : null;
+  const kimiHome = resolvedAccount?.client === 'kimi' ? resolvedAccount.envVars?.KIMI_CODE_HOME : undefined;
+  if (kimiHome && isKimiManagedOAuthDirectory(kimiHome) && catConfig?.agentProvider !== kimiAdapterRef && !nativeKimi)
+    throw new Error('受管 Kimi OAuth 私有目录只用于独立 Kimi 插件。');
   if (
     agyAdapter &&
     (!resolvedAccount?.agy ||
@@ -268,7 +282,7 @@ export function freezeExecutionAccountBinding(input: {
       ? getRegisteredAcpConfig(input.catId, projectRoot, { persistMigrations: false })
       : undefined;
   const registeredAcpAgentProvider = catConfig?.agentProvider === undefined ? registeredAcp?.agentProvider : undefined;
-  const chosenAcp = catConfig?.agentProvider === undefined ? registeredAcpAgentProvider : catConfig.agentProvider;
+  const chosenAcp = resolveSavedAgentProvider(catConfig?.agentProvider, registeredAcpAgentProvider);
   const savedAgyAcp = provider === 'google' && catConfig?.carrier === 'acp' && chosenAcp === agyAdapterRef;
   const agyProfile = catConfig?.agyProfile;
   if (

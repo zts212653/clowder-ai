@@ -9,10 +9,12 @@ export function officialFirstPartyPluginMeta(ref?: string | null):
   | undefined {
   switch (ref) {
     case 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk':
+    case 'plugin:official.agent-claude-code/claude-sdk':
       return { clientId: 'anthropic', memberCarriers: ['sdk'], isFirstParty: true };
     case 'plugin:official.agent-claude-code/claude-code':
       return { clientId: 'anthropic', memberCarriers: ['cli'], isFirstParty: true };
     case 'plugin:local.agent-codex-app-server-candidate/codex-app-server':
+    case 'plugin:official.agent-codex/codex-app-server':
       return { clientId: 'openai', memberCarriers: ['app_server'], isFirstParty: true };
     case 'plugin:official.agent-codex/codex':
       return { clientId: 'openai', memberCarriers: ['cli'], isFirstParty: true };
@@ -21,9 +23,12 @@ export function officialFirstPartyPluginMeta(ref?: string | null):
     case 'plugin:official.agent-kimi/kimi':
       return { clientId: 'kimi', memberCarriers: ['cli', 'acp'], isFirstParty: true };
     case 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json':
+    case 'plugin:official.agent-opencode/opencode-run-json':
       return { clientId: 'opencode', memberCarriers: ['cli'], isFirstParty: true };
     case 'plugin:official.agent-opencode/opencode':
       return { clientId: 'opencode', memberCarriers: ['acp'], isFirstParty: true };
+    case 'plugin:official.agent-a2a/a2a':
+      return { clientId: 'a2a', memberCarriers: ['cli'], isFirstParty: true };
     case 'plugin:official.agent-dsh/dsh':
       return { clientId: 'acp', memberCarriers: ['acp'], isFirstParty: true };
     default:

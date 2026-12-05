@@ -45,7 +45,7 @@ export async function registerLunaCuration(deps: {
   const generateAbstractive = createLunaCurationClient({
     resolveService: (sourceThreadId) => {
       const catId = preference().curatorCatId;
-      if (deps.resolveProvider || process.platform !== 'win32') deps.agentRegistry.get(catId);
+      if (deps.resolveProvider) deps.agentRegistry.get(catId);
       return (
         deps.resolveProvider?.(catId) ??
         resolveRuntimeCurationProvider(

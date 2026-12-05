@@ -127,7 +127,10 @@ export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
     commandArgs: '',
     codexSpeed: '',
     provider: '',
-    carrier: next.memberCarrier ?? next.memberCarriers?.[0] ?? (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli'),
+    carrier:
+      next.memberCarrier ??
+      next.memberCarriers?.[0] ??
+      (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli'),
     acpCommand: next.acp?.command ?? '',
     env: next.env,
     acpAgentProvider: next.acp?.agentProvider ?? (next.id.startsWith('plugin:') ? next.id : null),
@@ -171,7 +174,8 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
 
 /** Switching changes only the draft. Returning to a tool restores its exact binding and overrides. */
 export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): MemberDraft {
-  if (next.memberCarrier && draft.form.clientId === next.clientId && draft.form.carrier === next.memberCarrier)
+  const carriers = next.memberCarriers ?? (next.memberCarrier ? [next.memberCarrier] : undefined);
+  if (carriers && draft.form.clientId === next.clientId && carriers.includes(draft.form.carrier))
     return { ...draft, form: { ...draft.form, acpAgentProvider: next.id } };
   const defaults = runtimeDefaults(next);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });

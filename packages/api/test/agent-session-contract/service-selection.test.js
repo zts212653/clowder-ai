@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import { KimiAgentService } from '../../dist/domains/cats/services/agents/providers/KimiAgentService.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import {
   RegisteredSessionAgentService,
@@ -11,11 +10,17 @@ import {
 import { readSessionContractSettings } from '../../dist/domains/cats/services/agents/session-contract/session-contract-settings.js';
 import { collect, FakeSessionProvider, options } from './fake-session-provider.js';
 
+class GenericCliFixture {
+  async *invoke() {
+    yield { type: 'done' };
+  }
+}
+
 const bindings = JSON.stringify({ other: 'plugin:local.agent-session-reference/agent' });
 for (const mode of [undefined, '', 'plugin'])
   for (const [branch, create] of [
     ['acp', () => new AcpAgentService({ catId: 'codex', pool: {}, poolKey: {}, projectRoot: '/tmp' })],
-    ['client', () => new KimiAgentService({ catId: 'codex', model: 'test', rawArchive: {} })],
+    ['client', () => new GenericCliFixture()],
   ])
     test(`unbound ${branch} cat in ${mode ?? 'default'} uses the off service class/branch without bridge logs`, async (t) => {
       const logs = [];
@@ -92,49 +97,52 @@ test('bound cat chooses Registered service and logs bridging; off ignores the sa
   assert.equal(logs.filter((args) => args.includes('[session-contract] bridged')).length, 2);
 });
 
-test('syncAgentRegistry checks the startup policy before selecting either service path', async () => {
+test('syncAgentRegistry checks startup policy before selecting a registered or generic ACP service', async () => {
   const source = await readFile(new URL('../../src/index.ts', import.meta.url), 'utf8');
+  const binding = source.indexOf('const sessionRef = resolveRuntimeMemberSessionRef(');
+  const guard = source.indexOf('windowsPluginAgentBindingFailure(', binding);
+  const select = source.indexOf('const service = await selectSessionAgentService<', guard);
+  const acp = source.indexOf('await createAcpServiceForConfig({', select);
+  assert.ok(binding >= 0 && binding < guard && guard < select && select < acp);
   assert.match(
-    source,
-    /const sessionRef = resolveRuntimeMemberSessionRef[\s\S]*?sessionContractSettings.bindings.get\(id\)/,
-  );
-  assert.equal(
-    source.match(/const requireFirstPartyAgentPlugins\s*=\s*([^;]+);/)?.[1],
-    "process.platform === 'win32'",
-    'Windows runtime needs no launcher override',
+    source.slice(binding, guard),
+    /sessionContractSettings\.bindings\.get\(id\),\s*acpConfig\?\.agentProvider/,
   );
   assert.match(
-    source,
-    /windowsPluginAgentBindingFailure\(\s*requireFirstPartyAgentPlugins,\s*config,\s*acpConfig,\s*sessionRef[\s\S]*?agentRegistry.markUnavailable\(id, unavailable\);[\s\S]*?const service = await selectSessionAgentService/,
+    source.slice(guard, select),
+    /windowsPluginAgentBindingFailure\(\s*true,\s*config,\s*acpConfig,\s*sessionRef,[\s\S]*?agentRegistry\.markUnavailable\(id, unavailable\);\s*return;/,
   );
-  assert.ok(source.indexOf('selectSessionAgentService<') < source.indexOf('let acpService:'));
-  assert.match(source, /if \(service\) agentRegistry.register\(id, service\)/);
+  assert.match(source.slice(select, acp), /if \(config\.carrier !== 'acp'\)[\s\S]*?AGENT_PLUGIN_BINDING_REQUIRED/);
+  assert.match(source.slice(acp), /if \(service\) agentRegistry\.register\(id, service\)/);
 });
 
-test('ordinary Kimi uses its official adapter while explicit provider choices retain priority', async () => {
+test('native Kimi members select the official adapter without changing their saved identity', async () => {
   const { resolveRuntimeMemberSessionRef } = await import(
-    '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js'
+    '../../dist/domains/plugin/declared/agent-adapter-official-clients.js'
   );
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
-  const role = Object.freeze({ id: 'old-kimi', clientId: 'kimi', carrier: 'cli', accountRef: 'saved-profile' });
-  assert.deepEqual(resolveRuntimeMemberSessionRef(role), ref);
-  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...role, agentProvider: 'plugin:alternate.worker/kimi' }), {
-    pluginId: 'alternate.worker',
+  const cat = Object.freeze({ id: 'old-kimi', clientId: 'kimi', carrier: 'cli', accountRef: 'known-profile' });
+  assert.deepEqual(resolveRuntimeMemberSessionRef(cat), ref);
+  assert.equal(resolveRuntimeMemberSessionRef({ ...cat, agentProvider: null }), undefined);
+  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...cat, agentProvider: 'plugin:alternative.worker/kimi' }), {
+    pluginId: 'alternative.worker',
     contributionId: 'kimi',
   });
-  assert.equal(resolveRuntimeMemberSessionRef({ ...role, carrier: 'acp' }), undefined);
-  assert.equal(role.accountRef, 'saved-profile');
+  assert.deepEqual(resolveRuntimeMemberSessionRef({ ...cat, carrier: 'acp' }), ref);
+  assert.equal(resolveRuntimeMemberSessionRef({ ...cat, clientId: 'claude' }), undefined);
+  assert.equal(cat.accountRef, 'known-profile');
   const registry = new SessionImplementationRegistry();
   const service = selectSessionAgentService(
-    resolveRuntimeMemberSessionRef(role),
-    (selected) => new RegisteredSessionAgentService({ catId: role.id, registry, ref: selected }),
-    () => assert.fail('A missing official adapter must leave the native Kimi role unavailable'),
+    resolveRuntimeMemberSessionRef(cat),
+    (selected) => new RegisteredSessionAgentService({ catId: cat.id, registry, ref: selected }),
+    () => assert.fail('Host legacy Kimi execution must not run'),
   );
   const errors = await collect(service.invoke('x', options({ hostSessionId: 'missing-plugin' })));
   assert.equal(errors[0].errorCode, 'session_implementation_unavailable');
+  assert.match(errors[0].error, /official\.agent-kimi/);
 });
 
-test('the registered Kimi carrier preserves scoped account admission on its invocation view', async () => {
+test('the registered Kimi carrier preserves scoped member account admission', async () => {
   const { kimiNativeMemberPreparation } = await import(
     '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js'
   );
@@ -144,13 +152,69 @@ test('the registered Kimi carrier preserves scoped account admission on its invo
     registry: new SessionImplementationRegistry(),
     ...kimiNativeMemberPreparation('kimi'),
   });
-  for (const carrier of [service, service.forInvocation()]) {
-    const account = { accountRef: 'fixture', accountRevision: 'fixture', displayName: 'Test account' };
-    assert.throws(() => carrier.assertScopedMemberAccount(undefined), /kimi_scoped_account_required/);
+  for (const candidate of [service, service.forInvocation()]) {
+    const snapshot = { accountRef: 'selected', accountRevision: 'fixture', displayName: 'QA' };
+    assert.throws(() => candidate.assertScopedMemberAccount(undefined), /kimi_scoped_account_required/);
     assert.throws(
-      () => carrier.assertScopedMemberAccount({ ...account, authType: 'oauth' }),
+      () => candidate.assertScopedMemberAccount({ ...snapshot, authType: 'oauth' }),
       /kimi_scoped_oauth_unavailable/,
     );
-    assert.doesNotThrow(() => carrier.assertScopedMemberAccount({ ...account, authType: 'api_key' }));
+    assert.doesNotThrow(() => candidate.assertScopedMemberAccount({ ...snapshot, authType: 'api_key' }));
   }
+});
+
+test('Host options are opt-in on the bridge, including nonserializable Host ports', async () => {
+  const { AgentSessionBridgeService } = await import(
+    '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js'
+  );
+  for (const passHostOptions of [false, true]) {
+    const provider = new FakeSessionProvider();
+    const opts = options({ runtimeInteractionPort: { invoke() {} } });
+    const bridge = new AgentSessionBridgeService({
+      catId: 'codex',
+      provider,
+      passHostOptions,
+      resolveHostSession: () => ({ sessionId: 'host' }),
+    });
+    await collect(bridge.invoke('x', opts));
+    assert.equal(provider.calls.start[0].input.hostOptions, passHostOptions ? opts : undefined);
+    assert.equal(Object.hasOwn(provider.calls.start[0].input, 'hostOptions'), passHostOptions);
+  }
+});
+
+test('bridge marker uses Pino structured fields and does not log Host credentials', async () => {
+  const ref = { pluginId: 'local.agent-session-reference', contributionId: 'agent' };
+  const { default: pino } = await import('pino');
+  const lines = [];
+  const log = pino(
+    {},
+    {
+      write(line) {
+        lines.push(JSON.parse(line));
+      },
+    },
+  );
+  const registry = new SessionImplementationRegistry();
+  registry.register(ref, () => new FakeSessionProvider());
+  const service = new RegisteredSessionAgentService({ catId: 'codex', ref, registry, log });
+  await collect(service.invoke('x', options({ hostSessionId: 'host', callbackEnv: { token: 'not-for-logs' } })));
+  assert.deepEqual(
+    lines.filter((line) => line.msg === '[session-contract] bridged').map((line) => line.catId),
+    ['codex'],
+  );
+  assert.equal(JSON.stringify(lines).includes('not-for-logs'), false);
+  await service.releaseAll('test');
+});
+
+test('reference package has no executable runtime and keeps native launch outside the archive', async () => {
+  const dir = new URL('../fixtures/agent-session-reference/plugin/', import.meta.url);
+  assert.deepEqual((await readdir(dir)).sort(), ['agent-provider.json', 'manifest.json']);
+  assert.equal(JSON.parse(await readFile(new URL('manifest.json', dir), 'utf8')).runtime, undefined);
+  const declaration = JSON.parse(await readFile(new URL('agent-provider.json', dir), 'utf8'));
+  assert.deepEqual(declaration.acp.startupArgs, ['/HOST_GENERATED/fake-acp-agent.mjs']);
+  const invocation = await readFile(
+    new URL('../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(invocation, /hostSessionId: activeSessionRecordForResume\?\.id/);
 });

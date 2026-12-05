@@ -18,7 +18,7 @@ import { selectFakeCodexHome } from './helpers/fake-codex-home.js';
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const webRoot = resolve(apiRoot, '../web/src');
 
-test('default selected recommendations create through the real API, including Kimi/Pi and partial retry', async () => {
+test('default selected recommendations create through the real API, including Kimi and partial retry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'native-onboarding-api-'));
   const saved = new Map(
     [
@@ -26,7 +26,6 @@ test('default selected recommendations create through the real API, including Ki
       'CAT_CAFE_GLOBAL_CONFIG_ROOT',
       'KIMI_CONFIG_FILE',
       'OPENCODE_CONFIG',
-      'PI_CODING_AGENT_DIR',
       'CODEX_HOME',
       'CODEX_SQLITE_HOME',
     ].map((key) => [key, process.env[key]]),
@@ -62,11 +61,8 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
     process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
     process.env.KIMI_CONFIG_FILE = join(root, 'kimi.toml');
     process.env.OPENCODE_CONFIG = join(root, 'opencode.json');
-    process.env.PI_CODING_AGENT_DIR = join(root, '.pi/agent');
     await writeFile(process.env.KIMI_CONFIG_FILE, 'default_model = "fixture-kimi"\n');
     await writeFile(process.env.OPENCODE_CONFIG, JSON.stringify({ model: 'fixture/model' }));
-    const piBridgeEntry = join(root, 'fixture-pi-bridge.js');
-    await writeFile(piBridgeEntry, '// test-owned bridge descriptor; no CLI execution');
     process.chdir(root);
     // The real host performs these legacy/owner migrations before accepting a
     // create request. Establish that precondition before checking byte stability.
@@ -82,9 +78,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
         models: [],
         acp: { command: 'node', startupArgs: ['fixture-dsh.js', '--profile', 'acp'] },
       },
-      ...discoverAdditionalRuntimes(root, (command) => (command === 'pi-acp' ? null : process.execPath), {
-        piBridgeEntry,
-      }),
+      ...discoverAdditionalRuntimes(root, () => process.execPath),
     ];
     await app.register(catsRoutes, { nativeRuntimeDiscovery: async () => ({ runtimes }) });
     const headers = { 'x-cat-cafe-user': 'default-user', 'x-cat-cafe-onboarding-journey': randomUUID() };
@@ -94,7 +88,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
     const selected = partners.filter((partner) => partner.selected);
     assert.deepEqual(
       selected.map((p) => p.runtime.clientId),
-      ['openai', 'anthropic', 'acp', 'kimi', 'acp'],
+      ['openai', 'anthropic', 'acp', 'kimi'],
     );
     const requests = selected.map((partner) => ({
       method: 'POST',
@@ -202,11 +196,11 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
         'existing members must not change',
       );
     }
-    const expectedBreedCount = JSON.parse(before).breeds.length + 2;
+    const expectedBreedCount = JSON.parse(before).breeds.length + 1;
     assert.equal(after.breeds.length, expectedBreedCount);
     const readback = await app.inject({ url: '/api/cats', headers });
     assert.equal(readback.statusCode, 200, readback.body);
-    for (const clientId of ['kimi', 'acp']) {
+    for (const clientId of ['kimi']) {
       const cat = readback.json().cats.find((entry) => entry.id === createdIds.get(clientId));
       assert.equal(cat.configurationSource, 'native_tool');
       assert.equal(cat.defaultModel, '');
@@ -217,11 +211,6 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
       '/avatars/family/kimi.png',
       'Kimi keeps its family avatar after the API readback',
     );
-    assert.equal(
-      readback.json().cats.find((entry) => entry.id === createdIds.get('acp')).avatar,
-      '/avatars/family/opencode.png',
-      'Pi keeps its dedicated fallback avatar after the API readback',
-    );
     // Replaying an unchanged committed request must not add a duplicate.
     for (const request of requests.slice(0, 3)) assert.equal((await app.inject(request)).statusCode, 200);
     assert.equal(
@@ -231,7 +220,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
     assert.equal(
       recommendNativePartners(runtimes, templates, readback.json().cats, randomUUID()).filter((p) => p.existingId)
         .length,
-      5,
+      4,
     );
   } finally {
     await app.close();

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentRegistry } from '../../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { resolveMemberSessionRef } from '../../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
 } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { resolveRuntimeMemberSessionRef } from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { windowsPluginAgentBindingFailure } from '../../dist/domains/plugin/declared/windows-plugin-agent-binding.js';
 import { collect, FakeSessionProvider, options } from './fake-session-provider.js';
 
@@ -16,7 +16,7 @@ function fixture() {
   const calls = [];
   const select = (member, acp, enabled = true, legacy) =>
     agents.refresh(async () => {
-      const ref = resolveMemberSessionRef(member.agentProvider, legacy, acp?.agentProvider);
+      const ref = resolveRuntimeMemberSessionRef(member, legacy, acp?.agentProvider);
       const denied = windowsPluginAgentBindingFailure(enabled, member, acp, ref);
       if (denied) {
         agents.markUnavailable('fixture', denied);
@@ -39,31 +39,36 @@ function fixture() {
   return { registry, agents, calls, select };
 }
 
-test('Windows strict mode refuses missing provider input for legacy supported members and preserves the ordinary startup', async () => {
+test('Windows first-party members bind implicitly, and unproved generic ACP launchers stay closed', async () => {
   const { agents, calls, select } = fixture();
-  const members = [
-    [{ clientId: 'openai', carrier: 'app_server' }, undefined, 'Codex'],
-    [{ clientId: 'anthropic', carrier: 'sdk' }, undefined, 'Claude'],
-    [{ clientId: 'google', carrier: 'cli' }, undefined, 'AGY'],
-    [{ clientId: 'acp', carrier: 'acp' }, { command: 'C:/tools/agy.exe', startupArgs: ['acp'] }, 'AGY'],
-    [{ clientId: 'acp', carrier: 'acp' }, { command: 'dsh.cmd', startupArgs: ['acp'] }, 'DeepSeek Harness'],
+  for (const [clientId, carrier, pluginId] of [
+    ['openai', 'app_server', 'official.agent-codex'],
+    ['anthropic', 'sdk', 'official.agent-claude-code'],
+    ['google', 'cli', 'official.agent-agy'],
+    ['opencode', 'cli', 'official.agent-opencode'],
+    ['kimi', 'acp', 'official.agent-kimi'],
+  ]) {
+    await select({ clientId, carrier });
+    const result = await collect(agents.get('fixture').invoke('binding without package', options()));
+    assert.equal(result[0].errorCode, 'session_implementation_unavailable');
+    assert.match(result[0].error, new RegExp(pluginId));
+  }
+  for (const [acp, name] of [
+    [{ command: 'C:/tools/agy.exe', startupArgs: ['acp'] }, 'AGY'],
+    [{ command: 'dsh.cmd', startupArgs: ['acp'] }, 'DeepSeek Harness'],
     [
-      { clientId: 'acp', carrier: 'acp' },
       { command: 'node.exe', startupArgs: ['C:/cli/node_modules/@deepseek-ai/dsh/lib/bin.js', 'acp'] },
       'DeepSeek Harness',
     ],
-    [{ clientId: 'opencode', carrier: 'cli', configurationSource: 'managed_account' }, undefined, 'OpenCode'],
-    [{ clientId: 'kimi', carrier: 'acp' }, undefined, 'Kimi'],
-  ];
-  for (const [member, acp, name] of members) {
-    await select(member, acp);
+  ]) {
+    await select({ clientId: 'acp', carrier: 'acp' }, acp);
     assert.equal(agents.has('fixture'), false, name);
     const failure = agents.getAllUnavailableEntries().get('fixture');
     assert.equal(failure.code, 'AGENT_PLUGIN_BINDING_REQUIRED');
     assert.ok(failure.message.includes(name));
   }
   assert.deepEqual(calls, []);
-  await select(members[0][0], undefined, false);
+  await select({ clientId: 'fixture', carrier: 'cli' }, undefined, false);
   assert.equal(agents.has('fixture'), true);
   assert.deepEqual(calls, ['legacy']);
 });
@@ -92,7 +97,16 @@ test('Windows blocks saved first-party ACP launchers before selecting a legacy s
     ['AGY', 'C:/tools/agy.cmd', ['acp']],
     ['AGY', 'C:/tools/agy_acp_server.par', []],
     ['AGY', 'gemini.cmd', ['--acp', '--approval-mode', 'yolo']],
-    ['DeepSeek Harness', 'C:/apps/DeepSeek Harness.exe', ['--expose-internals', 'C:/apps/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js', '--profile', 'acp']],
+    [
+      'DeepSeek Harness',
+      'C:/apps/DeepSeek Harness.exe',
+      [
+        '--expose-internals',
+        'C:/apps/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js',
+        '--profile',
+        'acp',
+      ],
+    ],
   ];
   for (const [name, command, startupArgs] of launches) {
     await t.test(command + ' ' + startupArgs[0], async () => {
@@ -117,7 +131,11 @@ test('generic ACP preserves independent launchers and an explicitly selected thi
   const ref = { pluginId: 'local.independent', contributionId: 'portable' };
   const provider = new FakeSessionProvider();
   registry.register(ref, () => provider);
-  await select(member, { command: 'opencode', startupArgs: ['acp'], agentProvider: 'plugin:local.independent/portable' });
+  await select(member, {
+    command: 'opencode',
+    startupArgs: ['acp'],
+    agentProvider: 'plugin:local.independent/portable',
+  });
   await collect(agents.get('fixture').invoke('bound plugin', options({ hostSessionId: 'plugin-only' })));
   assert.equal(provider.calls.open.length, 1);
   assert.deepEqual(calls, ['legacy', 'legacy']);
@@ -125,11 +143,11 @@ test('generic ACP preserves independent launchers and an explicitly selected thi
 
 test('Unavailable, registered, and stopped plugin selections all use the real shared registry', async () => {
   const { registry, agents, calls, select } = fixture();
-  const ref = { pluginId: 'local.agent-codex-app-server-candidate', contributionId: 'codex-app-server' };
+  const ref = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
   const member = {
     clientId: 'openai',
     carrier: 'app_server',
-    agentProvider: 'plugin:' + ref.pluginId + '/' + ref.contributionId,
+    agentProvider: 'plugin:local.agent-codex-app-server-candidate/codex-app-server',
   };
   const read = () =>
     collect(agents.get('fixture').invoke('safely mocked native launch', options({ hostSessionId: 'test-id' })));
@@ -158,5 +176,7 @@ test('Unrelated generic ACP and non-target clients keep their existing carrier',
     assert.equal(agents.has('fixture'), true);
   }
   await select({ clientId: 'catagent', carrier: 'cli' });
-  assert.deepEqual(calls, ['legacy', 'legacy', 'legacy', 'legacy']);
+  assert.equal(agents.has('fixture'), false);
+  assert.equal(agents.getAllUnavailableEntries().get('fixture')?.code, 'AGENT_EXECUTION_RETIRED');
+  assert.deepEqual(calls, ['legacy', 'legacy', 'legacy']);
 });

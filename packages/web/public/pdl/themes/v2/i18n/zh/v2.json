@@ -3124,6 +3124,7 @@
   },
   "memberForm": {
     "fields": {
+      "choosePluginRuntime": "选择其他插件",
       "client": "客户端",
       "unsavedChanges": "{0} 处修改未保存",
       "nickname": "昵称",

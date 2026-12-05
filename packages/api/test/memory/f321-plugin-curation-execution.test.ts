@@ -5,8 +5,8 @@ import { createCatId } from '@cat-cafe/shared';
 import { InMemoryTurnExecutionStore } from '../../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions } from '../../src/domains/cats/services/types.js';
 import { lunaReadOnlyToolPolicy } from '../../src/domains/memory/curation/LunaNativeRun.js';
-import { LunaThreadLibrarian } from '../../src/domains/memory/curation/LunaThreadLibrarian.js';
 import { invokeLunaPlugin, type LunaPluginExecution } from '../../src/domains/memory/curation/LunaPluginExecution.js';
+import { LunaThreadLibrarian } from '../../src/domains/memory/curation/LunaThreadLibrarian.js';
 import { windowsProviderHostScopeFor } from '../../src/utils/windows-provider-host.js';
 
 test('a delayed exit proof settles only the same pending Luna execution', async () => {
@@ -71,6 +71,40 @@ test('a delayed exit proof settles only the same pending Luna execution', async 
       assert.equal(executions.get(invocationId)?.status, outcome === 'cancel' ? 'canceled' : 'failed');
     }),
   );
+});
+
+test('Luna uses the default Unix process scope and records provider exit before success', async () => {
+  const catId = createCatId('fixture-unix-curator');
+  const executions = new InMemoryTurnExecutionStore();
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(descriptor);
+  let invocationId: string | undefined;
+  try {
+    if (process.platform === 'win32') Object.defineProperty(process, 'platform', { ...descriptor, value: 'linux' });
+    await Array.fromAsync(
+      invokeLunaPlugin(
+        { purpose: 'recall', ownerUserId: 'owner', sourceThreadId: 'source', executions },
+        catId,
+        {
+          async *invoke(_prompt, options) {
+            invocationId = options?.invocationId;
+            assert.ok(invocationId);
+            assert.equal(windowsProviderHostScopeFor(invocationId)?.execution.catId, catId);
+            assert.equal(windowsProviderHostScopeFor('different-invocation'), undefined);
+            yield { type: 'done', catId, timestamp: Date.now() };
+          },
+        },
+        'synthetic',
+        { callbackEnv: { CAT_CAFE_USER_ID: 'owner' }, toolExecutionPolicy: lunaReadOnlyToolPolicy },
+        async () => {},
+      ),
+    );
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
+  assert.ok(invocationId);
+  assert.ok(executions.get(invocationId)?.providerTeardownAt);
+  assert.equal(executions.get(invocationId)?.status, 'succeeded');
 });
 
 test('a failed directory batch cancels its running sibling before the recall deadline', async () => {

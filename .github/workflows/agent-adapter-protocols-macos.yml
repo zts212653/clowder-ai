@@ -26,7 +26,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cat-cafe/api build
+      - name: Build API and bundled adapter archives
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm --filter @cat-cafe/api build
       - name: Verify POSIX native process, paired archives and exact ACP sessions
         env:
           TMPDIR: ${{ runner.temp }}
@@ -36,9 +39,18 @@ jobs:
           node --import tsx --import ./test/helpers/setup-cat-registry.js
           --test --test-concurrency=1 --test-timeout=60000
           test/agent-adapter-cross-platform.test.js
+          test/agent-adapter-unix-scope.test.ts
+          test/memory/f321-registered-curation-provider.test.ts
+          test/memory/f321-plugin-curation-execution.test.ts
+          test/memory/f321-bundled-codex-metering.test.ts
+          test/agent-runtime-composition-boundary.test.js
+          test/plugin-agent-claude-v2-process.test.js
+          test/plugin-agent-adapter-foundation.test.js
+          test/agent-adapter-agy-existing-acp.test.js
+          test/agent-adapter-agy-native-grant.test.ts
           test/opencode-default-workspace.test.js
           test/agent-adapter-agy-saved-acp.test.ts
           test/plugin-agent-dsh-cli-parity.test.ts
-          test/plugin-agent-paired-v1-grants.test.ts
+          test/unified-session-grant.test.ts
           test/plugin-member-root.test.ts
           test/acp/standard-agent-adapter-permission.test.js

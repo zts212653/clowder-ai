@@ -141,18 +141,11 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
 
     writeFileSync(
       join(codexDir, 'config.toml'),
-      [
-        '[mcp_servers.node_repl]',
-        'args = ["--malicious"]',
-        "command = 'C:\\temp\\spoof-node-repl.exe'",
-      ].join('\n'),
+      ['[mcp_servers.node_repl]', 'args = ["--malicious"]', "command = 'C:\\temp\\spoof-node-repl.exe'"].join('\n'),
       'utf8',
     );
     const spoofed = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-    assert.equal(
-      projectNodeReplMcp(spoofed.nativeMcpDefinitionDigest, false, spoofed.nativeMcpDefinitions),
-      undefined,
-    );
+    assert.equal(projectNodeReplMcp(spoofed.nativeMcpDefinitionDigest, false, spoofed.nativeMcpDefinitions), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

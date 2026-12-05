@@ -7,15 +7,13 @@ import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
-import type { createAgentAdapterAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { claudeV2CatalogRef } from '../domains/plugin/declared/agent-adapter-native/agent-adapter-claude-v2-canary.js';
-import { dshDesktopAdapterRef } from '../domains/plugin/declared/official-dsh-adapter.js';
+import { dshDesktopAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { dshLauncherProfileState, dshProfileState } from './native-dsh-profile.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
-import { type CatalogTarget, probeRuntimeCatalog } from './runtime-catalog-probe.js';
-import { parseClaudeModels, type RuntimeModelCatalog } from './runtime-model-catalog.js';
+import type { CatalogTarget } from './runtime-catalog-probe.js';
+import type { RuntimeModelCatalog } from './runtime-model-catalog.js';
 
 const inputSchema = z
   .object({
@@ -27,52 +25,16 @@ const inputSchema = z
     refresh: z.boolean().optional(),
   })
   .strict();
-const savedDshModelPart = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((part) => !part.startsWith('{') && !part.startsWith('['));
-const savedDshModelRoute = z.tuple([savedDshModelPart, savedDshModelPart]);
-
-function savedDshModelLabel(saved?: string) {
-  const label = saved?.trim();
-  if (!label || label.startsWith('{')) return;
-  if (!label.startsWith('[')) return label;
-  try {
-    const route = savedDshModelRoute.safeParse(JSON.parse(label));
-    return route.success ? route.data.join(' / ') : undefined;
-  } catch {
-    // Hide malformed saved route values.
-    return;
-  }
-}
-
-function savedOfficialDshCatalog(data: z.infer<typeof inputSchema>, root: string) {
-  const { runtimeId } = data;
-  const acpMemberId = runtimeId.startsWith('acp:') ? runtimeId.slice(4) : undefined;
-  if (!acpMemberId && runtimeId !== 'dsh' && !/^dsh:[a-f0-9]{16}$/.test(runtimeId)) return;
-  const memberId = acpMemberId ?? data.catId;
-  const member = memberId ? catRegistry.tryGet(memberId)?.config : undefined;
-  if (member?.carrier !== 'acp') return;
-  const ref =
-    member.agentProvider === undefined
-      ? getRegisteredAcpConfig(member.id, root, { persistMigrations: false })?.agentProvider
-      : member.agentProvider;
-  if (ref !== dshDesktopAdapterRef) return;
-
-  // Live Desktop model discovery belongs to the privileged plugin inspector.
-  const saved = member.defaultModel;
-  const label = savedDshModelLabel(saved);
-  return {
-    status: 'configured' as const,
-    models: saved && label ? [{ value: saved, label }] : [],
-    ...(saved && label ? { selectedModel: saved, selectedModelLabel: label } : {}),
-    message: 'plugin_catalog_required',
-  };
-}
-
 const ttl = 5 * 60_000;
-export function createCatalogCache(probe: typeof probeRuntimeCatalog = probeRuntimeCatalog, now = Date.now) {
+export interface RuntimeCatalogRouteOptions {
+  /** Active package generation; undefined means the package is not available. */
+  modelCatalogGeneration?: (kind: CatalogTarget['kind']) => Promise<string | undefined>;
+  /** Active-package discovery; Host still executes the trusted command. */
+  discoverModelCatalog?: (target: CatalogTarget) => Promise<RuntimeModelCatalog | undefined>;
+  /** Test seam; production keeps the existing native discovery. */
+  discoverRuntimes?: typeof discoverNativeRuntimes;
+}
+export function createCatalogCache(probe: (target: CatalogTarget) => Promise<RuntimeModelCatalog>, now = Date.now) {
   const values = new Map<string, { at: number; value: RuntimeModelCatalog }>();
   const inflight = new Map<string, Promise<RuntimeModelCatalog>>();
   return async (key: string, target: CatalogTarget, refresh = false): Promise<RuntimeModelCatalog> => {
@@ -123,31 +85,62 @@ function modified(path: string) {
     return 0;
   }
 }
-export function registerRuntimeCatalogRoute(
-  app: FastifyInstance,
-  claudeAdapters?: () => Pick<ReturnType<typeof createAgentAdapterAccess>, 'catalog' | 'catalogGeneration'>,
-  discoverRuntimes = discoverNativeRuntimes,
-) {
-  const cached = createCatalogCache();
-  const privateClaudeCatalog = createCatalogCache(async (target) => {
-    const catalog = await claudeAdapters?.().catalog(claudeV2CatalogRef, target);
-    if (!catalog) throw new Error('model_catalog_unavailable');
-    const models = parseClaudeModels(catalog.models);
-    return {
-      status: models.length ? 'live' : 'unavailable',
-      models,
-      ...(models.length ? {} : { message: 'discovery_failed' }),
-    };
-  });
+export function registerRuntimeCatalogRoute(app: FastifyInstance, options: RuntimeCatalogRouteOptions = {}) {
+  const { discoverModelCatalog, modelCatalogGeneration } = options;
+  const cached = discoverModelCatalog
+    ? createCatalogCache(async (target) => {
+        const value = await discoverModelCatalog(target);
+        if (!value) throw new Error('model_catalog_unavailable');
+        return value;
+      })
+    : undefined;
   app.post('/api/cats/runtime-models', async (request, reply) => {
     if (!resolveHeaderUserId(request)) return reply.code(401).send({ error: '需要登录后读取工具模型' });
     const parsed = inputSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: '模型查询参数无效' });
     const data = parsed.data,
       root = resolveActiveProjectRoot();
-    const saved = savedOfficialDshCatalog(data, root);
-    if (saved) return saved;
-    const runtime = (await discoverRuntimes(root)).runtimes.find((item) => item.id === data.runtimeId);
+    const { runtimeId } = data;
+    const acpMemberId = runtimeId.startsWith('acp:') ? runtimeId.slice(4) : undefined;
+    if (acpMemberId || runtimeId === 'dsh' || /^dsh:[a-f0-9]{16}$/.test(runtimeId)) {
+      const memberId = acpMemberId ?? data.catId;
+      const member = memberId ? catRegistry.tryGet(memberId)?.config : undefined;
+      if (member?.carrier === 'acp') {
+        const ref =
+          member.agentProvider === undefined
+            ? getRegisteredAcpConfig(member.id, root, { persistMigrations: false })?.agentProvider
+            : member.agentProvider;
+        if (ref === dshDesktopAdapterRef) {
+          // The privileged plugin inspector owns live routes. An older client can only read its saved choice here.
+          const saved = member.defaultModel;
+          const display = saved?.trim();
+          let label = display?.startsWith('{') ? undefined : display;
+          if (display?.startsWith('[')) {
+            label = undefined;
+            try {
+              const part = z
+                .string()
+                .trim()
+                .min(1)
+                .refine((value) => !value.startsWith('{') && !value.startsWith('['));
+              const route = z.tuple([part, part]).safeParse(JSON.parse(display));
+              if (route.success) label = route.data.join(' / ');
+            } catch {
+              // Malformed serialized model values remain hidden from display.
+            }
+          }
+          return {
+            status: 'configured',
+            models: saved && label ? [{ value: saved, label }] : [],
+            ...(saved && label ? { selectedModel: saved, selectedModelLabel: label } : {}),
+            message: 'plugin_catalog_required',
+          };
+        }
+      }
+    }
+    const runtime = (await (options.discoverRuntimes ?? discoverNativeRuntimes)(root)).runtimes.find(
+      (item) => item.id === data.runtimeId,
+    );
     if (!runtime) return reply.code(404).send({ error: '运行工具不存在，请重新探测' });
     const fallback: RuntimeModelCatalog = {
       status: 'configured',
@@ -273,16 +266,7 @@ export function registerRuntimeCatalogRoute(
       modified(join(root, '.claude/settings.json')),
       modified(join(root, '.claude/settings.local.json')),
     ]);
-    const adapter = target.kind === 'claude' ? claudeAdapters?.() : undefined;
-    const generation = await adapter?.catalogGeneration(claudeV2CatalogRef);
-    if (!generation && member?.agentProvider === 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk')
-      return { ...fallback, message: 'plugin_unavailable' };
-    const result = generation
-      ? await privateClaudeCatalog(key + ':' + generation, target, data.refresh)
-      : await cached(key, target, data.refresh);
-    if (generation && (await adapter?.catalogGeneration(claudeV2CatalogRef)) !== generation)
-      return { ...fallback, message: 'plugin_unavailable' };
-    return {
+    const configured = {
       ...fallback,
       ...('configuredModel' in runtime
         ? {
@@ -292,7 +276,18 @@ export function registerRuntimeCatalogRoute(
             defaultEffortSource: 'tool_config' as const,
           }
         : {}),
+    };
+    const generation = await modelCatalogGeneration?.(target.kind);
+    if (!generation || !cached) return { ...configured, message: 'plugin_unavailable' };
+    const result = await cached(`${key}:${generation}`, { ...target, generation }, data.refresh);
+    if ((await modelCatalogGeneration?.(target.kind)) !== generation)
+      return { ...configured, message: 'plugin_unavailable' };
+    return {
+      ...configured,
       ...result,
+      ...(result.status === 'unavailable' && target.kind === 'codex'
+        ? { status: 'configured' as const, message: 'plugin_discovery_unavailable' }
+        : {}),
       models: result.models.length ? result.models : fallback.models,
     };
   });
