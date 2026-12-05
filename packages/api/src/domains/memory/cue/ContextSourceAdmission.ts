@@ -22,6 +22,7 @@ import type { MemoryCueOpportunitySeed } from './MemoryCueInvocationPromptServic
 export interface ContextSourceIngress {
   kind: 'owner' | 'queue_agent';
   sourceMessageId: string;
+  freshOwnerOpening?: true;
   actionSuccessorFence?: ActionSuccessorFence;
 }
 export interface ContextSourceDecision extends ContextEpochState {

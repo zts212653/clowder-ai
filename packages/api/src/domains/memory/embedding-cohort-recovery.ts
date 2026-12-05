@@ -108,11 +108,14 @@ export async function inspectCohortRecovery(
   let repair = false;
   for (const [storeIndex, store] of stores.entries()) {
     if (!isCurrent()) return 'blocked';
+    if (store.vectorWriter) await reconcileStoreVectorGeneration(store, model, lifetime);
     const state = await store.runExclusive(async () => {
       if (!isCurrent()) return 'blocked';
       const db = store.getDb();
-      prepareGenerationInvalidationConnection(db);
-      await reconcileStoreVectorGeneration(store, model, lifetime);
+      if (!store.vectorWriter) {
+        prepareGenerationInvalidationConnection(db);
+        await reconcileStoreVectorGeneration(store, model, lifetime);
+      }
       if (!isCurrent()) return 'blocked';
       if (!coverageRequired && tables.generationId === 'g0')
         return canInitializeVectorIdentity(db, model) ? 'ready' : 'blocked';

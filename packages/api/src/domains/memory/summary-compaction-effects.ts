@@ -1,3 +1,7 @@
+import type {
+  MemoryIndexSummaryCommit,
+  MemoryIndexSummaryMaintain,
+} from '@clowder-ai/plugin-memory-contract/maintenance';
 import type Database from 'better-sqlite3';
 import type { AbstractiveMessage, SummaryGenerationUsage } from './abstractive-summary-types.js';
 import { commitCurationState, overviewRevision } from './curation/LunaCurationState.js';
@@ -187,6 +191,74 @@ export function commitSummaryProjection(
   return tx.immediate();
 }
 
+type SummaryCommitPayload = MemoryIndexSummaryCommit['input'];
+type SummaryMaintenance = Exclude<MemoryIndexSummaryMaintain['input'], { kind: 'take-session' }>;
+
+export interface SummaryWriter {
+  available(): boolean;
+  commit(input: SummaryCommitPayload, signal?: AbortSignal): Promise<boolean>;
+  maintain(input: SummaryMaintenance, signal?: AbortSignal): Promise<boolean>;
+  takeSession(
+    threadId: string,
+    signal?: AbortSignal,
+  ): Promise<Pick<
+    import('./curation/LunaCurationState.js').LunaCurationState,
+    'sessionId' | 'providerIdentity' | 'summaryRevision'
+  > | null>;
+}
+
+export async function commitSummaryProjectionThrough(
+  deps: Pick<SummaryCompactionDeps, 'db'>,
+  writer: SummaryWriter['commit'],
+  {
+    threadId,
+    lastMessageId,
+    result,
+    now,
+    mergedSummary,
+    totalTokens,
+    suppressionFence,
+    processedMessages,
+    pendingMessages,
+    expectedSummary,
+    settlement,
+  }: SummaryProjectionInput,
+  signal?: AbortSignal,
+  history?: { expectedWatermark: string | null; backfill: NonNullable<SummaryCommitPayload['backfill']> },
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  const watermark =
+    history ??
+    settlement ??
+    (deps.db
+      .prepare('SELECT last_summarized_message_id AS expectedWatermark FROM summary_state WHERE thread_id=?')
+      .get(threadId) as { expectedWatermark: string | null } | undefined);
+  if (!watermark) return false;
+  return writer(
+    {
+      threadId,
+      cursor: lastMessageId,
+      now,
+      mergedSummary,
+      totalTokens,
+      expectedSummary: expectedSummary ?? null,
+      expectedWatermark: watermark.expectedWatermark,
+      fence: suppressionFence,
+      processed: settlement?.processed ?? {
+        count: processedMessages.length,
+        tokens: estimateMessageTokens(processedMessages),
+      },
+      pending: settlement?.pending ?? { count: pendingMessages.length, tokens: estimateMessageTokens(pendingMessages) },
+      backfill: history?.backfill,
+      segments: result.segments,
+      modelId: result.modelId ?? 'unknown',
+      promptVersion: result.promptVersion ?? 'g2-thread-abstract-v2',
+      curationState: result.curationState ?? null,
+    },
+    signal,
+  );
+}
+
 export async function reEmbedSummary(
   deps: SummaryCompactionDeps,
   threadId: string,
@@ -214,6 +286,7 @@ export async function refreshSummaryBacklog(
       await deps.curation.reconcilePendingInput(threadId, lastMessageId);
       return;
     }
+    if (deps.summaryWriter) return;
     const remainingBatch = normalizeSummaryReadBatch(
       await deps.getMessagesAfterWatermark(threadId, lastMessageId, 200),
     );

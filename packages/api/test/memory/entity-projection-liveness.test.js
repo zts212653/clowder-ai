@@ -8,24 +8,28 @@ import { setTimeout as pause } from 'node:timers/promises';
 import Fastify from 'fastify';
 import { InMemoryEntityProposalStore } from '../../dist/domains/approval-hub/stores/ports/IEntityProposalStore.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
+import { openHostSchedulerDatabase } from '../../dist/infrastructure/scheduler/host-scheduler-database.js';
 import { RunLedger } from '../../dist/infrastructure/scheduler/RunLedger.js';
 import { registerEntityProposalDecisionRoutes } from '../../dist/routes/entity-proposal-decision-routes.js';
 import { anchorApproval } from '../approval-hub/helpers.js';
 import { createIndexWriterDiagnostics } from '../helpers/index-writer-diagnostics.js';
 
-// The earlier child-writer design fails this case: RunLedger.record on the API
-// connection waits on the projection's writer lock and freezes every endpoint.
 test(
-  '400k high-hit approval keeps same-database ledger writes and HTTP health live',
+  '400k high-hit entity approval keeps the isolated Host scheduler ledger and HTTP health live',
   { timeout: 60_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'entity-publish-scale-'));
-    const store = new SqliteEvidenceStore(join(root, 'evidence.sqlite'));
-    await store.initialize();
+    const evidencePath = join(root, 'evidence.sqlite');
+    const store = new SqliteEvidenceStore(evidencePath);
+    const scheduler = await openHostSchedulerDatabase(evidencePath);
+    const diagnostics = createIndexWriterDiagnostics(scheduler);
     t.after(() => {
+      diagnostics.close();
       store.close();
+      scheduler.close();
       rmSync(root, { recursive: true, force: true });
     });
+    await store.initialize();
     const db = store.getDb();
     await store.upsert([
       { anchor: 'thread-scale', kind: 'thread', status: 'active', title: 'Fixture', updatedAt: '2026-01-01' },
@@ -36,8 +40,7 @@ test(
     db.transaction(() => {
       for (let i = 0; i < 400_000; i++) insert.run(`msg-${i}`);
     })();
-    const diagnostics = createIndexWriterDiagnostics(db);
-    t.after(() => diagnostics.close());
+    assert.notEqual(scheduler.name, db.name);
     const ledger = new RunLedger(diagnostics.database);
     const proposals = new InMemoryEntityProposalStore();
     const proposal = proposals.create({
@@ -188,6 +191,8 @@ test(
     );
     assert.ok(health.length > 10);
     assert.ok(writes.length > 10);
+    assert.equal(ledger.stats('fixture').total, writes.length);
+    assert.equal(new RunLedger(db).stats('fixture').total, 0);
     assert.ok(Math.max(...health) < 500, `max health=${Math.max(...health)} ms`);
     assert.ok(Math.max(...writes) < 100, `max main ledger writer=${Math.max(...writes)} ms`);
     assert.ok(Math.max(...publications) < 100, `publication=${Math.max(...publications)} ms`);

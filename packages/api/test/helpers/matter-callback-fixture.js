@@ -74,10 +74,10 @@ export async function matterCallbackFixture() {
     threadStore,
     runWrite: (operation) => evidenceStore.runExclusive(operation),
   });
-  await app.register(memoryMatterRoutes, { service: matterMemoryService });
+  await app.register(memoryMatterRoutes, { provider: () => matterMemoryService });
   await app.register(memoryCueInvocationReadRoutes, {
     evidenceDb: evidenceStore.getDb(),
-    matterMemoryService,
+    readMatterReceipt: ({ userId, catId }, details) => matterMemoryService.readReceipt(userId, catId, details, true),
     threadStore,
     invocationRecordStore: {
       get: async (id) =>
@@ -91,7 +91,7 @@ export async function matterCallbackFixture() {
     evidenceStore,
     messageStore,
     threadStore,
-    matterMemoryService,
+    matterRouteProvider: () => matterMemoryService,
     markerQueue: {
       submit: async () => {
         throw new Error('This journey must not write a marker summary');

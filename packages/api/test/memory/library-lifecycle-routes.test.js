@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
@@ -406,6 +406,61 @@ describe('library lifecycle routes', () => {
     assert.equal(body.direction, 'narrowing');
     assert.ok(body.reindexTriggered, 'narrowing should trigger reindex');
     assert.equal(catalog.get('domain:narrow').ownerUserId, 'owner-1');
+  });
+
+  it('sends built-in project sensitivity rebuilds only to the project index', async () => {
+    const { SqliteEvidenceStore } = await import('../../dist/domains/memory/SqliteEvidenceStore.js');
+    const root = mkdtempSync(join(tmpdir(), 'sens-project-'));
+    writeFileSync(join(root, 'fixture.md'), '# New project evidence\n');
+    const store = new SqliteEvidenceStore(':memory:');
+    const projectApp = Fastify();
+    try {
+      await store.initialize();
+      const id = 'project:cat-cafe';
+      catalog.register(makeManifest(id, { root }));
+      const calls = [];
+      let ready = true;
+      projectApp.addHook('onRequest', async (request) => {
+        request.sessionUserId = 'owner-1';
+      });
+      await projectApp.register(libraryRoutes, {
+        catalog,
+        stores: new Map([[id, store]]),
+        privateOwnerUserId: 'owner-1',
+        indexBuilder: {
+          async rebuild(options) {
+            calls.push(options);
+            if (!ready) throw new Error('project index offline');
+          },
+        },
+      });
+      const changes = () => store.getDb().prepare('SELECT total_changes()').pluck().get();
+      const before = changes();
+      const narrow = () =>
+        projectApp.inject({
+          method: 'PUT',
+          url: '/api/library/project:cat-cafe/sensitivity',
+          payload: { sensitivity: 'private' },
+        });
+      const running = await narrow();
+      assert.equal(running.statusCode, 200);
+      assert.equal(running.json().reindexTriggered, true);
+      assert.equal(changes(), before, 'Host evidence connection must stay read-only during the rebuild');
+      assert.deepEqual(calls, [{ force: true }]);
+
+      catalog.updateSensitivity(id, 'internal');
+      ready = false;
+      const stopped = await narrow();
+      assert.equal(stopped.statusCode, 200);
+      assert.equal(stopped.json().reindexTriggered, undefined);
+      assert.deepEqual(calls, [{ force: true }, { force: true }]);
+      assert.equal(catalog.get(id).sensitivity, 'private');
+      assert.equal(changes(), before);
+    } finally {
+      await projectApp.close();
+      store.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('POST /api/library/register with managed vault creates directory', async () => {

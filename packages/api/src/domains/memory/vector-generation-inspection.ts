@@ -31,6 +31,14 @@ export function reconcileStoreVectorGeneration(
   const db = store.getDb();
   const tables = vectorGenerationTables(model.generationId ?? 'g0');
   if (!db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(tables.documents)) return;
+  if (store.vectorWriter) {
+    return store.vectorWriter
+      .maintain(
+        { kind: 'reconcile', generationId: tables.generationId },
+        () => !options.signal?.aborted && (options.deadlineAt === undefined || Date.now() < options.deadlineAt),
+      )
+      .then(() => undefined);
+  }
   if (store.usesIsolatedProcesses())
     return runMemoryVectorGenerationReconcile(db.name, tables.generationId, {
       signal: options.signal,

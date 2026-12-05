@@ -18,6 +18,7 @@ interface CurationRoutesOptions {
   threadStore: IThreadStore;
   messageStore: Pick<IMessageStore, 'getById'>;
   modelLabel: (catId: string) => string;
+  savePreference?: (input: { enabled: boolean }) => Promise<void>;
 }
 
 const patch = z.object({ enabled: z.boolean() }).strict();
@@ -42,7 +43,8 @@ export const memoryCurationRoutes: FastifyPluginAsync<CurationRoutesOptions> = a
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid curation setting' });
     try {
       if (parsed.data.enabled) await ensureMemoryOperationsThread(opts.threadStore, opts.ownerUserId);
-      saveCurationPreference(opts.projectRoot, opts.db, parsed.data);
+      if (opts.savePreference) await opts.savePreference(parsed.data);
+      else saveCurationPreference(opts.projectRoot, opts.db, parsed.data);
       return preference();
     } catch {
       return reply.code(503).send({ error: 'Curation setting could not be saved' });

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { anchorApproval } from './approval-hub/helpers.js';
+import { testCorpusApprovalWriter, testPrimerApprovalWriter } from './helpers/test-primer-approval-writer.js';
 
 // F231 Phase C Task3: profile-update decision routes (user-auth approve/reject HTTP adapter
 // over the approveProfileUpdate service). Verifies HTTP status mapping + ownership + the
@@ -106,6 +107,8 @@ describe('profile-update decision routes (approve / reject)', () => {
       store,
       lock: new MutexMod.SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
+      approveCorpus: testCorpusApprovalWriter(repository),
       socketManager,
       clearL0Cache: (catId, userId) => clearedL0.push({ catId, userId }),
     });
@@ -276,6 +279,7 @@ describe('profile-update decision routes (approve / reject)', () => {
       store,
       lock: new MutexMod.SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
       socketManager: { emitToUser() {} },
       refreshProfileCollectionIndex: async (userId) => {
         refreshCalls.push(userId);
@@ -301,6 +305,7 @@ describe('profile-update decision routes (approve / reject)', () => {
       store,
       lock: new MutexMod.SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
       socketManager: { emitToUser() {} },
       refreshProfileCollectionIndex: async () => {
         throw new Error('sqlite disk I/O');
@@ -326,6 +331,7 @@ describe('profile-update decision routes (approve / reject)', () => {
       store,
       lock: new MutexMod.SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
       socketManager: { emitToUser() {} },
       refreshProfileCollectionIndex: async () => {
         await new Promise((r) => setTimeout(r, 50));
@@ -350,6 +356,7 @@ describe('profile-update decision routes (approve / reject)', () => {
       store,
       lock: new MutexMod.SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
       socketManager: { emitToUser() {} },
       refreshProfileCollectionIndex: async () => {
         return { status: 'error', error: 'rebuild_blocked' };
@@ -372,6 +379,7 @@ describe('profile-update decision routes (approve / reject)', () => {
       store,
       lock: new MutexMod.SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
       socketManager: { emitToUser() {} },
       refreshProfileCollectionIndex: async () => {
         return { status: 'error', error: 'hot_registration_rebuild_blocked' };

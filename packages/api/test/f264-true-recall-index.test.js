@@ -213,4 +213,22 @@ describe('F264 Gap F recalled-body evidence purge', () => {
       undefined,
     );
   });
+
+  it('cannot restore a recalled message through the older summary snapshot of a different lease', async () => {
+    const thread = 'two-overlapping-lease-fixture';
+    const anchor = `thread-${thread}`;
+    const db = store.getDb();
+    db.prepare(`INSERT INTO evidence_docs(anchor,kind,status,title,summary,updated_at)
+      VALUES(?,'thread','active','Fixture','later withdrawn secret',?)`).run(anchor, new Date().toISOString());
+    const released = await builder.suppressMessagePassage(thread, 'first');
+    const committed = await builder.suppressMessagePassage(thread, 'second');
+    await builder.finalizeMessagePassageSuppression(committed);
+    await builder.releaseMessagePassageSuppression(released);
+    assert.equal(db.prepare('SELECT summary FROM evidence_docs WHERE anchor=?').pluck().get(anchor), '');
+    const changes = db.prepare('SELECT total_changes()').pluck().get();
+    await builder.finalizeMessagePassageSuppression(committed);
+    const retry = await builder.suppressMessagePassage(thread, 'second');
+    await builder.finalizeMessagePassageSuppression(retry);
+    assert.equal(db.prepare('SELECT total_changes()').pluck().get(), changes);
+  });
 });

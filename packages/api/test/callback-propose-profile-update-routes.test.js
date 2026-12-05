@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
+import { profileReadFixture } from './helpers/profile-owner-fixture.js';
 
 // F231 Phase C Task3: cat-side propose-profile-update callback route.
 // Pins the current primer as beforeContent + baseContentHash (P1-2 optimistic-lock base),
@@ -19,6 +20,7 @@ describe('callback propose-profile-update route', () => {
   let writeMod;
   let repository;
   let originByRequest;
+  let profileMemory;
 
   const seedPrimer = (content, catId = 'opus', userId = 'alice') => {
     const path = repository.primerPath(repository.scope(userId, catId));
@@ -92,7 +94,9 @@ describe('callback propose-profile-update route', () => {
     const socketManager = { emitToUser() {}, broadcastToRoom() {} };
     app = Fastify();
     authMod.registerCallbackAuthHook(app, registry); // sets request.callbackAuth (proposal-test-harness gets this via full callbacksRoutes)
+    profileMemory = profileReadFixture(repository);
     routeMod.registerCallbackProposeProfileUpdateRoutes(app, {
+      profileMemory,
       registry,
       proposalStore: store,
       messageStore,
@@ -130,6 +134,58 @@ describe('callback propose-profile-update route', () => {
       'confirmation card present in source thread',
     );
   });
+
+  for (const [layer, id] of [
+    ['primer', 'primer:ragdoll'],
+    ['capsule', 'capsule'],
+    ['corpus', 'corpus'],
+  ]) {
+    it(`uses the admitted plugin's ${layer} for new proposals and recovers an existing card after withdrawal`, async () => {
+      const path =
+        layer === 'primer'
+          ? repository.primerPath(repository.scope('alice', 'opus'))
+          : layer === 'capsule'
+            ? repository.capsulePath('alice')
+            : repository.corpusPath('alice');
+      mkdirSync(join(path, '..'), { recursive: true });
+      writeFileSync(path, 'HOST OLD DOCUMENT', 'utf8');
+      const calls = [];
+      profileMemory.get = async (owner, target) => {
+        calls.push([owner, target]);
+        return { id: target, content: 'PLUGIN DOCUMENT' };
+      };
+      const body = {
+        afterContent: 'proposed change',
+        rationale: 'owner request',
+        signalKind: 'cvo-instructed',
+        targetLayer: layer,
+        clientRequestId: 'saved-card',
+        expectedRevision: `sha256:${writeMod.hashContent('PLUGIN DOCUMENT')}`,
+      };
+      const created = await propose({ body });
+      assert.equal(created.statusCode, 200, created.body);
+      const saved = store.get(created.json().proposalId);
+      assert.equal(saved.beforeContent, 'PLUGIN DOCUMENT');
+      assert.equal(saved.baseContentHash, writeMod.hashContent(saved.beforeContent));
+      assert.deepEqual(calls, [['alice', id]]);
+
+      profileMemory.get = async () => ({ id: 'different-document', content: 'wrong document' });
+      const mismatch = await propose({ body: { ...body, clientRequestId: 'other-document' } });
+      assert.equal(mismatch.statusCode, 503);
+      assert.equal(mismatch.json().error, `${layer}_target_unavailable`);
+
+      profileMemory.get = async () => {
+        throw new Error('plugin stopped');
+      };
+      const stopped = await propose({ body: { ...body, clientRequestId: 'new-card' } });
+      assert.equal(stopped.statusCode, 503);
+      assert.equal(stopped.json().error, `${layer}_target_unavailable`);
+      const retry = await propose({ body });
+      assert.equal(retry.statusCode, 200);
+      assert.equal(retry.json().proposalId, saved.proposalId);
+      assert.equal(store.listPending('alice').length, 1);
+    });
+  }
 
   it('absent primer → beforeContent empty, baseContentHash = hash("")', async () => {
     const res = await propose({ body: { afterContent: 'FIRST', rationale: 'init', signalKind: 'cat-declared' } });

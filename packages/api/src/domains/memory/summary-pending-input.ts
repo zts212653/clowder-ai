@@ -4,7 +4,7 @@ import { normalizeSummaryReadBatch, summaryPendingAmounts } from './summary-inpu
 
 /** Append/transition counts are scheduling hints. Rebase them on the actual canonical unread page. */
 export async function reconcileSummaryPendingInput(
-  deps: Pick<SummaryCompactionDeps, 'db' | 'runExclusive' | 'getMessagesAfterWatermark'>,
+  deps: Pick<SummaryCompactionDeps, 'db' | 'runExclusive' | 'getMessagesAfterWatermark' | 'summaryWriter'>,
   threadId: string,
   expectedWatermark?: string | null,
   signal?: AbortSignal,
@@ -21,6 +21,19 @@ export async function reconcileSummaryPendingInput(
   if (fence.preparedCount) return false;
   const batch = normalizeSummaryReadBatch(await deps.getMessagesAfterWatermark(threadId, snapshot.watermark, 200));
   const amounts = summaryPendingAmounts(batch.scannedMessages, batch.scanIncomplete);
+  if (deps.summaryWriter) {
+    return deps.summaryWriter.maintain(
+      {
+        kind: 'reconcile',
+        threadId,
+        expectedWatermark: snapshot.watermark,
+        revision: snapshot.revision,
+        fence,
+        pending: amounts,
+      },
+      signal,
+    );
+  }
   const commit = () =>
     deps.db
       .transaction(() => {

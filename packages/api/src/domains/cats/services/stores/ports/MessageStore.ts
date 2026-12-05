@@ -823,6 +823,7 @@ export type AppendMessageInput = Omit<
   idempotencyKey?: string;
   /** Host-owned deferred publication only. Reserved while the draft is outside the message store. */
   reservedId?: string;
+  memoryEventWords?: readonly string[];
 };
 
 /** Host-only dot requests share an owner/attempt namespace across target threads. */

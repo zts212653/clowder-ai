@@ -968,6 +968,7 @@ async function cleanupBlockedMcpForAllProjects(projectRoot: string, deletedCatId
 
 interface CatsRoutesOptions {
   connectionCheckRedis?: RedisClient;
+  readOpeningCapsule?: import('../domains/cats/services/agents/providers/l0-input-capture.js').OpeningCapsuleReader;
   resolvePluginMcpView?: () => Promise<
     import('../config/capabilities/invocation-plugin-mcp-view.js').InvocationPluginMcpView | undefined
   >;
@@ -986,7 +987,11 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
     const userId = resolveHeaderUserId(request);
     if (!userId) return reply.code(401).send({ error: 'Identity required' });
     try {
-      return await auditL0Budget({ projectRoot: resolveProjectRoot(), userId });
+      return await auditL0Budget({
+        projectRoot: resolveProjectRoot(),
+        userId,
+        readOpeningCapsule: opts.readOpeningCapsule,
+      });
     } catch {
       // Sources can contain private member data. Do not put errors or prompt bytes in the response.
       return reply.code(503).send({ error: 'L0 budget audit unavailable' });

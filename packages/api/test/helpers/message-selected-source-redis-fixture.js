@@ -6,11 +6,11 @@ import { RedisMessageStore } from '../../dist/domains/cats/services/stores/redis
 import { RedisThreadStore } from '../../dist/domains/cats/services/stores/redis/RedisThreadStore.js';
 import { ThreadKeys } from '../../dist/domains/cats/services/stores/redis-keys/thread-keys.js';
 import { MessageSearchAnswerPublicationService } from '../../dist/domains/memory/MessageSearchAnswerPublicationService.js';
-import { MessageSearchAnswerPublicationStore } from '../../dist/domains/memory/MessageSearchAnswerPublicationStore.js';
 import { MessageSearchService } from '../../dist/domains/memory/MessageSearchService.js';
 import { MESSAGE_SEARCH_ANSWER_SCHEMA } from '../../dist/domains/memory/message-search-answer-schema.js';
 import { buildSearchableMessageContent } from '../../dist/domains/memory/message-search-content.js';
 import { redisSelectedSourceReadFence } from '../../dist/domains/memory/message-selected-read-fence.js';
+import { fixturePublicationStore } from './message-search-answer-fixture.js';
 import { ownedRedisFixture } from './owned-redis-fixture.js';
 
 // Public discovery owns a portless child; test:redis supplies its isolated TCP child.
@@ -61,7 +61,7 @@ export async function selectedSourceRedisFixture() {
   await redis.hset(ThreadKeys.detail(sourceThread.id), 'createdBy', 'system');
   const db = new Database(':memory:');
   db.exec(MESSAGE_SEARCH_ANSWER_SCHEMA);
-  const store = new MessageSearchAnswerPublicationStore(db);
+  const store = fixturePublicationStore(db);
   const search = new MessageSearchService({
     messageStore: messages,
     threadStore: threads,
@@ -75,7 +75,7 @@ export async function selectedSourceRedisFixture() {
     selectedSourceReadFence: redisSelectedSourceReadFence(redis),
   });
   const create = () =>
-    new MessageSearchAnswerPublicationService(new MessageSearchAnswerPublicationStore(db), search, messages, threads);
+    new MessageSearchAnswerPublicationService(fixturePublicationStore(db), search, messages, threads);
   const service = create();
   const request = {
     operationId: 'one-purpose',

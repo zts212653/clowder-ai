@@ -80,3 +80,28 @@ test('explicit global knowledge override wins over the configured data root', as
     rmSync(fixtureRoot, { recursive: true, force: true });
   }
 });
+
+test('global knowledge cannot open a second writer on the project file', async () => {
+  const { createMemoryServices } = await import('../../dist/domains/memory/factory.js');
+  const root = mkdtempSync(join(tmpdir(), 'memory-global-alias-'));
+  const sqlitePath = join(root, 'evidence.sqlite');
+  let services;
+  try {
+    services = await createMemoryServices({
+      type: 'sqlite',
+      sqlitePath,
+      globalDbPath: sqlitePath,
+      dataDir: root,
+      docsRoot: join(root, 'docs'),
+      markersDir: join(root, 'markers'),
+      includeRosterEntitySeeds: false,
+      embed: { embedMode: 'off' },
+    });
+    assert.equal(services.globalIndexBuilder, undefined);
+    assert.equal(services.collectionStores.has('global:methods'), false);
+    assert.equal(services.store.getDb().prepare('SELECT 1').pluck().get(), 1);
+  } finally {
+    await services?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

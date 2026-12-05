@@ -44,6 +44,7 @@ export interface DeclaredScheduleTaskRunner {
 
 export interface DeclaredRuntimeContributionHost {
   readonly agentSessionProviders?: AgentSessionProviderLifecycle;
+  readonly memoryProvider?: import('../host-surface/memory/memory-plugin-host.js').MemoryPluginHost;
   readonly registerAgentAdapter?: (admission: PluginRuntimeAdmission) => (() => void) | undefined;
   readonly packages: VerifiedPluginPackageLocator;
   readonly limbRegistry?: LimbRegistry;
@@ -122,6 +123,7 @@ export class DeclaredRuntimeContributions {
     let releaseAgentProvider: (() => Promise<void>) | undefined;
     let unregisterAgentAdapter: (() => void) | undefined;
     try {
+      await this.host.memoryProvider?.admit(admission, actions);
       if (schedules.length > 0 && !this.host.taskRunner) {
         throw new ExternalPluginRuntimeError('UNSUPPORTED_TRANSPORT', 'Host task runner is unavailable');
       }
@@ -155,6 +157,7 @@ export class DeclaredRuntimeContributions {
         webhook,
       });
     } catch (error) {
+      this.host.memoryProvider?.deactivate(pluginInstanceId);
       unregisterAgentAdapter?.();
       await releaseAgentProvider?.();
       this.#remove({ limbNodeIds, scheduleTaskIds, cloudHostLeases });
@@ -163,6 +166,7 @@ export class DeclaredRuntimeContributions {
   }
 
   async deactivate(pluginInstanceId: string): Promise<void> {
+    this.host.memoryProvider?.deactivate(pluginInstanceId);
     const active = this.#active.get(pluginInstanceId);
     if (!active) return;
     this.#active.delete(pluginInstanceId);

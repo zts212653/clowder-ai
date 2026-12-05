@@ -10,6 +10,7 @@ import { KnowledgeAssociations } from '../../dist/domains/memory/knowledge-assoc
 import { PublishedDocumentIndex } from '../../dist/domains/memory/PublishedDocumentIndex.js';
 import { PublishedDocumentSource } from '../../dist/domains/memory/PublishedDocumentSource.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
+import { MemoryPluginHost } from '../../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveMemoryRepoPaths } from '../../dist/utils/memory-root.js';
 
 function git(root: string, ...args: string[]): string {
@@ -72,9 +73,12 @@ test('published Git docs exclude dirty and untracked material without changing t
       memoryRoot: join(root, 'memory'),
       includeRosterEntitySeeds: false,
       embed: { embedMode: 'off' },
+      hostFallback: new MemoryPluginHost(),
     });
+    const { indexBuilder } = services;
     try {
-      await services.indexBuilder!.rebuild({ deferThreadIndexing: true });
+      assert.ok(indexBuilder);
+      await indexBuilder.rebuild({ deferThreadIndexing: true });
       assert.equal((await services.store.search('ReleaseMemoryQuasar')).length, 1);
       assert.equal((await services.store.search('DraftAccretionX')).length, 0);
       assert.equal((await services.store.search('UntrackedNebulaY')).length, 0);
@@ -87,9 +91,9 @@ test('published Git docs exclude dirty and untracked material without changing t
         await completeUpsert(item);
         throw new Error('interrupted same-version rebuild after metadata');
       };
-      await assert.rejects(services.indexBuilder!.rebuild({ force: true }), /interrupted same-version rebuild/);
+      await assert.rejects(indexBuilder.rebuild({ force: true }), /interrupted same-version rebuild/);
       services.store.upsertForDocumentIndex = completeUpsert;
-      await (services.indexBuilder as IndexBuilder).refreshPublishedDocuments();
+      await indexBuilder.refreshHostPublication();
       assert.equal(
         (await services.publishedDocuments!.read(initial.anchor, initial.sourceHash!)).status,
         'ready',
@@ -103,7 +107,7 @@ test('published Git docs exclude dirty and untracked material without changing t
         'pending',
         'finishing an older batch must not clear a newer publication notice',
       );
-      await (services.indexBuilder as IndexBuilder).refreshPublishedDocuments();
+      await indexBuilder.refreshHostPublication();
       const publisher = join(root, 'publisher');
       git(root, 'clone', remote, publisher);
       git(publisher, 'config', 'user.name', 'F332 fixture');
@@ -118,7 +122,7 @@ test('published Git docs exclude dirty and untracked material without changing t
         updatedRefresh = resolve;
       });
       services.publishedDocuments!.start(async () => {
-        await (services.indexBuilder as IndexBuilder).refreshPublishedDocuments(true);
+        await indexBuilder.refreshHostPublication();
         initialRefresh();
         if ((await services.store.search('RevisedOrbitSource')).length) updatedRefresh();
       }, 10);
@@ -146,10 +150,7 @@ test('published Git docs exclude dirty and untracked material without changing t
       services.store.upsertForDocumentIndex = async () => {
         throw new Error('injected interrupted write');
       };
-      await assert.rejects(
-        (services.indexBuilder as IndexBuilder).refreshPublishedDocuments(true),
-        /interrupted write/,
-      );
+      await assert.rejects(indexBuilder.refreshHostPublication(), /interrupted write/);
       assert.equal(services.publishedDocuments!.getStatus().state, 'degraded');
       assert.equal(services.publishedDocuments!.getStatus().indexedVersion, goodCheckpoint);
       services.store.upsertForDocumentIndex = normalUpsert;

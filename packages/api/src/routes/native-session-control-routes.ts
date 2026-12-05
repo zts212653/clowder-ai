@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { type CatId, catRegistry, type NativeSessionBinding } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyPluginOptions, FastifyReply, FastifyRequest } from 'fastify';
-import { captureInvocationL0Input } from '../domains/cats/services/agents/providers/l0-input-capture.js';
+import {
+  captureInvocationL0Input,
+  type OpeningCapsuleReader,
+} from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import type { AgentRegistry } from '../domains/cats/services/agents/registry/AgentRegistry.js';
 import type { ContextEpochOwner } from '../domains/cats/services/session/context/ContextEpochOwner.js';
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
@@ -12,6 +15,7 @@ import { resolveStrictUserId } from '../utils/request-identity.js';
 
 interface NativeSessionControlRouteOptions extends FastifyPluginOptions {
   readonly enabled: boolean;
+  readonly readOpeningCapsule?: OpeningCapsuleReader;
   readonly agentRegistry: AgentRegistry;
   readonly contextEpochOwner: ContextEpochOwner;
   readonly deliveryCursorStore: Pick<DeliveryCursorStore, 'getCursor' | 'getSeenCursor'>;
@@ -55,6 +59,7 @@ async function handleNativeCompaction(
           catId: target.catId,
           userId: target.userId,
           catConfig: catRegistry.getOrThrow(target.catId).config,
+          openingCapsule: (await options.readOpeningCapsule?.(target.userId)) ?? null,
         })
       : undefined;
     // Evidence canary, not a transactional guard: observeCompaction commits the

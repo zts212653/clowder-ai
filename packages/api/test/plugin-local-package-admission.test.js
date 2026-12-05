@@ -557,6 +557,125 @@ test('directory replacement suspends and resumes the same enabled instance throu
   assert.equal((await h.store.snapshot()).instances[0].activationState, 'enabled');
 });
 
+async function verifyRetainedMemoryRollback(installedVersion, priorVersion) {
+  const h = await harness();
+  const calls = [];
+  const lifecycle = new ExternalPluginLifecycleService({
+    store: h.store,
+    supervisor: {
+      stop: async (id) => calls.push(['stop', id]),
+      start: async (id) => calls.push(['start', id]),
+    },
+  });
+  const admission = new LocalPluginPackageAdmission({
+    inventory: h.inventory,
+    packagesRoot: h.packagesRoot,
+    lifecycle,
+  });
+  const release = async (version) => {
+    const archive = await packageArchive({
+      packageManifest: manifest({ pluginId: 'official.memory', version }),
+      extraFiles: {
+        'package.json': JSON.stringify({ name: '@clowder-ai/memory-plugin', version, type: 'module' }),
+      },
+    });
+    const entry = catalogEntry(archive.integrity, {
+      catalogId: 'official.memory',
+      pluginId: 'official.memory',
+      packageName: '@clowder-ai/memory-plugin',
+      version,
+      archiveUrl: `https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-${version}.tgz`,
+    });
+    const installer = new OfficialPluginPackageInstaller({
+      inventory: h.inventory,
+      packagesRoot: h.packagesRoot,
+      catalog: [entry],
+      fetchArchive: async () => archive.bytes,
+    });
+    return { installer, fence: { version, packageDigest: archive.integrity }, bytes: archive.bytes };
+  };
+  const old = await release(priorVersion);
+  const newer = await release(installedVersion);
+  const first = await old.installer.install('official.memory', old.fence);
+  assert.equal(await admission.retainedRelease('official.memory'), undefined);
+  const original = await h.store.snapshot();
+  await newer.installer.install('official.memory', newer.fence, (candidate) =>
+    admission.admitVerifiedCatalogCandidate(original, candidate),
+  );
+  await h.store.transaction((tx) =>
+    tx.instances.put({
+      ...tx.instances.get(first.pluginInstanceId),
+      activationState: 'enabled',
+      runtimeState: 'healthy',
+      configReadiness: 'ready',
+    }),
+  );
+  const before = await h.store.snapshot();
+  await assert.rejects(
+    old.installer.install('official.memory', old.fence, (candidate) =>
+      admission.admitVerifiedCatalogCandidate(before, candidate),
+    ),
+    { code: 'UPDATE_NOT_NEWER' },
+  );
+  assert.deepEqual(await admission.retainedRelease('official.memory'), old.fence);
+  assert.equal(await admission.retainedRelease('dev.other'), undefined);
+  let offer;
+  await assert.rejects(admission.rollbackRetainedMemory(old.fence), (error) => {
+    assert.equal(error.code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
+    offer = error.replacement;
+    return true;
+  });
+  assert.equal(offer.currentVersion, newer.fence.version);
+  assert.equal(offer.candidateVersion, old.fence.version);
+  assert.equal(offer.confirmation.pluginInstanceId, first.pluginInstanceId);
+  assert.deepEqual(await h.store.snapshot(), before);
+  await assert.rejects(
+    admission.rollbackRetainedMemory(old.fence, {
+      ...offer.confirmation,
+      expectedLifecycleRevision: offer.confirmation.expectedLifecycleRevision + 1,
+    }),
+    { code: 'STALE_ARCHIVE_REPLACEMENT' },
+  );
+  const archivePath = join(h.packagesRoot, packageDirectoryName(old.fence.packageDigest), 'package.tgz');
+  await writeFile(archivePath, Buffer.from('wrong archived bytes'));
+  await assert.rejects(admission.rollbackRetainedMemory(old.fence, offer.confirmation), {
+    code: 'INVALID_PACKAGE_ARCHIVE',
+  });
+  assert.deepEqual(await h.store.snapshot(), before);
+  assert.deepEqual(calls, []);
+  await writeFile(archivePath, old.bytes);
+
+  assert.deepEqual(await admission.rollbackRetainedMemory(old.fence, offer.confirmation), first);
+  assert.equal(await admission.retainedRelease('official.memory'), undefined);
+  const after = await h.store.snapshot();
+  assert.equal(after.instances.length, 1);
+  assert.equal(after.instances[0].packageDigest, old.fence.packageDigest);
+  assert.equal(after.instances[0].activationState, 'enabled');
+  assert.ok(after.instances[0].lifecycleRevision > before.instances[0].lifecycleRevision);
+  assert.deepEqual(calls, [
+    ['stop', first.pluginInstanceId],
+    ['start', first.pluginInstanceId],
+  ]);
+}
+
+for (const [installedVersion, priorVersion] of [
+  ['0.1.0-candidate.23', '0.1.0-candidate.22'],
+  ['0.1.0-candidate.25', '0.1.0-candidate.24'],
+  ['0.1.0-candidate.28', '0.1.0-candidate.27'],
+  ['0.1.0-candidate.29', '0.1.0-candidate.28'],
+  ['0.1.0-candidate.30', '0.1.0-candidate.29'],
+  ['0.1.0-candidate.31', '0.1.0-candidate.30'],
+  ['0.1.0-candidate.32', '0.1.0-candidate.31'],
+  ['0.1.0-candidate.33', '0.1.0-candidate.32'],
+  ['0.1.0-candidate.34', '0.1.0-candidate.33'],
+  ['0.1.0-candidate.35', '0.1.0-candidate.34'],
+  ['0.1.0-candidate.36', '0.1.0-candidate.35'],
+  ['0.1.0-candidate.37', '0.1.0-candidate.36'],
+]) {
+  test(`confirmed memory rollback ${installedVersion} to ${priorVersion} keeps the same instance`, () =>
+    verifyRetainedMemoryRollback(installedVersion, priorVersion));
+}
+
 for (const origin of ['catalog', 'local']) {
   for (const failOld of [false, true]) {
     test(`failed enabled ${origin} replacement restores old coordinates (old start fails: ${failOld})`, async () => {

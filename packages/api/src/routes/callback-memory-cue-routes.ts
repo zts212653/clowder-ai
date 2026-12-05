@@ -19,9 +19,7 @@ import type {
 import {
   MemoryCueEpisodeStore,
   type MemoryCueEvent,
-  MemoryCueInvalidatedError,
   type MemoryCueInvalidationReason,
-  MemoryCuePresentationRequiredError,
   memoryCueConsumptionIdempotencyKey,
 } from '../domains/memory/cue/MemoryCueEpisodeStore.js';
 import {
@@ -93,18 +91,18 @@ function eventBase(coordinate: MemoryCueDrillCoordinate, occurredAt: number) {
   };
 }
 
-function appendInvalidation(
+async function appendInvalidation(
   deps: CallbackMemoryCueDeps,
   coordinate: MemoryCueDrillCoordinate,
   reason: MemoryCueInvalidationReason,
   occurredAt: number,
-): void {
+): Promise<void> {
   if (coordinate.opportunityId.startsWith('preparation-')) {
-    deps.preparation?.recordInvalidation(coordinate, reason, occurredAt);
+    await deps.preparation?.recordInvalidation(coordinate, reason, occurredAt);
     return;
   }
   const digest = eventHash('invalidation', coordinate.cueId, reason);
-  deps.episodeStore.append({
+  await deps.episodeStore.appendIsolated({
     ...eventBase(coordinate, occurredAt),
     eventId: `memory-cue-invalidation-${digest}`,
     idempotencyKey: `memory-cue-invalidation-${digest}`,
@@ -119,9 +117,9 @@ function appendConsumption(
   outcome: 'drilled' | 'applied' | 'dismissed',
   requestId: string,
   occurredAt: number,
-): MemoryCueEvent {
+): Promise<MemoryCueEvent> {
   const idempotencyKey = memoryCueConsumptionIdempotencyKey(coordinate.cueId, outcome, requestId);
-  return store.append({
+  return store.appendIsolated({
     ...eventBase(coordinate, occurredAt),
     eventId: idempotencyKey,
     idempotencyKey,
@@ -139,27 +137,28 @@ function serverScope(auth: { userId: string; threadId: string; invocationId: str
 }
 
 function replyLedgerConflict(reply: FastifyReply, error: unknown): boolean {
-  if (error instanceof MemoryCuePresentationRequiredError) {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'MemoryCuePresentationRequiredError') {
     reply.status(409).send({ error: 'presentation_required' });
     return true;
   }
-  if (error instanceof MemoryCueInvalidatedError) {
+  if (error.name === 'MemoryCueInvalidatedError') {
     reply.status(409).send({ error: 'cue_invalidated' });
     return true;
   }
   return false;
 }
 
-function appendConsumptionOrReply(
+async function appendConsumptionOrReply(
   deps: CallbackMemoryCueDeps,
   coordinate: MemoryCueDrillCoordinate,
   outcome: 'drilled' | 'applied' | 'dismissed',
   requestId: string,
   now: number,
   reply: FastifyReply,
-): MemoryCueEvent | null {
+): Promise<MemoryCueEvent | null> {
   try {
-    return appendConsumption(deps.episodeStore, coordinate, outcome, requestId, now);
+    return await appendConsumption(deps.episodeStore, coordinate, outcome, requestId, now);
   } catch (error) {
     if (replyLedgerConflict(reply, error)) return null;
     throw error;
@@ -174,7 +173,7 @@ function memoryCueOutcomeRef(event: MemoryCueEvent): OwnerTruthRefV1 {
   });
 }
 
-function verifyCoordinate(
+async function verifyCoordinate(
   deps: CallbackMemoryCueDeps,
   handle: string,
   scope: RecallScopeV1,
@@ -182,13 +181,13 @@ function verifyCoordinate(
   now: number,
   reply: FastifyReply,
   explicitPreparationRead = false,
-): MemoryCueDrillCoordinate | null {
+): Promise<MemoryCueDrillCoordinate | null> {
   let verified = deps.handles.verify(handle, scope, now, catId);
   if (!verified.ok && verified.reason === 'presentation_required' && explicitPreparationRead)
     verified = deps.handles.verifyPreparationRead(handle, scope, now, catId);
   if (verified.ok) return verified.coordinate;
   if (verified.reason === 'expired') {
-    appendInvalidation(deps, verified.coordinate, 'expired', now);
+    await appendInvalidation(deps, verified.coordinate, 'expired', now);
     reply.status(410).send({ error: 'expired' });
     return null;
   }
@@ -215,7 +214,7 @@ async function readCurrentSource(
   }
   if (source.status === 'ok') return source;
   if (source.invalidationReason) {
-    appendInvalidation(deps, coordinate, source.invalidationReason, now);
+    await appendInvalidation(deps, coordinate, source.invalidationReason, now);
   }
   reply.status(404).send({ error: 'not_available' });
   return null;
@@ -297,7 +296,7 @@ export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: Call
     const body = drillBodySchema.safeParse(request.body);
     if (!body.success) return invalid(reply, body.error);
     const now = deps.now();
-    const coordinate = verifyCoordinate(
+    const coordinate = await verifyCoordinate(
       deps,
       body.data.handle,
       serverScope(auth),
@@ -320,16 +319,18 @@ export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: Call
     }
     const source = await readCurrentSource(deps, coordinate, auth.catId as string, now, reply, body.data.window);
     if (!source) return;
-    if (coordinate.opportunityId.startsWith('preparation-')) {
-      if (!deps.preparation) return reply.code(409).send({ error: 'preparation_read_not_available' });
-      try {
-        deps.preparation.recordRead(coordinate, body.data.requestId, deps.now());
-      } catch (error) {
-        if (replyLedgerConflict(reply, error)) return;
-        request.log.warn({ err: error, cueId: coordinate.cueId }, 'Preparation read receipt commit failed');
-        return reply.code(503).send({ error: 'read_commit_failed', retryable: true });
+    try {
+      if (coordinate.opportunityId.startsWith('preparation-')) {
+        if (!deps.preparation) return reply.code(409).send({ error: 'preparation_read_not_available' });
+        await deps.preparation.recordRead(coordinate, body.data.requestId, deps.now());
+      } else {
+        await appendConsumption(deps.episodeStore, coordinate, 'drilled', body.data.requestId, now);
       }
-    } else if (!appendConsumptionOrReply(deps, coordinate, 'drilled', body.data.requestId, now, reply)) return;
+    } catch (error) {
+      if (replyLedgerConflict(reply, error)) return;
+      request.log.warn({ err: error, cueId: coordinate.cueId }, 'Cue read receipt commit failed');
+      return reply.code(503).send({ error: 'read_commit_failed', retryable: true });
+    }
     return {
       status: 'ok',
       payload: source.payload,
@@ -354,7 +355,7 @@ export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: Call
       requestId: body.data.requestId,
       now,
     });
-    const ready = memoryCueOutcomeReadyOrReply(resolution, reply, (coordinate, reason) =>
+    const ready = await memoryCueOutcomeReadyOrReply(resolution, reply, (coordinate, reason) =>
       appendInvalidation(deps, coordinate, reason, now),
     );
     if (!ready) return;
@@ -379,7 +380,7 @@ export function registerCallbackMemoryCueRoutes(app: FastifyInstance, deps: Call
       }))
     )
       return;
-    const event = appendConsumptionOrReply(deps, coordinate, body.data.outcome, body.data.requestId, now, reply);
+    const event = await appendConsumptionOrReply(deps, coordinate, body.data.outcome, body.data.requestId, now, reply);
     if (!event) return;
     return {
       status: 'recorded',

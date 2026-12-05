@@ -9,13 +9,29 @@ const contained = (root: string, path: string) => {
   const rel = relative(root, path);
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`));
 };
+/** A source path can be an alias/symlink into a Taste namespace; resolve the real path before judging it. */
+export async function isMemoryIndexSourcePath(manifest: CollectionManifest, sourcePath: string) {
+  if (isMemoryIndexPath(sourcePath)) return true;
+  try {
+    const root = await realpath(manifest.root);
+    const path = await realpath(await resolveWorkspaceFilesystemPath(root, sourcePath));
+    return isMemoryIndexPath(relative(root, path));
+  } catch {
+    return false;
+  }
+}
 /** Reuse the workspace traversal/symlink/secret guard; nested libraries keep their own authority. */
 export async function memoryDocumentPath(
   manifest: CollectionManifest,
   item: EvidenceItem,
   manifests: CollectionManifest[],
 ) {
-  if (!item.sourcePath || isMemoryIndexPath(item.sourcePath) || /^(thread|session)$/.test(item.kind)) return null;
+  if (
+    !item.sourcePath ||
+    (await isMemoryIndexSourcePath(manifest, item.sourcePath)) ||
+    /^(thread|session)$/.test(item.kind)
+  )
+    return null;
   const sourcePath = item.sourcePath;
   // Catalog ownership applies to stale index metadata too, even after a source disappears.
   assertDeclaredSourceBoundary(manifest, sourcePath, manifests);

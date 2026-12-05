@@ -29,6 +29,7 @@ import { getRecallStats24h } from '../domains/memory/recall-stats.js';
 import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
 import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
 import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
+import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
@@ -49,7 +50,10 @@ export interface LibraryRoutesOptions {
   // ToolEventLog will narrow internally via its own constructor signature.
   redis?: unknown;
   // AC-H1 P1 R3: parent IndexBuilder for runtime exclude updates
-  indexBuilder?: import('../domains/memory/IndexBuilder.js').IndexBuilder;
+  indexBuilder?: Pick<
+    import('../domains/memory/HostedProjectIndex.js').HostedProjectIndex,
+    'addExcludePatterns' | 'rebuild'
+  >;
   parentRoot?: string;
 }
 
@@ -243,23 +247,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       if (absChild.startsWith(absParent + '/') && absChild !== absParent) {
         const rel = relative(absParent, absChild);
         const pattern = `${rel}/**`;
-        opts.indexBuilder.addExcludePatterns([pattern]);
-
-        // R4: immediately purge existing parent rows matching child prefix
-        const parentStore = opts.stores.get('project:cat-cafe');
-        if (parentStore && 'removeBySourcePrefix' in parentStore) {
-          (parentStore as SqliteEvidenceStore).removeBySourcePrefix(`${rel}/`);
-        }
-
-        // R4: update parent catalog manifest so library rebuild path also respects new excludes
-        const parentManifest = opts.catalog.get('project:cat-cafe');
-        if (parentManifest) {
-          const existing = parentManifest.exclude ?? [];
-          if (!existing.includes(pattern)) {
-            parentManifest.exclude = [...existing, pattern];
-            parentManifest.updatedAt = new Date().toISOString();
-          }
-        }
+        await opts.indexBuilder.addExcludePatterns([pattern]);
       }
     }
 
@@ -317,12 +305,22 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     const body = request.body as { force?: boolean } | undefined;
     const force = body?.force === true;
 
-    if (manifest.id === 'project:cat-cafe' && opts.indexBuilder) {
+    if (manifest.id === 'project:cat-cafe') {
+      if (!opts.indexBuilder) return reply.code(503).send({ error: 'Memory project index unavailable' });
+      const previousStatus = manifest.status;
       setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
-      const result = await opts.indexBuilder.rebuild({ force });
-      setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
-      persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
-      return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
+      try {
+        const result = await opts.indexBuilder.rebuild({ force });
+        setCollectionStatusBestEffort(opts.catalog, manifest.id, 'active');
+        persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'active');
+        return { indexed: result.docsIndexed, skipped: result.docsSkipped, blocked: false, secretFindings: [] };
+      } catch (error) {
+        setCollectionStatusBestEffort(opts.catalog, manifest.id, previousStatus ?? 'active');
+        if (error instanceof MemoryProviderCallError) {
+          return reply.code(503).send({ error: 'Memory project index unavailable' });
+        }
+        throw error;
+      }
     }
 
     const scanner = resolveCollectionScanner(manifest);
@@ -522,16 +520,20 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
     let reindexTriggered = false;
     if (isNarrowing) {
       const store = opts.stores.get(collectionId);
-      if (store) {
-        try {
+      try {
+        if (collectionId === 'project:cat-cafe') {
+          if (opts.indexBuilder) {
+            await opts.indexBuilder.rebuild({ force: true });
+            reindexTriggered = true;
+          }
+        } else if (store) {
           const manifest = opts.catalog.get(collectionId)!;
           const scanner = resolveCollectionScanner(manifest);
-          const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner);
-          await builder.rebuild({ force: true });
+          await new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner).rebuild({ force: true });
           reindexTriggered = true;
-        } catch {
-          // best-effort reindex
         }
+      } catch {
+        // Narrowed visibility takes effect even when indexing is unavailable.
       }
     }
 

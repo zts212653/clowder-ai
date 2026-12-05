@@ -155,7 +155,11 @@ export async function knowledgeFeedRoutes(app: FastifyInstance, deps: KnowledgeF
           if (targetCollectionId && catalog) {
             const manifest = catalog.get(targetCollectionId);
             // Explicitly selecting the existing parent must preserve its anchor/kind/authority contract.
-            if (manifest && !materializationService.isDefaultTargetRoot?.(manifest.root)) {
+            if (
+              manifest &&
+              manifest.id !== 'project:cat-cafe' &&
+              !materializationService.isDefaultTargetRoot?.(manifest.root)
+            ) {
               opts.targetRoot = manifest.root;
               const targetStore = deps.collectionStores?.get(targetCollectionId);
               if (targetStore) {

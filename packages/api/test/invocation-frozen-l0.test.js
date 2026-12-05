@@ -1,12 +1,13 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
+import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
 
 function fixture(t) {
   const all = catRegistry.getAllConfigs();
@@ -44,6 +45,7 @@ test('scoped SDK admission retains runtime without reading ambient MCP or owner 
       resolveInvocationPluginMcpView: () => {
         throw new Error('ambient MCP read');
       },
+      readOpeningCapsule: async () => assert.fail('scoped admission read the owner Capsule'),
       profileRepository: {
         profileDir: () => {
           throw new Error('owner profile read');
@@ -107,7 +109,14 @@ test('admission fences a role registry change while resolving the thread workspa
 test('a native invocation carries immutable L0 bytes that survive later role edits', async (t) => {
   const { all, catId, member } = fixture(t);
   const binding = await prepareInvocationExecutionBinding(
-    { apiUrl: 'http://127.0.0.1:13004', threadStore: null },
+    {
+      apiUrl: 'http://127.0.0.1:13004',
+      threadStore: null,
+      readOpeningCapsule: async (owner) => {
+        assert.equal(owner, 'isolated-owner');
+        return 'PLUGIN_OPENING_CAPSULE_FIXTURE';
+      },
+    },
     { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
   );
   assert.ok(binding.frozenL0Input);
@@ -121,8 +130,27 @@ test('a native invocation carries immutable L0 bytes that survive later role edi
     requireFrozenInput: true,
   });
   assert.match(body, /角色：captured role/);
+  assert.match(body, /PLUGIN_OPENING_CAPSULE_FIXTURE/);
   assert.doesNotMatch(body, /later role/);
   assert.equal(Object.isFrozen(binding.frozenL0Input), true);
+});
+
+test('a stopped Memory provider omits the Capsule even when the historical file is present', async (t) => {
+  const { catId } = fixture(t);
+  const profileRepository = new FileProfileRepository({ dataDir: process.env.CAT_CAFE_DATA_DIR });
+  const path = profileRepository.legacyCapsulePath('isolated-owner');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, 'DISK_ONLY_CAPSULE_FIXTURE');
+  const binding = await prepareInvocationExecutionBinding(
+    {
+      apiUrl: 'http://127.0.0.1:13004',
+      threadStore: null,
+      profileRepository,
+      readOpeningCapsule: async () => null,
+    },
+    { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
+  );
+  assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, '');
 });
 
 test('admission fences a member change while the concrete provider captures MCP options', async (t) => {

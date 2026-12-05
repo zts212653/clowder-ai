@@ -1,0 +1,1037 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setImmediate as yieldToIo } from 'node:timers/promises';
+import { writeThreadPassages, writeThreadSummaryDelta } from '@clowder-ai/plugin-memory-contract/index-writes';
+import type { MemoryIndexThreadRecall, MemoryThreadIndexWrite } from '@clowder-ai/plugin-memory-contract/maintenance';
+import { writeThreadRecallSuppression } from '@clowder-ai/plugin-memory-contract/thread-recall-writes';
+import { commitStoreVectors } from './commit-store-vectors.js';
+import { mirrorDocAliases } from './doc-alias-mirror.js';
+import { embedCurrentDocuments } from './embed-current-documents.js';
+import { embedPassages } from './embed-utils.js';
+import { pathToAuthority } from './f163-types.js';
+import type {
+  ConsistencyReport,
+  EmbedModelInfo,
+  EvidenceItem,
+  IEmbeddingService,
+  MessageRecallSuppressionLease,
+  RebuildResult,
+  ThreadIndexRefreshOptions,
+} from './interfaces.js';
+import { buildSearchableMessageContent } from './message-search-content.js';
+import { type PassageVectorStore, passageVectorKey } from './PassageVectorStore.js';
+import { readPassageEmbeddingPage } from './passage-embedding-page.js';
+import { PassageWarmupDiagnostics } from './passage-warmup-diagnostics.js';
+import { countPassagesAfter, type PassageWarmupState, readPassageWarmupState } from './passage-warmup-state.js';
+import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
+import { SIGNAL_FLAGS } from './summary-config.js';
+import { projectThreadMessageSummary } from './thread-summary-projection.js';
+import type { VectorStore } from './VectorStore.js';
+import { createVectorInvalidator } from './vector-invalidation.js';
+import { captureVectorSource, pruneDeletedDocumentProofs, type VectorSourceSnapshot } from './vector-source-binding.js';
+
+const PASSAGE_EMBED_SCAN_BATCH_SIZE = 256;
+export const PASSAGE_WRITE_BATCH_SIZE = 16;
+
+/**
+ * How often the warmup walks every passage again although nothing says it must. The cheap signals
+ * cover new rows and vectors that vanish; this covers what they cannot show, such as a vector lost
+ * in the same interval in which another one was added.
+ */
+const PASSAGE_FULL_WALK_INTERVAL_MS = 10 * 60_000;
+
+/** More rows than this waiting to become embeddable, and the next warmup walks everything instead. */
+const PASSAGE_RECHECK_LIMIT = 4096;
+
+/**
+ * Where the last warmup that finished cleanly left off.
+ *
+ * Passage ids only grow. A row is inserted, deleted, or keeps its id while its body is rewritten:
+ * thread messages are upserted in place, and the canonical writer's trigger then removes the
+ * row's vector. After a complete walk, a passage without a vector is therefore one of three: a
+ * row above `watermark`; a row the walk could not embed at the time (`recheckIds`); or an older
+ * row whose vector went away while the row stayed, such as a rewritten message, a parent whose
+ * visibility changed, or a cleared table. The third shows as fewer vectors than the rows deleted
+ * since can account for, and then everything is walked again at once. Vectors added in the same
+ * interval can hide that difference; the periodic full walk is for those.
+ */
+interface PassageWalk {
+  deps: object;
+  model: string;
+  watermark: number;
+  /** Rows at or below the watermark when the walk finished. */
+  passagesBelow: number;
+  vectorCount: number;
+  recheckIds: number[];
+  /** When every passage was last walked. */
+  walkedAt: number;
+}
+
+/**
+ * Minimal thread snapshot for indexing — avoids coupling to full IThreadStore interface.
+ * The caller (factory/index.ts) provides a callback that returns these.
+ */
+export interface ThreadSnapshot {
+  id: string;
+  title: string | null;
+  participants: string[];
+  threadMemory?: { summary: string } | null;
+  lastActiveAt: number;
+  /** Feature IDs associated with this thread (from phase, backlogItemId, etc.) */
+  featureIds?: string[];
+}
+
+function computeThreadSourceHash(title: string, summary: string, keywords: string[]): string {
+  return createHash('sha256').update(JSON.stringify({ title, summary, keywords })).digest('hex').slice(0, 16);
+}
+
+function projectThreadIndexTitle(thread: Pick<ThreadSnapshot, 'id' | 'title'>, hasRecallSuppression: boolean): string {
+  // Thread titles may be generated from the first user message. Without title
+  // provenance, a prepared/committed true recall must fail closed instead of
+  // keeping a derived copy of the recalled body searchable.
+  if (hasRecallSuppression) return `Thread ${thread.id.slice(0, 12)}`;
+  return thread.title ?? `Thread ${thread.id.slice(0, 12)}`;
+}
+
+/** Callback that returns all threads for indexing. */
+export type ThreadListFn = () => ThreadSnapshot[] | Promise<ThreadSnapshot[]>;
+
+/** Snapshot of a single message for passage indexing. */
+export interface StoredMessageSnapshot {
+  id: string;
+  content: string;
+  catId?: string;
+  threadId: string;
+  timestamp: number;
+  contentBlocks?: readonly unknown[];
+  richBlocks?: readonly unknown[];
+}
+
+/** Callback that returns messages for a given thread. */
+export type MessageListFn = (
+  threadId: string,
+  limit?: number,
+) => StoredMessageSnapshot[] | Promise<StoredMessageSnapshot[]>;
+
+export type ThreadIndexWriter = (input: MemoryThreadIndexWrite['input'], signal?: AbortSignal) => Promise<number>;
+export type ThreadRecallWriter = (input: MemoryIndexThreadRecall['input']) => Promise<boolean> | null;
+
+export class ThreadIndexSourceUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super(`Thread index source unavailable: ${String(cause)}`, { cause });
+  }
+}
+export class MemoryIndexMaintenance {
+  constructor(
+    protected readonly store: SqliteEvidenceStore,
+    protected embedDeps?: {
+      embedding: IEmbeddingService;
+      vectorStore: VectorStore;
+      passageVectorStore?: PassageVectorStore;
+    },
+    protected readonly transcriptDataDir?: string,
+    private readonly threadListFn?: ThreadListFn,
+    private readonly messageListFn?: MessageListFn,
+    private readonly threadWriter?: ThreadIndexWriter,
+    private readonly recallWriter?: ThreadRecallWriter,
+  ) {
+    this.store.invalidateVectorProjection();
+  }
+
+  protected readonly pendingDocumentVectorAnchors = new Set<string>();
+
+  /** E-2: Set of threadIds that have been modified since last flush */
+  private dirtyThreads = new Set<string>();
+
+  private threadIndexRefresh: Promise<RebuildResult> | null = null;
+
+  private dirtyFlushInFlight: Promise<number> | null = null;
+
+  private passageEmbeddingWarmupInFlight: Promise<void> | null = null;
+
+  /** `fullWalk` says whether the run that earned it looked at every passage or only at new rows. */
+  private completedPassageWarmup?: { deps: object; state: PassageWarmupState; fullWalk: boolean };
+
+  private passageWalk?: PassageWalk;
+
+  setEmbedDeps(
+    deps:
+      | {
+          embedding: IEmbeddingService;
+          vectorStore: VectorStore;
+          passageVectorStore?: PassageVectorStore;
+        }
+      | undefined,
+  ): void {
+    if (
+      this.embedDeps?.embedding !== deps?.embedding ||
+      this.embedDeps?.vectorStore !== deps?.vectorStore ||
+      this.embedDeps?.passageVectorStore !== deps?.passageVectorStore
+    ) {
+      this.store.invalidateVectorProjection();
+    }
+    if (this.embedDeps !== deps) this.completedPassageWarmup = undefined;
+    this.embedDeps = deps;
+  }
+
+  /** Catch up chat history without rescanning documents or blocking startup. */
+  refreshThreadIndex(options: ThreadIndexRefreshOptions = {}): Promise<RebuildResult> {
+    if (this.threadIndexRefresh) {
+      return options.force
+        ? this.threadIndexRefresh.then(() => this.refreshThreadIndex(options))
+        : this.threadIndexRefresh;
+    }
+    const refresh = Promise.resolve(this.dirtyFlushInFlight)
+      .then(() => this.refreshThreadIndexOnce(options))
+      .finally(() => {
+        if (this.threadIndexRefresh === refresh) this.threadIndexRefresh = null;
+      });
+    this.threadIndexRefresh = refresh;
+    return refresh;
+  }
+
+  private async refreshThreadIndexOnce(options: ThreadIndexRefreshOptions): Promise<RebuildResult> {
+    const start = Date.now();
+    let indexed = 0;
+    let skipped = 0;
+    const { signal, onProgress: report = () => {} } = options;
+    signal?.throwIfAborted();
+    if (!this.threadListFn) return { docsIndexed: 0, docsSkipped: 0, durationMs: 0 };
+    // Capture cleanup candidates before awaiting the live snapshot. Threads added
+    // by a concurrent dirty flush must not be mistaken for deleted history.
+    const previous = this.store
+      .getDb()
+      .prepare("SELECT anchor FROM evidence_docs WHERE anchor LIKE 'thread-%'")
+      .all() as Array<{ anchor: string }>;
+    let threads: ThreadSnapshot[];
+    try {
+      threads = await this.threadListFn();
+    } catch (error) {
+      throw new ThreadIndexSourceUnavailableError(error);
+    }
+    signal?.throwIfAborted();
+    const anchors = new Set(threads.map((thread) => `thread-${thread.id}`));
+    report('thread-summaries', 40);
+    for (const thread of threads) {
+      await yieldToIo(undefined, { signal });
+      const suppressed = [...this.suppressedMessageIds(thread.id)].sort();
+      const item = await this.buildThreadEvidenceItem(thread, new Set(suppressed));
+      signal?.throwIfAborted();
+      const existing = await this.store.getByAnchor(item.anchor);
+      if (!options.force && existing?.sourceHash === item.sourceHash) {
+        skipped++;
+        continue;
+      }
+      if (!(await this.writeThreadDocument(thread.id, item, existing?.sourceHash ?? null, suppressed, signal))) {
+        skipped++;
+        continue;
+      }
+      this.pendingDocumentVectorAnchors.add(item.anchor);
+      indexed++;
+    }
+    report('thread-passages', 55);
+    await this.indexPassages(threads, signal);
+    report('transcript-backfill', 62);
+    if (this.transcriptDataDir) {
+      for (const thread of threads) {
+        await yieldToIo(undefined, { signal });
+        await this.backfillPassagesFromTranscript(thread.id, signal);
+      }
+    }
+    let removed = false;
+    for (const { anchor } of previous) {
+      signal?.throwIfAborted();
+      if (anchors.has(anchor) || this.dirtyThreads.has(anchor.slice('thread-'.length))) continue;
+      if (this.threadWriter)
+        await this.threadWriter({ kind: 'remove', threadId: anchor.slice('thread-'.length) }, signal);
+      else await this.store.deleteByAnchor(anchor);
+      this.pendingDocumentVectorAnchors.delete(anchor);
+      removed = true;
+    }
+    if (removed && !this.threadWriter) {
+      await this.store.runExclusive(() => pruneDeletedDocumentProofs(this.store.getDb()));
+    }
+    if (indexed > 0 || removed) {
+      if (this.threadWriter) await this.threadWriter({ kind: 'aliases' }, signal);
+      else await this.store.runExclusive(() => mirrorDocAliases(this.store.getDb()));
+    }
+    return { docsIndexed: indexed, docsSkipped: skipped, durationMs: Date.now() - start };
+  }
+
+  private async storeDocumentVectorIfCurrent(
+    source: VectorSourceSnapshot,
+    vector: Float32Array,
+    vectorStore: VectorStore,
+    model: EmbedModelInfo,
+  ): Promise<boolean> {
+    const [stored] = await commitStoreVectors(
+      this.store,
+      model,
+      [{ source, vector, target: vectorStore }],
+      () =>
+        this.embedDeps?.vectorStore === vectorStore &&
+        JSON.stringify(this.embedDeps.embedding.getModelInfo()) === JSON.stringify(model),
+    );
+    if (stored) this.pendingDocumentVectorAnchors.delete(source.key);
+    else if (captureVectorSource(this.store.getDb(), 'documents', source.key))
+      this.pendingDocumentVectorAnchors.add(source.key);
+    else this.pendingDocumentVectorAnchors.delete(source.key);
+    return stored;
+  }
+
+  protected async embedCurrentDocument(anchor: string): Promise<boolean> {
+    const deps = this.embedDeps;
+    if (!deps?.embedding.isReady()) return false;
+    const source = captureVectorSource(this.store.getDb(), 'documents', anchor);
+    if (!source) return false;
+    const model = structuredClone(deps.embedding.getModelInfo());
+    const [vector] = await deps.embedding.embed([source.text]);
+    return this.storeDocumentVectorIfCurrent(source, vector, deps.vectorStore, model);
+  }
+
+  async embedMissingDocumentVectors(force = false): Promise<{ docsEmbedded: number; durationMs: number }> {
+    const start = Date.now();
+    const deps = this.embedDeps;
+    if (!deps) return { docsEmbedded: 0, durationMs: Date.now() - start };
+    const docsEmbedded = await embedCurrentDocuments(
+      this.store,
+      deps,
+      this.pendingDocumentVectorAnchors,
+      () => this.embedDeps?.embedding === deps.embedding && this.embedDeps.vectorStore === deps.vectorStore,
+      force,
+    );
+    return { docsEmbedded, durationMs: Date.now() - start };
+  }
+
+  isPassageWarmupActive(): boolean {
+    return this.passageEmbeddingWarmupInFlight !== null;
+  }
+
+  startPassageEmbeddingWarmup(): void {
+    // F209 fix: passage embedding is a recall accelerator (passage_fts stays canonical),
+    // so it MUST NOT block rebuild()/listen(). Call this only after the API is listening.
+    setImmediate(() => {
+      void this.runPassageEmbeddingWarmup();
+    });
+  }
+
+  private runPassageEmbeddingWarmup(): Promise<void> {
+    if (this.passageEmbeddingWarmupInFlight) return this.passageEmbeddingWarmupInFlight;
+
+    const deps = this.embedDeps;
+    const state = () =>
+      deps ? readPassageWarmupState(this.store.getDb(), deps.passageVectorStore, deps.embedding) : undefined;
+    const before = state();
+    const completed = this.completedPassageWarmup;
+    if (
+      before &&
+      completed &&
+      completed.deps === deps &&
+      completed.state.source === before.source &&
+      completed.state.vectorCount === before.vectorCount &&
+      // A run that looked only at new rows vouches for nothing below them. Its certificate lapses
+      // when the next full walk is due, also when nothing has been written since.
+      (completed.fullWalk ||
+        (this.passageWalk !== undefined && Date.now() - this.passageWalk.walkedAt < PASSAGE_FULL_WALK_INTERVAL_MS))
+    )
+      return Promise.resolve();
+    this.completedPassageWarmup = undefined;
+
+    const model = deps ? JSON.stringify(deps.embedding.getModelInfo()) : '';
+    const prior = this.resumablePassageWalk(deps, model, before);
+    const startedAt = Date.now();
+    const observation = new PassageWarmupDiagnostics();
+    observation.scope = prior ? 'incremental' : 'full';
+    const warmup = this.embedMissingPassages(undefined, observation, prior)
+      .catch(() => {
+        observation.stop('rejected', 'unexpected-error');
+        /* fail-open: passage vectors are an accelerator; passage_fts remains canonical */
+      })
+      .finally(() => {
+        if (
+          deps &&
+          before &&
+          this.embedDeps === deps &&
+          observation.outcome === 'fulfilled' &&
+          observation.scanExhausted &&
+          observation.batchFailures === 0 &&
+          observation.sourceChanged === 0
+        ) {
+          const after = state();
+          if (after?.source === before.source) this.completedPassageWarmup = { deps, state: after, fullWalk: !prior };
+          this.passageWalk = after
+            ? this.finishedPassageWalk(deps, model, after, observation, prior, startedAt)
+            : undefined;
+        }
+        if (this.passageEmbeddingWarmupInFlight === warmup) {
+          this.passageEmbeddingWarmupInFlight = null;
+        }
+        observation.finish();
+      });
+    this.passageEmbeddingWarmupInFlight = warmup;
+    return warmup;
+  }
+
+  /** The last clean walk, if this warmup may start where it ended instead of at the first passage. */
+  private resumablePassageWalk(
+    deps: object | undefined,
+    model: string,
+    now: PassageWarmupState | undefined,
+  ): PassageWalk | undefined {
+    const walk = this.passageWalk;
+    if (!walk || !now || walk.deps !== deps || walk.model !== model) return undefined;
+    if (Date.now() - walk.walkedAt >= PASSAGE_FULL_WALK_INTERVAL_MS) return undefined;
+    try {
+      const below = now.passageCount - countPassagesAfter(this.store.getDb(), walk.watermark);
+      const deleted = Math.max(0, walk.passagesBelow - below);
+      // A deleted row takes its vector with it. Fewer vectors than that explains means a row kept its
+      // place and lost its vector: a parent's visibility changed, a table was cleared, a repair ran.
+      return now.vectorCount >= walk.vectorCount - deleted ? walk : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private finishedPassageWalk(
+    deps: object,
+    model: string,
+    after: PassageWarmupState,
+    observation: PassageWarmupDiagnostics,
+    prior: PassageWalk | undefined,
+    startedAt: number,
+  ): PassageWalk | undefined {
+    if (observation.skippedIds.size > PASSAGE_RECHECK_LIMIT) return undefined;
+    try {
+      const watermark = Math.max(observation.lastScannedId, prior?.watermark ?? 0);
+      return {
+        deps,
+        model,
+        watermark,
+        passagesBelow: after.passageCount - countPassagesAfter(this.store.getDb(), watermark),
+        vectorCount: after.vectorCount,
+        recheckIds: [...observation.skippedIds],
+        walkedAt: prior?.walkedAt ?? startedAt,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async checkConsistency(): Promise<ConsistencyReport> {
+    const db = this.store.getDb();
+    const docCount = (db.prepare('SELECT count(*) AS c FROM evidence_docs').get() as { c: number }).c;
+    const ftsCount = (db.prepare('SELECT count(*) AS c FROM evidence_fts').get() as { c: number }).c;
+
+    return {
+      ok: docCount === ftsCount,
+      docCount,
+      ftsCount,
+      mismatches: docCount !== ftsCount ? [`doc=${docCount} fts=${ftsCount}`] : [],
+    };
+  }
+
+  // ── E-2: Dirty-thread debounce infrastructure ──────────────────────
+
+  /** Mark a thread as dirty (its summary has changed). Called externally after messageStore.append. */
+  markThreadDirty(threadId: string): void {
+    this.dirtyThreads.add(threadId);
+  }
+
+  private async writeThreadDocument(
+    threadId: string,
+    item: EvidenceItem,
+    expectedSourceHash: string | null,
+    suppressed: string[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    let current = true;
+    if (this.threadWriter) {
+      current =
+        (await this.threadWriter(
+          {
+            kind: 'document',
+            threadId,
+            expectedSourceHash,
+            suppressed,
+            item: { ...item, authority: item.authority ?? pathToAuthority(item.sourcePath ?? '') },
+          },
+          signal,
+        )) > 0;
+    } else {
+      await this.store.upsert([item], () => {
+        signal?.throwIfAborted();
+        const live = this.suppressedMessageIds(threadId);
+        current = live.size === suppressed.length && suppressed.every((id) => live.has(id));
+        return current;
+      });
+    }
+    if (!current) this.markThreadDirty(threadId);
+    return current;
+  }
+
+  private suppressedMessageIds(threadId: string): Set<string> {
+    const rows = this.store
+      .getDb()
+      .prepare(
+        `SELECT passage_id AS passageId
+         FROM message_recall_index_suppressions
+         WHERE doc_anchor = ?`,
+      )
+      .all(`thread-${threadId}`) as Array<{ passageId: string }>;
+    return new Set(rows.map((row) => row.passageId.replace(/^msg-/, '')));
+  }
+
+  /** Shared projection for both full rebuilds and dirty-thread flushes. */
+  private async buildThreadEvidenceItem(
+    thread: ThreadSnapshot,
+    suppressed = this.suppressedMessageIds(thread.id),
+  ): Promise<EvidenceItem> {
+    const title = projectThreadIndexTitle(thread, suppressed.size > 0);
+    const keywords = [...thread.participants, ...(thread.featureIds ?? [])];
+    let summary = '';
+    if (this.messageListFn) {
+      try {
+        summary = projectThreadMessageSummary(await this.messageListFn(thread.id, 100), suppressed);
+      } catch {
+        // Message projection is fail-open; the title remains the minimal index body.
+      }
+    }
+    if (!summary && suppressed.size === 0) summary = thread.threadMemory?.summary ?? '';
+    if (!summary) summary = title;
+    return {
+      anchor: `thread-${thread.id}`,
+      kind: 'thread',
+      status: 'active',
+      title,
+      summary,
+      keywords: keywords.length > 0 ? keywords : undefined,
+      sourcePath: `threads/${thread.id}`,
+      sourceHash: computeThreadSourceHash(title, summary, keywords),
+      updatedAt: new Date(thread.lastActiveAt).toISOString(),
+    };
+  }
+
+  /** The derived passage and summary are fenced before the caller attempts the Redis recall CAS. */
+  async suppressMessagePassage(threadId: string, messageId: string): Promise<MessageRecallSuppressionLease> {
+    const lease = { threadId, messageId, leaseId: randomUUID() };
+    const { changed, local } = await this.writeRecall({ kind: 'prepare', ...lease });
+    try {
+      if (changed && local) await this.store.refreshEntityMentions([`thread-${threadId}`]);
+      this.markThreadDirty(threadId);
+      return lease;
+    } catch (error) {
+      try {
+        await this.releaseMessagePassageSuppression(lease);
+      } catch {
+        // Startup recovery will resolve a lease that could not be released.
+      }
+      throw error;
+    }
+  }
+
+  async releaseMessagePassageSuppression(lease: MessageRecallSuppressionLease): Promise<boolean> {
+    const { changed, local } = await this.writeRecall({ kind: 'release', ...lease });
+    if (!changed) return false;
+    this.markThreadDirty(lease.threadId);
+    const anchor = `thread-${lease.threadId}`;
+    if (local) await this.store.refreshEntityMentions([anchor]);
+    await this.restoreSuppressionEmbeddings(anchor);
+    return true;
+  }
+
+  async finalizeMessagePassageSuppression(lease: MessageRecallSuppressionLease): Promise<void> {
+    const { changed, local } = await this.writeRecall({ kind: 'finalize', ...lease });
+    if (changed && local) await this.store.refreshEntityMentions([`thread-${lease.threadId}`]);
+  }
+
+  private async writeRecall(input: MemoryIndexThreadRecall['input']) {
+    return this.store.runExclusive(async () => {
+      const delegated = this.recallWriter?.(input);
+      if (delegated) return { changed: await delegated, local: false };
+      // Keep recall available before a writer is admitted, including when Memory is stopped.
+      const db = this.store.getDb();
+      const retirePassage = createVectorInvalidator(db, 'passage_vectors');
+      const retireDocument = createVectorInvalidator(db, 'evidence_vectors');
+      const changed = db
+        .transaction(() =>
+          writeThreadRecallSuppression(
+            db,
+            input,
+            (anchor, passageId) => {
+              retirePassage(passageVectorKey(anchor, passageId));
+              retireDocument(anchor);
+            },
+            () => mirrorDocAliases(db),
+          ),
+        )
+        .immediate();
+      return { changed, local: true };
+    });
+  }
+
+  private async restoreSuppressionEmbeddings(docAnchor: string): Promise<void> {
+    try {
+      await this.embedCurrentDocument(docAnchor);
+    } catch {
+      /* Canonical restoration is authoritative; warmup retries derived vectors. */
+    }
+    await this.embedMissingPassages([docAnchor]);
+  }
+
+  /**
+   * Resolve the only crash window in the cross-store protocol. A prepared row
+   * is retained iff canonical MessageStore truth is recalled; otherwise it is
+   * released and the normal thread rebuild restores the searchable passage.
+   */
+  async reconcileMessageRecallSuppressions(
+    isRecalled: (threadId: string, messageId: string) => boolean | Promise<boolean>,
+  ): Promise<{ retained: number; released: number }> {
+    const rows = this.store
+      .getDb()
+      .prepare(
+        `SELECT doc_anchor AS docAnchor, passage_id AS passageId, lease_id AS leaseId
+         FROM message_recall_index_suppressions
+         GROUP BY doc_anchor, passage_id`,
+      )
+      .all() as Array<{ docAnchor: string; passageId: string; leaseId: string }>;
+    const released: Array<{ docAnchor: string; passageId: string }> = [];
+    let retained = 0;
+    for (const row of rows) {
+      const threadId = row.docAnchor.replace(/^thread-/, '');
+      const messageId = row.passageId.replace(/^msg-/, '');
+      if (await isRecalled(threadId, messageId)) {
+        await this.finalizeMessagePassageSuppression({ threadId, messageId, leaseId: row.leaseId });
+        retained++;
+      } else {
+        released.push(row);
+      }
+    }
+
+    if (released.length > 0) {
+      for (const row of released) {
+        const leases = this.store
+          .getDb()
+          .prepare(
+            `SELECT lease_id AS leaseId FROM message_recall_index_suppressions
+             WHERE doc_anchor = ? AND passage_id = ? AND state = 'prepared'`,
+          )
+          .all(row.docAnchor, row.passageId) as Array<{ leaseId: string }>;
+        for (const lease of leases) {
+          await this.releaseMessagePassageSuppression({
+            threadId: row.docAnchor.replace(/^thread-/, ''),
+            messageId: row.passageId.replace(/^msg-/, ''),
+            leaseId: lease.leaseId,
+          });
+        }
+      }
+    }
+    return { retained, released: released.length };
+  }
+
+  /**
+   * G-3c: Accumulate pending delta into summary_state.
+   * Called at append time with actual new message content (not rebuilt summary).
+   * P1 fix (砚砚 review): accumulate from delta, not from flushed summary snapshot.
+   */
+  accumulateSummaryDelta(threadId: string, messageContent: string): Promise<void> {
+    const tokenEstimate = Math.ceil(messageContent.length / 4);
+
+    let signalFlags = 0;
+    const lower = messageContent.toLowerCase();
+    if (/(?:决定|agreed|kd-|decided|confirmed)/i.test(lower)) signalFlags |= SIGNAL_FLAGS.DECISION;
+    if (/(?:\.ts|\.js|\.tsx|pr\s*#|commit|merge|diff)/i.test(lower)) signalFlags |= SIGNAL_FLAGS.CODE;
+    if (/(?:fix|bug|error|修复|报错)/i.test(lower)) signalFlags |= SIGNAL_FLAGS.ERROR_FIX;
+
+    const write = this.threadWriter
+      ? this.threadWriter({ kind: 'delta', threadId, tokens: tokenEstimate, signals: signalFlags })
+      : this.store.runExclusive(() =>
+          writeThreadSummaryDelta(this.store.getDb(), threadId, tokenEstimate, signalFlags),
+        );
+    return write
+      .then(() => undefined)
+      .catch(() => {
+        /* Summary scheduling is best-effort; the original message remains durable. */
+      });
+  }
+
+  /** Flush dirty threads: re-index only the threads that have been marked dirty. */
+  async flushDirtyThreads(): Promise<number> {
+    if (this.threadIndexRefresh) return 0;
+    if (this.dirtyFlushInFlight) return this.dirtyFlushInFlight;
+    const flush = this.flushDirtyThreadsOnce().finally(() => {
+      if (this.dirtyFlushInFlight === flush) this.dirtyFlushInFlight = null;
+    });
+    this.dirtyFlushInFlight = flush;
+    return flush;
+  }
+
+  private async flushDirtyThreadsOnce(): Promise<number> {
+    if (this.dirtyThreads.size === 0 || !this.threadListFn) return 0;
+
+    const dirtyIds = [...this.dirtyThreads];
+    this.dirtyThreads.clear();
+
+    let threads: ThreadSnapshot[];
+    try {
+      threads = await this.threadListFn();
+    } catch {
+      for (const threadId of dirtyIds) this.dirtyThreads.add(threadId);
+      return 0;
+    }
+
+    const threadMap = new Map(threads.map((t) => [t.id, t]));
+    const dirtySnapshots = dirtyIds
+      .map((id) => threadMap.get(id))
+      .filter((thread): thread is ThreadSnapshot => thread !== undefined);
+    try {
+      const documentsToEmbed = await this.upsertDirtyThreadDocuments(dirtySnapshots);
+
+      // Lexical message recall must be available for the entire dirty batch before
+      // any document embedding can wait on a provider. Vectors remain accelerators.
+      if (dirtySnapshots.length > 0) await this.indexPassages(dirtySnapshots);
+      await this.embedDirtyThreadDocuments(documentsToEmbed);
+      if (dirtySnapshots.length > 0) {
+        await this.embedMissingPassages(dirtySnapshots.map((t) => `thread-${t.id}`));
+      }
+      return documentsToEmbed.length;
+    } catch (error) {
+      // A batch may already be committed. Idempotent retry must still visit the
+      // remaining messages/threads, preserving marks that arrived during flush.
+      for (const threadId of dirtyIds) this.dirtyThreads.add(threadId);
+      throw error;
+    }
+  }
+
+  private async upsertDirtyThreadDocuments(threads: ThreadSnapshot[]): Promise<EvidenceItem[]> {
+    const items: EvidenceItem[] = [];
+    for (const thread of threads) {
+      const suppressed = [...this.suppressedMessageIds(thread.id)].sort();
+      const item = await this.buildThreadEvidenceItem(thread, new Set(suppressed));
+      const anchor = item.anchor;
+
+      const existing = await this.store.getByAnchor(anchor);
+      if (existing?.sourceHash === item.sourceHash) continue; // unchanged
+
+      if (!(await this.writeThreadDocument(thread.id, item, existing?.sourceHash ?? null, suppressed))) continue;
+      this.pendingDocumentVectorAnchors.add(anchor);
+      items.push(item);
+    }
+    return items;
+  }
+
+  private async embedDirtyThreadDocuments(items: EvidenceItem[]): Promise<void> {
+    const deps = this.embedDeps;
+    if (!deps?.embedding.isReady()) return;
+    for (const item of items) {
+      try {
+        const stored = await this.embedCurrentDocument(item.anchor);
+        if (!stored) this.markThreadDirty(item.anchor.slice('thread-'.length));
+      } catch {
+        // Keep the pending source stamp for a later vector retry.
+      }
+    }
+  }
+
+  /** F209 Phase A: embed newly indexed raw passages without blocking lexical recall. */
+  private async embedMissingPassages(
+    docAnchors?: string[],
+    observation?: PassageWarmupDiagnostics,
+    /** Start after this walk's watermark, looking first at the rows it could not embed. */
+    resume?: Pick<PassageWalk, 'watermark' | 'recheckIds'>,
+  ): Promise<void> {
+    const deps = this.embedDeps;
+    const passageVectors = deps?.passageVectorStore;
+    if (!passageVectors) {
+      observation?.stop('retired', 'no-dependencies');
+      return;
+    }
+
+    try {
+      await deps.embedding.reprobeIfNeeded();
+    } catch {
+      observation?.stop('rejected', 'probe-error');
+      return; // Optional vector work cannot fail a canonical dirty-thread flush.
+    }
+    const db = this.store.getDb();
+    const model = structuredClone(deps.embedding.getModelInfo());
+    const modelSignature = JSON.stringify(model);
+    let lastId = resume?.watermark ?? 0;
+    const recheck = [...(resume?.recheckIds ?? [])];
+    let consecutiveErrors = 0;
+
+    for (;;) {
+      // Resolved promises only yield to microtasks. Warm pages still need an
+      // actual I/O turn, and service deactivation must stop the remaining scan.
+      await yieldToIo();
+      if (this.embedDeps !== deps || !deps.embedding.isReady()) {
+        observation?.stop('retired', 'dependencies-unavailable');
+        return;
+      }
+      const kept = recheck.splice(0, PASSAGE_EMBED_SCAN_BATCH_SIZE);
+      let page: ReturnType<typeof readPassageEmbeddingPage>;
+      try {
+        page = kept.length
+          ? (readPassageEmbeddingPage(db, passageVectors, 0, PASSAGE_EMBED_SCAN_BATCH_SIZE, docAnchors, kept) ?? {
+              lastId,
+              metadataRows: 0,
+              passages: [],
+              skippedIds: [],
+            })
+          : readPassageEmbeddingPage(db, passageVectors, lastId, PASSAGE_EMBED_SCAN_BATCH_SIZE, docAnchors);
+      } catch {
+        observation?.stop('rejected', 'metadata-read-error');
+        // Structural read errors cannot be repaired by scanning the next page.
+        return;
+      }
+      if (!page) {
+        if (observation) observation.scanExhausted = true;
+        return;
+      }
+      if (!kept.length) lastId = page.lastId;
+      if (observation) {
+        observation.pagesRead++;
+        observation.metadataRows += page.metadataRows;
+        observation.missingBodies += page.passages.length;
+        observation.lastScannedId = lastId;
+        for (const id of page.skippedIds) observation.skippedIds.add(id);
+      }
+
+      try {
+        await embedPassages({
+          passages: page.passages,
+          embedding: deps.embedding,
+          passageVectorStore: passageVectors,
+          commitBatch: async (batch, vectors) => {
+            if (observation) observation.returnedBatches++;
+            const isCurrent = () =>
+              this.embedDeps === deps &&
+              deps.embedding.isReady() &&
+              JSON.stringify(deps.embedding.getModelInfo()) === modelSignature;
+            const candidates = batch.flatMap((row, i) =>
+              row.sourceSnapshot ? [{ source: row.sourceSnapshot, vector: vectors[i], target: passageVectors }] : [],
+            );
+            const results = await commitStoreVectors(this.store, model, candidates, isCurrent);
+            if (observation) {
+              const committed = results.filter(Boolean).length;
+              observation.committedVectors += committed;
+              observation.sourceChanged += batch.length - committed;
+              if (!isCurrent()) observation.stop('retired', 'dependencies-changed');
+            }
+          },
+        });
+        consecutiveErrors = 0;
+      } catch {
+        // Batch-level fail-open: skip this batch, continue with the next.
+        // passage_fts remains canonical — vectors are an accelerator.
+        consecutiveErrors++;
+        if (observation) observation.batchFailures++;
+        if (consecutiveErrors >= 3) {
+          observation?.stop('rejected', 'consecutive-batch-errors');
+          // 3 consecutive batch failures → embedding service likely down, stop gracefully
+          return;
+        }
+      }
+    }
+  }
+
+  /**
+   * E-3: Index thread messages as passages in evidence_passages table.
+   * For each thread, fetches messages via messageListFn and upserts into evidence_passages.
+   */
+  private async indexPassages(threads: ThreadSnapshot[], signal?: AbortSignal): Promise<void> {
+    if (!this.messageListFn) return;
+    const db = this.store.getDb();
+    for (const thread of threads) {
+      await yieldToIo(undefined, { signal });
+      let messages: StoredMessageSnapshot[];
+      try {
+        messages = await this.messageListFn(thread.id, 2000);
+      } catch {
+        signal?.throwIfAborted();
+        continue;
+      }
+
+      for (let offset = 0; offset < messages.length; offset += PASSAGE_WRITE_BATCH_SIZE) {
+        const passages = messages.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE).flatMap((msg, i) => {
+          const content = buildSearchableMessageContent(msg);
+          return content
+            ? [
+                {
+                  id: 'msg-' + msg.id,
+                  content,
+                  speaker: msg.catId ?? 'user',
+                  position: offset + i,
+                  createdAt: new Date(msg.timestamp).toISOString(),
+                },
+              ]
+            : [];
+        });
+        if (!passages.length) continue;
+        const input = { kind: 'messages' as const, threadId: thread.id, passages };
+        if (this.threadWriter) await this.threadWriter(input, signal);
+        else
+          await this.store.runCheckpointedBatch(() =>
+            db.transaction(() => {
+              signal?.throwIfAborted();
+              return writeThreadPassages(db, input, createVectorInvalidator(db, 'passage_vectors'));
+            })(),
+          );
+      }
+      // Passage triggers persist this marker in the same transaction as the
+      // source rows. Maintenance can reject after commit; unchanged retry must
+      // still finish the publication (startup consumes the same durable queue).
+      const docAnchor = `thread-${thread.id}`;
+      const pending = db.prepare('SELECT 1 FROM entity_mention_pending_docs WHERE doc_anchor = ?').get(docAnchor);
+      if (pending) {
+        if (this.threadWriter) await this.threadWriter({ kind: 'mentions', threadId: thread.id }, signal);
+        else await this.store.refreshEntityMentions([docAnchor]);
+      }
+    }
+  }
+
+  /**
+   * Phase I (AC-I1): Backfill passages from JSONL transcript events.
+   * Reads events.jsonl files, aggregates text chunks per invocationId,
+   * and inserts as passages with INSERT OR IGNORE (idempotent).
+   * Returns count of newly added passages.
+   */
+  async backfillPassagesFromTranscript(threadId: string, signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
+    if (!this.transcriptDataDir) return 0;
+    const db = this.store.getDb();
+    const threadDir = join(this.transcriptDataDir, 'threads', threadId);
+
+    let catDirs: string[];
+    try {
+      catDirs = readdirSync(threadDir).filter((e) => !e.startsWith('.'));
+    } catch {
+      return 0;
+    }
+
+    let added = 0;
+    let position =
+      10000 +
+      (
+        db
+          .prepare(
+            "SELECT COALESCE(MAX(position) - 9999, 0) AS count FROM evidence_passages WHERE doc_anchor = ? AND passage_id LIKE 'transcript-%'",
+          )
+          .get(`thread-${threadId}`) as { count: number }
+      ).count;
+    const exists = db.prepare('SELECT 1 FROM evidence_passages WHERE doc_anchor=? AND passage_id=?');
+    const checkpointRead = db.prepare('SELECT fingerprint FROM transcript_backfill_files WHERE file_path = ?');
+    const completedFiles: [path: string, fingerprint: string][] = [];
+
+    for (const catId of catDirs) {
+      signal?.throwIfAborted();
+      const sessionsDir = join(threadDir, catId, 'sessions');
+      let sessionDirs: string[];
+      try {
+        sessionDirs = readdirSync(sessionsDir).filter((e) => !e.startsWith('.'));
+      } catch {
+        signal?.throwIfAborted();
+        continue;
+      }
+
+      for (const sessionId of sessionDirs) {
+        signal?.throwIfAborted();
+        const eventsPath = join(sessionsDir, sessionId, 'events.jsonl');
+        const checkpointPath = `${threadId}/${catId}/${sessionId}/events.jsonl`;
+        let fingerprint: string;
+        try {
+          const stat = statSync(eventsPath);
+          fingerprint = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+        } catch {
+          continue;
+        }
+        const checkpoint = checkpointRead.get(checkpointPath) as { fingerprint: string } | undefined;
+        if (checkpoint?.fingerprint === fingerprint) continue;
+
+        // Accumulate text chunks by invocationId
+        const invocationTexts = new Map<string, { text: string; t: number; catId: string }>();
+
+        try {
+          const lines = createInterface({
+            input: createReadStream(eventsPath, { encoding: 'utf-8', signal }),
+            crlfDelay: Infinity,
+          });
+          for await (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const evt = JSON.parse(line);
+              if (evt.event?.type === 'text' && typeof evt.event?.content === 'string') {
+                const invId = evt.invocationId ?? `${sessionId}-noninv`;
+                const existing = invocationTexts.get(invId);
+                if (existing) {
+                  existing.text += evt.event.content;
+                } else {
+                  invocationTexts.set(invId, {
+                    text: evt.event.content,
+                    catId: evt.catId ?? catId,
+                    t: evt.t,
+                  });
+                }
+              }
+            } catch {
+              /* skip malformed lines */
+            }
+          }
+        } catch {
+          continue;
+        }
+
+        const passages = [...invocationTexts].flatMap(([invId, data]) => {
+          const timestamp = new Date(data.t);
+          const id = 'transcript-' + invId;
+          if (!data.text.trim() || Number.isNaN(timestamp.getTime()) || exists.get('thread-' + threadId, id)) return [];
+          return [
+            {
+              id,
+              content: data.text,
+              speaker: data.catId,
+              position: position++,
+              createdAt: timestamp.toISOString(),
+            },
+          ];
+        });
+        for (let offset = 0; offset < passages.length; offset += PASSAGE_WRITE_BATCH_SIZE) {
+          signal?.throwIfAborted();
+          const input = {
+            kind: 'transcript' as const,
+            threadId,
+            passages: passages.slice(offset, offset + PASSAGE_WRITE_BATCH_SIZE),
+          };
+          added += this.threadWriter
+            ? await this.threadWriter(input, signal)
+            : await this.store.runCheckpointedBatch(() =>
+                db.transaction(() => {
+                  signal?.throwIfAborted();
+                  return writeThreadPassages(db, input, () => {});
+                })(),
+              );
+        }
+        completedFiles.push([checkpointPath, fingerprint]);
+        if (completedFiles.length % 16 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+    if (completedFiles.length > 0) {
+      if (this.threadWriter) {
+        await this.threadWriter({ kind: 'mentions', threadId }, signal);
+        await this.threadWriter({ kind: 'checkpoint', threadId, files: completedFiles }, signal);
+      } else {
+        await this.store.refreshEntityMentions(['thread-' + threadId]);
+        await this.store.runExclusive(() =>
+          db.transaction(() => {
+            const put = db.prepare(
+              'INSERT OR REPLACE INTO transcript_backfill_files (file_path, fingerprint) VALUES (?, ?)',
+            );
+            for (const file of completedFiles) put.run(...file);
+          })(),
+        );
+      }
+    }
+    return added;
+  }
+}

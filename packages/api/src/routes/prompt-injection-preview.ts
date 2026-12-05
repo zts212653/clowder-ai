@@ -17,6 +17,10 @@ import { loadCatConfig, toAllCatConfigs } from '../config/cat-config-loader.js';
 import { resolveDefaultClaudeMcpServerPath } from '../domains/cats/services/agents/providers/ClaudeAgentService.js';
 import { isKimiNativeL0ChannelAvailable } from '../domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { compileL0ViaSubprocess } from '../domains/cats/services/agents/providers/l0-compiler.js';
+import {
+  captureInvocationL0Input,
+  type OpeningCapsuleReader,
+} from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
 import {
   buildStaticIdentity,
@@ -41,7 +45,10 @@ function isNativeL0Client(clientId: string): boolean {
   return false;
 }
 
-export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
+export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsule?: OpeningCapsuleReader }> = async (
+  app,
+  opts,
+) => {
   const packStoreDir = join(findMonorepoRoot(), '.cat-cafe', 'packs');
   const packStore = new PackStore(packStoreDir);
 
@@ -76,9 +83,11 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
       // For non-native: show S-segment view from buildStaticIdentity
       let systemPromptContent = compiled;
       let nativePackContext = '';
-      if (isNativeL0) {
+      if (isNativeL0 && catConfig) {
         try {
-          systemPromptContent = await compileL0ViaSubprocess({ catId, userId });
+          const openingCapsule = (await opts.readOpeningCapsule?.(userId)) ?? null;
+          const frozenInput = captureInvocationL0Input({ catId, catConfig, userId, openingCapsule });
+          systemPromptContent = await compileL0ViaSubprocess({ catId, userId, frozenInput });
           nativePackContext = buildStaticIdentityPackOnly(catId as CatId, { packBlocks });
         } catch (e) {
           const nativeL0CompileError = e instanceof Error ? e.message : String(e);

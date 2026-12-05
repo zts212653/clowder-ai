@@ -15,6 +15,7 @@ export { createMemoryServices } from './factory.js';
 export { GenericRepoScanner } from './GenericRepoScanner.js';
 export { GlobalIndexBuilder } from './GlobalIndexBuilder.js';
 export type { MessageListFn, StoredMessageSnapshot } from './IndexBuilder.js';
+// Standalone fixture compiler. Hosted indexing is obtained through createMemoryServices.
 export { IndexBuilder } from './IndexBuilder.js';
 // Interfaces + types
 export type {

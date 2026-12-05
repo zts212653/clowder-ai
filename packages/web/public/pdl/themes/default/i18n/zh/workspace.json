@@ -1890,6 +1890,7 @@
     "sortTaste": "偏好排序",
     "sortRecent": "最近记录",
     "sortHits": "检索命中最多",
+    "tasteNotPublished": "还没有已发布的偏好。",
     "eventsError": "暂时读不到事件。",
     "loadMore": "读取更多",
     "confirmSentence": "确认这句",

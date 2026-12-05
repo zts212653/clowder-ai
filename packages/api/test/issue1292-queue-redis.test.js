@@ -3,12 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { createRedisClient } from '@cat-cafe/shared/utils';
+import Database from 'better-sqlite3';
 import Fastify from 'fastify';
 import { getRoster } from '../dist/config/cat-config-loader.js';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { RedisQueueLedgerStore } from '../dist/domains/cats/services/agents/invocation/queue-ledger/RedisQueueLedgerStore.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { COMMITTED_MESSAGE_MEMORY_EVENTS } from '../dist/domains/memory/committed-message-memory-event.js';
+import { MemoryEventOutbox } from '../dist/domains/memory/memory-event-outbox.js';
 import { messagesRoutes } from '../dist/routes/messages.js';
 import { ownedRedisFixture } from './helpers/owned-redis-fixture.js';
 import { assertRedisIsolationOrThrow } from './helpers/redis-test-helpers.js';
@@ -26,6 +29,73 @@ async function fixture(t) {
   const ledger = new RedisQueueLedgerStore(redis);
   return { ...successorFixture(t, {}, ledger), redis };
 }
+
+test('Redis message acknowledgement survives a stopped event consumer and HTTP replay', async (t) => {
+  const h = await fixture(t);
+  const messages = new RedisMessageStore(h.redis, { ttlSeconds: 0 });
+  const request = {
+    method: 'POST',
+    url: '/api/messages',
+    headers: { 'x-cat-cafe-user': 'owner' },
+    payload: {
+      threadId: h.threadId,
+      content: '@opus-5 星星罐子',
+      confirmedTargetCats: ['opus-5'],
+      idempotencyKey: randomUUID(),
+    },
+  };
+  let messageId;
+  for (const attempt of ['first', 'replay']) {
+    const queue = new InvocationQueue(new RedisQueueLedgerStore(h.redis), {
+      resolveTargets: (...args) => h.router.resolveSendTargets(...args),
+      resolvePreResolvedTargets: (...args) => h.router.resolveAdmissionTargets(...args),
+    });
+    const app = Fastify();
+    try {
+      await app.register(messagesRoutes, {
+        registry: new InvocationRegistry(),
+        router: h.router,
+        messageStore: messages,
+        threadStore: h.threads,
+        invocationQueue: queue,
+        atomicMemoryEvents: true,
+        onMagicWordDetected: () => assert.fail('the SQLite intent callback cannot cover a Redis commit'),
+        socketManager: { broadcastAgentMessage() {}, broadcastToRoom() {}, emitToUser() {} },
+      });
+      const response = await app.inject(request);
+      assert.equal(response.statusCode, 202, `${attempt}: ${response.body}`);
+      messageId ??= response.json().userMessageId;
+      assert.equal(response.json().userMessageId, messageId);
+      const pending = await h.redis.zrange(COMMITTED_MESSAGE_MEMORY_EVENTS, 0, -1);
+      assert.equal(pending.length, 1);
+      assert.deepEqual(JSON.parse(pending[0]), {
+        owner: 'owner',
+        threadId: h.threadId,
+        messageId,
+        catId: 'opus-5',
+        timestamp: (await messages.getById(messageId)).timestamp,
+        words: ['星星罐子'],
+      });
+    } finally {
+      await app.close();
+    }
+  }
+  const db = new Database(':memory:');
+  const deliveries = [];
+  const errors = [];
+  const outbox = new MemoryEventOutbox(db, (error) => errors.push(error), h.redis);
+  try {
+    outbox.start(async (intent) => deliveries.push(intent));
+    await outbox.flush();
+    assert.deepEqual(errors, []);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].event.messageId, messageId);
+    assert.equal(await h.redis.zcard(COMMITTED_MESSAGE_MEMORY_EVENTS), 0);
+  } finally {
+    await outbox.close();
+    db.close();
+  }
+});
 
 test('Redis private receipt survives partial and full retirement, changed config and reopen', async (t) => {
   const h = await fixture(t);
