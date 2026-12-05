@@ -1,23 +1,66 @@
 import { createHash } from 'node:crypto';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { extractFrontmatter, extractSupersedes } from './CatCafeScanner.js';
 import type { CollectionManifest } from './collection-types.js';
 import { embedIndexedItems } from './embed-utils.js';
-import type { EvidenceItem, IEmbeddingService, RepoScanner, ScannedEvidence } from './interfaces.js';
+import type {
+  EvidenceItem,
+  IEmbeddingService,
+  IncrementalUpdateResult,
+  RepoScanner,
+  ScannedEvidence,
+} from './interfaces.js';
+import { passageVectorKey } from './PassageVectorStore.js';
 import type { SecretFinding } from './SecretScanner.js';
 import { SecretScanner } from './SecretScanner.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import type { VectorStore } from './VectorStore.js';
+import { createVectorInvalidator } from './vector-invalidation.js';
+
+function normalizeCollectionSourcePath(sourcePath: string | null | undefined): string | null {
+  return sourcePath ? sourcePath.replaceAll('\\', '/') : null;
+}
+
+function isSameCollectionSourcePath(a: string | null | undefined, b: string | null | undefined): boolean {
+  return normalizeCollectionSourcePath(a) === normalizeCollectionSourcePath(b);
+}
 
 export interface CollectionRebuildResult {
   indexed: number;
   skipped: number;
   blocked: boolean;
   secretFindings: SecretFinding[];
+  rejectedAnchors?: string[];
 }
 
 export interface CollectionEmbedDeps {
   getEmbeddingService: () => IEmbeddingService | undefined;
   vectorStore: VectorStore;
+}
+
+export interface CollectionIndexBuilderOptions {
+  /**
+   * When `true` (external collections), `rebuild()` rejects secret-bearing documents
+   * individually so legal sibling documents remain indexed and usable, blocking the
+   * whole collection only when zero clean documents remain. Defaults to `false` so
+   * non-external / generic callers retain collection-wide fail-closed policy (AC-C1/P1-A).
+   */
+  perDocumentSecretRejection?: boolean;
+}
+
+export class CollectionSecretRejectionError extends Error {
+  readonly code = 'COLLECTION_SECRET_REJECTED';
+
+  constructor(
+    readonly collectionId: string,
+    readonly rejectedAnchors: string[],
+    readonly secretFindings: SecretFinding[],
+  ) {
+    super(
+      `Collection ${collectionId} incremental update rejected ${rejectedAnchors.length} document(s) by SecretScanner (${secretFindings.length} finding(s))`,
+    );
+    this.name = 'CollectionSecretRejectionError';
+  }
 }
 
 function createLiveEmbeddingCapability(getEmbeddingService: () => IEmbeddingService | undefined): IEmbeddingService {
@@ -42,6 +85,8 @@ function createLiveEmbeddingCapability(getEmbeddingService: () => IEmbeddingServ
 }
 
 export class CollectionIndexBuilder {
+  private readonly perDocumentSecretRejection: boolean;
+
   constructor(
     private readonly store: SqliteEvidenceStore,
     private readonly manifest: CollectionManifest,
@@ -49,30 +94,94 @@ export class CollectionIndexBuilder {
     private readonly embedDeps?:
       | CollectionEmbedDeps
       | (() => CollectionEmbedDeps | undefined | Promise<CollectionEmbedDeps | undefined>),
+    options?: CollectionIndexBuilderOptions,
   ) {
     this.store.setSourceRoot(this.manifest.root, this.manifest.id);
+    this.perDocumentSecretRejection = options?.perDocumentSecretRejection === true;
+  }
+
+  private async screenRebuildDocuments(results: ScannedEvidence[]): Promise<{
+    cleanResults: ScannedEvidence[];
+    rejectedAnchors: string[];
+    secretFindings: SecretFinding[];
+    blocked: boolean;
+  }> {
+    if (!this.perDocumentSecretRejection) {
+      const { findings } = SecretScanner.scanBatch(
+        results.map((r) => ({ path: r.item.sourcePath ?? r.item.anchor, content: r.rawContent })),
+      );
+      if (findings.length > 0) {
+        await this.purgeCollection();
+        return { cleanResults: [], rejectedAnchors: [], secretFindings: findings, blocked: true };
+      }
+      return { cleanResults: results, rejectedAnchors: [], secretFindings: [], blocked: false };
+    }
+
+    return this.screenPerDocumentRebuild(results);
+  }
+
+  private async screenPerDocumentRebuild(results: ScannedEvidence[]): Promise<{
+    cleanResults: ScannedEvidence[];
+    rejectedAnchors: string[];
+    secretFindings: SecretFinding[];
+    blocked: boolean;
+  }> {
+    const cleanResults: ScannedEvidence[] = [];
+    const rejectedAnchors: string[] = [];
+    const secretFindings: SecretFinding[] = [];
+    const purgedAnchors = new Set<string>();
+
+    for (const entry of results) {
+      const { findings } = SecretScanner.scanBatch([
+        { path: entry.item.sourcePath ?? entry.item.anchor, content: entry.rawContent },
+      ]);
+      if (findings.length === 0) {
+        cleanResults.push(entry);
+        continue;
+      }
+      rejectedAnchors.push(entry.item.anchor);
+      secretFindings.push(...findings);
+      this.collectPriorAndCurrentAnchors(purgedAnchors, entry.item.anchor, entry.item.sourcePath);
+    }
+
+    await this.purgeAnchors(purgedAnchors);
+    if (rejectedAnchors.length > 0 && cleanResults.length === 0) {
+      await this.purgeCollection();
+      return { cleanResults: [], rejectedAnchors, secretFindings, blocked: true };
+    }
+    return { cleanResults, rejectedAnchors, secretFindings, blocked: false };
   }
 
   async rebuild(options?: { force?: boolean }): Promise<CollectionRebuildResult> {
     const force = options?.force ?? false;
     const results = this.scanner.discover(this.manifest.root);
 
-    const { findings } = SecretScanner.scanBatch(
-      results.map((r) => ({ path: r.item.sourcePath ?? r.item.anchor, content: r.rawContent })),
-    );
-
-    if (findings.length > 0) {
-      await this.purgeCollection();
-      return { indexed: 0, skipped: 0, blocked: true, secretFindings: findings };
+    const screened = await this.screenRebuildDocuments(results);
+    if (screened.blocked) {
+      return {
+        indexed: 0,
+        skipped: 0,
+        blocked: true,
+        secretFindings: screened.secretFindings,
+        ...(screened.rejectedAnchors.length > 0 ? { rejectedAnchors: screened.rejectedAnchors } : {}),
+      };
     }
 
-    const { indexed, skipped, indexedItems } = await this.indexResults(results, force);
-    await this.replaceFrontmatterSupersedesEdges(results);
+    const { indexed, skipped, indexedItems } = await this.indexResults(screened.cleanResults, force);
+    await this.replaceFrontmatterSupersedesEdges(screened.cleanResults);
+
+    const buildResult = (): CollectionRebuildResult => ({
+      indexed,
+      skipped,
+      blocked: false,
+      secretFindings: screened.secretFindings,
+      ...(screened.rejectedAnchors.length > 0 ? { rejectedAnchors: screened.rejectedAnchors } : {}),
+    });
 
     if (this.embedDeps) {
       try {
         const deps = typeof this.embedDeps === 'function' ? await this.embedDeps() : this.embedDeps;
-        if (!deps) return { indexed, skipped, blocked: false, secretFindings: [] };
+        if (!deps) return buildResult();
         const { getEmbeddingService, vectorStore } = deps;
         const embedding = createLiveEmbeddingCapability(getEmbeddingService);
         const store = this.store;
@@ -97,18 +206,76 @@ export class CollectionIndexBuilder {
       }
     }
 
-    return { indexed, skipped, blocked: false, secretFindings: [] };
+    return buildResult();
   }
 
-  async incrementalUpdate(changedPaths: string[]): Promise<void> {
-    const now = new Date().toISOString();
-    for (const filePath of changedPaths) {
-      if (!('parseSingle' in this.scanner && typeof this.scanner.parseSingle === 'function')) continue;
-      const scanned = (this.scanner as { parseSingle(f: string, r: string): ScannedEvidence | null }).parseSingle(
-        filePath,
-        this.manifest.root,
+  async incrementalUpdate(changedPaths: string[]): Promise<IncrementalUpdateResult> {
+    if (!('parseSingle' in this.scanner && typeof this.scanner.parseSingle === 'function')) {
+      return { indexedPaths: [], declinedPaths: changedPaths.map((p) => resolve(p)) };
+    }
+    const parseSingle = (
+      this.scanner as { parseSingle(f: string, r: string): ScannedEvidence | null }
+    ).parseSingle.bind(this.scanner);
+
+    const partitioned = this.partitionIncrementalBatch(changedPaths, parseSingle);
+    await this.purgeAnchors(partitioned.anchorsToPurge);
+
+    const indexedPaths = await this.upsertIncrementalEntries(partitioned.cleanEntries);
+    if (partitioned.rejectedAnchors.length > 0) {
+      throw new CollectionSecretRejectionError(
+        this.manifest.id,
+        partitioned.rejectedAnchors,
+        partitioned.rejectedFindings,
       );
-      if (!scanned) continue;
+    }
+
+    return { indexedPaths, declinedPaths: partitioned.declinedPaths };
+  }
+
+  private partitionIncrementalBatch(
+    changedPaths: string[],
+    parseSingle: (filePath: string, root: string) => ScannedEvidence | null,
+  ) {
+    const declinedPaths: string[] = [];
+    const rejectedAnchors: string[] = [];
+    const rejectedFindings: SecretFinding[] = [];
+    const anchorsToPurge = new Set<string>();
+    const cleanEntries: Array<{ absPath: string; scanned: ScannedEvidence }> = [];
+
+    for (const filePath of changedPaths) {
+      const absPath = resolve(filePath);
+      const relPath = this.relativeSourcePath(absPath);
+      const scanned = parseSingle(filePath, this.manifest.root);
+      if (!scanned) {
+        declinedPaths.push(absPath);
+        this.collectPriorAnchorsForPath(anchorsToPurge, relPath);
+        continue;
+      }
+
+      const sourcePathKey = scanned.item.sourcePath ?? relPath ?? undefined;
+      const { findings } = SecretScanner.scanBatch([
+        { path: scanned.item.sourcePath ?? scanned.item.anchor, content: scanned.rawContent },
+      ]);
+      if (findings.length > 0) {
+        rejectedAnchors.push(scanned.item.anchor);
+        rejectedFindings.push(...findings);
+        this.collectPriorAndCurrentAnchors(anchorsToPurge, scanned.item.anchor, sourcePathKey);
+        continue;
+      }
+
+      this.collectRenamedPriorAnchors(anchorsToPurge, scanned.item.anchor, sourcePathKey);
+      cleanEntries.push({ absPath, scanned });
+    }
+
+    return { declinedPaths, rejectedAnchors, rejectedFindings, anchorsToPurge, cleanEntries };
+  }
+
+  private async upsertIncrementalEntries(
+    cleanEntries: Array<{ absPath: string; scanned: ScannedEvidence }>,
+  ): Promise<string[]> {
+    const now = new Date().toISOString();
+    const indexedPaths: string[] = [];
+    for (const { absPath, scanned } of cleanEntries) {
       const hash = createHash('sha256').update(scanned.rawContent).digest('hex');
       const item: EvidenceItem = {
         ...scanned.item,
@@ -116,9 +283,108 @@ export class CollectionIndexBuilder {
         updatedAt: now,
         authority: this.manifest.reviewPolicy.authorityCeiling,
       };
+      const existing = await this.store.getByAnchor(item.anchor);
+      await this.prepareCleanAnchorWrite(existing, item);
       await this.store.upsert([item]);
       await this.refreshFrontmatterSupersedesEdges(item.anchor, scanned.rawContent);
+      indexedPaths.push(absPath);
     }
+    return indexedPaths;
+  }
+
+  private collectPriorAnchorsForPath(target: Set<string>, relPath: string | null | undefined): void {
+    if (!relPath) return;
+    for (const priorAnchor of this.findExistingAnchorsForSourcePath(relPath)) {
+      target.add(priorAnchor);
+    }
+  }
+
+  private collectPriorAndCurrentAnchors(target: Set<string>, currentAnchor: string, relPath: string | undefined): void {
+    target.add(currentAnchor);
+    this.collectPriorAnchorsForPath(target, relPath);
+  }
+
+  private collectRenamedPriorAnchors(target: Set<string>, currentAnchor: string, relPath: string | undefined): void {
+    if (!relPath) return;
+    for (const priorAnchor of this.findExistingAnchorsForSourcePath(relPath)) {
+      if (priorAnchor !== currentAnchor) target.add(priorAnchor);
+    }
+  }
+
+  private async purgeAnchors(anchorsToPurge: Iterable<string>): Promise<void> {
+    for (const anchor of anchorsToPurge) {
+      await this.purgeAnchorAndEdges(anchor);
+    }
+  }
+
+  private canSkipUnchangedItem(
+    existing: EvidenceItem | null,
+    incomingSourcePath: string | undefined,
+    hash: string,
+    force: boolean,
+  ): boolean {
+    return (
+      !force &&
+      existing != null &&
+      isSameCollectionSourcePath(existing.sourcePath, incomingSourcePath) &&
+      existing.sourceHash === hash &&
+      existing.authority === this.manifest.reviewPolicy.authorityCeiling
+    );
+  }
+
+  private async prepareCleanAnchorWrite(existing: EvidenceItem | null, item: EvidenceItem): Promise<void> {
+    if (!existing) return;
+    if (!isSameCollectionSourcePath(existing.sourcePath, item.sourcePath)) {
+      await this.purgeAnchorAndEdges(item.anchor);
+      return;
+    }
+    if (existing.sourceHash !== item.sourceHash) {
+      await this.clearDerivedArtifactsForAnchor(item.anchor);
+    }
+  }
+
+  private async clearDerivedArtifactsForAnchor(anchor: string): Promise<void> {
+    await this.store.runExclusive(() => {
+      const db = this.store.getDb();
+      const invalidateDocument = createVectorInvalidator(db, 'evidence_vectors');
+      const invalidatePassage = createVectorInvalidator(db, 'passage_vectors');
+      db.transaction(() => {
+        if (!anchor.startsWith('thread-')) {
+          const passages = db
+            .prepare('SELECT passage_id AS passageId FROM evidence_passages WHERE doc_anchor = ?')
+            .all(anchor) as Array<{ passageId: string }>;
+          for (const passage of passages) {
+            invalidatePassage(passageVectorKey(anchor, passage.passageId));
+          }
+          db.prepare('DELETE FROM evidence_passages WHERE doc_anchor = ?').run(anchor);
+        }
+        invalidateDocument(anchor);
+      })();
+    });
+  }
+
+  private relativeSourcePath(absFilePath: string): string | null {
+    const boundRoot = resolve(this.manifest.root);
+    const rel = relative(boundRoot, absFilePath);
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+    return rel;
+  }
+
+  private findExistingAnchorsForSourcePath(relPath: string): string[] {
+    if (!relPath) return [];
+    const prefix = `${this.manifest.id}:`;
+    const posixRel = relPath.replaceAll('\\', '/');
+    const winRel = relPath.replaceAll('/', '\\');
+    const rows = this.store
+      .getDb()
+      .prepare('SELECT anchor FROM evidence_docs WHERE anchor LIKE ? AND source_path IN (?, ?)')
+      .all(`${prefix}%`, posixRel, winRel) as Array<{ anchor: string }>;
+    return rows.map((row) => row.anchor);
+  }
+
+  private async purgeAnchorAndEdges(anchor: string): Promise<void> {
+    await this.store.deleteByAnchor(anchor);
+    await this.deleteFrontmatterSupersedesEdges(anchor);
   }
 
   private async indexResults(results: ScannedEvidence[], force: boolean) {
@@ -132,13 +398,11 @@ export class CollectionIndexBuilder {
       const hash = createHash('sha256').update(result.rawContent).digest('hex');
       const anchor = result.item.anchor;
       currentAnchors.add(anchor);
+      const existing = await this.store.getByAnchor(anchor);
 
-      if (!force) {
-        const existing = await this.store.getByAnchor(anchor);
-        if (existing?.sourceHash === hash && existing.authority === this.manifest.reviewPolicy.authorityCeiling) {
-          skipped++;
-          continue;
-        }
+      if (this.canSkipUnchangedItem(existing, result.item.sourcePath, hash, force)) {
+        skipped++;
+        continue;
       }
 
       const item: EvidenceItem = {
@@ -147,6 +411,7 @@ export class CollectionIndexBuilder {
         updatedAt: now,
         authority: this.manifest.reviewPolicy.authorityCeiling,
       };
+      await this.prepareCleanAnchorWrite(existing, item);
       await this.store.upsert([item]);
       indexedItems.push(item);
       indexed++;
