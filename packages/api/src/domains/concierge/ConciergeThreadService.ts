@@ -18,11 +18,20 @@
 
 import type { CatId } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
+import {
+  awaitStoreRead,
+  type StoreReadOptions,
+  throwIfStoreReadAborted,
+} from '../cats/services/stores/ports/StoreReadOptions.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
 import type { ReadCompanionSettings } from './companion-settings.js';
 import { ConciergeKeys } from './concierge-keys.js';
 
 export const CONCIERGE_THREAD_TITLE = '猫猫球 · 伴随对话';
+
+function isGeneratedTitle(userId: string, title: string | null): boolean {
+  return !title?.trim() || title === `前台猫·${userId}`;
+}
 
 // ---------------------------------------------------------------------------
 // Service
@@ -169,25 +178,31 @@ export class ConciergeThreadService {
    * Returns null if the thread has not been created yet or was deleted. A
    * generated title or missing kind may be repaired, but no thread is created.
    */
-  async findThreadId(userId: string, options: { repairMetadata?: boolean } = {}): Promise<string | null> {
-    const stored = await this.getStoredThreadId(userId);
+  async findThreadId(
+    userId: string,
+    options: StoreReadOptions & { repairMetadata?: boolean } = {},
+  ): Promise<string | null> {
+    const stored = await this.getStoredThreadId(userId, options);
     if (!stored) return null;
-    const thread = await this.threadStore.get(stored);
+    const thread = await this.threadStore.get(stored, options);
     // Treat soft-deleted threads as not found — caller should not surface tombstoned threads
     if (!thread || thread.deletedAt) return null;
     if (options.repairMetadata !== false) {
+      throwIfStoreReadAborted(options);
       if (thread.threadKind !== 'concierge') await this.threadStore.updateThreadKind(stored, 'concierge');
-      await this.repairGeneratedTitle(userId, stored);
+      if (isGeneratedTitle(userId, thread.title)) await this.repairGeneratedTitle(userId, stored, options);
     }
     return stored;
   }
 
-  private async repairGeneratedTitle(userId: string, threadId: string): Promise<void> {
-    const current = await this.threadStore.get(threadId);
+  private async repairGeneratedTitle(userId: string, threadId: string, options?: StoreReadOptions): Promise<void> {
+    const current = await this.threadStore.get(threadId, options);
     // Blank and the former user-id template are generated states. Literal titles,
     // including a user-chosen "未命名对话", belong to the existing conversation.
-    if (current && (!current.title?.trim() || current.title === `前台猫·${userId}`))
+    if (current && isGeneratedTitle(userId, current.title)) {
+      throwIfStoreReadAborted(options);
       await this.threadStore.updateTitle(threadId, CONCIERGE_THREAD_TITLE);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -251,9 +266,10 @@ export class ConciergeThreadService {
     }
   }
 
-  private async getStoredThreadId(userId: string): Promise<string | null> {
+  private async getStoredThreadId(userId: string, options?: StoreReadOptions): Promise<string | null> {
+    throwIfStoreReadAborted(options);
     if (this.redis) {
-      return this.redis.get(ConciergeKeys.threadId(userId));
+      return awaitStoreRead(this.redis.get(ConciergeKeys.threadId(userId)), options);
     }
     return this.memIndex.get(userId) ?? null;
   }
