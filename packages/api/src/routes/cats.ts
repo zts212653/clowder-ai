@@ -2,6 +2,7 @@ import type { RedisClient } from '@cat-cafe/shared/utils';
 import { auditL0Budget } from '../domains/cats/services/context/l0-budget-audit.js';
 import type { MemberCanonService } from '../domains/collaborative-content/asset-canon/member-service.js';
 import { agyAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
+import { resolveMemberAgentProvider } from '../domains/plugin/declared/member-agent-provider-choice.js';
 import type { OfficialDshAdapter } from '../domains/plugin/declared/official-dsh-adapter.js';
 import { withTargetAliasMutation } from '../domains/plugin/manager/addressing/target-alias-mutation.js';
 import { isManagedDshDesktopAcpStartup } from './dsh-desktop-setup.js';
@@ -998,6 +999,7 @@ interface CatsRoutesOptions {
   onCatalogChanged?: (cats: Record<string, CatConfig>) => Promise<void> | void;
   resolveContextCapacitySnapshot?: (catId: CatId) => InvocationCapacitySnapshot | undefined;
   nativeRuntimeDiscovery?: typeof discoverNativeRuntimesWithReadiness;
+  isAgentProviderRegistered?: (ref: string) => boolean;
   dshAdapter?: () => OfficialDshAdapter;
   claudeAdapters?: Parameters<typeof registerRuntimeCatalogRoute>[1];
   resolveCarrierCapability?: (catId: CatId) => FreshnessCarrierCapability | undefined;
@@ -1171,6 +1173,14 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           error: error instanceof Error ? error.message : 'Creation conflict',
         });
       }
+      const chosen = resolveMemberAgentProvider({
+        clientId: body.clientId,
+        carrier: requestedCarrier,
+        requested: body.agentProvider === undefined && 'acp' in body ? body.acp?.agentProvider : body.agentProvider,
+        isRegistered: opts.isAgentProviderRegistered,
+        strict: process.platform === 'win32',
+      });
+      if (chosen.provider !== undefined) body.agentProvider = chosen.provider;
       let replayed = false;
       if (!receipt && (managedIdsBefore.has(body.catId) || catRegistry.tryGet(body.catId)))
         return reply.code(409).send({
@@ -1205,6 +1215,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         const createRuntimeCatSerialized = async (input: Parameters<typeof createRuntimeCat>[1]) => {
           const result = await withRuntimeCatMutationLock(projectRoot, () =>
             createOwnedRuntimeCat(projectRoot, { ...input, agentProvider: body.agentProvider }, receipt, async () => {
+              if (chosen.blocked) throw new MemberCreateConflict('此客户端接入方式需要已启用的匹配插件。');
               if (body.configurationSource !== 'native_tool' || !('acp' in body) || !body.acp) return;
               const acp = body.acp;
               if (
@@ -1655,8 +1666,20 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           }
         }
       }
+      const chosen = currentIdentityProtection || restoringBuiltinCloudIdentity
+        ? { provider: body.agentProvider }
+        : resolveMemberAgentProvider({
+            clientId: effectiveClient,
+            carrier: effectiveCarrier,
+            requested: body.agentProvider === undefined ? body.acp?.agentProvider : body.agentProvider,
+            current: currentCat,
+            isRegistered: opts.isAgentProviderRegistered,
+            strict: process.platform === 'win32',
+          });
+      if (chosen.blocked)
+        return reply.code(409).send({ code: 'agent_provider_unavailable', error: '此客户端接入方式需要已启用的匹配插件。' });
       const providerConfigTouched =
-        body.agentProvider !== undefined ||
+        chosen.provider !== undefined ||
         body.configurationSource !== undefined ||
         body.clientId !== undefined ||
         body.defaultModel !== undefined ||
@@ -1793,7 +1816,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
         const agyAcp = usesOfficialAgyAcp(
           effectiveClient,
           effectiveCarrier,
-          patchOrCurrent(body.agentProvider, currentCat.agentProvider),
+          patchOrCurrent(chosen.provider, currentCat.agentProvider),
           agyProfilePatch === undefined ? currentCat.agyProfile : agyProfilePatch,
         );
         const hasCommandArgsPatch = body.commandArgs !== undefined;
@@ -1848,7 +1871,7 @@ export const catsRoutes: FastifyPluginAsync<CatsRoutesOptions> = async (app, opt
           ...(body.mentionPatterns !== undefined ? { mentionPatterns: body.mentionPatterns } : {}),
           ...(body.env !== undefined ? { env: body.env === null ? null : effectiveEnvironment } : {}),
           ...(body.configurationSource !== undefined ? { configurationSource: body.configurationSource } : {}),
-          ...(body.agentProvider !== undefined ? { agentProvider: body.agentProvider } : {}),
+          ...(chosen.provider !== undefined ? { agentProvider: chosen.provider } : {}),
           ...(targetAccountRef !== undefined ? { accountRef: targetAccountRef } : {}),
           ...(body.accountBindingMode !== undefined ? { accountBindingMode: body.accountBindingMode } : {}),
           ...(canonicalContextWindow !== undefined ? { contextWindow: canonicalContextWindow } : {}),

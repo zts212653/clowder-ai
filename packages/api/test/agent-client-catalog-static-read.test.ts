@@ -111,7 +111,7 @@ test('16 unrelated archives stay below the browser deadline without executable s
   const response = await h.read();
   const elapsed = performance.now() - started;
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), { libraries: [] });
+  assert.deepEqual(response.json(), { libraries: [], windowsPluginOnlyRouting: process.platform === 'win32' });
   assert.equal(staged.mock.callCount(), 0, 'listing absent declarations must not prepare executable trees');
   assert.equal(scanned.mock.callCount(), 0, 'member configuration must not scan plugin archives');
   assert.ok(elapsed < 30_000, `catalog exceeded the real browser deadline: ${elapsed} ms`);
@@ -256,7 +256,7 @@ test('install/update/uninstall replace or remove the metadata source without a l
     supervisor: { start: async () => {}, stop: async () => {} },
   });
   await lifecycle.uninstall(instance.pluginInstanceId, instance.lifecycleRevision);
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json(), { libraries: [], windowsPluginOnlyRouting: process.platform === 'win32' });
   assert.equal(scanned.mock.callCount(), 0);
   assert.equal(staged.mock.callCount(), 0);
 });
@@ -264,7 +264,7 @@ test('install/update/uninstall replace or remove the metadata source without a l
 test('an empty plugin inventory supplies no prerequisite to ordinary manual ACP configuration', async (t) => {
   const h = await fixture(t, { count: 0 });
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json(), { libraries: [], windowsPluginOnlyRouting: process.platform === 'win32' });
   assert.equal(scanned.mock.callCount(), 0);
 });
 
@@ -288,5 +288,5 @@ test('historical Host builtin registrations never acquire an archive dependency 
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
   await recoverAgentClientMetadata({ inventory: h.store, packages: h.packages, onFailure: assert.fail });
   assert.equal(scanned.mock.callCount(), 0);
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json(), { libraries: [], windowsPluginOnlyRouting: process.platform === 'win32' });
 });

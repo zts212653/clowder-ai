@@ -23,6 +23,7 @@ import {
 } from '../domains/plugin/declared/agent-client-library.js';
 import { readDeclaration } from '../domains/plugin/declared/declared-agent-session-providers.js';
 import { resolvePackageFile } from '../domains/plugin/declared/declared-resource-paths.js';
+import { officialV1MemberAdapter } from '../domains/plugin/declared/member-agent-provider-choice.js';
 import type { VerifiedPluginPackageLocator } from '../domains/plugin/external-runtime/types.js';
 import type { PluginInventoryStore } from '../domains/plugin/host-inventory/ports.js';
 import type { PluginRuntimeConfigurationPort } from '../domains/plugin/manifest-configuration-projection.js';
@@ -216,7 +217,14 @@ export function registerAgentClientLibraryRoutes(
           presets: [],
           configurationKey: null,
           clients: [
-            { id: agy.id, name: agy.name, ref: agy.ref, available: agy.available, agyCarriers: agy.agyCarriers },
+            {
+              id: agy.id,
+              name: agy.name,
+              ref: agy.ref,
+              available: agy.available,
+              agyCarriers: agy.agyCarriers,
+              protocolVersion: 1,
+            },
           ],
         });
         continue;
@@ -225,17 +233,19 @@ export function registerAgentClientLibraryRoutes(
       if (!record?.manifest) continue;
       const pluginName = record.manifest.name;
       const adapter = input.agentAdapters?.declaration(instance.pluginInstanceId, instance.packageDigest);
-      if (adapter) {
-        const ref = { pluginId: instance.pluginId, contributionId: adapter.id };
+      const nativeV1 = officialV1MemberAdapter(instance.pluginId);
+      const ref = adapter ? { pluginId: instance.pluginId, contributionId: adapter.id } : nativeV1;
+      if (ref) {
         libraries.push({
           pluginId: instance.pluginId,
           presets: [],
           configurationKey: null,
           clients: [
             {
-              id: adapter.id,
+              id: ref.contributionId,
               name: pluginName,
-              ref: `plugin:${instance.pluginId}/${adapter.id}`,
+              protocolVersion: adapter?.protocolVersion ?? 1,
+              ref: `plugin:${instance.pluginId}/${ref.contributionId}`,
               available: input.registry.has(ref),
             },
           ],
@@ -295,6 +305,6 @@ export function registerAgentClientLibraryRoutes(
         });
       }
     }
-    return { libraries };
+    return { libraries, windowsPluginOnlyRouting: process.platform === 'win32' };
   });
 }

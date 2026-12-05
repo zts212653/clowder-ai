@@ -1,6 +1,6 @@
 import type { AgentClientLibrary } from '@/hooks/useAgentClientLibraries';
 import { isDshMember } from '@/lib/member-model-display';
-import { type HubCatEditorFormState, splitCommandArgs } from '../../hub-cat-editor.model';
+import { type HubCatEditorFormState, officialFirstPartyPluginMeta, splitCommandArgs } from '../../hub-cat-editor.model';
 import type { MemberText } from './MemberRuntimeFields';
 import { MANUAL_RUNTIME_CHOICES } from './manual-runtime-choices';
 import {
@@ -18,25 +18,45 @@ export function memberRuntimeTools(
   runtimeDrafts?: RuntimeDrafts,
   form?: HubCatEditorFormState,
 ): RuntimeChoice[] {
-  const pluginTools: RuntimeChoice[] = libraries.flatMap((library) =>
-    library.clients
-      .filter((client) => !client.agyCarriers || !runtimes.some(({ id }) => id === client.ref))
-      .map((client) => ({
+  const clients = libraries.flatMap((library) => library.clients);
+  const enrich = (runtime: RuntimeChoice): RuntimeChoice => {
+    const library = clients.find((client) => client.ref === runtime.id);
+    const meta = officialFirstPartyPluginMeta(runtime.id);
+    return {
+      ...runtime,
+      ...(library
+        ? { installed: runtime.installed && library.available, pluginProtocolVersion: library.protocolVersion }
+        : {}),
+      ...(meta
+        ? {
+            ...meta,
+            ...(meta.memberCarriers.length === 1 ? { memberCarrier: meta.memberCarriers[0] } : {}),
+          }
+        : {}),
+    };
+  };
+  const enrichedRuntimes = runtimes.map(enrich);
+  const pluginTools = clients
+    .filter((client) => !enrichedRuntimes.some((row) => row.id === client.ref))
+    .map((client) => {
+      const meta = officialFirstPartyPluginMeta(client.ref);
+      return enrich({
         id: client.ref,
         label: client.name,
-        // Preserve the account and local history routes of the OpenCode client.
-        clientId: client.ref === 'plugin:official.agent-opencode/opencode' ? 'opencode' : 'acp',
+        clientId: meta?.clientId ?? 'acp',
         installed: client.available,
         models: [],
         ...(client.agyCarriers ? { agyCarriers: client.agyCarriers } : {}),
-        acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] },
-      })),
-  );
+        ...(!meta || meta.memberCarriers.includes('acp')
+          ? { acp: { agentProvider: client.ref, command: 'plugin-agent', startupArgs: [] } }
+          : {}),
+      });
+    });
   const tools = [
-    ...runtimes,
+    ...enrichedRuntimes,
     ...pluginTools,
     ...rememberedRuntimes(runtimeDrafts).filter(
-      (old) => ![...runtimes, ...pluginTools].some((item) => matchesRuntime(runtimeDefaults(old), item)),
+      (old) => ![...enrichedRuntimes, ...pluginTools].some((item) => matchesRuntime(runtimeDefaults(old), item)),
     ),
     ...MANUAL_RUNTIME_CHOICES.filter(
       (item) => item.clientId === 'acp' || !runtimes.some((runtime) => runtime.clientId === item.clientId),
@@ -67,7 +87,9 @@ export function memberRuntimeTools(
       : Object.values(runtimeDrafts ?? {})
           .reverse()
           .find(dshBinding);
-  const source = runtimes.find((item) => item.dshDesktop);
+  const source =
+    runtimes.find((item) => item.dshDesktop && item.acp?.agentProvider === 'plugin:official.agent-dsh/dsh') ??
+    runtimes.find((item) => item.dshDesktop);
   const dsh: RuntimeChoice | undefined = binding
     ? {
         id: 'dsh',
@@ -80,6 +102,7 @@ export function memberRuntimeTools(
         configuredModel: binding.defaultModel,
         configuredEffort: binding.cliEffort,
         acp: {
+          ...(binding.acpAgentProvider ? { agentProvider: binding.acpAgentProvider } : {}),
           command: binding.acpCommand,
           startupArgs: splitCommandArgs(binding.acpStartupArgs),
           transport: binding.acpTransport,

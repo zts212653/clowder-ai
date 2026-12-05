@@ -10,6 +10,10 @@ export interface RuntimeChoice {
   label: string;
   clientId: HubCatEditorFormState['clientId'];
   installed: boolean;
+  memberCarrier?: 'sdk' | 'app_server' | 'cli' | 'acp';
+  memberCarriers?: readonly ('sdk' | 'app_server' | 'cli' | 'acp')[];
+  isFirstParty?: true;
+  pluginProtocolVersion?: 1 | 2;
   agyCarrier?: 'native' | 'acp';
   agyCarriers?: readonly ('native' | 'acp')[];
   readiness?: NativeLoginState;
@@ -123,10 +127,10 @@ export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
     commandArgs: '',
     codexSpeed: '',
     provider: '',
-    carrier: next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli',
+    carrier: next.memberCarrier ?? next.memberCarriers?.[0] ?? (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli'),
     acpCommand: next.acp?.command ?? '',
     env: next.env,
-    acpAgentProvider: next.acp?.agentProvider ?? null,
+    acpAgentProvider: next.acp?.agentProvider ?? (next.id.startsWith('plugin:') ? next.id : null),
     acpStartupArgs: next.acp ? serializeCommandArgs(next.acp.startupArgs) : '',
     acpTransport: next.acp?.transport ?? 'stdio',
     acpMaxLiveProcesses: '',

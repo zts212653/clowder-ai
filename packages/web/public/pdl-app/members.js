@@ -104,6 +104,11 @@ function bindMembers() {
       const strategy = meta.strategies.find(function (entry) {
         return entry.id === id;
       });
+      const initialForm = pdlClone(cat ? cat.form : meta.blank);
+      if (!cat) bindPreferredPlugin(initialForm);
+      const originalForm = pdlClone(initialForm);
+      if (cat && meta.windowsPluginOnlyRouting && cat.identityProtection?.kind !== 'builtin-cloud')
+        bindPreferredPlugin(initialForm);
       editor = {
         key: key,
         member: cat,
@@ -112,8 +117,8 @@ function bindMembers() {
         pendingWrite: null,
         id: id,
         revision: cat && cat.configurationRevision,
-        form: pdlClone(cat ? cat.form : meta.blank),
-        original: pdlClone(cat ? cat.form : meta.blank),
+        form: initialForm,
+        original: originalForm,
         shared: pdlClone(meta.codex),
         sharedOriginal: pdlClone(meta.codex),
         strategy: strategy ? pdlClone(strategy.form) : null,
@@ -312,6 +317,7 @@ function bindMembers() {
       !!f.accountRef
     );
   }
+  const officialDshAdapter = 'plugin:official.agent-dsh/dsh';
   const officialAgyAdapter = 'plugin:official.agent-agy/agy';
   function requestedAgyAdapterCarrier(form) {
     if (form.carrier !== 'acp') return;
@@ -319,11 +325,13 @@ function bindMembers() {
     if (form.clientId === 'google' && form.agyAcpEnabled) return 'acp';
   }
   function selectedRuntime(form) {
+    if (form.acpAgentProvider && FIRST_PARTY_CLIENTS.has(form.clientId))
+      return matchingPluginRuntimesFor(form.clientId, form.carrier).find((row) => row.id === form.acpAgentProvider);
     if (form.agyAcpEnabled && form.acpAgentProvider === officialAgyAdapter)
       return meta.runtimes.find((row) => row.form.acpAgentProvider === officialAgyAdapter);
     return meta.runtimes.find(function (row) {
       return (
-        row.form.clientId === form.clientId &&
+        row.form?.clientId === form.clientId &&
         row.form.carrier === form.carrier &&
         (form.clientId !== 'google' || row.form.agyNativeEnabled === form.agyNativeEnabled) &&
         (form.carrier !== 'acp' ||
@@ -348,6 +356,10 @@ function bindMembers() {
       f.acpTransport === original.acpTransport
     );
   }
+  function dshRuntime() {
+    return meta.runtimes.find((row) => row.dshDesktop &&
+      (!meta.windowsPluginOnlyRouting || row.form?.acpAgentProvider === officialDshAdapter));
+  }
   function dshTemplate(form) {
     return (
       form.clientId === 'acp' &&
@@ -355,7 +367,7 @@ function bindMembers() {
       !form.acpAgentProvider &&
       form.acpCommand === 'dsh' &&
       form.acpStartupArgs === '--profile acp' &&
-      meta.runtimes.some((row) => row.dshDesktop && row.installed)
+      dshRuntime()?.installed
     );
   }
   function isDshDraft(state, runtime = selectedRuntime(state.form)) {
@@ -382,6 +394,39 @@ function bindMembers() {
           return m.value === f.defaultModel;
         }))
     );
+  }
+  const FIRST_PARTY_CLIENTS = new Set(['anthropic', 'openai', 'google', 'kimi', 'opencode']);
+  function runtimeCarriers(row) {
+    if (Array.isArray(row.memberCarriers) && row.memberCarriers.length) return row.memberCarriers;
+    return row.memberCarrier ? [row.memberCarrier] : null;
+  }
+  function matchingPluginRuntimesFor(clientId, carrier) {
+    if (!meta || !Array.isArray(meta.runtimes)) return [];
+    const strictFirstParty = FIRST_PARTY_CLIENTS.has(clientId) && meta.windowsPluginOnlyRouting;
+    return meta.runtimes.filter(function (row) {
+      if (
+        !row.installed || row.clientId !== clientId ||
+        (strictFirstParty && row.pluginProtocolVersion === 1 && !row.isFirstParty) ||
+        (row.id === officialAgyAdapter && carrier === 'acp' && row.agyCarriers && !row.agyCarriers.includes('acp'))
+      ) return false;
+      const carriers = runtimeCarriers(row);
+      return carriers ? carriers.includes(carrier) : clientId === 'acp' && carrier === 'acp' && !!row.acp?.agentProvider;
+    });
+  }
+  function bindPreferredPlugin(f) {
+    if (!FIRST_PARTY_CLIENTS.has(f.clientId)) return;
+    if (!f.acpAgentProvider) {
+      const matches = matchingPluginRuntimesFor(f.clientId, f.carrier);
+      const preferred = matches.find((row) => row.isFirstParty) || (matches.length === 1 ? matches[0] : undefined);
+      if (preferred) f.acpAgentProvider = preferred.id;
+    }
+    if (f.clientId === 'google' && f.carrier === 'acp' && f.acpAgentProvider === officialAgyAdapter) {
+      f.agyAcpEnabled = true;
+      if (!f.acpCommand || f.acpCommand === 'plugin-agent') {
+        f.acpCommand = 'agy';
+        f.acpStartupArgs = 'acp';
+      }
+    }
   }
   function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
     const state = id && draft();
@@ -700,18 +745,26 @@ function bindMembers() {
       cloud = !!(current && current.identityProtection && current.identityProtection.kind === 'builtin-cloud'),
       catalogState = runtimeCatalogState(),
       runtime = selectedRuntime(f),
-      desktop = meta.runtimes.find((row) => row.dshDesktop),
+      desktop = dshRuntime(),
       isDsh = isDshDraft(state, runtime),
       savedLaunch = savedDshBinding(state) ? f : state.dshBinding,
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
       shared = clientSettingsState(),
-      agyCarrier = requestedAgyAdapterCarrier(f),
-      agyAdapter =
-        agyCarrier &&
-        meta.runtimes.find(function (row) {
-          return row.id === officialAgyAdapter && row.installed && row.agyCarriers?.includes(agyCarrier);
-        });
+      genericAcp = f.clientId === 'acp' && f.carrier === 'acp' && !isDsh,
+      matchedPluginRows = matchingPluginRuntimesFor(f.clientId, f.carrier).filter(
+        (row) => isDsh ? row.id === officialDshAdapter : !genericAcp || !row.isFirstParty,
+      ),
+      pluginRuntimes = matchedPluginRows.map((row) => ({ id: row.id, label: row.label }));
+    if (genericAcp) {
+      const legacyAgy = meta.runtimes.find((row) => row.id === officialAgyAdapter && row.installed && row.agyCarriers?.includes('native'));
+      if (!meta.windowsPluginOnlyRouting && legacyAgy && !pluginRuntimes.some((row) => row.id === legacyAgy.id))
+        pluginRuntimes.push({ id: legacyAgy.id, label: legacyAgy.label });
+      if (f.acpAgentProvider && !pluginRuntimes.some((row) => row.id === f.acpAgentProvider))
+        pluginRuntimes.unshift({ id: f.acpAgentProvider, label: f.acpAgentProvider });
+      if (pluginRuntimes.length) pluginRuntimes.unshift({ id: '', label: tc('memberForm.fields.pluginClientNone') });
+    }
+    const hasPluginRuntimes = genericAcp ? pluginRuntimes.length > 0 : matchedPluginRows.length > 1;
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
         return [key, f[memberFields[key]]];
@@ -738,10 +791,10 @@ function bindMembers() {
       cxSandbox: f.clientId === 'openai',
       cxApproval: f.clientId === 'openai',
       agyOn: f.clientId === 'google' && f.carrier !== 'acp',
-      agyPerm: f.clientId === 'google' && f.carrier !== 'acp',
-      agyProfile: f.clientId === 'google' && f.carrier !== 'acp',
-      agyRoot: f.clientId === 'google' && f.carrier !== 'acp',
-      agyDirs: f.clientId === 'google' && f.carrier !== 'acp',
+      agyPerm: f.clientId === 'google' && (f.carrier !== 'acp' || f.agyAcpEnabled),
+      agyProfile: f.clientId === 'google' && (f.carrier !== 'acp' || f.agyAcpEnabled),
+      agyRoot: f.clientId === 'google' && (f.carrier !== 'acp' || f.agyAcpEnabled),
+      agyDirs: f.clientId === 'google' && (f.carrier !== 'acp' || f.agyAcpEnabled),
     };
     const n =
       Object.keys(f).filter(function (key) {
@@ -778,14 +831,9 @@ function bindMembers() {
       clientName: isDsh ? (legacyDsh ? 'DeepSeek Harness' : dshClientName) : client && client.label,
       nativeLogin: runtime && runtime.readiness,
       d: d,
-      pluginRuntimes: agyAdapter
-        ? [
-            { id: '', label: tc('memberForm.fields.pluginClientNone') },
-            { id: agyAdapter.id, label: agyAdapter.label },
-          ]
-        : [],
-      hasPluginRuntimes: !!agyAdapter,
-      runtimeChoice: f.acpAgentProvider === officialAgyAdapter ? officialAgyAdapter : '',
+      pluginRuntimes,
+      hasPluginRuntimes,
+      runtimeChoice: f.acpAgentProvider || '',
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
       clients: meta.clients
@@ -834,7 +882,7 @@ function bindMembers() {
       required: { provider: f.clientId === 'opencode' },
       noAccount: !isDsh && !meta.accounts.length,
       active: active,
-      fromPlugin: f.acpAgentProvider,
+      fromPlugin: hasPluginRuntimes ? f.acpAgentProvider : '',
       model: { provider: providerVM(), plugin: null },
       runtime: !state.id || cloud ? null : memberRuntimeVM(f),
       clientShared: cloud
@@ -915,13 +963,26 @@ function bindMembers() {
     const state = draft(),
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
+    const changesRuntime = key === 'clientId' || key === 'carrier';
+    if (changesRuntime) {
+      const f = state.form;
+      const fields = [
+        'acpAgentProvider', 'accountRef', 'accountBindingMode', 'configurationSource', 'cliEffort', 'defaultModel',
+        'commandArgs', 'cliConfigArgs', 'codexSpeed', 'provider', 'acpCommand', 'acpStartupArgs', 'acpTransport',
+        'acpMaxLiveProcesses', 'acpIdleTtlMinutes', 'env', 'agyAcpEnabled', 'agyNativeEnabled',
+        'agyProfileEnabled', 'agyAutoApprove', 'agyProfileId', 'agyHomeRoot', 'agyTrustedWorkspaces',
+      ];
+      state.nativeBindings ??= new Map();
+      const pair = isDshDraft(state) ? 'dsh/acp' : f.clientId + '/' + f.carrier;
+      state.nativeBindings.set(pair, Object.fromEntries(fields.map((field) => [field, f[field]])));
+    }
     if (key === 'clientId') {
       const f = state.form;
       const fromDsh = isDshDraft(state);
       if (e.target.value === 'dsh') {
         if (fromDsh) return;
-        const runtime = meta.runtimes.find((row) => row.dshDesktop && row.installed);
-        const binding = state.dshBinding || runtime?.form;
+        const runtime = dshRuntime();
+        const binding = state.dshBinding || (runtime?.installed && runtime.form);
         if (binding) {
           Object.assign(f, pdlClone(binding));
           delete f.accountBindingMode;
@@ -966,7 +1027,6 @@ function bindMembers() {
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
     else state.form[key] = e.target.value;
     if (e.type === 'change' && (key !== 'defaultModel' || listedModel(state.form))) commitModel(state.form);
-    if (key === 'clientId' || key === 'carrier') state.form.acpAgentProvider = null;
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
@@ -979,6 +1039,36 @@ function bindMembers() {
       state.form.carrier = client.carriers[0][0];
       state.form.accountRef = '';
       state.form.cliEffort = '';
+    }
+    if (changesRuntime) {
+      const f = state.form;
+      const saved = state.nativeBindings?.get(f.clientId + '/' + f.carrier);
+      if (saved) Object.assign(f, saved);
+      else {
+        Object.assign(f, {
+          acpAgentProvider: undefined,
+          acpCommand: '',
+          acpStartupArgs: '',
+          acpTransport: 'stdio',
+          acpMaxLiveProcesses: '',
+          acpIdleTtlMinutes: '',
+        });
+        if (key === 'clientId') {
+          Object.assign(f, {
+            configurationSource: meta.blank.configurationSource,
+            accountBindingMode: undefined,
+            defaultModel: '',
+            commandArgs: '',
+            cliConfigArgs: [],
+            codexSpeed: '',
+            provider: '',
+            env: undefined,
+            agyAcpEnabled: false,
+            agyNativeEnabled: false,
+          });
+        }
+      }
+      bindPreferredPlugin(f);
     }
     if (!canFollowAccount(state.form)) delete state.form.accountBindingMode;
     render(true);
@@ -1014,43 +1104,61 @@ function bindMembers() {
   };
   CHANGES.memberRuntime = function (e) {
     const state = draft(),
-      runtime = meta.runtimes.find(function (row) {
-        return row.id === e.target.value;
-      });
-    if (!runtime) {
-      if (!e.target.value && state.form.acpAgentProvider === officialAgyAdapter) {
-        state.form.acpAgentProvider = null;
-        if (state.form.acpCommand === 'plugin-agent') state.form.acpCommand = '';
-        render(true);
-      }
+      f = state.form,
+      isDsh = isDshDraft(state),
+      genericAcp = f.clientId === 'acp' && f.carrier === 'acp' && !isDsh,
+      choice = e.target.value,
+      runtime = matchingPluginRuntimesFor(f.clientId, f.carrier).find((row) => row.id === choice);
+    const legacyAgy = genericAcp && choice === officialAgyAdapter &&
+      (!meta.windowsPluginOnlyRouting || f.acpAgentProvider === officialAgyAdapter) &&
+      meta.runtimes.find((row) => row.id === choice && row.installed && row.agyCarriers?.includes('native'));
+    const legacyTool = !meta.windowsPluginOnlyRouting && !choice.startsWith('plugin:') &&
+      meta.runtimes.find((row) => row.id === choice && row.form);
+    if (legacyTool) {
+      Object.assign(f, pdlClone(legacyTool.form));
+      delete f.accountBindingMode;
+      commitModel(f);
+      render(true);
       return;
     }
-    const agyCarrier = requestedAgyAdapterCarrier(state.form);
-    if (
-      runtime.id === officialAgyAdapter &&
-      (!agyCarrier || !runtime.installed || !runtime.agyCarriers?.includes(agyCarrier))
-    )
-      return;
-    if (runtime.id === officialAgyAdapter) {
-      const form = state.form;
-      form.acpAgentProvider = runtime.form.acpAgentProvider;
-      if (agyCarrier === 'native') {
-        form.acpCommand = runtime.form.acpCommand;
-        form.acpStartupArgs = runtime.form.acpStartupArgs;
-        form.acpTransport = runtime.form.acpTransport;
-        const accounts = meta.clients.find((client) => client.id === form.clientId)?.accountsByAgentProvider?.[
-          officialAgyAdapter
-        ];
-        if (form.accountRef && !accounts?.includes(form.accountRef)) {
-          form.accountRef = '';
-          form.configurationSource = 'native_tool';
-        }
-        delete form.accountBindingMode;
+    if (legacyAgy) {
+      f.acpAgentProvider = choice;
+      f.acpCommand = legacyAgy.form.acpCommand;
+      f.acpStartupArgs = legacyAgy.form.acpStartupArgs;
+      f.acpTransport = legacyAgy.form.acpTransport;
+      const accounts = meta.clients.find((row) => row.id === 'acp')?.accountsByAgentProvider?.[choice];
+      if (f.accountRef && !accounts?.includes(f.accountRef)) {
+        f.accountRef = '';
+        f.configurationSource = 'native_tool';
       }
+      delete f.accountBindingMode;
+      commitModel(f);
+      render(true);
+      return;
+    }
+    if (isDsh && choice !== officialDshAdapter) return;
+    if (genericAcp && !choice) {
+      f.acpAgentProvider = null;
+      if (f.acpCommand === 'plugin-agent') f.acpCommand = '';
+    } else if (!runtime || (genericAcp && runtime.isFirstParty)) {
+      return;
     } else {
-      Object.assign(state.form, pdlClone(runtime.form));
-      delete state.form.accountBindingMode;
+      f.acpAgentProvider = runtime.id;
+      if (genericAcp) {
+        f.acpCommand = 'plugin-agent';
+        f.acpStartupArgs = '';
+        f.acpTransport = 'stdio';
+      }
     }
+    if (genericAcp && f.accountRef) {
+      const client = meta.clients.find((row) => row.id === 'acp');
+      const accounts = client?.accountsByAgentProvider?.[f.acpAgentProvider] ?? client?.accounts;
+      if (!accounts?.includes(f.accountRef)) {
+        f.accountRef = '';
+        f.configurationSource = 'native_tool';
+      }
+    }
+    bindPreferredPlugin(f);
     commitModel(state.form);
     render(true);
   };
@@ -1367,6 +1475,7 @@ function bindMembers() {
     const state = draft();
     try {
       state.form = await act('memberTemplate', { id: data.id, value: JSON.stringify(state.form) });
+      bindPreferredPlugin(state.form);
       tpl = data.id;
       render(true);
     } catch (error) {

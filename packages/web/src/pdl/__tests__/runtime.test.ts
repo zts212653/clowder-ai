@@ -6874,11 +6874,16 @@ it.each([
   const meta = {
     ...defaults,
     accounts,
+    windowsPluginOnlyRouting: clientId === 'google',
     runtimes: [
       {
         id: ref,
         label: 'Official AGY',
         installed: true,
+        clientId: 'google',
+        memberCarriers: ['cli', 'acp'],
+        isFirstParty: true,
+        pluginProtocolVersion: 1,
         agyCarriers: carriers,
         form: {
           clientId: 'acp',
@@ -6940,10 +6945,15 @@ it.each([
     if (selectable) {
       expect(option('agy-ready')).toBeNull();
       const runtime = w.document.getElementById('f-runtime');
-      expect(runtime).toBeTruthy();
-      runtime.value = ref;
-      runtime.dispatchEvent(new w.Event('change', { bubbles: true }));
-      await w.__settled();
+      if (clientId === 'acp') {
+        expect(runtime?.closest('#ms-advanced')).toBeTruthy();
+        runtime.value = ref;
+        runtime.dispatchEvent(new w.Event('change', { bubbles: true }));
+        await w.__settled();
+      } else {
+        expect(runtime).toBeNull();
+        expect(w.eval('VM.member().form.runtimeChoice')).toBe(ref);
+      }
       expect(w.eval('VM.member().form.d')).toMatchObject({
         client: clientId,
         via: 'acp',

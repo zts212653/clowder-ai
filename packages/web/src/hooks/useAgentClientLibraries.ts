@@ -21,6 +21,7 @@ export interface AgentClientLibrary {
     name: string;
     ref: string;
     available: boolean;
+    protocolVersion?: 1 | 2;
     agyCarriers?: readonly ('native' | 'acp')[];
   }[];
   error?: string;

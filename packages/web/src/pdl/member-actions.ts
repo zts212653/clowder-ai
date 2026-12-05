@@ -181,7 +181,7 @@ export async function readMemberSettings() {
     request<{ config: ConfigData }>('/api/config'),
     request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
     readMemberRuntimes().catch(() => []),
-    request<{ libraries: AgentClientLibrary[] }>('/api/agent-providers'),
+    request<{ libraries: AgentClientLibrary[]; windowsPluginOnlyRouting?: boolean }>('/api/agent-providers'),
     // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
     request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
       () => null,
@@ -195,6 +195,7 @@ export async function readMemberSettings() {
     codex: toCodexRuntimeSettings(snapshot.config),
     strategies: strategies.cats.map((entry) => ({ id: entry.catId, form: toStrategyForm(entry) })),
     libraries: libraries.libraries,
+    windowsPluginOnlyRouting: Boolean(libraries.windowsPluginOnlyRouting),
     runtimes: memberRuntimeTools(discovered, libraries.libraries).map((runtime) => ({
       ...runtime,
       ...(runtime.dshDesktop

@@ -9,6 +9,7 @@ import {
   defaultAcpStartupArgsForClient,
   type HubCatEditorFormState,
   initialState,
+  matchesOfficialFirstPartyPlugin,
   normalizeMentionPattern,
   splitCommandArgs,
   splitMentionPatterns,
@@ -101,14 +102,18 @@ function buildAcpTransportConfig(form: HubCatEditorFormState, cat?: CatData | nu
     form.acpAgentProvider === 'plugin:official.agent-dsh/dsh' &&
     form.configurationSource === 'native_tool' &&
     isDshLauncher(form.acpCommand, splitCommandArgs(form.acpStartupArgs));
-  if (form.acpAgentProvider && !usesSavedAgyAdapter && !usesDshDesktopAdapter)
+  const official = matchesOfficialFirstPartyPlugin(form.acpAgentProvider, form.clientId, form.carrier);
+  const entered = trimText(form.acpCommand);
+  const workerOwnedOpenCode = official && form.clientId === 'opencode' && entered === 'plugin-agent';
+  if (workerOwnedOpenCode || (form.acpAgentProvider && !official && !usesSavedAgyAdapter && !usesDshDesktopAdapter))
     return { command: 'plugin-agent', startupArgs: [] };
   const transport = form.acpTransport ?? 'stdio';
   const command =
-    trimText(form.acpCommand) || (officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
+    (official && entered === 'plugin-agent' ? '' : entered) ||
+    (usesSavedAgyAdapter ? 'agy' : officialAgy ? 'agy_acp_server.par' : defaultAcpCommandForClient(form.clientId));
   if (!command) throw new Error('ACP Command 不能为空');
   const startupArgs = splitCommandArgs(
-    trimText(form.acpStartupArgs) || (officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
+    trimText(form.acpStartupArgs) || (usesSavedAgyAdapter ? 'acp' : officialAgy ? '' : defaultAcpStartupArgsForClient(form.clientId, transport)),
   );
   const maxLiveProcesses = optionalPositiveInteger(form.acpMaxLiveProcesses, 'ACP Max Processes');
   const idleTtlMinutes = optionalPositiveInteger(form.acpIdleTtlMinutes, 'ACP Idle TTL');
@@ -191,7 +196,10 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
         (form.acpCommand.trim() !== cat.acp.command ||
           JSON.stringify(splitCommandArgs(form.acpStartupArgs)) !== JSON.stringify(cat.acp.startupArgs) ||
           form.acpTransport !== (cat.acp.transport ?? 'stdio'))));
-  const agentProvider = form.acpAgentProvider !== undefined ? form.acpAgentProvider : changedRuntime ? null : undefined;
+  const matchesOfficial = matchesOfficialFirstPartyPlugin(form.acpAgentProvider, form.clientId, form.carrier);
+  const agentProvider = matchesOfficial && cat?.agentProvider === form.acpAgentProvider
+    ? undefined
+    : form.acpAgentProvider !== undefined ? form.acpAgentProvider : changedRuntime ? null : undefined;
   const trimmedAccountRef = resolveFormAccountRef(form);
   const accountRefPatch =
     trimmedAccountRef.length > 0
@@ -233,7 +241,7 @@ export function buildCatPayload(form: HubCatEditorFormState, cat?: CatData | nul
     ...((form.executionApproval ?? 'auto') !== (cat?.executionApproval ?? 'auto')
       ? { executionApproval: form.executionApproval ?? 'auto' }
       : {}),
-    ...(agentProvider !== undefined ? { agentProvider: form.carrier === 'acp' ? agentProvider || null : null } : {}),
+    ...(agentProvider !== undefined ? { agentProvider: form.carrier === 'acp' || matchesOfficial ? agentProvider || null : null } : {}),
     ...(form.configurationSource && !cat?.identityProtection ? { configurationSource: form.configurationSource } : {}),
     displayName,
     variantLabel: trimText(form.variantLabel),

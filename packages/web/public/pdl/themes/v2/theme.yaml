@@ -6300,6 +6300,7 @@ pdl:
               title: t:memberForm.advanced
               keep: true
               blocks:
+                - $frag: v2.bind.memberForm.pluginBinding
                 - type: component
                   use: v2KV
                   props:
@@ -6640,6 +6641,7 @@ pdl:
               title: t:memberForm.advanced
               keep: true
               blocks:
+                - $frag: v2.bind.memberForm.pluginBinding
                 - type: component
                   use: v2KV
                   props:
@@ -7437,6 +7439,36 @@ pdl:
         use: v2Grow
         props: {}
       - $frag: v2.bind.v2Check.35
+    v2.bind.memberForm.pluginBinding:
+      type: component
+      use: v2SettingsFields
+      props:
+        rows:
+          - kind: field
+            label: t:memberForm.fields.pluginClient
+            id: f-runtime
+            control:
+              type: component
+              use: v2Select
+              props:
+                id: f-runtime
+                value: $.form.runtimeChoice
+                change: memberRuntime
+                options:
+                  - from: $.form.pluginRuntimes
+                    item:
+                      v: "@id"
+                      label: "@label"
+            when: $.form.hasPluginRuntimes
+          - kind: field
+            label: t:common.source
+            control:
+              type: component
+              use: v2Text
+              props:
+                text: $.form.fromPlugin
+                role: value
+            when: $.form.fromPlugin
     v2.bind.fields.28:
       - kind: field
         label: t:memberForm.fields.client
@@ -7614,31 +7646,6 @@ pdl:
                       kind: acc
                       v: key
                   - scope: t:accounts.create.localLoginHelp
-      - kind: field
-        label: t:memberForm.fields.pluginClient
-        id: f-runtime
-        control:
-          type: component
-          use: v2Select
-          props:
-            id: f-runtime
-            value: $.form.runtimeChoice
-            change: memberRuntime
-            options:
-              - from: $.form.pluginRuntimes
-                item:
-                  v: "@id"
-                  label: "@label"
-        when: $.form.hasPluginRuntimes
-      - kind: field
-        label: t:common.source
-        control:
-          type: component
-          use: v2Text
-          props:
-            text: $.form.fromPlugin
-            role: value
-        when: $.form.fromPlugin
       - kind: field
         label: t:memberForm.fields.providerName
         id: f-provider

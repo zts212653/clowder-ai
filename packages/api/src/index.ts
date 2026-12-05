@@ -7,7 +7,7 @@ import {
   SessionImplementationRegistry,
   sessionImplementationKey,
 } from './domains/cats/services/agents/session-contract/implementation-registry.js';
-import { resolveRuntimeMemberSessionRef } from './domains/cats/services/agents/session-contract/plugin-agent-provider.js';
+import { parsePluginAgentRef, resolveRuntimeMemberSessionRef } from './domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
@@ -3750,6 +3750,10 @@ async function initializeApi(
   await app.register(catsRoutes, {
     ...(redis ? { connectionCheckRedis: redis } : {}),
     resolvePluginMcpView: () => pluginRuntime.supervisor.resolveMemberMcpView(),
+    isAgentProviderRegistered: (provider) => {
+      const ref = parsePluginAgentRef(provider);
+      return !!ref && sessionImplementations.has(ref);
+    },
     dshAdapter: () => pluginRuntime.officialDshAdapter,
     claudeAdapters: () => pluginRuntime.agentAdapters,
     memberAssets: () => memberCanonService,
