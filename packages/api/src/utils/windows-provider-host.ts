@@ -258,7 +258,7 @@ export async function prepareWindowsProviderHost(
       if (launched || directoryState !== 'unchecked' || !host.connected)
         throw new Error('windows_provider_host_unavailable');
       directoryState = 'checking';
-      const limit = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(READY_TIMEOUT_MS)]);
       const reply = once(host, 'message', { signal: limit });
       host.send({ type: 'hold-cwd', path: expected.path }, (error) => {
         if (error) host.kill();
@@ -478,11 +478,18 @@ async function runHost(dataDir: string): Promise<void> {
   process.once('message', (message: unknown) => {
     if (message && typeof message === 'object' && 'type' in message && message.type === 'hold-cwd') {
       if (!('path' in message) || typeof message.path !== 'string') return process.exit(65);
-      process.chdir(message.path);
-      const directory = windowsWorkingDirectory('.');
-      heldPath = directory.path;
-      process.once('message', launch);
-      process.send?.({ type: 'held-cwd', ...directory });
+      const path = message.path;
+      if (!adoption.holdWorkingDirectory) return process.exit(65);
+      void adoption
+        .holdWorkingDirectory(path)
+        .then(() => {
+          process.chdir(path);
+          const directory = windowsWorkingDirectory('.');
+          heldPath = directory.path;
+          process.once('message', launch);
+          process.send?.({ type: 'held-cwd', ...directory });
+        })
+        .catch(() => process.exit(65));
     } else {
       launch(message);
     }
