@@ -125,21 +125,24 @@ export async function readVerifiedPackageStaticFile(
 export async function readVerifiedPackageConsoleFiles(input: StaticArchiveInput): Promise<VerifiedPluginConsoleFiles> {
   return readSealedStaticArchive(input, async (archive, _stage, signal) => {
     const prefix = 'package/console/';
-    const members = await preflightPluginArchive(
-      archive,
-      signal,
-      (path) =>
-        path === 'package/plugin.yaml' ||
-        path === 'package/manifest.json' ||
-        (path.startsWith(prefix) &&
-          /^(pdl\.yaml|i18n\/[^/]+\.yaml|components\/[^/]+\.(js|css))$/u.test(path.slice(prefix.length))),
-    );
+    const directories = new Set<'components' | 'i18n'>();
+    const members = await preflightPluginArchive(archive, signal, (path, isDirectory) => {
+      if (path === 'package/plugin.yaml' || path === 'package/manifest.json') return true;
+      if (!path.startsWith(prefix)) return false;
+      const name = path.slice(prefix.length);
+      const [directory] = name.split('/', 1);
+      if ((isDirectory || name.includes('/')) && (directory === 'components' || directory === 'i18n')) {
+        directories.add(directory);
+      }
+      return /^(pdl\.yaml|i18n\/[^/]+\.yaml|components\/[^/]+\.(js|css))$/u.test(name);
+    });
     const manifestPath = members.has('package/plugin.yaml') ? 'package/plugin.yaml' : 'package/manifest.json';
     const manifestBytes = members.get(manifestPath);
     if (!manifestBytes) invalid('package has no canonical manifest');
     const { manifest } = readStaticManifest(input, manifestPath, manifestBytes);
     return {
       manifest,
+      directories,
       files: new Map(
         [...members]
           .filter(([path]) => path.startsWith(prefix))

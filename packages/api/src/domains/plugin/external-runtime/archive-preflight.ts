@@ -134,7 +134,7 @@ class TarReader {
   private capturedBytes = 0;
   readonly files = new Map<string, Buffer>();
 
-  constructor(private readonly selectFile?: (path: string) => boolean) {}
+  constructor(private readonly selectFile?: (path: string, isDirectory: boolean) => boolean) {}
 
   accept(chunk: Buffer): void {
     this.buffered = Buffer.concat([this.buffered, chunk]);
@@ -215,18 +215,19 @@ class TarReader {
     if (type === '5' && (size !== 0 || effectiveSize !== 0)) invalid('directory with payload');
     this.remaining = effectiveSize;
     this.padding = (512 - (effectiveSize % 512)) % 512;
-    if (this.selectFile) {
-      const path = posix.normalize(effectivePath.replace(/\/$/u, ''));
-      if (path !== 'package' && !path.startsWith('package/')) invalid('member outside the canonical package');
-      if (!this.selectFile(path)) return;
-      if (type === '5' || this.files.has(path)) invalid('ambiguous static file');
-      this.capturedBytes += effectiveSize;
-      if (effectiveSize > 1024 * 1024 || this.capturedBytes > 8 * 1024 * 1024)
-        invalid('static file byte budget exceeded');
-      const bytes = Buffer.alloc(effectiveSize);
-      this.files.set(path, bytes);
-      if (effectiveSize) this.captured = bytes;
-    }
+    if (!this.selectFile) return;
+    const path = posix.normalize(effectivePath.replace(/\/$/u, ''));
+    // BSD tar may prepend AppleDouble metadata for the package root.
+    if (path === '._package' && type !== '5') return;
+    if (path !== 'package' && !path.startsWith('package/')) invalid('member outside the canonical package');
+    if (!this.selectFile(path, type === '5')) return;
+    if (type === '5' || this.files.has(path)) invalid('ambiguous static file');
+    this.capturedBytes += effectiveSize;
+    if (effectiveSize > 1024 * 1024 || this.capturedBytes > 8 * 1024 * 1024)
+      invalid('static file byte budget exceeded');
+    const bytes = Buffer.alloc(effectiveSize);
+    this.files.set(path, bytes);
+    if (effectiveSize) this.captured = bytes;
   }
 
   finish(): void {
@@ -247,7 +248,7 @@ class TarReader {
 export async function preflightPluginArchive(
   archivePath: string,
   signal?: AbortSignal,
-  selectFile?: (path: string) => boolean,
+  selectFile?: (path: string, isDirectory: boolean) => boolean,
 ): Promise<ReadonlyMap<string, Buffer>> {
   const reader = new TarReader(selectFile);
   const sink = new Writable({
