@@ -2986,8 +2986,13 @@ async function initializeApi(
             owner.userId === userId,
         )
       )
-        return;
-      await cliExecutionOwnerService.terminateExact({ ...ref, executionId: ref.parentInvocationId, userId });
+        return false;
+      const result = await cliExecutionOwnerService.terminateExact({
+        ...ref,
+        executionId: ref.parentInvocationId,
+        userId,
+      });
+      return result.complete && (result.signaled > 0 || result.stopped);
     },
     onExecutionReleased: (threadId) => {
       queueProcessor.requestDrain(threadId);
@@ -3527,9 +3532,10 @@ async function initializeApi(
       queueProcessor.hasActiveQueueProducer(threadId, userId, catId, executionId),
     reapStalePrestartReservations: (now) => queueProcessor.reapStalePrestartReservations(now),
     listRunningRecords: () => invocationRecordStore.listRunningForRecovery(),
-    reconcileZombie: (zombie) =>
+    reconcileZombie: (zombie, canConvergeQueue) =>
       reconcileZombies([zombie], {
         invocationRecordStore,
+        canConvergeQueue,
         taskProgressStore,
         ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
         log: app.log,
@@ -3659,6 +3665,7 @@ async function initializeApi(
     controlReceipts: () => contentControlReceipts,
     threadStore,
     invocationQueue,
+    ordinaryTaskHandoffs,
     queueProcessor,
     invocationTracker,
     resolveCarrierCapability: (catId) => router.freshnessCarrierCapability(catId),
@@ -7107,6 +7114,8 @@ async function initializeApi(
   await app.register(tasksRoutes, {
     ordinaryTaskHandoffs,
     messageStore,
+    invocationQueue,
+    queueProcessor,
     taskStore,
     threadStore,
     socketManager,

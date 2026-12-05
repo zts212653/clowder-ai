@@ -3,6 +3,7 @@ import type { CustodyOfferV1, FrustrationIssue, HydratedMessageBundle, PawFeelIn
 import { useEffect, useState } from 'react';
 import { reconcileThreadWithServer } from '@/hooks/queue-reconciliation';
 import type { ChatData } from './chat-models';
+import { readMemberClientSettings } from './member-actions';
 import { guessAndRenderCardType } from './message-cards';
 import { request, write } from './owner-api';
 
@@ -26,6 +27,12 @@ interface QueueTargets {
   };
   source: { sourceRecordId: string; targets: { targetCatId: string; actionable: boolean }[] };
 }
+interface DeliveryStatus {
+  status: string;
+  remediation?:
+    | { kind: 'check_session_plugin'; pluginId: string; pluginDisabled?: boolean }
+    | { kind: 'agy_profile_busy' | 'scoped_account_required' };
+}
 interface OnboardingReceipt {
   status: string;
   autoEligible?: boolean;
@@ -38,7 +45,7 @@ interface ChatOwnerData {
   proposals: Record<string, Read<ProposalOwner>>;
   bundles: Record<string, Read<HydratedMessageBundle>>;
   queueTargets: Record<string, Read<QueueTargets>>;
-  delivery: Record<string, Record<string, Read<{ status: string }>>>;
+  delivery: Record<string, Record<string, Read<DeliveryStatus>>>;
   repeatReceipts: Record<string, Record<string, unknown>>;
   deliveryErrors: Record<string, Record<string, string>>;
   proposalErrors: Record<string, string>;
@@ -262,13 +269,18 @@ export function useChatOwnerBindings(
         const values = await Promise.all(
           targets.map(async (target) => {
             try {
+              const value = await request<DeliveryStatus>(
+                `/api/threads/${encodeURIComponent(args.threadId)}/messages/${encodeURIComponent(args.sourceMessageId)}/routing-targets/${encodeURIComponent(target)}`,
+              );
+              if (value.remediation?.kind === 'check_session_plugin') {
+                const plugin = await readMemberClientSettings(value.remediation.pluginId).catch(() => undefined);
+                if (plugin) value.remediation.pluginDisabled = plugin.intent === 'disabled';
+              }
               return [
                 target,
                 {
                   load: '',
-                  value: await request<{ status: string }>(
-                    `/api/threads/${encodeURIComponent(args.threadId)}/messages/${encodeURIComponent(args.sourceMessageId)}/routing-targets/${encodeURIComponent(target)}`,
-                  ),
+                  value,
                 },
               ] as const;
             } catch (error) {

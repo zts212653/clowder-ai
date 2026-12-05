@@ -1801,6 +1801,7 @@ export type {
 } from './tts.js';
 // F177/F254/F264: durable child execution lifecycle and message projection.
 export type {
+  AcpProviderTeardownEvidence,
   CreateTurnExecutionInput,
   CreateTurnExecutionOutcome,
   CreateTurnExecutionResult,

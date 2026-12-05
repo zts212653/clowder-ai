@@ -707,6 +707,41 @@ interface QueueAdmissionAttempt {
   readonly waitingTaskHandoff?: WaitingTaskHandoff;
 }
 
+/** One preparation per (thread, cat, owner); Stop names that exact slot. */
+function preparationStopKey(threadId: string, catId: string, userId: string): string {
+  return `${threadId}\u001f${catId}\u001f${userId}`;
+}
+
+/** Abort reason of a Stop that arrived while the entry was still preparing (no provider yet). */
+const PREPARATION_STOPPED = 'queue_preparation_stopped';
+
+async function* readQueueRouteDuringPreparation<T>(
+  route: AsyncIterable<T>,
+  signal: AbortSignal,
+  isPreparing: () => boolean,
+): AsyncIterable<T> {
+  const iterator = route[Symbol.asyncIterator]();
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+  });
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    while (true) {
+      const next = iterator.next();
+      const event = isPreparing() ? await Promise.race([next, aborted]) : await next;
+      if (event.done) return;
+      yield event.value;
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    // A route stuck before its first child may also never answer return().
+    // Its abort signal also fences admission when it resumes.
+    if (signal.aborted) void iterator.return?.().catch(() => {});
+    else await iterator.return?.();
+  }
+}
+
 export class QueueProcessor {
   /** Composed after Plugin Manager startup; plugins never enter member execution. */
   addressedDelivery?: import('../../../../plugin/manager/addressing/addressed-plugin-queue-delivery.js').AddressedPluginQueueDelivery;
@@ -738,6 +773,16 @@ export class QueueProcessor {
   private entryCompleteHooks = new Map<string, RegisteredEntryCompleteHook[]>();
   /** Admission barrier only while a user Stop is writing its private-recipient retirement. */
   private readonly pendingPrivateInputStops = new Map<string, Set<symbol>>();
+  /**
+   * A claimed entry that has not produced its first child is still preparing: it has
+   * an invocation record and may already own a tracker slot, but no provider turn. The
+   * ordinary cancel path only stops the slot, so this map lets Stop abort the exact
+   * preparation as well and fence its late child.
+   */
+  private readonly activePreparations = new Map<
+    string,
+    { entryId: string; executionId: string; abort: (reason: string) => void }
+  >();
   /** F118: age threshold for explicit owner-reaper candidacy (default 75min). */
   private processingSlotTtlMs: number;
   private readonly sessionContinuationCoordinator?: SessionContinuationCoordinatorLike;
@@ -2691,6 +2736,29 @@ export class QueueProcessor {
     return this.deps.queue.hasActiveOrQueuedAgentForCat(threadId, catId);
   }
 
+  /**
+   * Stop an entry that is still preparing. It owns a claimed Queue row and a running
+   * invocation record but no provider turn; the ordinary cancel path stops only its
+   * tracker slot, leaving the preparation free to start one later. The abort is
+   * observed by the preparation race and by the first-child admission fence, so a
+   * preparation arriving late can never start a provider.
+   */
+  requestPreparationStop(
+    threadId: string,
+    catId: string,
+    userId: string,
+    executionId?: string,
+  ): { entryId: string } | undefined {
+    const active = this.activePreparations.get(preparationStopKey(threadId, catId, userId));
+    if (!active || (executionId !== undefined && active.executionId !== executionId)) return undefined;
+    active.abort(PREPARATION_STOPPED);
+    return { entryId: active.entryId };
+  }
+
+  isPreparingExecution(threadId: string, catId: string, userId: string, executionId: string): boolean {
+    return this.activePreparations.get(preparationStopKey(threadId, catId, userId))?.executionId === executionId;
+  }
+
   hasPendingForCat(threadId: string, userId: string, catId: string): boolean {
     return this.deps.queue.hasPendingForCat(threadId, catId, { userId });
   }
@@ -4094,10 +4162,14 @@ export class QueueProcessor {
     const attemptedQueueEntryIds = [entry.id, ...claimedBatchMembers.map((candidate) => candidate.id)];
     const taskSourceId = entry.execution.a2aTriggerMessageId ?? entry.payload.messageId;
     const taskSource = taskSourceId ? await this.deps.messageStore.getById(taskSourceId) : null;
-    if (taskSource?.extra?.taskHandoff || taskSource?.extra?.taskHandoffInvalid) {
+    if (taskSource && isTaskHandoffSource(taskSource)) {
       let admission;
       try {
-        admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id);
+        const legacyStopAcceptedAt =
+          taskSource.extra?.taskHandoff?.stopPrevious && taskSource.extra.taskHandoffStopAcceptedAt === undefined
+            ? (await this.deps.queue.getDurableEntry(entry.threadId, entry.id))?.delivery.taskHandoffStopAcceptedAt
+            : undefined;
+        admission = await this.deps.ordinaryTaskHandoffs?.apply(taskSource.id, legacyStopAcceptedAt, entry.enqueuedAt);
       } catch (error) {
         await this.deps.queue.restoreClaimedEntries(entry.threadId, attemptedQueueEntryIds);
         this.deps.log.warn({ err: error, taskSourceId }, 'Task start truth unavailable; preserved exact Queue source');
@@ -4172,6 +4244,19 @@ export class QueueProcessor {
     }
 
     reservation.producerInFlight = true;
+    if (isPublicQueueEntry(entry)) {
+      const { queue, socketManager, log } = this.deps;
+      const userId = queueEntryOwnerId(entry);
+      void emitQueueUpdated(
+        socketManager,
+        userId,
+        entry.threadId,
+        queue.list(entry.threadId, userId),
+        'preparing',
+      ).catch((err) =>
+        log.warn({ err, threadId: entry.threadId }, '[QueueProcessor] claimed Queue projection emit failed'),
+      );
+    }
     const completion = this.executeEntry(
       entry,
       reservation,
@@ -4773,8 +4858,8 @@ export class QueueProcessor {
       automaticAdmission,
     );
     if (started !== true) {
-      this.emitContinuationDiagnostic(threadId, entryCat, 'start_rejected', 0, entry.id);
       if (started !== false) return { started: false, waitingTaskHandoff: started };
+      this.emitContinuationDiagnostic(threadId, entryCat, 'start_rejected', 0, entry.id);
       const pending = this.deps.queue.getEntrySnapshotAcrossUsers(threadId, entry.id);
       // A refused handoff can retire its own head; the next eligible entry still needs this drain.
       if (!pending) return { started: false, progressed: true };
@@ -5260,6 +5345,7 @@ export class QueueProcessor {
     let prestartAdmissionDeferred = false;
     let prestartClaimRestored = false;
     let lifecycleTransferStarted = false;
+    const stoppedPreparingTargets = new Set<string>();
     let lifecycleReceiverPersisted = false;
     let preAdmissionSettlementAttempted = false;
     let undeliverableFailureWake: string | undefined;
@@ -5970,6 +6056,7 @@ export class QueueProcessor {
       const claimedInvocation = await invocationRecordStore.update(invocationId, {
         status: 'running',
         expectedStatus: expectedInvocationStatus,
+        ...(entry.claimId ? { queueClaimId: entry.claimId } : {}),
         ...(expectedInvocationStatus === 'failed' ? { error: '' } : {}),
       });
       if (claimedInvocation === null) {
@@ -6326,7 +6413,31 @@ export class QueueProcessor {
       }
 
       routePreparationStartedAt = performance.now();
-      for await (const msg of router.routeExecution(
+      const queuePreparation = new AbortController();
+      const canStopDuringPreparation = isPublicQueueEntry(entry);
+      let awaitingFirstChild = true;
+      const abortPreparation = (reason: string, target?: string) => {
+        const error = new Error(reason);
+        if (target && targetCats.length > 1) {
+          stoppedPreparingTargets.add(target);
+          admittedControllerByCat.get(target)?.abort('user_cancel');
+          if (stoppedPreparingTargets.size < targetCats.length) return;
+        }
+        queuePreparation.abort(error);
+        // A Stop keeps its own user-cancel identity downstream; only the preparation
+        // race needs the distinguishable reason.
+        controller?.abort(reason === PREPARATION_STOPPED ? 'user_cancel' : error);
+      };
+      if (canStopDuringPreparation) {
+        for (const target of targetCats) {
+          this.activePreparations.set(preparationStopKey(threadId, target, userId), {
+            entryId: entry.id,
+            executionId: invocationId!,
+            abort: (reason) => abortPreparation(reason, target),
+          });
+        }
+      }
+      const route = router.routeExecution(
         userId,
         content,
         threadId,
@@ -6501,6 +6612,23 @@ export class QueueProcessor {
           onLifecycleInvocationStarted: async (
             input: Parameters<NonNullable<RouteOptions['onLifecycleInvocationStarted']>>[0],
           ) => {
+            if (stoppedPreparingTargets.has(input.catId)) throw new Error(PREPARATION_STOPPED);
+            queuePreparation.signal.throwIfAborted();
+            // A pre-provider await may outlive the parent owner. Refuse admission
+            // before publishing History or touching a claim that recovery may own.
+            // A user Stop of this exact target is not an ownership replacement: the
+            // surrounding settlement still has to retire the original claim.
+            const owner = invocationTracker.classifyExecutionId?.(
+              input.threadId,
+              input.catId,
+              input.parentInvocationId,
+            );
+            if (owner !== undefined && owner !== 'matching') {
+              processingReservationReplaced = true;
+              throw new Error('Lifecycle ActiveRun owner mismatch: ' + input.invocationId);
+            }
+            awaitingFirstChild = false;
+            this.activePreparations.delete(preparationStopKey(threadId, input.catId, userId));
             const responseAdmissionStartedAt = performance.now();
             let interruptLifecycleResponse: ((reason: string) => Promise<void>) | undefined;
             let lifecycleResponseInterrupted = false;
@@ -6883,7 +7011,11 @@ export class QueueProcessor {
               }
             : {}),
         },
-      )) {
+      );
+      const routeEvents = canStopDuringPreparation
+        ? readQueueRouteDuringPreparation(route, queuePreparation.signal, () => awaitingFirstChild)
+        : route;
+      for await (const msg of routeEvents) {
         if (msg.providerTeardown === 'unconfirmed' && typeof msg.catId === 'string' && targetCats.includes(msg.catId)) {
           unconfirmedProviderCats.add(msg.catId);
           const pendingStop = pendingProviderStops.get(msg);
@@ -7211,8 +7343,8 @@ export class QueueProcessor {
                   turn.userId !== userId
                 )
                   return undefined;
-                const response = await retrySettlement(childId, async () => {
-                  const settled = await settleOnlineProviderResponseFromDraft(
+                const response = await retrySettlement(childId, () =>
+                  settleOnlineProviderResponseFromDraft(
                     {
                       messageStore,
                       ...(this.deps.draftStore ? { draftStore: this.deps.draftStore } : {}),
@@ -7227,10 +7359,23 @@ export class QueueProcessor {
                       emit: (recipient, message) => this.emitLifecycleMessageUpdated(recipient, message),
                     },
                     turn,
-                  );
-                  await stop.settleMemberReceipt?.();
-                  return settled;
-                });
+                  ),
+                );
+                const { settleMemberReceipt } = stop;
+                if (response.kind !== 'no_response' && settleMemberReceipt) {
+                  const responseMessageId = response.message.id;
+                  await settleMemberReceipt(responseMessageId)
+                    .catch(async () => {
+                      await delay(250, undefined, { ref: false });
+                      await settleMemberReceipt(responseMessageId);
+                    })
+                    .catch((err) =>
+                      log.warn(
+                        { err, threadId, invocationId: childId, catId, responseMessageId },
+                        '[QueueProcessor] Late Windows Stop member receipt remains pending',
+                      ),
+                    );
+                }
                 const status =
                   response.kind === 'no_response'
                     ? turn.status
@@ -7548,10 +7693,32 @@ export class QueueProcessor {
         log.warn({ err, threadId, entryId: entry.id }, '[QueueProcessor] unstarted admission remains pending');
         return executionResult('canceled');
       }
+      if (err instanceof Error && err.message === PREPARATION_STOPPED) {
+        // The user stopped this entry while it was preparing. No provider was asked
+        // to start, so this attempt ends as the user's cancellation: the exact Queue
+        // row retires as cancelled and its source stays recallable, never as an
+        // unconfirmed provider exit.
+        log.info({ threadId, entryId: entry.id, invocationId }, '[QueueProcessor] preparation stopped by user');
+        if (invocationId) {
+          try {
+            await invocationRecordStore.update(invocationId, { status: 'canceled', expectedStatus: 'running' });
+          } catch (recordErr) {
+            log.warn(
+              { err: recordErr, threadId, entryId: entry.id, invocationId },
+              '[QueueProcessor] preparation stop left its record for the terminal backstop',
+            );
+          }
+        }
+        // The source was never delivered, so the same withdrawal fact a Queue remove
+        // writes keeps it recallable instead of leaving an invisible queued row.
+        await this.cancelMessageIds(queueEntryMessageIds(entry), log, PREPARATION_STOPPED);
+        return executionResult('canceled_by_user');
+      }
       executionError = err;
       finalStatus = 'failed';
       if (invocationId) this.routeChainTracker.fail(invocationId);
       log.error({ threadId, entryId: entry.id, err }, '[QueueProcessor] executeEntry failed');
+      if (processingReservationReplaced) return executionResult('failed');
       // F148 fix: ack cursors for cats that completed before the exception
       if (cursorBoundaries.size > 0) {
         try {
@@ -7655,6 +7822,10 @@ export class QueueProcessor {
       // drain cannot race this durable retirement of the user-Stop snapshot.
       await pendingPrivateStop.settle();
       await liveCall?.stop();
+      for (const target of targetCats) {
+        const key = preparationStopKey(threadId, target, userId);
+        if (this.activePreparations.get(key)?.executionId === invocationId) this.activePreparations.delete(key);
+      }
       if (heartbeatInterval !== undefined) clearInterval(heartbeatInterval);
       if (!prestartAdmissionDeferred && unconfirmedProviderCats.size === 0) {
         if (!replayClaimLost && invocationId && typeof invocationRecordStore.get === 'function') {
@@ -7703,6 +7874,21 @@ export class QueueProcessor {
           try {
             const preReceiverUserCancel =
               lifecycleTransferStarted && !lifecycleReceiverPersisted && finalStatus === 'canceled_by_user';
+            // A sibling may commit a receiver while this target was stopped before admission.
+            // Retire just the stopped target; there is no dispatch ref for reconciliation to find.
+            if (stoppedPreparingTargets.size > 0 && !lifecycleAdmissionUnknown && finalStatus !== 'canceled_by_user') {
+              for (const target of stoppedPreparingTargets) {
+                for (const source of [entry, ...exactBatchEntries]) {
+                  if (!source.claimedTargetIds?.includes(target)) continue;
+                  const retired = await queue.retireClaimedLifecycleTarget(threadId, source.id, target);
+                  if (retired.outcome !== 'retired')
+                    throw new Error('stopped preparation target retirement did not converge');
+                  queue.forgetAdmittedTargets(threadId, source.id, [target]);
+                }
+                lifecycleRetiredTargets.add(target);
+              }
+              lifecycleQueueTargetsRetired = targetCats.every((target) => lifecycleRetiredTargets.has(target));
+            }
             if (lifecycleAdmissionUnknown) {
               // The original short claim fences an uncertain durable commit until canonical recovery.
               if (returnedExecutionResult) returnedExecutionResult.primarySettlementIncomplete = true;

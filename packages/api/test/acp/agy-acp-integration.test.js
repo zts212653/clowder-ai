@@ -5,6 +5,11 @@ import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import {
+  AcpChildExitTimeout,
+  AcpProviderJobExitTimeout,
+} from '../../dist/domains/cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
 import { directMcpContract } from '../helpers/direct-mcp-contract.js';
 
 const roots = [];
@@ -109,7 +114,7 @@ function fixture({
     workingDirectory: workspace,
     auditContext: { userId: 'owner', threadId: 'thread', invocationId: 'invocation', catId: 'gemini-argon' },
   };
-  return { service, calls, options, workspace, home };
+  return { service, calls, options, workspace, home, client, pool };
 }
 
 test('AGY ACP sends canonical L0 in native metadata and keeps the user body clean', async () => {
@@ -194,6 +199,96 @@ test('AGY ACP cold resumes the original id with identity metadata every time', a
     false,
   );
 });
+
+test('AGY ACP timeout proofs keep exact child and Job ownership', () => {
+  const client = new AcpClient({ command: 'synthetic-agy', args: [], cwd: process.cwd() });
+  const child = { pid: 43000 };
+  const otherChild = { pid: child.pid };
+  const late = Promise.resolve();
+  client.child = child;
+  client.releasingCarrierLease = late;
+  const ownChild = new AcpChildExitTimeout(late, child.pid, child);
+  const foreignChild = new AcpChildExitTimeout(late, child.pid, otherChild);
+  const ownJob = new AcpProviderJobExitTimeout(late, child.pid, 'synthetic_job_pending');
+  const foreignJob = new AcpProviderJobExitTimeout(
+    late.then(() => {}),
+    child.pid,
+    'synthetic_job_pending',
+  );
+  assert.equal(client.ownsShutdownTimeout(ownChild), true);
+  assert.equal(client.ownsShutdownTimeout(foreignChild), false);
+  assert.equal(client.ownsShutdownTimeout(ownJob), true);
+  assert.equal(client.ownsShutdownTimeout(foreignJob), false);
+});
+
+for (const outcome of ['confirmed', 'release failure', 'cancelled', 'foreign timeout']) {
+  test(`AGY ACP terminal result follows the late Job stop when ${outcome}`, async () => {
+    const f = fixture();
+    const late = Promise.withResolvers();
+    const waiting = Promise.withResolvers();
+    const cancel = new AbortController();
+    const releaseFailure = new Error('synthetic late profile release failure');
+    f.client.pid = 43000;
+    f.client.hasExited = false;
+    const timeout = new AcpProviderJobExitTimeout(late.promise, f.client.pid, 'synthetic_job_pending');
+    const client = new AcpClient({ command: 'synthetic-agy', args: [], cwd: f.workspace });
+    Object.defineProperties(client, Object.getOwnPropertyDescriptors(f.client));
+    client.releasingCarrierLease = outcome === 'foreign timeout' ? late.promise.then(() => {}) : late.promise;
+    const notices = [];
+    f.pool.acquire = async () => ({
+      client,
+      canResumeRequestedSession: true,
+      async release() {
+        waiting.resolve();
+        throw timeout;
+      },
+    });
+    const events = [];
+    const invocation = Array.fromAsync(
+      f.service.invoke('synthetic original turn', {
+        ...f.options,
+        signal: cancel.signal,
+        onAcpCarrierLateExit: (exit) => notices.push(exit),
+      }),
+      (event) => {
+        events.push(event);
+        return event;
+      },
+    );
+    void invocation.catch(() => {});
+    try {
+      await waiting.promise;
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(events.some((event) => event.content === 'reply'));
+      assert.equal(
+        events.some((event) => event.type === 'done'),
+        false,
+      );
+      if (outcome === 'confirmed') {
+        client.hasExited = true;
+        late.resolve();
+        assert.equal((await invocation).filter((event) => event.type === 'done').length, 1);
+        assert.deepEqual(notices, []);
+      } else {
+        if (outcome === 'cancelled') cancel.abort();
+        if (outcome === 'release failure') late.reject(releaseFailure);
+        const expectedError = outcome === 'release failure' ? releaseFailure : timeout;
+        await assert.rejects(invocation, (error) => error === expectedError);
+        // A Job promise holds the profile locally, but it is not a native child-exit receipt.
+        assert.deepEqual(notices, []);
+        assert.equal(
+          events.some((event) => event.type === 'done'),
+          false,
+        );
+        assert.ok(events.some((event) => event.type === 'status' && event.providerTeardown === 'unconfirmed'));
+      }
+      assert.equal(f.calls.filter(([method]) => method === 'prompt').length, 1);
+    } finally {
+      late.resolve();
+      await invocation.catch(() => {});
+    }
+  });
+}
 
 test('AGY ACP refuses old CLI ids before any provider session or prompt', async () => {
   const f = fixture();

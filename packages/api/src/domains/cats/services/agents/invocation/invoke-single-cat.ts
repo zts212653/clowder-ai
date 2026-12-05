@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { TurnExecutionRecord } from '@cat-cafe/shared';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
@@ -668,6 +670,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
   completeCapsuleForRuntimeReplacement,
@@ -1778,6 +1781,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       : `bg:${threadId}:${catId}`
     : undefined;
 
+  const reportSlowPreparation = (stage: string, startedAt: number) => {
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= 1_000) {
+      log.info(
+        { threadId, catId, parentInvocationId: params.parentInvocationId, stage, durationMs },
+        'Slow invocation preparation stage',
+      );
+    }
+  };
+  const managedWorkStartedAt = performance.now();
   const managedWorkBinding = await resolveManagedWorkInvocationBinding({
     ownerAuthProvenance: params.ownerAuthProvenance,
     ownerUserId: userId,
@@ -1786,6 +1799,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     threadStore,
     ...(deps.workflowSopStore ? { workflowSopStore: deps.workflowSopStore } : {}),
   });
+
+  reportSlowPreparation('managed_work_binding', managedWorkStartedAt);
 
   const sharedMcpLaunch = frozenExecutionBinding.sharedMcpLaunch;
   if (!sharedMcpLaunch) throw new Error('Shared MCP admission snapshot unavailable');
@@ -1798,11 +1813,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   // is no live owner and settles through the ordinary #1849 path, so it never blocks.
   if (process.platform === 'win32' && deps.turnExecutionStore) {
     callerSignal?.throwIfAborted();
+    const runningReadStartedAt = performance.now();
     const running = await deps.turnExecutionStore.listRunningByUser(userId);
+    reportSlowPreparation('running_execution_lookup', runningReadStartedAt);
+    const ownerProbeStartedAt = performance.now();
     const liveOwner = await findWindowsLiveOwner({
       store: deps.turnExecutionStore,
       records: running.filter((record) => record.threadId === threadId && record.catId === catId),
     });
+    reportSlowPreparation('windows_prior_owner_probe', ownerProbeStartedAt);
     if (liveOwner) {
       // Refused like any admission that ends before an invocation exists: an error, then done.
       yield {
@@ -1816,6 +1835,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       return;
     }
   }
+  const registryStartedAt = performance.now();
   const { invocationId, callbackToken } = await registry.create(
     userId,
     catId,
@@ -1830,6 +1850,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     managedWorkBinding,
     sharedMcpContext,
   );
+  reportSlowPreparation('invocation_registration', registryStartedAt);
   let invocationMcpCredentialFile: string | undefined;
   let invocationHasAuthoritativeUsage = false;
   let invocationPolicyRecordId: string | undefined;
@@ -2440,6 +2461,90 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     AsyncIterator<AgentMessage>,
     Parameters<NonNullable<AgentServiceOptions['onAcpCarrierLateExit']>>[0]
   >();
+  let lateAcpSettlement: Promise<TurnExecutionRecord | null> | undefined;
+  const settleLateAcpCarrier = () => {
+    if (lateAcpSettlement) return lateAcpSettlement;
+    const turnStore = deps.turnExecutionStore;
+    const [iterator] = unclosedServiceIterators;
+    const lateExit = !windowsHostScope && unclosedServiceIterators.size === 1 && iterator && lateAcpExits.get(iterator);
+    if (!turnStore || !ownsTurnExecution || !lateExit) return undefined;
+    lateAcpSettlement = lateExit
+      .then(async (exit) => {
+        const readOriginalChild = async () => {
+          const child = await turnStore.get(invocationId);
+          return child?.invocationId === invocationId &&
+            child.parentInvocationId === executionParentInvocationId &&
+            child.threadId === threadId &&
+            child.userId === userId &&
+            child.catId === catId &&
+            child.startedAt === executionStartedAt &&
+            child.providerStartedAt !== undefined
+            ? child
+            : null;
+        };
+        const userStopped = (child: TurnExecutionRecord) =>
+          child.userStopRequestedAt !== undefined ||
+          callerSignal?.reason === 'user_cancel' ||
+          callerSignal?.reason === 'cancel_all';
+        const persist = async <T>(
+          step: string,
+          write: (child: TurnExecutionRecord) => Promise<T>,
+        ): Promise<T | null> => {
+          const child = await readOriginalChild();
+          if (!child) return null;
+          try {
+            return await write(child);
+          } catch (err) {
+            if (!userStopped(child)) throw err;
+            await delay(250);
+            if (await deps.isRuntimeShuttingDown?.()) throw err;
+            const original = await readOriginalChild();
+            if (!original) return null;
+            log.warn({ invocationId, step, err }, 'Retrying persisted settlement of the original ACP Stop');
+            return write(original);
+          }
+        };
+        const recorded = await persist('provider_teardown', async () => {
+          await turnStore.recordProviderTeardown(invocationId, exit.exitedAt, {
+            ...exit,
+            execution: {
+              invocationId,
+              parentInvocationId: executionParentInvocationId,
+              threadId,
+              userId,
+              catId,
+              startedAt: executionStartedAt,
+            },
+          });
+          return true;
+        });
+        if (!recorded) return null;
+        const childOutcome = await persist('child_terminal', async (verified) => {
+          if (verified.providerTeardownAt === undefined) return null;
+          if (verified.status !== 'running') return verified;
+          const stopped = userStopped(verified);
+          return (
+            await turnStore.transitionTerminal(invocationId, {
+              status: stopped ? 'canceled' : 'interrupted',
+              terminalReason: stopped ? 'user_cancel' : 'provider_exited_without_terminal',
+              endedAt: Math.max(exit.exitedAt, verified.userStopRequestedAt ?? exit.exitedAt),
+            })
+          ).record;
+        });
+        if (!childOutcome || childOutcome.status === 'running') return null;
+        log.info(
+          { invocationId, exitedAt: exit.exitedAt, code: exit.code, signal: exit.signal },
+          'Confirmed late ACP carrier exit',
+        );
+        await releaseStoppedProviderResources();
+        return childOutcome;
+      })
+      .catch((err: unknown) => {
+        log.error({ invocationId, err }, 'Late ACP carrier exit settlement failed');
+        return null;
+      });
+    return lateAcpSettlement;
+  };
   const unconfirmedTeardownMessage = () => {
     const message = {
       type: 'status' as const,
@@ -2449,48 +2554,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       content: '停止尚未确认，执行绑定仍被占用',
       timestamp: Date.now(),
     };
-    const turnStore = deps.turnExecutionStore;
-    const [iterator] = unclosedServiceIterators;
-    const lateExit = !windowsHostScope && unclosedServiceIterators.size === 1 && iterator && lateAcpExits.get(iterator);
-    if (
-      !pendingProviderStop &&
-      turnStore &&
-      ownsTurnExecution &&
-      lateExit &&
-      (callerSignal?.reason === 'user_cancel' || callerSignal?.reason === 'cancel_all')
-    ) {
-      pendingProviderStop = {
-        invocationId,
-        confirmation: async () => (await lateExit).exitedAt,
-        settle: async (exitedAt) => {
-          const child = await turnStore.get(invocationId);
-          if (
-            child?.invocationId !== invocationId ||
-            child.parentInvocationId !== executionParentInvocationId ||
-            child.threadId !== threadId ||
-            child.userId !== userId ||
-            child.catId !== catId ||
-            child.providerStartedAt === undefined
-          )
-            return undefined;
-          await turnStore.recordProviderTeardown(invocationId, exitedAt);
-          const result = await turnStore.transitionTerminal(invocationId, {
-            status: 'canceled',
-            terminalReason: 'user_cancel',
-            endedAt: Date.now(),
-            providerTeardownAt: exitedAt,
-          });
-          if (
-            result.record?.status !== 'canceled' ||
-            result.record.terminalReason !== 'user_cancel' ||
-            result.record.providerTeardownAt === undefined
-          )
-            return undefined;
-          log.info({ invocationId, exitedAt }, 'Confirmed late ACP carrier exit for user Stop');
-          await releaseStoppedProviderResources();
-          return result.record;
-        },
-      };
+    if (callerSignal?.reason === 'user_cancel' || callerSignal?.reason === 'cancel_all') {
+      const settlement = settleLateAcpCarrier();
+      if (settlement) {
+        pendingProviderStop ??= {
+          invocationId,
+          confirmation: async () => (await settlement)?.providerTeardownAt,
+          settle: async () => (await settlement) ?? undefined,
+        };
+      }
     }
     if (pendingProviderStop) pendingProviderStops.set(message, pendingProviderStop);
     return message;
@@ -4332,7 +4404,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
+    const legacyAgyDataRoot =
+      process.platform === 'win32' &&
+      isAgyAcp &&
+      !isScopedMember &&
+      sessionId &&
+      activeSessionRecordForResume?.nativeSessionBinding?.carrier === 'agy_acp'
+        ? resolveAgyAcpLegacyDataRoot()
+        : undefined;
     const baseOptions: AgentServiceOptions = {
+      ...(legacyAgyDataRoot && deps.sessionChainStore
+        ? { agyAcpRecovery: { legacyDataRoot: legacyAgyDataRoot, store: deps.sessionChainStore } }
+        : {}),
       ...frozenExecutionBinding.providerOptions,
       ...(frozenExecutionBinding.codexLaunchPolicy
         ? { codexLaunchPolicy: frozenExecutionBinding.codexLaunchPolicy }
@@ -5659,6 +5742,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
 
+        // A carrier may report failure only on its terminal frame. Both routes settle the
+        // original response from error events, including when there is no assistant text.
+        if (
+          msg.errorCode &&
+          !hadError &&
+          !signal?.aborted &&
+          msg.errorCode !== 'INVOCATION_CANCELLED' &&
+          msg.errorCode !== 'cancelled'
+        ) {
+          outputs.push({
+            type: 'error',
+            catId,
+            errorCode: msg.errorCode,
+            error: '执行客户端报告本次请求失败，未返回具体说明。',
+            timestamp: msg.timestamp,
+          });
+        }
         outputs.push({ ...msg, isFinal: isLastCat });
       } else {
         // F153 Phase I: agent_loop is telemetry-only — record marker, never push to outputs
@@ -7137,6 +7237,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     await presentationDelivery?.release('invocation_finalized_without_delivery');
+    if (providerTeardownUnconfirmed) void settleLateAcpCarrier();
     if (deps.turnExecutionStore && ownsTurnExecution && (!providerTeardownUnconfirmed || windowsHostScope)) {
       let terminal: TurnExecutionTerminalInput;
       if (turnExecutionCompletedSuccessfully) {

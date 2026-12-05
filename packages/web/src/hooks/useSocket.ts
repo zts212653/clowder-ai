@@ -921,7 +921,11 @@ export function useSocket(
           ? {
               ...entry,
               messagePreview: entry.messagePreview ?? previous.messagePreview,
-              lifecycleActions: entry.lifecycleActions ?? previous.lifecycleActions,
+              taskHandoff: entry.taskHandoff ?? previous.taskHandoff,
+              taskHandoffWait:
+                entry.status === 'queued' ? (entry.taskHandoffWait ?? previous.taskHandoffWait) : undefined,
+              lifecycleActions:
+                entry.status === 'queued' ? (entry.lifecycleActions ?? previous.lifecycleActions) : undefined,
             }
           : entry;
       });

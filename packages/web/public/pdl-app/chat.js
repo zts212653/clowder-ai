@@ -978,6 +978,7 @@ window.clowderChat = {
     });
     A.cafeQueueSend = function (d) {
       const entry = chatRead('chatComposer').queue.items[+d.i];
+      if (entry.taskHandoff) return chatAction('cafeQueueSend', { id: entry.key, mode: 'handoff_check' });
       return dialog({
         kind: 'queueSend',
         args: {

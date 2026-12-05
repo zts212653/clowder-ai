@@ -495,6 +495,21 @@ function ChatBinding({
     })),
   );
   const queue = useChatStore((s) => s.getThreadState(threadId).queue);
+  const handoffDeadline = Math.min(
+    ...queue.flatMap((entry) => (entry.taskHandoffWait?.phase === 'waiting' ? [entry.taskHandoffWait.deadlineAt] : [])),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(handoffDeadline)) return;
+    let disposed = false;
+    const timer = setTimeout(
+      () => void reconcileThreadWithServer(threadId, () => disposed, 'PdlTaskHandoffDeadline'),
+      Math.max(0, handoffDeadline - Date.now()),
+    );
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [threadId, handoffDeadline]);
   const flaggedDrafts = useChatStore(
     useShallow((s) =>
       Object.fromEntries(
@@ -759,16 +774,24 @@ function ChatBinding({
         threadId,
       });
     }
-    const attachments = [
-      ...new Set([
-        ...(pendingInsert.imageUrls ?? []),
-        ...(pendingInsert.preservedBlocks ?? []).flatMap((block) => (block.type === 'file' ? [block.url] : [])),
-      ]),
-    ];
-    if (attachments.length) {
+    const attachments = new Map<string, DraftFile>();
+    pendingInsert.imageUrls?.forEach((url) => attachments.set(url, { type: 'image', url }));
+    pendingInsert.preservedBlocks?.forEach((block) => {
+      if (block.type === 'file') attachments.set(block.url, block);
+    });
+    if (attachments.size) {
+      const descriptors = [...attachments.values()];
       setPreparingImages(true);
-      downloadImages(attachments, pendingInsert.preservedBlocks)
-        .then((files) => setImages((all) => [...all, ...files].slice(0, 5)))
+      downloadImages([...attachments.keys()], pendingInsert.preservedBlocks)
+        .then((files) => {
+          if (current.current.threadId !== threadId || apiSessionIdentity.getSnapshot() !== session) return;
+          files.forEach((file, index) => draftFile.set(file, descriptors[index]));
+          setImages((all) => {
+            const displayedUrls = new Set(all.flatMap((file) => draftFile.get(file)?.url ?? []));
+            const recalled = files.filter((_, index) => !displayedUrls.has(descriptors[index].url));
+            return [...all, ...recalled].slice(0, 5);
+          });
+        })
         .catch((error: Error) =>
           useToastStore
             .getState()
@@ -776,7 +799,7 @@ function ChatBinding({
         )
         .finally(() => setPreparingImages(false));
     }
-  }, [pendingInsert, threadId, setInput]);
+  }, [pendingInsert, threadId, setInput, session]);
   if (!composingRef.current) leaving.hasCommittedText = !!ui.current.draft!['chat-input'].trim();
   leaving.current = !!(leaving.hasCommittedText || images.length || contexts.length || store.replyToMessage);
   const [questions, setQuestions] = useState<Record<string, QuestionBinding>>({});
@@ -1883,20 +1906,34 @@ function ChatBinding({
       }
       case 'cafeQueue': {
         const entry = current.current.queue.find((q) => q.id === args.id);
-        if (args.v === 'remove')
-          await request(`/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(args.id)}`, {
-            method: 'DELETE',
-          });
-        else if (args.v === 'recall' && entry?.messageId) {
+        if (args.v === 'remove') {
+          const scope = new URLSearchParams();
+          if (entry?.taskHandoff) {
+            if (!entry.messageId || entry.targetCats.length !== 1) throw new Error('交接范围已变化，请刷新后重试');
+            scope.set('expectedSourceMessageId', entry.messageId);
+            scope.set('expectedTargetCatId', entry.targetCats[0]);
+          }
+          await request(
+            `/api/threads/${encodeURIComponent(threadId)}/queue/${encodeURIComponent(args.id)}${scope.size ? `?${scope}` : ''}`,
+            {
+              method: 'DELETE',
+            },
+          );
+        } else if (args.v === 'recall' && entry?.messageId) {
           const { input: text, images: kept, contexts: places, reply } = current.current;
           const drafted = text.trim() || kept.length || places.length || reply;
           if (drafted && !(await window.clowderChat.confirm('queueRecallAppend', {}))) return;
-          const recalled = await requestTrueRecall({ threadId, messageId: entry.messageId });
-          if (recalled) {
-            state.setQueue(threadId, recalled.queue);
-            const insert = composerInsertFromRecall(recalled);
-            if (insert) state.setPendingChatInsert(insert);
+          try {
+            const recalled = await requestTrueRecall({ threadId, messageId: entry.messageId });
+            if (recalled) {
+              state.setQueue(threadId, recalled.queue);
+              const insert = composerInsertFromRecall(recalled);
+              if (insert) state.setPendingChatInsert(insert);
+            }
+          } finally {
+            await reconcileThreadWithServer(threadId, () => false, 'PdlQueue');
           }
+          return;
         }
         await reconcileThreadWithServer(threadId, () => false, 'PdlQueue');
         return;

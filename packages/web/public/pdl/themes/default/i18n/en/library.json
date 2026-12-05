@@ -16,12 +16,25 @@
   }
  },
  "queue": {
+   "preparing": "Preparing to send",
+   "handoff": {
+     "waiting": "Checking for the previous execution to exit · {0} still owns the task",
+     "active": "Previous execution still running · Auto-check paused · {0} still owns the task",
+     "blocked": "Exit unconfirmed · Auto-check paused · {0} still owns the task",
+     "check": "Check whether the previous execution exited",
+     "withdraw": "Withdraw handoff and keep the task and message"
+   },
   "targets": {
    "title": "Change recipients"
   }
  },
  "delivery": {
   "recovery": {
+   "openSettings": "Open settings",
+   "pluginDisabled": "The current client plugin {0} is disabled. Enable it in plugin settings, then send a new message.",
+   "pluginCheck": "Check that the current client plugin {0} is ready in plugin settings, then send a new message.",
+   "agy_profile_busy": "AGY could not start because a native conversation or preparation held this profile. After that work finishes, send a new message.",
+   "scoped_account_required": "This scoped Kimi request requires a dedicated API key account. Select that account in member settings, then send a new message.",
    "repeat": "Send again",
    "jump": "Jump to reply",
    "noReply": "No reply yet",

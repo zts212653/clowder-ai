@@ -6490,6 +6490,10 @@ pdl:
                               dsh_setup_credential_missing: t:runtime.dshSetupError.dsh_setup_credential_missing
                               dsh_setup_credential_invalid: t:runtime.dshSetupError.dsh_setup_credential_invalid
                               dsh_setup_auth_refresh_required: t:runtime.dshSetupError.dsh_setup_auth_refresh_required
+                              dsh_setup_bootstrap_root_invalid: t:runtime.dshSetupError.dsh_setup_bootstrap_root_invalid
+                              dsh_setup_bootstrap_root_untrusted: t:runtime.dshSetupError.dsh_setup_bootstrap_root_untrusted
+                              dsh_setup_bootstrap_startup_unverified: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_unverified
+                              dsh_setup_bootstrap_startup_changed: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_changed
                               dsh_setup_model_unavailable: t:runtime.dshSetupError.dsh_setup_model_unavailable
                               dsh_setup_busy: t:runtime.dshSetupError.dsh_setup_busy
                               _: t:runtime.dshSetupError.default
@@ -16417,6 +16421,8 @@ pdl:
                                     - "@name"
                                     - "@handle"
                             state:
+                              - text: t:queue.preparing
+                                when: "@preparing"
                               - text: t:composer.actions.state
                                 tone: danger
                                 when: "@error"
@@ -16459,6 +16465,7 @@ pdl:
                                     watch: t:chat.execWhat.watch
                                     _: "@kind"
                                 when:
+                                  - "!@preparing"
                                   - "!@error"
                                   - "!@quiet"
                             seconds: "@seconds"
@@ -16499,6 +16506,7 @@ pdl:
                                 act: cafeRunStop
                                 args:
                                   id: "@who"
+                                  executionId: "@preparationExecutionId"
                                   kind: "@kind"
                       label: t:composer.running
                 - share: 3
@@ -16545,9 +16553,32 @@ pdl:
                                 unknown: true
                                 not_accepted: true
                                 _: "@dispatch"
+                        note:
+                          of: "@taskHandoffWait.phase"
+                          map:
+                            waiting:
+                              t: queue.handoff.waiting
+                              args: ["@taskHandoffWait.ownerName"]
+                            blocked:
+                              of: "@taskHandoffWait.reason"
+                              map:
+                                execution_active:
+                                  t: queue.handoff.active
+                                  args: ["@taskHandoffWait.ownerName"]
+                                _:
+                                  t: queue.handoff.blocked
+                                  args: ["@taskHandoffWait.ownerName"]
                         actions:
-                          - label: t:queue.item.label
-                            icon: send
+                          - label:
+                              of: "@taskHandoff"
+                              map:
+                                true: t:queue.handoff.check
+                                _: t:queue.item.label
+                            icon:
+                              of: "@taskHandoff"
+                              map:
+                                true: refresh
+                                _: send
                             act: cafeQueueSend
                             args:
                               i: "@index"
@@ -16559,7 +16590,11 @@ pdl:
                               v: edit
                               i: "@index"
                             when: "@recallable"
-                          - label: t:common.delete
+                          - label:
+                              of: "@taskHandoff"
+                              map:
+                                true: t:queue.handoff.withdraw
+                                _: t:common.delete
                             icon: delete
                             act: cafeQueue
                             args:
@@ -16576,6 +16611,7 @@ pdl:
                             when:
                               - "@queued"
                               - "@key"
+                              - "!@taskHandoff"
                       when: $.queue
             - type: toolbar
               when: $.input.rec
@@ -17472,6 +17508,12 @@ pdl:
                     help: "@help"
                     cols:
                       - control:
+                          - type: button
+                            label: t:delivery.recovery.openSettings
+                            act: open
+                            args:
+                              page: "@settingsPage"
+                            when: "@settingsPage"
                           - type: button
                             label: t:common.retry
                             act: cafeDeliveryRecover
@@ -25839,6 +25881,10 @@ pdl:
                 map:
                   tool_schema_rejected: t:runtime.dshCheck.tool_schema_rejected
                   dsh_setup_auth_refresh_required: t:runtime.dshSetupError.dsh_setup_auth_refresh_required
+                  dsh_setup_bootstrap_root_invalid: t:runtime.dshSetupError.dsh_setup_bootstrap_root_invalid
+                  dsh_setup_bootstrap_root_untrusted: t:runtime.dshSetupError.dsh_setup_bootstrap_root_untrusted
+                  dsh_setup_bootstrap_startup_unverified: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_unverified
+                  dsh_setup_bootstrap_startup_changed: t:runtime.dshSetupError.dsh_setup_bootstrap_startup_changed
                   dsh_setup_credential_missing: t:runtime.dshSetupError.dsh_setup_credential_missing
                   dsh_setup_credential_invalid: t:runtime.dshSetupError.dsh_setup_credential_invalid
                   dsh_setup_custom_startup: t:runtime.dshSetupError.dsh_setup_custom_startup

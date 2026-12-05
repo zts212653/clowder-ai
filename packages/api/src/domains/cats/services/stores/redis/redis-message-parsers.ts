@@ -52,7 +52,11 @@ import {
   writeOpportunityPresentationRetryCarrierV1Schema,
   writeOpportunityReentryCarrierV1Schema,
 } from '@cat-cafe/shared';
-import { ordinaryTaskHandoffRequestSchema } from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
+import {
+  ordinaryTaskHandoffRequestSchema,
+  taskHandoffWithdrawnSchema,
+  taskManualRecoveryRecordSchema,
+} from '../../../../ball-custody/OrdinaryTaskHandoffContract.js';
 import { parsePersistedPluginMessageExtra } from '../../../../messaging/envelope.js';
 import { MAX_PERSISTED_SUBEXECUTION_EVENTS, type MessageMetadata } from '../../types.js';
 import { liveResultNoticeSchema, liveReturnProjectionSchema } from '../live-result-carriers.js';
@@ -271,6 +275,9 @@ type ExtraCarrierPersistence = ExtraCarrierPersistenceClassification<{
   cloudBridgeReturn: 'parsed';
   taskHandoff: 'parsed';
   taskHandoffInvalid: 'derived';
+  taskHandoffStopAcceptedAt: 'parsed';
+  taskHandoffWithdrawn: 'parsed';
+  taskManualRecovery: 'parsed';
   taskAssignmentRequestDigest: 'parsed';
   collectiveOwnerAdmissionV1: 'parsed';
   collectiveAuthorizationInvalid: 'derived';
@@ -551,10 +558,26 @@ export function safeParseExtra(raw: string | undefined): StoredMessage['extra'] 
       result.taskAssignmentRequestDigest = parsed.taskAssignmentRequestDigest;
       hasField = true;
     }
+    if (parsed.taskManualRecovery !== undefined) {
+      const receipt = taskManualRecoveryRecordSchema.safeParse(parsed.taskManualRecovery);
+      if (receipt.success) result.taskManualRecovery = receipt.data;
+      else result.taskHandoffInvalid = true;
+      hasField = true;
+    }
+    if (parsed.taskHandoffWithdrawn !== undefined) {
+      const withdrawal = taskHandoffWithdrawnSchema.safeParse(parsed.taskHandoffWithdrawn);
+      if (withdrawal.success) result.taskHandoffWithdrawn = withdrawal.data;
+      else result.taskHandoffInvalid = true;
+      hasField = true;
+    }
     if (parsed.taskHandoff !== undefined || parsed.taskHandoffInvalid !== undefined) {
       const handoff = ordinaryTaskHandoffRequestSchema.safeParse(parsed.taskHandoff);
       if (handoff.success && parsed.taskHandoffInvalid === undefined) result.taskHandoff = handoff.data;
       else result.taskHandoffInvalid = true;
+      hasField = true;
+    }
+    if (Number.isSafeInteger(parsed.taskHandoffStopAcceptedAt) && parsed.taskHandoffStopAcceptedAt >= 0) {
+      result.taskHandoffStopAcceptedAt = parsed.taskHandoffStopAcceptedAt;
       hasField = true;
     }
     // Legacy receipts remain readable after plugin migration, never executable invocation/delegation carriers.

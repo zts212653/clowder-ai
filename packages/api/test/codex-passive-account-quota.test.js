@@ -596,6 +596,7 @@ class MockAppServerWire {
     turnId = 'turn-1',
     turnCompletion = { status: 'completed' },
     onBeforeReply,
+    onWriterRefusal,
     onTurnStarted,
   }) {
     this.threadId = threadId;
@@ -604,6 +605,8 @@ class MockAppServerWire {
     this.turnId = turnId;
     this.turnCompletion = turnCompletion;
     this.onBeforeReply = onBeforeReply;
+    this.onWriterRefusal = onWriterRefusal;
+    this.writerRefused = false;
     this.onTurnStarted = onTurnStarted;
     this.inbox = new AsyncInbox();
   }
@@ -659,7 +662,9 @@ class MockAppServerWire {
       return;
     }
     if (message.method === 'thread/resume' || message.method === 'thread/start') {
-      if (this.mode === 'active_writer') {
+      if (this.mode === 'active_writer' && !this.writerRefused) {
+        this.writerRefused = true;
+        await this.onWriterRefusal?.();
         this.inbox.push({
           id: message.id,
           error: { code: -32600, message: `thread ${this.threadId} already has an active writer` },
@@ -818,7 +823,6 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
       l0CompilerFn: fakeL0Compiler,
     });
 
-    let writerRetryCall = 0;
     const retryEvents = await drain(
       appService.invoke('B waits on active writer A then fails without samples', {
         invocationId: 'inv-b-active-writer-fail',
@@ -832,28 +836,15 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
           accountRevision: launchB.accountRevision,
           identity: idB,
         },
-        agentCarrierSessionFactory: async () => {
-          writerRetryCall += 1;
-          if (writerRetryCall === 1) {
-            return new MockAppServerWire({
-              threadId: sharedSessionId,
-              cwd: workDir,
-              mode: 'active_writer',
-              onBeforeReply: async (msg) => {
-                if (msg.method === 'thread/resume') {
-                  // Old writer A appends 44% while B is blocked on active writer!
-                  appendRolloutSample(44, 'turn-old-a');
-                }
-              },
-            });
-          }
-          return new MockAppServerWire({
+        agentCarrierSessionFactory: async () =>
+          new MockAppServerWire({
             threadId: sharedSessionId,
             cwd: workDir,
+            mode: 'active_writer',
+            onWriterRefusal: () => appendRolloutSample(44, 'turn-old-a'),
             turnId: 'turn-b-failed',
             turnCompletion: { status: 'failed', error: { message: 'upstream disconnected before reading' } },
-          });
-        },
+          }),
       }),
     );
     assert.equal(
@@ -868,7 +859,6 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
     );
 
     // Case 3 (app_server active_writer_retry + B completes with 0 rollout samples): still must NOT claim A sample written during wait
-    let writerRetryCompleteCall = 0;
     await drain(
       appService.invoke('B waits on active writer A then completes with 0 samples', {
         invocationId: 'inv-b-active-writer-empty-complete',
@@ -882,25 +872,15 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
           accountRevision: launchB.accountRevision,
           identity: idB,
         },
-        agentCarrierSessionFactory: async () => {
-          writerRetryCompleteCall += 1;
-          if (writerRetryCompleteCall === 1) {
-            return new MockAppServerWire({
-              threadId: sharedSessionId,
-              cwd: workDir,
-              mode: 'active_writer',
-              onBeforeReply: async (msg) => {
-                if (msg.method === 'thread/resume') appendRolloutSample(49);
-              },
-            });
-          }
-          return new MockAppServerWire({
+        agentCarrierSessionFactory: async () =>
+          new MockAppServerWire({
             threadId: sharedSessionId,
             cwd: workDir,
+            mode: 'active_writer',
+            onWriterRefusal: () => appendRolloutSample(49),
             turnId: 'turn-b-empty-ok',
             turnCompletion: { status: 'completed' },
-          });
-        },
+          }),
       }),
     );
     assert.equal(
@@ -964,7 +944,6 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
     );
 
     // Case 5 (Positive + foreign turn_id exclusion): B waits on A (44%), then B admitted turn writes B own 12% while foreign turn-a writes 88%
-    let positiveCall = 0;
     await drain(
       appService.invoke('B waits on A then emits own 12% sample', {
         invocationId: 'inv-b-admitted-ok',
@@ -978,21 +957,12 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
           accountRevision: launchB.accountRevision,
           identity: idB,
         },
-        agentCarrierSessionFactory: async () => {
-          positiveCall += 1;
-          if (positiveCall === 1) {
-            return new MockAppServerWire({
-              threadId: sharedSessionId,
-              cwd: workDir,
-              mode: 'active_writer',
-              onBeforeReply: async (msg) => {
-                if (msg.method === 'thread/resume') appendRolloutSample(44, 'turn-old-a');
-              },
-            });
-          }
-          return new MockAppServerWire({
+        agentCarrierSessionFactory: async () =>
+          new MockAppServerWire({
             threadId: sharedSessionId,
             cwd: workDir,
+            mode: 'active_writer',
+            onWriterRefusal: () => appendRolloutSample(44, 'turn-old-a'),
             turnId: 'turn-b-admitted',
             turnCompletion: { status: 'completed' },
             onTurnStarted: async (inbox, threadId, turnId) => {
@@ -1009,8 +979,7 @@ test('binds passive quota strictly to admitted turns across interleaved writers 
                 },
               });
             },
-          });
-        },
+          }),
       }),
     );
     const storedB = readAccountStoreSnapshot(root).resolve(refB).account?.quota;

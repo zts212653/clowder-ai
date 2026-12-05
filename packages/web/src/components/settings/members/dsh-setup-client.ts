@@ -61,6 +61,10 @@ export function dshSetupError(reason: unknown) {
     dsh_setup_credential_missing: '所选路线尚未配置认证。请在 DSH Desktop 中完成登录或配置密钥后重试。',
     dsh_setup_credential_invalid: '无法读取 Desktop 认证文件。请在 DSH Desktop 中修复认证后重试。',
     dsh_setup_auth_refresh_required: 'Desktop 登录需要更新。请在 DSH Desktop 重新登录后重试。',
+    dsh_setup_bootstrap_root_invalid: 'DSH 启动目录与当前隔离实例的同卷配置不匹配。',
+    dsh_setup_bootstrap_root_untrusted: 'DSH 启动目录未通过私有目录或祖先权限校验。',
+    dsh_setup_bootstrap_startup_unverified: '当前 DSH 安装、启动参数或环境没有通过隔离启动审计。',
+    dsh_setup_bootstrap_startup_changed: 'DSH 已审计的启动条件发生变化，连接检查已中止。',
     dsh_setup_model_unavailable: '所选路线或模型已不可用。请刷新模型设置并重新选择；当前草稿已保留。',
     dsh_setup_busy: '正在读取其他 Desktop 配置。请稍后重试，当前草稿已保留。',
   };

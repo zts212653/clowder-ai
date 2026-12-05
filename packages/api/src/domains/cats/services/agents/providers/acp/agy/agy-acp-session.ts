@@ -43,6 +43,36 @@ function contains(parent: string, child: string): boolean {
   return !rel || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+/** Workspace admission shared by ordinary setup and legacy snapshot publication. */
+export function assertAgyAcpWorkspaceAdmission(input: {
+  profile: AgyProfileConfig;
+  workspaceRoot: string;
+  profileHome: string;
+  agentName: string;
+  readOnly?: boolean;
+}): void {
+  const { profile, workspaceRoot, profileHome: home, agentName, readOnly } = input;
+  if (contains(home, workspaceRoot) || contains(workspaceRoot, home))
+    throw new Error('AGY ACP profile overlaps its model-readable workspace');
+  const preflight = preflightAgyNativeWorkspace(workspaceRoot, {
+    hostAgentName: agentName,
+    allowWorkspaceExecutableConfig: !readOnly && profile.allowWorkspaceExecutableConfig === true,
+  });
+  if (!preflight.ok) throw new Error(`AGY ACP workspace customization refused: ${preflight.path}`);
+  if (
+    !profile.autoApprove &&
+    !profile.trustedWorkspaces?.some((path) => {
+      try {
+        return realpathSync(path) === workspaceRoot;
+      } catch {
+        return false;
+      }
+    })
+  ) {
+    throw new Error('AGY ACP workspace requires operator admission');
+  }
+}
+
 /** Provider-specific session inputs; SessionChain remains the sole durable binding owner. */
 export async function prepareAgyAcpSession(input: {
   config: AgyAcpConfig;
@@ -67,26 +97,8 @@ export async function prepareAgyAcpSession(input: {
   if (options?.toolExecutionPolicy && !readOnly) throw new Error('AGY ACP cannot enforce this tool execution policy');
   const workspaceRoot = realpathSync(input.cwd);
   const home = realpathSync(profileHome);
-  if (contains(home, workspaceRoot) || contains(workspaceRoot, home))
-    throw new Error('AGY ACP profile overlaps its model-readable workspace');
   const agentName = `cat-cafe-${input.catId}`;
-  const preflight = preflightAgyNativeWorkspace(workspaceRoot, {
-    hostAgentName: agentName,
-    allowWorkspaceExecutableConfig: !readOnly && profile.allowWorkspaceExecutableConfig === true,
-  });
-  if (!preflight.ok) throw new Error(`AGY ACP workspace customization refused: ${preflight.path}`);
-  if (
-    !profile.autoApprove &&
-    !profile.trustedWorkspaces?.some((path) => {
-      try {
-        return realpathSync(path) === workspaceRoot;
-      } catch {
-        return false;
-      }
-    })
-  ) {
-    throw new Error('AGY ACP workspace requires operator admission');
-  }
+  assertAgyAcpWorkspaceAdmission({ profile, workspaceRoot, profileHome: home, agentName, readOnly });
   const body = await l0CompilerFn({
     frozenInput: options?.frozenL0Input,
     requireFrozenInput: true,
