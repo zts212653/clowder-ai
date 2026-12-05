@@ -238,10 +238,12 @@ approval and checks, a maintainer with Write or higher access may merge, includi
 - Plugin contract adoption: `packages/api/src/domains/plugin/host-inventory/contract-policy.ts`;
   `packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts`;
   `packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts`; and every vendored
-  `packages/api/vendor/clowder-ai-plugin-*` package (plugin contract, SDK and memory plugin contract).
+  `packages/api/vendor/clowder-ai-plugin-*` package (plugin contract, SDK and memory plugin contract);
+  and local patches to those packages, `patches/@clowder-ai__plugin-*`.
   Other Hosts run the same catalog plugins, so the accepted protocol range, Host manifest validation
   and the adopted contract/SDK versions are a shared interface. Changing which contract or SDK version
-  the Host selects in `packages/api/package.json` or the root `package.json` overrides also needs
+  the Host selects in `packages/api/package.json` or the root `package.json` overrides, or registering
+  a patch for a plugin package in the root `package.json` `patchedDependencies`, also needs
   `zts212653` approval, even when no vendored file changes.
 
 Changes to, or relocation of, these retained paths entering `next`, and direct
@@ -572,10 +574,11 @@ GitHub 不强制代码负责人批准。适用批准和检查满足后，当前�
 - 插件协议的采用：`packages/api/src/domains/plugin/host-inventory/contract-policy.ts`；
   `packages/api/src/domains/plugin/host-inventory/manifest-verifier.ts`；
   `packages/api/src/domains/plugin/desktop-window-runtime/presentation-manifest.ts`；
-  以及打包进来的全部 `packages/api/vendor/clowder-ai-plugin-*`（插件 contract、SDK 和记忆插件 contract）。
+  打包进来的全部 `packages/api/vendor/clowder-ai-plugin-*`（插件 contract、SDK 和记忆插件 contract）；
+  以及给这些包打的本地补丁 `patches/@clowder-ai__plugin-*`。
   其他 Host 也在跑同一批目录插件，所以接受的协议范围、Host 清单校验和采用的 contract/SDK 版本是共用接口。
   在 `packages/api/package.json` 或根 `package.json` 的 overrides 里改 Host 选用的 contract 或 SDK 版本，
-  即使没有改动打包文件，也须取得 `zts212653` 批准。
+  或在根 `package.json` 的 `patchedDependencies` 里给插件包登记补丁，即使没有改动打包文件，也须取得 `zts212653` 批准。
 
 修改或迁移这些保留路径进入 `next`，以及直接修改 `main` 上的对应内容，须取得 `zts212653` 批准；
 已经在 `next` 批过的改动，晋升时无须重复批准。其余范围由维护者团队审查并负责，包括记忆与生活部件及其路由、
