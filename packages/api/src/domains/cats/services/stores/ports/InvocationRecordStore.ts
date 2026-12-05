@@ -102,9 +102,14 @@ export interface InvocationRecord {
   executionStartedAt?: number;
   /** F8: Per-cat token usage collected on invocation completion */
   usageByCat?: Record<string, import('../../types.js').TokenUsage>;
+  /** Observed per-cat tool totals. Absent on records predating counters. */
+  toolCounts?: Record<string, InvocationToolCounts>;
+  usageIdentityByCat?: Record<string, InvocationUsageIdentity>;
   /** F128: Epoch ms when usageByCat was first recorded. Stable for daily bucketing
    *  (unlike updatedAt which any subsequent update can shift). */
   usageRecordedAt?: number;
+  /** Stable timestamp for a usage history row without a provider usage receipt. */
+  usageIndexAt?: number;
   /** F167 S.1-b: server-written carrier classification recovered by holder callbacks. */
   actionLeaseCarrier: InvocationActionLeaseCarrier;
   /** #1291 Gate 4: exact wait generation/outcome that authorized this continuation. */
@@ -135,6 +140,18 @@ export interface CreateResult {
 }
 
 /** Fields that can be updated on an InvocationRecord */
+export interface InvocationToolCounts {
+  native: number;
+  mcp: number;
+  skill: number;
+}
+
+export interface InvocationUsageIdentity {
+  model: string;
+  provider: string;
+  carrier?: string;
+}
+
 export interface UpdateInvocationInput {
   status?: InvocationStatus;
   /** Exact successful targets on a succeeded or partially failed terminal. Retries skip these targets. */
@@ -162,6 +179,8 @@ export interface UpdateInvocationInput {
    *  updatedAt fallback. Never `invocation.createdAt` (would mis-bucket
    *  cross-midnight runs onto the start day instead of the finish day). */
   usageRecordedAt?: number;
+  toolCounts?: InvocationRecord['toolCounts'];
+  usageIdentityByCat?: InvocationRecord['usageIdentityByCat'];
 }
 
 /**
@@ -365,6 +384,8 @@ export class InvocationRecordStore implements IInvocationRecordStore {
         record.usageRecordedAt = Date.now();
       }
     }
+    if (input.toolCounts) record.toolCounts = input.toolCounts;
+    if (input.usageIdentityByCat) record.usageIdentityByCat = input.usageIdentityByCat;
     record.updatedAt = Date.now();
 
     if (input.status === 'succeeded' || input.status === 'failed' || input.status === 'canceled') {

@@ -20,11 +20,13 @@ import {
   type PluginDeliveryReceipt,
   type PluginMessageDelivery,
 } from '@clowder-ai/plugin-contract';
+import { type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInventorySnapshot } from '../host-inventory/types.js';
 import type { PluginAddressedTargets } from './addressing/plugin-addressed-targets.js';
 import { connectorPermissionsProjection } from './connector-settings.js';
 import {
+  candidateMatchesInstalledSource,
   type PluginManagerCatalogCandidate,
   type PluginManagerProjectionOverrides,
   pluginManagerContributionsFromManifest,
@@ -98,6 +100,7 @@ export interface PluginManagerServiceOptions {
   /** An installed package's console files (app.js, i18n) beside its manifest's pdl section. */
   readonly consoleFiles?: (
     pluginId: string,
+    stage?: RequestStageTracker,
   ) => Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>>;
   readonly delivery?: { deliver(instanceId: string, input: PluginMessageDelivery): Promise<PluginDeliveryReceipt> };
   readonly catalog: PluginManagerCatalogPort;
@@ -271,6 +274,12 @@ function quarantineAppliesTo(current: PluginManagerListItem | undefined, quarant
   return true;
 }
 
+interface ProjectedPluginEntry {
+  readonly plugin: PluginManagerListItem;
+  readonly detail?: PluginManagerDetail;
+  readonly installedSourceCandidate?: PluginManagerCatalogCandidate;
+}
+
 export class PluginManagerService {
   private readonly operations = new Map<string, PluginManagerOperation>();
 
@@ -304,17 +313,19 @@ export class PluginManagerService {
   }
 
   /** Legacy aggregate for clients that request all indexes in one response. */
-  async pdl(): Promise<PluginPdlResponse> {
+  async pdl(stage?: RequestStageTracker): Promise<PluginPdlResponse> {
     const fragments: PluginPdlResponse['fragments'] = {};
-    for (const [pluginId, fragment] of await this.installedFragments()) {
-      fragments[pluginId] = this.pdlIndexFragment(fragment);
+    for (const [pluginId, fragment] of await this.installedFragments(undefined, stage)) {
+      fragments[pluginId] = await trackStage(stage, 'pdl_assemble', () => this.pdlIndexFragment(fragment));
     }
     return { fragments };
   }
 
-  async pdlIndex(pluginId: string): Promise<{ fragment: PluginPdlFragment | null }> {
-    const fragment = (await this.installedFragments(pluginId)).get(pluginId);
-    return { fragment: fragment ? this.pdlIndexFragment(fragment) : null };
+  async pdlIndex(pluginId: string, stage?: RequestStageTracker): Promise<{ fragment: PluginPdlFragment | null }> {
+    const fragment = (await this.installedFragments(pluginId, stage)).get(pluginId);
+    return {
+      fragment: fragment ? await trackStage(stage, 'pdl_assemble', () => this.pdlIndexFragment(fragment)) : null,
+    };
   }
 
   private pdlIndexFragment(fragment: PluginPdlFragment): PluginPdlFragment {
@@ -328,17 +339,34 @@ export class PluginManagerService {
     return pluginPdlSplit(fragment).subtree;
   }
 
-  private async installedFragments(pluginId?: string): Promise<Map<string, PluginPdlFragment>> {
-    const inventory = await this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId });
-    const out = new Map<string, PluginPdlFragment>();
-    for (const instance of inventory.instances) {
+  private async installedFragments(
+    pluginId?: string,
+    stage?: RequestStageTracker,
+  ): Promise<Map<string, PluginPdlFragment>> {
+    const inventory = await trackStage(stage, 'inventory_snapshot', () =>
+      this.options.inventory.snapshot(pluginId === undefined ? undefined : { pluginId }),
+    );
+    const eligible = inventory.instances.filter((instance) => {
       if (instance.lifecycleState !== 'installed' || (pluginId !== undefined && instance.pluginId !== pluginId))
-        continue;
+        return false;
       const pkg = inventory.packages.find((item) => item.packageDigest === instance.packageDigest);
-      if (!pkg || pkg.packageState !== 'installed' || !pkg.manifest) continue;
-      const { pdl, ...files } = (await this.options.consoleFiles?.(instance.pluginId)) ?? {};
-      if (!pdl) continue;
-      out.set(instance.pluginId, { ...pdl, ...files });
+      return pkg?.packageState === 'installed' && Boolean(pkg.manifest);
+    });
+    const out = new Map<string, PluginPdlFragment>();
+    // Package staging can spawn tar. Overlap just one pair and consume it in inventory order.
+    for (let index = 0; index < eligible.length; index += 2) {
+      const pending = eligible.slice(index, index + 2).map(({ pluginId: id }) => {
+        const read = (scope?: RequestStageTracker) =>
+          trackStage(scope, 'console_read', () => this.options.consoleFiles?.(id, scope));
+        const result = stage ? stage.branch(read) : read();
+        // A later read can fail before the earlier result is consumed.
+        void result.catch(() => undefined);
+        return { id, result };
+      });
+      for (const { id, result } of pending) {
+        const { pdl, ...files } = (await result) ?? {};
+        if (pdl) out.set(id, { ...pdl, ...files });
+      }
     }
     return out;
   }
@@ -431,14 +459,22 @@ export class PluginManagerService {
     return { pluginId, pluginInstanceId: instance.pluginInstanceId };
   }
 
-  async install(request: PluginManagerInstallRequest): Promise<PluginManagerMutationResult> {
+  async install(
+    request: PluginManagerInstallRequest,
+    beforeCatalogInstall?: (pluginId: string) => Promise<void>,
+  ): Promise<PluginManagerMutationResult> {
     if (!this.options.installer) {
       throw new PluginManagerServiceError('INSTALL_UNAVAILABLE', 'Plugin installation is unavailable');
     }
     if (!isCatalogInstallRequest(request)) {
       const installed = await this.options.installer.install({ request });
-      await this.reconcileInstalledConfiguration(installed);
-      return installed;
+      try {
+        await this.reconcileInstalledConfiguration(installed);
+        return installed;
+      } finally {
+        // The installer has committed a new package. Open consoles must reread its fragment.
+        this.options.operationChanged?.(installed.pluginId);
+      }
     }
 
     const catalog = await this.readCatalog();
@@ -459,6 +495,7 @@ export class PluginManagerService {
       candidate,
       inventory,
       (await this.options.stateProjection?.read(candidate, inventory)) ?? {},
+      'explicit',
     );
     const quarantined = (await this.options.quarantine?.list())?.find(
       (item) => item.pluginId === projected.pluginId && quarantineAppliesTo(projected, item),
@@ -471,6 +508,7 @@ export class PluginManagerService {
     if (!current.actions.install && !explicitReplacement) {
       throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'Plugin cannot be installed from its current state');
     }
+    await beforeCatalogInstall?.(candidate.pluginId);
     const installer = this.options.installer;
     return this.running(candidate.pluginId, 'install', async () => {
       const installed = await installer.install({ request, candidate });
@@ -490,19 +528,16 @@ export class PluginManagerService {
     pluginId: string,
     request: { expectedVersion: string; expectedRevision: number },
   ): Promise<PluginManagerMutationResult> {
-    const current = (await this.get(pluginId)).plugin;
+    const { entries } = await this.project();
+    const entry = entries.find(({ plugin }) => plugin.pluginId === pluginId);
+    if (!entry) throw new PluginManagerServiceError('PLUGIN_NOT_FOUND', `Unknown plugin ${pluginId}`);
+    const { plugin: current, installedSourceCandidate: candidate } = entry;
     this.requireCurrentInstance(current, request.expectedRevision);
-    if (!current.actions.install || current.availableVersion !== request.expectedVersion) {
-      throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'No newer plugin release is available');
-    }
-    const catalog = await this.readCatalog();
-    const candidate = catalog.candidates.find((item) => item.pluginId === pluginId);
-    if (
-      !candidate ||
-      (candidate.compatibleReplacement !== true && candidate.updateRequiresValidation !== true) ||
-      candidate.version !== request.expectedVersion
-    ) {
-      throw new PluginManagerServiceError('CATALOG_MISMATCH', 'Plugin update changed; refresh the plugin list');
+    if (!candidate || !current.actions.install || current.availableVersion !== request.expectedVersion) {
+      throw new PluginManagerServiceError(
+        'ACTION_NOT_ALLOWED',
+        'No newer plugin release is available from the installed source',
+      );
     }
     const git = candidate.directorySource;
     if (git?.marketplace) {
@@ -660,7 +695,7 @@ export class PluginManagerService {
     fixedCatalog?: PluginManagerCatalogSnapshot,
   ): Promise<{
     readonly response: PluginManagerListResponse;
-    readonly entries: readonly { readonly plugin: PluginManagerListItem; readonly detail?: PluginManagerDetail }[];
+    readonly entries: readonly ProjectedPluginEntry[];
   }> {
     const catalog = fixedCatalog ?? (await this.readCatalog());
     const [inventory, installedPackages, quarantines] = await Promise.all([
@@ -673,22 +708,50 @@ export class PluginManagerService {
       this.options.installedPackages?.list() ?? Promise.resolve([]),
       this.options.quarantine?.list() ?? Promise.resolve([]),
     ]);
+    const installedPackagesById = new Map(
+      inventory.instances
+        .filter((instance) => instance.lifecycleState === 'installed')
+        .map((instance) => [
+          instance.pluginId,
+          inventory.packages.find((item) => item.packageDigest === instance.packageDigest),
+        ]),
+    );
+    // Existing Git provenance records the repository URL, while marketplace IDs also distinguish branches.
+    const matchingGitSources = new Map<string, Set<string>>();
+    for (const candidate of catalog.candidates) {
+      const sourceId = candidate.directorySource?.marketplace?.sourceId;
+      if (!sourceId || !candidateMatchesInstalledSource(candidate, installedPackagesById.get(candidate.pluginId)))
+        continue;
+      const sources = matchingGitSources.get(candidate.pluginId) ?? new Set<string>();
+      sources.add(sourceId);
+      matchingGitSources.set(candidate.pluginId, sources);
+    }
     const projectedPublished = await Promise.all(
       catalog.candidates.map(async (candidate) => {
+        const ambiguous = (matchingGitSources.get(candidate.pluginId)?.size ?? 0) > 1;
         const plugin = projectPluginManagerCatalogCandidate(
           candidate,
           inventory,
           (await this.options.stateProjection?.read(candidate, inventory)) ?? {},
+          ambiguous ? 'ambiguous' : 'recorded',
         );
-        return { plugin, detail: catalogDetail(plugin, candidate, inventory) };
+        const matchesSource = candidateMatchesInstalledSource(candidate, installedPackagesById.get(candidate.pluginId));
+        return {
+          plugin,
+          detail: catalogDetail(plugin, candidate, inventory),
+          ...(matchesSource && !ambiguous ? { installedSourceCandidate: candidate } : {}),
+        };
       }),
     );
-    const byPluginId = new Map<
-      string,
-      { readonly plugin: PluginManagerListItem; readonly detail?: PluginManagerDetail }
-    >();
+    const byPluginId = new Map<string, ProjectedPluginEntry>();
     for (const entry of projectedPublished) {
-      if (!byPluginId.has(entry.plugin.pluginId)) byPluginId.set(entry.plugin.pluginId, entry);
+      const current = byPluginId.get(entry.plugin.pluginId);
+      if (
+        !current ||
+        (entry.installedSourceCandidate &&
+          (!current.installedSourceCandidate || (entry.plugin.actions.install && !current.plugin.actions.install)))
+      )
+        byPluginId.set(entry.plugin.pluginId, entry);
     }
     for (const installed of installedPackages) {
       if (byPluginId.has(installed.pluginId)) continue;

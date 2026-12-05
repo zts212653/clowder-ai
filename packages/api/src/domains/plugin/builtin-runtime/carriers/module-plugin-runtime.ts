@@ -127,6 +127,7 @@ export interface ModulePluginHostShape {
   readonly agentRoleStore?: AgentAccessRoleStore;
   readonly members?: PluginNeutralHost['members'];
   readonly memberSessions?: PluginNeutralHost['memberSessions'];
+  readonly usage?: PluginNeutralHost['usage'];
   readonly collectiveArtifactOwner?: PluginNeutralHost['collectiveArtifactOwner'];
   readonly collectiveMaterialSource?: PluginNeutralHost['collectiveMaterialSource'];
   readonly threads: PluginThreadHost;

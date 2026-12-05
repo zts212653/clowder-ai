@@ -7269,6 +7269,7 @@ describe('unmodified runtime and project chat bindings', () => {
     { kind: 'queueRecallAppend', args: {} },
     { kind: 'fileOverwrite', args: { name: 'owner.txt' } },
     { kind: 'memoryWiden', args: { source: 'private', target: 'public' } },
+    { kind: 'threadStorageTrash', args: { title: '会话夹具', transcript: true, worktrees: 1 } },
     {
       kind: 'routingRedirect',
       args: {
@@ -7286,6 +7287,12 @@ describe('unmodified runtime and project chat bindings', () => {
       const cancelled = w.clowderChat.confirm(kind, args);
       expect(w.document.querySelector('.dialog [type="submit"]')).not.toBeNull();
       if (kind === 'fileOverwrite') expect(w.document.querySelector('.dialog')?.textContent).toContain('owner.txt');
+      if (kind === 'threadStorageTrash') {
+        const dialog = w.document.querySelector('.dialog')?.textContent;
+        expect(dialog).toContain('会话夹具');
+        expect(dialog).toContain('宿主执行记录会一并移入');
+        expect(dialog).toContain('关联工位继续在工位管理中单独处置');
+      }
       if (kind === 'routingRedirect') {
         expect(w.document.querySelector('.dialog')?.textContent).toContain('Unavailable member');
         expect(w.document.querySelector('.dialog')?.textContent).toContain('Suggested member');
