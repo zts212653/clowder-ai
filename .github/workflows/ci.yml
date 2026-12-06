@@ -304,7 +304,8 @@ jobs:
     needs: public-test-prepare
     if: needs.public-test-prepare.outputs.mode == 'sharded'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Include checkout, dependency installation and report upload in the job budget.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:
