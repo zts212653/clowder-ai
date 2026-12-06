@@ -425,7 +425,7 @@ function bindPluginSpaces() {
       if (!frame.route) return;
       PAGES[frame.route] = function () {
         S.plugKey = id;
-        return pdlView('page.plug');
+        return frame.src?.request ? pdlView(key) : pdlView('page.plug');
       };
     });
   }

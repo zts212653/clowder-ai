@@ -6,11 +6,13 @@ import { runInContext } from 'node:vm';
 import {
   type ApprovalHubItem,
   type ArtifactReviewView,
+  pluginPdlSplit,
   type RuntimeInteractionRecord,
   videoProjectDocumentSchema,
   workspaceContentReviewSchema,
 } from '@cat-cafe/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { resolveAssetUrl } from '@/components/artifacts/artifact-view';
 import { assetReviewFixture } from '@/components/capability-evolution/__tests__/evolution-asset-fixtures';
 import {
   assetRef,
@@ -4423,6 +4425,65 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("ENGINE_PARTS.openTab('panel','test.toolFrame')");
       await w.__settled();
       expect(w.document.querySelector('iframe[src="https://tool.test/client/"]')).not.toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('opens request-backed plugin frames and grants popups only to the Collective home', async () => {
+    const frames = [
+      { pluginId: 'official.collective-connector', key: 'collective.home', route: 'plug-collective', popups: true },
+      { pluginId: 'dev.frame-example', key: 'example.home', route: 'plug-example', popups: false },
+    ];
+    const pdl = frames.map(({ pluginId, key, route }) => ({
+      pluginId,
+      fragment: pluginPdlSplit({
+        inserts: [
+          {
+            id: 'entry',
+            anchor: 'rail.top',
+            at: 'inside',
+            node: { title: key, open: { node: key, anchor: 'main', as: 'cover' } },
+          },
+        ],
+        views: { [key]: { type: 'frame', route, src: { request: 'client' } } },
+        requests: { client: { path: 'console/client', query: { hostOrigin: 'host.origin' } } },
+      }),
+    }));
+    const plugins = frames.map(({ pluginId }) => ({
+      pluginId,
+      displayName: pluginId,
+      packageDigest: pluginId,
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+    }));
+    const client = vi.fn((pluginId: string, _params: unknown) => ({ src: `https://plugin.test/${pluginId}` }));
+    const prefix = '/api/plugin-manager/pdl/';
+    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.file = (url) => resolveAssetUrl(url, 'https://api.test') ?? '';
+      port.get = async (path, params) => {
+        if (path === '/api/plugin-manager/plugins') return { plugins };
+        for (const { pluginId, fragment } of pdl) {
+          if (path === prefix + pluginId + '/index') return { fragment: structuredClone(fragment.index) };
+          if (path === prefix + pluginId) return structuredClone(fragment.subtree);
+          if (path === '/api/plugins/' + pluginId + '/console/client') return client(pluginId, params);
+        }
+        return original(path, params);
+      };
+    });
+    try {
+      for (const { pluginId, key, popups } of frames) {
+        w.document.querySelector(`[data-entry="plugin:${pluginId}/entry"]`).click();
+        await w.__settled();
+        expect(client).toHaveBeenCalledWith(pluginId, { hostOrigin: 'https://pdl.test' });
+        const frame = w.document.querySelector(`iframe[data-frame-key="${key}"]`);
+        expect(frame?.getAttribute('src')).toBe(`https://plugin.test/${pluginId}`);
+        const sandbox = frame.getAttribute('sandbox').split(' ');
+        expect(sandbox.includes('allow-popups')).toBe(popups);
+        expect(sandbox.includes('allow-popups-to-escape-sandbox')).toBe(popups);
+      }
       expect(errors).not.toHaveBeenCalled();
     } finally {
       dom.window.close();
