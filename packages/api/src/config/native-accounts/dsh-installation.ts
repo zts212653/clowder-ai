@@ -1,7 +1,5 @@
 import { readFileSync, realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { resolveCliCommand } from '../../utils/cli-resolve.js';
 
 export interface DshNativeLaunch {
@@ -53,15 +51,4 @@ export function inspectDshNativeLaunch(
   } catch {
     return null;
   }
-}
-
-/** Read the already installed carrier's public SDK; this never installs code. */
-export async function dshNativeModule(launch: DshNativeLaunch, name: string): Promise<Record<string, unknown>> {
-  const require = createRequire(launch.packagePath);
-  return import(pathToFileURL(require.resolve(name)).href) as Promise<Record<string, unknown>>;
-}
-
-export function dshNativeFunction<T>(module: Record<string, unknown>, name: string): T {
-  if (typeof module[name] !== 'function') throw new Error('dsh_native_contract_unavailable');
-  return module[name] as T;
 }
