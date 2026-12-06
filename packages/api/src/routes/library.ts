@@ -4,7 +4,6 @@ import { isValidRecentSince } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { ToolEventLog } from '../domains/cats/services/tool-usage/ToolEventLog.js';
 import { BindingDryRun } from '../domains/memory/BindingDryRun.js';
-import type { CollectionEmbedDeps } from '../domains/memory/CollectionIndexBuilder.js';
 import { CollectionIndexBuilder } from '../domains/memory/CollectionIndexBuilder.js';
 import { CollectionReadModel } from '../domains/memory/CollectionReadModel.js';
 import type {
@@ -30,6 +29,7 @@ import { getRecallStats24h } from '../domains/memory/recall-stats.js';
 import { SqliteEvidenceStore } from '../domains/memory/SqliteEvidenceStore.js';
 import { resolveCollectionScanner } from '../domains/memory/scanner-resolver.js';
 import { computeFromThreads } from '../domains/memory/ToolUsageMetricsAggregator.js';
+import { hasVectorGeneration } from '../domains/memory/vector-generation-readiness.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { buildThreadCrossPostSuggestion, extractThreadIdFromRecentAnchor } from './cross-thread-affordance.js';
 import { memoryWriteOwner } from './memory-write-owner.js';
@@ -340,6 +340,10 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       prepared = await prepareCollectionVectorBinding(store, resolveEmbeddingService, resolveEmbedMode);
       return prepared?.deps;
     };
+    const db = store instanceof SqliteEvidenceStore ? store.getDb() : undefined;
+    const hadPhysicalVectors = db ? hasVectorGeneration(db) : false;
+    const docsBefore = db ? (db.prepare('SELECT count(*) AS n FROM evidence_docs').get() as { n: number }).n : 0;
+    const wasStale = manifest.status === 'stale';
     if (store instanceof SqliteEvidenceStore) store.setEmbedDeps(undefined);
     setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
     try {
@@ -348,7 +352,12 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       });
       const result = await builder.rebuild({ force });
       const published = !result.blocked && prepared?.publish();
-      const finalStatus = result.blocked ? 'blocked' : vectorAttempted && !published ? 'stale' : 'active';
+      const docsAfter = db ? (db.prepare('SELECT count(*) AS n FROM evidence_docs').get() as { n: number }).n : 0;
+      const lexicalChanged = result.indexed > 0 || docsAfter !== docsBefore;
+      // Match startup isolation: physical vectors become stale on lexical writes
+      // even when provider unavailability prevents attempting a replacement.
+      const vectorsStale = !published && (vectorAttempted || (hadPhysicalVectors && (lexicalChanged || wasStale)));
+      const finalStatus = result.blocked ? 'blocked' : vectorsStale ? 'stale' : 'active';
       setCollectionStatusBestEffort(opts.catalog, manifest.id, finalStatus);
       persistCollectionStatusBestEffort(opts.dataDir, manifest.id, finalStatus);
       return result;

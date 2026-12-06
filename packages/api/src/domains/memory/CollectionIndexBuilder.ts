@@ -300,8 +300,14 @@ export class CollectionIndexBuilder {
   }
 
   private collectPriorAndCurrentAnchors(target: Set<string>, currentAnchor: string, relPath: string | undefined): void {
-    target.add(currentAnchor);
     this.collectPriorAnchorsForPath(target, relPath);
+    const owner = this.store
+      .getDb()
+      .prepare('SELECT source_path FROM evidence_docs WHERE anchor = ?')
+      .get(currentAnchor) as { source_path: string | null } | undefined;
+    // A rejected file cannot retire another source's existing anchor, especially
+    // when that owner is absent from this incremental batch and will not be rewritten.
+    if (!owner?.source_path || isSameCollectionSourcePath(owner.source_path, relPath)) target.add(currentAnchor);
   }
 
   private collectRenamedPriorAnchors(target: Set<string>, currentAnchor: string, relPath: string | undefined): void {
