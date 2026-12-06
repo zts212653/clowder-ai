@@ -23,6 +23,7 @@ export function CollectiveV1Workspace({
   subscribe,
   onInvite,
   onPair,
+  onPaired,
 }: {
   readonly collectiveId: string;
   readonly collectiveName: string;
@@ -32,6 +33,7 @@ export function CollectiveV1Workspace({
   readonly subscribe: V1Subscribe;
   readonly onInvite: () => Promise<void>;
   readonly onPair: () => Promise<void>;
+  readonly onPaired: () => void;
 }) {
   const api = useMemo(() => collectiveV1Api(request), [request]);
   const hostOrigin = window.parent === window ? null : new URLSearchParams(location.search).get('hostOrigin');
@@ -107,13 +109,14 @@ export function CollectiveV1Workspace({
       }
       if (event.data?.type === 'collective:v1-paired') {
         setPaired(true);
+        onPaired();
         refresh();
       }
     };
     window.addEventListener('message', receive);
     window.parent.postMessage({ type: 'collective:context-ready' }, hostOrigin);
     return () => window.removeEventListener('message', receive);
-  }, [hostOrigin, refresh]);
+  }, [hostOrigin, onPaired, refresh]);
   useEffect(() => {
     if (!hostOrigin || !index) return;
     window.parent.postMessage(

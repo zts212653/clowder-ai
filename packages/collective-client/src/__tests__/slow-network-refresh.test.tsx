@@ -3,7 +3,9 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { CollectiveClient } from '../CollectiveClient.js';
 import type { SharedArtifact } from '../collective-artifact-client.js';
+import { PAIRING_PENDING_NOTICE } from '../pairing-bridge.js';
 import { useCollectiveClient } from '../use-collective-client.js';
 import { useHostContext } from '../use-host-context.js';
 import { SESSION_KEY } from '../use-human-auth-session.js';
@@ -19,7 +21,7 @@ if (!meta || !me || !collective) throw new Error('Authenticated fixture required
 const coordinates = { serviceInstanceId: meta.serviceInstanceId, collectiveId: collective.collectiveId };
 const projection = { ...coordinates, works: [], roadmaps: [], votes: [], bindingVotes: [], decisions: [] };
 const responses: Record<string, unknown> = {
-  '/api/meta': { ...meta, capabilities: { channels: 1 } },
+  '/api/meta': { ...meta, capabilities: { channels: 1, sessionsV1: 1 } },
   '/api/auth/providers': { providers: [] },
   '/api/me': { ...me, collectives: [collective] },
   '/api/events/human': { events: [] },
@@ -29,6 +31,7 @@ const responses: Record<string, unknown> = {
   '/api/channels': { ...coordinates, channels: [] },
   '/api/artifacts/list': { artifacts: [] },
   '/api/pairing-intents': { ...coordinates, intentId: 'intent_12345678', nonce: 'fixture-nonce' },
+  '/api/v1/sessions': { sessions: [], members: [], humanId: me.human.humanId },
   '/api/fixture-write': { saved: true },
   '/api/collaboration/materials/list': { items: [], pendingCount: 0, unavailable: [] },
   '/api/artifacts/management/read': {
@@ -64,6 +67,7 @@ beforeEach(() => {
   aborted = [];
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0] ?? '';
+    if (path === '/api/v1/events/stream') return Promise.resolve(new Response(null));
     if (!Object.hasOwn(responses, path)) throw new Error(`Unexpected request ${path}`);
     return new Promise<Response>((resolve, reject) => {
       const onAbort = () => {
@@ -242,4 +246,37 @@ it('clears the pairing progress notice only after the matching Host confirms a c
   expect(client.snapshot.notice).toBe('Clowder AI 正在安全托管连接凭据…');
   await hostInit(me.human.humanId, 'connected');
   expect(client.snapshot.notice).toBeUndefined();
+});
+
+it('clears the visible v1 pairing notice when the trusted Host confirms pairing', async () => {
+  const parent = { postMessage: vi.fn() } as unknown as Window;
+  const hostOrigin = 'https://cafe.test';
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent);
+  history.replaceState(null, '', `/?view=v1&collectiveId=${collective.collectiveId}&hostOrigin=${hostOrigin}`);
+  await act(async () => root.render(<CollectiveClient />));
+  await advance(200);
+  const pairButton = () =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === '连接本地 Café');
+  const start = pairButton();
+  if (!start) throw new Error('The v1 workspace must offer pairing');
+  await act(async () => start.click());
+  await advance(100);
+  expect(container.textContent).toContain(PAIRING_PENDING_NOTICE);
+
+  const confirm = async (origin: string) => {
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin,
+          source: parent,
+          data: { type: 'collective:v1-paired' },
+        }),
+      );
+    });
+  };
+  await confirm('https://untrusted.test');
+  expect(container.textContent).toContain(PAIRING_PENDING_NOTICE);
+  await confirm(hostOrigin);
+  expect(pairButton()).toBeUndefined();
+  expect(container.textContent).not.toContain(PAIRING_PENDING_NOTICE);
 });
