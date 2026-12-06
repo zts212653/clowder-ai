@@ -4,6 +4,7 @@ related_features: [F066, F092, F086, F102, F129, F138]
 topics: [vision, companionship, world-building, humanistic-ai]
 doc_kind: spec
 created: 2026-03-10
+tips_exempt: "World Engine 入口已退役，此文档保留历史记录。"
 ---
 
 # F093: Cats & U — 陪伴式共创世界引擎
