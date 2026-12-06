@@ -24,6 +24,7 @@ export async function run({
   lanes,
   runRoot,
   prepareLocalWork,
+  artifactFormats = ['html', 'markdown', 'pr_diff'],
   readLocalWork,
   configureRemote,
   cycleEndpoint,
@@ -160,7 +161,7 @@ export async function run({
     }
 
     if (prepareLocalWork) {
-      for (const format of ['html', 'markdown', 'pr_diff']) {
+      for (const format of artifactFormats) {
         const work = await prepareLocalWork({ page: owner, lane: lin, runRoot, title, format });
         const label = typeof work === 'string' ? work : work.label;
         await owner.getByRole('button', { name: '发回 Collective 协作群', exact: true }).click();
@@ -223,6 +224,7 @@ export async function run({
       delegated: Boolean(prepareResource),
       offline: Boolean(cycleEndpoint),
       artifact: Boolean(prepareLocalWork),
+      artifactFormats: prepareLocalWork ? artifactFormats : [],
     };
   } finally {
     await browser.close();

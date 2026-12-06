@@ -51,7 +51,6 @@ export function CollectiveV1Workspace({
   input.current = selected;
   const refresh = useCallback(() => setRevision((current) => current + 1), []);
   const active = detail?.session.sessionId === selected ? detail : undefined;
-
   useEffect(() => {
     const abort = new AbortController();
     void receiveCollectiveChanges(subscribe, collectiveId, abort.signal, refresh);
@@ -78,7 +77,6 @@ export function CollectiveV1Workspace({
       });
     return () => abort.abort();
   }, [api, collectiveId, revision]);
-
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh the detail after Service changes
   useEffect(() => {
     if (!selected) return;
@@ -93,7 +91,6 @@ export function CollectiveV1Workspace({
       });
     return () => abort.abort();
   }, [api, revision, selected]);
-
   useEffect(() => {
     if (!hostOrigin) return;
     const receive = (event: MessageEvent) => {
@@ -117,7 +114,6 @@ export function CollectiveV1Workspace({
     window.parent.postMessage({ type: 'collective:context-ready' }, hostOrigin);
     return () => window.removeEventListener('message', receive);
   }, [hostOrigin, refresh]);
-
   useEffect(() => {
     if (!hostOrigin || !index) return;
     window.parent.postMessage(
@@ -137,7 +133,6 @@ export function CollectiveV1Workspace({
       hostOrigin,
     );
   }, [hostOrigin, index, collectiveId, selected]);
-
   const execute = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
@@ -168,18 +163,16 @@ export function CollectiveV1Workspace({
   const creator = active?.session.createdByHumanId === index?.humanId;
   const mutateLifecycle = (action: LifecycleAction) => {
     if (!active) return;
-    const ask =
-      action === 'archive'
-        ? '将这条会话置为全员只读？'
-        : action === 'leave'
-          ? '退出这条协作会话并解绑你的猫？'
-          : action === 'delete'
-            ? '删除此协作会话？'
-            : '';
+    const ask = {
+      archive: '将这条会话置为全员只读？',
+      leave: '退出这条协作会话并解绑你的猫？',
+      delete: '删除此协作会话？',
+      collapse: undefined,
+      expand: undefined,
+    }[action];
     if (ask && !window.confirm(ask)) return;
     void execute(() => api.change(active.session.sessionId, 'lifecycle', 'PATCH', { action }));
   };
-
   return (
     <div className={`collective-v1-shell${hostOrigin ? ' is-embedded' : ''}${showHostNav ? ' has-host-nav' : ''}`}>
       {!hostOrigin && (
