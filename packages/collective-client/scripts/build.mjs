@@ -46,7 +46,8 @@ export async function buildRetainedClient(outdir = path.join(root, 'dist')) {
     sha256: hash(landing),
     contentType: 'image/png',
   });
-  const html = await readFile(path.join(root, 'src/index.html'));
+  const htmlSource = await readFile(path.join(root, 'src/index.html'), 'utf8');
+  const html = Buffer.from(htmlSource.replaceAll('\r\n', '\n'));
   await writeFile(path.join(outdir, 'index.html'), html);
   files.push({ path: '/index.html', size: html.length, sha256: hash(html), contentType: 'text/html; charset=utf-8' });
   files.sort((a, b) => a.path.localeCompare(b.path, 'en'));
