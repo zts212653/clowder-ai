@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
-import { type AcpClient, AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
+import {
+  type AcpClient,
+  AcpProtocolError,
+  AcpSessionCancelledError,
+} from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
@@ -217,6 +221,7 @@ export function createAgentAdapterAcpRuntime(
         try {
           while (true) {
             const next = await stream.next().catch((error: unknown) => {
+              if (error instanceof AcpSessionCancelledError) signal.throwIfAborted();
               // An error from the matching prompt RPC still proves that the provider finished the turn.
               if (!(error instanceof AcpProtocolError) || !client.hasPromptFinalResponse(nativeId)) throw error;
               return { done: true, value: 'refusal' } as const;
