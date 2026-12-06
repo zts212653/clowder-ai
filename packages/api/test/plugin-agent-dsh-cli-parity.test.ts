@@ -72,6 +72,7 @@ test('saved DSH CLI uses the admitted ACP port, exact native history and only th
     startupArgs: [script, '--profile', 'acp'],
     transport: 'stdio',
     mcpWhitelist: ['fixture-only'],
+    bootstrapRoot: join(root, 'acp-bootstrap'),
   };
   const saved = { projectRoot: root, config, executionApproval: 'ask_user' };
   const bootstrap = resolveAcpBootstrap(root, catId, config, '');
@@ -113,6 +114,21 @@ test('saved DSH CLI uses the admitted ACP port, exact native history and only th
   ]) {
     assert.equal(grant({ ...untrusted, action: 'openSession', hostSession: scope }), undefined);
   }
+  const oldScopedPolicy = {
+    mode: 'plugin_native' as const,
+    pluginInstanceId: 'fixture-instance',
+    contributionId: 'fixture-member',
+    memberSession: { sessionId: 'scoped-session', generation: 1, executionId: 'fixture-turn' },
+  };
+  assert.equal(
+    grant({
+      ...args,
+      action: 'openSession',
+      hostSession: { ...scope, hostOptions: { ...options, toolExecutionPolicy: oldScopedPolicy } },
+    }),
+    undefined,
+    'the official DSH Worker grant must not admit the retired scoped-member launch',
+  );
   const open = grant({ ...args, action: 'openSession', hostSession: { ...scope, resumeNativeSessionId: nativeId } });
   assert.ok(open?.acp);
   assert.deepEqual(await open.acp.open({ hostSessionId: 'host', resumeNativeSessionId: nativeId }, signal), {

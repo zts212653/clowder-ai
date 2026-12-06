@@ -67,7 +67,7 @@ const existingNativeLaunchModules = new Set([
 ]);
 const retiredWorker = 'domains/plugin/agent-access';
 const retiredModule =
-  /(?:^|\/)(?:Claude(?:Sdk)?AgentService|Claude(?:BgCarrier|InteractivePtyCarrier)Service|CodexAgentService|AgyNativeAgentService|KimiAgentService|OpenCodeAgentService|CatAgentService|PiAgentService|ICodeAgentService)\.[cm]?[jt]sx?$/;
+  /(?:^|\/)(?:Claude(?:Sdk)?AgentService|Claude(?:BgCarrier|InteractivePtyCarrier)Service|CodexAgentService|AgyNativeAgentService|KimiAgentService|OpenCodeAgentService|CatAgentService|PiAgentService|ICodeAgentService|dsh-member-(?:invocation|launch|plugin))\.[cm]?[jt]sx?$/;
 
 export function findLegacyProviderImports(repoRoot) {
   const source = join(repoRoot, apiSource);

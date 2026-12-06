@@ -30,8 +30,6 @@ import {
 } from '../../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { getCatEffort } from '../../../../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../../../../config/cat-models.js';
-import { readDshNativeAccount } from '../../../../../../config/native-accounts/dsh-account.js';
-import type { DshNativeLaunch } from '../../../../../../config/native-accounts/dsh-installation.js';
 import {
   type DshDefaultsLaunch,
   readDshNativeDefaultModel,
@@ -75,7 +73,6 @@ import { createAgyAcpPermissionHandler } from './agy/agy-acp-permission.js';
 import { type AgyAcpConfig, prepareAgyAcpSession, selectAgyAcpModel } from './agy/agy-acp-session.js';
 import { prepareAgyAcpResume } from './agy/agy-acp-session-recovery.js';
 import { captureAcpMcpSources } from './configuration/acp-mcp-source.js';
-import { invokeDshMember } from './dsh/dsh-member-invocation.js';
 import { DshTurnInput } from './dsh/dsh-turn-input.js';
 import { invokeKimiMember } from './kimi/kimi-member-invocation.js';
 import {
@@ -173,8 +170,6 @@ export interface AcpAgentServiceConfig {
   dshTurnInput?: boolean;
   executionApproval?: 'auto' | 'ask_user';
   defaultPermissionDecision?: 'allow' | 'reject';
-  /** Factory-verified installed native DSH, separate from ordinary pooled sessions. */
-  nativeDsh?: DshNativeLaunch;
   /** Opaque model value from the admitted Desktop ACP profile. */
   dshDefaultModel?: string;
   /** Registered launch before the Host adds its per-turn overrides. */
@@ -255,7 +250,6 @@ export class AcpAgentService implements AgentService {
    * teardown for a shared process. A clean final prompt response remains this turn's own proof.
    */
   readonly windowsProviderHosts = false;
-  private readonly nativeDsh?: DshNativeLaunch;
   private readonly dshDefaultModel?: string;
   private readonly dshDefaultsLaunch?: DshDefaultsLaunch;
   private readonly dshTurnInput: boolean;
@@ -301,9 +295,8 @@ export class AcpAgentService implements AgentService {
 
   constructor(config: AcpAgentServiceConfig) {
     this.dshTurnInput = config.dshTurnInput === true;
-    this.nativeDsh = config.nativeDsh;
     this.dshDefaultModel = config.dshDefaultModel;
-    this.dshDefaultsLaunch = config.dshDefaultsLaunch ?? config.nativeDsh;
+    this.dshDefaultsLaunch = config.dshDefaultsLaunch;
     this.nativeKimi = config.nativeKimi;
     this.antigravity = config.antigravity;
     this.catId = config.catId;
@@ -357,7 +350,7 @@ export class AcpAgentService implements AgentService {
   }
 
   supportsToolExecutionPolicy(policy: import('../../../types.js').ToolExecutionPolicy): boolean {
-    if (this.nativeDsh || this.nativeKimi) return policy.mode === 'plugin_native' && Boolean(policy.memberSession);
+    if (this.nativeKimi) return policy.mode === 'plugin_native' && Boolean(policy.memberSession);
     return Boolean(this.antigravity) && policy.mode === 'read_only';
   }
 
@@ -369,9 +362,7 @@ export class AcpAgentService implements AgentService {
     if (this.nativeKimi)
       return (await readKimiNativeAccount(this.nativeKimi, this.sessionModel ?? this.modelName, input.accountRef))
         .profile;
-    if (!this.nativeDsh) return null;
-    return (await readDshNativeAccount(this.nativeDsh, this.sessionModel ?? this.modelName, input.workingDirectory))
-      .profile;
+    return null;
   }
 
   freshnessCarrierCapability(): import('../../../types.js').AgentFreshnessCarrierCapability {
@@ -532,16 +523,6 @@ export class AcpAgentService implements AgentService {
         catId: this.catId,
         modelSelection: this.sessionModel ?? this.modelName,
         native: this.nativeKimi,
-        prompt,
-        options,
-      });
-      return;
-    }
-    if (this.nativeDsh && (options?.pluginNativeLaunch || options?.toolExecutionPolicy?.mode === 'plugin_native')) {
-      yield* invokeDshMember({
-        catId: this.catId,
-        modelSelection: this.sessionModel ?? this.modelName,
-        native: this.nativeDsh,
         prompt,
         options,
       });
