@@ -8,7 +8,7 @@ created: 2026-03-10
 
 # F093: Cats & U — 陪伴式共创世界引擎
 
-> **Status**: in-progress | **Owner**: Ragdoll | **Priority**: P1
+> **Status**: closed (retired) | **Owner**: Ragdoll | **Priority**: P1
 
 ## Why
 

@@ -8,7 +8,7 @@ created: 2026-03-07
 
 # F075 — 猫猫排行榜 (Cat Leaderboard)
 
-> **Status**: done | **Owner**: Ragdoll | **Completed**: 2026-03-12
+> **Status**: closed (retired) | **Owner**: Ragdoll | **Completed**: 2026-03-12
 > **Priority**: —（已完成）
 > **Phase**: A ✅ / B ✅ / C ✅
 

@@ -8,7 +8,7 @@ created: 2026-03-19
 
 # F129: Pack System — Multi-Agent 共创世界的 Mod 生态
 
-> **Status**: in-progress | **Owner**: Ragdoll | **Priority**: P1
+> **Status**: closed (retired) | **Owner**: Ragdoll | **Priority**: P1
 
 ## Why
 
