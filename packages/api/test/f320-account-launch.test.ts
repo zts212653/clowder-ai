@@ -5,11 +5,6 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-environment.js';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
-import { CodexAppServerHostPool } from '../src/domains/cats/services/agents/providers/CodexAppServerHostPool.js';
-import {
-  rememberCodexAppServerControlOptions,
-  resolveCodexAppServerControlOptions,
-} from '../src/domains/cats/services/agents/providers/codex-app-server-control-options.js';
 import { createCodexSessionContextSnapshotResolver } from '../src/domains/cats/services/agents/providers/codex-session-context-snapshot.js';
 import { loadCodexCredentialsForTests } from '../src/routes/quota.js';
 
@@ -190,28 +185,6 @@ test('OAuth preflight fails closed on incomplete CLI config and non-regular or o
   await rm(join(f.home, 'config.toml'));
   await mkdir(join(f.home, 'config.toml'));
   assert.throws(f.descriptor, /config_invalid/);
-});
-
-test('control and reconnect keep their admitted launch snapshot even when the caller changes binding', () => {
-  const pool = new CodexAppServerHostPool({ idleTtlMs: 1000, maxWarmHosts: 2 });
-  const env = { CODEX_HOME: '/fixture/account-a' };
-  const args = ['app-server', '--stdio'];
-  rememberCodexAppServerControlOptions(pool, 'native-thread', {
-    invocationId: 'initial',
-    command: 'fixture',
-    args,
-    env,
-  });
-  env.CODEX_HOME = '/fixture/account-b';
-  args.push('--config', 'model_provider="other"');
-  const control = resolveCodexAppServerControlOptions(pool, 'native-thread', 'control')!;
-  assert.equal(control.env?.CODEX_HOME, '/fixture/account-a');
-  assert.deepEqual(control.args, ['app-server', '--stdio']);
-  if (control.env) control.env.CODEX_HOME = '/fixture/account-c';
-  assert.equal(
-    resolveCodexAppServerControlOptions(pool, 'native-thread', 'second-control')?.env?.CODEX_HOME,
-    '/fixture/account-a',
-  );
 });
 
 test('context snapshots key the same UUID by its selected state root rather than a constructor default', async (t) => {

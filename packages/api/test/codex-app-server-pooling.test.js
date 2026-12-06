@@ -13,11 +13,9 @@ import {
 } from '../dist/domains/cats/services/agents/providers/session-credential-file.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';
 import { pluginNativeActionRoutes } from '../dist/routes/plugin-native-action-routes.js';
-import { getCliExecutionExit, isCliExecutionRunning } from '../dist/utils/CliExecutionObservation.js';
-import { createHarness, sessionOptions } from './helpers/codex-host-pool-harness.js';
 import { callMcpProbe, writeMcpProbe } from './helpers/mcp-probe.js';
 
-test('pooled Codex materializes ordered MCP overlays without duplicate TOML tables', () => {
+test('Codex materializes ordered MCP overlays without duplicate TOML tables', () => {
   const config = codexConfigObjectFromArgs([
     '--config',
     'mcp_servers.cat-cafe.command="echo"',
@@ -50,35 +48,8 @@ test('pooled Codex materializes ordered MCP overlays without duplicate TOML tabl
   });
 });
 
-test('a pooled abort closes only its provider host without claiming an invocation-level process exit', async (t) => {
-  const { pool, hosts } = createHarness({ abortGraceMs: 0 });
-  t.after(() => pool.closeAll());
-  const controller = new AbortController();
-  const owner = {
-    invocationId: 'invocation-signal',
-    executionId: 'outer-signal',
-    userId: 'fixture-user',
-    threadId: 'fixture-thread',
-    catId: 'codex-sol',
-  };
-  const first = await pool.createSession(
-    sessionOptions({ invocationId: owner.invocationId, sessionId: 'same-native', signal: controller.signal }),
-  );
-  const other = await pool.createSession(
-    sessionOptions({ invocationId: 'other-invocation', sessionId: 'other-native' }),
-  );
-  controller.abort();
-  await first.close();
-  assert.equal(hosts[0].closeCalls, 1);
-  assert.equal(hosts[1].closeCalls, 0);
-  assert.equal(pool.getMetrics().activeLeaseCount, 1);
-  assert.equal(getCliExecutionExit(owner), undefined);
-  assert.equal(isCliExecutionRunning(owner), false);
-  await other.close();
-});
-
 test('a real plugin child sees a fresh credential after resume, and a replacement host keeps its own file', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'codex-pooled-credentials-'));
+  const root = await mkdtemp(join(tmpdir(), 'codex-session-credentials-'));
   const previous = process.env.CAT_CAFE_MCP_CREDS_DIR;
   process.env.CAT_CAFE_MCP_CREDS_DIR = root;
   t.after(async () => {

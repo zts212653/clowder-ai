@@ -12,7 +12,6 @@ import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-env
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
 import { CodexLoginManager } from '../src/config/codex-login-manager.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
-import { prepareCodexHostLaunch } from '../src/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
 import { accountsRoutes } from '../src/routes/accounts.js';
 
 let root: string;
@@ -181,15 +180,14 @@ test('prepared managed admission also refuses external default config root drift
   assert.equal(existsSync(join(layout.credentialHome, 'auth.json')), false);
 });
 
-test('recreated control/attachment host checks the accepted roots without reselecting binding', async () => {
+test('account launch rechecks accepted roots without reselecting binding', () => {
   managed();
-  const accepted = resolveCodexAccountLaunch(resolveByAccountRef(root, 'codex')!, { cwd: root });
+  const account = resolveByAccountRef(root, 'codex');
+  assert.ok(account);
+  const accepted = resolveCodexAccountLaunch(account, { cwd: root });
   const env = finalizeCodexAccountEnvironment(accepted, { cwd: root, env: {}, args: [] });
   process.env.CODEX_HOME = join(root, 'restart-ambient');
-  await assert.rejects(
-    () => prepareCodexHostLaunch({ command: process.execPath, args: ['app-server', '--stdio'], cwd: root, env }),
-    /state_roots_divergent/,
-  );
+  assert.throws(() => finalizeCodexAccountEnvironment(accepted, { cwd: root, env, args: [] }), /state_roots_divergent/);
   assert.equal(env.CODEX_CAT_STATE_ROOT, accepted.stateRoot);
   assert.equal(existsSync(join(root, 'restart-ambient')), false);
 });

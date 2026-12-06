@@ -92,22 +92,6 @@ export const ENV_DEFINITIONS_6: readonly EnvDefinition[] = [
     allowedValues: ['on', 'off'],
   },
   {
-    name: 'CAT_CAFE_CODEX_APP_SERVER_IDLE_TTL_MS',
-    defaultValue: '300000',
-    description: 'Codex app-server 空闲 host 保温时长（毫秒；0 表示每轮结束立即回收）',
-    category: 'codex',
-    sensitive: false,
-    runtimeEditable: false,
-  },
-  {
-    name: 'CAT_CAFE_CODEX_APP_SERVER_MAX_WARM_HOSTS',
-    defaultValue: '16',
-    description: '每个 Codex profile 最多保留的空闲 app-server host 数；不限制正在执行的并发 host',
-    category: 'codex',
-    sensitive: false,
-    runtimeEditable: false,
-  },
-  {
     name: 'CODEX_AUTH_MODE',
     defaultValue: 'oauth',
     description: '缅因猫认证方式 (oauth/api_key)',

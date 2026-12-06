@@ -11,7 +11,6 @@ import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
 import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
-import { prepareCodexHostLaunch } from '../src/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
 import { prepareCodexNativeLaunch } from '../src/domains/cats/services/agents/providers/codex-plugin-native-launch.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 
@@ -169,22 +168,19 @@ for (const kind of ['public', 'scoped-member'] as const) {
     }
   });
 
-  test(`${kind} rechecks source drift after isolated preparation and before native spawn`, async () => {
+  test(`${kind} account admission detects source drift after isolated preparation`, async () => {
     reserveSharedState(true);
     const options = scopedOptions(kind);
     const cwd = options.workingDirectory;
+    const source = options.codexAccountLaunch;
     assert.ok(cwd);
+    assert.ok(source);
     const prepared = await prepareCodexNativeLaunch(options, 'exec_json', true, 'codex', 'gpt-6.1-sol');
     try {
       const drift = join(root, 'late-drift');
       process.env.CODEX_HOME = drift;
-      await assert.rejects(
-        prepareCodexHostLaunch({
-          command: process.execPath,
-          args: ['app-server', '--stdio'],
-          cwd,
-          env: prepared.env,
-        }),
+      assert.throws(
+        () => finalizeCodexAccountEnvironment(source, { cwd, env: prepared.env, args: prepared.args }),
         /state_roots_divergent/,
       );
     } finally {

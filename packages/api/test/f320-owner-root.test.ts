@@ -10,9 +10,8 @@ import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js
 import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-account.js';
 import { codexManagedLaunchArgs } from '../src/config/codex-managed-launch.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
-import { prepareCodexHostLaunch } from '../src/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
-import { readCodexV2OAuthScope } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+import { readCodexV2OAuthScope } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { ownedManagedFixture } from './helpers/f320-owned-account.js';
 
 test('final managed environment reads the canonical owner, not an external cwd without a global override', () => {
@@ -126,24 +125,6 @@ test('actual owner drift is still refused when the execution project has an empt
           args: codexManagedLaunchArgs(f.launch, []),
         }),
       /state_roots_divergent/,
-    );
-  } finally {
-    f.close();
-  }
-});
-
-test('saved carrier markers cannot fall back to execution cwd when owner provenance is missing', async () => {
-  const f = ownedManagedFixture();
-  try {
-    const env = finalizeCodexAccountEnvironment(f.launch, {
-      cwd: f.owner,
-      env: {},
-      args: codexManagedLaunchArgs(f.launch, []),
-    });
-    delete env.CODEX_CAT_ACCOUNT_OWNER_ROOT;
-    await assert.rejects(
-      () => prepareCodexHostLaunch({ command: 'codex', args: ['app-server'], cwd: f.owner, env }),
-      /codex_account_owner_unavailable/,
     );
   } finally {
     f.close();
