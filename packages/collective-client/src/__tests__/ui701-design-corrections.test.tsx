@@ -199,10 +199,10 @@ it('keeps the same Human initial visible while a trusted avatar is pending and a
     await act(async () =>
       root.render(<MemberAvatar kind="human" name="You" avatarUrl="https://avatars.githubusercontent.com/u/1" />),
     );
-    expect(host.querySelector('.avatar-fallback')?.textContent).toBe('L');
+    expect(host.querySelector('.avatar-fallback')?.textContent).toBe('Y');
     await act(async () => host.querySelector('img')?.dispatchEvent(new Event('error')));
     expect(host.querySelector('img')).toBeNull();
-    expect(host.querySelector('.avatar-fallback')?.textContent).toBe('L');
+    expect(host.querySelector('.avatar-fallback')?.textContent).toBe('Y');
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

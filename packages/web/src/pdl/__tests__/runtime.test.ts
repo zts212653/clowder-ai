@@ -2286,10 +2286,18 @@ describe('unmodified runtime and project chat bindings', () => {
       };
     });
     try {
+      const unavailable = {
+        status: 'unavailable',
+        remediation: { kind: 'check_session_plugin', pluginId: 'official.agent-kimi', pluginDisabled: true },
+      } as const;
+      const codex: { load: ''; value: { status: 'failed' } | typeof unavailable } = {
+        load: '',
+        value: { status: 'failed' },
+      };
       port.data.project = {
         chatOwners: {
           ...chatPlacementData(),
-          delivery: { '["pdl-test","user-1"]': { codex: { load: '', value: { status: 'failed' } } } },
+          delivery: { '["pdl-test","user-1"]': { codex } },
         },
       };
       w.clowderChat.update(port);
@@ -2310,10 +2318,7 @@ describe('unmodified runtime and project chat bindings', () => {
         { threadId: 'pdl-test', sourceMessageId: 'user-1', targets: '["codex"]' },
         undefined,
       );
-      port.data.project.chatOwners.delivery['["pdl-test","user-1"]'].codex.value = {
-        status: 'unavailable',
-        remediation: { kind: 'check_session_plugin', pluginId: 'official.agent-kimi', pluginDisabled: true },
-      };
+      codex.value = unavailable;
       w.clowderChat.update(port);
       await w.__settled();
       const detail = w.eval('VM.chatPop().delivery.items[0]');
