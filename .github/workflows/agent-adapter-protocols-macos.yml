@@ -46,7 +46,8 @@ jobs:
           test/agent-runtime-composition-boundary.test.js
           test/plugin-agent-claude-v2-process.test.js
           test/plugin-agent-adapter-foundation.test.js
-          test/agent-adapter-agy-existing-acp.test.js
+          test/acp/agy-acp-client.test.js
+          test/acp/agy-acp-integration.test.js
           test/agent-adapter-agy-native-grant.test.ts
           test/opencode-default-workspace.test.js
           test/agent-adapter-agy-saved-acp.test.ts
