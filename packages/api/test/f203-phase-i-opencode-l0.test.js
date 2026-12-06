@@ -220,7 +220,7 @@ describe('F203 Phase I — instructions-only config content verification', () =>
 
 describe('F203 Phase I — buildEnv auth preservation (pointer tests)', () => {
   test('OC_INSTRUCTIONS_ONLY_ENV constant is exported', async () => {
-    const mod = await import('../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js');
+    const mod = await import('../dist/domains/cats/services/agents/providers/opencode-config-template.js');
     assert.strictEqual(mod.OC_INSTRUCTIONS_ONLY_ENV, 'CAT_CAFE_OC_INSTRUCTIONS_ONLY');
     // Real runtime auth test: opencode-agent-service.test.js
     // "F203-I: OPENCODE_CONFIG + OC_INSTRUCTIONS_ONLY preserves ANTHROPIC_API_KEY"
