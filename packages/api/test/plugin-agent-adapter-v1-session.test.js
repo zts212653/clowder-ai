@@ -87,41 +87,37 @@ test(
     const runtime = createDormantPluginRuntimeComposition({
       projectRoot: root,
       agentSessionImplementations: registry,
-      resolveAgentAdapterV1Grant({ instance }, current) {
+      grantAgentAdapterNativeRuntime({ packageDigest, pluginId, contributionId, action, hostSession }) {
         if (
-          instance.packageDigest !== digest ||
-          instance.pluginId !== ref.pluginId ||
-          current.id !== ref.contributionId
+          packageDigest !== digest ||
+          pluginId !== ref.pluginId ||
+          contributionId !== ref.contributionId ||
+          !hostSession
         )
           return;
-        return {
-          requireExactSavedResume: true,
-          nativeRuntime({ action, hostSession }) {
-            if (action === 'openSession')
-              return {
-                async prepare(input, signal) {
-                  signal.throwIfAborted();
-                  assert.deepEqual(hostSession.executionAccount, account);
-                  assert.equal(input.hostSessionId, hostSession.sessionId);
-                  assert.equal(input.resumeNativeSessionId, hostSession.resumeNativeSessionId);
-                  prepared.push(input.resumeNativeSessionId);
-                  return { nativeSessionId: input.resumeNativeSessionId };
-                },
-              };
-            if (action === 'startTurn')
-              return {
-                async *run(input, signal) {
-                  signal.throwIfAborted();
-                  assert.deepEqual(input.args, [hostSession.nativeSessionId]);
-                  assert.equal(input.stdin, hostSession.prompt);
-                  yield { kind: 'record', value: 'first:' + input.stdin };
-                  yield { kind: 'record', value: 'second:' + input.args[0] };
-                  if (input.stdin === 'reload') hostSession.recordNativeExitDiagnostic('kimi_session_updated');
-                  yield { kind: 'exit', code: input.stdin === 'reload' ? 1 : 0 };
-                },
-              };
-          },
-        };
+        if (action === 'openSession')
+          return {
+            async prepare(input, signal) {
+              signal.throwIfAborted();
+              assert.deepEqual(hostSession.executionAccount, account);
+              assert.equal(input.hostSessionId, hostSession.sessionId);
+              assert.equal(input.resumeNativeSessionId, hostSession.resumeNativeSessionId);
+              prepared.push(input.resumeNativeSessionId);
+              return { nativeSessionId: input.resumeNativeSessionId };
+            },
+          };
+        if (action === 'startTurn')
+          return {
+            async *run(input, signal) {
+              signal.throwIfAborted();
+              assert.deepEqual(input.args, [hostSession.nativeSessionId]);
+              assert.equal(input.stdin, hostSession.prompt);
+              yield { kind: 'record', value: 'first:' + input.stdin };
+              yield { kind: 'record', value: 'second:' + input.args[0] };
+              if (input.stdin === 'reload') hostSession.recordNativeExitDiagnostic('kimi_session_updated');
+              yield { kind: 'exit', code: input.stdin === 'reload' ? 1 : 0 };
+            },
+          };
       },
       messageStore: new MessageStore(),
       contract: { manifestContractRange: '0.4.0-candidate.2', validateManifest },
@@ -147,6 +143,7 @@ test(
           hostSessionId: 'host-session',
           invocationId: 'turn-' + prompt,
           sessionId: 'old-native',
+          requireExactResume: true,
           workingDirectory: root,
           executionAccount,
           accountEnv: { SEED_CREDENTIAL: 'synthetic-host-only' },
