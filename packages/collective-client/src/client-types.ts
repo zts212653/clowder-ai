@@ -29,6 +29,7 @@ export interface CollectiveMeta {
   readonly capabilities?: {
     readonly workResultFiles?: 1;
     readonly channels?: 1;
+    readonly sessionsV1?: 1;
   };
 }
 

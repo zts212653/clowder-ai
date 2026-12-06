@@ -1520,9 +1520,13 @@ function bindPluginRequests() {
     if (!nodes.length) return null;
     return Promise.all(nodes.map(frameCloseWait));
   });
-  A.pluginFrameMessage = function (m, el) {
+  A.pluginFrameMessage = function (m, el, event) {
     const node = el.dataset.frameKey,
       pk = PDL_VIEWS[node].plugin;
+    if (pk === 'official.collective-connector' && /^collective:/.test(m?.type || '')) {
+      A.collectiveFrameMessage(m, el, event);
+      return;
+    }
     if (!m || m.channel !== CHANNEL || m.nonce !== nonces[node]) return;
     const reply = function (r) {
       ENGINE_PARTS.framePost(node, Object.assign({ channel: CHANNEL, nonce: m.nonce, requestId: m.requestId }, r));

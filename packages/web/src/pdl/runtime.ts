@@ -1,5 +1,6 @@
 import loadOrder from '../../public/pdl/load-order.json';
 import { chatModels } from './chat-models';
+import { collectiveFrameProjection, pairCollectiveFrame } from './collective-frame';
 import { frameRequest } from './frame-bridge';
 import type { ChatPort } from './types';
 
@@ -25,6 +26,7 @@ export const scriptSources = [
   '/pdl-app/workbench-data.js',
   '/pdl-app/planning-data.js',
   '/pdl-app/work-details.js',
+  '/pdl-app/collective.js',
   '/pdl-app/content-data.js',
   '/pdl-app/project.js',
   '/pdl-app/project-owners.js',
@@ -56,6 +58,8 @@ export function mountChat(port: ChatPort): Promise<void> {
 
 async function startChat(port: ChatPort): Promise<void> {
   window.clowderFrameRequest = frameRequest;
+  window.collectiveFrameProjection = collectiveFrameProjection;
+  window.pairCollectiveFrame = pairCollectiveFrame;
   if (document.readyState === 'loading')
     await new Promise<void>((resolve) =>
       document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }),

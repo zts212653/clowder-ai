@@ -1,4 +1,5 @@
 import { CollectiveScopeRecovery } from './CollectiveScopeRecovery.js';
+import { CollectiveV1Workspace } from './CollectiveV1Workspace.js';
 import { CollectiveWorkspace } from './CollectiveWorkspace.js';
 import { collectiveClientNamespace } from './human-send-custody.js';
 import { MessageExpressionProvider } from './message-expression-context.js';
@@ -22,6 +23,26 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
     !snapshot.restrictedScope && snapshot.phase === 'ready' && Boolean(snapshot.me?.auth && snapshot.collective);
 
   if (!snapshot.restrictedScope && snapshot.phase === 'ready' && snapshot.collective && snapshot.me) {
+    const query = new URLSearchParams(location.search);
+    if (
+      snapshot.meta?.capabilities?.sessionsV1 === 1 &&
+      (query.get('view') === 'v1' || (!query.has('channelId') && !query.has('workId') && !query.has('target')))
+    ) {
+      return (
+        <CollectiveV1Workspace
+          key={collectiveClientNamespace(snapshot)}
+          collectiveId={snapshot.collective.collectiveId}
+          collectiveName={snapshot.collective.name}
+          canInvite={canSteward}
+          notice={snapshot.notice}
+          request={client.hostHumanSession.request}
+          subscribe={client.subscribe}
+          onInvite={client.createInvite}
+          onPair={client.pairHost}
+        />
+      );
+    }
+
     return (
       <MessageExpressionProvider value={client.expression}>
         <CollectiveWorkspace key={collectiveClientNamespace(snapshot)} embedded={embedded} client={client} />

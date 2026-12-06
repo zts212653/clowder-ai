@@ -100,7 +100,7 @@ function popCancel(k, focus) { return btn(tc('common.cancel'), { act: 'close', d
 function popX(k) { return popExits(k, 'x') ? btn(tc('common.close'), { iconOnly: true, icon: 'close', sm: true, act: 'close', data: ' data-popup="' + k + '"' }) : ''; }
 /* 内置容器的画法（区域引擎）：窄栏、侧栏、身体（主区 + 工作台的分栏）、主区（页面容器的栈顶）、工作台（标签式容器） */
 CT_DRAW.rail = function () { return { key: 'rail', html: rail(), col: 'var(--rail-w)' }; };
-CT_DRAW.nav = function () { const sp = space(), html = NAV_OVERRIDE[sp] ? NAV_OVERRIDE[sp]() : ''; return html ? { key: 'nav', html: html, col: 'var(--nav-w, var(--nav-w0))', drawer: true } : null; };
+CT_DRAW.nav = function () { const sp = space(), draw = NAV_OVERRIDE[S.route] || NAV_OVERRIDE[sp], html = draw ? draw() : ''; return html ? { key: 'nav', html: html, col: 'var(--nav-w, var(--nav-w0))', drawer: true } : null; };
 CT_DRAW.main = function () {
   const c = ctPages(), s = navStack(c), top = s[s.length - 1], fr = navNodeOf(top), focus = !!(fr && fr.focus);
   if (CT_DRAW.main.hidden()) return { key: 'main', html: '<div class="main-col scroll" data-okey="main" data-c="' + c + '"' + ctGridAttr('main') + '>' + projSlots(s.concat(navKeptLayers(c))).map(projTag).join('') + '</div>', col: 'minmax(0, 1fr)' };   /* 铺开的工作台盖住主区：主区的层整个按盖住的层留着，不画也不读 */

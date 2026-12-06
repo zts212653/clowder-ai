@@ -303,6 +303,7 @@ export function useCollectiveClient() {
     snapshot,
     artifacts,
     expression,
+    subscribe: binaryRequest,
     hostHumanSession: { request, refresh: refreshEvents, onPaired: onHostPaired },
     invitationMode,
     bootstrap,

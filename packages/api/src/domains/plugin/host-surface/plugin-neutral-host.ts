@@ -150,6 +150,13 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
           collectiveArtifactOwner: createCollectiveArtifactOwnerProxy({
             owner: () => deps.collectiveArtifactOwner?.current,
             retainedMedia: () => deps.collectiveArtifactOwner?.retainedMedia,
+            sessionResource: () => deps.collectiveArtifactOwner?.sessionResource,
+            ...(deps.collectiveArtifactOwner.sessionAnswer
+              ? { sessionAnswer: deps.collectiveArtifactOwner.sessionAnswer }
+              : {}),
+            ...(deps.collectiveArtifactOwner.sessionReturn
+              ? { sessionReturn: deps.collectiveArtifactOwner.sessionReturn }
+              : {}),
             pluginInstanceId: deps.pluginInstanceId,
             assertCurrent: () => current(),
             ...(deps.activationSignal ? { signal: deps.activationSignal } : {}),

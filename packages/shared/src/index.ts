@@ -162,6 +162,7 @@ export * from './types/collective-project-authoring.js';
 export * from './types/collective-project-focus.js';
 export * from './types/collective-time.js';
 export * from './types/collective-ui-placement.js';
+export * from './types/collective-v1.js';
 export * from './types/collective-work.js';
 export * from './types/collective-work-acceptance.js';
 export * from './types/collective-work-matter.js';

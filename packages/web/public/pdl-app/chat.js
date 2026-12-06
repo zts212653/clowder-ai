@@ -1749,6 +1749,7 @@ window.clowderChat = {
     bindPluginRequests();
     bindOwnerProjections();
     bindProject();
+    bindCollective();
     bindHome();
     bindSidebar();
     bindInbox();

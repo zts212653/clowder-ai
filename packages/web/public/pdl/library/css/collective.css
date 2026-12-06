@@ -1,0 +1,90 @@
+.app.collective-v1-active {
+  --rail-w: 46px;
+  --nav-w: 264px;
+  --bg-rail: #f7f7f8;
+  --bg-nav: #f7f7f8;
+  --bg-page: #fff;
+  --bg-panel: #fff;
+  --collective-hairline: #eaeaed;
+  --collective-ink: #18181b;
+}
+.collective-v1-active > .rail,
+.collective-v1-pdl-nav {
+  border-inline-end: 1px solid var(--collective-hairline);
+}
+.collective-v1-pdl-nav [data-slot="nav.cafe"] {
+  display: grid;
+  gap: 8px;
+  color: var(--collective-ink);
+}
+.collective-v1-pdl-nav [data-slot="nav.cafe"] > button {
+  justify-content: center;
+  background: var(--collective-ink);
+  color: #fff;
+}
+.collective-v1-pdl-nav h2 {
+  font-size: 12px;
+  margin: 6px 8px 2px;
+  color: #52525b;
+}
+.collective-v1-pdl-row {
+  display: grid;
+  text-align: start;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: none;
+  color: inherit;
+}
+.collective-v1-pdl-row:hover,
+.collective-v1-pdl-row[aria-current="page"] { background: #eaeaed; }
+.collective-v1-pdl-row strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.collective-v1-pdl-row small { color: #52525b; }
+.collective-v1-pdl-row i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: #9ca3af;
+}
+.collective-v1-pdl-row i[data-status="active"] { background: #16a34a; }
+.collective-v1-active .page:has(> iframe[data-frame-key="collective.home"]) {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  width: 100%;
+}
+.collective-v1-active iframe[data-frame-key="collective.home"] {
+  display: block;
+  height: 100dvh;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+}
+.collective-v1-pdl-work {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  color: #18181b;
+  background: #fff;
+}
+.collective-v1-pdl-work iframe {
+  border: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 65dvh;
+}
+.collective-v1-pdl-work :is(.message-markdown, pre) {
+  padding: 14px;
+  overflow: auto;
+}

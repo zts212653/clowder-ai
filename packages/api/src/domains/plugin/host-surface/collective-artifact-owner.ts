@@ -23,6 +23,13 @@ import type {
 import { createCollectiveMessageAttachmentsProxy } from './collective-message-attachments.js';
 import { createCollectiveRetainedMediaProxy, type RetainedMediaOwner } from './collective-retained-media.js';
 
+import { type CollectiveSessionAnswerSource, createCollectiveSessionAnswer } from './collective-session-answer.js';
+import {
+  type CollectiveSessionResourceSource,
+  createCollectiveSessionResource,
+} from './collective-session-resource.js';
+import { type CollectiveSessionReturnSource, createCollectiveSessionReturn } from './collective-session-return.js';
+
 const coordinates = { serviceInstanceId: true, collectiveId: true, connectionId: true, relayRef: true } as const;
 const resultSchema = z.discriminatedUnion('status', [
   collectiveArtifactRelayResponseSchema.options[0].omit(coordinates),
@@ -31,7 +38,10 @@ const resultSchema = z.discriminatedUnion('status', [
 
 export interface CollectiveArtifactOwnerHolder {
   current?: CollectiveArtifactOwnerPort;
+  sessionResource?: CollectiveSessionResourceSource;
   retainedMedia?: RetainedMediaOwner;
+  sessionAnswer?: CollectiveSessionAnswerSource;
+  sessionReturn?: CollectiveSessionReturnSource;
 }
 
 function unavailable(): never {
@@ -41,8 +51,11 @@ function unavailable(): never {
 /** Only the verified Collective installation receives this proxy; no Host services or stores cross it. */
 export function createCollectiveArtifactOwnerProxy(deps: {
   owner(): CollectiveArtifactOwnerPort | undefined;
+  sessionResource?(): CollectiveSessionResourceSource | undefined;
   retainedMedia?(): RetainedMediaOwner | undefined;
   pluginInstanceId?: string;
+  sessionAnswer?: CollectiveSessionAnswerSource;
+  sessionReturn?: CollectiveSessionReturnSource;
   assertCurrent(): Promise<void>;
   signal?: AbortSignal;
 }): CollectiveArtifactOwnerPort {
@@ -84,6 +97,21 @@ export function createCollectiveArtifactOwnerProxy(deps: {
     };
   }
   return Object.freeze({
+    ...(deps.sessionResource
+      ? { readSessionResource: createCollectiveSessionResource(deps.sessionResource, deps.assertCurrent, deps.signal) }
+      : {}),
+    ...(deps.sessionAnswer
+      ? { answerSessionMessage: createCollectiveSessionAnswer(deps.sessionAnswer, deps.assertCurrent, deps.signal) }
+      : {}),
+    ...(deps.sessionReturn && deps.pluginInstanceId
+      ? {
+          prepareSessionReturn: createCollectiveSessionReturn(
+            deps.sessionReturn,
+            deps.pluginInstanceId,
+            deps.assertCurrent,
+          ),
+        }
+      : {}),
     attachments: createCollectiveMessageAttachmentsProxy(acquire, deps.signal),
     async execute(input, auth) {
       const operation = collectiveArtifactRelayOperationSchema.parse(input);

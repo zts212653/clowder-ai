@@ -49,6 +49,7 @@
   "library/css/settings-rows.css",
   "library/css/composer-top.css",
   "library/css/workbench.css",
+  "library/css/collective.css",
   "library/css/theme-calculator.css",
   "library/css/catalog-page.css",
   "library/css/tweaks.css",

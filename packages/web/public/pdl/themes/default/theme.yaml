@@ -748,6 +748,12 @@ pdl:
       scope: page
       accepts: page-item
       kids:
+        - id: composer.collectiveReturn
+          title: 发回 Collective
+          icon: works
+          open:
+            action: collectiveReturnPick
+          when: collective.return
         - id: composer.mic
           title: t:entryLayout.actions.title
           icon: mic
@@ -1762,6 +1768,7 @@ pdl:
     - - other
       - t:workbench.groups.other
   nav:
+    plug-collective: nav.collective
     cafe: nav.cafe.shell
     settings: nav.settings.shell
   frags:
@@ -9244,6 +9251,11 @@ pdl:
             disabled: "@card.recoveryReading"
             when: "@card.canReadback"
   views:
+    nav.collective:
+      bare: true
+      blocks:
+        - type: component
+          use: collectiveNav
     recovery.notice:
       blocks:
         - type: status

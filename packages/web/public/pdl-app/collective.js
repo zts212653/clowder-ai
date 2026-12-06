@@ -1,0 +1,335 @@
+/* The existing Collective plugin frame renders the chat. The Host owns its nav, pairing and workbench placement. */
+'use strict';
+function collectiveActive() {
+  return S.route === 'plug-collective' || navTop(ctPages()).f === 'node:collective.home';
+}
+
+function bindCollective() {
+  const ownerPath = '/api/plugins/official.collective-connector/v1/';
+  let currentIndex;
+  let indexedFrame;
+  let currentWork;
+  let returnForm;
+  let grantForm;
+  const pairing = new WeakMap();
+  const frame = function () {
+    return Array.from(document.querySelectorAll('iframe[data-frame-key="collective.home"]')).find(function (element) {
+      return !element.closest('[inert]');
+    });
+  };
+  function post(element, message) {
+    element?.contentWindow?.postMessage(message, new URL(element.src, location.href).origin);
+  }
+  APP_CLASS.push(function () {
+    return collectiveActive() ? 'collective-v1-active' : '';
+  });
+  PDL_COMPONENTS.collectiveNav = function () {
+    const rows = currentIndex?.sessions || [];
+    const groups = [
+      [
+        '进行中',
+        rows.filter(function (row) {
+          return row.status === 'active' && !row.collapsed;
+        }),
+      ],
+      [
+        '已折叠',
+        rows.filter(function (row) {
+          return row.status === 'active' && row.collapsed;
+        }),
+      ],
+      [
+        '只读归档',
+        rows.filter(function (row) {
+          return row.status === 'archived';
+        }),
+      ],
+    ];
+    return navShell({
+      cls: 'collective-v1-pdl-nav',
+      label: '协作会话',
+      title: 'Collective',
+      body:
+        '<div data-slot="nav.cafe">' +
+        (currentIndex
+          ? btn('新协作对话', { act: 'collectiveCreate', primary: true })
+          : '<p class="faint">登录 Collective 后显示协作会话。</p>') +
+        (currentIndex
+          ? groups
+              .map(function (group) {
+                return (
+                  '<section aria-label="' +
+                  h(group[0]) +
+                  '"><h2>' +
+                  h(group[0]) +
+                  '</h2>' +
+                  group[1]
+                    .map(function (row) {
+                      return (
+                        '<button type="button" class="collective-v1-pdl-row" data-act="collectiveSelect" data-v="' +
+                        h(row.id) +
+                        '"' +
+                        (row.id === currentIndex.selected ? ' aria-current="page"' : '') +
+                        '><strong>' +
+                        h(row.title) +
+                        '</strong><small><i data-status="' +
+                        h(row.status) +
+                        '"></i>' +
+                        row.count +
+                        ' 位成员</small></button>'
+                      );
+                    })
+                    .join('') +
+                  '</section>'
+                );
+              })
+              .join('')
+          : '') +
+        '</div>',
+    });
+  };
+  A.collectiveCreate = function () {
+    post(frame(), { type: 'collective:v1-create' });
+    S.navOpen = false;
+    render(true);
+  };
+  A.collectiveSelect = function (data) {
+    post(frame(), { type: 'collective:v1-select', sessionId: data.v });
+    S.navOpen = false;
+    render(true);
+  };
+  A.collectiveFrameMessage = function (message, element, event) {
+    if (
+      !collectiveActive() ||
+      element !== frame() ||
+      event.source !== element.contentWindow ||
+      event.origin !== new URL(element.src, location.href).origin ||
+      !message ||
+      typeof message !== 'object'
+    )
+      return;
+    const value = window.collectiveFrameProjection(message);
+    if (value?.type === 'collective:v1-sessions') {
+      currentIndex = value;
+      indexedFrame = element;
+      if (!pairing.has(element)) {
+        pairing.set(element, true);
+        post(element, { type: 'collective:request-pairing' });
+      }
+      post(element, { type: 'collective:v1-slot-ready' });
+      render(true);
+    }
+    if (value?.type === 'collective:v1-work-open') {
+      currentWork = value.attachment;
+      const key = 'collective-v1-work';
+      PANEL_VIEWS[key] = [currentWork.title, 'works', '', 'other', 'Collective 作品'];
+      ENGINE_PARTS.openTab('panel', key);
+    }
+    if (message.type === 'collective:v1-open-nav') {
+      S.navOpen = !S.navOpen;
+      render(true);
+    }
+    if (value?.type === 'collective:v1-resource-grant') {
+      const { connectionId, sessionId, bindingId, catId } = value;
+      api.get('/api/workspace/worktrees', {}).then(
+        function (result) {
+          if (!collectiveActive() || element !== frame()) return;
+          grantForm = { binding: { connectionId, sessionId, bindingId, catId }, worktrees: result.worktrees || [] };
+          render(true);
+        },
+        function () {
+          toast('读取本机工作区失败，请重试。', null, 'danger');
+        },
+      );
+    }
+
+    if (message.type === 'collective:pairing-intent' && indexedFrame === element) {
+      window.pairCollectiveFrame(message, event.origin, currentIndex.humanId).then(
+        function (paired) {
+          if (paired) post(element, { type: 'collective:v1-paired' });
+        },
+        function () {
+          pairing.delete(element);
+          toast('Collective 配对未完成，请在会话中重试。', null, 'danger');
+        },
+      );
+    }
+    if (message.type === 'collective:pairing-error') pairing.delete(element);
+  };
+  PANELS['collective-v1-work'] = function () {
+    if (!currentWork) return '';
+    const value = currentWork;
+    const html =
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'\"><meta name=\"referrer\" content=\"no-referrer\">";
+    const content =
+      value.format === 'html'
+        ? '<iframe title="' +
+          h(value.title) +
+          '" sandbox="allow-scripts" srcdoc="' +
+          h(html + value.content) +
+          '"></iframe>'
+        : value.format === 'markdown'
+          ? '<div class="message-markdown">' + mdLite(value.content) + '</div>'
+          : '<pre>' + h(value.content) + '</pre>';
+    return '<article class="collective-v1-pdl-work" aria-label="Collective 作品预览">' + content + '</article>';
+  };
+
+  function currentSource(work) {
+    if (!work) return undefined;
+    const source = detailsWork(work.id);
+    const threadId = source?.threadId || S.thread;
+    if (!threadId) return undefined;
+    if (work.widget?.html && source?.sourceMessageId && source.widgetBlockId)
+      return { threadId, messageId: source.sourceMessageId, blockId: source.widgetBlockId, title: work.title };
+    if (work.widget?.html && source?.work?.contentRef)
+      return { threadId, artifact: { format: 'html', title: work.title, content: work.widget.html } };
+    if (work.kind === 'html' && work.text?.md)
+      return { threadId, artifact: { format: 'html', title: work.title, content: work.text.md } };
+    if (/\.m(?:d|arkdown)$/i.test(work.openPath || '') && work.text?.md)
+      return { threadId, artifact: { format: 'markdown', title: work.title, content: work.text.md } };
+    if (work.pr?.changes?.data?.diff)
+      return { threadId, artifact: { format: 'pr_diff', title: work.title, content: work.pr.changes.data.diff } };
+  }
+
+  const workModel = VM.work;
+  VM.work = function () {
+    const work = workModel();
+    return work
+      ? Object.assign({}, work, {
+          collectiveReturn: plugOn('official.collective-connector') && Boolean(currentSource(work)),
+        })
+      : work;
+  };
+  WHEN['collective.return'] = function () {
+    return plugOn('official.collective-connector') && !collectiveActive();
+  };
+  A.collectiveReturnPick = async function (data) {
+    const widgetId = data?.id || projectWorks[rtCur('panel')];
+    const work = widgetId
+      ? (reviewsModels().widgetWorks || []).find(function (row) {
+          return row.id === widgetId;
+        }) || reviewsModels().work
+      : VM.work();
+    const source = currentSource(work);
+    if (!source) {
+      toast('请先在工作台打开要发送的 HTML、Markdown 或 PR Diff 作品。');
+      return;
+    }
+    try {
+      const targets = await api.get(ownerPath + 'return-targets', {});
+      const { title, ...request } = source;
+      returnForm = { title: title || source.artifact.title, source: request, targets: targets.targets };
+      S.collectiveReturn = true;
+      render(true);
+    } catch {
+      toast('读取 Collective 会话失败，请检查配对后重试。', null, 'danger');
+    }
+  };
+  A.collectiveReturnClose = function () {
+    S.collectiveReturn = false;
+    returnForm = undefined;
+    render(true);
+  };
+  A.collectiveReturnSend = async function () {
+    const target = returnForm?.targets[Number(val('collective-return-target'))];
+    if (!target || returnForm.busy) return;
+    returnForm.busy = true;
+    render(true);
+    try {
+      await api.post(
+        ownerPath + 'return-artifact',
+        {},
+        Object.assign(
+          {
+            connectionId: target.connectionId,
+            sessionId: target.sessionId,
+          },
+          returnForm.source,
+        ),
+      );
+      A.collectiveReturnClose();
+      toast('作品已发回 Collective。');
+    } catch {
+      returnForm.busy = false;
+      returnForm.error = '作品未能发回，请重试。';
+      render(true);
+    }
+  };
+  A.collectiveGrantClose = function () {
+    grantForm = undefined;
+    render(true);
+  };
+  A.collectiveGrantSave = async function () {
+    if (!grantForm || grantForm.busy) return;
+    const scopeId = val('collective-scope-id');
+    const path = val('collective-scope-path');
+    const worktreeId = val('collective-scope-worktree');
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scopeId) || !/\.m(?:d|arkdown)$/i.test(path) || !worktreeId) {
+      toast('请选择本机工作区，并填写有效的资料代号与 Markdown 相对路径。');
+      return;
+    }
+    grantForm.busy = true;
+    try {
+      await api.post(ownerPath + 'resource-grant', {}, Object.assign({ worktreeId, path, scopeId }, grantForm.binding));
+      A.collectiveGrantClose();
+      toast('只读 Markdown 摘要已登记。');
+    } catch (error) {
+      grantForm.busy = false;
+      toast(error.message || '登记失败，请重试。', null, 'danger');
+    }
+  };
+  POPUPS.collectiveResource = function () {
+    if (!grantForm || !collectiveActive()) return '';
+    return dialogHtml({
+      key: 'collectiveResource',
+      title: '登记只读 Markdown 摘要',
+      text:
+        '<p>选定文件内容可经该猫的会话授权分享。其他成员只用资料代号请求。</p>' +
+        '<label>工作区 <select id="collective-scope-worktree">' +
+        grantForm.worktrees
+          .map(function (worktree) {
+            return (
+              '<option value="' +
+              h(worktree.id) +
+              '">' +
+              h(worktree.label || worktree.branch || worktree.root) +
+              '</option>'
+            );
+          })
+          .join('') +
+        '</select></label>' +
+        '<label>Markdown 相对路径 <input id="collective-scope-path"></label>' +
+        '<label>资料代号 <input id="collective-scope-id"></label>',
+      acts: [
+        ['取消', { act: 'collectiveGrantClose' }],
+        ['登记摘要', { act: 'collectiveGrantSave', primary: true }],
+      ],
+    });
+  };
+  POPUPS.collectiveReturn = function () {
+    if (!S.collectiveReturn || !returnForm) return '';
+    return dialogHtml({
+      key: 'collectiveReturn',
+      title: '发回 Collective 协作群',
+      text:
+        '<p>' +
+        h(returnForm.title) +
+        '</p>' +
+        (returnForm.targets.length
+          ? '<label>目标会话 <select id="collective-return-target">' +
+            returnForm.targets
+              .map(function (target, index) {
+                return '<option value="' + index + '">' + h(target.title) + '</option>';
+              })
+              .join('') +
+            '</select></label>'
+          : '<p>没有可发送的协作会话。</p>') +
+        (returnForm.error ? '<p role="alert">' + h(returnForm.error) + '</p>' : ''),
+      acts: [['取消', { act: 'collectiveReturnClose' }]].concat(
+        returnForm.targets.length
+          ? [['发送作品', { act: 'collectiveReturnSend', primary: true, disabled: returnForm.busy }]]
+          : [],
+      ),
+    });
+  };
+}

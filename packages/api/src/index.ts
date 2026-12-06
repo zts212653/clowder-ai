@@ -25,6 +25,7 @@ import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { declaredAgentSessionProviders } from './domains/plugin/declared/declared-agent-session-providers.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './domains/plugin/host-inventory/plugin-host-layout.js';
+import { createCollectiveSessionAnswerSource } from './domains/plugin/host-surface/collective-session-answer.js';
 import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surface/collective-work-calendar.js';
 import { createPluginConversationDelivery } from './domains/plugin/host-surface/plugin-conversation-delivery.js';
 import { catRegistryMentionPatterns } from './infrastructure/connectors/mention-parser.js';
@@ -5673,7 +5674,17 @@ async function initializeApi(
   const collectiveMaterialSourceHolder: import('./domains/plugin/host-surface/collective-material-source.js').CollectiveMaterialSourceHolder =
     {};
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
-    {};
+    {
+      sessionAnswer: createCollectiveSessionAnswerSource(
+        agentRegistry,
+        resolveActiveProjectRoot(),
+        join(process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'), 'collective-v1-readonly'),
+      ),
+      sessionReturn: {
+        getThread: (id) => threadStore.get(id),
+        getMessage: (id) => messageStore.getById(id),
+      },
+    };
   const pluginRuntime = cloudConversations.createRuntime({
     ...(invocationRecordStore instanceof RedisInvocationRecordStore ? { invocationRecordStore } : {}),
     agentSessionImplementations: sessionContractSettings.mode === 'plugin' ? sessionImplementations : undefined,
@@ -6265,6 +6276,11 @@ async function initializeApi(
     dataDir: process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'),
     ownerUserId: privateUserId,
   });
+  collectiveArtifactOwnerHolder.sessionResource = {
+    ownerUserId: privateUserId,
+    redisConfigured: Boolean(redis),
+    workspace: workspaceContentReviews.source,
+  };
   app.addHook('onClose', async () => workspaceContentReviews.store.close());
   registerWorkspaceContentReviewRoutes(app, {
     reviews: workspaceContentReviews.reviews,

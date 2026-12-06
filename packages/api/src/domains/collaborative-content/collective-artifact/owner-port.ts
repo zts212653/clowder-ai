@@ -12,6 +12,11 @@ import type {
   CollectiveCustodyPrepared,
   CollectiveCustodyReady,
   CollectiveMediaDescriptor,
+  CollectiveV1Answer,
+  CollectiveV1PreparedSessionReturn,
+  CollectiveV1Question,
+  CollectiveV1Resource,
+  CollectiveV1ResourceLocator,
 } from '@cat-cafe/shared';
 
 export type CollectiveArtifactOwnerResult =
@@ -31,6 +36,12 @@ export type CollectiveArtifactOwnerResult =
 
 /** Only the owner receives this capability; it contains no endpoint credential or Human bearer. */
 export interface CollectiveArtifactOwnerPort {
+  /** Host-only share of an exact, authenticated local work selection. */
+  prepareSessionReturn?(raw: string | Uint8Array): Promise<CollectiveV1PreparedSessionReturn>;
+  /** Read one explicitly granted Markdown resource through the workspace owner. */
+  readSessionResource?(input: CollectiveV1ResourceLocator, signal?: AbortSignal): Promise<CollectiveV1Resource>;
+  /** Configured local member answer with public context and no tools. */
+  answerSessionMessage?(input: CollectiveV1Question, signal?: AbortSignal): Promise<CollectiveV1Answer>;
   readonly attachments?: import('./message-attachment-port.js').CollectiveMessageAttachmentOwnerPort;
   readonly media?: CollectiveArtifactMediaReadPort;
   readonly custody?: CollectiveArtifactCustodyTransferPort;

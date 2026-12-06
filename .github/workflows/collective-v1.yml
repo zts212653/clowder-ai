@@ -1,0 +1,58 @@
+name: Collective v1
+
+on:
+  pull_request:
+    branches: [next, main]
+    paths:
+      - 'packages/collective-client/**'
+      - 'packages/shared/src/types/collective*.ts'
+      - 'packages/api/src/**/collective-*.ts'
+      - 'packages/api/test/**/collective-v1*.test.ts'
+      - 'packages/web/**/collective/**'
+      - 'packages/web/public/pdl/plugin-catalog.json'
+      - '.github/workflows/collective-v1.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collective-v1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Collective v1 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cat-cafe/api build
+      - run: pnpm --filter @cat-cafe/collective-client build
+      - run: pnpm --filter @cat-cafe/web build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+      - run: pnpm --filter @cat-cafe/shared lint
+      - run: pnpm --filter @cat-cafe/api lint
+      - run: pnpm --filter @cat-cafe/web exec tsc --noEmit
+      - run: pnpm --filter @cat-cafe/shared exec vitest run src/__tests__/collective.test.ts
+      - run: pnpm --filter @cat-cafe/collective-client test
+      - run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --test
+          test/collective-artifact-owner-http.test.ts
+          test/collective-v1-session-return.test.ts
+          test/collective-v1-session-answer.test.ts
+          test/collective-v1-session-resource.test.ts

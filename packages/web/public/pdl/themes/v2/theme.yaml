@@ -11752,6 +11752,11 @@ pdl:
       closeArgs:
         path: cs.modal
   views:
+    nav.collective:
+      bare: true
+      blocks:
+        - type: component
+          use: collectiveNav
     recovery.notice:
       blocks:
         - type: component
@@ -20151,6 +20156,18 @@ pdl:
                     _: false
                 tone: warn
                 text: t:work.htmlPreviewFailed
+              - type: component
+                use: v2Toolbar
+                props:
+                  items:
+                    - type: component
+                      use: v2Action
+                      props:
+                        label: 发回 Collective 协作群
+                        act: collectiveReturnPick
+                        args:
+                          id: $.id
+                when: $.collectiveReturn
               - type: component
                 use: v2Toolbar
                 props:
@@ -34287,6 +34304,7 @@ pdl:
         vars:
           --gutter-main: calc(3 * var(--unit))
   nav:
+    plug-collective: nav.collective
     cafe: nav.cafe.shell
     settings: nav.settings.shell
   nodes:

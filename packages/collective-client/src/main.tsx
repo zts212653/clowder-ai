@@ -8,6 +8,7 @@ import '../../web/src/app/console-tokens.css';
 import '@cat-cafe/ui/styles.css';
 import './styles/tokens.css';
 import './styles/shell.css';
+import './styles/collective-v1.css';
 import './styles/identity.css';
 import './styles/shell-footer.css';
 import './styles/leave-dialog.css';
