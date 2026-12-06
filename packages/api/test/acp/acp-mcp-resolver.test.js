@@ -276,6 +276,13 @@ describe('summarizeAcpMcpServers', () => {
 describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () => {
   const temps = [];
   const makeTempRoot = (opts) => makeTempDir(temps, opts);
+  const expectedSplitIds = [
+    'cat-cafe-audio',
+    'cat-cafe-collab',
+    'cat-cafe-limb',
+    'cat-cafe-memory',
+    'cat-cafe-signals',
+  ];
 
   afterEach(() => {
     for (const d of temps) rmSync(d, { recursive: true, force: true });
@@ -286,13 +293,7 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
     const root = makeTempRoot();
     const result = await resolveAcpMcpServers(root, ['cat-cafe']);
 
-    assert.equal(result.length, 6, 'monolith expands to 6 split servers');
-    const names = new Set(result.map((s) => s.name));
-    assert.ok(names.has('cat-cafe-collab'));
-    assert.ok(names.has('cat-cafe-memory'));
-    assert.ok(names.has('cat-cafe-signals'));
-    assert.ok(names.has('cat-cafe-limb'));
-    assert.ok(names.has('cat-cafe-audio'));
+    assert.deepEqual(result.map((server) => server.name).sort(), expectedSplitIds);
   });
 
   it('auto-generates cat-cafe-collab from projectRoot', async () => {
@@ -398,13 +399,7 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       'cat-cafe-signals',
     ]);
 
-    assert.equal(result.length, 6, 'monolith expands but dedupes with explicit splits');
-    const names = new Set(result.map((s) => s.name));
-    assert.ok(names.has('cat-cafe-collab'));
-    assert.ok(names.has('cat-cafe-memory'));
-    assert.ok(names.has('cat-cafe-signals'));
-    assert.ok(names.has('cat-cafe-limb'), 'limb added from monolith expansion');
-    assert.ok(names.has('cat-cafe-audio'), 'audio added from monolith expansion');
+    assert.deepEqual(result.map((server) => server.name).sort(), expectedSplitIds);
   });
 
   it('#712: resolves non-builtin servers from capabilities.json', async () => {

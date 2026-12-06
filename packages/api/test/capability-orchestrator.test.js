@@ -2738,7 +2738,7 @@ describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
       result.config.capabilities.filter((entry) => [external.id, plugin.id].includes(entry.id)),
       [external, plugin],
     );
-    assert.equal(result.config.capabilities.find((entry) => entry.id === 'cat-cafe-collab').globalEnabled, true);
+    assert.ok(resolveServersForCat(result.config, 'codex').some((server) => server.name === 'cat-cafe-collab'));
   });
 
   it('canonical 5-split + no main is a no-op', () => {
@@ -2985,13 +2985,19 @@ describe('orchestrate', () => {
 
     // Should use pre-seeded config, not bootstrap fresh.
     // #1049: healCatCafeMcpTopology now restores missing managed MCPs,
-    // so the config will contain the original custom entry PLUS 6 managed splits.
+    // so the config will contain the original custom entry and the five managed splits.
     const customEntry = config.capabilities.find((c) => c.id === 'custom');
     assert.ok(customEntry, 'pre-seeded custom entry should be preserved');
     assert.equal(customEntry.source, 'external');
     // Managed splits are self-healed into the config
     const managedIds = config.capabilities.filter((c) => c.source === 'cat-cafe').map((c) => c.id);
-    assert.ok(managedIds.length >= 6, 'managed splits should be restored');
+    assert.deepEqual(managedIds.sort(), [
+      'cat-cafe-audio',
+      'cat-cafe-collab',
+      'cat-cafe-limb',
+      'cat-cafe-memory',
+      'cat-cafe-signals',
+    ]);
   });
 
   it('migrates existing pencil paths to resolver-backed capabilities on subsequent runs', async () => {

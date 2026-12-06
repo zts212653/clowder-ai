@@ -73,8 +73,8 @@ test('a real invocation admits all families from the current runtime member, ind
       }
       assert.deepEqual(
         statuses,
-        [200, 200, 200, 200, 200, 200],
-        'Alpha dual-root initial POSTs must not all fail with 403',
+        memberFamilies.map(() => 200),
+        'The current member can initialize each shared tool family',
       );
       const read = await rpc('memory', 'tools/call', {
         name: 'cat_cafe_read_file_slice',

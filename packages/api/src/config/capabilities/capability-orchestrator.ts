@@ -1642,7 +1642,7 @@ export async function bootstrapCapabilities(
  *
  * Unlike `migrateLegacyCatCafeCapability` (requires legacy `cat-cafe` entry) or
  * `ensureCatCafeMainServer` (requires core 3 splits to already exist), this
- * function unconditionally ensures all 6 managed split servers are present.
+ * function unconditionally ensures all managed split servers are present.
  *
  * Newly added entries inherit enabled/blockedCats from the first existing
  * managed split (if any), maintaining user intent for the managed MCP surface.

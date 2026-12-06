@@ -7,7 +7,7 @@ import { _resetCachedConfig } from '../../dist/config/cat-config-loader.js';
 import { reconcileCatRegistry } from '../../dist/config/cat-registry-reconciliation.js';
 
 export const currentMemberId = 'codex61-sol';
-export const memberFamilies = ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'];
+export const memberFamilies = ['collab', 'memory', 'signals', 'limb', 'audio'];
 
 export function memberOwnerFixture(t) {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');

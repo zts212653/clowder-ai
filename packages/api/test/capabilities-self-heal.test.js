@@ -530,7 +530,7 @@ describe('#1049 — healCatCafeMcpTopology restores missing managed MCPs', () =>
     const result = healCatCafeMcpTopology(config, { catCafeRepoRoot: '/fake/root' });
     assert.ok(result.migrated, 'should report migration occurred');
 
-    // All 6 managed splits should exist and be enabled (from legacy main, which was enabled)
+    // All managed splits should inherit the enabled state of the legacy main server.
     for (const id of ALL_SPLIT_IDS) {
       const split = result.config.capabilities.find((c) => c.id === id && c.source === 'cat-cafe' && !c.pluginId);
       assert.ok(split, `${id} should exist`);
