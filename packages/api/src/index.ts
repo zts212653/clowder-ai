@@ -6014,14 +6014,11 @@ async function initializeApi(
     environment: process.env.PLUGIN_GIT_MARKETPLACE,
   });
   const pluginManagerCatalog = createHostOfficialPluginCatalog();
+  // Read-only compatibility for images already published in historical gpt-dot messages.
+  // The dot plugin and its migration were retired on 2026-12-06; these files are only read.
   const { DotLegacySourceReader, dotLegacySourcePaths } = await import(
     './domains/plugin/migration/dot-legacy-source-reader.js'
   );
-  const { PluginMigrationInvoker } = await import('./domains/plugin/migration/plugin-migration-invoker.js');
-  const { DotLegacyMigrationCoordinator } = await import(
-    './domains/plugin/migration/dot-legacy-migration-coordinator.js'
-  );
-  const { DotLegacyMigrationJourney } = await import('./domains/plugin/migration/dot-legacy-migration-journey.js');
   const { FileDotLegacyMigrationAuditStore } = await import(
     './domains/plugin/migration/dot-legacy-migration-audit-store.js'
   );
@@ -6029,27 +6026,6 @@ async function initializeApi(
   const dotMigrationAudit = new FileDotLegacyMigrationAuditStore(
     resolve(pluginHostRoot(pluginProjectRoot), PLUGIN_HOST_ENTRIES.dotMigrationAudit),
   );
-  const dotMigrationCoordinator = new DotLegacyMigrationCoordinator({
-    source: dotLegacySource,
-    keys: agentKeyRegistry,
-    invoker: new PluginMigrationInvoker({
-      inventory: pluginRuntime.inventoryStore,
-      packages: pluginRuntime.packages,
-      configuration: pluginRuntime.configuration,
-      projectRoot: pluginRuntime.projectRoot,
-      ...(pluginRuntime.privateStorage ? { storage: pluginRuntime.privateStorage } : {}),
-      log: (level, message, fields) => app.log[level]({ ...fields }, message),
-    }),
-    media: pluginRuntime.mediaLedger,
-    audit: dotMigrationAudit,
-    externalAccess: pluginRuntime.externalAccess,
-    ...(pluginRuntime.sharedExtension ? { sharedExtension: pluginRuntime.sharedExtension } : {}),
-  });
-  const dotMigrationJourney = new DotLegacyMigrationJourney({
-    source: dotLegacySource,
-    coordinator: dotMigrationCoordinator,
-    audit: dotMigrationAudit,
-  });
   const { FilesystemBuiltinPluginPackageMaterializer } = await import(
     './domains/plugin/manager/package-assets/builtin-package-materializer.js'
   );
@@ -6193,7 +6169,6 @@ async function initializeApi(
   await app.register(async (managerApp) => {
     registerPluginManagerRoutes(managerApp, {
       manager: pluginManagerRuntime.manager,
-      installedMigration: dotMigrationJourney,
       addressedTargets: pluginManagerRuntime.addressedTargets,
       bindings: new PluginManagerBindings(connectorBindingStore, threadStore),
       contributions: pluginRuntime.supervisor,
