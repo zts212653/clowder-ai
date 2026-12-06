@@ -4430,7 +4430,15 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('opens request-backed plugin frames and grants popups only to the Collective home', async () => {
+  it.each([
+    { theme: 'sys:1', source: 'url' },
+    { theme: 'pkg:v2', source: 'url' },
+    { theme: 'sys:1', source: 'srcdoc' },
+    { theme: 'pkg:v2', source: 'srcdoc' },
+  ])('opens request-backed plugin frames with scoped popup permissions in $theme ($source)', async ({
+    theme,
+    source,
+  }) => {
     const frames = [
       { pluginId: 'official.collective-connector', key: 'collective.home', route: 'plug-collective', popups: true },
       { pluginId: 'dev.frame-example', key: 'example.home', route: 'plug-example', popups: false },
@@ -4458,12 +4466,15 @@ describe('unmodified runtime and project chat bindings', () => {
       intent: 'enabled',
       actions: {},
     }));
-    const client = vi.fn((pluginId: string, _params: unknown) => ({ src: `https://plugin.test/${pluginId}` }));
+    const client = vi.fn((pluginId: string, _params: unknown) =>
+      source === 'srcdoc' ? { html: '<p>Embedded content</p>' } : { src: `https://plugin.test/${pluginId}` },
+    );
     const prefix = '/api/plugin-manager/pdl/';
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
       port.file = (url) => resolveAssetUrl(url, 'https://api.test') ?? '';
       port.get = async (path, params) => {
+        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
         if (path === '/api/plugin-manager/plugins') return { plugins };
         for (const { pluginId, fragment } of pdl) {
           if (path === prefix + pluginId + '/index') return { fragment: structuredClone(fragment.index) };
@@ -4474,15 +4485,21 @@ describe('unmodified runtime and project chat bindings', () => {
       };
     });
     try {
+      expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
       for (const { pluginId, key, popups } of frames) {
         w.document.querySelector(`[data-entry="plugin:${pluginId}/entry"]`).click();
         await w.__settled();
         expect(client).toHaveBeenCalledWith(pluginId, { hostOrigin: 'https://pdl.test' });
         const frame = w.document.querySelector(`iframe[data-frame-key="${key}"]`);
-        expect(frame?.getAttribute('src')).toBe(`https://plugin.test/${pluginId}`);
         const sandbox = frame.getAttribute('sandbox').split(' ');
-        expect(sandbox.includes('allow-popups')).toBe(popups);
-        expect(sandbox.includes('allow-popups-to-escape-sandbox')).toBe(popups);
+        if (source === 'srcdoc') {
+          expect(frame.getAttribute('srcdoc')).toContain('Embedded content');
+          expect(sandbox).toEqual(['allow-scripts']);
+        } else {
+          expect(frame.getAttribute('src')).toBe(`https://plugin.test/${pluginId}`);
+          expect(sandbox.includes('allow-popups')).toBe(popups);
+          expect(sandbox.includes('allow-popups-to-escape-sandbox')).toBe(popups);
+        }
       }
       expect(errors).not.toHaveBeenCalled();
     } finally {

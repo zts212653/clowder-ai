@@ -179,7 +179,12 @@ function pdlFrameOf(b, sc, root) {
   const decl = PDL_VIEWS[node], frame = decl.type === 'frame' ? decl : b, data = node === PV.viewId ? root : pdlSourceOf(decl, sc), value = frame.html || frame.src;
   const content = value && value.request ? VM.pluginFrame(pk, value, sc, node) : { src: pv(frame.src, data, data), html: pv(frame.html, data, data) };
   if (content.src) content.src = ioFile(content.src) || content.src;
-  return Object.assign({}, b, content, { key: node, load: content.load || data.load || b.load, on: { message: 'pluginFrameMessage' } });
+  return Object.assign({}, b, { src: null, html: null }, content, { key: node, load: content.load || data.load || b.load, on: { message: 'pluginFrameMessage' } });
+}
+function pdlFrameSandbox(key) {
+  const owner = PDL_VIEWS[PV.viewId];
+  const loginPopup = key === 'collective.home' && PV.viewId === key && owner?.plugin === 'official.collective-connector' && owner.route === 'plug-collective' && owner.src?.request === 'client';
+  return 'allow-scripts allow-forms allow-same-origin' + (loginPopup ? ' allow-popups allow-popups-to-escape-sandbox' : '');
 }
 function pdlViewOf(id, root) {
   const v = pdlLoc(PDL_VIEWS[id]); if (!v || !root) return '';
