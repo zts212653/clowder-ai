@@ -309,7 +309,13 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
-    if (provider && options && (source?.sessionLifetime === 'turn' || source?.windowsProviderHostForTurn?.(options))) {
+    // Saved ACP transports with a linked Job own a dedicated session bridge for the turn.
+    if (
+      provider &&
+      options &&
+      (source?.sessionLifetime === 'turn' ||
+        (options.registeredAcpLaunch && source?.windowsProviderHostForTurn?.(options)))
+    ) {
       if (this.cached) await this.releaseAll('implementation_replaced');
       const bridge = new AgentSessionBridgeService({
         ...this.input,

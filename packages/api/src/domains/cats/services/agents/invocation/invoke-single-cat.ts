@@ -4431,7 +4431,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // F089 Phase 2+3: Create tmux spawn override for agent-in-pane execution
     let spawnCliOverride: AgentServiceOptions['spawnCliOverride'];
     let agentCarrierSessionFactory: AgentServiceOptions['agentCarrierSessionFactory'];
-    const providerOwnsTransport = service.windowsProviderHosts || service.usesOwnProcessTransport;
+    const providerOwnsTransport =
+      service.windowsProviderHosts ||
+      service.usesOwnProcessTransport ||
+      (!frozenExecutionBinding.registeredAcpLaunch &&
+        service.windowsProviderHostForTurn?.({
+          executionPreferences: frozenExecutionBinding.executionPreferences,
+          executionAccount: frozenExecutionBinding.executionAccount,
+        }));
     if (deps.tmuxGateway && workingDirectory && !providerOwnsTransport) {
       const { resolveWorktreeIdByPath } = await import('../../../../workspace/workspace-security.js');
       const { createTmuxSpawnOverride } = await import('../../../../terminal/tmux-agent-spawner.js');

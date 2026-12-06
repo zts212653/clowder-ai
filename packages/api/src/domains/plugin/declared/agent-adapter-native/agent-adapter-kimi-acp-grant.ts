@@ -145,6 +145,18 @@ function workspaceClientState(activation: AbortSignal) {
   return state;
 }
 
+export function usesKimiWorkspaceAcp(
+  preferences: Options['executionPreferences'],
+  account: Scope['executionAccount'],
+): boolean {
+  return (
+    preferences?.workspaceWriteApproval === 'ask_user' &&
+    preferences.nativeAuthentication &&
+    preferences.configurationSource === 'native_tool' &&
+    !account
+  );
+}
+
 /** Undefined means ordinary print mode. A switched or old workspace session fails closed. */
 export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
   const { activationSignal: activation, action, catId, hostSession: scope } = request;
@@ -157,11 +169,7 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
   const projectRoot = options?.executionAccountProjectRoot;
   const prefs = options?.executionPreferences;
   const model = (prefs?.model ?? scope.model)?.trim();
-  const enabled =
-    prefs?.workspaceWriteApproval === 'ask_user' &&
-    prefs.nativeAuthentication &&
-    prefs.configurationSource === 'native_tool' &&
-    !scope.executionAccount;
+  const enabled = usesKimiWorkspaceAcp(prefs, scope.executionAccount);
   if (action === 'openSession' ? !enabled : !previous) return;
   if (
     action !== 'release' &&

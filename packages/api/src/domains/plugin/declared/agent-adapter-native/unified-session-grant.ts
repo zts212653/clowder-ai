@@ -21,6 +21,7 @@ import {
   createAgentAdapterSessionProvider,
 } from '../agent-adapter-session-provider.js';
 import { supportsAgyCliToolPolicy } from './agent-adapter-agy-native-grant.js';
+import { usesKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
@@ -135,6 +136,13 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
   },
   kimi: {
     restoreHistoryOnIdentityChange: true,
+    windowsProviderHostForTurn(options) {
+      return (
+        process.platform === 'win32' &&
+        options.executionPreferences?.carrier === 'cli' &&
+        !usesKimiWorkspaceAcp(options.executionPreferences, options.executionAccount)
+      );
+    },
     captureOptions(catId, input) {
       return catRegistry.tryGet(catId)?.config.carrier === 'cli'
         ? kimiNativeMemberPreparation(createCatId(catId)).nativePreparation.captureInvocationOptions(input)

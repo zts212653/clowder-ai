@@ -123,6 +123,39 @@ test('the Host bridge refuses absent launch authority and keeps original Kimi hi
   assert.equal(result.code, 'resume_requires_history');
 });
 
+test('the official Kimi bridge selects a per-invocation Windows Job only for ordinary CLI turns', () => {
+  const { admission, entry } = fixture('official.agent-kimi', 'kimi');
+  const bridge = createUnifiedSessionGrant({ admission, entry });
+  assert.ok(bridge);
+  const preferences = {
+    model: 'fixture-model',
+    effort: '',
+    clientId: 'kimi',
+    carrier: 'cli',
+    configurationSource: 'native_tool',
+    nativeAuthentication: true,
+  } as const;
+  const workspace = { ...preferences, workspaceWriteApproval: 'ask_user' } as const;
+  const provider = bridge.createProvider('kimi-job-fixture', new AbortController().signal, async () => ({}));
+  const needsJob = provider.windowsProviderHostForTurn;
+  assert.ok(needsJob);
+  assert.equal(needsJob({ executionPreferences: preferences }), process.platform === 'win32');
+  assert.equal(needsJob({ executionPreferences: workspace }), false);
+  assert.equal(
+    needsJob({
+      executionPreferences: workspace,
+      executionAccount: {
+        accountRef: 'fixture',
+        authType: 'api_key',
+        accountRevision: 'fixture',
+        displayName: 'fixture',
+      },
+    }),
+    process.platform === 'win32',
+  );
+  assert.equal(needsJob({ executionPreferences: { ...preferences, carrier: 'acp' } }), false);
+});
+
 test('official Claude Print pins its history restore policy and distinguishes strict identity drift', async () => {
   const { admission, entry } = fixture('official.agent-claude-code', 'claude-code');
   const bridge = createUnifiedSessionGrant({ admission, entry });

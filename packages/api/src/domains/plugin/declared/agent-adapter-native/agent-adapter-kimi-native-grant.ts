@@ -10,6 +10,7 @@ import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';
 import { readKimiModelMetadata } from '../../../../utils/kimi-model-metadata.js';
+import { bindWindowsProviderHostScope, windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import { sanitizeRawEvent } from '../../../cats/services/agents/providers/codex-audit-hooks.js';
 import { collectImageAccessDirectories } from '../../../cats/services/agents/providers/image-cli-bridge.js';
 import { extractTrustedImagePaths } from '../../../cats/services/agents/providers/image-paths.js';
@@ -480,10 +481,11 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
     };
   });
 
+  const job = windowsProviderHostScopeFor(options.invocationId);
   return {
     async run(input, signal) {
       const lifetime = AbortSignal.any([signal, request.activationSignal]);
-      return (async function* () {
+      const frames = (async function* () {
         const current = await readLaunchAccount().catch(() => {
           const beforeLaunch = !launched;
           // Deny the turn's remaining launch authority before reporting that no provider started.
@@ -543,6 +545,9 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
           }
         }
       })();
+      if (!job) return frames;
+      // The Worker consumes the stream after the launch grant leaves the initiating turn.
+      return { [Symbol.asyncIterator]: () => bindWindowsProviderHostScope(() => frames, job) };
     },
   };
 };
