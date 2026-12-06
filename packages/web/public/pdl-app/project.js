@@ -1864,7 +1864,13 @@ function bindProject() {
   const memory = VM.cafeMemory;
   VM.cafeMemory = function () {
     const model = memory();
-    return model ? Object.assign({}, model, navArg('detail') ? { all: null } : { detail: null }) : null;
+    return model
+      ? Object.assign(
+          {},
+          model,
+          navArg('detail') ? (model.detail || model.sdoc ? { all: null } : {}) : { detail: null, sdoc: null },
+        )
+      : null;
   };
   SET_AFTER['wc.wt'] = function (v) {
     S.ws.dir = '';
@@ -2015,9 +2021,40 @@ function bindProject() {
   function memorySourceContainer(from) {
     return (from && trigChain(from).lc) || navFocusC();
   }
+  let memoryNavigationRequest = null;
+  NAV_RESET.push(function (options) {
+    if (options.popupsOnly) return;
+    const entry = pdlPageDecl('memory'),
+      opening = entry && pdlOpenOf(entry),
+      region = opening && REGION_TABS[opening.target] ? opening.target : null,
+      key = region && ENGINE_PARTS.rtPageKey(region, entry),
+      sk = region
+        ? rtCur(region) === key
+          ? navTabKey(region, key)
+          : null
+        : opening && opening.target !== ctPages()
+          ? opening.target
+          : navFocusC(),
+      selected = sk && (region || navRouteOf(navTop(sk)) === 'memory') && navArg('detail', sk),
+      raw = projectData('memory');
+    if (!selected || !raw) {
+      memoryNavigationRequest = null;
+      return;
+    }
+    const request = sk + '|' + navTop(sk).id + '|' + JSON.stringify(selected);
+    if (memorySelectionMatches(raw, selected)) {
+      if (selected.family === 'document' && !selected.collection) selected.collection = raw.document.collection;
+      memoryNavigationRequest = request;
+      return;
+    }
+    if (request === memoryNavigationRequest) return;
+    memoryNavigationRequest = request;
+    chatAction('memoryOpen', selected);
+  });
   ['cs.m.cat', 'cs.m.view', 'cs.m.limits.{family}'].forEach(function (path) {
     SET_AFTER[path] = function () {
       const sk = memorySourceContainer(ACT_FROM);
+      NAV.fwd[sk] = [];
       if (navArg('detail', sk)) {
         const base = navStack(sk)[0],
           args = Object.assign({}, base.a);
@@ -2387,7 +2424,9 @@ function bindProject() {
         navOpen(
           {
             f: 'memory',
-            a: { detail: { id: d.id, family: d.family } },
+            a: {
+              detail: Object.assign({ id: d.id, family: d.family }, d.collection ? { collection: d.collection } : {}),
+            },
             into: sk,
             push: true,
           },

@@ -185,7 +185,7 @@ it('reports exhausted deferred scans as empty and retries failed continuation wi
   await act(async () => {
     await hook.result.current.action('personDeferredMore', {});
   });
-  await waitFor(() => expect(hook.result.current.data.deferred.load).toBe('error'));
+  await waitFor(() => expect(hook.result.current.data.deferred.load).toBe('stale'));
   expect(hook.result.current.data.deferred.entries).toEqual([clue('first')]);
   expect(hook.result.current.data.deferred.nextCursor).toBeFalsy();
   moreFails = false;
@@ -208,6 +208,22 @@ it('does not expose a continuation after a genuinely empty deferred scan finishe
   });
   const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred'));
   await waitFor(() => expect(hook.result.current.data.deferred).toEqual({ entries: [], nextCursor: null, load: '' }));
+});
+it('offers retry instead of looping when an empty deferred scan repeats its input cursor', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const cursors: string[] = [];
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/memory/people/deferred') return original(path, init);
+    const cursor = url.searchParams.get('cursor')!;
+    cursors.push(cursor);
+    return response({ entries: [], nextCursor: cursor === '0' ? 'repeat' : cursor });
+  });
+  const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred'));
+  await waitFor(() =>
+    expect(hook.result.current.data.deferred).toEqual({ entries: [], nextCursor: null, load: 'error' }),
+  );
+  expect(cursors).toEqual(['0', 'repeat']);
 });
 it('stops empty deferred scan continuations when their source is no longer needed', async () => {
   const original = vi.mocked(apiFetch).getMockImplementation()!;
@@ -253,6 +269,30 @@ const ready = async () => {
   );
   return hook;
 };
+it.each([
+  'library',
+  'recall',
+  'search',
+  'matters',
+])('preserves the %s origin when opening a record or document detail', async (view) => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (String(path).startsWith('/api/memory/search/document?'))
+      return response({ title: 'Document', content: 'Body' });
+    return original(path, init);
+  });
+  const hook = renderHook(() => useMemoryBindings(() => false));
+  await act(async () => {
+    hook.result.current.state.view = view;
+    await hook.result.current.action('memoryOpen', { family: 'profile', id: 'profile', revision: 'profile-r0' });
+  });
+  expect(hook.result.current.state.view).toBe(view);
+  await act(async () => {
+    hook.result.current.state.view = view;
+    await hook.result.current.action('memoryOpen', { family: 'document', id: 'anchor', collection: 'collection' });
+  });
+  expect(hook.result.current.state.view).toBe(view);
+});
 
 it('r3b36 opens the searched graph anchor in its actual collection without resolving a demo query', async () => {
   const original = vi.mocked(apiFetch).getMockImplementation()!;

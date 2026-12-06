@@ -205,7 +205,8 @@ export function useMemoryBindings(needed: (source: string) => boolean | number =
     deferredNeeded,
   );
   // A SCAN continuation can contain no matches. It is still a pending read, not an empty content page.
-  const deferredContinuing = !!(deferred.data?.nextCursor && deferred.data.entries.length === 0);
+  const deferredRepeated = !!(deferred.data?.nextCursor === deferredCursor && deferred.data.entries.length === 0);
+  const deferredContinuing = !!(deferred.data?.nextCursor && deferred.data.entries.length === 0 && !deferredRepeated);
   useEffect(() => {
     if (!deferred.data) return;
     setDeferredEntries((previous) =>
@@ -287,7 +288,6 @@ export function useMemoryBindings(needed: (source: string) => boolean | number =
   const explore = useMemoryExploreBindings(ui.current, (source) => needed('explore.' + source));
   const open = async (family: Family, id: string, revision?: string) => {
     selection.current = { family, id };
-    ui.current.view = 'all';
     const ticket = ++detailRequest.current;
     setLoad('loading');
     setError('');
@@ -514,7 +514,6 @@ export function useMemoryBindings(needed: (source: string) => boolean | number =
     if (name === 'memoryOpen') {
       if (args.family === 'document') {
         selection.current = { family: 'document', id: args.id, collection: args.collection };
-        ui.current.view = 'all';
         const ticket = ++detailRequest.current;
         setDetail(null);
         setDocument(null);
@@ -807,8 +806,18 @@ export function useMemoryBindings(needed: (source: string) => boolean | number =
       detail: heldDetail,
       deferred: {
         entries: visibleDeferredEntries,
-        nextCursor: deferred.loading || deferredContinuing || deferred.error ? null : deferred.data?.nextCursor,
-        load: deferred.loading || deferredContinuing ? 'loading' : deferred.error ? 'error' : '',
+        nextCursor:
+          deferred.loading || deferredContinuing || deferred.error || deferredRepeated
+            ? null
+            : deferred.data?.nextCursor,
+        load:
+          deferred.error || deferredRepeated
+            ? visibleDeferredEntries.length
+              ? 'stale'
+              : 'error'
+            : !visibleDeferredEntries.length && (deferred.loading || deferredContinuing)
+              ? 'loading'
+              : '',
       },
       personMaintenance: { pending: maintenance, busy: maintenanceBusy },
       document,
@@ -835,6 +844,7 @@ export function useMemoryBindings(needed: (source: string) => boolean | number =
       heldDetail,
       visibleDeferredEntries,
       deferredContinuing,
+      deferredRepeated,
       deferred.data,
       deferred.loading,
       deferred.error,

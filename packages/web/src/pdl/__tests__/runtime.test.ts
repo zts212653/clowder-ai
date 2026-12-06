@@ -5111,6 +5111,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('navTop(ctPages()).id')).toBe(main);
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      await w.__settled();
       dom.window.close();
     }
   });
@@ -5126,17 +5127,22 @@ describe('unmodified runtime and project chat bindings', () => {
       action.mockImplementation(async () => undefined);
       await w.eval("A.recallSource({anchor:'source',collection:'library'})");
       expect(w.eval("rtCur('panel')")).toBe('mem');
-      expect(w.eval("navArg('detail','panel/mem')")).toEqual({ family: 'document', id: 'source' });
+      expect(w.eval("navArg('detail','panel/mem')")).toEqual({
+        family: 'document',
+        id: 'source',
+        collection: 'library',
+      });
       expect(w.eval('navTop(ctPages()).id')).toBe(main);
       w.eval("navBack('panel/mem')");
       await w.eval("A.memoryGroupOpen({target:'matter',id:'matter-owner'})");
       expect(w.eval("rtCur('panel')")).toBe('mem');
       expect(w.eval('navTop(ctPages()).id')).toBe(main);
     } finally {
+      await w.__settled();
       dom.window.close();
     }
   });
-  it('restores the memory list or library after native back while retaining the held detail for forward', async () => {
+  it('restores the memory list after native back while retaining the held detail for forward', async () => {
     const profile = {
       id: 'profile-owner',
       title: 'Shared profile',
@@ -5160,7 +5166,7 @@ describe('unmodified runtime and project chat bindings', () => {
       },
       document: null as { collection: string; title: string; content: string } | null,
     };
-    const { dom, w, port, errors } = await boot(
+    const { dom, w, errors } = await boot(
       undefined,
       undefined,
       undefined,
@@ -5185,21 +5191,6 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')?.textContent).toContain(
         'Profile body',
       );
-      raw.document = { collection: 'library', title: 'Source document', content: 'Document body' };
-      port.data = { ...port.data, project: { ...(port.data.project as object), memory: raw } };
-      w.clowderChat.update(port);
-      await w.__settled();
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')?.textContent).toContain(
-        'Document body',
-      );
-      w.eval("A.back({c:'panel/mem'})");
-      expect(
-        w.document.querySelector('[data-lc="panel/mem"] [data-act="memOpen"][data-id="profile-owner"]'),
-      ).not.toBeNull();
-      w.eval("navForward('panel/mem')");
-      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')?.textContent).toContain(
-        'Document body',
-      );
       await w.eval(
         "ACT_FROM=document.querySelector('[data-lc=\"panel/mem\"] [data-view=\"cafe.memory\"]'); A.set({path:'cs.m.cat',v:'person'}); ACT_FROM=null",
       );
@@ -5208,6 +5199,102 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval("navDepth('panel/mem')")).toBe(1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('keeps another page detail out of the memory history reader', async () => {
+    const { dom, w, action } = await boot();
+    try {
+      action.mockClear();
+      w.eval("navOpen({f:'members',a:{detail:{family:'person',id:'member-detail'}},into:ctPages(),push:true})");
+      await w.__settled();
+      expect(action.mock.calls.filter(([name]) => name === 'memoryOpen')).toEqual([]);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it('aligns each memory history layer with its owner and preserves the browse origin', async () => {
+    const initial = ownerData().memory;
+    const entry = (id: string) => ({
+      id,
+      title: id,
+      content: 'Body ' + id,
+      status: 'active',
+      layer: 'corpus',
+      type: 'profile',
+      revision: 'r0',
+    });
+    const raw = { ...initial, detail: null as object | null, document: null as object | null };
+    const { dom, w, action, port, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      { memoryState: { view: 'library', cat: 'profile' } },
+      undefined,
+      {},
+      { memory: raw },
+    );
+    try {
+      w.eval(
+        "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true); go('memory')",
+      );
+      const page = () => w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]');
+      action.mockImplementation(async (name, args) => {
+        if (name !== 'memoryOpen') return;
+        raw.detail =
+          args.family === 'document'
+            ? null
+            : {
+                family: args.family,
+                id: args.id,
+                entry: entry(args.id),
+                source: { status: 'not_recorded', sources: [] },
+                sources: {},
+                correctionCards: {},
+              };
+        raw.document =
+          args.family === 'document'
+            ? {
+                anchor: args.id,
+                collection: args.collection ?? 'inferred',
+                title: args.collection,
+                content: 'Document ' + args.collection,
+              }
+            : null;
+        port.data = { ...port.data, project: { ...(port.data.project as object), memory: { ...raw } } };
+      });
+      await w.eval("A.memOpen({family:'profile',id:'A'})");
+      expect(page()?.textContent).toContain('Body A');
+      await w.eval("A.memOpen({family:'profile',id:'B'})");
+      expect(page()?.textContent).toContain('Body B');
+      w.eval("A.back({c:'panel/mem'})");
+      await vi.waitFor(() => expect(page()?.textContent).toContain('Body A'));
+      expect(page()?.textContent).not.toContain('Body B');
+      w.eval("A.forward({c:'panel/mem'})");
+      await vi.waitFor(() => expect(page()?.textContent).toContain('Body B'));
+      await w.eval("A.memOpen({family:'document',id:'same-anchor',collection:'one'})");
+      await w.eval("A.memOpen({family:'document',id:'same-anchor',collection:'two'})");
+      w.eval("A.back({c:'panel/mem'})");
+      await vi.waitFor(() => expect(page()?.textContent).toContain('Document one'));
+      expect(w.eval("navArg('detail','panel/mem').collection")).toBe('one');
+      await w.eval("A.memOpen({family:'document',id:'inferred-anchor'})");
+      expect(w.eval("navArg('detail','panel/mem').collection")).toBe('inferred');
+      w.eval("navSwitchC('panel/mem','mem',{});");
+      expect(w.eval("navWith('panel/mem',navTop('panel/mem'),function(){return VM.cafeMemory().view;})")).toBe(
+        'library',
+      );
+      await w.eval("A.memOpen({family:'profile',id:'A'})");
+      w.eval("A.back({c:'panel/mem'})");
+      await w.__settled();
+      await w.eval(
+        "ACT_FROM=document.querySelector('[data-lc=\"panel/mem\"] [data-view=\"cafe.memory\"]'); A.set({path:'cs.m.cat',v:'person'}); ACT_FROM=null",
+      );
+      expect(w.eval("navForward('panel/mem')")).toBe(false);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
       dom.window.close();
     }
   });
@@ -5258,6 +5345,7 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(project.cafeMemory.detail.profile.usageRows[0].title).toBe('read');
       expect(errors).not.toHaveBeenCalled();
     } finally {
+      await w.__settled();
       dom.window.close();
     }
   });

@@ -71,6 +71,10 @@ test(
         const scanGate = new Promise((resolve) => {
           releaseScan = resolve;
         });
+        let releasePartial;
+        const partialGate = new Promise((resolve) => {
+          releasePartial = resolve;
+        });
         const cursors = [];
         await context.route('**/*', async (route) => {
           const request = route.request(),
@@ -91,6 +95,32 @@ test(
           if (url.pathname === '/api/config/console-themes') return json({ themes: { active: 'sys:1', customs: [] } });
           if (url.pathname === '/api/console-themes/packages') return json({ packages });
           if (url.pathname === '/api/console-themes/packages/default') return json(theme);
+          if (url.pathname === '/api/memory/search')
+            return json({
+              query: 'source',
+              readStatus: 'ready',
+              groups: [
+                {
+                  type: 'documents',
+                  status: 'ready',
+                  hasMore: false,
+                  results: [
+                    {
+                      id: 'source-row',
+                      title: 'Original search source',
+                      snippet: 'Source excerpt',
+                      displayType: 'document',
+                      authority: null,
+                      updatedAt: null,
+                      destination: { kind: 'document', collection: 'library', anchor: 'source-anchor' },
+                      graph: { collection: 'library', anchor: 'source-anchor' },
+                    },
+                  ],
+                },
+              ],
+            });
+          if (url.pathname === '/api/memory/search/document')
+            return json({ title: 'Original search source', content: 'Source document body' });
           if (url.pathname === '/api/memory/profile') return json({ readStatus: 'ready', entries: [profile] });
           if (url.pathname === '/api/memory/profile/shared-profile') return json(profile);
           if (url.pathname === '/api/memory/profile/shared-profile/source')
@@ -117,6 +147,26 @@ test(
             const cursor = url.searchParams.get('cursor');
             cursors.push(cursor);
             if (scan === 'error') return json({}, 503);
+            if (scan === 'partial') {
+              if (cursor === '0')
+                return json({
+                  entries: [
+                    {
+                      receiptId: 'retained-clue',
+                      revision: 'r1',
+                      subject: 'Retained clue',
+                      state: 'deferred',
+                      createdAt: 1,
+                      updatedAt: 1,
+                      sourceCount: 1,
+                    },
+                  ],
+                  nextCursor: 'gap',
+                });
+              if (cursor === 'gap') return json({ entries: [], nextCursor: 'fail-window' });
+              await partialGate;
+              return json({}, 503);
+            }
             if (cursor === '0') return json({ entries: [], nextCursor: 'last-window' });
             await scanGate;
             return json({ entries: [], nextCursor: null });
@@ -155,6 +205,20 @@ test(
         await page.screenshot({ path: path.join(evidence, 'profile-in-right-panel.png') });
         await page.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().click();
         await row.waitFor();
+        await panel.locator('#mem-q').fill('source');
+        await panel.locator('#mem-q').press('Enter');
+        const source = panel
+          .locator('[data-act="memOpen"], [data-act="recallSource"]')
+          .filter({ hasText: 'Original search source' })
+          .first();
+        await source.waitFor();
+        await source.click();
+        await panel.getByText('Source document body', { exact: true }).waitFor();
+        await page.screenshot({ path: path.join(evidence, 'search-document-right.png') });
+        await page.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().click();
+        await source.waitFor();
+        await page.screenshot({ path: path.join(evidence, 'search-back-results.png') });
+        await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
         const continued = page.waitForRequest((request) => {
           const url = new URL(request.url());
           return url.pathname === '/api/memory/people/deferred' && url.searchParams.get('cursor') === 'last-window';
@@ -176,6 +240,20 @@ test(
         await panel.locator('[data-act="personDeferredRefresh"]').waitFor();
         assert.equal(await panel.locator('[data-act="personDeferredMore"]').count(), 0);
         await page.screenshot({ path: path.join(evidence, 'deferred-error.png') });
+        scan = 'partial';
+        await panel.locator('[data-act="personDeferredRefresh"]').click();
+        const retained = panel.getByText(/Retained clue/).first();
+        await retained.waitFor();
+        const partialRequested = page.waitForRequest(
+          (request) => new URL(request.url()).searchParams.get('cursor') === 'fail-window',
+        );
+        await panel.locator('[data-act="personDeferredMore"]').click();
+        await partialRequested;
+        assert.ok(await retained.isVisible());
+        releasePartial();
+        await panel.locator('[data-act="personDeferredRefresh"]').waitFor();
+        assert.ok(await retained.isVisible());
+        await page.screenshot({ path: path.join(evidence, 'deferred-partial-error.png') });
         assert.deepEqual(errors, []);
         await writeFile(
           path.join(evidence, 'result.json'),
