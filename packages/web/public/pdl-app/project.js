@@ -2,6 +2,46 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
+function memorySourceContainer(from) {
+  return (from && trigChain(from).lc) || navFocusC();
+}
+function memoryDestination(from) {
+  const entry = pdlPageDecl('memory'),
+    opening = entry && pdlOpenOf(entry, from),
+    region = opening && REGION_TABS[opening.target] ? opening.target : null,
+    key = region && ENGINE_PARTS.rtPageKey(region, entry);
+  return {
+    entry: entry,
+    region: region,
+    key: key,
+    sk: region
+      ? navTabKey(region, key)
+      : opening && opening.target !== ctPages()
+        ? opening.target
+        : memorySourceContainer(from),
+  };
+}
+// Browsing changes end the detail selection after the native leave check commits.
+function memoryBrowseAt(sk, then) {
+  function browse() {
+    NAV.fwd[sk] = [];
+    return chatAction('memoryBrowse').then(function (result) {
+      return result !== false && then ? then() : result;
+    });
+  }
+  if (navArg('detail', sk)) {
+    const base = navStack(sk)[0],
+      args = Object.assign({}, base.a);
+    delete args.detail;
+    return navSwitchC(sk, base.f, args, browse);
+  }
+  return browse();
+}
+function memoryForgetBack(sk) {
+  navStale();
+  navBack(sk);
+  NAV.fwd[sk] = [];
+}
 function projectData(owner) {
   const project = chatDataSnapshot.project;
   return project && project[owner];
@@ -2018,24 +2058,12 @@ function bindProject() {
   SET_AFTER['wc.qMode'] = function () {
     return chatAction('fileSearch', { q: S.ws.q });
   };
-  function memorySourceContainer(from) {
-    return (from && trigChain(from).lc) || navFocusC();
-  }
   let memoryNavigationRequest = null;
   NAV_RESET.push(function (options) {
     if (options.popupsOnly) return;
-    const entry = pdlPageDecl('memory'),
-      opening = entry && pdlOpenOf(entry),
-      region = opening && REGION_TABS[opening.target] ? opening.target : null,
-      key = region && ENGINE_PARTS.rtPageKey(region, entry),
-      sk = region
-        ? rtCur(region) === key
-          ? navTabKey(region, key)
-          : null
-        : opening && opening.target !== ctPages()
-          ? opening.target
-          : navFocusC(),
-      selected = sk && (region || navRouteOf(navTop(sk)) === 'memory') && navArg('detail', sk),
+    const target = memoryDestination(),
+      sk = target.region && rtCur(target.region) !== target.key ? null : target.sk,
+      selected = sk && (target.region || navRouteOf(navTop(sk)) === 'memory') && navArg('detail', sk),
       raw = projectData('memory');
     if (!selected || !raw) {
       memoryNavigationRequest = null;
@@ -2053,23 +2081,12 @@ function bindProject() {
   });
   ['cs.m.cat', 'cs.m.view', 'cs.m.limits.{family}'].forEach(function (path) {
     SET_AFTER[path] = function () {
-      const sk = memorySourceContainer(ACT_FROM);
-      NAV.fwd[sk] = [];
-      if (navArg('detail', sk)) {
-        const base = navStack(sk)[0],
-          args = Object.assign({}, base.a);
-        delete args.detail;
-        return navSwitchC(sk, base.f, args, function () {
-          NAV.fwd[sk] = [];
-          return chatAction('memoryBrowse');
-        });
-      }
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   ['win', 'lib', 'rel.{v}', 'brakeRange', 'brakeWord', 'brakeSel', 'type', 'depth', 'limit'].forEach(function (key) {
     SET_AFTER['cs.m.' + key] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   SET_AFTER['cs.m.docLimits.{id}'] = function (_, d) {
@@ -2091,10 +2108,17 @@ function bindProject() {
   // arriving with a query (the chat find's 记忆 handoff) runs the memory search
   SET_AFTER['cs.m.searched'] = function (v) {
     CS.m.q = v;
-    return chatAction('memorySearch', { q: v });
+    if (!v.trim()) return;
+    return memoryBrowseAt(memoryDestination().sk, function () {
+      return chatAction('memorySearch', { q: v });
+    });
   };
-  FORMS.cafeMemQ = function () {
-    return chatAction('memorySearch', { q: CS.m.q });
+  FORMS.cafeMemQ = function (form) {
+    const q = CS.m.q;
+    if (!q.trim()) return;
+    return memoryBrowseAt(memorySourceContainer(form), function () {
+      return chatAction('memorySearch', { q: q });
+    });
   };
   INPUTS.cafeMemLimit = function (e) {
     const count = Number(e.target.value);
@@ -2103,7 +2127,7 @@ function bindProject() {
       return;
     }
     CS.m.limit = count;
-    return chatAction('memoryBrowse');
+    return memoryBrowseAt(memorySourceContainer(e.target));
   };
 
   A.semanticService = function (d) {
@@ -2192,7 +2216,7 @@ function bindProject() {
   };
   ['taste', 'profile', 'person', 'entity', 'event'].forEach(function (key) {
     SET_AFTER['cs.m.limits.' + key] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   INPUTS.wcQ = function (e) {
@@ -2407,12 +2431,10 @@ function bindProject() {
   A.memOpen = function (d) {
     // Capture the source before the owner read: ACT_FROM is cleared after dispatch.
     const from = ACT_FROM,
-      at = memorySourceContainer(from),
-      entry = pdlPageDecl('memory'),
-      opening = entry && pdlOpenOf(entry, from),
-      region = opening && REGION_TABS[opening.target] ? opening.target : null,
-      key = region && ENGINE_PARTS.rtPage(region, entry),
-      sk = region ? navTabKey(region, key) : opening && opening.target !== ctPages() ? opening.target : at;
+      target = memoryDestination(from),
+      region = target.region,
+      key = region && ENGINE_PARTS.rtPage(region, target.entry),
+      sk = target.sk;
     return chatAction('memoryOpen', d).then(function (result) {
       if (result !== false && d.family === 'document' && projectMemory().memoryRecallSources.length > 1)
         return A.menu(
@@ -2545,9 +2567,8 @@ function bindProject() {
       args: { person: true },
       on: async function () {
         if (!ticked('dlg-ck')) throw new Error(tc('chat.notifications.requireAcknowledgment'));
-        await A.personForget(Object.assign({}, d, { confirmed: true }));
-        navStale();
-        navBack(sk);
+        if ((await A.personForget(Object.assign({}, d, { confirmed: true }))) === false) return false;
+        memoryForgetBack(sk);
       },
     });
   };
@@ -2645,13 +2666,13 @@ function bindProject() {
     }
     if (e.target.id === 'mem-src' || e.target.id === 'mem-who') {
       CS.m[e.target.id === 'mem-src' ? 'src' : 'who'] = e.target.value;
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(e.target));
     }
     if (e.target.id.indexOf('cand-') === 0)
       return chatAction('memoryLibraryTarget', { id: e.target.id.slice(5), v: e.target.value });
     if (e.target.id === 'mem-type' || e.target.id === 'mem-depth') {
       CS.m[e.target.id.slice(4)] = e.target.value;
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(e.target));
     }
     if (CS.modal && CS.modal.kind === 'lib' && libraryFields[e.target.id]) {
       const value = e.target.value;
@@ -2797,15 +2818,20 @@ function bindProject() {
       dd = S.dialog;
       return;
     }
-    if (d.op === 'forget')
+    if (d.op === 'forget') {
+      const sk = memorySourceContainer(ACT_FROM);
       return dialog({
         kind: 'memoryForget',
         args: { person: false },
         on: function () {
           if (!ticked('dlg-ck')) throw new Error(tc('common.required'));
-          return chatAction('cafeMemAct', d);
+          return chatAction('cafeMemAct', d).then(function (result) {
+            if (result === false) return false;
+            memoryForgetBack(sk);
+          });
         },
       });
+    }
     return chatAction('cafeMemAct', d).then(function (result) {
       const edit = projectMemory().memoryEdit;
       if (result === false || !edit) return;

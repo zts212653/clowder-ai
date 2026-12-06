@@ -5298,6 +5298,99 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it.each(['panel', 'main'])('leaves memory details for search and matter entry points in %s', async (layout) => {
+    const { dom, w, action, errors } = await boot();
+    try {
+      if (layout === 'panel')
+        w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true)");
+      w.eval("go('memory')");
+      await w.__settled();
+      const sk = layout === 'panel' ? 'panel/mem' : w.eval('ctPages()');
+      const main = w.eval('navTop(ctPages()).id');
+      w.memoryTestContainer = sk;
+      action.mockImplementation(async (name, args) => {
+        if (name === 'memorySearch' && args.q.trim()) w.eval("CS.m.view='search'");
+      });
+      for (const family of ['profile', 'document']) {
+        for (const entry of ['form', 'handoff', 'matter', 'limit']) {
+          w.memoryTestFamily = family;
+          w.eval("CS.m.view='all'");
+          await w.eval("A.memOpen({family:window.memoryTestFamily,id:'old-selection'})");
+          expect(w.eval("navArg('detail',window.memoryTestContainer)")).toBeDefined();
+          if (entry === 'form') {
+            w.eval("CS.m.q='   '");
+            await w.eval(
+              'FORMS.cafeMemQ(document.querySelector(\'[data-lc="\'+window.memoryTestContainer+\'"] form[data-form="cafeMemQ"]\'))',
+            );
+            expect(w.eval("navArg('detail',window.memoryTestContainer)")).toBeDefined();
+            w.eval("CS.m.q='new query'");
+            await w.eval(
+              'FORMS.cafeMemQ(document.querySelector(\'[data-lc="\'+window.memoryTestContainer+\'"] form[data-form="cafeMemQ"]\'))',
+            );
+          } else if (entry === 'handoff') {
+            await w.eval("A.set({path:'cs.m.searched',v:'from chat'})");
+          } else if (entry === 'matter') {
+            await w.eval("A.memoryGroupOpen({target:'matter',id:'matter-owner'})");
+          } else if (entry === 'limit') {
+            await w.eval(
+              "ACT_FROM=document.querySelector('[data-lc=\"'+window.memoryTestContainer+'\"] [data-view=\"cafe.memory\"]'); var browseChanged=A.set({path:'cs.m.limits.profile',v:CS.m.limits.profile===10?11:10}); ACT_FROM=null; browseChanged",
+            );
+          }
+          await w.__settled();
+          expect(w.eval("navArg('detail',window.memoryTestContainer)"), family + ':' + entry).toBeUndefined();
+          expect(w.eval('navForward(window.memoryTestContainer)')).toBe(false);
+          expect(
+            w.eval(
+              'navWith(window.memoryTestContainer,navTop(window.memoryTestContainer),function(){return VM.cafeMemory().view})',
+            ),
+          ).toBe(entry === 'matter' ? 'matters' : entry === 'form' || entry === 'handoff' ? 'search' : 'all');
+          expect(action).toHaveBeenCalledWith('memoryBrowse', expect.anything(), undefined);
+          if (layout === 'panel') expect(w.eval('navTop(ctPages()).id')).toBe(main);
+        }
+      }
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+  it.each([
+    'panel',
+    'main',
+  ])('returns from confirmed non-person forgetting in %s and preserves failed writes', async (layout) => {
+    const { dom, w, action, errors } = await boot();
+    try {
+      if (layout === 'panel')
+        w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true)");
+      w.eval("go('memory')");
+      await w.__settled();
+      const sk = layout === 'panel' ? 'panel/mem' : w.eval('ctPages()');
+      const main = w.eval('navTop(ctPages()).id');
+      w.memoryTestContainer = sk;
+      for (const family of ['taste', 'profile', 'entity', 'event']) {
+        w.memoryTestFamily = family;
+        await w.eval("A.memOpen({family:window.memoryTestFamily,id:'forget-owner'})");
+        w.eval(
+          "ACT_FROM=document.querySelector('[data-lc=\"'+window.memoryTestContainer+'\"] [data-view=\"cafe.memory\"]'); A.cafeMemAct({op:'forget',family:window.memoryTestFamily,id:'forget-owner'}); ACT_FROM=null",
+        );
+        const checkbox = w.document.querySelector('#dlg-ck') as HTMLInputElement;
+        checkbox.checked = true;
+        action.mockImplementation(async (name) => (name === 'cafeMemAct' ? false : undefined));
+        expect(await w.eval('S.dialog.on()')).toBe(false);
+        expect(w.eval("navArg('detail',window.memoryTestContainer).id")).toBe('forget-owner');
+        action.mockImplementation(async () => true);
+        await w.eval('S.dialog.on()');
+        await w.__settled();
+        expect(w.eval("navArg('detail',window.memoryTestContainer)")).toBeUndefined();
+        expect(w.eval('navForward(window.memoryTestContainer)')).toBe(false);
+        if (layout === 'panel') expect(w.eval('navTop(ctPages()).id')).toBe(main);
+      }
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
   it('renders actual profile opening modes and usage types through the existing memory detail without mutating owner data', async () => {
     let project = {
       memoryState: { view: 'all', cat: 'profile', q: '', limits: { profile: 20 } },
