@@ -4466,9 +4466,7 @@ describe('unmodified runtime and project chat bindings', () => {
       intent: 'enabled',
       actions: {},
     }));
-    const client = vi.fn((pluginId: string, _params: unknown) =>
-      source === 'srcdoc' ? { html: '<p>Embedded content</p>' } : { src: `https://plugin.test/${pluginId}` },
-    );
+    const client = vi.fn<(pluginId: string, params: unknown) => void>();
     const prefix = '/api/plugin-manager/pdl/';
     const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
       const original = port.get;
@@ -4479,7 +4477,12 @@ describe('unmodified runtime and project chat bindings', () => {
         for (const { pluginId, fragment } of pdl) {
           if (path === prefix + pluginId + '/index') return { fragment: structuredClone(fragment.index) };
           if (path === prefix + pluginId) return structuredClone(fragment.subtree);
-          if (path === '/api/plugins/' + pluginId + '/console/client') return client(pluginId, params);
+          if (path === '/api/plugins/' + pluginId + '/console/client') {
+            client(pluginId, params);
+            return source === 'srcdoc'
+              ? { html: '<p>Embedded content</p>' }
+              : { src: `https://plugin.test/${pluginId}` };
+          }
         }
         return original(path, params);
       };
