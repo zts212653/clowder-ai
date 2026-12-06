@@ -1,20 +1,17 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { resolveKimiV1Grant } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { kimiAdapter as ref } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { readWindowsJobNamesLinkedToSync } from '../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecordsSync } from '../dist/utils/windows-job-owner.js';
-import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
 const nativeId = '9d2210ab-3745-471a-bca1-6eb3a2ec9349';
-const pluginId = 'official.agent-kimi';
 const catId = 'test-kimi-writer';
 const model = 'owned-kimi-model';
 
@@ -59,12 +56,11 @@ const fixtureSource = [
 ].join('\n');
 
 test(
-  'the approved Kimi Worker asks the owner before writing one file and reopens the exact ACP session',
-  { skip: !archive, timeout: 90_000 },
+  'the bundled Kimi Worker asks the owner before writing one file and reopens the exact ACP session',
+  { timeout: 90_000 },
   async (t) => {
-    const registry = new SessionImplementationRegistry();
-    const { runtime, manager } = await setupAgentAdapterV1Archive(t, registry, resolveKimiV1Grant);
-    const root = await realpath(runtime.projectRoot);
+    const { runtime, registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+    const root = await realpath(projectRoot);
     const bin = join(root, 'bin');
     const home = join(root, 'native-home');
     const work = join(root, 'workspace');
@@ -94,19 +90,11 @@ test(
     invalidateCliCommand('kimi');
     t.after(() => invalidateCliCommand('kimi'));
     assert.equal(await realpath(resolveCliCommand('kimi')), await realpath(shim));
-    const digest =
-      'sha512-' +
-      createHash('sha512')
-        .update(await readFile(archive))
-        .digest('base64');
-    assert.equal(
-      digest,
-      'sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==',
-    );
-    await manager.install({ source: { kind: 'local-archive', path: archive } });
-    const { plugin } = await manager.get(pluginId);
-    await manager.setEnabled(pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
-    const ref = { pluginId, contributionId: 'kimi' };
+    const { admission } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
+    const authority = await runtime.inventoryStore.readCurrentAuthority(ref.pluginId);
+    assert.equal(authority?.packageRecord?.provenance?.kind, 'catalog');
+    assert.equal(authority?.instance?.packageDigest, admission.instance.packageDigest);
+    assert.ok(registry.has(ref));
     const member = new RegisteredSessionAgentService({ catId, ref, registry });
     t.after(() => member.releaseAll('test finished'));
     const decisions = [];

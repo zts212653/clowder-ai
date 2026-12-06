@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { resolveByAccountRef } from '../dist/config/account-resolver.js';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
 import { writeCredential } from '../dist/config/credentials.js';
 import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { resolveRuntimeMemberSessionRef } from '../dist/domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { resolveKimiV1Grant } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
+import {
+  kimiAdapter as ref,
+  resolveRuntimeMemberSessionRef,
+} from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
-const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
-const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
+const executable = process.env.CLOWDER_KIMI_TEST_EXECUTABLE;
 
 const readTool = 'mcp__clowder-workspace__read_workspace_file';
 
@@ -46,16 +48,19 @@ function workspaceCall(body, step) {
 }
 
 test(
-  'Kimi print reads the bound workspace and resumes through the approved local archive Host grant',
+  'the bundled Kimi print Worker reads its bound workspace and resumes through the scoped Host grant',
   {
-    skip: !archive,
+    skip: !executable && 'set CLOWDER_KIMI_TEST_EXECUTABLE for an isolated native CLI run',
     timeout: 90_000,
   },
   async (t) => {
-    const registry = new SessionImplementationRegistry();
-    const { runtime, manager } = await setupAgentAdapterV1Archive(t, registry, resolveKimiV1Grant);
-    const root = runtime.projectRoot;
+    assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1', 'run through scripts/with-test-home.mjs');
+    assert.ok(isAbsolute(executable), 'select an absolute path to the isolated test CLI');
+    const cli = await realpath(executable);
+    const { runtime, registry, projectRoot: root } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
     for (const [key, value] of [
+      ['PATH', dirname(cli) + delimiter + process.env.PATH],
+      ['KIMI_CODE_HOME', join(root, 'isolated-native-home')],
       ['CAT_CAFE_GLOBAL_CONFIG_ROOT', root],
       ['CAT_CAFE_CONFIG_ROOT', root],
       ['CAT_CAFE_DATA_DIR', join(root, 'isolated-data')],
@@ -67,6 +72,10 @@ test(
         else process.env[key] = previous;
       });
     }
+
+    invalidateCliCommand('kimi');
+    t.after(() => invalidateCliCommand('kimi'));
+    assert.equal(await realpath(resolveCliCommand('kimi')), cli);
 
     const requests = [];
     const markerText = randomUUID();
@@ -131,20 +140,13 @@ test(
         },
       }),
     );
-    const bytes = await readFile(archive);
-    const digest = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
-    assert.equal(
-      digest,
-      'sha512-CrAXkXE/aGzFsPKwKeiFtAXU5otQytJfbzTXveMBMrmceuhUHmpNQNbfnPGscgAINdsTlicroCBtSJSfrqm6Ug==',
-    );
-    await manager.install({ source: { kind: 'local-archive', path: archive } });
+    const { admission } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
     const inventory = await runtime.inventoryStore.snapshot();
     const installed = inventory.packages.find((record) => record.pluginId === ref.pluginId);
-    assert.equal(installed?.provenance?.kind, 'local-archive');
+    assert.equal(installed?.provenance?.kind, 'catalog');
+    assert.equal(installed?.provenance?.catalogId, ref.pluginId);
     assert.equal(installed?.provenance?.packageName, '@clowder-ai/agent-kimi');
-    assert.equal(installed?.packageDigest, digest);
-    const { plugin } = await manager.get(ref.pluginId);
-    await manager.setEnabled(ref.pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
+    assert.equal(installed?.packageDigest, admission.instance.packageDigest);
     assert.equal(registry.has(ref), true);
     assert.deepEqual(resolveRuntimeMemberSessionRef({ clientId: 'kimi', carrier: 'cli' }), ref);
 
@@ -207,7 +209,7 @@ test(
     await member.releaseAll('reopen');
     const resumedOptions = { ...options, sessionId, requireExactResume: true };
     const secondText = 'KIMI_HOST_SECOND_FIXTURE';
-    const resumed = await Array.fromAsync(member.invoke(secondText, { ...options, sessionId, invocationId: 'resume' }));
+    const resumed = await Array.fromAsync(member.invoke(secondText, { ...resumedOptions, invocationId: 'resume' }));
     assert.equal(resumed.at(-1)?.errorCode, undefined, resumed.find(({ type }) => type === 'error')?.error);
     assert.equal(resumed.find(({ type }) => type === 'text')?.content, 'isolated-kimi-reply-4');
     assert.equal(resumed.at(-1)?.metadata?.sessionId, sessionId);
