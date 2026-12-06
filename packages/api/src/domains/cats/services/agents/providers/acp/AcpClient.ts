@@ -159,7 +159,12 @@ interface AcpChildLaunch {
   wireRedactor: ReturnType<typeof createAcpWireRedactor>;
 }
 
-type AcpChildLauncher = (config: AcpClientConfig, captureCwd: () => void) => AcpChildLaunch | Promise<AcpChildLaunch>;
+export type AcpChildSpawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+export type AcpChildLauncher = (
+  config: AcpClientConfig,
+  captureCwd: () => void,
+  ownedSpawn?: AcpChildSpawn,
+) => AcpChildLaunch | Promise<AcpChildLaunch>;
 
 export interface AcpSpawnLogFields {
   command: string;
@@ -415,7 +420,18 @@ export class AcpClient {
     startupSignal?.throwIfAborted();
     this.liveSessions.clear();
     if (this.connect) {
-      const launch = this.connect(this.config, () => this.cwdIdentityTracker.capture());
+      const host = this.config.prepareProviderHost
+        ? await (this.providerHost = this.config.prepareProviderHost())
+        : undefined;
+      startupSignal?.throwIfAborted();
+      if (this.closed) throw new Error('ACP client closed before spawn');
+      const launch = this.connect(
+        this.config,
+        () => this.cwdIdentityTracker.capture(),
+        host
+          ? (command, args, { env, shell }) => host.launch({ command, args, cwd: this.config.cwd, env, shell })
+          : undefined,
+      );
       const connection = launch instanceof Promise ? await launch : launch;
       if (this.closed || startupSignal?.aborted) {
         await connection.child.shutdown(
@@ -1233,7 +1249,7 @@ export class AcpClient {
 
     this.rl?.close();
     this.rejectAllPending(new Error('ACP client closed'));
-    if (this.connect) {
+    if (this.connect && !this.providerHost) {
       if (this.connection?.pid !== undefined && !this.exited)
         await this.connection.shutdown(
           this.config.stdinShutdownGraceMs ?? ACP_CHILD_SHUTDOWN_GRACE_MS,

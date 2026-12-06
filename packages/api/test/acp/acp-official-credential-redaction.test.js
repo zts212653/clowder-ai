@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { createTappedAcpClient } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../dist/utils/windows-job-owner.js';
 
 test('the native ACP grant redacts only admitted credentials and keeps its exact session binding', async (t) => {
   const parent = await realpath(tmpdir());
@@ -12,7 +13,9 @@ test('the native ACP grant redacts only admitted credentials and keeps its exact
   const secret = 'fixture-admitted-value-not-a-real-provider-credential';
   const ambient = 'ambient-fixture-value-outside-admitted-environment';
   const previous = process.env.ANTHROPIC_API_KEY;
+  const previousDataDir = process.env.CAT_CAFE_DATA_DIR;
   process.env.ANTHROPIC_API_KEY = ambient;
+  process.env.CAT_CAFE_DATA_DIR = cwd;
   const command = join(cwd, 'fixture-acp.cjs');
   const nativeId = 'native-id-' + secret;
   await writeFile(
@@ -68,6 +71,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     await client.close().catch(() => {});
     if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = previous;
+    if (previousDataDir === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = previousDataDir;
     assert.equal(dirname(await realpath(cwd)), parent);
     await rm(cwd, { recursive: true, force: true });
   });
@@ -80,6 +85,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     ok: true,
     nativeSessionId: nativeId,
   });
+  const { records, invalidPaths } = await readWindowsJobOwnerRecords(cwd);
+  assert.deepEqual(invalidPaths, []);
+  assert.equal(records.length, process.platform === 'win32' ? 1 : 0);
+  const [job] = records;
+  if (job) {
+    assert.equal(job.apiPid, client.pid);
+    assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'present');
+  }
   const frames = await Array.fromAsync(
     await acp.prompt({ hostSessionId: 'host-session', prompt: 'fixture prompt' }, t.signal),
   );
@@ -103,4 +116,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   assert.match(message, /fixture child exit/);
   assert.ok(!message.includes(secret));
   await acp.release('host-session');
+  if (job) {
+    assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'absent');
+    assert.deepEqual(await readWindowsJobOwnerRecords(cwd), { records: [], invalidPaths: [] });
+  }
 });

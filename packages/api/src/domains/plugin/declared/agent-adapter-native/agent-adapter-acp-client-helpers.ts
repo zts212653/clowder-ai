@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
+import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import {
   AgentAdapterAcpClient,
   launchAcpChild,
@@ -26,8 +27,12 @@ export function createTappedAcpClient(
   getOnFailure: () => ((detail: { code?: string; message: string }) => void) | undefined,
   admittedSpawn?: Parameters<typeof launchAcpChild>[2],
 ): AgentAdapterAcpClient {
-  return new AgentAdapterAcpClient(config, (launchConfig, captureCwd) => {
-    const launched = launchAcpChild(launchConfig, captureCwd, admittedSpawn);
+  const childConfig =
+    process.platform === 'win32' && !admittedSpawn && !config.spawnFn && !config.prepareProviderHost
+      ? { ...config, prepareProviderHost: prepareWindowsProviderHost }
+      : config;
+  return new AgentAdapterAcpClient(childConfig, (launchConfig, captureCwd, ownedSpawn) => {
+    const launched = launchAcpChild(launchConfig, captureCwd, admittedSpawn ?? ownedSpawn);
     const originalStderr = launched.child.stderr;
     if (!originalStderr) return launched;
     const forwardedStderr = new PassThrough();

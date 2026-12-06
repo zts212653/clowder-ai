@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
+import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { createModuleLogger } from '../../../../../../../infrastructure/logger.js';
@@ -9,6 +9,8 @@ import { buildUnixSupervisedSpawnPlan } from '../../../../../../../utils/cli-sup
 import {
   ACP_CHILD_SHUTDOWN_GRACE_MS,
   type AcpChildConnection,
+  type AcpChildLauncher,
+  type AcpChildSpawn,
   type AcpClientConfig,
   buildAcpSpawnLogFields,
   AcpClient as ProtocolAcpClient,
@@ -18,8 +20,6 @@ import { createAcpWireRedactor } from './acp-wire-redaction.js';
 
 const log = createModuleLogger('acp-client');
 const IS_WINDOWS = process.platform === 'win32';
-
-type AcpChildSpawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 
 export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () => void, admittedSpawn?: AcpChildSpawn) {
   const doSpawn = admittedSpawn ?? config.spawnFn ?? nodeSpawn;
@@ -142,9 +142,6 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
     }),
   };
 }
-
-type AcpChildLaunch = ReturnType<typeof launchAcpChild>;
-type AcpChildLauncher = (config: AcpClientConfig, captureCwd: () => void) => AcpChildLaunch | Promise<AcpChildLaunch>;
 
 export class AgentAdapterAcpClient extends ProtocolAcpClient {
   constructor(config: AcpClientConfig, launch: AcpChildLauncher = launchAcpChild) {
