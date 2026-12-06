@@ -73,7 +73,11 @@ export function findLegacyProviderImports(repoRoot) {
   const source = join(repoRoot, apiSource);
   const retiredEntry = join(source, retiredWorker);
   const violations = existsSync(retiredEntry) ? [`${apiSource}/${retiredWorker}`] : [];
-  for (const path of ['packages/agent-access-plugin/package.json', 'packages/api/scripts/f230-pty-smoke.mjs']) {
+  for (const path of [
+    'packages/agent-access-plugin/package.json',
+    'packages/api/scripts/f230-pty-smoke.mjs',
+    `${apiSource}/domains/cats/services/agents/providers/pty`,
+  ]) {
     if (existsSync(join(repoRoot, path))) violations.push(path);
   }
 

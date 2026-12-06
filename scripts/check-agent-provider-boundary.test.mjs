@@ -49,6 +49,8 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   );
   source('domains/cats/services/agents/providers/acp/dsh/dsh-member-launch.ts', 'export const launch = {};');
   source('domains/cats/services/agents/providers/ClaudeSdkAgentService.ts', 'export class ClaudeSdkAgentService {}');
+  const retiredPty = 'domains/cats/services/agents/providers/pty';
+  source(`${retiredPty}/pty-utils.ts`, 'export const restored = {};');
   const cli = join(root, 'packages/api/scripts/migrated-smoke.mjs');
   mkdirSync(dirname(cli), { recursive: true });
   writeFileSync(cli, "await import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');");
@@ -56,7 +58,8 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   mkdirSync(dirname(retiredPackage), { recursive: true });
   writeFileSync(retiredPackage, '{}');
   const violations = findLegacyProviderImports(root);
-  assert.equal(violations.length, 14);
+  assert.ok(violations.includes(`packages/api/src/${retiredPty}`));
+  assert.equal(violations.length, 15);
   assert.ok(violations.some((line) => /index.ts references .*CodexAgentService/.test(line)));
   assert.ok(violations.some((line) => /probe.ts references .*OpenCodeAgentService/.test(line)));
   assert.ok(violations.some((line) => /url-probe.ts references .*ClaudeAgentService/.test(line)));
