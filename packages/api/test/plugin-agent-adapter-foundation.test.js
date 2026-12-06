@@ -246,12 +246,22 @@ test(
       toolExecutionPolicy: policy,
     };
     const recordNativeExitDetail = transportCalls[3]?.hostContext?.recordNativeExitDetail;
+    const recordNativeServedModel = transportCalls[3]?.hostContext?.recordNativeServedModel;
     assert.equal(typeof recordNativeExitDetail, 'function');
+    assert.equal(typeof recordNativeServedModel, 'function');
     assert.deepEqual(transportCalls, [
       { action: 'detect', hostContext: undefined },
       { action: 'describe', hostContext: undefined },
       { action: 'openSession', hostContext: { action: 'openSession', ...expectedPrivateContext } },
-      { action: 'startTurn', hostContext: { action: 'startTurn', ...expectedPrivateContext, recordNativeExitDetail } },
+      {
+        action: 'startTurn',
+        hostContext: {
+          action: 'startTurn',
+          ...expectedPrivateContext,
+          recordNativeExitDetail,
+          recordNativeServedModel,
+        },
+      },
     ]);
     const nextCwd = join(projectRoot, 'next-cwd');
     const liveModel = await Array.fromAsync(
@@ -263,11 +273,13 @@ test(
     assert.equal(liveModel.find(({ type }) => type === 'text')?.content, 'older-id:new-model:high:preferences-model:1');
     const liveModelContext = transportCalls.at(-1)?.hostContext;
     assert.equal(typeof liveModelContext?.recordNativeExitDetail, 'function');
+    assert.equal(typeof liveModelContext?.recordNativeServedModel, 'function');
     assert.deepEqual(liveModelContext, {
       action: 'startTurn',
       cwd: nextCwd,
       invocationId: 'turn-preferences-model',
       recordNativeExitDetail: liveModelContext?.recordNativeExitDetail,
+      recordNativeServedModel: liveModelContext?.recordNativeServedModel,
       executionAccount: undefined,
       accountEnv: undefined,
       toolExecutionPolicy: undefined,
