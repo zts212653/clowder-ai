@@ -91,6 +91,7 @@ if(mode==='generic') {
  const rewritten=${JSON.stringify(chosen.rewrite ?? null)};
  if(rewritten) output=JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'allow',updatedInput:{command:rewritten}}});
 } else {
+ if(${JSON.stringify(chosen.nativeFailure === 'exit')}) process.exit(1);
  const result=spawnSync(process.execPath,[${JSON.stringify(guard)}],{input:raw,encoding:'utf8',timeout:4000});
  if(result.status!==0) throw new Error(result.stderr||'guard failed');
  output=result.stdout;
@@ -116,7 +117,10 @@ process.stdout.write(output);
       event: 'NativeShellSafetyCheck',
       key: 'native_shell_safety_check',
       matcher: '^Bash$',
-      command: `${quote(process.execPath)} ${quote(wrapper)} native`,
+      command:
+        chosen.nativeFailure === 'missing'
+          ? `${quote(process.execPath)} ${quote(join(home, 'missing-hook.mjs'))}`
+          : `${quote(process.execPath)} ${quote(wrapper)} native`,
     },
   ];
   const requests = [];
@@ -248,7 +252,8 @@ process.stdout.write(output);
   const generic = records.filter(({ input }) => input.hook_event_name === 'PreToolUse');
   const final = records.filter(({ input }) => input.hook_event_name === 'NativeShellSafetyCheck');
   assert.equal(generic.length, 1, 'generic Bash hook executes exactly once');
-  assert.ok(final.length > 0, 'actual Native final handler must execute');
+  if (chosen.nativeFailure) assert.equal(final.length, 0);
+  else assert.ok(final.length > 0, 'actual Native final handler must execute');
   for (const { input, output } of final) {
     const decision = JSON.parse(output);
     assert.equal(input.tool_use_id, callId);
@@ -331,3 +336,16 @@ test('Native accept leaves the existing read-only sandbox in charge', async (t) 
   assert.ok(result.final.every(({ output }) => JSON.parse(output).decision === 'accept'));
   assert.doesNotMatch(result.output, /Process exited with code 0/);
 });
+
+for (const nativeFailure of ['missing', 'exit']) {
+  test(`real final hook ${nativeFailure} fails closed before an ordinary write`, async (t) => {
+    const result = await observe(t, `native-hook-${nativeFailure}`, ({ ordinary }) => ({
+      workdir: ordinary,
+      command: 'printf forbidden > effect.txt',
+      sentinel: join(ordinary, 'effect.txt'),
+      nativeFailure,
+    }));
+    assert.match(result.output, /NativeShellSafetyCheck/);
+    assert.equal(existsSync(result.chosen.sentinel), false);
+  });
+}

@@ -1,17 +1,17 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { EffortLevel, Options } from '@anthropic-ai/claude-agent-sdk';
 import type { CatId } from '@cat-cafe/shared';
-import { applyClaudeTokenAccountEnv } from '../../../../../config/claude-token-account.js';
-import { composeClaudeTokenSettingsDocument } from '../../../../../config/claude-token-settings.js';
-import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
-import type { AgentServiceOptions, PreparedProviderRequestV1 } from '../../types.js';
 import {
   ANTHROPIC_PROFILE_MODE_KEY,
   buildClaudeEnvOverrides,
   resolveClaudeEffortLevel,
   resolveClaudeModelSelection,
   SUBSCRIPTION_MODE_DENY_KEYS,
-} from './ClaudeAgentService.js';
+} from '../../../../../config/claude-cli-launch.js';
+import { applyClaudeTokenAccountEnv } from '../../../../../config/claude-token-account.js';
+import { composeClaudeTokenSettingsDocument } from '../../../../../config/claude-token-settings.js';
+import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
+import type { AgentServiceOptions, PreparedProviderRequestV1 } from '../../types.js';
 import { composeManagedSettingsDocument } from './claude-compaction-launch-plan.js';
 import { resolveClaudeMcpConfig } from './claude-mcp-config.js';
 import {

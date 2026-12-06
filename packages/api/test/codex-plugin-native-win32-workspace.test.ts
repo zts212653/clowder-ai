@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
 import { prepareCodexNativeLaunch } from '../src/domains/cats/services/agents/providers/codex-plugin-native-launch.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 
@@ -58,32 +57,10 @@ test(
     assert.equal(areWin32DirectoriesAclPrivate([prepared.env.HOME, prepared.env.CODEX_HOME]), true);
     await prepared.assertLaunchCurrent();
 
-    let spawnCalls = 0;
-    const carrier = new CodexAgentService({
-      carrierMode: 'exec_json',
-      cliCommand: process.execPath,
-      l0CompilerFn: async () => 'fixture-scoped-identity',
-      spawnFn() {
-        spawnCalls++;
-        assert.fail('a widened workspace must not reach the native process');
-      },
+    execFileSync('icacls.exe', [workspace, '/grant:r', '*S-1-1-0:(OI)(CI)R'], {
+      windowsHide: true,
+      timeout: 10_000,
     });
-    let widenedBeforeSpawn = false;
-    await assert.rejects(async () => {
-      for await (const _ of carrier.invoke('fixture', {
-        ...options,
-        async beforeProviderLaunch() {
-          execFileSync('icacls.exe', [workspace, '/grant:r', '*S-1-1-0:(OI)(CI)R'], {
-            windowsHide: true,
-            timeout: 10_000,
-          });
-          widenedBeforeSpawn = true;
-        },
-      })) {
-      }
-    }, /plugin_native_workspace_changed/);
-    assert.equal(widenedBeforeSpawn, true);
-    assert.equal(spawnCalls, 0);
     assert.equal(areWin32DirectoriesAclPrivate([workspace]), false);
     await assert.rejects(() => prepared.assertLaunchCurrent(), /plugin_native_workspace_changed/);
     assert.equal(prepared.options.signal?.aborted, true);

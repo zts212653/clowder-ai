@@ -1,176 +1,184 @@
-// Explicit acceptance: real installed OpenCode CLI + isolated native DB + local deterministic provider.
-// Proves native history/ID transport, not upstream account health or model reasoning.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { OpenCodeAgentService } from '../src/domains/cats/services/agents/providers/OpenCodeAgentService.ts';
-import { readOpenCodeLocalSessions } from '../src/domains/cats/services/session/import/OpenCodeLocalSessionIndex.ts';
-import { inspectOpenCodeLocalSession } from '../src/domains/cats/services/session/import/OpenCodeLocalSessionInspection.ts';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
+import { inspectOpenCodeLocalSession } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
+import { createOpenCodeRunJsonTransport } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
+import { createUnixProviderHostScope } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { resolveOpenCodeExecutable } from '../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
+import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-const root = await mkdtemp(join(tmpdir(), 'f322-native-opencode-'));
-const original = 'F322-ORIGINAL-NATIVE-HISTORY';
-const requests = [];
-const server = createServer(async (req, res) => {
-  let body = '';
-  for await (const part of req) body += part;
-  const input = JSON.parse(body);
-  requests.push(input);
-  const text = input.messages?.some((m) => JSON.stringify(m.content).includes(original)) ? original : 'NO_HISTORY';
-  res.writeHead(200, { 'content-type': 'text/event-stream' });
-  const events = [
-    [
-      'message_start',
-      {
-        type: 'message_start',
-        message: {
-          id: 'msg_proof',
-          type: 'message',
-          role: 'assistant',
-          model: input.model,
-          content: [],
-          stop_reason: null,
-          stop_sequence: null,
-          usage: { input_tokens: 12, output_tokens: 0 },
-        },
-      },
-    ],
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-    [
-      'message_delta',
-      { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 6 } },
-    ],
-    ['message_stop', { type: 'message_stop' }],
-  ];
-  for (const [event, value] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
-  res.end();
-});
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
-const port = server.address().port;
-const env = {
-  PATH: process.env.PATH,
-  HOME: root,
-  XDG_DATA_HOME: join(root, 'data'),
-  XDG_CONFIG_HOME: join(root, 'config'),
-  XDG_CACHE_HOME: join(root, 'cache'),
-  OPENCODE_CONFIG_CONTENT: JSON.stringify({
-    provider: { anthropic: { options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'local-proof-only' } } },
-  }),
-  OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
-  OPENCODE_DISABLE_MODELS_FETCH: 'true',
-};
-delete env.OPENCODE_CONFIG;
-delete env.OPENCODE_DB;
-delete env.ANTHROPIC_BASE_URL;
-delete env.ANTHROPIC_API_KEY;
-let running;
-async function native(args) {
-  const child = spawn(
-    'opencode',
-    [
-      'run',
-      '--pure',
-      '--print-logs',
-      '--agent',
-      'plan',
-      '-m',
-      'anthropic/claude-sonnet-4-5',
-      '--format',
-      'json',
-      ...args,
-    ],
-    { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] },
-  );
-  running = child;
-  let stdout = '',
-    stderr = '';
-  child.stdout.on('data', (part) => {
-    stdout += part;
+test('the bundled OpenCode Worker adopts the installed CLI history and invokes the exact saved native ID', async (t) => {
+  assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1', 'run through scripts/with-test-home.mjs');
+  const ref = { pluginId: 'official.agent-opencode', contributionId: 'opencode-run-json' };
+  const catId = 'opencode-import-fixture';
+  const model = 'localproof/fixture';
+  const command = resolveCliCommand('opencode');
+  const executable = await resolveOpenCodeExecutable(command, t.signal);
+  assert.ok(executable, 'An installed compatible OpenCode executable is required');
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
+    resolveAgentAdapterV2Transport: createOpenCodeRunJsonTransport({
+      resolveExecutable: async () => executable,
+      readRole: (id) =>
+        id === catId
+          ? {
+              clientId: 'opencode',
+              carrier: 'cli',
+              agentProvider: 'plugin:official.agent-opencode/opencode-run-json',
+              configurationSource: 'native_tool',
+              mcpSupport: false,
+            }
+          : undefined,
+    }),
   });
-  child.stderr.on('data', (part) => {
-    stderr += part;
-  });
-  const timer = setTimeout(() => child.kill('SIGTERM'), 60_000);
-  try {
-    const [exitCode] = await once(child, 'close');
-    if (exitCode !== 0 && process.env.F322_NATIVE_PROOF_OUT)
-      await writeFile(
-        process.env.F322_NATIVE_PROOF_OUT + '.failure.json',
-        JSON.stringify({ exitCode, stdout, stderr, requestCount: requests.length }, null, 2),
-      );
-    assert.equal(exitCode, 0, stderr.slice(-1000));
-    return stdout
-      .split('\n')
-      .filter((line) => line.trim())
-      .map((line) => JSON.parse(line));
-  } finally {
-    clearTimeout(timer);
-    running = undefined;
-  }
-}
-try {
-  await mkdir(join(root, 'config'), { recursive: true });
-  await mkdir(join(root, 'cache/opencode'), { recursive: true });
-  await copyFile(join(homedir(), '.cache/opencode/models.json'), join(root, 'cache/opencode/models.json'));
-  const created = await native(['--', `Remember ${original}. Do not use tools.`]);
-  const id = created.find((event) => event.sessionID)?.sessionID;
-  assert.match(id, /^ses_/);
-  const path = join(root, 'data/opencode/opencode.db');
-  const indexed = readOpenCodeLocalSessions(path, { limit: 20 });
-  assert.equal(indexed.sessions[0].sessionId, id);
-  assert.equal((await inspectOpenCodeLocalSession(path, id)).sessionId, id);
-  const before = requests.length;
-  const resumed = await native(['--session', id, '--', 'What was the original code word? Do not use tools.']);
-  assert.ok(resumed.some((event) => event.type === 'text' && event.part.text === original));
-  assert.ok(resumed.every((event) => !event.sessionID || event.sessionID === id));
-  assert.ok(requests.slice(before).some((request) => JSON.stringify(request.messages).includes(original)));
-  const l0 = 'F322_CURRENT_CAT_NATIVE_SYSTEM_SLOT';
-  const instructions = join(root, 'current-cat.md');
-  const runtimeConfig = join(root, 'runtime-opencode.json');
-  await writeFile(instructions, l0);
-  await writeFile(runtimeConfig, JSON.stringify({ instructions: [instructions] }));
-  const service = new OpenCodeAgentService({ model: 'anthropic/claude-sonnet-4-5', opencodeDbPath: path });
-  const adopted = [];
-  const adoptionStart = requests.length;
-  for await (const event of service.invoke('What was the original code word? Do not use tools.', {
-    sessionId: id,
-    requireExactResume: true,
-    workingDirectory: root,
-    cliConfigArgs: ['--pure', '--agent', 'plan'],
-    callbackEnv: { OPENCODE_CONFIG: runtimeConfig },
-    accountEnv: { ...env, OPENCODE_CONFIG: runtimeConfig },
-    signal: AbortSignal.timeout(60_000),
-  }))
-    adopted.push(event);
-  assert.ok(adopted.some((event) => event.type === 'session_init' && event.sessionId === id));
-  assert.ok(adopted.some((event) => event.type === 'text' && event.content.includes(original)));
-  assert.ok(!adopted.some((event) => event.type === 'error'));
-  assert.ok(requests.slice(adoptionStart).some((request) => JSON.stringify(request.system).includes(l0)));
-  const report = {
-    provider: 'local deterministic Anthropic protocol fixture',
-    realCli: true,
-    sessionId: id,
-    sameNativeId: true,
-    originalHistoryReadFromNativeStore: true,
-    nativeCurrentInstructions: true,
-    catCafeProviderAdapter: true,
-    preflight: 'passed',
-    boundedLocalList: true,
-    createdEvents: created.length,
-    resumedEvents: resumed.length,
-    upstreamAccountHealthVerified: false,
+  const root = await realpath(projectRoot);
+  const cwd = join(root, 'workspace');
+  const home = join(root, 'native-home');
+  const data = join(root, 'native-data');
+  const ownerDir = join(root, 'job-evidence');
+  await Promise.all([cwd, home, data, ownerDir].map((path) => mkdir(path)));
+  const savedEnv = process.env;
+  process.env = {
+    SystemRoot: savedEnv.SystemRoot,
+    PATH: savedEnv.PATH,
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: home,
+    LOCALAPPDATA: home,
+    XDG_CONFIG_HOME: home,
+    XDG_CACHE_HOME: home,
+    XDG_STATE_HOME: home,
+    XDG_DATA_HOME: data,
+    CAT_CAFE_OPENCODE_DATA_HOME: data,
+    TEMP: root,
+    TMP: root,
+    CAT_CAFE_TEST_SANDBOX: '1',
+    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+    OPENCODE_DISABLE_MODELS_FETCH: '1',
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+    LOCAL_SYNTHETIC_OPENCODE_KEY: 'f322-fictional-only',
   };
-  if (process.env.F322_NATIVE_PROOF_OUT)
-    await writeFile(process.env.F322_NATIVE_PROOF_OUT, JSON.stringify(report, null, 2) + '\n');
-  process.stdout.write(JSON.stringify(report) + '\n');
-} finally {
-  running?.kill('SIGTERM');
-  await new Promise((resolve) => server.close(resolve));
-  await rm(root, { recursive: true });
-}
+  t.after(() => {
+    process.env = savedEnv;
+  });
+
+  const original = 'F322-ORIGINAL-NATIVE-HISTORY';
+  const marker = 'F322_CURRENT_CAT_NATIVE_SYSTEM_SLOT';
+  const requests = [];
+  const server = createServer(async (request, response) => {
+    const body = JSON.parse(await new Response(request).text());
+    const hasHistory = JSON.stringify(body.messages).includes(original);
+    const hasInstructions = JSON.stringify(body.messages).includes(marker);
+    requests.push({ hasHistory, hasInstructions });
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    const chunk = (delta, finish_reason) =>
+      response.write(
+        `data: ${JSON.stringify({
+          id: 'chatcmpl_f322',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'fixture',
+          choices: [{ index: 0, delta, finish_reason }],
+        })}\n\n`,
+      );
+    chunk({ role: 'assistant', content: hasHistory ? original : 'NO_HISTORY' }, null);
+    chunk({}, 'stop');
+    response.end('data: [DONE]\n\n');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const provider = registry.resolve(ref, { catId });
+  assert.ok(provider?.windowsProviderHosts);
+  const invoke = async (invocationId, prompt, savedNativeId) => {
+    const config = join(root, '.cat-cafe', `oc-config-${catId}-${invocationId}`, 'opencode.json');
+    const instructions = join(dirname(config), 'system-prompt-l0.md');
+    await mkdir(dirname(config), { recursive: true });
+    await writeFile(instructions, marker);
+    await writeFile(
+      config,
+      JSON.stringify({
+        instructions: [instructions, join(root, 'OPENCODE.md')],
+        model,
+        providers: {
+          localproof: {
+            package: '@opencode/ai/providers/openai-compatible',
+            env: ['LOCAL_SYNTHETIC_OPENCODE_KEY'],
+            settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` },
+            models: { fixture: { name: 'Synthetic fixture', limit: { context: 16_000, output: 2_048 } } },
+          },
+        },
+      }),
+    );
+    const callbackEnv = { CAT_CAFE_OC_INSTRUCTIONS_ONLY: '1', OPENCODE_CONFIG: config };
+    const hostOptions = {
+      invocationId,
+      hostSessionId: 'durable-import-fixture',
+      executionAccountProjectRoot: root,
+      workingDirectory: cwd,
+      executionPreferences: { clientId: 'opencode', model },
+      callbackEnv,
+    };
+    const signal = AbortSignal.any([t.signal, AbortSignal.timeout(30_000)]);
+    const opened = await provider.openSession(
+      {
+        sessionId: invocationId,
+        cwd,
+        instructions: marker,
+        model,
+        hostOptions,
+        ...(savedNativeId ? { resume: { nativeSessionId: savedNativeId, onUnavailable: 'fail' } } : {}),
+      },
+      signal,
+    );
+    assert.ok(opened.ok, JSON.stringify(opened));
+    if (savedNativeId) assert.equal(opened.binding.nativeSessionId, savedNativeId);
+    const jobOptions = {
+      dataDir: ownerDir,
+      execution: { executionId: invocationId, invocationId, threadId: 'fixture-thread', catId, userId: 'synthetic' },
+    };
+    const job =
+      process.platform === 'win32'
+        ? await createWindowsProviderHostScope(jobOptions)
+        : createUnixProviderHostScope(jobOptions);
+    try {
+      const iterator = bindWindowsProviderHostScope(async function* () {
+        const result = await provider.startTurn(
+          invocationId,
+          {
+            invocation: { invocationId, callbackEnv, mcpServers: [] },
+            hostOptions,
+            prompt: { kind: 'frozen', text: prompt },
+          },
+          signal,
+        );
+        assert.ok(result.ok, JSON.stringify(result));
+        yield* result.events;
+      }, job);
+      const events = await Array.fromAsync({ [Symbol.asyncIterator]: () => iterator });
+      assert.equal(events.at(-1)?.outcome, 'completed', JSON.stringify(events));
+      return events;
+    } finally {
+      await provider.release(invocationId, 'fixture finished');
+      assert.equal(await job.close(), true, 'the invocation process and descendants must be reaped');
+      job.clearEvidence();
+    }
+  };
+
+  const first = await invoke('f322-first', `Remember ${original}.`);
+  const nativeId = first.find(({ type }) => type === 'native_bound')?.nativeSessionId;
+  assert.match(nativeId, /^ses_/);
+  const database = join(data, 'opencode', 'opencode.db');
+  const indexed = readOpenCodeLocalSessions(database, { limit: 10 });
+  assert.equal(indexed.sessions[0].sessionId, nativeId);
+  assert.equal((await inspectOpenCodeLocalSession(database, nativeId)).sessionId, nativeId);
+  const before = requests.length;
+  const resumed = await invoke('f322-resume', 'What was the original code word?', nativeId);
+  assert.ok(resumed.some((event) => event.type === 'output' && event.text === original));
+  assert.ok(requests.slice(before).some(({ hasHistory, hasInstructions }) => hasHistory && hasInstructions));
+});

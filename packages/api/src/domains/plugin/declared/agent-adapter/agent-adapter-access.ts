@@ -29,9 +29,17 @@ import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
 export type Ref = { pluginId: string; contributionId: string };
 interface TransportInvoke
-  extends Pick<HostSessionImplementation, 'sessionLifetime' | 'windowsProviderHosts' | 'usesSessionInstructions'> {
+  extends Pick<
+    HostSessionImplementation,
+    | 'contextIdentity'
+    | 'sessionLifetime'
+    | 'windowsProviderHosts'
+    | 'usesSessionInstructions'
+    | 'supportsToolExecutionPolicy'
+  > {
   readonly codexWatcherModesFor?: (catId: string) => HostSessionImplementation['codexWatcherModes'];
   readonly watcherPanelFor?: (catId: string) => true | undefined;
+  readonly negotiatesInitialReadReceipt?: true;
   readonly liveCompanionFor?: (catId: string) => true | undefined;
   readonly memoryCurationFor?: (catId: string) => true | undefined;
   readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
@@ -62,7 +70,10 @@ export type CallOptions = {
   signal?: AbortSignal;
   transportFor?(lifetime: AbortSignal): SelectedTransport | undefined;
   hostContext?: AgentAdapterV2HostContext;
+  quotaTimeoutMs?: number;
 };
+
+export type AgentQuotaAccess = Pick<ReturnType<typeof createAgentAdapterV2Access>, 'quotaAdapter' | 'quota'>;
 
 export function createAgentAdapterV2Access(
   inventory: Pick<PluginInventoryStore, 'readCurrentAuthority' | 'snapshot'>,
@@ -96,7 +107,7 @@ export function createAgentAdapterV2Access(
     ref: Ref,
     action: AgentAdapterOperation,
     params: Record<string, unknown>,
-    { lifetime, signal: callerSignal, transportFor, hostContext }: CallOptions,
+    { lifetime, signal: callerSignal, transportFor, hostContext, quotaTimeoutMs }: CallOptions,
   ) {
     const current = await active(ref);
     if (!current || (lifetime && lifetime !== current.lifetime))
@@ -148,7 +159,7 @@ export function createAgentAdapterV2Access(
         : action === 'catalog'
           ? 30_000
           : action === 'quota'
-            ? 22_000
+            ? (quotaTimeoutMs ?? 22_000)
             : 10_000,
     );
     timer.unref();
@@ -232,9 +243,11 @@ export function createAgentAdapterV2Access(
             return invokeModule(action, params, signal, catalog ?? nativeSession?.grant(lifetime, action));
           });
         const {
+          contextIdentity,
           sessionLifetime,
           windowsProviderHosts,
           usesSessionInstructions,
+          supportsToolExecutionPolicy,
           codexWatcherModesFor,
           watcherPanelFor,
           liveCompanionFor,
@@ -285,9 +298,17 @@ export function createAgentAdapterV2Access(
                 entry.operations.includes('input'),
                 catId,
                 nativeTransport ? undefined : key,
-                'capabilities' in entry && entry.capabilities?.remoteHttp === true,
+                {
+                  declaresRemoteHttp: 'capabilities' in entry && entry.capabilities?.remoteHttp === true,
+                  negotiatesInitialReadReceipt: nativeTransport?.negotiatesInitialReadReceipt === true,
+                  declaresProviderSummary: 'capabilities' in entry && entry.capabilities?.providerSummary === true,
+                },
               ),
+              get contextIdentity() {
+                return lifetime.aborted ? undefined : contextIdentity;
+              },
               ...(sessionLifetime ? { sessionLifetime } : {}),
+              ...(supportsToolExecutionPolicy ? { supportsToolExecutionPolicy } : {}),
               ...(sessionLifetime === 'turn' && windowsProviderHosts === true ? { windowsProviderHosts } : {}),
               get codexWatcherModes() {
                 return codexWatcherModesFor?.(catId);

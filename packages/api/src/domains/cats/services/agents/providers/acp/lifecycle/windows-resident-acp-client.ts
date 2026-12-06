@@ -1,5 +1,4 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AcpClientConfig } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import { createModuleLogger } from '../../../../../../../infrastructure/logger.js';
 import type { CliExecutionOwnerRef } from '../../../../../../../utils/cli-process-ownership.js';
 import {
@@ -11,6 +10,7 @@ import {
   prepareWindowsProviderHost,
   type WindowsProviderHost,
 } from '../../../../../../../utils/windows-provider-host.js';
+import type { AcpClientConfig } from '../AcpClient.js';
 import { AgentAdapterAcpClient, launchAcpChild } from './AcpChildLauncher.js';
 
 const log = createModuleLogger('plugin/windows-resident-acp');

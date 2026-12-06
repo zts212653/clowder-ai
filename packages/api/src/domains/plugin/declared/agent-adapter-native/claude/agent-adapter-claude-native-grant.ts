@@ -1,49 +1,55 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
   ANTHROPIC_PROFILE_MODE_KEY,
   resolveClaudeEffortLevel,
   resolveClaudeModelSelection,
 } from '../../../../../config/claude-cli-launch.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
-import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveDefaultMcpServerPath } from '../../../../../utils/mcp-server-path.js';
+import {
+  launchWithVerifiedMessageImages,
+  type StageMessageImages,
+} from '../../../../../utils/verified-message-image-input.js';
+import {
+  bindWindowsProviderHostScope,
+  windowsProviderHostScopeFor,
+} from '../../../../../utils/windows-provider-host.js';
 import { resolveClaudeMcpConfig } from '../../../../cats/services/agents/providers/claude-mcp-config.js';
+import { appendLocalImagePathHints } from '../../../../cats/services/agents/providers/image-cli-bridge.js';
 import { writeInvocationMcpConfigFile } from '../../../../cats/services/agents/providers/session-credential-file.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
-import { buildClaudePrintAccountEnv, readClaudePrintAccount } from './agent-adapter-claude-print-account.js';
+import {
+  appendClaudePrintSettings,
+  buildClaudePrintAccountEnv,
+  type ClaudePrintSession,
+  claudePrintSettingSourceArgs,
+  cleanupClaudePrintSession,
+  prepareClaudePrintSession,
+  readClaudePrintAccount,
+  rememberClaudePrintIdentity,
+} from './agent-adapter-claude-print-account.js';
 
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-type Session = {
-  dir: string;
-  file: string;
-  home: string;
-  cwd: string;
-  projectRoot: string;
-  fingerprint: string;
-  firstPartyCli: boolean;
-  nativeAccount: boolean;
-};
-const activations = new WeakMap<AbortSignal, Map<string, Session>>();
-
-function cleanup(session: Session) {
-  return rm(session.dir, { recursive: true, force: true, maxRetries: 2 });
-}
+const activations = new WeakMap<AbortSignal, Map<string, ClaudePrintSession>>();
+type NativeRun = NonNullable<AgentAdapterNativeRuntime['run']>;
 
 /** Claude print uses the frozen member account and tool policy for the admitted carrier. */
 export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) => {
-  const scope = request.hostSession;
-  if (!scope || !request.catId || request.activationSignal.aborted) return;
-  const key = JSON.stringify([request.catId, scope.sessionId]);
+  const { hostSession: scope, catId } = request;
+  if (!scope || !catId || request.activationSignal.aborted) return;
+  const key = JSON.stringify([catId, scope.sessionId]);
   let sessions = activations.get(request.activationSignal);
   if (request.action === 'release') {
     const session = sessions?.get(key);
     sessions?.delete(key);
-    if (session) void cleanup(session).catch(() => {});
+    if (session) void cleanupClaudePrintSession(session).catch(() => {});
     return;
   }
   if (request.action !== 'openSession' && request.action !== 'startTurn') return;
@@ -54,6 +60,8 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
   const isFirstPartyCli =
     options?.executionPreferences?.clientId === 'anthropic' &&
     (!options.executionPreferences.carrier || options.executionPreferences.carrier === 'cli');
+  const admitsImages =
+    isFirstPartyCli && options?.executionPreferences?.carrier === 'cli' && !options.toolExecutionPolicy;
   if (
     !options ||
     !projectRoot ||
@@ -63,7 +71,7 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
     options.pluginNativeLaunch ||
     options.boundedWatcher ||
     options.liveCompanion ||
-    options.contentBlocks?.some((block) => block.type !== 'text') ||
+    options.contentBlocks?.some((block) => block.type !== 'text' && !(admitsImages && block.type === 'image')) ||
     (!isFirstPartyCli &&
       (options.toolExecutionPolicy || options.requiredTools?.length || options.cliConfigArgs?.length))
   )
@@ -92,72 +100,42 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
         )
           throw new Error('Claude Code session request is outside the Host grant');
         const { baseUrl, nativeAccount } = readAccount();
-        const cwd = await realpath(scope.cwd);
-        const home = nativeAccount
-          ? homedir()
-          : join(
-              resolveCatCafeDataRoot(),
-              account?.authType === 'oauth' ? 'claude-oauth-execution' : 'claude-api-execution',
-              createHash('sha256')
-                .update(JSON.stringify([projectRoot, account?.accountRevision ?? 'native', baseUrl ?? '', cwd]))
-                .digest('hex'),
-            );
-        const identityRoot = nativeAccount
-          ? join(
-              resolveCatCafeDataRoot(),
-              'claude-native-identities',
-              createHash('sha256')
-                .update(JSON.stringify([request.catId, projectRoot, cwd]))
-                .digest('hex'),
-            )
-          : home;
-        const fingerprint = createHash('sha256').update(scope.instructions).digest('hex');
-        if (input.resumeNativeSessionId && !isFirstPartyCli) {
-          // Claude print retains the original system prompt on resume even if a new file is supplied.
-          const saved = await readFile(
-            join(identityRoot, 'identity-fingerprints', input.resumeNativeSessionId),
-            'utf8',
-          ).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return undefined;
-            throw error;
-          });
-          if (saved !== fingerprint) return {};
-        }
-        await mkdir(identityRoot, { recursive: true, mode: 0o700 });
-        const dir = await mkdtemp(join(identityRoot, 'identity-'));
-        const session: Session = {
-          dir,
-          file: join(dir, 'system.txt'),
-          home,
-          cwd,
+        const session = await prepareClaudePrintSession({
+          catId,
           projectRoot,
-          fingerprint,
-          firstPartyCli: isFirstPartyCli,
+          workingDirectory: scope.cwd,
+          instructions: scope.instructions,
+          authType: account?.authType,
+          accountRevision: account?.accountRevision,
+          baseUrl,
           nativeAccount,
-        };
+          firstPartyCli: isFirstPartyCli,
+          resumeNativeSessionId: input.resumeNativeSessionId,
+        });
+        if (!session) return {};
+        if ('staleFingerprint' in session) return { sessionFingerprint: session.staleFingerprint };
         try {
-          await writeFile(session.file, scope.instructions, { mode: 0o600, flag: 'wx' });
           signal.throwIfAborted();
           request.activationSignal.throwIfAborted();
           sessions ??= activations.get(request.activationSignal);
           if (!sessions) {
-            const owned = new Map<string, Session>();
+            const owned = new Map<string, ClaudePrintSession>();
             sessions = owned;
             activations.set(request.activationSignal, owned);
             request.activationSignal.addEventListener(
               'abort',
               () => {
-                for (const prior of owned.values()) void cleanup(prior).catch(() => {});
+                for (const prior of owned.values()) void cleanupClaudePrintSession(prior).catch(() => {});
                 owned.clear();
               },
               { once: true },
             );
           }
           const prior = sessions.get(key);
-          if (prior) void cleanup(prior).catch(() => {});
+          if (prior) void cleanupClaudePrintSession(prior).catch(() => {});
           sessions.set(key, session);
         } catch (error) {
-          await cleanup(session);
+          await cleanupClaudePrintSession(session);
           throw error;
         }
         return {
@@ -176,7 +154,11 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
   )
     return;
   let launched = false;
-  const run = createAgentAdapterNativeProcess(async ({ hostSessionId, args, stdin }) => {
+  let approvedNativeId: string | undefined;
+  const approveLaunch = async (
+    { hostSessionId, args, stdin }: Parameters<NativeRun>[0],
+    stageImages?: StageMessageImages,
+  ) => {
     const expected = [
       '--print',
       '--verbose',
@@ -207,6 +189,7 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
     if (!command) throw new Error('Claude Code executable is unavailable');
     const { env: accountAuthEnv, token, baseUrl, nativeAccount } = readAccount();
     const newSessionId = scope.nativeSessionId ? undefined : randomUUID();
+    approvedNativeId = scope.nativeSessionId ?? newSessionId;
     const readOnly = session.firstPartyCli ? options.toolExecutionPolicy?.mode === 'read_only' : true;
     let hostArgs = [
       ...expected,
@@ -230,20 +213,21 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     };
     let declaredMcpServerNames: readonly string[] = [];
+    const appendSystemPrompt = session.firstPartyCli ? options.systemPrompt : undefined;
 
     if (session.firstPartyCli) {
       const { effectiveModel, useEnvModelOverride } = resolveClaudeModelSelection(options.callbackEnv, model ?? '');
       const effort = resolveClaudeEffortLevel(
-        request.catId!,
+        catId,
         effectiveModel,
         options.reasoningEffortOverride,
         options.executionPreferences,
       );
       const isApiKeyMode = Boolean(baseUrl) || options.callbackEnv?.[ANTHROPIC_PROFILE_MODE_KEY] === 'api_key';
       let appendPromptPath: string | undefined;
-      if (options.systemPrompt) {
+      if (appendSystemPrompt) {
         appendPromptPath = join(session.dir, 'append.txt');
-        await writeFile(appendPromptPath, options.systemPrompt, { mode: 0o600 });
+        await writeFile(appendPromptPath, appendSystemPrompt, { mode: 0o600 });
       }
       hostArgs = [
         '--print',
@@ -254,13 +238,13 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
         session.file,
         '--system-prompt-snapshot',
         'off',
+        '--include-partial-messages',
         ...(appendPromptPath ? ['--append-system-prompt-file', appendPromptPath] : []),
         ...(!useEnvModelOverride && effectiveModel ? ['--model', effectiveModel] : []),
         ...(effort ? ['--effort', effort] : []),
         '--permission-mode',
         readOnly ? 'plan' : 'bypassPermissions',
-        '--setting-sources',
-        isApiKeyMode ? 'project,local' : 'project,local,user',
+        ...claudePrintSettingSourceArgs(readOnly, isApiKeyMode),
         ...(readOnly ? ['--tools', '', '--strict-mcp-config'] : []),
         ...(scope.nativeSessionId ? ['--resume', scope.nativeSessionId] : []),
         ...(newSessionId ? ['--session-id', newSessionId] : []),
@@ -282,13 +266,20 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
           declaredMcpServerNames = Object.keys(mcpResolution.servers).sort();
         }
       }
+      await appendClaudePrintSettings(hostArgs, session, Boolean(token), readOnly, options.compactionLaunchPlan);
       hostEnv = buildClaudePrintAccountEnv(options, session.home, nativeAccount, accountAuthEnv, readOnly);
     }
 
+    const images = stageImages ? await stageImages() : undefined;
+    if (images) hostArgs.push('--add-dir', images.dir);
+    const prompt = images ? appendLocalImagePathHints(stdin, images.paths) : stdin;
     await options.beforeProviderLaunch?.({
       v: 1,
-      message: { body: stdin },
-      nativeInstructions: [{ body: scope.instructions, injectionDecision: 'native_l0_compiled' }],
+      message: { body: prompt },
+      nativeInstructions: [
+        { body: scope.instructions, injectionDecision: 'native_l0_compiled' },
+        ...(appendSystemPrompt ? [{ body: appendSystemPrompt, injectionDecision: 'route_append_system_prompt' }] : []),
+      ],
       runtime: {
         provider: 'anthropic',
         carrier: 'print_sdk',
@@ -307,8 +298,9 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
       env: hostEnv,
       ...(token ? { redactRecord: (value: unknown) => redactClaudeLaunchToken(value, token) } : {}),
       onFailure: scope.recordNativeExitDetail,
+      ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
       args: hostArgs,
-      stdinInput: stdin,
+      stdinInput: prompt,
       invocationId: options.invocationId,
       async assertLaunchCurrent() {
         request.activationSignal.throwIfAborted();
@@ -321,10 +313,38 @@ export const grantAgentAdapterClaudePrint: AgentAdapterRuntimeGrant = (request) 
         }
       },
     };
-  });
+  };
+  const run = async (input: Parameters<NativeRun>[0], signal: AbortSignal, stageImages?: StageMessageImages) => {
+    const frames = await createAgentAdapterNativeProcess((workerInput) => approveLaunch(workerInput, stageImages))(
+      input,
+      signal,
+    );
+    return session.firstPartyCli && session.needsFingerprint && approvedNativeId
+      ? rememberClaudePrintIdentity(frames, session, approvedNativeId, !scope.nativeSessionId, signal)
+      : frames;
+  };
+  const job = windowsProviderHostScopeFor(options.invocationId);
+  // The Worker calls the port outside the initiating scope and reads the stream lazily.
+  const approveRun = job ? AsyncLocalStorage.bind(run) : run;
   return {
-    run(input, signal) {
-      return run(input, AbortSignal.any([signal, request.activationSignal]));
+    async run(input, signal) {
+      const lifetime = AbortSignal.any([signal, request.activationSignal]);
+      const images = admitsImages ? options.contentBlocks?.filter((block) => block.type === 'image') : undefined;
+      const frames = await launchWithVerifiedMessageImages(
+        {
+          images,
+          signal: lifetime,
+          uploadDir: options.uploadDir,
+          resolveTrustedImagePath: options.resolveTrustedImagePath,
+          onRejected: scope.recordNativeLaunchRejected,
+          createDirectory: () => mkdtemp(join(tmpdir(), 'claude-image-')),
+        },
+        (stageImages) => approveRun(input, lifetime, stageImages),
+      );
+      if (!job) return frames;
+      return {
+        [Symbol.asyncIterator]: () => bindWindowsProviderHostScope(() => frames[Symbol.asyncIterator](), job),
+      };
     },
   };
 };

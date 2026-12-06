@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { AccountConfig, CredentialEntry, ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import type { RuntimeProviderProfile } from './account-resolver.js';
-import { claudeQuotaCredentialVersion } from './claude-quota-identity.js';
+import { claudeCredentialFingerprint, readClaudeQuotaCredential } from './claude-quota-identity.js';
 
 interface ClaudeExecutionAccountInput {
   id: string;
@@ -33,8 +33,14 @@ export function claudeTokenEnvironment(credential?: CredentialEntry): Record<str
   return { CLAUDE_CODE_OAUTH_TOKEN: credential.accessToken };
 }
 export function claudeExecutionAccountSnapshot(account: ClaudeExecutionAccountInput): ExecutionAccountSnapshot {
-  const credentialVersion = claudeQuotaCredentialVersion(account);
-  return Object.freeze({
+  return claudeQuotaAccountProof(account).snapshot;
+}
+
+/** One native read binds the Host-only credential to its snapshot and stdout exclusion. */
+export function claudeQuotaAccountProof(account: ClaudeExecutionAccountInput) {
+  const token = readClaudeQuotaCredential(account);
+  const credentialVersion = token ? claudeCredentialFingerprint(token) : undefined;
+  const snapshot = Object.freeze({
     accountRef: account.id,
     displayName: account.displayName ?? account.id,
     authType: account.authType,
@@ -42,6 +48,7 @@ export function claudeExecutionAccountSnapshot(account: ClaudeExecutionAccountIn
     ...(credentialVersion ? { credentialVersion } : {}),
     // auth status reports loggedIn even for fake tokens; no verified identity is manufactured.
   });
+  return { snapshot, token };
 }
 export const CLAUDE_TOKEN_AUTH_KEYS = [
   'ANTHROPIC_API_KEY',

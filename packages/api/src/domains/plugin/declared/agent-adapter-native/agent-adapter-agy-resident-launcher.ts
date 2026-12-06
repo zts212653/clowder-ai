@@ -1,5 +1,4 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { AcpClientConfig } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
@@ -8,6 +7,7 @@ import {
   type WindowsProviderHost,
   type WindowsProviderLaunch,
 } from '../../../../utils/windows-provider-host.js';
+import type { AcpClientConfig } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { retainAgyAcpProfileCarrier } from '../../../cats/services/agents/providers/acp/agy/agy-acp-profile-carrier.js';
 import {
   AgentAdapterAcpClient,

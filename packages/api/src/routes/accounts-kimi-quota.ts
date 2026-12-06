@@ -60,10 +60,12 @@ export async function queryKimiAccountQuota(
           catalog: adapter.catalog,
         })
       : undefined;
-    const { observedAt, items } = result
+    const observation = result?.observation;
+    if (observation && !('windows' in observation)) throw new Error('kimi_quota_reading_unavailable');
+    const { observedAt, items } = observation
       ? {
-          observedAt: result.observation.observedAt,
-          items: result.observation.windows.map((window) => ({
+          observedAt: observation.observedAt,
+          items: observation.windows.map((window) => ({
             label: window.label,
             poolId: window.id,
             percentKind: 'used' as const,

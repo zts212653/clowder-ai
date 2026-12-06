@@ -43,10 +43,12 @@ export function projectNativeLaunch(catId: string, options: HostOptions | undefi
     ...(live ? { live } : {}),
     ...(memoryCuration ? { memoryCuration } : {}),
     descriptor: options.codexAccountLaunch,
+    ...(options.codexLaunchPolicy ? { codexLaunchPolicy: options.codexLaunchPolicy } : {}),
     ...(options.codexOrdinaryNativeProfile
       ? {
           codexOrdinary: {
             profile: options.codexOrdinaryNativeProfile,
+            explicitIdeate: options.routeIntent?.intent === 'ideate' && options.routeIntent.explicit,
             mcp: options.frozenCodexMcpInput,
             policy: options.codexLaunchPolicy,
             callbackEnv: options.callbackEnv,

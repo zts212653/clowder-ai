@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { access, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,9 +17,18 @@ import {
   resolveCodexApiExecutionHome,
 } from '../../../../../config/codex-account-launch.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
+import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
+import {
+  codexAccountProxyEnvironment,
+  sameCodexAccountProxyEnvironment,
+} from '../../../../../utils/codex-network-environment.js';
 import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
+import {
+  launchWithVerifiedMessageImages,
+  VerifiedMessageImageError,
+} from '../../../../../utils/verified-message-image-input.js';
 import {
   bindWindowsProviderHostScope,
   windowsProviderHostScopeFor,
@@ -32,11 +41,17 @@ import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/
 import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
 import { buildCodexModelCatalogArgs } from '../../../../cats/services/agents/providers/codex-model-catalog.js';
 import { prepareCodexNativeLaunch } from '../../../../cats/services/agents/providers/codex-plugin-native-launch.js';
+import {
+  createCodexServedModelTracker,
+  mergeRustLogDirective,
+  retainCodexDiagnosticLine,
+} from '../../../../cats/services/agents/providers/codex-served-model.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
 import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
 import { matchesOfficialNativeSession } from '../verified-native-session-behavior.js';
+import { captureCodexCliContext } from './agent-adapter-codex-cli-context.js';
 
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const activations = new WeakMap<
@@ -344,12 +359,14 @@ export function grantAgentAdapterCodexExec(
   const isFirstPartyCli =
     options?.executionPreferences?.clientId === 'openai' &&
     (!options.executionPreferences.carrier || options.executionPreferences.carrier === 'cli');
+  const admitsImages =
+    isFirstPartyCli && options?.executionPreferences?.carrier === 'cli' && !options.toolExecutionPolicy;
   if (
     !options ||
     options.pluginNativeLaunch ||
     options.boundedWatcher ||
     options.liveCompanion ||
-    options.contentBlocks?.some((block) => block.type !== 'text') ||
+    options.contentBlocks?.some((block) => block.type !== 'text' && !(admitsImages && block.type === 'image')) ||
     !isAbsolute(scope.cwd) ||
     (!isFirstPartyCli &&
       (!account ||
@@ -385,6 +402,7 @@ export function grantAgentAdapterCodexExec(
     apiKey?: string;
     credentialVersion: string;
     loopback?: boolean;
+    proxyEnv?: Record<string, string>;
     workspaceId?: string;
   };
   const readAccount = (): CodexReadAccount => {
@@ -450,6 +468,7 @@ export function grantAgentAdapterCodexExec(
       apiKey: profile.apiKey,
       credentialVersion,
       loopback: url.protocol === 'http:',
+      proxyEnv: codexAccountProxyEnvironment(profile.envVars, url.protocol === 'http:'),
     };
   };
   // Native OAuth shares the account's history. Only resume IDs observed for this saved member,
@@ -516,7 +535,12 @@ export function grantAgentAdapterCodexExec(
   const session = sessions?.get(key);
   if (!session || (scope.nativeSessionId !== undefined && !nativeId.test(scope.nativeSessionId))) return;
   let launched = false;
-  const run = createAgentAdapterNativeProcess(async ({ hostSessionId, args, stdin }) => {
+  let readNativeUsage: Awaited<ReturnType<typeof captureCodexCliContext>>;
+  let servedModel: ReturnType<typeof createCodexServedModelTracker> | undefined;
+  const approveLaunch = async (
+    { hostSessionId, args, stdin }: Parameters<NonNullable<AgentAdapterNativeRuntime['run']>>[0],
+    stageImageArgs: () => Promise<string[]>,
+  ) => {
     const prefix = scope.nativeSessionId ? ['exec', 'resume', scope.nativeSessionId] : ['exec'];
     const instructions = `developer_instructions=${JSON.stringify(scope.instructions)}`;
     const expected = [
@@ -538,7 +562,7 @@ export function grantAgentAdapterCodexExec(
     )
       throw new Error('Codex process request is outside the Host grant');
     launched = true;
-    const { authKind, launch, baseUrl, apiKey, credentialVersion, loopback, workspaceId } = readAccount();
+    const { authKind, launch, baseUrl, apiKey, credentialVersion, loopback, proxyEnv, workspaceId } = readAccount();
     const home =
       authKind === 'api_key' && baseUrl && launch
         ? resolveCodexApiExecutionHome(launch, baseUrl, cwd, {})
@@ -551,6 +575,7 @@ export function grantAgentAdapterCodexExec(
     if (!command) throw new Error('Codex executable is unavailable');
 
     const readOnly = session.firstPartyCli ? options.toolExecutionPolicy?.mode === 'read_only' : true;
+    const imageArgs = await stageImageArgs();
     const sandboxMode = readOnly ? 'read-only' : (options.codexLaunchPolicy?.sandboxMode ?? 'danger-full-access');
     const approvalPolicy = readOnly ? 'never' : (options.codexLaunchPolicy?.approvalPolicy ?? 'never');
     const codexMcp =
@@ -582,6 +607,8 @@ export function grantAgentAdapterCodexExec(
                 'hooks',
                 '--disable',
                 'plugins',
+                '--disable',
+                'apps',
                 '-c',
                 'sandbox_mode="read-only"',
                 '-c',
@@ -598,6 +625,7 @@ export function grantAgentAdapterCodexExec(
                 `sandbox_mode=${JSON.stringify(sandboxMode)}`,
                 '-c',
                 `approval_policy=${JSON.stringify(approvalPolicy)}`,
+                ...CODEX_DESKTOP_ISOLATION_ARGS,
                 ...codexMcp.args,
               ]),
           '-c',
@@ -645,6 +673,7 @@ export function grantAgentAdapterCodexExec(
                 ]
               : []),
           ...(model ? (authKind === 'api_key' ? ['-c', `model=${JSON.stringify(model)}`] : ['--model', model]) : []),
+          ...imageArgs,
           '--',
           '-',
         ]
@@ -736,7 +765,7 @@ export function grantAgentAdapterCodexExec(
       ...(authKind !== 'api_key' && process.env.ProgramData ? { ProgramData: process.env.ProgramData } : {}),
       ...(authKind === 'native' && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
       ...codexMcp.bearerEnv,
-      ...(loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
+      ...proxyEnv,
     };
     const env = launch
       ? finalizeCodexAccountEnvironment(launch, {
@@ -764,43 +793,160 @@ export function grantAgentAdapterCodexExec(
         : { finalSurface: 'unknown' },
       providerNativeVisibility: 'unknown',
     });
+    // Custom gateways own their telemetry and must never enter OpenAI trace attribution.
+    if (
+      session.firstPartyCli &&
+      scope.recordNativeServedModel &&
+      authKind !== 'api_key' &&
+      options.codexLaunchPolicy?.servedModelObservation !== 'off'
+    ) {
+      const codexHome = env.CODEX_HOME || join(env.HOME ?? homedir(), '.codex');
+      try {
+        const config = readCodexLaunchProjection(codexHome, cwd, hostArgs).config;
+        if (
+          (config.model_provider === undefined || config.model_provider === 'openai') &&
+          config.openai_base_url === undefined &&
+          config.chatgpt_base_url === undefined
+        )
+          servedModel = createCodexServedModelTracker();
+      } catch {
+        // An incomplete endpoint projection cannot opt a native launch into trace logging.
+      }
+    }
+    if (session.firstPartyCli && scope.recordNativeUsage) {
+      const codexHome = env.CODEX_HOME || join(env.HOME ?? homedir(), '.codex');
+      readNativeUsage = await captureCodexCliContext(join(codexHome, 'sessions'), scope.nativeSessionId, stdin);
+    }
     return {
       command,
       cwd,
-      env,
+      env: servedModel ? { ...env, RUST_LOG: mergeRustLogDirective(undefined) } : env,
       args: hostArgs,
       stdinInput: stdin,
+      ...(servedModel ? { onStderrLine: servedModel.onStderrLine, retainStderrLine: retainCodexDiagnosticLine } : {}),
       invocationId: options.invocationId,
       onFailure: scope.recordNativeExitDetail,
+      onLivenessWarning: scope.recordNativeLivenessWarning,
+      ...(options.parentSpan ? { parentSpan: options.parentSpan } : {}),
+      ...(options.livenessProbe
+        ? { livenessProbe: { ...options.livenessProbe, stallTerminationMode: 'interrupt-first' as const } }
+        : {}),
       async assertLaunchCurrent() {
         request.activationSignal.throwIfAborted();
         const current = readAccount();
         if (current.credentialVersion !== credentialVersion || codexCanonicalPath(scope.cwd, scope.cwd) !== cwd)
           throw new Error('Codex execution account or workspace changed');
+        if (!sameCodexAccountProxyEnvironment(current.proxyEnv, proxyEnv))
+          throw new Error('Codex selected account proxy configuration changed');
       },
     };
-  });
+  };
+  const windowsScope = windowsProviderHostScopeFor(options.invocationId);
   return {
     async run(input, signal) {
       const lifetime = AbortSignal.any([signal, request.activationSignal]);
-      const stream = await run(input, lifetime);
-      if (session.authKind !== 'oauth' || scope.nativeSessionId) return stream;
-      return (async function* () {
+      const images = admitsImages ? options.contentBlocks?.filter((block) => block.type === 'image') : undefined;
+      const rememberOAuthBinding = session.authKind === 'oauth' && !scope.nativeSessionId;
+      const semanticCompletion = session.firstPartyCli ? new AbortController() : undefined;
+      const launch = (stageImageArgs: () => Promise<string[]>) =>
+        createAgentAdapterNativeProcess(async (request) => ({
+          ...(await approveLaunch(request, stageImageArgs)),
+          semanticCompletionSignal: semanticCompletion?.signal,
+        }))(input, lifetime);
+      const observeNativeRun = async function* (
+        stream: Awaited<ReturnType<NonNullable<AgentAdapterNativeRuntime['run']>>>,
+      ) {
+        let acceptedSession: string | undefined;
+        let active = false;
+        let completed = false;
+        let ambiguous = false;
+        let stdoutTurnId: string | undefined;
         for await (const frame of stream) {
           if (frame.kind === 'record' && !lifetime.aborted) {
-            const event = frame.value as { type?: string; thread_id?: string } | null;
+            const event = frame.value as { type?: string; thread_id?: string; turn_id?: string } | null;
             if (
               event?.type === 'thread.started' &&
               typeof event.thread_id === 'string' &&
               nativeId.test(event.thread_id)
             ) {
-              await mkdir(bindingsRoot, { recursive: true, mode: 0o700 });
-              await writeFile(bindingPath(session.credentialVersion, event.thread_id), '', { mode: 0o600 });
+              if (rememberOAuthBinding) {
+                await mkdir(bindingsRoot, { recursive: true, mode: 0o700 });
+                await writeFile(bindingPath(session.credentialVersion, event.thread_id), '', { mode: 0o600 });
+              }
+              ambiguous ||=
+                acceptedSession !== undefined ||
+                (scope.nativeSessionId !== undefined && scope.nativeSessionId !== event.thread_id);
+              acceptedSession = event.thread_id;
+            } else if (event?.type === 'turn.started') {
+              ambiguous ||= active || completed || !acceptedSession;
+              active = true;
+              if (typeof event.turn_id === 'string' && event.turn_id) stdoutTurnId = event.turn_id;
+            } else if (event?.type === 'turn.completed') {
+              ambiguous ||=
+                !active ||
+                completed ||
+                (event.thread_id !== undefined && event.thread_id !== acceptedSession) ||
+                (stdoutTurnId !== undefined && event.turn_id !== undefined && event.turn_id !== stdoutTurnId);
+              completed = true;
+              // Let the shared process drain reap a CLI that stays alive after its own accepted terminal.
+              if (!ambiguous) semanticCompletion?.abort();
+            } else if (event?.type === 'turn.failed') {
+              ambiguous = true;
+            }
+          }
+          if (
+            frame.kind === 'exit' &&
+            frame.code === 0 &&
+            acceptedSession &&
+            completed &&
+            !ambiguous &&
+            !lifetime.aborted
+          ) {
+            const usage = await readNativeUsage?.(acceptedSession, Date.now(), stdoutTurnId).catch(() => undefined);
+            if (usage && !lifetime.aborted) scope.recordNativeUsage?.(usage);
+            const latest = servedModel?.latest();
+            const facts = servedModel?.snapshot();
+            if (
+              facts &&
+              latest &&
+              !lifetime.aborted &&
+              (!latest.promptCacheKey || latest.promptCacheKey === acceptedSession)
+            ) {
+              scope.recordNativeServedModel?.({ ...facts, carrier: 'exec', eventType: latest.eventType });
             }
           }
           yield frame;
         }
-      })();
+      };
+      const stream = await launchWithVerifiedMessageImages(
+        {
+          images,
+          signal: lifetime,
+          uploadDir: options.uploadDir,
+          resolveTrustedImagePath: options.resolveTrustedImagePath,
+          onRejected: scope.recordNativeLaunchRejected,
+          createDirectory: () => mkdtemp(join(tmpdir(), 'codex-cli-image-input-')),
+          validate(images) {
+            if (images.some(({ mimeType }) => mimeType === 'image/svg+xml')) {
+              throw new VerifiedMessageImageError('image_input_invalid', 'Codex CLI 图片需为 PNG/JPEG/GIF/WebP 格式。');
+            }
+          },
+        },
+        async (stageImages) => {
+          const stream = await launch(async () =>
+            stageImages ? (await stageImages()).paths.flatMap((path) => ['--image', path]) : [],
+          );
+          return semanticCompletion || rememberOAuthBinding || readNativeUsage || servedModel
+            ? observeNativeRun(stream)
+            : stream;
+        },
+      );
+      return windowsScope
+        ? {
+            [Symbol.asyncIterator]: () =>
+              bindWindowsProviderHostScope(() => stream[Symbol.asyncIterator](), windowsScope),
+          }
+        : stream;
     },
   };
 }

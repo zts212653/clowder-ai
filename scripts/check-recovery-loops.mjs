@@ -12,7 +12,7 @@ function readSources(directory) {
   });
 }
 const registry = JSON.parse(readFileSync(join(root, 'packages/api/src/infrastructure/recovery/registry.json'), 'utf8'));
-const sourceRoots = ['packages/api/src', 'packages/agent-access-plugin/src'];
+const sourceRoots = ['packages/api/src'];
 const result = inspectRecoveryLoops(
   new Map(sourceRoots.flatMap((directory) => readSources(join(root, directory)))),
   registry.loops,

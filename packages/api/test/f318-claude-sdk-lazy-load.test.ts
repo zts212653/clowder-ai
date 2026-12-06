@@ -4,12 +4,17 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { ClaudeSdkQueryFn } from '../src/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
-import { loadClaudeSdkQuery } from '../src/domains/cats/services/agents/providers/claude-sdk-query.js';
+import {
+  type ClaudeSdkQueryFn,
+  loadClaudeSdkQuery,
+} from '../src/domains/cats/services/agents/providers/claude-sdk-query.js';
 
-test('importing and constructing the SDK carrier does not load the unused SDK runtime', () => {
+test('importing the Host SDK transport, catalog and history does not load the unused SDK runtime', () => {
   const root = mkdtempSync(join(tmpdir(), 'sdk-lazy-import-'));
-  const entry = new URL('../src/domains/cats/services/agents/providers/ClaudeSdkAgentService.ts', import.meta.url).href;
+  const entry = new URL(
+    '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.ts',
+    import.meta.url,
+  ).href;
   const catalog = new URL('../src/routes/runtime-catalog-probe.ts', import.meta.url).href;
   const history = new URL('../src/domains/cats/services/session/import/LocalSessionInspection.ts', import.meta.url)
     .href;
@@ -20,26 +25,10 @@ test('importing and constructing the SDK carrier does not load the unused SDK ru
       return next(url, context);
     }});
     try {
-      const {claudeSdkRuntimeFixture} = await import(${JSON.stringify(new URL('./helpers/claude-sdk-runtime-fixture.js', import.meta.url).href)});
-      const {ClaudeSdkAgentService} = await import(${JSON.stringify(entry)});
+      const {createClaudeSdkTransport} = await import(${JSON.stringify(entry)});
       await import(${JSON.stringify(catalog)});
       await import(${JSON.stringify(history)});
-      const service = new ClaudeSdkAgentService({ runtimeResolver: claudeSdkRuntimeFixture,model:'fixture',mcpServerPath:''});
-      if (service.contextCapability().carrier !== 'agent_sdk') throw new Error('Carrier identity changed');
-      let closed = 0;
-      const injected = new ClaudeSdkAgentService({ runtimeResolver: claudeSdkRuntimeFixture,model:'fixture',mcpServerPath:'',l0CompilerFn:async ()=>'fixture identity',queryFn:({prompt})=>({
-        async *[Symbol.asyncIterator]() {
-          const first = await prompt[Symbol.asyncIterator]().next();
-          yield {type:'system',subtype:'init',session_id:'fixture'};
-          yield {type:'system',subtype:'session_state_changed',state:'running',session_id:'fixture'};
-          yield {type:'assistant',message:{id:'fixture',role:'assistant',content:[{type:'text',text:'injected-query-used'}]}};
-          yield {type:'result',subtype:'success',session_id:'fixture',is_error:false,user_message_uuids:[first.value.uuid],queued_turn_count:0};
-          yield {type:'system',subtype:'session_state_changed',state:'idle',session_id:'fixture'};
-        },close(){closed++;}
-      })});
-      const events=[];
-      for await(const event of injected.invoke('fixture',{toolExecutionPolicy:{mode:'read_only'}})) events.push(event);
-      if(events.some(event=>event.type==='error') || !events.some(event=>event.content==='injected-query-used') || closed!==1) throw new Error('Injected query/cleanup contract changed: '+JSON.stringify({events,closed}));
+      if (typeof createClaudeSdkTransport() !== 'function') throw new Error('Host SDK registration unavailable');
       console.log('unused-sdk-not-loaded');
     } finally { hooks.deregister(); }
   `;

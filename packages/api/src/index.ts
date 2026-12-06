@@ -3799,6 +3799,7 @@ async function initializeApi(
   await app.register(quotaRoutes, {
     ...(routingContextRuntime ? { routingQuotaObserver: routingContextRuntime.quotaSignalAdapter } : {}),
     routingOwnerId: privateUserId,
+    codexQuotaAccess: () => pluginRuntime.agentAdaptersV2,
   });
   // F128: Daily token usage aggregation
   // F300: the cat's own coordinates, from the same source the UI reads.

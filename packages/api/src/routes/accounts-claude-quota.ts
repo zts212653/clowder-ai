@@ -1,33 +1,59 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
-import { sampleClaudeQuota } from '../config/claude-quota-sampler.js';
+import { hasClaudeQuotaEndpointOverride } from '../config/claude-quota-identity.js';
 import { readClaudeQuota, recordClaudeQuota } from '../config/claude-quota-store.js';
+import { createClaudeQuotaTerminal } from '../config/claude-quota-terminal.js';
 import { claudeExecutionAccountSnapshot } from '../config/claude-token-account.js';
+import type { AgentQuotaAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { claudeAdapter } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
 
 const querySchema = z.object({ projectPath: z.string().optional() }).strict();
 
 /** Explicit sampling uses only the official CLI's inference response; never the OAuth usage API. */
-export async function queryClaudeAccountQuota(root: string, ref: string, sample = sampleClaudeQuota) {
+export async function queryClaudeAccountQuota(root: string, ref: string, quotaAccess?: AgentQuotaAccess) {
   const profile = resolveByAccountRef(root, ref);
-  if (!profile || profile.client !== 'anthropic' || profile.authType !== 'oauth' || profile.baseUrl)
+  if (
+    !profile ||
+    profile.client !== 'anthropic' ||
+    profile.authType !== 'oauth' ||
+    hasClaudeQuotaEndpointOverride(profile)
+  )
     throw new Error('claude_quota_account_required');
   const account = claudeExecutionAccountSnapshot(profile);
-  if (!account.credentialVersion) throw new Error('claude_quota_owner_unknown');
+  const { accountRevision, credentialVersion } = account;
+  if (!credentialVersion) throw new Error('claude_quota_owner_unknown');
+  const adapter = await quotaAccess?.quotaAdapter(claudeAdapter);
+  if (!quotaAccess || !adapter) throw new Error('claude_quota_adapter_unavailable');
+  const scope = { projectRoot: root, accountRef: ref, accountRevision, credentialVersion };
   for (const requestedModel of ['haiku', 'fable'] as const) {
-    const { model, windows } = await sample(profile, requestedModel);
-    for (const reading of windows) {
-      if (!recordClaudeQuota({ root, account, model, windows: reading, observedAt: Date.now() }))
-        throw new Error('claude_quota_credential_changed');
-    }
+    const { observation } = await quotaAccess.quota(adapter.ref, {
+      account: { ...scope, quotaTerminal: createClaudeQuotaTerminal(scope, requestedModel) },
+      catalog: adapter.catalog,
+      quotaTimeoutMs: 47_000,
+    });
+    if (!('windowsById' in observation)) throw new Error('claude_quota_reading_unavailable');
+    const { model, observedAt, windowsById } = observation;
+    const windows = Object.fromEntries(
+      Object.entries(windowsById).map(([window, { used, resetsAtEpochSeconds, status }]) => [
+        window,
+        {
+          ...(used === undefined ? {} : { utilization: used }),
+          ...(resetsAtEpochSeconds === undefined ? {} : { resetsAt: resetsAtEpochSeconds }),
+          ...(status === undefined ? {} : { status }),
+        },
+      ]),
+    );
+    if (!recordClaudeQuota({ root, account, model, windows, observedAt }))
+      throw new Error('claude_quota_credential_changed');
   }
   const quota = readClaudeQuota(root, ref, account.credentialVersion);
   return { accountRef: ref, claudeQuota: quota ? { samples: quota.samples } : undefined };
 }
 
-export function registerClaudeQuotaRoutes(app: FastifyInstance, sample = sampleClaudeQuota): void {
+export function registerClaudeQuotaRoutes(app: FastifyInstance, quotaAccess?: AgentQuotaAccess): void {
   const pending = new Map<string, ReturnType<typeof queryClaudeAccountQuota>>();
   app.post('/api/accounts/:profileId/claude/quota', async (request, reply) => {
     if (!resolveUserId(request)) return reply.code(401).send({ error: 'Identity required' });
@@ -40,7 +66,7 @@ export function registerClaudeQuotaRoutes(app: FastifyInstance, sample = sampleC
     try {
       let query = pending.get(key);
       if (!query) {
-        query = queryClaudeAccountQuota(root, profileId, sample);
+        query = queryClaudeAccountQuota(root, profileId, quotaAccess);
         pending.set(key, query);
       }
       try {

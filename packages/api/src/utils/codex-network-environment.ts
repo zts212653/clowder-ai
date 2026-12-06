@@ -5,6 +5,44 @@ import { readWindowsSystemProxy, type WindowsSystemProxy } from './windows-syste
 
 const log = createModuleLogger('codex-network');
 
+const proxyEnvKeys = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'] as const;
+
+function mergeProxyExceptions(exceptions: readonly string[]) {
+  return [
+    ...new Map([...exceptions, 'localhost', '127.0.0.1', '::1'].map((entry) => [entry.toLowerCase(), entry])).values(),
+  ].join(',');
+}
+
+/** Keep network settings from the selected, revalidated account. Callback data carries no routing authority. */
+export function codexAccountProxyEnvironment(env: Readonly<Record<string, string>> = {}, loopback = false) {
+  const names = Object.keys(env).sort();
+  const selected = Object.fromEntries(
+    proxyEnvKeys.flatMap((key) => {
+      const alias = names.find((name) => name.toUpperCase() === key);
+      const value = env[key] ?? env[key.toLowerCase()] ?? (alias === undefined ? undefined : env[alias]);
+      return value === undefined ? [] : [[key, value] as const];
+    }),
+  );
+  const exceptions = names
+    .filter((name) => name.toUpperCase() === 'NO_PROXY')
+    .flatMap((name) => env[name].split(','))
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+    .sort();
+  if (loopback || exceptions.length || Object.values(selected).some(Boolean)) {
+    selected.NO_PROXY = mergeProxyExceptions(exceptions);
+    if (process.platform !== 'win32') selected.no_proxy = selected.NO_PROXY;
+  }
+  return selected;
+}
+
+export function sameCodexAccountProxyEnvironment(
+  first: Readonly<Record<string, string>> | undefined,
+  second: Readonly<Record<string, string>> | undefined,
+) {
+  return [...proxyEnvKeys, 'NO_PROXY'].every((key) => first?.[key] === second?.[key]);
+}
+
 /** Pure projection of an already composed child environment; no provider/config authority. */
 export function deriveCodexNetworkEnvironment(
   input: Readonly<NodeJS.ProcessEnv>,
@@ -34,11 +72,8 @@ export function deriveCodexNetworkEnvironment(
     if (exceptions.some((entry) => isIP(entry) !== 4 && entry !== '::1' && entry.toLowerCase() !== 'localhost'))
       return { env: { ...input }, diagnostic: 'windows_proxy_override_unsupported' };
   }
-  const merged = [
-    ...new Map([...exceptions, 'localhost', '127.0.0.1', '::1'].map((entry) => [entry.toLowerCase(), entry])).values(),
-  ];
   const env = Object.fromEntries(Object.entries(input).filter(([key]) => key.toUpperCase() !== 'NO_PROXY'));
-  env.NO_PROXY = merged.join(',');
+  env.NO_PROXY = mergeProxyExceptions(exceptions);
   if (platform !== 'win32') env.no_proxy = env.NO_PROXY;
   return { env, diagnostic: existing.length ? 'environment_exceptions' : 'loopback_added' };
 }

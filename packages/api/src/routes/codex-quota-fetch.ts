@@ -77,3 +77,21 @@ export const fetchCodexQuota: typeof fetch = async (input, init = {}) => {
     agent.destroy();
   }
 };
+
+/** Credentials are attached only to the Host's fixed usage GET. */
+export function readCodexWhamUsage(
+  credentials: { accessToken: string; accountId?: string },
+  signal: AbortSignal,
+  fetcher: typeof fetch = fetchCodexQuota,
+) {
+  return fetcher(CODEX_USAGE_URL, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${credentials.accessToken}`,
+      Accept: 'application/json',
+      ...(credentials.accountId ? { 'ChatGPT-Account-Id': credentials.accountId } : {}),
+    },
+    redirect: 'error',
+    signal,
+  });
+}

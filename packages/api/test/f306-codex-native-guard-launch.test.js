@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 const guardLaunchModule = import('../dist/domains/cats/services/agents/providers/CodexNativeEffectGuard.js');
-const serviceModule = import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');
+const launchProjection = import('../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js');
 
 const appServerArgs = import('../dist/domains/cats/services/agents/providers/codex-app-server-args.js');
 
@@ -34,8 +34,8 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
     assert.ok(appServer.some((value) => value.startsWith('hooks=')));
   });
 
-  test('recognizes every user override spelling that could disable or replace the guard', async () => {
-    const { stripReservedCodexSystemConfigs } = await serviceModule;
+  test('every CLI override spelling falls outside the official Codex App Server Host projection', async () => {
+    const { projectNativeLaunch } = await launchProjection;
     const unsafe = [
       '--config',
       'hooks={}',
@@ -52,9 +52,14 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
       '--config',
       'model_verbosity="high"',
     ];
-    const filtered = stripReservedCodexSystemConfigs(unsafe, 'codex-sol');
-
-    assert.deepEqual(filtered, ['--config', 'model_verbosity="high"']);
+    const options = {
+      executionPreferences: { clientId: 'openai' },
+      codexOrdinaryNativeProfile: { captured: true },
+    };
+    assert.equal(projectNativeLaunch('codex-sol', options).unsupportedFeatures, false);
+    for (const arg of unsafe) {
+      assert.equal(projectNativeLaunch('codex-sol', { ...options, cliConfigArgs: [arg] }).unsupportedFeatures, true);
+    }
   });
 
   test('final checks migrate only this guard Bash matcher with event-specific trust', async () => {

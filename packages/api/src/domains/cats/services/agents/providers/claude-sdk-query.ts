@@ -1,4 +1,9 @@
-import type { ClaudeSdkQueryFn } from './ClaudeSdkAgentService.js';
+import type { Options as ClaudeSdkOptions, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+
+export type ClaudeSdkQueryFn = (params: {
+  prompt: AsyncIterable<SDKUserMessage>;
+  options: ClaudeSdkOptions;
+}) => AsyncIterable<unknown> & { close(): void; interrupt?(): Promise<unknown> };
 
 /** Keep the SDK/native binding outside API startup when this carrier is unused.
  * ESM owns module caching; no parallel service or query lifecycle is introduced.

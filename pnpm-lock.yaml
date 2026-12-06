@@ -39,31 +39,6 @@ importers:
         specifier: ^2.8.1
         version: 2.8.2
 
-  packages/agent-access-plugin:
-    dependencies:
-      '@cat-cafe/shared':
-        specifier: workspace:*
-        version: link:../shared
-      '@clowder-ai/agent-contract':
-        specifier: workspace:*
-        version: link:../agent-contract
-      smol-toml:
-        specifier: ^1.6.0
-        version: 1.6.0
-      yaml:
-        specifier: ^2.8.1
-        version: 2.8.2
-      zod:
-        specifier: ^3.22.0
-        version: 3.25.76
-    devDependencies:
-      '@types/node':
-        specifier: ^20.11.0
-        version: 20.19.31
-      typescript:
-        specifier: ^5.3.3
-        version: 5.9.3
-
   packages/agent-contract:
     dependencies:
       '@cat-cafe/shared':
@@ -88,9 +63,6 @@ importers:
       '@cat-cafe/shared':
         specifier: workspace:*
         version: link:../shared
-      '@clowder-ai/agent-access':
-        specifier: workspace:*
-        version: link:../agent-access-plugin
       '@clowder-ai/agent-contract':
         specifier: workspace:*
         version: link:../agent-contract

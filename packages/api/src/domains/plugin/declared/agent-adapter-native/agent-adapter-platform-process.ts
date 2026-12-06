@@ -2,6 +2,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, lstatSync, realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
@@ -11,8 +12,10 @@ import {
   type CliExecutionOwnerRef,
   resolveCatCafeDataRoot,
 } from '../../../../utils/cli-process-ownership.js';
+import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../utils/cli-supervised-process.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
+import { createStderrTail } from '../../../../utils/stderr-tail.js';
 import type {
   WindowsProviderHost,
   WindowsProviderHostScope,
@@ -52,17 +55,44 @@ export function isPrivateDirectorySecure(directories: readonly string[]): boolea
   });
 }
 
-export async function probeCliVersion(command: string, signal: AbortSignal): Promise<string | undefined> {
+const versionProbeSystemKeys = [
+  'PATH',
+  'PATHEXT',
+  'SystemRoot',
+  'WINDIR',
+  'ComSpec',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+];
+
+export async function probeCliVersion(
+  command: string,
+  signal: AbortSignal,
+  parseVersion: (banner: string) => string | undefined = (banner) =>
+    banner.match(/\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)\b/)?.[1],
+  { isolatedEnv = false }: { isolatedEnv?: boolean } = {},
+): Promise<string | undefined> {
   try {
     const { stdout, stderr } = await execFileAsync(command, ['--version'], {
       encoding: 'utf8',
       timeout: 8_000,
       maxBuffer: 16 * 1024,
       signal,
+      ...(isolatedEnv
+        ? {
+            env: buildChildEnv(
+              Object.fromEntries(versionProbeSystemKeys.map((key) => [key, process.env[key] ?? null])),
+              {
+                inheritParentEnv: false,
+              },
+            ),
+          }
+        : {}),
     });
-    const combined = `${stdout ?? ''}\n${stderr ?? ''}`;
-    const match = combined.match(/\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)\b/);
-    return match?.[1];
+    return parseVersion(`${stdout ?? ''}\n${stderr ?? ''}`);
   } catch {
     signal.throwIfAborted();
     return undefined;
@@ -75,6 +105,7 @@ export function launchPlatformAgentAdapterProcess(
   options: {
     onFailure?: (detail: { code?: string; message: string }) => void;
     enforceJobAbsent?: boolean;
+    observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
   } = {},
 ): AgentAdapterProcess {
   const child = host.launch(plan);
@@ -83,17 +114,34 @@ export function launchPlatformAgentAdapterProcess(
   const { stdout, stderr, stdin } = child;
   if (!stdout || !stderr || !stdin) throw new HostProviderLaunchRejected('Native provider has no stdio');
 
-  let forwardedStderr: PassThrough | undefined;
+  const trace = options.observeStderr;
+  const forwardedStderr = options.onFailure || trace ? new PassThrough() : undefined;
   let stderrTail = '';
-  if (options.onFailure) {
-    forwardedStderr = new PassThrough();
-    stderr.on('data', (chunk: Buffer | string) => {
-      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      stderrTail = (stderrTail + text).slice(-STDERR_TAP_MAX_CHARS);
-      forwardedStderr?.write(chunk);
+  if (forwardedStderr) {
+    const decoder = new StringDecoder();
+    const diagnostics = createStderrTail({
+      maxChars: STDERR_TAP_MAX_CHARS,
+      onLine(line) {
+        trace?.onLine(line);
+        if (trace && !trace.retainLine(line)) return;
+        if (trace) forwardedStderr.write(`${line}\n`);
+        if (options.onFailure) {
+          // Sanitize each whole line before applying the retained tail limit.
+          stderrTail = `${stderrTail}${sanitizeCliStderr(line)}\n`.slice(-STDERR_TAP_MAX_CHARS);
+        }
+      },
+      retainLine: () => false,
     });
-    stderr.once('end', () => forwardedStderr?.end());
-    stderr.once('error', (err) => forwardedStderr?.destroy(err));
+    stderr.on('data', (chunk: Buffer | string) => {
+      diagnostics.append(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+      if (!trace) forwardedStderr.write(chunk);
+    });
+    stderr.once('end', () => {
+      diagnostics.append(decoder.end());
+      diagnostics.flush();
+      forwardedStderr.end();
+    });
+    stderr.once('error', (err) => forwardedStderr.destroy(err));
   }
 
   const exitWithFailureHook = (async function* () {

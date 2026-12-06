@@ -258,7 +258,7 @@ export function freezeExecutionAccountBinding(input: {
         : resolvedAccount
           ? providerProfileAccountSnapshot(provider!, resolvedAccount)
           : undefined;
-  if (agyAdapter && resolvedAccount?.agy) {
+  if (resolvedAccount?.agy && (agyAdapter || (provider === 'google' && catConfig?.carrier === 'cli'))) {
     const owner = resolveAgyFileAccountOwner(resolvedAccount, resolvedAccount.agy.credentialHome);
     if (!owner?.snapshot.credentialVersion) throw new Error('受管 AGY OAuth 账号未登录。');
     executionAccount = owner.snapshot;

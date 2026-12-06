@@ -1,4 +1,5 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
+import type { AgentAccessKimiLaunch } from '@clowder-ai/agent-contract';
 import { stringify } from 'yaml';
 /**
  * F203 Phase J — kimi-code native L0 channel.
@@ -149,4 +150,41 @@ export function stripReservedKimiSystemArgs(userParts: readonly string[]): strin
     out.push(part);
   }
   return out;
+}
+
+export function buildKimiLaunchArguments(input: AgentAccessKimiLaunch) {
+  const args: string[] = ['--output-format', 'stream-json'];
+  if (input.skillsDirectory) args.push('--skills-dir', input.skillsDirectory);
+  const managedArgvFlags: string[] = [];
+  if (input.resumeSessionId) args.push('--session', input.resumeSessionId);
+  for (const dir of input.imageAccessDirs) args.push('--add-dir', dir);
+  if (input.model) {
+    args.push('--model', input.model);
+  }
+  if (input.agentFile) {
+    args.push('--agent-file', input.agentFile);
+    managedArgvFlags.push('--agent-file');
+  }
+  args.push('-p', input.prompt);
+
+  // User-defined CLI args from the member editor (#567).
+  // `--agent-file` / `--agent` are reserved (they carry the compression-immune
+  // L0) and stripped from user parts before the dedup pass.
+  const userParts = stripReservedKimiSystemArgs(input.cliConfigArgs?.flatMap((arg) => arg.trim().split(/\s+/)) ?? []);
+  if (userParts.length > 0) {
+    const accumulativeFlags = new Set(['--add-dir']);
+    const userFlags = new Set(userParts.filter((p) => p.startsWith('-')));
+    const deduped: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i].startsWith('-') && userFlags.has(args[i]) && !accumulativeFlags.has(args[i])) {
+        if (i + 1 < args.length && !args[i + 1].startsWith('-')) i++;
+        continue;
+      }
+      deduped.push(args[i]);
+    }
+    args.length = 0;
+    args.push(...deduped, ...userParts);
+  }
+
+  return { args, managedArgvFlags };
 }

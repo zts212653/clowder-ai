@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -334,6 +335,28 @@ test(
     assert.doesNotMatch(JSON.stringify(receipt.args), /test-scoped-api|fixture-callback|test-tool-token/);
     await assert.rejects(access(receipt.home), { code: 'ENOENT' });
     await assert.rejects(run(plan, t.signal), /outside the Host grant/);
+
+    if (windowsScope) {
+      // Even after admission, a widened workspace must never launch another provider process.
+      await rm(receiptFile);
+      const widened = await start({
+        ...hostOptions,
+        async beforeProviderLaunch() {
+          execFileSync('icacls.exe', [workspace, '/grant:r', '*S-1-1-0:(OI)(CI)R'], {
+            windowsHide: true,
+            timeout: 10_000,
+          });
+          return { requestGenerationId: 'fixture-acl-widened', generationOrdinal: 1, sessionId: invocationId };
+        },
+      });
+      assert.ok(widened);
+      await assert.rejects(
+        async () => Array.fromAsync(await widened(plan, t.signal)),
+        /plugin_native_workspace_changed/,
+      );
+      await assert.rejects(access(receiptFile), { code: 'ENOENT' });
+      hardenWin32PrivateDirectoryAcl(workspace);
+    }
 
     writeCredential(accountRef, { apiKey: 'fixture-rotated' }, root);
     const changedAccount = await start();

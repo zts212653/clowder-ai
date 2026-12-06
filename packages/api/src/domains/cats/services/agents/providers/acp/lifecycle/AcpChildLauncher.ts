@@ -1,19 +1,18 @@
 import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
-import {
-  ACP_CHILD_SHUTDOWN_GRACE_MS,
-  type AcpChildConnection,
-  type AcpClientConfig,
-  buildAcpSpawnLogFields,
-  NATIVE_HOME_ENV_KEYS,
-  AcpClient as ProtocolAcpClient,
-} from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import { createModuleLogger } from '../../../../../../../infrastructure/logger.js';
 import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../../../utils/cli-supervised-process.js';
+import {
+  ACP_CHILD_SHUTDOWN_GRACE_MS,
+  type AcpChildConnection,
+  type AcpClientConfig,
+  buildAcpSpawnLogFields,
+  AcpClient as ProtocolAcpClient,
+} from '../AcpClient.js';
 import { shutdownAcpChild } from './acp-child-shutdown.js';
 import { createAcpWireRedactor } from './acp-wire-redaction.js';
 
@@ -118,7 +117,6 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
     },
     shutdown: (graceMs, endStdin) => shutdownAcpChild(child, graceMs, endStdin),
   };
-  const nativeHomes = Object.fromEntries(NATIVE_HOME_ENV_KEYS.map((key) => [key, childEnv[key]]));
   return {
     child: connection,
     writeLine: (line: string) =>
@@ -133,7 +131,7 @@ export function launchAcpChild(config: AcpClientConfig, captureCwdIdentity: () =
         }
         child.stdin.write(line, (error) => (error ? reject(error) : resolve()));
       }),
-    childEnv: nativeHomes,
+    childEnv,
     wireRedactor: createAcpWireRedactor(config.preparedEnv ?? config.env ?? {}),
     spawnLog: buildAcpSpawnLogFields({
       command: providerCommand,
@@ -150,6 +148,6 @@ type AcpChildLauncher = (config: AcpClientConfig, captureCwd: () => void) => Acp
 
 export class AgentAdapterAcpClient extends ProtocolAcpClient {
   constructor(config: AcpClientConfig, launch: AcpChildLauncher = launchAcpChild) {
-    super(config, { launch, log });
+    super(config, launch);
   }
 }

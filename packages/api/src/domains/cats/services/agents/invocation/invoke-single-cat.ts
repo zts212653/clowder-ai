@@ -1797,6 +1797,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     freshnessCarrierCapability.carrier === 'kimi_stream_json' &&
     frozenExecutionBinding.implementation?.key === kimiAdapterRef &&
     !frozenExecutionBinding.registeredAcpLaunch;
+  const restoresRegisteredIdentityHistory =
+    !isScopedMember &&
+    !frozenExecutionBinding.registeredAcpLaunch &&
+    frozenExecutionBinding.executionPreferences?.carrier !== 'acp' &&
+    (isRegisteredKimiPrint || service.restoresHistoryOnIdentityChange === true);
   const deferKimiPromptCoverage = isRegisteredKimiPrint && Boolean(params.contextPromptFactory);
 
   // F247 KD-17: cloud-only cats skip provider CLI dispatch, but still own a
@@ -4064,7 +4069,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           previous?.status === 'sealed' &&
           Boolean(previous.cliSessionId) &&
           (previous.sealReason === 'manual' ||
-            (isRegisteredKimiPrint && previous.sealReason === 'native_binding_changed'));
+            (restoresRegisteredIdentityHistory && previous.sealReason === 'native_binding_changed'));
       }
       const projection = await params.contextPromptFactory({
         handshake: contextContinuityHandshake,
@@ -6645,7 +6650,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           (isMissingClaudeSessionError(msg.error) ||
             isSessionNotFoundDiagnostic(msg.metadata) ||
             (((msg.errorCode !== undefined && msg.errorCode === retryPolicy?.nativeResumeMismatchCode) ||
-              (isRegisteredKimiPrint && msg.errorCode === 'resume_requires_history')) &&
+              (restoresRegisteredIdentityHistory && msg.errorCode === 'resume_requires_history')) &&
               !attemptHasContentOutput &&
               deps.sessionChainStore &&
               deps.sessionSealer &&
@@ -7066,6 +7071,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
               sessionId: prior.id,
               sessionSeq: prior.seq + 1,
               reason: retryReason,
+              ...(replayNativeReplacementHistory ? { identityChanged: true } : {}),
             }),
           };
           for await (const out of streamProcessedOutputs(notice)) yield out;

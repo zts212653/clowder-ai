@@ -19,12 +19,8 @@ function matchCount(source, pattern) {
   return (source.match(new RegExp(pattern.source, 'g')) ?? []).length;
 }
 
-function directLaunchSiteCount(source, name) {
-  const rawCount = DIRECT_LAUNCH_PATTERNS.reduce((count, pattern) => count + matchCount(source, pattern), 0);
-  const nonRequestControlLaunches = name.endsWith('ClaudeBgCarrierService.ts')
-    ? matchCount(source, /this\.spawnFn\(this\.claudeCommand,\s*\['stop'/)
-    : 0;
-  return rawCount - nonRequestControlLaunches;
+function directLaunchSiteCount(source) {
+  return DIRECT_LAUNCH_PATTERNS.reduce((count, pattern) => count + matchCount(source, pattern), 0);
 }
 
 function walkTypeScriptFiles(directory) {
@@ -48,7 +44,7 @@ export function scanProviderRequestRecorderCoverage(repoRoot = DEFAULT_REPO_ROOT
     if (!IMPLEMENTER_PATTERN.test(source)) continue;
     const name = relative(repoRoot, file);
     implementers.push(name);
-    const launchSites = directLaunchSiteCount(source, name);
+    const launchSites = directLaunchSiteCount(source);
     const awaitedFences = matchCount(source, AWAITED_RECORDER_PATTERN);
     if (launchSites > awaitedFences) {
       issues.push(

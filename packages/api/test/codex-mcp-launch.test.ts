@@ -89,3 +89,33 @@ test('an unadmitted Codex MCP scope contributes no process configuration', async
     bearerEnv: {},
   });
 });
+
+test('ordinary MCP servers that normalize to the same name retain their own bearer token', async () => {
+  const callback = { CAT_CAFE_CAT_ID: 'codex' };
+  const allowedWorkspaceDirs = process.cwd();
+  const names = ['fixture-tool', 'fixture_tool'];
+  const servers = names.map((name) => ({
+    name,
+    transport: 'streamableHttp' as const,
+    url: 'http://127.0.0.1:9/' + name,
+    headers: { Authorization: 'Bearer synthetic-' + name },
+    enabled: true,
+    source: 'external' as const,
+    catCafe: false,
+    plugin: false,
+  }));
+  const plan = await buildCodexMcpLaunch(callback, allowedWorkspaceDirs, {
+    available: true,
+    resolved: true,
+    allowedWorkspaceDirs,
+    servers,
+  });
+  const rendered = codexConfigObjectFromArgs(plan.args).mcp_servers as Record<string, { bearer_token_env_var: string }>;
+  const variables = names.map((name) => rendered[name].bearer_token_env_var);
+  assert.notEqual(variables[0], variables[1]);
+  assert.deepEqual(
+    variables.map((name) => plan.bearerEnv[name]),
+    names.map((name) => 'synthetic-' + name),
+  );
+  assert.doesNotMatch(plan.args.join(' '), /synthetic-fixture[-_]tool/);
+});

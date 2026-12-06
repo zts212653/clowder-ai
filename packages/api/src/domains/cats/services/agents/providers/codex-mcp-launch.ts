@@ -76,6 +76,10 @@ export async function buildCodexMcpLaunch(
   privateServers?: Record<string, Record<string, unknown>>;
 }> {
   if (!callbackEnv) return { args: [], bearerEnv: {} };
+  if (callbackEnv.CAT_CAFE_CREDENTIAL_FILE) {
+    callbackEnv = { ...callbackEnv };
+    delete callbackEnv.CAT_CAFE_CALLBACK_TOKEN;
+  }
   const plan = frozenInput ?? (await captureCodexMcpInput(callbackEnv.CAT_CAFE_CAT_ID, workingDirectory));
   if (!plan.available) return { args: [], bearerEnv: {} };
   const bearerEnv: Record<string, string> = {};

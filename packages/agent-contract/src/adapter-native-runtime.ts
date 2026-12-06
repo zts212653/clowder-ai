@@ -158,6 +158,7 @@ export interface AgentAdapterNativeRuntime {
     sessionFingerprint?: string;
     scopedMcpServer?: string;
     allowTools?: boolean;
+    readOnly?: boolean;
     cwd?: string;
     configurationScope?: string;
   }>;

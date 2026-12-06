@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
+import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
@@ -66,7 +67,7 @@ import { ACP_METHODS } from './types.js';
 const log = createModuleLogger('acp-client');
 
 const IS_WINDOWS = process.platform === 'win32';
-const KILL_GRACE_MS = 3_000;
+export const ACP_CHILD_SHUTDOWN_GRACE_MS = 3_000;
 const PROVIDER_JOB_CLOSE_WAIT_MS = 10_000;
 export const ACP_PROMPT_TIMEOUT_MARGIN_MS = 60_000;
 const MIN_ACP_PROMPT_REQUEST_CEILING_MS = 3_600_000;
@@ -116,6 +117,8 @@ export interface AcpClientConfig {
   env?: Record<string, string>;
   /** Final private environment captured by the existing factory before admission. */
   preparedEnv?: Readonly<Record<string, string>>;
+  /** A connected provider may need time to exit after its stdin closes. */
+  stdinShutdownGraceMs?: number;
   /** Existing factory's selected executable/argv/shell, before platform supervisor wrapping. */
   preparedSpawn?: { readonly command: string; readonly args: readonly string[]; readonly shell?: string };
   /** Isolated subscription profiles must not inherit API keys or host credentials. */
@@ -136,6 +139,27 @@ export interface AcpClientConfig {
    */
   defaultPermissionDecision?: 'allow' | 'reject';
 }
+
+export interface AcpChildConnection {
+  readonly pid?: number;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
+  isWritable(): boolean;
+  isKilled(): boolean;
+  write(line: string): void;
+  onError(listener: (error: Error) => void): void;
+  onExit(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  shutdown(graceMs: number, endStdin: boolean): Promise<void>;
+}
+
+interface AcpChildLaunch {
+  child: AcpChildConnection;
+  childEnv: NodeJS.ProcessEnv;
+  spawnLog: AcpSpawnLogFields;
+  wireRedactor: ReturnType<typeof createAcpWireRedactor>;
+}
+
+type AcpChildLauncher = (config: AcpClientConfig, captureCwd: () => void) => AcpChildLaunch | Promise<AcpChildLaunch>;
 
 export interface AcpSpawnLogFields {
   command: string;
@@ -346,7 +370,7 @@ export class AcpClient {
    * blocks until the provider cooperates or the idle watchdog fires, leaving
    * the lease pinned for the full TTL.
    */
-  private readonly sessionCancelCallbacks = new Map<string, () => void>();
+  private readonly sessionCancelCallbacks = new Map<string, (queued: boolean) => void>();
   /**
    * #1186 P1: Track the pending request ID for each session's prompt so that
    * cancelSession() can settle (reject) the underlying sendRequest promise.
@@ -360,9 +384,13 @@ export class AcpClient {
   private _recentCapacitySignal: AcpCapacitySignal | null = null;
   /** #1203: Directory identity captured at spawn. */
   private readonly cwdIdentityTracker: AcpCwdIdentityTracker;
-  private readonly wireRedactor: ReturnType<typeof createAcpWireRedactor>;
+  private wireRedactor: ReturnType<typeof createAcpWireRedactor>;
+  private connection?: AcpChildConnection;
 
-  constructor(private readonly config: AcpClientConfig) {
+  constructor(
+    private readonly config: AcpClientConfig,
+    private readonly connect?: AcpChildLauncher,
+  ) {
     this.cwdIdentityTracker = new AcpCwdIdentityTracker(this.config.cwd);
     this.wireRedactor = createAcpWireRedactor({ ...process.env, ...config.preparedEnv, ...config.env });
   }
@@ -386,6 +414,20 @@ export class AcpClient {
   async initialize(startupSignal?: AbortSignal): Promise<AcpInitializeResult> {
     startupSignal?.throwIfAborted();
     this.liveSessions.clear();
+    if (this.connect) {
+      const launch = this.connect(this.config, () => this.cwdIdentityTracker.capture());
+      const connection = launch instanceof Promise ? await launch : launch;
+      if (this.closed || startupSignal?.aborted) {
+        await connection.child.shutdown(
+          this.config.stdinShutdownGraceMs ?? ACP_CHILD_SHUTDOWN_GRACE_MS,
+          this.config.stdinShutdownGraceMs !== undefined,
+        );
+        startupSignal?.throwIfAborted();
+        throw new Error('ACP client closed before connection');
+      }
+      this.wireRedactor = connection.wireRedactor;
+      return this.initializeConnection(connection.child, connection.childEnv, connection.spawnLog);
+    }
     const doSpawn = this.config.spawnFn ?? nodeSpawn;
 
     // Mirror cli-spawn.ts on Windows so ACP agents can bypass npm-global .cmd shims.
@@ -451,7 +493,7 @@ export class AcpClient {
     if (!IS_WINDOWS && !this.config.spawnFn) {
       const supervised = buildUnixSupervisedSpawnPlan(command, args, {
         env: childEnv,
-        killGraceMs: Math.max(250, KILL_GRACE_MS - 1_000),
+        killGraceMs: Math.max(250, ACP_CHILD_SHUTDOWN_GRACE_MS - 1_000),
       });
       command = supervised.command;
       args = supervised.args;
@@ -489,8 +531,40 @@ export class AcpClient {
       hostGeneration: `api:${Math.trunc(performance.timeOrigin)}:${process.pid}`,
     };
 
+    const child = this.child;
+    return this.initializeConnection(
+      {
+        pid: child.pid,
+        stdout: child.stdout,
+        stderr: child.stderr,
+        isWritable: () => Boolean(child.stdin?.writable),
+        isKilled: () => child.killed,
+        write: (line) => child.stdin?.write(line),
+        onError: (listener) => child.on('error', listener),
+        onExit: (listener) => child.on('exit', listener),
+        shutdown: (graceMs, endStdin) =>
+          shutdownAcpChild(child, graceMs, endStdin, this.carrier, this.canConfirmChildExit),
+      },
+      childEnv,
+      buildAcpSpawnLogFields({
+        command: providerCommand,
+        args: providerArgs,
+        cwd: this.config.cwd,
+        pid: child.pid,
+        env: this.config.env,
+      }),
+    );
+  }
+
+  private async initializeConnection(
+    child: AcpChildConnection,
+    childEnv: NodeJS.ProcessEnv,
+    spawnLog: AcpSpawnLogFields,
+  ): Promise<AcpInitializeResult> {
+    this.connection = child;
+    this.childEnv = childEnv;
     if (this.config.antigravityDiagnostics) {
-      this.child.stderr?.on('data', (chunk: Buffer) => {
+      child.stderr?.on('data', (chunk: Buffer) => {
         this.providerDiagnosticTail = (this.providerDiagnosticTail + chunk.toString()).slice(-8192);
         const lines = this.providerDiagnosticTail.split('\n');
         this.providerDiagnosticTail = lines.pop() ?? '';
@@ -503,42 +577,34 @@ export class AcpClient {
         }
       });
     }
-    observeAcpStderr(this.child.stderr, childEnv, (text, capacity) => {
-      log.warn({ pid: this.child?.pid }, '[acp stderr] %s', text);
+    observeAcpStderr(child.stderr, childEnv, (text, capacity) => {
+      const redacted = this.wireRedactor.text(text);
+      log.warn({ pid: child.pid }, '[acp stderr] %s', redacted);
       if (capacity) {
-        const signal: AcpCapacitySignal = { message: text.slice(0, 300), timestamp: Date.now() };
+        const signal: AcpCapacitySignal = { message: redacted.slice(0, 300), timestamp: Date.now() };
         this._recentCapacitySignal = signal;
         for (const fn of this.capacityListeners) fn(signal);
       }
     });
 
-    this.child.on('error', (err) => {
-      log.error('ACP process error: %s', err.message);
+    child.onError((err) => {
+      log.error('ACP process error: %s', this.wireRedactor.text(err.message));
       this.closed = true;
       this.rejectAllPending(err);
     });
 
-    this.child.on('exit', (code, signal) => {
-      log.info({ childPid: this.child?.pid }, 'ACP process exited: code=%s signal=%s', code, signal);
+    child.onExit((code, signal) => {
+      log.info({ childPid: this.pid }, 'ACP process exited: code=%s signal=%s', code, signal);
       this.exited = true;
       this.rejectAllPending(new Error(`ACP process exited: code=${code} signal=${signal}`));
       this.releaseStoppedCarrier()?.catch((err: unknown) =>
-        log.warn({ err, childPid: this.child?.pid }, 'ACP carrier lease release failed after exit'),
+        log.warn({ err, childPid: this.pid }, 'ACP carrier lease release failed after exit'),
       );
     });
 
     this.startReading();
 
-    log.info(
-      buildAcpSpawnLogFields({
-        command: providerCommand,
-        args: providerArgs,
-        cwd: this.config.cwd,
-        pid: this.child.pid,
-        env: this.config.env,
-      }),
-      'ACP initialize: process spawned, sending initialize request',
-    );
+    log.info(spawnLog, 'ACP initialize: process spawned, sending initialize request');
     const resp = await this.sendRequest(ACP_METHODS.initialize, { protocolVersion: 1 });
     this.initResult = resp.result as unknown as AcpInitializeResult;
     this.negotiatedPromptCapabilities = Object.freeze({ ...this.initResult.agentCapabilities?.promptCapabilities });
@@ -547,7 +613,7 @@ export class AcpClient {
         agentInfo: this.initResult.agentInfo,
         mcpCapabilities: this.initResult.agentCapabilities?.mcpCapabilities,
         loadSession: this.initResult.agentCapabilities?.loadSession,
-        pid: this.child?.pid,
+        pid: this.pid,
       },
       'ACP initialize: agent ready',
     );
@@ -592,7 +658,7 @@ export class AcpClient {
           envKeys: 'env' in s && Array.isArray(s.env) ? (s.env as Array<{ name: string }>).map((e) => e.name) : [],
         })),
         agentInfo: this.initResult?.agentInfo,
-        pid: this.child?.pid,
+        pid: this.pid,
       },
       'ACP session/new: sending request',
     );
@@ -634,7 +700,7 @@ export class AcpClient {
 
     const effectiveCwd = cwd ?? this.config.cwd;
     log.info(
-      { sessionId, cwd: effectiveCwd, mcpServerCount: compatible.length, pid: this.child?.pid },
+      { sessionId, cwd: effectiveCwd, mcpServerCount: compatible.length, pid: this.pid },
       'ACP session/load: sending request',
     );
     const t0 = Date.now();
@@ -710,7 +776,7 @@ export class AcpClient {
     }
     if (!this.initResult?.agentCapabilities?.sessionCapabilities?.close) return;
 
-    log.info({ sessionId: trimmedSessionId, pid: this.child?.pid }, 'ACP session/close: sending request');
+    log.info({ sessionId: trimmedSessionId, pid: this.pid }, 'ACP session/close: sending request');
     const t0 = Date.now();
     await this.sendRequest(ACP_METHODS.sessionClose, { sessionId: trimmedSessionId });
     this.liveSessions.forget(trimmedSessionId);
@@ -727,7 +793,7 @@ export class AcpClient {
     if (!trimmedConfigId) return;
 
     log.info(
-      { sessionId, configId: trimmedConfigId, value: trimmedValue, pid: this.child?.pid },
+      { sessionId, configId: trimmedConfigId, value: trimmedValue, pid: this.pid },
       'ACP session/set_config_option: sending request',
     );
     const t0 = Date.now();
@@ -757,7 +823,7 @@ export class AcpClient {
     }
 
     log.info(
-      { sessionId: trimmedSessionId, modelId: trimmedModelId, pid: this.child?.pid },
+      { sessionId: trimmedSessionId, modelId: trimmedModelId, pid: this.pid },
       'ACP session/set_model: sending request',
     );
     const t0 = Date.now();
@@ -813,7 +879,7 @@ export class AcpClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number },
+    options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number; onCancelQueued?: () => void },
   ): AsyncGenerator<AcpSessionUpdate, AcpStopReason> {
     if (this.sessionPromptPendingIds.has(sessionId)) {
       throw new AcpProtocolError(-32600, 'ACP session already has an active prompt');
@@ -1011,7 +1077,8 @@ export class AcpClient {
 
     // #1186 P1: Register cancel callback so cancelSession() settles this stream
     // immediately instead of waiting for the provider or idle watchdog.
-    const cancelCb = () => {
+    const cancelCb = (queued: boolean) => {
+      if (queued) options?.onCancelQueued?.();
       if (done) return;
       // The local stream can settle before the provider acknowledges prompt
       // termination. The pool uses this only for single-flight retirement.
@@ -1117,18 +1184,23 @@ export class AcpClient {
    * the carrier unsafe for single-flight reuse; the pool retires non-multiplexed
    * clients while leaving multiplexed clients available to unrelated sessions.
    */
-  cancelSession(sessionId: string): void {
-    this.setSessionPermissionHandler(sessionId, (_request, respond) => respond({ cancelled: true }));
+  cancelSession(sessionId: string, onlyActivePrompt = false): boolean {
     const promptReqId = this.sessionPromptPendingIds.get(sessionId);
     const cb = this.sessionCancelCallbacks.get(sessionId);
+    if (onlyActivePrompt && !cb) return false;
+    this.setSessionPermissionHandler(sessionId, (_request, respond) => respond({ cancelled: true }));
+    const queued = this.connection?.isWritable() === true;
 
-    if (this.child?.stdin?.writable) {
+    if (queued) {
       const msg = { jsonrpc: '2.0', method: ACP_METHODS.sessionCancel, params: { sessionId } };
-      this.child.stdin.write(`${JSON.stringify(msg)}\n`);
+      this.connection?.write(`${JSON.stringify(msg)}\n`);
       log.info('Sent session/cancel for %s', sessionId);
     }
     // Settle the local prompt stream immediately
-    if (cb) cb();
+    if (cb) {
+      this.sessionCancelCallbacks.delete(sessionId);
+      cb(queued);
+    }
     // #1186 P1: Settle the pending sendRequest promise for this session's prompt.
     // The cancel callback above exits the generator, which releases the lease.
     // But without settling the underlying request, the sendRequest promise stays
@@ -1145,6 +1217,7 @@ export class AcpClient {
       }
       this.sessionPromptPendingIds.delete(sessionId);
     }
+    return queued;
   }
 
   close(): Promise<void> {
@@ -1160,10 +1233,18 @@ export class AcpClient {
 
     this.rl?.close();
     this.rejectAllPending(new Error('ACP client closed'));
+    if (this.connect) {
+      if (this.connection?.pid !== undefined && !this.exited)
+        await this.connection.shutdown(
+          this.config.stdinShutdownGraceMs ?? ACP_CHILD_SHUTDOWN_GRACE_MS,
+          this.config.stdinShutdownGraceMs !== undefined,
+        );
+      return;
+    }
     if (!this.providerHost && !this.canConfirmChildExit && this.exited)
       throw new Error('ACP wrapper exited; native retirement is unconfirmed');
     if (!this.providerHost && this.child?.pid !== undefined && !this.exited)
-      await shutdownAcpChild(this.child, KILL_GRACE_MS, false, this.carrier, this.canConfirmChildExit);
+      await shutdownAcpChild(this.child, ACP_CHILD_SHUTDOWN_GRACE_MS, false, this.carrier, this.canConfirmChildExit);
     const stopping = this.releaseStoppedCarrier();
     if (!this.providerHost || !stopping) return stopping;
     const timer = new AbortController();
@@ -1200,7 +1281,7 @@ export class AcpClient {
         try {
           clearWindowsJobOwner(host.job.path);
         } catch (err) {
-          log.warn({ err, childPid: this.child?.pid }, 'Could not clear retired ACP provider Job record');
+          log.warn({ err, childPid: this.pid }, 'Could not clear retired ACP provider Job record');
         }
       }
     })();
@@ -1214,11 +1295,11 @@ export class AcpClient {
   }
 
   get pid(): number | undefined {
-    return this.child?.pid;
+    return this.connection?.pid;
   }
 
   get isAlive(): boolean {
-    return this.child !== null && !this.child.killed && !this.closed && !this.exited;
+    return Boolean(this.connection && !this.connection.isKilled() && !this.closed && !this.exited);
   }
 
   /**
@@ -1318,8 +1399,8 @@ export class AcpClient {
   // ── Internal ─────────────────────────────────────────────────
 
   private startReading(): void {
-    if (!this.child?.stdout) throw new Error('ACP process has no stdout');
-    this.rl = createInterface({ input: this.child.stdout });
+    if (!this.connection?.stdout) throw new Error('ACP process has no stdout');
+    this.rl = createInterface({ input: this.connection.stdout });
 
     this.rl.on('line', (line) => {
       const trimmed = line.trim();
@@ -1421,9 +1502,8 @@ export class AcpClient {
     /** Capability probes are expected to be rejected by ordinary ACP agents. */
     quiet = false,
   ): Promise<AcpResponse> {
-    const child = this.child;
-    const stdin = child?.stdin;
-    if (!child || !stdin?.writable) {
+    const child = this.connection;
+    if (!child?.isWritable()) {
       return Promise.reject(new Error('ACP process stdin not writable'));
     }
 
@@ -1495,7 +1575,7 @@ export class AcpClient {
       };
       this.pending.set(id, pendingRequest);
       armTimeout();
-      stdin.write(`${payload}\n`);
+      child.write(`${payload}\n`);
     });
   }
 
@@ -1513,7 +1593,7 @@ export class AcpClient {
             this.sessionPermissionHandlers.get(sessionId) === handler
               ? response
               : { jsonrpc: '2.0', id: req.id, result: { outcome: { outcome: 'cancelled' } } };
-          this.child?.stdin?.write(`${JSON.stringify(currentResponse)}\n`);
+          this.connection?.write(`${JSON.stringify(currentResponse)}\n`);
         },
       }).catch((error: unknown) => log.warn({ error }, 'ACP permission response failed'));
     } else {
@@ -1524,7 +1604,7 @@ export class AcpClient {
         id: req.id,
         error: { code: -32601, message: `Client does not handle ${req.method}` },
       };
-      this.child?.stdin?.write(JSON.stringify(response) + '\n');
+      this.connection?.write(JSON.stringify(response) + '\n');
     }
   }
 

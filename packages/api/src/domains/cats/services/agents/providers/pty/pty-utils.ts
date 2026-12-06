@@ -1,86 +1,9 @@
-import { shellQuoteArg } from './pty-shell-quote.js';
-
 export { shellQuoteArg } from './pty-shell-quote.js';
 
-/**
- * F230 PTY utility helpers — shared by PtyDriver and ClaudeInteractivePtyCarrierService.
- * Functions here are stateless or use tmux/fs primitives only.
- */
-import { execFile, execFileSync } from 'node:child_process';
+// Read-only helpers for historical Claude PTY transcripts and sidecar metadata.
 import { existsSync, readdirSync, readFileSync, watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
-import type { PtyDriverOptions } from './PtyDriver.js';
-
-const execFileAsync = promisify(execFile);
-
-/**
- * Derives a compact session name from a random token.
- * Keep ≤20 chars: tmux has no hard limit but long names are ugly in `tmux ls`.
- */
-export function generateSessionName(prefix: string): string {
-  const token = Math.random().toString(36).slice(2, 10); // 8 hex-ish chars
-  return `${prefix}-${token}`;
-}
-
-/**
- * Shell-quote a single argument for use in a $SHELL -c command string.
- * tmux new-session passes the shell-command arg to $SHELL -c, so every
- * token must be single-quoted to prevent metacharacter injection from
- * caller-supplied values (e.g. model override strings, extra args).
- */
-
-/**
- * Build the shell command string to launch claude inside the tmux pane.
- *
- * Handles null values from opts.env as `-u KEY` (unset) flags.
- * String values are passed via `tmux new-session -e KEY=VALUE` in start() instead
- * (avoids shell quoting issues — tmux receives them as direct args).
- *
- * Note 3: always unset CLAUDE_CODE_ENTRYPOINT / CLAUDECODE (双保险:
- * even if the caller already deleted them, tmux server env may carry them).
- */
-export function buildClaudeCommand(opts: PtyDriverOptions): string {
-  const binary = opts.claudeBinary ?? 'claude';
-  const args: string[] = [];
-
-  if (opts.resumeSessionId) {
-    args.push('--resume', opts.resumeSessionId);
-  }
-  if (opts.extraArgs?.length) {
-    args.push(...opts.extraArgs);
-  }
-
-  // P1 shell-quote fix: tmux new-session passes the shell-command arg to
-  // $SHELL -c — every token must be quoted to prevent metacharacter injection
-  // from caller-supplied values (model override, extraArgs, etc.).
-  const claudeCmd = [binary, ...args].map(shellQuoteArg).join(' ');
-
-  // Build -u flags for every null/undefined var in opts.env delta
-  const unsetFlags = Object.entries(opts.env)
-    .filter(([, v]) => v === null || v === undefined)
-    .map(([k]) => `-u ${k}`)
-    .join(' ');
-
-  return unsetFlags ? `env ${unsetFlags} ${claudeCmd}` : claudeCmd;
-}
-
-/** Run a tmux command, returning stdout. Throws on non-zero exit. */
-export async function tmux(...args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('tmux', args, { encoding: 'utf8' });
-  return stdout;
-}
-
-/** Run a tmux command synchronously for simple checks. Returns stdout or '' on error. */
-export function tmuxSync(...args: string[]): string {
-  try {
-    return execFileSync('tmux', args, { encoding: 'utf8', timeout: 5000 });
-  } catch {
-    return '';
-  }
-}
-
 /**
  * Take a snapshot of existing .jsonl filenames in transcriptDir.
  * Returns an empty Set if the directory doesn't exist yet.

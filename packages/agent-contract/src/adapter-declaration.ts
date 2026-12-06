@@ -97,7 +97,7 @@ export function parseAgentAdapterDetection(input: unknown) {
   return detectionSchema.safeParse(input);
 }
 
-const quotaSchema = z.strictObject({
+const ratioQuotaSchema = z.strictObject({
   source: z.enum(['native-command', 'provider-response', 'account-api']),
   observedAt: z.number().int().nonnegative(),
   windows: z
@@ -113,6 +113,24 @@ const quotaSchema = z.strictObject({
     .min(1)
     .max(30),
 });
+
+const modelQuotaSchema = z.strictObject({
+  source: z.literal('native-command'),
+  observedAt: z.number().int().nonnegative(),
+  model: z.string().min(1).max(200),
+  windowsById: z
+    .record(
+      z.string(),
+      z.strictObject({
+        used: z.number().min(0).max(1).optional(),
+        resetsAtEpochSeconds: z.number().nonnegative().lt(8_640_000_000_000).optional(),
+        status: z.string().max(80).optional(),
+      }),
+    )
+    .refine((windows) => Object.keys(windows).length > 0),
+});
+
+const quotaSchema = z.union([ratioQuotaSchema, modelQuotaSchema]);
 
 export function parseAgentAdapterQuota(input: unknown) {
   return quotaSchema.safeParse(input);

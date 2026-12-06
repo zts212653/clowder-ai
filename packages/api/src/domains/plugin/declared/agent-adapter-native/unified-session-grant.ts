@@ -14,7 +14,7 @@ import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import type { AgentAdapterEntry, AgentAdapterOperation } from '../agent-adapter/agent-adapter-contract.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
-import { officialNativeClients } from '../agent-adapter-official-clients.js';
+import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import {
   type AgentAdapterSessionInvocation,
   type AgentAdapterSessionScope,
@@ -29,13 +29,19 @@ import { verifyOfficialNativeSession } from './verified-native-session-behavior.
 type GrantRequest = Parameters<AgentAdapterRuntimeGrant>[0];
 type CaptureOptions = NonNullable<HostSessionImplementation['captureInvocationOptions']>;
 type SessionPolicy = {
+  contextIdentity?: HostSessionImplementation['contextIdentity'];
+  contextCapability?: HostSessionImplementation['contextCapability'];
   requireExactSavedResume?: 'registered-acp' | 'always';
   restoreHistoryOnIdentityChange?: boolean;
   sessionLifetime?: 'turn';
   windowsProviderHosts?: true;
   windowsProviderHostForTurn?: HostSessionImplementation['windowsProviderHostForTurn'];
   captureOptions?: (catId: string, input: Parameters<CaptureOptions>[0]) => ReturnType<CaptureOptions>;
-  supportsToolExecutionPolicy?: (catId: string, policy: ToolExecutionPolicy) => boolean;
+  supportsToolExecutionPolicy?: (
+    catId: string,
+    policy: ToolExecutionPolicy,
+    adapter: { pluginId: string; contributionId: string },
+  ) => boolean;
   configureStdio?: boolean;
 };
 
@@ -57,6 +63,15 @@ async function freezeAcpOptions(catId: string, input: Parameters<CaptureOptions>
   };
 }
 
+const supportsReadOnlyCli: NonNullable<SessionPolicy['supportsToolExecutionPolicy']> = (catId, policy, adapter) => {
+  const member = catRegistry.tryGet(catId)?.config;
+  if (policy.mode !== 'read_only' || member?.carrier !== 'cli') return false;
+  const ref = resolveRuntimeMemberSessionRef(member);
+  return (
+    !!ref && 'pluginId' in ref && ref.pluginId === adapter.pluginId && ref.contributionId === adapter.contributionId
+  );
+};
+
 // Carry forward the Host policies already used by the launch grants during the protocol migration.
 const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'], SessionPolicy> = {
   agy: {
@@ -66,6 +81,10 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     supportsToolExecutionPolicy: (catId, policy) => supportsAgyCliToolPolicy(catRegistry.tryGet(catId)?.config, policy),
   },
   claude: {
+    restoreHistoryOnIdentityChange: true,
+    contextIdentity: { provider: 'anthropic', carrier: 'print_sdk' },
+    windowsProviderHosts: true,
+    supportsToolExecutionPolicy: supportsReadOnlyCli,
     captureOptions(catId, input) {
       return captureClaudeMcpConfig({
         ...input,
@@ -75,7 +94,20 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     },
   },
   codex: {
+    contextIdentity: { provider: 'openai', carrier: 'exec_json' },
+    contextCapability: () => ({
+      provider: 'openai',
+      carrier: 'exec_json',
+      reportsRuntimeWindow: true,
+      authoritativeUsage: true,
+      usageTelemetry: 'available',
+      nativeWindowControl: true,
+      nativeCompressionControl: false,
+      observesCompression: false,
+      reason: 'Codex CLI reports current context in the admitted rollout turn',
+    }),
     windowsProviderHosts: true,
+    supportsToolExecutionPolicy: supportsReadOnlyCli,
     async captureOptions(catId, input) {
       if (
         input.toolExecutionPolicy?.mode === 'read_only' ||
@@ -159,8 +191,14 @@ export function createUnifiedSessionGrant({
       lifetime: AbortSignal,
       invoke: AgentAdapterSessionInvocation,
     ): HostSessionImplementation {
-      const provider = createAgentAdapterSessionProvider(invoke, lifetime, options);
+      const provider = createAgentAdapterSessionProvider(invoke, lifetime, {
+        ...options,
+        declaresProviderSummary: 'capabilities' in entry && entry.capabilities?.providerSummary === true,
+        nativeLivenessWarnings: 'carriers' in entry && entry.carriers.includes('cli'),
+        nativeContextUsage: options.contextCapability !== undefined,
+      });
       const {
+        contextIdentity,
         sessionLifetime,
         windowsProviderHosts,
         windowsProviderHostForTurn,
@@ -169,12 +207,21 @@ export function createUnifiedSessionGrant({
       } = options;
       return {
         ...provider,
+        get contextIdentity() {
+          return lifetime.aborted ? undefined : contextIdentity;
+        },
+        get contextCapability() {
+          return lifetime.aborted ? undefined : options.contextCapability;
+        },
         ...(sessionLifetime ? { sessionLifetime } : {}),
         ...(windowsProviderHosts ? { windowsProviderHosts } : {}),
         ...(windowsProviderHostForTurn ? { windowsProviderHostForTurn } : {}),
         ...(captureOptions ? { captureInvocationOptions: (input) => captureOptions(catId, input) } : {}),
         ...(supportsToolExecutionPolicy
-          ? { supportsToolExecutionPolicy: (policy) => supportsToolExecutionPolicy(catId, policy) }
+          ? {
+              supportsToolExecutionPolicy: (policy) =>
+                !lifetime.aborted && supportsToolExecutionPolicy(catId, policy, client),
+            }
           : {}),
       };
     },
@@ -196,6 +243,10 @@ export function createUnifiedSessionGrant({
             capture: (input, signal) => quotaTerminal.capture(input, AbortSignal.any([lifetime, signal])),
           },
         };
+      }
+      const quotaRequest = context.account?.quotaRequest;
+      if (action === 'quota' && quotaRequest) {
+        return { requestJson: (input, signal) => quotaRequest(input, AbortSignal.any([lifetime, signal])) };
       }
       const native = grant({ ...coordinates, ...context, action, activationSignal: lifetime });
       if (!native && (action === 'openSession' || action === 'startTurn'))

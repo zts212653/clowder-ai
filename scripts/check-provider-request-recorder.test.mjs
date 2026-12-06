@@ -29,7 +29,9 @@ test('discovers AgentService implementers from source instead of an allowlist', 
     `,
   });
   const result = assertProviderRequestRecorderCoverage(root);
-  assert.deepEqual(result.implementers, ['packages/api/src/domains/cats/services/agents/providers/NewCarrier.ts']);
+  assert.deepEqual(result.implementers, [
+    join('packages/api/src/domains/cats/services/agents/providers', 'NewCarrier.ts'),
+  ]);
 });
 
 test('rejects a newly added direct provider launch without an awaited recorder fence', () => {

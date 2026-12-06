@@ -38,7 +38,8 @@ export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, wo
   });
   // --config mcp_servers={} merges into the loaded tables on Codex 0.173.0.
   if (hasConfiguredMcp) rejected('managed OAuth App Server requires empty MCP configuration layers');
-  const provider = applyCodexAccountRequirements(config, requirements).model_provider ?? 'openai';
+  const selectedConfig = applyCodexAccountRequirements(config, requirements);
+  const provider = selectedConfig.model_provider ?? 'openai';
   if (provider !== 'openai' && provider !== 'openai_https') rejected('managed OAuth provider is unavailable');
   const args = [
     'app-server',
@@ -60,7 +61,14 @@ export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, wo
       'features.apps=false',
     ].flatMap((value) => ['--config', value]),
   ];
-  return { args, provider };
+  return {
+    args,
+    provider,
+    allowServedModelTrace:
+      selectedConfig.openai_base_url === undefined &&
+      (selectedConfig.chatgpt_base_url === undefined ||
+        selectedConfig.chatgpt_base_url === 'https://chatgpt.com/backend-api/'),
+  };
 }
 
 export async function readCodexV2OAuthScope(
@@ -121,7 +129,11 @@ export async function readCodexV2OAuthScope(
   if (current.accountRevision !== captured.accountRevision || current.accountOwnerRoot !== captured.accountOwnerRoot)
     rejected('managed OAuth account changed');
   const { credentialHome, accountRevision } = current;
-  const { args, provider } = planCodexV2OAuthSettings(credentialHome, cwd, captured.identity.workspaceId);
+  const { args, provider, allowServedModelTrace } = planCodexV2OAuthSettings(
+    credentialHome,
+    cwd,
+    captured.identity.workspaceId,
+  );
   const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH, ProgramData, HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY } =
     process.env;
   const env = finalizeCodexAccountEnvironment(current, {
@@ -164,7 +176,7 @@ export async function readCodexV2OAuthScope(
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
-  return { cwd, args, env: childEnv, key, beforeProviderLaunch: launch.beforeProviderLaunch };
+  return { cwd, args, env: childEnv, key, allowServedModelTrace, beforeProviderLaunch: launch.beforeProviderLaunch };
 }
 
 /** Receipt contains only Host coordinates hashed together with the native ID observed on the verified connection. */

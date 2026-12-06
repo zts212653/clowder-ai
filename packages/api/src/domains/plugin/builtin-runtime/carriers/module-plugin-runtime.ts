@@ -19,9 +19,8 @@ import type { SubscriptionDelivery } from '../../../messaging/subscription-deliv
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
 import {
   type AgentAdapterDeclaration as AgentAdapterV2Declaration,
-  agentAdapterActionName,
   agentAdapterDeclaration,
-  agentAdapterEntries,
+  missingAgentAdapterAction,
 } from '../../declared/agent-adapter/agent-adapter-contract.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
@@ -515,14 +514,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
           `Agent adapter package lacks declared operation ${missingAdapterOperation}`,
         );
       assertActivation();
-      const v2Actions = adapterV2
-        ? agentAdapterEntries(adapterV2).flatMap((entry) =>
-            entry.operations.map((operation) => agentAdapterActionName(adapterV2, entry, operation)),
-          )
-        : [];
-      const missingOperationV2 = v2Actions.find(
-        (operation) => !Object.hasOwn(actions, operation) || typeof actions[operation] !== 'function',
-      );
+      const missingOperationV2 = adapterV2 && missingAgentAdapterAction(adapterV2, actions);
       if (missingOperationV2)
         throw new ExternalPluginRuntimeError(
           'INVALID_ENTRYPOINT',

@@ -163,6 +163,8 @@ export interface WindowsProviderLaunch {
 export interface WindowsProviderHost {
   /** The job that owns this host and, after launch, the whole provider tree. */
   readonly job: WindowsJobOwnerEntry;
+  /** Exact execution coordinates recorded in this host's Job link, when scoped. */
+  readonly linkedExecution?: Readonly<CliExecutionOwnerRef>;
   /** Data root holding the job's owner record; its execution links belong there too. */
   readonly dataDir: string;
   /** Hold this physical cwd for the lifetime of this already owned process. */
@@ -331,20 +333,20 @@ export async function createWindowsProviderHostScope(options: {
     const host = await prepareWindowsProviderHost({ dataDir: options.dataDir });
     // A host whose link cannot be written must not run unaccounted: end it within this owner.
     try {
-      linkPaths.push(
-        recordWindowsJobExecutionLink({
-          dataDir: host.dataDir,
-          jobName: host.job.jobName,
-          execution: options.execution,
-        }).path,
-      );
+      const link = recordWindowsJobExecutionLink({
+        dataDir: host.dataDir,
+        jobName: host.job.jobName,
+        execution: options.execution,
+      });
+      linkPaths.push(link.path);
+      const linkedHost = { ...host, linkedExecution: link.execution };
+      hosts.push(linkedHost);
+      return linkedHost;
     } catch (error) {
       // No link names this job, so nothing depends on its record once it is verifiably closed.
       if ((await host.close()).verdict === 'absent') clearWindowsJobOwner(host.job.path);
       throw error;
     }
-    hosts.push(host);
-    return host;
   };
   let first: WindowsProviderHost | undefined = await prepareLinked();
   let closing = false;

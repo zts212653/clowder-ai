@@ -43,10 +43,12 @@ export const ENV_DEFINITIONS_6: readonly EnvDefinition[] = [
   {
     name: 'CAT_CAFE_CLAUDE_CARRIER',
     defaultValue: 'print_sdk',
-    description: 'F318 Claude carrier；agent_sdk 仅显式 canary，默认不变。SDK 已接受执行后故障不会自动降级重放',
+    description: '旧版 Claude 执行模式记录，当前执行入口由成员配置与官方插件决定',
     category: 'cli',
     sensitive: false,
+    hubVisible: false,
     runtimeEditable: false,
+    exampleRecommended: false,
     allowedValues: ['print_sdk', 'agent_sdk', 'interactive_pty', 'bg_daemon', 'api_key'],
   },
   {

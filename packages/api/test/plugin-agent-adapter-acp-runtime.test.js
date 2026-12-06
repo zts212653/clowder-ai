@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AcpProtocolError } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
+import { AcpProtocolError } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { describeDshResumeFailure } from '../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
 import { createAgentAdapterV1SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
 import { createAgentAdapterAcpRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';

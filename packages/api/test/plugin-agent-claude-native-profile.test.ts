@@ -13,6 +13,7 @@ import { buildClaudeCompactionLaunchPlan } from '../src/domains/cats/services/ag
 import { captureMemberExecutionPreferences } from '../src/domains/cats/services/agents/providers/member-execution-preferences.js';
 import { claudeSessionTranscriptPath } from '../src/domains/cats/services/session/import/claude-transcript-path.js';
 import { createAgentAdapterV2SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { resolveClaudeExecutable } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-executable.js';
 import { claudeNativeWorkspaceSettings } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
 import {
   type ClaudeNativeProfileRequest,
@@ -22,7 +23,6 @@ import {
 } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile.js';
 import * as nativeProfileTransport from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { createClaudeSdkTransport } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
-import { resolvePinnedClaudeExecutable } from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
@@ -48,15 +48,15 @@ const execution = {
 };
 
 test(
-  'the configured Windows Claude executable passes the exact binary pin',
+  'the configured Windows Claude executable reports a compatible stable version',
   { skip: process.platform !== 'win32' || !executable },
   async () => {
-    const verified = await resolvePinnedClaudeExecutable(signal, executable);
+    const verified = await resolveClaudeExecutable(signal, executable);
     assert.ok(verified);
     const nativeVersion = execFileSync(verified.executable, ['--version'], { encoding: 'utf8', timeout: 5_000 }).trim();
     assert.equal(nativeVersion.split(' ')[0], verified.version);
-    assert.equal(verified.supportsWindowsLocalProfile, ['2.1.335', '2.1.337'].includes(verified.version));
-    await assert.rejects(resolvePinnedClaudeExecutable(signal, process.execPath), /native executable is not verified/);
+    assert.equal(verified.supportsWindowsLocalProfile, verified.version !== '2.1.334');
+    await assert.rejects(resolveClaudeExecutable(signal, process.execPath), /requires a stable Claude Code version/);
   },
 );
 

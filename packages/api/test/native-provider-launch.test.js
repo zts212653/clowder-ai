@@ -1,80 +1,16 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { PassThrough } from 'node:stream';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { catRegistry, sanitizedRequestedRuntimeConfigSchema } from '@cat-cafe/shared';
-import {
-  ClaudeAgentService,
-  resolveClaudeEffortLevel,
-} from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import {
-  buildCodexReasoningArgs,
-  CodexAgentService,
-} from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
+import { resolveClaudeEffortLevel } from '../dist/config/claude-cli-launch.js';
+import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { resolveRuntimeMemberSessionRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-import {
-  buildFakeL0Compiler,
-  collect,
-  createMockProcess,
-  createMockSpawnFn,
-  emitEvents,
-} from './helpers/provider-archive-test-helpers.js';
+import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-const base = catRegistry.tryGet('opus').config;
-catRegistry.register('native-claude', {
-  ...base,
-  id: 'native-claude',
-  configurationSource: 'native_tool',
-  defaultModel: '',
-  cli: { command: 'claude', outputFormat: 'stream-json' },
-});
-catRegistry.register('native-codex', {
-  ...base,
-  id: 'native-codex',
-  clientId: 'openai',
-  configurationSource: 'native_tool',
-  defaultModel: '',
-  cli: { command: 'codex', outputFormat: 'json', carrier: 'exec_json' },
-});
-catRegistry.register('legacy-codex-auth', {
-  ...base,
-  id: 'legacy-codex-auth',
-  clientId: 'openai',
-  defaultModel: 'gpt-5.3-codex',
-  cli: { command: 'codex', outputFormat: 'json', carrier: 'exec_json' },
-});
-ensureFakeCliOnPath('claude');
-test('native Claude launch omits model and effort and keeps native auth environment', async () => {
-  const proc = createMockProcess();
-  const spawnFn = createMockSpawnFn(proc);
-  const service = new ClaudeAgentService({ catId: 'native-claude', spawnFn, l0CompilerFn: buildFakeL0Compiler() });
-  const saved = process.env.ANTHROPIC_API_KEY;
-  process.env.ANTHROPIC_API_KEY = 'fixture-native-auth';
-  try {
-    let requested;
-    const pending = collect(
-      service.invoke('fixture prompt', {
-        beforeProviderLaunch: async (request) => {
-          requested = request.runtime;
-        },
-      }),
-    );
-    await emitEvents(proc, [{ type: 'result', subtype: 'success' }]);
-    await pending;
-    const [, _args, options] = spawnFn.mock.calls[0].arguments;
-    assert.equal(_args.includes('--model'), false);
-    assert.equal(_args.includes('--effort'), false);
-    assert.equal(options.env.ANTHROPIC_API_KEY, 'fixture-native-auth');
-    assert.equal(_args[_args.indexOf('--setting-sources') + 1], 'project,local,user');
-    assert.equal(sanitizedRequestedRuntimeConfigSchema.safeParse(requested).success, true);
-    assert.equal(requested.reasoningEffort, undefined);
-  } finally {
-    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
-    else process.env.ANTHROPIC_API_KEY = saved;
-  }
-});
-test('native Claude uses the registered contribution for the saved carrier', () => {
+test('saved native Claude carrier selects its registered contribution and leaves inherited effort unset', () => {
   assert.deepEqual(resolveRuntimeMemberSessionRef({ clientId: 'anthropic', carrier: 'sdk' }), {
     pluginId: 'official.agent-claude-code',
     contributionId: 'claude-sdk',
@@ -83,70 +19,108 @@ test('native Claude uses the registered contribution for the saved carrier', () 
     pluginId: 'official.agent-claude-code',
     contributionId: 'claude-code',
   });
-  assert.equal(resolveClaudeEffortLevel('native-claude', '', undefined), '');
-});
-test('native Codex preserves explicit exec carrier and omits the reasoning default', () => {
-  const service = new CodexAgentService({ catId: 'native-codex', carrierMode: 'exec_json' });
-  assert.equal(service.carrierMode, 'exec_json');
-  assert.deepEqual(buildCodexReasoningArgs(''), []);
+  assert.equal(
+    resolveClaudeEffortLevel('native-claude', '', undefined, {
+      clientId: 'anthropic',
+      carrier: 'cli',
+      configurationSource: 'native_tool',
+      effort: '',
+    }),
+    '',
+  );
 });
 
-test('native Codex launch follows the local provider and auth without model or effort overrides', async () => {
-  const proc = createMockProcess();
-  proc.stdin = new PassThrough();
-  const spawnFn = createMockSpawnFn(proc);
-  const service = new CodexAgentService({
-    catId: 'native-codex',
-    cliCommand: process.execPath,
-    carrierMode: 'exec_json',
-    spawnFn,
-    l0CompilerFn: buildFakeL0Compiler(),
+test('registered native Codex CLI keeps local provider and effort without admitting ambient API authentication', async (t) => {
+  t.after(isolateAccountAuthEnvironment());
+  const ref = resolveRuntimeMemberSessionRef({ clientId: 'openai', carrier: 'cli' });
+  assert.deepEqual(ref, { pluginId: 'official.agent-codex', contributionId: 'codex' });
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+  const home = join(projectRoot, 'codex-home');
+  const receipt = join(projectRoot, 'launch.json');
+  const nativeId = '11111111-1111-4111-8111-111111111111';
+  const localSettings = [
+    'model = "fixture-native-model"',
+    'model_provider = "fixture-native-provider"',
+    'model_reasoning_effort = "low"',
+    '[features]',
+    'plugins = true',
+    'apps = true',
+    '',
+  ].join('\n');
+  await mkdir(home);
+  await writeFile(join(home, 'config.toml'), localSettings);
+  const windows = process.platform === 'win32';
+  const command = join(projectRoot, windows ? 'codex.cmd' : 'codex');
+  const executable = windows ? join(projectRoot, 'fixture-codex.js') : command;
+  if (windows) await writeFile(command, '@node "%~dp0\\fixture-codex.js" %*\r\n');
+  await writeFile(
+    executable,
+    [
+      ...(windows ? [] : ['#!/usr/bin/env node']),
+      "const { writeFileSync, readFileSync } = await import('node:fs');",
+      "const { join } = await import('node:path');",
+      `if (process.env.CODEX_HOME !== ${JSON.stringify(home)}) throw Error('fixture must never use an external Codex HOME');`,
+      `writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ args: process.argv.slice(2),
+      config: readFileSync(join(process.env.CODEX_HOME, 'config.toml'), 'utf8'),
+      ambientKeyPresent: process.env.OPENAI_API_KEY !== undefined }));`,
+      'await Array.fromAsync(process.stdin);',
+      "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
+      `send({ type: 'thread.started', thread_id: ${JSON.stringify(nativeId)} });`,
+      "send({ type: 'item.completed', item: { id: 'message', type: 'agent_message', text: 'fixture' } });",
+      "send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 2 } });",
+    ].join('\n'),
+    { mode: 0o700 },
+  );
+  const previous = { CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH };
+  process.env.CODEX_HOME = home;
+  process.env.PATH = projectRoot + delimiter + (previous.PATH ?? '');
+  process.env.OPENAI_API_KEY = 'fixture-unselected-ambient-key';
+  invalidateCliCommand('codex');
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    invalidateCliCommand('codex');
   });
-  const saved = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'fixture-native-auth';
-  try {
-    const pending = collect(service.invoke('fixture prompt'));
-    await emitEvents(proc, [{ type: 'thread.started', thread_id: 'native-provider-fixture' }]);
-    await pending;
-    const [, args, options] = spawnFn.mock.calls[0].arguments;
-    assert.equal(
-      args.some((arg) => /^model(_provider|_reasoning_effort)?=/.test(arg)),
-      false,
-    );
-    assert.equal(options.env.OPENAI_API_KEY, 'fixture-native-auth');
-  } finally {
-    if (saved === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = saved;
-  }
-});
-
-for (const authMode of ['auto', 'oauth', 'api_key']) {
-  test(`legacy Codex ${authMode} preserves its provider and credential contract`, async () => {
-    const proc = createMockProcess();
-    proc.stdin = new PassThrough();
-    const spawnFn = createMockSpawnFn(proc);
-    const service = new CodexAgentService({
-      catId: 'legacy-codex-auth',
-      cliCommand: process.execPath,
-      carrierMode: 'exec_json',
-      spawnFn,
-      l0CompilerFn: buildFakeL0Compiler(),
-    });
-    const pending = collect(
-      service.invoke('fixture prompt', {
-        callbackEnv: {
-          CODEX_AUTH_MODE: authMode,
-          OPENAI_API_KEY: 'fixture-key',
-          ...(authMode === 'api_key' ? { OPENAI_BASE_URL: 'https://fixture.invalid/v1' } : {}),
+  assert.equal(await realpath(resolveCliCommand('codex')), await realpath(command));
+  const service = new RegisteredSessionAgentService({
+    catId: 'codex',
+    ref,
+    registry,
+    metadata: { provider: 'openai' },
+    resolveInstructions: async () => 'fixture role',
+  });
+  t.after(() => service.releaseAll('fixture-close'));
+  for (const [index, sessionId] of [undefined, nativeId].entries()) {
+    const messages = await Array.fromAsync(
+      service.invoke('fixture', {
+        hostSessionId: 'native-codex-inheritance',
+        invocationId: `native-codex-${index}`,
+        sessionId,
+        signal: t.signal,
+        workingDirectory: projectRoot,
+        executionAccountProjectRoot: projectRoot,
+        executionPreferences: {
+          clientId: 'openai',
+          carrier: 'cli',
+          configurationSource: 'native_tool',
+          nativeAuthentication: true,
         },
+        cliConfigArgs: ['--enable=plugins', '-cfeatures.plugins=true'],
       }),
     );
-    await emitEvents(proc, [{ type: 'thread.started', thread_id: `legacy-${authMode}` }]);
-    await pending;
-    const [, args, options] = spawnFn.mock.calls[0].arguments;
-    assert.equal(args.includes('model_provider="openai"'), authMode === 'oauth');
-    assert.equal(args.includes('model_provider="custom"'), authMode === 'api_key');
-    assert.equal(args.includes('model_provider="openai_https"'), false);
-    assert.equal(options.env.OPENAI_API_KEY, authMode === 'oauth' ? undefined : 'fixture-key');
-  });
-}
+    assert.equal(messages.at(-1)?.providerOutcome, 'completed', JSON.stringify(messages));
+    const { args, config, ambientKeyPresent } = JSON.parse(await readFile(receipt, 'utf8'));
+    assert.equal(args[0], 'exec');
+    assert.equal(args.includes('resume'), Boolean(sessionId));
+    if (sessionId) assert.ok(args.includes(sessionId));
+    assert.ok(!args.some((arg) => arg === '--model' || /^model(?:_provider|_reasoning_effort)?=/.test(arg)));
+    assert.equal(args.includes('--ignore-user-config'), false);
+    assert.equal(args.filter((arg) => arg === 'features.plugins=false').length, 1);
+    assert.ok(!args.includes('--enable=plugins') && !args.includes('-cfeatures.plugins=true'));
+    assert.ok(!args.some((arg) => arg.startsWith('features.apps=')));
+    assert.equal(config, localSettings);
+    assert.equal(ambientKeyPresent, false);
+  }
+});

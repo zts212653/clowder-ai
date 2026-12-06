@@ -7,6 +7,7 @@ import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapte
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../verified-agent-archive.js';
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
+import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { createClaudeNativeProfileTurnTransport } from './agent-adapter-claude-native-profile-transport.js';
 import {
   allowsClaudeV2NativeRead,
@@ -14,7 +15,6 @@ import {
   claudeV2CanaryRoleRef,
   createClaudeV2OpenProcess,
   hasClaudeV2ResumeTranscript,
-  inspectPinnedClaudeExecutable,
   isClaudeV2ReadWorkspaceSeparated,
   withClaudeV2CatalogProcess,
 } from './agent-adapter-claude-v2-process.js';
@@ -170,6 +170,8 @@ export function createClaudeSdkTransport(
       context,
     ) => {
       switch (action) {
+        case 'describe':
+          return invokeModule(action, { initialReadReceipt: true }, signal);
         case 'openSession':
           if (profile && context?.nativeLaunch?.claudeNativeProfile) return profile.open(params, signal, context);
           return openSession(invokeModule, admitted, params, signal, context);
@@ -191,7 +193,7 @@ export function createClaudeSdkTransport(
           }
           break;
         case 'detect':
-          return invokeModule(action, params, signal, { inspect: inspectPinnedClaudeExecutable });
+          return invokeModule(action, params, signal, { inspect: inspectClaudeExecutable });
         case 'catalog': {
           if (context?.action !== 'catalog') rejected('catalog request is outside its authorized scope');
           const requestId = randomUUID();
@@ -215,8 +217,10 @@ export function createClaudeSdkTransport(
       return invokeModule(action, params, signal);
     };
     return Object.assign(transport, {
+      contextIdentity: { provider: 'anthropic', carrier: 'agent_sdk' } as const,
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
+      negotiatesInitialReadReceipt: true as const,
       usesSessionInstructions: true as const,
     });
   };

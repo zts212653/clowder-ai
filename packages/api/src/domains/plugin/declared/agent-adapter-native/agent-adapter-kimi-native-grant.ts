@@ -4,8 +4,6 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configuredCredentialValues } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import type { CatId } from '@cat-cafe/shared';
-import { normalizeKimiEvent } from '@clowder-ai/agent-access/runtime/kimi-event-parser';
-import { buildKimiLaunchArguments } from '@clowder-ai/agent-access/runtime/kimi-launch-arguments';
 import { acquireKimiOAuthRefreshLease } from '../../../../config/kimi-managed-oauth.js';
 import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
@@ -20,9 +18,10 @@ import {
   readKimiConfiguredModel,
   resolveKimiModelAlias,
 } from '../../../cats/services/agents/providers/kimi-config.js';
-import { buildKimiPrompt } from '../../../cats/services/agents/providers/kimi-event-parser.js';
+import { buildKimiPrompt, normalizeKimiEvent } from '../../../cats/services/agents/providers/kimi-event-parser.js';
 import {
   buildKimiL0AgentFileContent,
+  buildKimiLaunchArguments,
   isKimiNativeL0ChannelAvailable,
 } from '../../../cats/services/agents/providers/kimi-l0-agent-file.js';
 import {

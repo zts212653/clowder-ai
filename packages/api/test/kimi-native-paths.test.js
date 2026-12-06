@@ -4,24 +4,18 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { KimiAgentService } from '../dist/domains/cats/services/agents/providers/KimiAgentService.js';
 import {
+  readKimiContextUsedTokens,
   readKimiModelConfigInfo,
   resolveKimiConfigPath,
   resolveKimiShareDir,
 } from '../dist/domains/cats/services/agents/providers/kimi-config.js';
+import {
+  captureKimiMcpConfig,
+  prepareKimiMcpConfig,
+} from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
 import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
 import { nativeKimiLoginCommand } from '../dist/routes/native-kimi-login.js';
-import { invalidateCliCommand } from '../dist/utils/cli-resolve.js';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-import {
-  buildFakeL0Compiler,
-  collect,
-  createMockArchive,
-  createMockProcess,
-  createMockSpawnFn,
-  emitEvents,
-} from './helpers/provider-archive-test-helpers.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-native-paths-'));
@@ -103,51 +97,28 @@ test('copyable login guidance binds or clears modern HOME in each supported shel
   }
 });
 
-test('account HOME overrides callback HOME for host metadata and the actual CLI environment', async (t) => {
+test('account HOME overrides callback HOME for prepared Kimi metadata and environment', async (t) => {
   const { modern, legacy, root } = fixture(t);
-  const cliEnvKeys = ['PATH', 'APPDATA', 'LOCALAPPDATA'];
-  const previousCliEnv = Object.fromEntries(cliEnvKeys.map((key) => [key, process.env[key]]));
-  process.env.PATH = dirname(ensureFakeCliOnPath('kimi'));
-  process.env.APPDATA = root;
-  process.env.LOCALAPPDATA = root;
-  for (const command of ['kimi-cli', 'kimi']) invalidateCliCommand(command);
-  t.after(() => {
-    for (const key of cliEnvKeys) {
-      if (previousCliEnv[key] === undefined) delete process.env[key];
-      else process.env[key] = previousCliEnv[key];
-    }
-    for (const command of ['kimi-cli', 'kimi']) invalidateCliCommand(command);
-  });
-  const sessionId = 'fixture-session';
-  const session = join(modern, 'sessions', 'fixture-workdir', sessionId);
-  mkdirSync(session, { recursive: true });
-  // This is the existing legacy context contract at an explicit root, not a
-  // proposed parser for modern wire.jsonl or session_index.jsonl.
-  writeFileSync(join(session, 'context.jsonl'), '{"role":"_usage","token_count":37}\n');
-  const proc = createMockProcess();
-  const spawnFn = createMockSpawnFn(proc);
-  const service = new KimiAgentService({
-    model: 'fixture-v2',
-    spawnFn,
+  const callbackEnv = { CAT_CAFE_CAT_ID: 'fixture', KIMI_CODE_HOME: legacy };
+  const accountEnv = { KIMI_CODE_HOME: modern };
+  const merged = { ...callbackEnv, ...accountEnv };
+  const frozenKimiMcpConfig = await captureKimiMcpConfig({
+    callbackEnv: merged,
+    workingDirectory: root,
     mcpServerPath: '',
-    rawArchive: createMockArchive(),
-    l0CompilerFn: buildFakeL0Compiler(),
   });
-  const pending = collect(
-    service.invoke('fixture', {
-      workingDirectory: root,
-      callbackEnv: { KIMI_CODE_HOME: legacy },
-      accountEnv: { KIMI_CODE_HOME: modern },
-    }),
-  );
-  await emitEvents(proc, [{ role: 'assistant', session_id: sessionId, content: '42' }]);
-  const messages = await pending;
-  const [, args, options] = spawnFn.mock.calls[0].arguments;
-  assert.equal(options.env.KIMI_CODE_HOME, modern);
-  assert.equal(args[args.indexOf('--model') + 1], 'fixture-v2');
-  const usage = messages.find((item) => item.type === 'done')?.metadata?.usage;
-  assert.equal(usage?.contextWindowSize, 424242);
-  assert.equal(usage?.contextUsedTokens, 37);
+  const lease = await prepareKimiMcpConfig({ callbackEnv, workingDirectory: root, frozenKimiMcpConfig });
+  try {
+    assert.equal(lease.env.KIMI_CODE_HOME, modern);
+    const sessionId = 'fixture-session';
+    const session = join(modern, 'sessions', 'fixture-workdir', sessionId);
+    mkdirSync(session, { recursive: true });
+    writeFileSync(join(session, 'context.jsonl'), '{"role":"_usage","token_count":37}\n');
+    assert.equal(readKimiModelConfigInfo('fixture-v2', merged).maxContextSize, 424242);
+    assert.equal(await readKimiContextUsedTokens(sessionId, merged), 37);
+  } finally {
+    await lease.dispose();
+  }
 });
 
 test(

@@ -139,7 +139,12 @@ export function createAgentAdapterV2Discovery({
     },
     async quota(
       ref: Ref,
-      options?: { signal?: AbortSignal; account?: AgentAdapterAccountScope; catalog?: AdapterCatalogIdentity },
+      options?: {
+        signal?: AbortSignal;
+        account?: AgentAdapterAccountScope;
+        catalog?: AdapterCatalogIdentity;
+        quotaTimeoutMs?: number;
+      },
     ) {
       const resolved = await officialContribution(ref, options?.catalog);
       if (!resolved)
@@ -161,6 +166,7 @@ export function createAgentAdapterV2Discovery({
             signal: options?.signal,
             lifetime: current.lifetime,
             transportFor: () => ({ ...selection, transport }),
+            quotaTimeoutMs: options?.quotaTimeoutMs,
           },
         ),
       );

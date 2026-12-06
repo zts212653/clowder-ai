@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { buildClaudeEnvOverrides } from '../src/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { ClaudeInteractivePtyCarrierService } from '../src/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js';
+import { buildClaudeEnvOverrides } from '../src/config/claude-cli-launch.js';
 import { prepareClaudeSdkLaunch } from '../src/domains/cats/services/agents/providers/claude-sdk-launch.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import { claudeSdkRuntimeFixture } from './helpers/claude-sdk-runtime-fixture.js';
@@ -100,22 +99,4 @@ test('SDK launch and resume carry native capacity without recycling the effectiv
     },
   });
   assert.equal(prepared.sdkOptions.env?.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '640000');
-});
-
-test('interactive PTY forwards the native window to its driver environment', async () => {
-  let captured: Record<string, string | null> | undefined;
-  const service = new ClaudeInteractivePtyCarrierService({
-    hookSidecarPathOverride: '/tmp/claude-window-fixture-no-events.jsonl',
-    mcpServerPath: '/tmp/claude-window-fixture-no-mcp.js',
-    driverFactory: (options) => {
-      captured = options.env;
-      throw new Error('fixture captured before any PTY was started');
-    },
-  });
-  await assert.rejects(async () => {
-    for await (const _ of service.invoke('fixture', { callbackEnv, contextNativeWindowTokens: 1_000_000 })) {
-      // The factory is the final environment handoff before tmux starts.
-    }
-  }, /fixture captured/);
-  assert.equal(captured?.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '1000000');
 });

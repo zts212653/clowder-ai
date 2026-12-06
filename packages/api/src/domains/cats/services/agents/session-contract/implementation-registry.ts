@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { CatId } from '@cat-cafe/shared';
+import type { CatId, ClientId } from '@cat-cafe/shared';
 import type { AgentService } from '../../types.js';
 import type { AgentSessionProvider } from './types.js';
 
 /** Host-owned ports, separate from the portable session protocol. */
 export interface HostSessionImplementation extends AgentSessionProvider {
+  readonly contextIdentity?: { readonly provider: ClientId; readonly carrier: string };
+  readonly contextCapability?: AgentService['contextCapability'];
   readonly sessionLifetime?: 'turn';
   readonly windowsProviderHosts?: true;
   readonly windowsProviderHostForTurn?: AgentService['windowsProviderHostForTurn'];

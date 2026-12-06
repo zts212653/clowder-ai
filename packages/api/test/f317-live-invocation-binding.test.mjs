@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { invokeSingleCat } from '../src/domains/cats/services/agents/invocation/invoke-single-cat.ts';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.ts';
+import { catRegistry } from '@cat-cafe/shared';
+import { createCodexAppServerTransport } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.ts';
+import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
 let directory;
 let oldAudit;
@@ -89,13 +91,22 @@ for (const live of [true, false]) {
   );
 }
 
-test('Live declares the app-server carrier it actually uses even when ordinary text uses exec', () => {
-  const service = new CodexAgentService({ carrierMode: 'exec_json', model: 'gpt-test' });
-  assert.equal(service.freshnessCarrierCapability().carrier, 'codex_exec_json');
-  assert.deepEqual(service.freshnessCarrierCapability({ liveCompanion: {} }), {
-    provider: 'openai_codex',
-    carrier: 'codex_app_server',
-    deliverySemantics: 'exact_active_turn',
-    activeInvocationGuidance: 'supported',
+test('Live admission belongs to the official App Server role', (t) => {
+  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
+  const role = {
+    clientId: 'openai',
+    configurationSource: 'native_tool',
+    agentProvider: 'plugin:official.agent-codex/codex-app-server',
+  };
+  t.mock.method(catRegistry, 'tryGet', (id) => {
+    if (id === 'fixture-live') return { config: { ...role, carrier: 'app_server' } };
+    if (id === 'fixture-cli') return { config: { ...role, carrier: 'cli' } };
   });
+  const granted = { ...declaration, capabilities: { ...declaration.capabilities, liveCompanion: true } };
+  const transport = createCodexAppServerTransport()(admission, granted, () => assert.fail('no Worker effect'));
+  assert.ok(transport);
+  assert.equal(transport.windowsProviderHosts, true);
+  assert.equal(transport.sessionLifetime, 'turn');
+  assert.equal(transport.liveCompanionFor('fixture-live'), true);
+  assert.equal(transport.liveCompanionFor('fixture-cli'), undefined);
 });

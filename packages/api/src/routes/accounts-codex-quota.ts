@@ -4,13 +4,14 @@ import { renewCodexQuotaLogin } from '../config/codex-quota-renewal.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
 import { QuotaCredentialChanged, queryAccountQuota } from './accounts-quota-query.js';
-import { fetchCodexQuota } from './codex-quota-fetch.js';
+import type { CodexQuotaAccess } from './codex-quota-worker.js';
 
 /** Explicit per-account queries; coalesce automatic renewal checks across clients. */
 export function registerCodexQuotaRoutes(
   app: FastifyInstance,
-  fetcher: typeof fetch = fetchCodexQuota,
+  fetcher?: typeof fetch,
   renewer: typeof renewCodexQuotaLogin = renewCodexQuotaLogin,
+  quotaAccess?: CodexQuotaAccess,
 ): void {
   const automatic = new Map<string, ReturnType<typeof queryAccountQuota>>();
   app.post('/api/accounts/:profileId/codex/quota', async (request, reply) => {
@@ -35,10 +36,18 @@ export function registerCodexQuotaRoutes(
     const key = JSON.stringify([root, profileId, version]);
     try {
       if (!version)
-        return await queryAccountQuota(root, profileId, fetcher, undefined, parsed.data.renewExpired, renewer);
+        return await queryAccountQuota(
+          root,
+          profileId,
+          fetcher,
+          undefined,
+          parsed.data.renewExpired,
+          renewer,
+          quotaAccess,
+        );
       let pending = automatic.get(key);
       if (!pending) {
-        pending = queryAccountQuota(root, profileId, fetcher, version);
+        pending = queryAccountQuota(root, profileId, fetcher, version, false, undefined, quotaAccess);
         automatic.set(key, pending);
       }
       try {

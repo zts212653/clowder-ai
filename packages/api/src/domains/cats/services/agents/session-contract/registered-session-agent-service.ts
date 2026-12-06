@@ -23,6 +23,7 @@ interface RegisteredInput {
     | 'supportsToolExecutionPolicy'
     | 'assertScopedMemberAccount'
   >;
+  authorizeScopedMemberTools?(): boolean;
   resolveInstructions?(options: AgentServiceOptions): Promise<string>;
   metadata?: { provider: string; model: string };
   log?: { info(...a: unknown[]): void; warn(...a: unknown[]): void };
@@ -93,11 +94,16 @@ export class RegisteredSessionAgentService implements AgentService {
     );
   }
   private toolPolicySupport({ service, source }: PreparedBinding): AgentService['supportsToolExecutionPolicy'] {
-    return (
+    const supports =
       service?.supportsToolExecutionPolicy?.bind(service) ??
       source?.supportsToolExecutionPolicy ??
-      this.input.nativePreparation?.supportsToolExecutionPolicy
-    );
+      this.input.nativePreparation?.supportsToolExecutionPolicy;
+    const authorizeScopedMemberTools = this.input.authorizeScopedMemberTools;
+    if (!authorizeScopedMemberTools) return supports;
+    return (policy) =>
+      policy.mode === 'plugin_native' && policy.memberSession
+        ? authorizeScopedMemberTools()
+        : supports?.(policy) === true;
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
     const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
@@ -132,8 +138,12 @@ export class RegisteredSessionAgentService implements AgentService {
     );
   }
   get contextCapability(): AgentService['contextCapability'] {
-    const service = this.hostService();
-    return service?.contextCapability?.bind(service);
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    const service = source?.hostService?.();
+    return service?.contextCapability?.bind(service) ?? source?.contextCapability;
+  }
+  registeredContextIdentity() {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.contextIdentity;
   }
   get contextBinding(): AgentService['contextBinding'] {
     const service = this.hostService();
@@ -174,6 +184,7 @@ export class RegisteredSessionAgentService implements AgentService {
         failure === 'session_host_generation_changed',
       );
     const implementation = binding.service?.implementationSnapshot?.();
+    const clientId = binding.service ? implementation?.clientId : binding.source?.contextIdentity?.provider;
     return Object.freeze({
       key: this.implementationKey,
       generation: `${binding.generation}:${implementation?.generation ?? (binding.service ? agentServiceGeneration(binding.service) : 'provider')}`,
@@ -181,7 +192,7 @@ export class RegisteredSessionAgentService implements AgentService {
         this.input.registry.compatibilityRevision(this.input.ref),
         implementation?.compatibilityRevision ?? implementation?.key ?? this.implementationKey,
       ]),
-      ...(implementation?.clientId ? { clientId: implementation.clientId } : {}),
+      ...(clientId ? { clientId } : {}),
     });
   }
   implementationSnapshot() {
@@ -197,7 +208,8 @@ export class RegisteredSessionAgentService implements AgentService {
       windowsProviderHostForTurn: service
         ? service.windowsProviderHostForTurn?.bind(service)
         : source?.windowsProviderHostForTurn,
-      requiresExactSavedResume: binding.provider?.requiresExactSavedResume?.bind(binding.provider),
+      requiresExactSavedResume: provider?.requiresExactSavedResume?.bind(provider),
+      restoresHistoryOnIdentityChange: provider?.restoresHistoryOnIdentityChange,
       forInvocation: () => view,
       implementationSnapshot: () => this.snapshot(binding),
       injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,
@@ -218,7 +230,7 @@ export class RegisteredSessionAgentService implements AgentService {
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),
       freshnessCarrierCapability:
         service?.freshnessCarrierCapability?.bind(service) ?? this.input.nativePreparation?.freshnessCarrierCapability,
-      contextCapability: service?.contextCapability?.bind(service),
+      contextCapability: service?.contextCapability?.bind(service) ?? source?.contextCapability,
       contextBinding: service?.contextBinding?.bind(service),
       contextBindingForCapacity: service?.contextBindingForCapacity?.bind(service),
       invoke: (prompt, options) => this.run(prompt, options, binding),

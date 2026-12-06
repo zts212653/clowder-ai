@@ -1,21 +1,13 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { KimiAgentService } from '../dist/domains/cats/services/agents/providers/KimiAgentService.js';
 import { prepareKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-import {
-  buildFakeL0Compiler,
-  createMockArchive,
-  createMockProcess,
-  emitEvents,
-} from './helpers/provider-archive-test-helpers.js';
-
-ensureFakeCliOnPath('kimi');
+import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 
 for (const scenario of [
   'capabilities',
@@ -23,7 +15,7 @@ for (const scenario of [
   'member-off',
   'native-file-change',
   'injection-disabled',
-  'actual-invoke',
+  'runtime-lease',
   'project-root-change',
   'prototype-native-before',
   'prototype-native-after',
@@ -31,13 +23,14 @@ for (const scenario of [
   'nested-optional-changed',
 ]) {
   test(`Kimi native MCP writer consumes its admitted configuration: ${scenario}`, async (t) => {
-    const artifacts = join(process.cwd(), 'artifacts', 'role-agent-refactor', 'kimi-mcp-freeze');
+    const artifacts = join(tmpdir(), 'kimi-mcp-freeze');
     mkdirSync(artifacts, { recursive: true });
     const root = mkdtempSync(join(artifacts, 'fixture-'));
     t.diagnostic(`retained isolated Kimi MCP fixture: ${root}`);
     const host = join(root, 'host');
     const project = join(root, 'project');
-    const workingDirectory = scenario.startsWith('nested-optional-') ? join(project, 'nested') : project;
+    const workingDirectory =
+      scenario === 'project-root-change' || scenario.startsWith('nested-optional-') ? join(project, 'nested') : project;
     const nativeBefore = join(root, 'native-before');
     const nativeAfter = join(root, 'native-after');
     const mcpServerPath = join(host, 'packages', 'mcp-server', 'dist', 'index.js');
@@ -64,7 +57,12 @@ for (const scenario of [
           },
         }),
       );
-    const keys = ['CAT_CAFE_CONFIG_ROOT', 'CAT_CAFE_PROJECT_ALLOWED_ROOTS', 'KIMI_CODE_HOME'];
+    const keys = [
+      'CAT_CAFE_CONFIG_ROOT',
+      'CAT_CAFE_PROJECT_ALLOWED_ROOTS',
+      'CAT_CAFE_MCP_SERVER_PATH',
+      'KIMI_CODE_HOME',
+    ];
     const old = new Map(keys.map((key) => [key, process.env[key]]));
     process.env.CAT_CAFE_CONFIG_ROOT = host;
     process.env.CAT_CAFE_PROJECT_ALLOWED_ROOTS = root;
@@ -108,22 +106,8 @@ for (const scenario of [
     writeConfig('before');
     if (scenario === 'nested-optional-malformed') writeFileSync(join(workingDirectory, '.mcp.json'), '{malformed');
     const configuredPath = scenario === 'injection-disabled' ? '' : mcpServerPath;
-    const proc = createMockProcess();
-    let launched;
-    const service = new KimiAgentService({
-      catId: id,
-      mcpServerPath: configuredPath,
-      l0CompilerFn: buildFakeL0Compiler(),
-      rawArchive: createMockArchive(),
-      spawnFn: (_command, _args, options) => {
-        launched = {
-          env: options.env,
-          servers: JSON.parse(readFileSync(join(workingDirectory, '.kimi-code', 'mcp.json'), 'utf8')).mcpServers,
-        };
-        setImmediate(() => void emitEvents(proc, [{ role: 'assistant', content: 'owned-fixture-reply' }]));
-        return proc;
-      },
-    });
+    process.env.CAT_CAFE_MCP_SERVER_PATH = configuredPath;
+    const service = kimiNativeMemberPreparation(id).nativePreparation;
     const binding = await prepareInvocationExecutionBinding(
       {
         apiUrl: 'http://127.0.0.1:13004',
@@ -177,29 +161,18 @@ for (const scenario of [
       assert.equal(existsSync(join(workingDirectory, '.kimi-code', 'mcp.json')), false);
       return;
     }
-    if (scenario === 'actual-invoke') {
-      const messages = await Array.fromAsync(
-        service.invoke('isolated task', {
-          ...binding.providerOptions,
-          frozenL0Input: binding.frozenL0Input,
-          executionPreferences: binding.executionPreferences,
-          workingDirectory,
-          callbackEnv: { CAT_CAFE_CAT_ID: id },
-        }),
-      );
-      assert.deepEqual(
-        messages.filter((message) => message.type === 'error'),
-        [],
-      );
-      assert.equal(launched.env.KIMI_CODE_HOME, nativeBefore);
-      assert.deepEqual(launched.servers['fixture-server'].args, ['--fixture=before']);
-      assert.equal(launched.servers.homeTool.enabled, false);
-      assert.equal(existsSync(join(nativeAfter, 'config.toml')), false, 'secret hooks must not write the later HOME');
-      assert.equal(
-        existsSync(join(workingDirectory, '.kimi-code', 'mcp.json')),
-        false,
-        'actual invocation releases its project config lease',
-      );
+    if (scenario === 'runtime-lease') {
+      const active = await prepare();
+      try {
+        assert.equal(active.env.KIMI_CODE_HOME, nativeBefore);
+        const { mcpServers } = JSON.parse(readFileSync(join(workingDirectory, '.kimi-code', 'mcp.json'), 'utf8'));
+        assert.deepEqual(mcpServers['fixture-server'].args, ['--fixture=before']);
+        assert.equal(mcpServers.homeTool.enabled, false);
+        assert.equal(existsSync(join(nativeAfter, 'config.toml')), false, 'preparation must not write the later HOME');
+      } finally {
+        await active.dispose();
+      }
+      assert.equal(existsSync(join(workingDirectory, '.kimi-code', 'mcp.json')), false);
       return;
     }
     const lease = await prepare();

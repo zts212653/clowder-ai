@@ -15,7 +15,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import * as pty from 'node-pty';
@@ -24,7 +24,9 @@ import { resolveForClient } from '../config/account-resolver.js';
 import { type CodexAccountLaunchDescriptor, resolveCodexAccountLaunch } from '../config/codex-account-launch.js';
 import type { RoutingQuotaSnapshotObserver } from '../domains/routing-context/F051QuotaRoutingSignalAdapter.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
-import { fetchCodexQuota } from './codex-quota-fetch.js';
+import { quotaCredentialVersion } from './accounts-quota-feedback.js';
+import { fetchCodexQuota, readCodexWhamUsage } from './codex-quota-fetch.js';
+import { type CodexQuotaAccess, readCodexQuotaViaAdapter } from './codex-quota-worker.js';
 import {
   hasUnclosedSynchronizedOutput,
   parseKimiCliUsageOutput,
@@ -1192,20 +1194,69 @@ function readCodexCredentialsFile(credPath: string): CodexOAuthCredentials | nul
   }
 }
 
-function loadCodexCredentials(
-  envPath?: string,
-  accountLaunch?: CodexAccountLaunchDescriptor,
-): CodexOAuthCredentials | null {
-  if (accountLaunch) return readCodexCredentialsFile(join(accountLaunch.credentialHome, 'auth.json'));
-  const explicitPath = envPath?.trim();
-  // CODEX_CREDENTIALS_PATH is an operator-selected account boundary. When it is
-  // present, its native or legacy file is the only allowed source; missing or
-  // malformed content fails closed instead of silently switching to an ambient
-  // CODEX_HOME account.
-  if (explicitPath) return readCodexCredentialsFile(explicitPath);
+function codexQuotaCredentialsPath(explicitPath?: string, accountLaunch?: CodexAccountLaunchDescriptor) {
+  if (accountLaunch) return join(accountLaunch.credentialHome, 'auth.json');
+  if (explicitPath?.trim()) return resolve(explicitPath.trim());
+  return join(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'), 'auth.json');
+}
 
-  const nativePath = join(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'), 'auth.json');
-  return readCodexCredentialsFile(nativePath);
+function selectedCodexQuotaCredentials(projectRoot: string) {
+  // The operator-selected file is authoritative even when it is missing or unreadable.
+  const explicitPath = process.env[CODEX_CREDENTIALS_PATH_ENV]?.trim();
+  const account = explicitPath ? undefined : resolveForClient(projectRoot, 'openai', 'codex');
+  const path = codexQuotaCredentialsPath(
+    explicitPath ? resolve(projectRoot, explicitPath) : undefined,
+    account ? resolveCodexAccountLaunch(account) : undefined,
+  );
+  const credentials = readCodexCredentialsFile(path);
+  return credentials ? { path, credentials } : null;
+}
+
+function dashboardCodexQuotaReader(
+  access: () => CodexQuotaAccess,
+  projectRoot: string,
+  selection: NonNullable<ReturnType<typeof selectedCodexQuotaCredentials>>,
+) {
+  const { path, credentials } = selection;
+  const credentialVersion = quotaCredentialVersion(credentials.accessToken);
+  const accountRevision = createHash('sha256')
+    .update(JSON.stringify([path, credentials.accountId ?? credentialVersion]))
+    .digest('hex');
+  const assertCurrent = () => {
+    const current = selectedCodexQuotaCredentials(projectRoot);
+    if (
+      current?.path !== path ||
+      current.credentials.accountId !== credentials.accountId ||
+      quotaCredentialVersion(current.credentials.accessToken) !== credentialVersion
+    )
+      throw new Error('Codex login changed while reading quota; retry');
+  };
+  return async () => {
+    let status: number | undefined;
+    try {
+      return await readCodexQuotaViaAdapter({
+        access: access(),
+        account: { projectRoot, accountRef: 'codex', accountRevision, credentialVersion },
+        assertCurrent,
+        secrets: [
+          credentials.accessToken,
+          credentials.refreshToken,
+          ...(credentials.accountId ? [credentials.accountId] : []),
+        ],
+        async read(signal) {
+          const response = await readCodexWhamUsage(credentials, signal);
+          status = response.status;
+          return response;
+        },
+      });
+    } catch (error) {
+      assertCurrent();
+      if (status === 401) throw new Error('API returned 401; refresh the Codex CLI login and retry');
+      if (status !== undefined && (status < 200 || status >= 300)) throw new Error(`API returned ${status}`);
+      if (status !== undefined) throw new Error('Codex Wham API returned no usage items');
+      throw error;
+    }
+  };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -1216,12 +1267,12 @@ function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
-export const loadCodexCredentialsForTests = loadCodexCredentials;
+export const loadCodexCredentialsForTests = (envPath?: string, accountLaunch?: CodexAccountLaunchDescriptor) =>
+  readCodexCredentialsFile(codexQuotaCredentialsPath(envPath, accountLaunch));
 
 const ANTHROPIC_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const ANTHROPIC_TOKEN_REFRESH_URL = 'https://platform.claude.com/v1/oauth/token';
 const ANTHROPIC_CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
-const OPENAI_WHAM_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 
 interface OAuthCredentials {
   accessToken: string;
@@ -1318,6 +1369,7 @@ function markMissingRequestedCredentials(
 interface RefreshOAuthOptions {
   claudeCredentials: OAuthCredentials | null;
   codexCredentials: CodexOAuthCredentials | null;
+  codexQuotaReader?: () => Promise<{ items: CodexUsageItem[]; observedAt: number }>;
   kimiAuthToken?: string | null;
   fetchLike?: typeof globalThis.fetch;
 }
@@ -1390,6 +1442,23 @@ async function fetchProviderUsage(
   return { json, status: response.status, headers: response.headers };
 }
 
+/** Compatibility helper for embedders that supply their own quota transport. */
+async function readLegacyDashboardCodexQuota(credentials: CodexOAuthCredentials, fetcher = fetchCodexQuota) {
+  const response = await readCodexWhamUsage(credentials, AbortSignal.timeout(8_000), fetcher);
+  if (response.status === 401) {
+    // Only official Codex may renew its rotating credentials.
+    throw new Error('API returned 401; refresh the Codex CLI login and retry');
+  }
+  if (!response.ok) throw new Error(`API returned ${response.status}`);
+  return {
+    items: parseCodexWhamUsageResponse(
+      (await response.json()) as Parameters<typeof parseCodexWhamUsageResponse>[0],
+      response.headers,
+    ),
+    observedAt: Date.now(),
+  };
+}
+
 export async function refreshOfficialQuotaViaOAuth(options: RefreshOAuthOptions): Promise<RefreshOAuthResult> {
   const fetchFn = options.fetchLike ?? globalThis.fetch.bind(globalThis);
   const result: RefreshOAuthResult = {};
@@ -1443,40 +1512,19 @@ export async function refreshOfficialQuotaViaOAuth(options: RefreshOAuthOptions)
     tasks.push(
       (async () => {
         const creds = options.codexCredentials!;
-        const token = creds.accessToken;
-        const extraHeaders: Record<string, string> = {};
-        if (creds.accountId) {
-          extraHeaders['ChatGPT-Account-Id'] = creds.accountId;
-        }
         try {
-          let json: unknown;
-          let headers: Headers | undefined;
-          try {
-            ({ json, headers } = await fetchProviderUsage(
-              OPENAI_WHAM_USAGE_URL,
-              token,
-              extraHeaders,
-              options.fetchLike ?? fetchCodexQuota,
-            ));
-          } catch (err) {
-            if (err instanceof TokenExpiredError) {
-              // Codex refresh tokens rotate. Refreshing here without atomically updating
-              // Codex's auth store would consume the token and break the CLI login. The
-              // Codex CLI owns that lifecycle; this read-only probe reloads auth.json on
-              // the next request after Codex refreshes it.
-              throw new Error('API returned 401; refresh the Codex CLI login and retry');
-            } else {
-              throw err;
-            }
-          }
-          const items = parseCodexWhamUsageResponse(json as Parameters<typeof parseCodexWhamUsageResponse>[0], headers);
+          const readings = options.codexQuotaReader
+            ? await options.codexQuotaReader()
+            : await readLegacyDashboardCodexQuota(creds, options.fetchLike);
+          const { items, observedAt } = readings;
+
           if (items.length === 0) {
             throw new Error('Codex Wham API returned no usage items');
           }
           codexCache = {
             platform: 'codex',
             usageItems: items,
-            lastChecked: new Date().toISOString(),
+            lastChecked: new Date(observedAt).toISOString(),
           };
           result.codex = { items: items.length };
         } catch (err) {
@@ -1650,6 +1698,7 @@ export function mergeClaudeCliUsage(
 export interface QuotaRoutesOptions {
   routingQuotaObserver?: RoutingQuotaSnapshotObserver;
   routingOwnerId?: string;
+  codexQuotaAccess?: () => CodexQuotaAccess;
 }
 
 function sanitizedRoutingQuotaItems(items: readonly CodexUsageItem[]) {
@@ -1773,17 +1822,9 @@ export async function quotaRoutes(app: FastifyInstance, options: QuotaRoutesOpti
     const claudeCredentials = requestedProviders.has('claude')
       ? loadClaudeCredentials(process.env[CLAUDE_CREDENTIALS_PATH_ENV])
       : null;
-    // Legacy operator path remains authoritative for the aggregate endpoint; a selected descriptor never falls back to it.
-    const codexAccount =
-      requestedProviders.has('codex') && !process.env[CODEX_CREDENTIALS_PATH_ENV]?.trim()
-        ? resolveForClient(process.cwd(), 'openai', 'codex')
-        : null;
-    const codexCredentials = requestedProviders.has('codex')
-      ? loadCodexCredentials(
-          process.env[CODEX_CREDENTIALS_PATH_ENV],
-          codexAccount ? resolveCodexAccountLaunch(codexAccount) : undefined,
-        )
-      : null;
+    const projectRoot = process.cwd();
+    const codexSelection = requestedProviders.has('codex') ? selectedCodexQuotaCredentials(projectRoot) : null;
+    const codexCredentials = codexSelection?.credentials ?? null;
     if (!claudeCredentials && !codexCredentials) {
       const message = `No official quota credentials found for requested providers. ${requestedCredentialHints(requestedProviders)}`;
       const checkedAt = new Date().toISOString();
@@ -1797,7 +1838,13 @@ export async function quotaRoutes(app: FastifyInstance, options: QuotaRoutesOpti
       new Date().toISOString(),
     );
 
-    const result = await refreshOfficialQuotaViaOAuth({ claudeCredentials, codexCredentials });
+    const result = await refreshOfficialQuotaViaOAuth({
+      claudeCredentials,
+      codexCredentials,
+      ...(codexSelection && options.codexQuotaAccess
+        ? { codexQuotaReader: dashboardCodexQuotaReader(options.codexQuotaAccess, projectRoot, codexSelection) }
+        : {}),
+    });
     if ((result.claude?.items ?? 0) > 0) {
       await observeCanonicalRefresh('claude', claudeCache.usageItems ?? [], claudeCache.lastChecked);
     }

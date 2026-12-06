@@ -244,116 +244,103 @@ test('SDK retains repeated operator directories together with image directories'
   assert.deepEqual((await prepare(true)).sdkOptions.additionalDirectories, [resolve('/tmp/images')]);
 });
 
-test('production invocation keeps native SDK query with tmux enabled and preserves CLI overrides', async (t) => {
-  const { mkdtemp, rm } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const fixtureRoot = await mkdtemp(join(tmpdir(), 'f318-tmux-contract-'));
-  const saved = {
-    global: process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
-    audit: process.env.AUDIT_LOG_DIR,
-    tmux: process.env.CAT_CAFE_TMUX_AGENT,
+test('invocation preserves the registered SDK transport while allowing tmux for an opted-in CLI', async (t) => {
+  const { catRegistry } = await import('@cat-cafe/shared');
+  const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
+  const { registerWorktrees, resolveWorktreeIdByPath } = await import('../dist/domains/workspace/workspace-security.js');
+  const { openRegisteredNativeMemberRuntime } = await import('../scripts/helpers/registered-native-member.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'f318-tmux-contract-'));
+  const previousCwd = process.cwd();
+  const previous = {
+    CAT_CAFE_WORKSPACE_ROOT: process.env.CAT_CAFE_WORKSPACE_ROOT,
+    CAT_CAFE_GLOBAL_CONFIG_ROOT: process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
+    CAT_CAFE_MCP_CREDS_DIR: process.env.CAT_CAFE_MCP_CREDS_DIR,
+    AUDIT_LOG_DIR: process.env.AUDIT_LOG_DIR,
   };
-  process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = join(fixtureRoot, 'global');
-  process.env.AUDIT_LOG_DIR = join(fixtureRoot, 'audit');
-  process.env.CAT_CAFE_TMUX_AGENT = '1';
+  process.env.CAT_CAFE_WORKSPACE_ROOT = root;
+  process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = join(root, 'global');
+  process.env.CAT_CAFE_MCP_CREDS_DIR = join(root, 'mcp-creds');
+  process.env.AUDIT_LOG_DIR = join(root, 'audit');
+  const saved = catRegistry.getAllIds().map((id) => [id, catRegistry.getOrThrow(id)] as const);
+  const catId = createCatId('f318-tmux-sdk-probe');
+  let host: Awaited<ReturnType<typeof openRegisteredNativeMemberRuntime>> | undefined;
   t.after(async () => {
-    if (saved.global === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
-    else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = saved.global;
-    if (saved.audit === undefined) delete process.env.AUDIT_LOG_DIR;
-    else process.env.AUDIT_LOG_DIR = saved.audit;
-    if (saved.tmux === undefined) delete process.env.CAT_CAFE_TMUX_AGENT;
-    else process.env.CAT_CAFE_TMUX_AGENT = saved.tmux;
-    await rm(fixtureRoot, { recursive: true, force: true });
+    try {
+      await host?.close();
+    } finally {
+      catRegistry.reset();
+      for (const [id, { config, configurationTemplatePath }] of saved) {
+        catRegistry.register(id, config, { configurationTemplatePath });
+      }
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      process.chdir(previousCwd);
+      rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+    }
   });
-  const { invokeSingleCat } = await import('../src/domains/cats/services/agents/invocation/invoke-single-cat.js');
-  const { ClaudeSdkAgentService } = await import(
-    '../src/domains/cats/services/agents/providers/ClaudeSdkAgentService.js'
-  );
-  const { registerWorktrees } = await import('../src/domains/workspace/workspace-security.js');
-  registerWorktrees([{ id: 'f318-tmux-contract', root: fixtureRoot }]);
-  let sdkLaunches = 0;
-  const sdk = new ClaudeSdkAgentService({
-    runtimeResolver: claudeSdkRuntimeFixture,
-    catId: createCatId('opus'),
-    model: 'claude-opus-4-6',
-    mcpServerPath: '',
-    l0CompilerFn: async () => 'fixture identity',
-    queryFn: ({ prompt }) => ({
-      close() {},
-      async *[Symbol.asyncIterator]() {
-        sdkLaunches++;
-        const first = (await prompt[Symbol.asyncIterator]().next()).value;
-        yield { type: 'system', subtype: 'init', session_id: 's' };
-        yield {
-          type: 'result',
-          subtype: 'success',
-          terminal_reason: 'completed',
-          user_message_uuids: [first?.uuid],
-          usage: { input_tokens: 1, output_tokens: 1 },
-        };
-        yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
+  process.chdir(root);
+  registerWorktrees([{ id: 'f318-tmux-contract', root, branch: 'fixture', head: 'fixture' }]);
+  assert.ok(await resolveWorktreeIdByPath(root));
+  host = await openRegisteredNativeMemberRuntime({
+    projectRoot: root,
+    configs: {
+      [catId]: {
+        ...catRegistry.getOrThrow('opus').config,
+        id: catId,
+        clientId: 'anthropic',
+        carrier: 'sdk',
+        provider: undefined,
+        agentProvider: 'plugin:official.agent-claude-code/claude-sdk',
+        configurationSource: 'native_tool',
+        accountRef: undefined,
       },
-    }),
-  });
-  let sdkOptions: import('../src/domains/cats/services/types.js').AgentServiceOptions | undefined;
-  const nativeInvoke = sdk.invoke.bind(sdk);
-  sdk.invoke = async function* (prompt, options) {
-    sdkOptions = options;
-    yield* nativeInvoke(prompt, options);
-  };
-  let cliOptions: import('../src/domains/cats/services/types.js').AgentServiceOptions | undefined;
-  const cli = {
-    contextCapability: () => ({ ...sdk.contextCapability(), carrier: 'print_sdk' }),
-    async *invoke(_prompt: string, options?: import('../src/domains/cats/services/types.js').AgentServiceOptions) {
-      cliOptions = options;
-      yield { type: 'done' as const, catId: createCatId('opus'), timestamp: Date.now() };
     },
-  };
-  for (const service of [sdk, cli]) {
-    const events = [];
-    for await (const event of invokeSingleCat(
-      {
-        registry: {
-          create: async () => ({ invocationId: 'fixture-inv', callbackToken: 'fixture-token' }),
-          verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
-        },
-        sessionManager: {
-          get: async () => undefined,
-          getOrCreate: async () => ({}),
-          store: async () => {},
-          delete: async () => {},
-          resolveWorkingDirectory: () => fixtureRoot,
-        },
-        threadStore: { get: async () => ({ projectPath: fixtureRoot }) },
-        apiUrl: 'http://127.0.0.1:4918',
-        tmuxGateway: {},
+  });
+  const sdk = await host.tryGetService(catId);
+  assert.equal(sdk?.implementationKey, 'plugin:official.agent-claude-code/claude-sdk');
+  assert.ok(sdk);
+  for (const ownsTransport of [true, false]) {
+    const routeOptions: import('../src/domains/cats/services/types.js').AgentServiceOptions[] = [];
+    const service = {
+      windowsProviderHosts: ownsTransport ? sdk.forInvocation().windowsProviderHosts : undefined,
+      async *invoke(_prompt: string, options: import('../src/domains/cats/services/types.js').AgentServiceOptions) {
+        routeOptions.push(options);
+        yield { type: 'done' as const, catId, timestamp: Date.now() };
       },
-      {
-        catId: createCatId('opus'),
-        service,
-        userId: 'fixture-user',
-        threadId: 'fixture-thread',
-        prompt: 'fixture work',
-        isLastCat: true,
-        capacitySnapshot: {
-          capacity: {
-            windowTokens: 200_000,
-            inputCeilingTokens: 180_000,
-            source: 'runtime',
-            provenance: 'fixture',
-            actionable: true,
+    };
+    const events = await Array.fromAsync(
+      invokeSingleCat(
+        {
+          registry: {
+            create: async () => ({ invocationId: 'fixture-inv', callbackToken: 'fixture-token' }),
+            verify: async () => ({ ok: false, reason: 'unknown_invocation' }),
           },
-          capability: service.contextCapability(),
+          sessionManager: {
+            get: async () => undefined,
+            getOrCreate: async () => ({}),
+            store: async () => {},
+            delete: async () => {},
+            resolveWorkingDirectory: () => root,
+          },
+          threadStore: { get: async () => ({ projectPath: root }) },
+          apiUrl: 'http://127.0.0.1:0',
+          tmuxGateway: {},
         },
-      },
-    ))
-      events.push(event);
+        {
+          catId,
+          service,
+          userId: 'fixture-user',
+          threadId: 'fixture-thread',
+          prompt: 'fixture work',
+          isLastCat: true,
+        },
+      ),
+    );
     assert.ok(!events.some((event) => event.type === 'error'), JSON.stringify(events));
+    assert.equal(routeOptions.length, 1);
+    assert.equal(typeof routeOptions[0].spawnCliOverride, ownsTransport ? 'undefined' : 'function');
+    assert.equal(typeof routeOptions[0].agentCarrierSessionFactory, ownsTransport ? 'undefined' : 'function');
   }
-  assert.equal(sdkLaunches, 1);
-  assert.equal(sdkOptions?.spawnCliOverride, undefined);
-  assert.equal(sdkOptions?.agentCarrierSessionFactory, undefined);
-  assert.equal(typeof cliOptions?.spawnCliOverride, 'function');
-  assert.equal(typeof cliOptions?.agentCarrierSessionFactory, 'function');
 });

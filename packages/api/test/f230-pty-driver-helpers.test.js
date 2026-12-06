@@ -9,12 +9,13 @@
  */
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import {
   acquireTranscriptDirWatch,
   isBypassConfirmationScreen,
+  ptyTranscriptDir,
   watchForTranscriptFile,
 } from '../dist/domains/cats/services/agents/providers/pty/pty-utils.js';
 
@@ -311,5 +312,22 @@ describe('acquireTranscriptDirWatch — Step 7f: guard acquired before paste (or
     // dir must be free again so the next caller can acquire it
     const release2 = await acquireTranscriptDirWatch(dir);
     release2();
+  });
+});
+
+describe('historical Claude transcript directory', () => {
+  it('uses the selected account home with the original POSIX workspace slug', () => {
+    const selectedHome = join(tmpdir(), 'claude-history-home');
+    assert.equal(
+      ptyTranscriptDir('/home/user/my-project', selectedHome),
+      join(selectedHome, '.claude', 'projects', '-home-user-my-project'),
+    );
+  });
+
+  it('uses the default home when there is no historical account home override', () => {
+    assert.equal(
+      ptyTranscriptDir('/home/user/my-project'),
+      join(homedir(), '.claude', 'projects', '-home-user-my-project'),
+    );
   });
 });

@@ -2,9 +2,17 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Database from 'better-sqlite3';
 import { AgentRegistry } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
+import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createDeferredPersonMemoryDailyTaskSpec } from '../dist/domains/memory/DeferredPersonMemoryDailyTaskSpec.js';
 import { createMemoryClerkEligibility } from '../dist/domains/memory/MemoryClerkEligibility.js';
 import { applyMigrations } from '../dist/domains/memory/schema.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
+import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { createClaudeSdkTransport } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { createUnifiedSessionGrant } from '../dist/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 import { createActorResolver } from '../dist/infrastructure/scheduler/ActorResolver.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
 import { TaskRunnerV2 } from '../dist/infrastructure/scheduler/TaskRunnerV2.js';
@@ -26,33 +34,84 @@ function fixture() {
 }
 
 describe('memory clerk execution admission', () => {
-  it('reads real native adapter capabilities without starting a turn', async () => {
-    const { CodexAgentService } = await import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');
-    const { AgyNativeAgentService } = await import(
-      '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
-    );
-    const f = fixture();
-    f.configs.set('native-codex', { clientId: 'openai' });
-    f.configs.set('native-agy', { clientId: 'google' });
-    const forbiddenSpawn = () => {
-      throw new Error('capability reads must not launch a model');
-    };
-    f.registry.register(
-      'native-codex',
-      new CodexAgentService({
-        catId: 'codex61-sol',
-        model: 'test-model',
-        carrierMode: 'app_server',
-        spawnFn: forbiddenSpawn,
-      }),
-    );
-    f.registry.register(
-      'native-agy',
-      new AgyNativeAgentService({ catId: 'agy-opus55', profile: { model: 'test-model' }, spawnCliFn: forbiddenSpawn }),
-    );
-    assert.equal(f.eligible('native-codex'), true);
-    assert.equal(f.eligible('native-agy'), false);
-  });
+  for (const [pluginId, contributionId, carrier, expected] of [
+    ['official.agent-codex', 'codex', 'cli', true],
+    ['official.agent-codex', 'codex-app-server', 'app_server', true],
+    ['official.agent-claude-code', 'claude-code', 'cli', true],
+    ['official.agent-claude-code', 'claude-sdk', 'sdk', true],
+    ['official.agent-agy', 'agy', 'cli', false],
+    ['official.agent-agy', 'agy', 'acp', false],
+  ]) {
+    it(`qualifies the current official registration for ${contributionId}/${carrier} without launching it`, async () => {
+      const { manifest, producer } = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === pluginId);
+      const declaration = producer.adapterDeclaration.adapters.find(({ id }) => id === contributionId);
+      const { packageDigest } = BUNDLED_PACKAGE_ARCHIVES[pluginId];
+      const lifetime = new AbortController();
+      let launches = 0;
+      const forbidden = () => {
+        launches++;
+        assert.fail('Eligibility must not invoke a Worker or start a model');
+      };
+      const codex = createCodexAppServerTransport();
+      const claude = createClaudeSdkTransport();
+      const access = createAgentAdapterV2Access(
+        {},
+        {
+          agentAdapterV2: () => producer.adapterDeclaration,
+          operationActivationSignal: () => lifetime.signal,
+          invoke: forbidden,
+        },
+        (...args) => codex(...args) ?? claude(...args),
+        (request) => createUnifiedSessionGrant({ ...request, grant: forbidden }),
+      );
+      const sessions = new SessionImplementationRegistry();
+      const release = access.registerSession(
+        {
+          instance: {
+            pluginId,
+            pluginInstanceId: 'memory-clerk-fixture',
+            packageDigest,
+            lifecycleState: 'installed',
+            activationState: 'enabled',
+            runtimeState: 'healthy',
+            lifecycleRevision: 1,
+          },
+          packageRecord: {
+            pluginId,
+            version: manifest.version,
+            packageState: 'installed',
+            manifest,
+            packageDigest,
+            provenance: { kind: 'catalog', catalogId: pluginId, packageName: producer.packageName },
+          },
+        },
+        sessions,
+      );
+      const ref = { pluginId, contributionId };
+      assert.ok(sessions.has(ref));
+      const catId = 'official-test-member';
+      const service = new RegisteredSessionAgentService({
+        catId,
+        ref,
+        registry: sessions,
+        metadata: { provider: declaration.clientId, model: 'fixture-model' },
+      });
+      const f = fixture();
+      const config = { id: catId, clientId: declaration.clientId, carrier };
+      f.configs.set(catId, config);
+      f.registry.register(catId, service);
+      assert.equal(service.contextCapability?.(), undefined, 'do not infer context telemetry from a registration');
+      assert.equal(f.eligible(catId), expected);
+      f.configs.set(catId, { ...config, carrier: carrier === 'cli' ? 'sdk' : 'cli' });
+      assert.equal(f.eligible(catId), false, 'do not act with a stale role binding');
+      f.configs.set(catId, config);
+      lifetime.abort();
+      assert.equal(f.eligible(catId), false, 'do not act during registration teardown');
+      await release();
+      assert.equal(f.eligible(catId), false);
+      assert.equal(launches, 0);
+    });
+  }
 
   it('uses actual registered carriers, including AGY native/ACP, OpenCode, unknown and replaced implementations', () => {
     const f = fixture();

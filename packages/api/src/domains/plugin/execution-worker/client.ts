@@ -19,6 +19,8 @@ export class ModuleExecutionWorker {
   readonly #reserved = { business: 0, teardown: 0 };
   #retiring: Promise<unknown> = Promise.resolve();
 
+  constructor(private readonly environment?: NodeJS.Dict<string>) {}
+
   async lease(instanceId: string): Promise<ModuleExecutionLease> {
     for (;;) {
       const retiring = this.#retiring;
@@ -30,7 +32,10 @@ export class ModuleExecutionWorker {
       if (this.#leases.size)
         throw new PluginExecutionWorkerError('Close exited execution leases before starting a new generation');
       const extension = new URL(import.meta.url).pathname.endsWith('.ts') ? 'ts' : 'js';
-      const worker = new Worker(new URL(`./bootstrap.${extension}`, import.meta.url), { execArgv: [] });
+      const worker = new Worker(new URL(`./bootstrap.${extension}`, import.meta.url), {
+        execArgv: [],
+        ...(this.environment === undefined ? {} : { env: this.environment }),
+      });
       let complete!: (error: Error) => void;
       const exited = new Promise<Error>((resolve) => {
         complete = resolve;

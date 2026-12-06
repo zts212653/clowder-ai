@@ -508,6 +508,7 @@ export async function* spawnCli(
   const stderrTail = createStderrTail({
     maxChars: STDERR_BUFFER_MAX_CHARS,
     ...(options.onStderrLine ? { onLine: options.onStderrLine } : {}),
+    ...(options.retainStderrLine ? { retainLine: options.retainStderrLine } : {}),
   });
   const appendStderr = (text: string): void => stderrTail.append(text);
   const flushStderrLineCarry = (): void => stderrTail.flush();
@@ -744,14 +745,11 @@ export async function* spawnCli(
     }
   }
 
-  const withStreamContext = (
-    warning: import('./ProcessLivenessProbe.js').LivenessWarningEvent,
-  ): import('./ProcessLivenessProbe.js').LivenessWarningEvent => ({
-    ...warning,
-    firstEventAt,
-    lastEventAt,
-    lastEventType,
-  });
+  const withStreamContext = (warning: import('./ProcessLivenessProbe.js').LivenessWarningEvent) => {
+    const event = { ...warning, firstEventAt, lastEventAt, lastEventType };
+    options.onLivenessWarning?.(event);
+    return event;
+  };
 
   let timeoutTerminalContext: CliTimeoutTerminalContext | undefined;
   let terminationStreamDrainDeadline: number | undefined;

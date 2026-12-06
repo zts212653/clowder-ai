@@ -194,7 +194,12 @@ export class AgentSessionBridgeService implements Service.AgentService {
     }, forget);
     return entry;
   }
-  private register(live: LiveTurn, metadata: MessageMetadata, options: InvokeOptions): void {
+  private register(
+    live: LiveTurn,
+    metadata: MessageMetadata,
+    options: InvokeOptions,
+    initialInputRead?: Promise<number>,
+  ): void {
     const { provider } = this.input;
     const registration = options.activeRunDispatch;
     const capabilities = provider.capabilities(live.sessionId);
@@ -212,6 +217,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       invocationId: registration.invocationId,
       handle,
       capabilities: { append: true, steer, inputReadReceipt: capabilities.inputReadReceipt === 'supported' },
+      ...(initialInputRead ? { initialInputRead } : {}),
       dispatch: async (input, options) => {
         if (!live.accepting) return { accepted: false, reason: 'active_run_closed', acceptance: 'not_accepted' };
         if (options.expectedInvocationId !== expected.invocationId)
@@ -441,7 +447,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
         throw new SessionFailure(started.code, started.reason);
       }
       live.turn = { ...started.turn, invocationId: live.turn.invocationId };
-      if (!signal.aborted) this.register(live, metadata, options ?? {});
+      if (!signal.aborted) this.register(live, metadata, options ?? {}, started.initialInputRead);
       for await (const message of this.consume(started.events, live, metadata, signal, session)) {
         if (message.type === 'done') {
           if (usesExecutionPreferences && message.errorCode === 'session_unavailable')

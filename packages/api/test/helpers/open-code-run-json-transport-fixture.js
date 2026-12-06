@@ -63,6 +63,8 @@ async function fixture(
   const calls = [];
   const probes = [];
   const launches = [];
+  const children = [];
+  const closedJobs = [];
   const prepared = [];
   let currentRole = ambient ? { ...role, agentProvider: undefined, defaultModel: nativeDefault ? '' : model } : role;
   let probe = { standalone: true, approvalFlag: '--auto', cacheable: true };
@@ -85,6 +87,7 @@ async function fixture(
     },
   });
   let request;
+  let drive;
   const transport = resolve(archive, declaration, async (action, params, _signal, grant) => {
     calls.push({ action, params, grant });
     if (action === 'openSession')
@@ -94,7 +97,7 @@ async function fixture(
           ? { state: 'bound', nativeSessionId: params.resume.nativeSessionId }
           : { state: 'pending_first_input' },
       };
-    return grant.openProcess(request, signal);
+    return drive ? drive(grant) : grant.openProcess(request, signal);
   });
   const selectedModel = nativeDefault ? '' : model;
   const member = { sessionId: invocationId, instructions: 'QA role.', cwd, model: selectedModel };
@@ -122,25 +125,40 @@ async function fixture(
   const job = {
     execution: { invocationId, catId },
     async take() {
+      const index = children.length;
       return {
         launch(plan) {
           launches.push(plan);
-          return Object.assign(new EventEmitter(), {
+          const child = Object.assign(new EventEmitter(), {
             stdin: new PassThrough(),
             stdout: new PassThrough(),
             stderr: new PassThrough(),
           });
+          children.push(child);
+          return child;
+        },
+        async close() {
+          closedJobs.push(index);
+          return { verdict: 'absent' };
         },
       };
     },
   };
-  const spawnTurn = async (args) => {
-    request = { hostSessionId: invocationId, args };
+  const runTurn = async (context) => {
     return (
       await bindWindowsProviderHostScope(async function* () {
-        yield await transport('startTurn', turnParams, signal, turnContext);
+        yield await transport('startTurn', turnParams, signal, context);
       }, job).next()
     ).value;
+  };
+  const spawnTurn = (args) => {
+    drive = undefined;
+    request = { hostSessionId: invocationId, args };
+    return runTurn(turnContext);
+  };
+  const driveTurn = (context, callback) => {
+    drive = callback;
+    return runTurn(context);
   };
   const args = [
     'run',
@@ -165,6 +183,8 @@ async function fixture(
     calls,
     probes,
     launches,
+    children,
+    closedJobs,
     prepared,
     env,
     member,
@@ -173,6 +193,7 @@ async function fixture(
     turnContext,
     turnParams,
     spawnTurn,
+    driveTurn,
     args,
     setProbe: (value) => {
       probe = value;

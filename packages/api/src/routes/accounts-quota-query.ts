@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AccountQuotaObservation, accountQuotaOwnerMatches, type CodexManagedAccount } from '@cat-cafe/shared';
-import { resolveByAccountRef } from '../config/account-resolver.js';
+import { type RuntimeProviderProfile, resolveByAccountRef } from '../config/account-resolver.js';
 import { readAccountStoreSnapshot } from '../config/account-store-snapshot.js';
 import { writeCatalogAccount } from '../config/catalog-accounts.js';
 import {
@@ -14,9 +15,68 @@ import { resolveCodexAccountLaunch } from '../config/codex-account-launch.js';
 import { renewCodexQuotaLogin } from '../config/codex-quota-renewal.js';
 import { readNativeCodexQuota, writeNativeCodexQuota } from '../config/native-codex-quota.js';
 import { officialQuotaFailure, projectQuotaRenewal, quotaCredentialVersion } from './accounts-quota-feedback.js';
+import { readCodexWhamUsage } from './codex-quota-fetch.js';
+import { type CodexQuotaAccess, readCodexQuotaViaAdapter } from './codex-quota-worker.js';
 import { parseCodexWhamUsageResponse } from './quota.js';
 
 export class QuotaCredentialChanged extends Error {}
+
+function readQuotaCredential(home: string) {
+  let raw: string;
+  try {
+    raw = readFileSync(join(home, 'auth.json'), 'utf8');
+  } catch {
+    throw new Error('login_required');
+  }
+  if (raw.length > 262144) throw new Error('credentials_invalid');
+  let auth: { tokens?: { access_token?: string; account_id?: string } } | undefined;
+  try {
+    auth = JSON.parse(raw);
+  } catch {
+    throw new Error('credentials_invalid');
+  }
+  const tokens = auth?.tokens;
+  if (
+    typeof tokens?.access_token !== 'string' ||
+    !tokens.access_token ||
+    typeof tokens.account_id !== 'string' ||
+    !tokens.account_id
+  )
+    throw new Error('login_required');
+  return {
+    accessToken: tokens.access_token,
+    accountId: tokens.account_id,
+    credentialVersion: quotaCredentialVersion(tokens.access_token),
+    identity: codexIdentityFromAuth(raw),
+    secrets: Object.values(auth?.tokens ?? {}).filter((value): value is string => typeof value === 'string' && !!value),
+  };
+}
+
+function quotaAccountRevision(
+  profile: RuntimeProviderProfile,
+  home: string,
+  auth: ReturnType<typeof readQuotaCredential>,
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        profile.id,
+        profile.client,
+        profile.authType,
+        profile.accountOwnerRoot,
+        profile.syntheticNative,
+        profile.nativeSourceRevision,
+        profile.codex?.prepared,
+        profile.codex?.identity?.userId,
+        profile.codex?.identity?.workspaceId,
+        home,
+        auth.accountId,
+        auth.identity?.userId,
+        auth.identity?.workspaceId,
+      ]),
+    )
+    .digest('hex');
+}
 
 function managedQuotaOwnerUnchanged(
   requested: CodexManagedAccount,
@@ -33,10 +93,11 @@ function managedQuotaOwnerUnchanged(
 export async function queryAccountQuota(
   root: string,
   profileId: string,
-  fetcher: typeof fetch,
+  fetcher: typeof fetch | undefined,
   automaticVersion?: string,
   renewExpired = false,
   renewer: typeof renewCodexQuotaLogin = renewCodexQuotaLogin,
+  quotaAccess?: CodexQuotaAccess,
 ) {
   const profile = resolveByAccountRef(root, profileId);
   if (!profile || profile.client !== 'openai') throw new Error('Codex account not found');
@@ -65,6 +126,7 @@ export async function queryAccountQuota(
   let observation: AccountQuotaObservation;
   let credentialVersion: string | undefined;
   let failure: AccountQuotaObservation['failure'];
+  let assertCurrentCredential: (() => void) | undefined;
   if (profile.authType === 'api_key')
     observation = {
       observedAt: Date.now(),
@@ -78,31 +140,10 @@ export async function queryAccountQuota(
       if (profile.codex && codexManagedStatus(profile.codex) !== 'ready') throw new Error('login_required');
       const home = resolveCodexAccountLaunch(profile, { cwd: root }).credentialHome;
       credentialHome = home;
-      let raw: string;
-      try {
-        raw = readFileSync(join(home, 'auth.json'), 'utf8');
-      } catch {
-        throw new Error('login_required');
-      }
-      if (raw.length > 262144) throw new Error('credentials_invalid');
-      if (profile.codex && !sameCodexIdentity(profile.codex.identity, codexIdentityFromAuth(raw)))
-        throw new Error('login_required');
-      let auth: { tokens?: { access_token?: string; account_id?: string } };
-      try {
-        auth = JSON.parse(raw);
-      } catch {
-        throw new Error('credentials_invalid');
-      }
-      const tokens = auth.tokens;
-      if (
-        typeof tokens?.access_token !== 'string' ||
-        !tokens.access_token ||
-        typeof tokens.account_id !== 'string' ||
-        !tokens.account_id
-      )
-        throw new Error('login_required');
-      credentialVersion = quotaCredentialVersion(tokens.access_token);
-      if (!profile.codex) requestedIdentity = codexIdentityFromAuth(raw);
+      const auth = readQuotaCredential(home);
+      if (profile.codex && !sameCodexIdentity(profile.codex.identity, auth.identity)) throw new Error('login_required');
+      credentialVersion = auth.credentialVersion;
+      if (!profile.codex) requestedIdentity = auth.identity;
       if (automaticVersion) {
         if (automaticVersion !== credentialVersion) throw new QuotaCredentialChanged();
         const cached = native
@@ -114,28 +155,56 @@ export async function queryAccountQuota(
         )
           return { accountRef: profileId, quota: cached };
       }
-      const response = await fetcher('https://chatgpt.com/backend-api/wham/usage', {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${tokens.access_token}`,
-          'ChatGPT-Account-Id': tokens.account_id,
-          Accept: 'application/json',
-        },
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) {
-        const tokenValues = Object.values(auth.tokens ?? {}).filter((v): v is string => typeof v === 'string');
-        failure = await officialQuotaFailure(response, tokenValues);
-        throw new Error(failure.kind);
+      const read = (signal: AbortSignal) => readCodexWhamUsage(auth, signal, fetcher);
+      let observedAt: number;
+      let items: AccountQuotaObservation['items'];
+      if (quotaAccess) {
+        const accountRevision = quotaAccountRevision(profile, home, auth);
+        const assertCurrent = () => {
+          const currentProfile = resolveByAccountRef(root, profileId);
+          if (!currentProfile || currentProfile.client !== 'openai' || currentProfile.authType !== 'oauth')
+            throw new QuotaCredentialChanged();
+          const currentHome = resolveCodexAccountLaunch(currentProfile, { cwd: root }).credentialHome;
+          let currentAuth: ReturnType<typeof readQuotaCredential>;
+          try {
+            currentAuth = readQuotaCredential(currentHome);
+          } catch {
+            throw new QuotaCredentialChanged();
+          }
+          if (
+            currentAuth.credentialVersion !== auth.credentialVersion ||
+            quotaAccountRevision(currentProfile, currentHome, currentAuth) !== accountRevision
+          )
+            throw new QuotaCredentialChanged();
+        };
+        assertCurrentCredential = assertCurrent;
+        ({ observedAt, items } = await readCodexQuotaViaAdapter({
+          access: quotaAccess,
+          account: { projectRoot: root, accountRef: profileId, accountRevision, credentialVersion },
+          read,
+          assertCurrent,
+          secrets: auth.secrets,
+          onFailure: (reason) => {
+            failure = reason;
+          },
+        }));
+      } else {
+        // Embedders can inject an offline fetch fixture. Production uses the registered Worker.
+        if (!fetcher) throw new Error('codex_quota_adapter_unavailable');
+        const response = await read(AbortSignal.timeout(8000));
+        if (!response.ok) {
+          failure = await officialQuotaFailure(response, auth.secrets);
+          throw new Error(failure.kind);
+        }
+        items = parseCodexWhamUsageResponse(
+          (await response.json()) as Parameters<typeof parseCodexWhamUsageResponse>[0],
+          response.headers,
+        );
+        observedAt = Date.now();
       }
-      const items = parseCodexWhamUsageResponse(
-        (await response.json()) as Parameters<typeof parseCodexWhamUsageResponse>[0],
-        response.headers,
-      );
       if (!items.length) throw new Error('quota_unavailable');
       observation = {
-        observedAt: Date.now(),
+        observedAt,
         source: 'codex_official_readonly',
         status: 'ok',
         items,
@@ -161,6 +230,7 @@ export async function queryAccountQuota(
       };
     }
   }
+  assertCurrentCredential?.();
   const current = readAccountStoreSnapshot(root).resolve(profileId).account;
   // The same ref may now name another principal. Reject late results before synchronous write.
   if (native) {

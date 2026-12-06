@@ -123,6 +123,34 @@ test('the Host bridge refuses absent launch authority and keeps original Kimi hi
   assert.equal(result.code, 'resume_requires_history');
 });
 
+test('official Claude Print pins its history restore policy and distinguishes strict identity drift', async () => {
+  const { admission, entry } = fixture('official.agent-claude-code', 'claude-code');
+  const bridge = createUnifiedSessionGrant({ admission, entry });
+  assert.ok(bridge);
+  const lifetime = new AbortController();
+  const provider = bridge.createProvider('claude-fixture', lifetime.signal, async () => ({
+    ok: false,
+    code: 'resume_unavailable',
+    reason: 'Fixture identity changed',
+    identityStatus: 'stale',
+  }));
+  assert.equal(provider.restoresHistoryOnIdentityChange, true);
+  const registry = new SessionImplementationRegistry();
+  const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+  registry.register(ref, () => provider);
+  const service = new RegisteredSessionAgentService({ catId: createCatId('claude-fixture'), ref, registry });
+  assert.equal(service.forInvocation().restoresHistoryOnIdentityChange, true);
+  const ordinary = await provider.openSession(session, lifetime.signal);
+  assert.equal(ordinary.ok, false);
+  assert.equal(ordinary.code, 'resume_requires_history');
+  const strict = await provider.openSession(
+    { ...session, resume: { ...resume, onUnavailable: 'fail' } },
+    lifetime.signal,
+  );
+  assert.equal(strict.ok, false);
+  assert.equal(strict.code, 'resume_unavailable');
+});
+
 test('verified AGY selects Worker stdio or resident ACP using the existing saved-role controls', async (t) => {
   const { admission, entry } = fixture('official.agent-agy', 'agy');
   const projectRoot = await mkdtemp(join(tmpdir(), 'agent-bridge-role-'));

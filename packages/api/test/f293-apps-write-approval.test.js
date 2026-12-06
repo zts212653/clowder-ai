@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
+import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
+import { codexCliConfig } from '../src/config/codex-launch-config.js';
+import { captureCodexOrdinaryNativeProfile } from '../src/config/codex-ordinary-native-profile.js';
+import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import {
-  CodexAgentService,
-  codexConfigObjectFromArgs,
-  stripReservedCodexSystemConfigs,
-} from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
+  planOrdinaryCodexProcess,
+  readOrdinaryCodexScope,
+} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 
 const configSpellings = [
   (value) => ['--config', value],
@@ -30,84 +34,84 @@ const unsafeOverrides = [
   'apps.connector_openai_pages.links.account.default_tools_approval_mode="approve"',
 ];
 
-async function launch(carrier, cliConfigArgs, sessionId) {
-  let captured;
-  const capture = async (options) => {
-    captured = options;
-    throw new Error('fixture-stop-after-launch');
-  };
-  const service = new CodexAgentService({
-    catId: 'codex61-sol',
-    model: 'gpt-6.1-sol',
-    cliCommand: process.execPath,
-    l0CompilerFn: fakeL0Compiler,
-    ...(carrier === 'pooled' ? { appServerHostPool: { createSession: capture } } : {}),
-    carrierMode: carrier === 'exec' ? 'exec_json' : 'app_server',
-    spawnFn: (_command, args) => {
-      captured = { args };
-      const proc = Object.assign(new EventEmitter(), {
-        stdout: new PassThrough(),
-        stderr: new PassThrough(),
-        stdin: new PassThrough(),
-        pid: 12345,
-        exitCode: null,
-        kill() {},
-      });
-      setImmediate(() => {
-        proc.stdout.end(
-          `${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } })}\n`,
-        );
-        proc.emit('exit', 0);
-        proc.emit('close', 0);
-      });
-      return proc;
-    },
+test('ordinary Codex keeps the selected account Apps preference and installs one Host write-approval rule', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'f293-ordinary-apps-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const home = join(root, '.codex');
+  const policy = join(root, 'policy');
+  const cwd = join(root, 'workspace');
+  await Promise.all([mkdir(home), mkdir(policy), mkdir(cwd)]);
+  const beforeProgramData = process.env.ProgramData;
+  process.env.ProgramData = policy;
+  t.after(() => {
+    if (beforeProgramData === undefined) delete process.env.ProgramData;
+    else process.env.ProgramData = beforeProgramData;
   });
-  for await (const _event of service.invoke('approval probe', {
-    cliConfigArgs,
-    ...(sessionId ? { sessionId } : {}),
-    ...(carrier === 'direct' ? { agentCarrierSessionFactory: capture } : {}),
-  })) {
-  }
-  assert.ok(captured, 'the final native launch must be reached');
-  return captured.args;
-}
+  const selectedAccount = join(home, 'config.toml');
+  const accountConfig = [
+    '[features]',
+    'apps=true',
+    '[apps._default]',
+    'enabled=false',
+    '[apps.connector_openai_pages]',
+    'enabled=true',
+    '[apps.connector_openai_pages.tools.read_page]',
+    'enabled=true',
+    '',
+  ].join('\n');
+  await writeFile(selectedAccount, accountConfig);
 
-for (const [index, spelling] of configSpellings.entries()) {
-  test(`raw Apps approval selectors and parent tables are reserved (CLI spelling ${index})`, () => {
+  const catId = 'f293-codex';
+  t.mock.method(catRegistry, 'tryGet', () => ({
+    config: {
+      clientId: 'openai',
+      carrier: 'app_server',
+      configurationSource: 'native_tool',
+      agentProvider: 'plugin:official.agent-codex/codex-app-server',
+      mcpSupport: false,
+    },
+  }));
+  const owner = { catId, invocationId: 'f293-turn', userId: 'fixture-user', threadId: 'fixture-thread' };
+  const job = {
+    execution: owner,
+    async take() {
+      assert.fail('the launch plan must not start a native Job');
+    },
+  };
+  const accountEnv = { HOME: root, CODEX_HOME: home };
+  const hostOptions = {
+    codexOrdinaryNativeProfile: captureCodexOrdinaryNativeProfile(cwd, accountEnv),
+    codexLaunchPolicy: captureCodexLaunchPolicy({}),
+    hostSessionId: 'f293-session',
+    executionAccountProjectRoot: root,
+    workingDirectory: cwd,
+  };
+  const context = {
+    action: 'openSession',
+    invocationId: owner.invocationId,
+    cwd,
+    accountEnv,
+    nativeLaunch: projectNativeLaunch(catId, hostOptions),
+  };
+  const scope = await readOrdinaryCodexScope(context, job);
+  const launch = await planOrdinaryCodexProcess(scope, t.signal);
+  const config = codexCliConfig(launch.args);
+  assert.deepEqual(Object.keys(config.apps), ['_default']);
+  assert.deepEqual({ ...config.apps._default }, { default_tools_approval_mode: 'writes' });
+  assert.equal(launch.args.filter((arg) => arg.includes('default_tools_approval_mode=')).length, 1);
+  assert.equal(config.features?.apps, undefined);
+  assert.equal(launch.args.includes('--ignore-user-config'), false);
+  assert.equal(launch.env.CODEX_HOME.toLowerCase(), home.toLowerCase());
+  assert.equal(await readFile(selectedAccount, 'utf8'), accountConfig);
+
+  for (const spelling of configSpellings) {
     for (const value of unsafeOverrides) {
-      assert.deepEqual(stripReservedCodexSystemConfigs(spelling(value), 'codex61-sol'), [], value);
+      const nativeLaunch = projectNativeLaunch(catId, { ...hostOptions, cliConfigArgs: spelling(value) });
+      await assert.rejects(
+        readOrdinaryCodexScope({ ...context, nativeLaunch }, job),
+        /ordinary Codex execution coordinates unavailable/,
+        value,
+      );
     }
-    const ordinaryPreferences = [
-      'features.apps=true',
-      'apps._default.enabled=false',
-      'apps.connector_openai_pages.enabled=true',
-      'apps.connector_openai_pages.tools.read_page.enabled=true',
-    ].flatMap(spelling);
-    assert.deepEqual(stripReservedCodexSystemConfigs(ordinaryPreferences, 'codex61-sol'), ordinaryPreferences);
-  });
-  for (const [carrier, sessionId] of [
-    ['exec', undefined],
-    ['exec', 'fixture-resume'],
-    ['direct', undefined],
-    ['pooled', undefined],
-  ]) {
-    test(`Apps writes remain gated on ${carrier}${sessionId ? ' resume' : ''} (CLI spelling ${index})`, async () => {
-      const args = await launch(
-        carrier,
-        ['--config', 'features.apps=true', ...unsafeOverrides.flatMap(spelling)],
-        sessionId,
-      );
-      const config = codexConfigObjectFromArgs(args);
-      assert.equal(config.apps?._default?.default_tools_approval_mode, 'writes');
-      assert.equal(config.apps?.connector_openai_pages, undefined, 'raw per-app approvals cannot supersede defaults');
-      assert.equal(args.filter((arg) => arg.includes('default_tools_approval_mode="writes"')).length, 1);
-      assert.equal(
-        args.some((arg) => arg.startsWith('apps.') && arg.includes('"approve"')),
-        false,
-      );
-      assert.equal(config.features?.apps, true, 'member Apps enablement remains native');
-      assert.equal(config.features?.plugins, false);
-    });
   }
-}
+});

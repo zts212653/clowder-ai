@@ -3,14 +3,12 @@ import { z } from 'zod';
 import { type AgyKeychainIdentityInspector, resolveAgyQuotaExecutionOwner } from '../config/agy-quota-identity.js';
 import { readAgyQuota, recordAgyQuota } from '../config/agy-quota-store.js';
 import { createAgyQuotaTerminal } from '../config/agy-quota-terminal.js';
-import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import type { AgentQuotaAccess } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agyAdapter } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
 
 const querySchema = z.object({ projectPath: z.string().optional() }).strict();
-
-export type AgentQuotaAccess = Pick<ReturnType<typeof createAgentAdapterV2Access>, 'quotaAdapter' | 'quota'>;
 
 async function queryAgyAccountQuota(
   root: string,
@@ -36,6 +34,7 @@ async function queryAgyAccountQuota(
     signal,
   });
   signal.throwIfAborted();
+  if (!('windows' in observation)) throw new Error('agy_quota_reading_unavailable');
   const { observedAt, windows } = observation;
   const items = windows.map((window) => ({
     label: window.label,

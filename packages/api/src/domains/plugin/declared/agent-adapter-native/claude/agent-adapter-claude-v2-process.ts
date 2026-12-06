@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -15,8 +14,6 @@ import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { claudeExecutionAccountSnapshot } from '../../../../../config/claude-token-account.js';
 import { PROVIDER_BASE_URLS } from '../../../../../config/provider-endpoint.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
-import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
-import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
 import { isPathUnderRoots, pathsEqual } from '../../../../../utils/project-path.js';
 import {
   prepareWindowsProviderHost,
@@ -36,8 +33,8 @@ import {
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
-  probeCliVersion,
 } from '../agent-adapter-platform-process.js';
+import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
 
@@ -46,20 +43,6 @@ export function hasClaudeSdkBinding(member: Parameters<typeof resolveRuntimeMemb
   return ref !== undefined && matchesRuntimeOfficialAgentProvider(sessionImplementationKey(ref), claudeV2CanaryRoleRef);
 }
 
-const executablePins = new Map([
-  [
-    '2d475c75332dfeb351a5b3596afdef2d9c9a221364b8c975c52bf350a3f62886',
-    { version: '2.1.334', supportsWindowsLocalProfile: false },
-  ],
-  [
-    '4aae08c238a535bc3671ef0d0745a18dafe5f237c008b33bbb48b7b27bfecd49',
-    { version: '2.1.335', supportsWindowsLocalProfile: true },
-  ],
-  [
-    '22c67de30d21ccd540329b9c81d045f023338be79ebfbce700be8656bae44a9a',
-    { version: '2.1.337', supportsWindowsLocalProfile: true },
-  ],
-]);
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
 type CanaryRole = Pick<
@@ -236,38 +219,6 @@ export function authorizeClaudeV2Process(
   return { args, gatewayEnv: managedGatewayEnv(scope, current.profile) };
 }
 
-export async function resolvePinnedClaudeExecutable(signal: AbortSignal, command?: string) {
-  signal.throwIfAborted();
-  const selected = command ?? resolveCliCommand('claude');
-  if (!selected) return;
-  if (process.platform !== 'win32') {
-    if (!isAbsolute(selected)) rejected('native executable is not verified');
-    const executable = await realpath(selected);
-    const info = await lstat(executable).catch(() => undefined);
-    if (!info?.isFile()) rejected('native executable is not verified');
-    const version = (await probeCliVersion(executable, signal)) ?? '2.1.335';
-    return { executable, version, supportsWindowsLocalProfile: false };
-  }
-  const entry = /\.cmd$/i.test(selected) ? resolveCmdShimScript(selected) : selected;
-  if (!entry || !isAbsolute(entry) || !/\.exe$/i.test(entry)) rejected('native executable is not verified');
-  const executable = await realpath(entry);
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(executable, { signal })) hash.update(chunk);
-  const pin = executablePins.get(hash.digest('hex'));
-  if (!pin) rejected('native executable is not verified');
-  return { executable, ...pin };
-}
-
-export async function inspectPinnedClaudeExecutable(signal: AbortSignal) {
-  try {
-    const native = await resolvePinnedClaudeExecutable(signal);
-    return native ? { status: 'ready' as const, version: native.version } : { status: 'not-installed' as const };
-  } catch {
-    signal.throwIfAborted();
-    return { status: 'unavailable' as const, reason: 'claude_v2_native_pin_unavailable' };
-  }
-}
-
 export function launchWindowsAgentAdapterProcess(
   host: WindowsProviderHost,
   plan: WindowsProviderLaunch,
@@ -318,7 +269,7 @@ export async function withClaudeV2CatalogProcess<T>(
       )
         rejected('SDK catalog argv exceeds the process grant');
       launch = (async () => {
-        const native = await resolvePinnedClaudeExecutable(operation, command);
+        const native = await resolveClaudeExecutable(operation, command);
         if (!native) rejected('native executable is unavailable');
         host = process.platform === 'win32' ? await prepareWindowsProviderHost() : createUnixProviderHost();
         operation.throwIfAborted();
@@ -429,7 +380,7 @@ export function createClaudeV2OpenProcess(
     const authorize = () => authorizeClaudeV2Process(scope, request, currentClaudeV2Role(scope));
     authorize();
     launched = true;
-    const native = await resolvePinnedClaudeExecutable(signal);
+    const native = await resolveClaudeExecutable(signal);
     if (!native) rejected('native executable is unavailable');
     const cwd = await realpath(scope.cwd);
     const home = await privateSessionHome(scope, cwd);

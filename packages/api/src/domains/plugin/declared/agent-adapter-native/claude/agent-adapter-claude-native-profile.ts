@@ -20,8 +20,8 @@ import {
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../agent-adapter-platform-process.js';
+import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { claudeNativeWorkspaceSettings } from './agent-adapter-claude-native-acl.js';
-import { resolvePinnedClaudeExecutable } from './agent-adapter-claude-v2-process.js';
 
 type OpenProcess = NonNullable<AgentAdapterNativeRuntime['openProcess']>;
 const nativeId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -218,14 +218,15 @@ export async function prepareClaudeNativeProfileLease(
     working = await realpath(cwd);
   if (!samePath(working, resolve(cwd)) || !samePath(project, resolve(projectRoot))) rejected('workspace redirects');
   await request.assertCurrent();
-  const native = await resolvePinnedClaudeExecutable(
+  const native = await resolveClaudeExecutable(
     signal,
     request.command === 'claude' ? undefined : request.command,
+    'native-profile',
   );
   if (!native) rejected('native executable is unavailable');
   const directory = native.supportsWindowsLocalProfile ? windowsWorkingDirectory(working) : undefined;
   const currentSettingsSources = async (checkSignal: AbortSignal) => {
-    // Preserve the old strict profile boundary for other already supported CLI hashes.
+    // Keep workspace settings behind the existing profile protection checks.
     const pinnedLocalProfile = process.platform !== 'win32' || native.supportsWindowsLocalProfile;
     const policy = await claudeNativeWorkspaceSettings(profile, working, pinnedLocalProfile, checkSignal);
     if (policy === 'profile_not_private') rejected('existing profile is not private');
@@ -351,8 +352,9 @@ export async function prepareClaudeNativeProfileLease(
     )
       rejected('SDK argv does not match the frozen native launch');
     launched = true;
-    const verified = await resolvePinnedClaudeExecutable(lifetime, native.executable);
-    if (verified?.version !== native.version) rejected('native executable changed');
+    const verified = await resolveClaudeExecutable(lifetime, native.executable, 'native-profile');
+    if (verified?.version !== native.version || !samePath(verified.executable, native.executable))
+      rejected('native executable changed');
     const host = sdkHost ?? (await job.take());
     await assertSettingsSources(lifetime);
     if (

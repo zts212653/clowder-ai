@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
@@ -11,7 +11,7 @@ import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resol
 import { setupBundledKimiMember } from './helpers/bundled-kimi-member-fixture.js';
 
 test('the bundled Kimi Worker opens a known native session and rejects an unverified exact resume before launch', async (t) => {
-  const { catId, projectRoot, service } = await setupBundledKimiMember(t);
+  const { catId, projectRoot, runtime, service } = await setupBundledKimiMember(t);
   t.after(() => service.releaseAll('fixture cleanup'));
   const cwd = join(projectRoot, 'workspace');
   const nativeHome = join(projectRoot, 'native');
@@ -40,19 +40,21 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
 
   const nativeId = '9d2210ab-3745-471a-bca1-6eb3a2ec9349';
   const marker = 'synthetic previous Kimi reply';
+  const freshId = 'e4d412b2-fe41-448c-9dfd-585165de3a18';
   const launchLog = join(projectRoot, 'launches.ndjson');
   const script = join(bin, 'native-resume.cjs');
   await writeFile(
     script,
     [
-      'const {appendFileSync}=require("node:fs");',
+      'const {appendFileSync,existsSync}=require("node:fs");',
       `const nativeId=${JSON.stringify(nativeId)};`,
       'const args=process.argv.slice(2);',
       'const index=args.indexOf("--session");',
       'const resume=index===-1?null:args[index+1];',
+      `const opening=resume===null && existsSync(${JSON.stringify(launchLog)}) ? ${JSON.stringify(freshId)} : nativeId;`,
       `appendFileSync(${JSON.stringify(launchLog)}, JSON.stringify({resume})+"\\n");`,
       'if (resume !== null && resume !== nativeId) process.exit(12);',
-      'console.log("To resume this session: kimi -r "+nativeId);',
+      'console.log("To resume this session: kimi -r "+opening);',
       `console.log(JSON.stringify({role:"assistant",content:${JSON.stringify(marker)}}));`,
     ].join('\n'),
   );
@@ -71,6 +73,9 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     clientId: 'kimi',
     carrier: 'cli',
     configurationSource: 'managed_account',
+    name: 'Kimi fixture',
+    displayName: 'Kimi fixture',
+    roleDescription: 'Original synthetic identity',
     defaultModel: 'fixture-kimi-model',
     agentProvider: 'plugin:official.agent-kimi/kimi',
     accountRef,
@@ -100,7 +105,12 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
     executionAccount: account.executionAccount,
     executionPreferences: account.executionPreferences,
     executionAccountProjectRoot: projectRoot,
-    frozenL0Input: captureInvocationL0Input({ catId, projection: 'public' }),
+    frozenL0Input: captureInvocationL0Input({
+      catId,
+      projection: 'scoped-member',
+      catConfig: role,
+      model: role.defaultModel,
+    }),
     hostSessionId: 'bundled-kimi-fixture-session',
     signal: t.signal,
     workingDirectory: cwd,
@@ -132,9 +142,84 @@ test('the bundled Kimi Worker opens a known native session and rejects an unveri
   assert.equal(resumed.at(-1)?.errorCode, undefined, JSON.stringify(resumed));
   assert.equal(resumed.find(({ type }) => type === 'text')?.content, marker);
   assert.equal(resumed.at(-1)?.metadata?.sessionId, nativeId);
+  await service.releaseAll('simulate role edit and a cold Host session');
+  catRegistry.reset();
+  for (const [id, config] of Object.entries(memberConfigs)) catRegistry.register(id, config);
+  const editedRole = { ...role, roleDescription: 'Updated synthetic identity' };
+  catRegistry.register(catId, editedRole);
+  const editedOptions = {
+    ...opts,
+    frozenL0Input: captureInvocationL0Input({
+      catId,
+      projection: 'scoped-member',
+      catConfig: editedRole,
+      model: editedRole.defaultModel,
+    }),
+    sessionId: nativeId,
+  };
+  assert.notEqual(editedOptions.frozenL0Input.inputDigest, opts.frozenL0Input.inputDigest);
+  const exactAfterEdit = await Array.fromAsync(
+    service.invoke('Do not send to a different identity', {
+      ...editedOptions,
+      invocationId: 'kimi-fixture-edited-exact',
+      requireExactResume: true,
+    }),
+  );
+  assert.equal(exactAfterEdit.at(-1)?.errorCode, 'resume_unavailable');
+  const needsHistory = await Array.fromAsync(
+    service.invoke('A normal turn needs the prior history', {
+      ...editedOptions,
+      invocationId: 'kimi-fixture-edited-history',
+    }),
+  );
+  assert.equal(needsHistory.at(-1)?.errorCode, 'resume_requires_history');
+  assert.equal((await readFile(launchLog, 'utf8')).trim().split('\n').length, 2);
+  const freshAfterEdit = await Array.fromAsync(
+    service.invoke('Continue with the reconstructed history', {
+      ...editedOptions,
+      sessionId: undefined,
+      hostSessionId: 'bundled-kimi-recovered-session',
+      invocationId: 'kimi-fixture-edited-fresh',
+    }),
+  );
+  assert.equal(freshAfterEdit.at(-1)?.errorCode, undefined, JSON.stringify(freshAfterEdit));
+  assert.equal(freshAfterEdit.at(-1)?.metadata?.sessionId, freshId);
   const launches = (await readFile(launchLog, 'utf8'))
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  assert.deepEqual(launches, [{ resume: null }, { resume: nativeId }]);
+  assert.deepEqual(launches, [{ resume: null }, { resume: nativeId }, { resume: null }]);
+
+  await service.releaseAll('check missing native program');
+  await rm(shim);
+  process.env.PATH =
+    process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '/usr/bin:/bin';
+  invalidateCliCommand('kimi');
+  assert.equal(resolveCliCommand('kimi'), null);
+  const detection = await runtime.agentAdaptersV2.detectWithBinding(
+    {
+      pluginId: 'official.agent-kimi',
+      contributionId: 'kimi',
+    },
+    { refresh: true },
+  );
+  assert.equal(detection?.status, 'not-installed');
+  const unavailable = await Array.fromAsync(
+    service.invoke('Do not run any native process', {
+      ...editedOptions,
+      sessionId: undefined,
+      invocationId: 'kimi-fixture-not-installed',
+    }),
+  );
+  assert.ok(
+    unavailable.some(({ type }) => type === 'error'),
+    JSON.stringify(unavailable),
+  );
+  assert.equal(unavailable.at(-1)?.type, 'done');
+  assert.ok(unavailable.at(-1)?.errorCode);
+  assert.equal(
+    unavailable.some(({ type }) => type === 'session_init' || type === 'text'),
+    false,
+  );
+  assert.equal((await readFile(launchLog, 'utf8')).trim().split('\n').length, launches.length);
 });

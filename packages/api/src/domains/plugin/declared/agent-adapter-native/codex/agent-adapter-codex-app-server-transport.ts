@@ -11,15 +11,24 @@ import {
 } from '../../../../../config/codex-account-launch.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
+import {
+  codexAccountProxyEnvironment,
+  sameCodexAccountProxyEnvironment,
+} from '../../../../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { CodexLiveRunPort } from '../../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
+import {
+  mergeRustLogDirective,
+  retainCodexDiagnosticLine,
+} from '../../../../cats/services/agents/providers/codex-served-model.js';
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../verified-agent-archive.js';
+import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import {
   codexV2OAuthReceipt,
@@ -38,11 +47,11 @@ import {
   codexV2AppServerArgs,
   codexV2SessionScopeKey,
   createPrivateCodexV2Home,
-  inspectPinnedCodexExecutable,
+  inspectCodexExecutable,
   launchCodexV2AppServer,
   launchCodexV2Process,
   codexV2LaunchRejected as rejected,
-  resolvePinnedExecutable,
+  resolveCodexExecutable,
 } from './agent-adapter-codex-v2-process.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
 import {
@@ -60,11 +69,13 @@ type RegisteredTurns = Map<
   {
     instructions: string;
     scopeKey: string;
+    gatewayProxyEnv?: Readonly<Record<string, string>>;
     nativeId?: string;
     watcherMode?: 'watcher' | 'watcher_panel';
     live?: CodexLiveRunPort;
     memoryCuration?: 'summarize' | 'recall';
     serverNames?: readonly string[];
+    observation?: ReturnType<typeof createCodexAppServerObservation>;
   }
 >;
 
@@ -169,6 +180,7 @@ export function resolveCodexV2Gateway(context: AgentAdapterV2HostContext | undef
     accountRevision: account.accountRevision,
     apiKey: profile.apiKey,
     baseUrl: profile.baseUrl,
+    proxyEnv: codexAccountProxyEnvironment(profile.envVars, loopback),
     loopback,
     credentialVersion,
     legacyDescriptor: current,
@@ -235,12 +247,14 @@ async function openSession(
         used = true;
         const lifetime = AbortSignal.any([signal, requested]);
         lifetime.throwIfAborted();
-        const command = await resolvePinnedExecutable(lifetime);
+        const command = await resolveCodexExecutable(lifetime);
         if (!command) rejected('native executable unavailable');
         const home = await createPrivateCodexV2Home(cwd, gateway, imported ? 'custom' : 'clowder_gateway');
         const host = await scope.take();
+        if ((await realpath(gateway.workingDirectory)) !== cwd) rejected('physical workspace changed');
         const current = resolveCodexV2Gateway(context, params.model);
-        if ((await realpath(current.workingDirectory)) !== cwd) rejected('physical workspace changed');
+        if (!sameCodexAccountProxyEnvironment(gateway.proxyEnv, current.proxyEnv))
+          rejected('selected account proxy configuration changed');
         lifetime.throwIfAborted();
         return launchCodexV2Process(host, command, cwd, home, current, (detail) =>
           failureHandlers.get(sessionId)?.(detail),
@@ -250,7 +264,7 @@ async function openSession(
   );
   if (result.ok) {
     if (!used) rejected('native process was not opened');
-    admitted.set(sessionId, { instructions, scopeKey });
+    admitted.set(sessionId, { instructions, scopeKey, gatewayProxyEnv: gateway.proxyEnv });
   }
   return result;
 }
@@ -296,6 +310,12 @@ async function openOAuthSession(
       : params.instructions);
   const serverNames = livePlan?.liveMcpServers ?? processPlan?.mcpPolicy.map(({ name }) => name);
   signal.throwIfAborted();
+  const observationEnabled =
+    !background &&
+    !liveScope &&
+    (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
+      'off';
+  let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
   let used = false;
   let processOpened = false;
   let accountScope: string | undefined;
@@ -307,6 +327,7 @@ async function openOAuthSession(
         ...params,
         cwd: scope.cwd,
         instructions,
+        planMode: nativeScope?.ordinary.explicitIdeate,
         resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
         ...(livePlan
           ? { nativePolicy: livePlan.nativePolicy, liveMcpServers: livePlan.liveMcpServers }
@@ -373,7 +394,7 @@ async function openOAuthSession(
           used = true;
           const lifetime = AbortSignal.any([signal, requestedSignal]);
           lifetime.throwIfAborted();
-          const command = await resolvePinnedExecutable(lifetime);
+          const command = await resolveCodexExecutable(lifetime);
           if (!command) rejected('native executable unavailable');
           const current = livePlan
             ? { ...(await readCodexV2LiveScope(context, job)), ...livePlan }
@@ -388,18 +409,24 @@ async function openOAuthSession(
           await watcherPlan?.assertCurrent();
           const host = await job.take();
           lifetime.throwIfAborted();
+          if (
+            observationEnabled &&
+            (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true))
+          )
+            observation = createCodexAppServerObservation();
           const process = launchCodexV2AppServer(
             host,
             {
               command,
               args: current.args,
               cwd: current.cwd,
-              env: current.env,
+              env: observation ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env,
             },
             (detail) => failureHandlers.get(sessionId)?.(detail),
+            observation ? { onLine: observation.observeStderr, retainLine: retainCodexDiagnosticLine } : undefined,
           );
           processOpened = true;
-          return process;
+          return observation ? observation.wrap(process) : process;
         },
       },
     ),
@@ -426,6 +453,7 @@ async function openOAuthSession(
     watcherMode: watcher?.mode,
     live: liveScope?.live.call,
     memoryCuration: context.nativeLaunch?.memoryCuration?.purpose,
+    ...(observation ? { observation } : {}),
   });
   return result;
 }
@@ -451,6 +479,7 @@ async function startTurn(
       }
     | undefined;
   let beforeProviderLaunch: Awaited<ReturnType<typeof readCodexV2OAuthScope>>['beforeProviderLaunch'];
+  let gatewayProxyEnv: Readonly<Record<string, string>> | undefined;
   const watcher = context?.nativeLaunch?.watcher;
   const live = context?.nativeLaunch?.live;
   const curation = context?.nativeLaunch?.memoryCuration;
@@ -471,6 +500,7 @@ async function startTurn(
     const gateway = resolveCodexV2Gateway(context, params.model);
     scopeKey = codexV2SessionScopeKey(await realpath(gateway.workingDirectory), gateway);
     beforeProviderLaunch = gateway.beforeProviderLaunch;
+    gatewayProxyEnv = gateway.proxyEnv;
   }
   const prior = admitted.get(sessionId);
   const prompt = params.prompt;
@@ -484,6 +514,8 @@ async function startTurn(
     typeof prompt !== 'string'
   )
     rejected('turn is not bound to the authorized session');
+  if (!usesOAuth && !sameCodexAccountProxyEnvironment(prior.gatewayProxyEnv, gatewayProxyEnv))
+    rejected('selected account proxy configuration changed');
   const runtime = {
     provider: 'openai',
     carrier: 'app_server',
@@ -538,6 +570,10 @@ async function startTurn(
   }
   await prepareTurn();
   if (usesOAuth) await context?.nativeLaunch?.assertSessionBindingCurrent?.();
+  else if (
+    !sameCodexAccountProxyEnvironment(prior.gatewayProxyEnv, resolveCodexV2Gateway(context, params.model).proxyEnv)
+  )
+    rejected('selected account proxy configuration changed');
   signal.throwIfAborted();
   if (live && prior.nativeId) {
     return invokeModule('startTurn', params, signal, {
@@ -564,22 +600,43 @@ async function startTurn(
           () => admitted.get(sessionId) === prior,
         )
       : undefined;
-  if (!question) return invokeModule('startTurn', params, signal);
-  const stream = (await invokeModule('startTurn', params, signal, {
-    requestInteraction: question.requestInteraction,
-  }).catch(async (error) => {
-    await question.close();
+  const observation =
+    context?.action === 'startTurn' &&
+    (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
+      'off'
+      ? prior.observation
+      : undefined;
+  if (observation && prior.nativeId) observation.begin(prior.nativeId, signal);
+  if (!question && !observation) return invokeModule('startTurn', params, signal);
+  const stream = (await invokeModule(
+    'startTurn',
+    params,
+    signal,
+    question
+      ? {
+          requestInteraction: question.requestInteraction,
+        }
+      : undefined,
+  ).catch(async (error) => {
+    await question?.close();
     throw error;
   })) as AsyncIterable<unknown> | undefined;
   if (typeof stream?.[Symbol.asyncIterator] !== 'function') {
-    await question.close();
+    await question?.close();
     return stream;
   }
   return (async function* () {
     try {
-      yield* stream;
+      for await (const event of stream) {
+        const candidate = event as { type?: unknown; outcome?: unknown } | null;
+        if (candidate?.type === 'done' && candidate.outcome === 'completed' && context?.action === 'startTurn') {
+          const facts = observation?.snapshot();
+          if (facts) context.recordNativeServedModel?.(facts);
+        }
+        yield event;
+      }
     } finally {
-      await question.close();
+      await question?.close();
     }
   })();
 }
@@ -650,11 +707,12 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
           }
           break;
         case 'detect':
-          return invokeModule(action, params, signal, { inspect: inspectPinnedCodexExecutable });
+          return invokeModule(action, params, signal, { inspect: inspectCodexExecutable });
       }
       return invokeModule(action, params, signal);
     };
     return Object.assign(transport, {
+      contextIdentity: { provider: 'openai', carrier: 'app_server' } as const,
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,

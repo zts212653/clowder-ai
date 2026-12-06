@@ -2,10 +2,10 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { NativeSessionBinding } from '@cat-cafe/shared';
-import type { AcpPermissionHandler } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
+import type { AcpPermissionHandler } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {

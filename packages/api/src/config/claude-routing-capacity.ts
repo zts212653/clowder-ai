@@ -6,6 +6,7 @@ import {
   type RoutingCapacityWindowV1,
 } from '@cat-cafe/shared';
 import type { RuntimeProviderProfile } from './account-resolver.js';
+import { hasClaudeQuotaEndpointOverride } from './claude-quota-identity.js';
 import { readClaudeQuota } from './claude-quota-store.js';
 import { claudeExecutionAccountSnapshot } from './claude-token-account.js';
 
@@ -25,6 +26,7 @@ export function readClaudeRoutingAccount(profile: RuntimeProviderProfile, root: 
     bindingRevision: owner.accountRevision,
   });
   const project = (): RoutingAccountCapacityV1 => {
+    if (hasClaudeQuotaEndpointOverride(profile)) return unknown('no_supported_pool');
     if (!owner.credentialVersion) return unknown('principal_unverified');
     const quota = readClaudeQuota(root, profile.id, owner.credentialVersion);
     if (!quota) return unknown('observation_missing');

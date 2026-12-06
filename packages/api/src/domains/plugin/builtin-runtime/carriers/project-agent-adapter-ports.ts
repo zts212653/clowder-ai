@@ -50,6 +50,8 @@ export function projectAgentAdapterPorts(
     }
   }
   if (!legacy && action === 'quota') {
+    const requestJson = native.requestJson?.bind(native);
+    if (requestJson) ports.requestJson = (input, requested) => requestJson(input, scopedSignal(requested));
     const capture = native.terminal?.capture.bind(native.terminal);
     if (capture) ports.terminal = { capture: (input, requested) => capture(input, scopedSignal(requested)) };
   }

@@ -1,26 +1,37 @@
-import { createHash } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
-import { lstat, readFile, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { existsSync } from 'node:fs';
+import { lstat, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
-import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import {
   OPENCODE_AUTO_APPROVE_FLAG,
   probeOpenCodeAutoApproveSupport,
 } from '../../../cats/services/agents/providers/opencode-auto-approval.js';
+import { hasOpenCodeManagedConfig } from '../../../cats/services/agents/providers/opencode-recovery.js';
 import { HostProviderLaunchRejected, SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
-import { launchPlatformAgentAdapterProcess, probeCliVersion } from './agent-adapter-platform-process.js';
+import { launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
+import {
+  finalizerAgent,
+  finalizerPrompt,
+  isCompatibleOpenCodeVersion,
+  openCodeNativeId,
+  openCodeRunJsonArgs,
+  readOpenCodeRunJsonInstructions,
+  readOnlyAgent,
+  resolveOpenCodeExecutable,
+  restrictedOpenCodeConfig,
+  trackOpenCodeRecovery,
+} from './opencode-run-json-execution.js';
 import {
   type OpenCodeRunJsonRole,
   openCodeDataAuthority,
@@ -32,12 +43,6 @@ import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 export { openCodeV2CanaryRoleRef } from './opencode-run-json-role.js';
 
-const cliVersions = new Map([
-  ['fe1f4ea81aae4936aa0c0a8f83c921fe8284aedc50ab23e64c987e2c65b00f1a', '2.4.3'],
-  ['09325decbff4915a45a2ec626b32eccfdee5579db088a6e8271c3d3ec11db824', '2.4.4'],
-]);
-
-const nativeId = /^ses_[a-zA-Z0-9]+$/;
 const resumeUnavailable = {
   ok: false,
   code: 'resume_unavailable',
@@ -51,35 +56,11 @@ function rejected(reason: string): never {
   throw new HostProviderLaunchRejected(`OpenCode Run JSON adapter: ${reason}`);
 }
 
-async function resolvePinnedExecutable(signal: AbortSignal) {
-  signal.throwIfAborted();
-  const command = resolveCliCommand('opencode');
-  if (!command) return;
-  if (process.platform !== 'win32') {
-    if (!isAbsolute(command)) rejected('native executable is not verified');
-    const executable = await realpath(command);
-    const info = await lstat(executable).catch(() => undefined);
-    if (!info?.isFile()) rejected('native executable is not verified');
-    const cliVersion = await probeCliVersion(executable, signal);
-    if (!cliVersion) rejected('native executable version is not verified');
-    return { path: executable, version: cliVersion };
-  }
-  const plan = resolveWindowsSpawnPlan(command, []);
-  if (plan.shell || !isAbsolute(plan.command) || basename(plan.command).toLowerCase() !== 'opencode.exe')
-    rejected('native executable is not verified');
-  const executable = await realpath(plan.command);
-  const sha = createHash('sha256');
-  for await (const chunk of createReadStream(executable, { signal })) sha.update(chunk);
-  const cliVersion = cliVersions.get(sha.digest('hex'));
-  if (!cliVersion) rejected('native executable is not verified');
-  return { path: executable, version: cliVersion };
-}
-
 interface Dependencies {
   readEnvironment(): NodeJS.ProcessEnv;
   readRole(catId: string): OpenCodeRunJsonRole | undefined;
   inspectResume: typeof readOpenCodeImport;
-  resolveExecutable: typeof resolvePinnedExecutable;
+  resolveExecutable(signal: AbortSignal): ReturnType<typeof resolveOpenCodeExecutable>;
   probe: typeof probeOpenCodeAutoApproveSupport;
 }
 
@@ -87,7 +68,7 @@ const defaults: Dependencies = {
   readEnvironment: () => process.env,
   readRole: (id) => (isCatAvailable(id) ? catRegistry.tryGet(id)?.config : undefined),
   inspectResume: readOpenCodeImport,
-  resolveExecutable: resolvePinnedExecutable,
+  resolveExecutable: (signal) => resolveOpenCodeExecutable(resolveCliCommand('opencode'), signal),
   probe: probeOpenCodeAutoApproveSupport,
 };
 
@@ -119,7 +100,7 @@ async function readScope(
     !launch.projectRoot ||
     !isAbsolute(launch.projectRoot) ||
     launch.unsupportedFeatures ||
-    context.toolExecutionPolicy ||
+    (context.toolExecutionPolicy !== undefined && context.toolExecutionPolicy.mode !== 'read_only') ||
     context.executionAccount ||
     Object.keys(context.accountEnv ?? {}).length ||
     preferences?.clientId !== 'opencode' ||
@@ -166,11 +147,12 @@ async function readScope(
     dataHome,
     config,
     model: preferences.model,
+    readOnly: context.toolExecutionPolicy?.mode === 'read_only',
   };
 }
 
 async function checkResume(scope: Awaited<ReturnType<typeof readScope>>, id: string, deps: Dependencies) {
-  if (!nativeId.test(id)) return 'unavailable';
+  if (!openCodeNativeId.test(id)) return 'unavailable';
   const database = join(scope.dataHome, 'opencode', 'opencode.db');
   try {
     if (relative(database, await realpath(database)) || !(await lstat(database)).isFile()) return 'unavailable';
@@ -180,24 +162,6 @@ async function checkResume(scope: Awaited<ReturnType<typeof readScope>>, id: str
       : 'unavailable';
   } catch (error) {
     return error instanceof Error && 'code' in error && error.code === 'SESSION_ACTIVE_WRITER' ? 'busy' : 'unavailable';
-  }
-}
-
-async function readNativeInstructions(scope: Awaited<ReturnType<typeof readScope>>) {
-  const main = join(dirname(scope.config), 'system-prompt-l0.md');
-  const addendum = join(scope.project, 'OPENCODE.md');
-  try {
-    const config = JSON.parse(await readFile(scope.config, 'utf8')) as { instructions?: unknown };
-    if (!isDeepStrictEqual(config.instructions, [main, addendum])) rejected('frozen role instructions differ');
-    const body = await readFile(main, 'utf8');
-    if (!body.trim()) rejected('frozen role instructions are empty');
-    const injectionDecision = 'runtime_config_instruction';
-    const files = [{ body, injectionDecision }];
-    if (existsSync(addendum)) files.push({ body: await readFile(addendum, 'utf8'), injectionDecision });
-    return files;
-  } catch (error) {
-    if (error instanceof HostProviderLaunchRejected) throw error;
-    rejected('frozen role instructions could not be read');
   }
 }
 
@@ -217,10 +181,14 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
           inspect: async (probeSignal) => {
             try {
               const executable = await deps.resolveExecutable(probeSignal);
-              return executable ? { status: 'ready', version: executable.version } : { status: 'not-installed' };
+              return !executable
+                ? { status: 'not-installed' }
+                : isCompatibleOpenCodeVersion(executable.version)
+                  ? { status: 'ready', version: executable.version }
+                  : { status: 'unavailable', reason: 'opencode_v2_native_version_unsupported' };
             } catch {
               probeSignal.throwIfAborted();
-              return { status: 'unavailable', reason: 'opencode_v2_native_pin_unavailable' };
+              return { status: 'unavailable', reason: 'opencode_v2_native_version_unavailable' };
             }
           },
         });
@@ -266,45 +234,76 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
         rejected('turn is not bound to its authorized session');
       const job = windowsProviderHostScopeFor(invocationId);
       if (!job || job.execution.catId !== catId) rejected('Windows invocation Job is unavailable');
-      const sessionArgs = prior.resume ? ['--session', prior.resume] : [];
-      const flags = ['run', '--standalone', ...sessionArgs, ...(model ? ['-m', model] : []), '--format', 'json'];
-      const expected = [...flags, OPENCODE_AUTO_APPROVE_FLAG, '--', prompt];
+      const expected = openCodeRunJsonArgs(prior.resume, prompt, model, scope.readOnly ? readOnlyAgent : undefined);
       admitted.delete(invocationId);
-      let consumed = false;
+      let primaryConsumed = false;
+      let finalizerConsumed = false;
+      let primary: ReturnType<typeof trackOpenCodeRecovery> | undefined;
       const openProcess: OpenProcess = async (request, launchSignal) => {
+        launchSignal = AbortSignal.any([signal, launchSignal]);
         launchSignal.throwIfAborted();
         const args = [...request.args];
-        if (consumed || request.hostSessionId !== invocationId || !isDeepStrictEqual(args, expected))
+        const continuation = primaryConsumed;
+        const native = continuation ? primary?.recoverySession() : prior.resume;
+        const permitted =
+          continuation && native ? openCodeRunJsonArgs(native, finalizerPrompt, model, finalizerAgent) : expected;
+        if (
+          request.hostSessionId !== invocationId ||
+          (continuation && (!primary || !native || finalizerConsumed)) ||
+          !isDeepStrictEqual(args, permitted)
+        )
           rejected('arguments are outside the process grant');
-        consumed = true;
+        if (continuation) {
+          finalizerConsumed = true;
+          try {
+            await primary?.process.terminate();
+          } catch {
+            throw Object.assign(new Error('OpenCode primary Job exit is unconfirmed'), {
+              code: 'opencode_native_exit_unconfirmed',
+            });
+          }
+        } else primaryConsumed = true;
         assertRole(catId, deps);
-        const nativeInstructions = await readNativeInstructions(scope);
+        const restrictiveAgent = continuation ? finalizerAgent : scope.readOnly ? readOnlyAgent : undefined;
+        if (restrictiveAgent && hasOpenCodeManagedConfig({ env: deps.readEnvironment() }))
+          rejected('permission authority cannot override managed OpenCode configuration');
+        const nativeInstructions = await readOpenCodeRunJsonInstructions(scope);
         const executable = await deps.resolveExecutable(launchSignal);
-        if (!executable) rejected('native executable is unavailable');
+        if (!executable || !isCompatibleOpenCodeVersion(executable.version))
+          rejected('native executable is unavailable or below the compatible version');
         const capabilities = await deps.probe(executable.path, cwd, {
           OPENCODE_CONFIG: scope.config,
           XDG_DATA_HOME: scope.dataHome,
         });
         if (
           capabilities.standalone !== true ||
-          capabilities.approvalFlag !== OPENCODE_AUTO_APPROVE_FLAG ||
+          (!restrictiveAgent && capabilities.approvalFlag !== OPENCODE_AUTO_APPROVE_FLAG) ||
           capabilities.cacheable === false
         )
           rejected('native capability does not match the adapter');
         await context.nativeLaunch?.beforeProviderLaunch?.({
           v: 1,
-          message: { body: prompt },
+          ...(continuation ? { boundaryReason: 'provider_continuation' as const } : {}),
+          message: continuation
+            ? { body: finalizerPrompt, injectionDecision: 'post_tool_finalizer' }
+            : { body: prompt },
           nativeInstructions,
-          runtime: { provider: 'opencode', carrier: 'run_json', protocol: 'json', ...(model ? { model } : {}) },
-          tools: { finalSurface: 'unknown' },
+          runtime: {
+            provider: 'opencode',
+            carrier: 'run_json',
+            protocol: 'json',
+            ...(model ? { model } : {}),
+            ...(restrictiveAgent ? { toolExecutionPolicy: 'read_only' as const } : {}),
+          },
+          tools: restrictiveAgent ? { finalSurface: 'exact', catCafeSchemas: [] } : { finalSurface: 'unknown' },
           providerNativeVisibility: 'unknown',
         });
         launchSignal.throwIfAborted();
         const host = await job.take();
         if (JSON.stringify(await readScope(context, params, deps)) !== key)
           rejected('native execution authority changed');
-        if (prior.resume) {
-          const resumeState = await checkResume(scope, prior.resume, deps);
+        if (native) {
+          const resumeState = await checkResume(scope, native, deps);
           if (resumeState === 'busy') throw new SessionFailure('session_busy', busyResumeReason);
           if (resumeState === 'unavailable') throw new SessionFailure(resumeUnavailable.code, resumeUnavailable.reason);
         }
@@ -315,21 +314,34 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
             XDG_DATA_HOME: scope.dataHome,
             OPENCODE_API_KEY: null,
             OPENCODE_BASE_URL: null,
+            ...(restrictiveAgent ? restrictedOpenCodeConfig(scope.config, restrictiveAgent) : {}),
           },
           { workingDirectory: cwd },
         );
-        return launchPlatformAgentAdapterProcess(
+        const process = launchPlatformAgentAdapterProcess(
           host,
           { command: executable.path, args, cwd, env },
           { onFailure: context.recordNativeExitDetail },
         );
+        if (continuation) return process;
+        primary = trackOpenCodeRecovery(process, prior.resume);
+        return primary.process;
       };
-      return invokeModule(action, params, signal, { openProcess });
+      return invokeModule(action, params, signal, {
+        openProcess,
+        async prepare({ hostSessionId }, prepareSignal) {
+          signal.throwIfAborted();
+          prepareSignal.throwIfAborted();
+          if (hostSessionId !== invocationId) rejected('preparation is outside the process grant');
+          return { readOnly: scope.readOnly };
+        },
+      });
     };
     return Object.assign(transport, {
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
+      supportsToolExecutionPolicy: (policy: { mode: string }) => policy.mode === 'read_only',
     });
   };
 }

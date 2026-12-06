@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
+import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
@@ -15,7 +15,6 @@ import {
   probeCliVersion,
 } from '../agent-adapter-platform-process.js';
 
-const executableDigest = 'ca2ad541683b3743e62bc3fb8b4d226bb4b88b555314e902a9851b45dd5fcaf7';
 export const codexV2AppServerArgs = ['app-server'] as const;
 
 export interface CodexV2GatewayLaunch {
@@ -32,49 +31,56 @@ export function codexV2LaunchRejected(reason: string): never {
   throw new Error(`Codex V2 canary: ${reason}`);
 }
 
-export async function resolvePinnedExecutable(signal: AbortSignal) {
-  const discovered = resolveCliCommand('codex');
-  if (!discovered) return;
-  if (process.platform !== 'win32') {
-    if (!isAbsolute(discovered)) codexV2LaunchRejected('native executable not verified');
-    const physical = await realpath(discovered);
-    const info = await lstat(physical).catch(() => undefined);
-    if (!info?.isFile()) codexV2LaunchRejected('native executable not verified');
-    return physical;
-  }
-  const entry = resolveCmdShimScript(discovered) ?? discovered;
-  const command = /\.exe$/i.test(entry)
-    ? entry
-    : basename(entry) === 'codex.js' && process.arch === 'x64'
-      ? join(
-          dirname(dirname(entry)),
-          'node_modules',
-          '@openai',
-          'codex-win32-x64',
-          'vendor',
-          'x86_64-pc-windows-msvc',
-          'bin',
-          'codex.exe',
-        )
-      : undefined;
-  if (!command || !isAbsolute(command)) codexV2LaunchRejected('native executable not verified');
-  const physical = await realpath(command);
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(physical, { signal, highWaterMark: 1_048_576 })) hash.update(chunk);
-  if (hash.digest('hex') !== executableDigest) codexV2LaunchRejected('native executable not verified');
-  return physical;
+export function parseCompatibleCodexVersion(output: string): string | undefined {
+  const version = /^codex-cli[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m.exec(output)?.[1];
+  if (!version) return;
+  const [major, minor] = version.split('.').map(Number);
+  if (major > 0 || minor >= 173) return version;
 }
 
-export async function inspectPinnedCodexExecutable(signal: AbortSignal) {
+async function inspectCodexBinary(signal: AbortSignal) {
+  const discovered = resolveCliCommand('codex');
+  if (!discovered) return;
+  const entry = process.platform === 'win32' ? (resolveCmdShimScript(discovered) ?? discovered) : discovered;
+  const command =
+    process.platform !== 'win32' || /\.exe$/i.test(entry)
+      ? entry
+      : basename(entry) === 'codex.js' && process.arch === 'x64'
+        ? join(
+            dirname(dirname(entry)),
+            'node_modules',
+            '@openai',
+            'codex-win32-x64',
+            'vendor',
+            'x86_64-pc-windows-msvc',
+            'bin',
+            'codex.exe',
+          )
+        : undefined;
+  if (!command || !isAbsolute(command)) codexV2LaunchRejected('native executable path unavailable');
+  const executable = await realpath(command);
+  if (
+    !(await lstat(executable)).isFile() ||
+    (process.platform === 'win32' && basename(executable).toLowerCase() !== 'codex.exe')
+  )
+    codexV2LaunchRejected('native executable path unavailable');
+  const version = await probeCliVersion(executable, signal, parseCompatibleCodexVersion, { isolatedEnv: true });
+  if (!version) codexV2LaunchRejected('native executable requires Codex 0.173.0 or newer');
+  return { executable, version };
+}
+
+export async function resolveCodexExecutable(signal: AbortSignal) {
+  return (await inspectCodexBinary(signal))?.executable;
+}
+
+export async function inspectCodexExecutable(signal: AbortSignal) {
   try {
-    const executable = await resolvePinnedExecutable(signal);
-    if (!executable) return { status: 'not-installed' as const };
-    const version = process.platform === 'win32' ? '0.173.0' : await probeCliVersion(executable, signal);
-    if (!version) return { status: 'unavailable', reason: 'codex_v2_native_pin_unavailable' } as const;
-    return { status: 'ready' as const, version };
+    const result = await inspectCodexBinary(signal);
+    if (!result) return { status: 'not-installed' as const };
+    return { status: 'ready' as const, version: result.version };
   } catch {
     signal.throwIfAborted();
-    return { status: 'unavailable' as const, reason: 'codex_v2_native_pin_unavailable' };
+    return { status: 'unavailable' as const, reason: 'codex_v2_native_version_unavailable' };
   }
 }
 
@@ -142,7 +148,7 @@ export function launchCodexV2Process(
   command: string,
   cwd: string,
   home: string,
-  gateway: CodexV2GatewayLaunch,
+  gateway: CodexV2GatewayLaunch & { readonly proxyEnv: Readonly<Record<string, string>> },
   onFailure?: (detail: { code?: string; message: string }) => void,
 ): AgentAdapterProcess {
   const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
@@ -168,7 +174,7 @@ export function launchCodexV2Process(
         TMP: home,
         TMPDIR: home,
         CLOWDER_CODEX_V2_GATEWAY_KEY: gateway.apiKey,
-        ...(gateway.loopback ? { NO_PROXY: '127.0.0.1,localhost,::1' } : {}),
+        ...gateway.proxyEnv,
       },
     },
     onFailure,
@@ -179,6 +185,19 @@ export function launchCodexV2AppServer(
   host: WindowsProviderHost,
   plan: WindowsProviderLaunch,
   onFailure?: (detail: { code?: string; message: string }) => void,
+  observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean },
 ): AgentAdapterProcess {
-  return launchPlatformAgentAdapterProcess(host, plan, { enforceJobAbsent: false, onFailure });
+  return launchPlatformAgentAdapterProcess(
+    {
+      ...host,
+      launch(launchPlan) {
+        const child = host.launch(launchPlan);
+        // Process exit is observed here. Closing the whole tree still requires the Job's verdict.
+        observeCliExecutionProcess(child, host.linkedExecution);
+        return child;
+      },
+    },
+    plan,
+    { enforceJobAbsent: false, onFailure, observeStderr },
+  );
 }

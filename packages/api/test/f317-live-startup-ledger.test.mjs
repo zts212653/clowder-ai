@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
+import { CodexAppServerClient } from '../dist/domains/cats/services/agents/providers/CodexAppServerClient.js';
+import { CodexLiveStartupCancelledError } from '../dist/domains/cats/services/agents/providers/CodexLiveRunPort.js';
+import { transformCodexEvent } from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
 import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { wireFixture } from './helpers/f317-live-wire-fixture.mjs';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-
-ensureFakeCliOnPath('codex');
 
 function deferred() {
   let resolve;
@@ -36,21 +36,9 @@ for (const [phase, disposition] of [
     const entered = deferred();
     const finished = deferred();
     const fixture = wireFixture();
-    const write = fixture.wire.write;
-    fixture.wire.write = async (message) => {
-      await write(message);
-      if (message.method === 'configRequirements/read') fixture.push({ id: message.id, result: { requirements: {} } });
-      if (message.method === 'account/read') fixture.push({ id: message.id, result: { account: { type: 'chatgpt' } } });
-    };
     const executionStore = new InMemoryTurnExecutionStore();
-    const active = {
-      id: 'session-startup',
-      seq: 0,
-      status: 'active',
-      catId: 'codex',
-      threadId: 'home',
-      userId: 'owner',
-    };
+    const sessionChainStore = new SessionChainStore();
+    const active = await sessionChainStore.create({ catId: 'codex', threadId: 'home', userId: 'owner' });
     const durable = [];
     let readyCalls = 0;
     let freshnessReinvokes = 0;
@@ -62,13 +50,42 @@ for (const [phase, disposition] of [
         await pending.promise;
       }
     };
-    const service = new CodexAgentService({ carrierMode: 'app_server', l0CompilerFn: async () => 'HOST-L0' });
-    const invoke = service.invoke.bind(service);
-    service.invoke = (prompt, options) =>
-      invoke(prompt, { ...options, agentCarrierSessionFactory: async () => fixture.wire });
-    const invokePreflight = service.invokeWithContinuityPreflight.bind(service);
-    service.invokeWithContinuityPreflight = (prompt, options) =>
-      invokePreflight(prompt, { ...options, agentCarrierSessionFactory: async () => fixture.wire });
+    async function* invokeCarrier(prompt, options) {
+      try {
+        for await (const raw of new CodexAppServerClient({ wire: fixture.wire }).run({
+          thread: { kind: 'start' },
+          prompt,
+          signal: options.signal,
+          live: options.liveCompanion,
+          beforeProviderLaunch: options.beforeProviderLaunch,
+          prepareRequest: (text) => ({
+            v: 1,
+            message: { body: text },
+            nativeInstructions: [{ body: 'HOST-L0', injectionDecision: 'native_l0_compiled' }],
+            runtime: { provider: 'openai', carrier: 'app_server', protocol: 'json_rpc' },
+            tools: { finalSurface: 'declared_only', declaredServerNames: [] },
+            providerNativeVisibility: 'unknown',
+          }),
+        })) {
+          const mapped = transformCodexEvent(raw, 'codex');
+          if (mapped) yield* Array.isArray(mapped) ? mapped : [mapped];
+        }
+      } catch (error) {
+        if (error instanceof CodexLiveStartupCancelledError) {
+          yield { type: 'done', catId: 'codex', timestamp: Date.now(), errorCode: error.code };
+          return;
+        }
+        yield { type: 'error', catId: 'codex', timestamp: Date.now(), error: String(error) };
+        yield { type: 'done', catId: 'codex', timestamp: Date.now(), errorCode: 'PROVIDER_EXECUTION_FAILED' };
+        return;
+      }
+      yield { type: 'done', catId: 'codex', timestamp: Date.now() };
+    }
+    const service = {
+      invoke: (prompt, options) => invokeCarrier({ kind: 'frozen', prompt }, options),
+      invokeWithContinuityPreflight: (preflight, options) =>
+        invokeCarrier({ kind: 'preflight', settle: preflight.settle }, options),
+    };
     const drain = (async () => {
       const messages = [];
       for await (const message of invokeSingleCat(
@@ -84,13 +101,7 @@ for (const [phase, disposition] of [
             delete: async () => {},
             resolveWorkingDirectory: () => dataDir,
           },
-          sessionChainStore: {
-            getChain: async () => [active],
-            getActive: async () => active,
-            get: async () => active,
-            create: async () => active,
-            update: async (_id, patch) => Object.assign(active, patch),
-          },
+          sessionChainStore,
           transcriptWriter: writer,
           turnExecutionStore: executionStore,
           contextEpochOwner: {
@@ -171,6 +182,7 @@ for (const [phase, disposition] of [
       assert.equal(
         execution.status,
         disposition === 'closed' ? 'canceled' : disposition === 'failed' ? 'failed' : 'succeeded',
+        JSON.stringify(messages.filter((event) => event.type === 'done' || event.type === 'error')),
       );
       const done = messages.findLast((message) => message.type === 'done');
       assert.equal(

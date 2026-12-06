@@ -45,6 +45,7 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     text: z.string(),
     textMode: z.enum(['append', 'replace']).default('append'),
   }),
+  z.strictObject({ type: z.literal('provider_summary'), text: z.string() }),
   z.strictObject({ type: z.literal('status'), detail: message }),
   z.strictObject({ type: z.literal('input_read'), deliveryId: toolId }),
   z.strictObject({ type: z.literal('tool_call'), callId: toolId, name: toolId, input: z.unknown().optional() }),

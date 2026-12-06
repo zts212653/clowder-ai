@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import type { NativeSessionBinding } from '@cat-cafe/shared';
-import type { AcpPermissionHandler } from '@clowder-ai/agent-access/runtime/acp/AcpClient';
+import type { AcpPermissionHandler } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { createAgyAcpPermissionHandler } from '../../../cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { createAcpPermissionHandler } from '../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import type { AgentServiceOptions } from '../../../cats/services/types.js';

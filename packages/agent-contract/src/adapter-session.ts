@@ -62,6 +62,11 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
+export const agentAdapterV2EventSchema = z.discriminatedUnion('type', [
+  ...agentAdapterEventSchema.options,
+  z.strictObject({ type: z.literal('provider_summary'), text: z.string() }),
+]);
+
 export const agentAdapterCancelResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true) }),
   z.strictObject({ ok: z.literal(false), code: z.enum(['unsupported', 'turn_ended', 'failed']) }),

@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { isConfirmedNativeAuthFailure } from '../dist/domains/cats/services/agents/invocation/native-auth-continuation.js';
-import { AgyNativeAgentService } from '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 import { projectAgyNativeTurn } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-turn.js';
 import { summarizeAgyStreamJsonTurn } from '../dist/domains/cats/services/agents/providers/agy-stream-json-parser.js';
 
@@ -94,89 +90,6 @@ test('unconfirmed reply delivery keeps an earlier named tool failure visible', (
   assert.match(failed.content, /fixture tool failed/);
 });
 
-async function runService(events, internal) {
-  const root = mkdtempSync(join(tmpdir(), 'agy-anonymous-retry-'));
-  const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
-  const messages = [],
-    raw = [];
-  let closed = false;
-  const service = new AgyNativeAgentService({
-    catId: 'gemini38',
-    command: '/usr/bin/true',
-    l0CompilerFn: async () => '# Fixture identity',
-    rawArchive: { append: async (_id, event) => raw.push(structuredClone(event)) },
-    profile: { enabled: true, autoApprove: true, model, homeRoot: join(root, 'profile') },
-  });
-  try {
-    for await (const message of service.invoke('fixture request', {
-      invocationId: 'anonymous-retry-fixture',
-      workingDirectory: workspace,
-      ...(internal ? { activeRunDispatch: { invocationId: 'anonymous-retry-fixture', register: () => () => {} } } : {}),
-      spawnCliOverride: async function* (launch) {
-        try {
-          launch.onStdinReady?.(() => {});
-          yield {
-            event: 'init',
-            conversation_id: session,
-            init: {
-              cwd: launch.cwd,
-              agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
-              model,
-              permission_mode: 'always-proceed',
-              tools: ['view_file'],
-            },
-          };
-          yield* events;
-        } finally {
-          closed = true;
-        }
-      },
-    }))
-      messages.push(message);
-    assert.equal(closed, true);
-    assert.equal(messages.filter((m) => m.type === 'done').length, 1);
-    return { messages, raw };
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-for (const internal of [false, true]) {
-  test(`Service delivers once and preserves sanitized retry cause and raw ERROR: internal=${internal}`, async () => {
-    const privatePath = join(homedir(), 'fixture-private', 'retry.log');
-    const privateCause = `API error (attempt 1): fixture request failed at ${privatePath}: EOF`;
-    const events = fixture();
-    events.at(-1).result.error = privateCause;
-    const { messages, raw } = await runService(events, internal);
-    assert.equal(messages.filter((m) => m.type === 'error').length, 0);
-    assert.equal(messages.at(-1).errorCode, undefined);
-    const terminal = messages.at(-1).metadata.diagnostics.agyNative;
-    assert.equal(terminal.outcome, 'unconfirmed');
-    assert.equal(terminal.upstreamStatus, 'ERROR');
-    assert.equal(terminal.toolResultsConfirmed, false);
-    assert.equal(
-      terminal.retainedUnconfirmedError,
-      `API error (attempt 1): fixture request failed at ${join('~', 'fixture-private', 'retry.log')}: EOF`,
-    );
-    assert.equal(terminal.retainedUnconfirmedError.includes(privatePath), false);
-    assert.equal(
-      messages.some((m) => m.type === 'tool_result' && m.toolUseId === `${session}:47`),
-      false,
-    );
-    assert.equal(
-      messages.some((m) => /身份未确认/.test(m.semanticEvent?.message ?? '')),
-      true,
-    );
-    let text = '';
-    for (const m of messages.filter((m) => m.type === 'text'))
-      text = m.textMode === 'replace' ? m.content : text + m.content;
-    assert.equal(text, 'Checking. Complete reply.');
-    assert.equal(raw.at(-1).result.status, 'ERROR');
-    assert.equal(raw.at(-1).result.error, privateCause);
-  });
-}
-
 for (const [label, change] of [
   ['current EOF without a recovered error step', (e) => e.splice(3, 1)],
   [
@@ -263,16 +176,6 @@ for (const [label, change] of [
       assert.match(messages.find((m) => m.type === 'error').error, /fixture request failed: EOF/);
     }
     assert.equal(metadata.diagnostics.agyNative.toolResultsConfirmed, false);
-    assert.equal(isConfirmedNativeAuthFailure(messages.find((m) => m.type === 'error')), false);
-  });
-}
-
-for (const cause of ['401 UNAUTHENTICATED', policy]) {
-  test(`internal Service preserves current rejection: ${cause.split('\n')[0]}`, async () => {
-    const events = fixture();
-    events.at(-1).result.error = cause;
-    const { messages } = await runService(events, true);
-    assert.equal(messages.at(-1).errorCode, 'AGY_NATIVE_FAILED');
     assert.equal(isConfirmedNativeAuthFailure(messages.find((m) => m.type === 'error')), false);
   });
 }

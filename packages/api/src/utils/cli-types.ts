@@ -7,6 +7,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { CatId } from '@cat-cafe/shared';
 import type { Span } from '@opentelemetry/api';
 import type { AgentMessage } from '../domains/cats/services/types.js';
+import type { LivenessWarningEvent } from './ProcessLivenessProbe.js';
 
 export type NativeExitDiagnostic = 'kimi_session_updated';
 
@@ -64,6 +65,8 @@ export interface CliSpawnOptions {
     /** F118/F212: Codex opts into a bounded SIGINT-first stall shutdown; default stays SIGTERM-first. */
     stallTerminationMode?: 'interrupt-first' | 'terminate-first';
   };
+  /** Observe the Host probe without treating provider stdout as process evidence. */
+  onLivenessWarning?: (warning: LivenessWarningEvent) => void;
   /** F118 Phase B: Provider-scoped raw archive path for diagnostic enrichment */
   rawArchivePath?: string;
   /**
@@ -107,6 +110,7 @@ export interface CliSpawnOptions {
    * timeout or the liveness probe — stderr stays transport noise for those.
    */
   onStderrLine?: (line: string) => void;
+  retainStderrLine?: (line: string) => boolean;
 }
 
 /**

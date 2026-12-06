@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createOpenCodeRunJsonTransport } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
+import {
+  parseOpenCodeVersion,
+  resolveOpenCodeExecutable,
+} from '../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
 import {
   admission,
   declaration,
   fixture,
+  invocationId,
+  model,
   nativeId,
   role,
   signal,
@@ -51,7 +58,7 @@ test('OpenCode native launch rejects local provenance and mismatched bundled byt
 });
 
 test('OpenCode detection reports the verified executable version', { skip: process.platform !== 'win32' }, async () => {
-  for (const version of ['2.4.3', '2.4.4']) {
+  for (const version of ['2.4.3', '2.4.4', '2.11.0', '3.0.0']) {
     const resolve = createOpenCodeRunJsonTransport({
       resolveExecutable: async () => ({ path: 'C:/fixture/opencode.exe', version }),
     });
@@ -60,6 +67,25 @@ test('OpenCode detection reports the verified executable version', { skip: proce
     );
     assert.deepEqual(await transport('detect', {}, signal), { status: 'ready', version });
   }
+});
+
+test('version gate accepts a real compatible banner and rejects lower and unrelated versions', async (t) => {
+  assert.equal(parseOpenCodeVersion('opencode v2.4.3\n'), '2.4.3');
+  assert.equal(parseOpenCodeVersion('noise 2.23.0\nopencode v2.11.0'), '2.11.0');
+  for (const value of ['opencode v2.4.2', 'dependency 3.2.0', 'opencode v2.5.0-preview.1']) {
+    assert.equal(parseOpenCodeVersion(value), undefined);
+  }
+  const f = await fixture(t);
+  const binary = join(f.root, process.platform === 'win32' ? 'opencode.exe' : 'opencode');
+  await writeFile(binary, 'synthetic executable path', { mode: 0o700 });
+  const observed = [];
+  const probe = async (path, _signal, parse, options) => {
+    observed.push({ path, options });
+    return parse('opencode v2.11.0');
+  };
+  assert.deepEqual(await resolveOpenCodeExecutable(binary, signal, probe), { path: binary, version: '2.11.0' });
+  assert.deepEqual(observed, [{ path: binary, options: { isolatedEnv: true } }]);
+  await assert.rejects(resolveOpenCodeExecutable(f.root, signal, probe), /path is not verified/);
 });
 
 test('only the official OpenCode Run JSON contribution resolves with the Windows Job lifetime', () => {
@@ -151,13 +177,13 @@ test(
 );
 
 test(
-  'role CLI overrides and read-only execution cannot acquire the headless default',
+  'role CLI overrides and unsupported policies cannot acquire the headless default',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const f = await fixture(t);
     const open = (context) => f.transport('openSession', f.resumeParams(), signal, context);
     await assert.rejects(
-      open({ ...f.openContext(nativeId), toolExecutionPolicy: { mode: 'read_only' } }),
+      open({ ...f.openContext(nativeId), toolExecutionPolicy: { mode: 'plugin_native' } }),
       /frozen execution coordinates unavailable/,
     );
     f.setRole({ ...role, cliConfigArgs: ['--auto'] });
@@ -212,3 +238,101 @@ for (const ambient of [false, true]) {
     },
   );
 }
+
+test(
+  'the official Run JSON grant requires an actual restricted read-only launch',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const f = await fixture(t);
+    f.setProbe({ standalone: true, approvalFlag: '--auto' });
+    const toolExecutionPolicy = { mode: 'read_only' };
+    await f.transport('openSession', f.resumeParams(), signal, { ...f.openContext(nativeId), toolExecutionPolicy });
+    await f.driveTurn({ ...f.turnContext, toolExecutionPolicy }, async (grant) => {
+      assert.deepEqual(await grant.prepare({ hostSessionId: invocationId }, signal), { readOnly: true });
+      await assert.rejects(
+        grant.openProcess({ hostSessionId: invocationId, args: f.args }, signal),
+        /arguments are outside/,
+      );
+      const args = [
+        'run',
+        '--standalone',
+        '--agent',
+        'cat-cafe-read-only',
+        '--session',
+        nativeId,
+        '-m',
+        model,
+        '--format',
+        'json',
+        '--',
+        f.turnParams.prompt,
+      ];
+      await grant.openProcess({ hostSessionId: invocationId, args }, signal);
+      const policy = JSON.parse(f.launches[0].env.OPENCODE_CONFIG_CONTENT);
+      const permits = (action) =>
+        policy.permissions.findLast((entry) => entry.action === action || entry.action === '*').effect;
+      assert.equal(permits('read'), 'allow');
+      assert.equal(permits('edit'), 'deny');
+      assert.equal(permits('shell'), 'deny');
+      assert.deepEqual(policy.agents['cat-cafe-read-only'].permissions, policy.permissions);
+      assert.equal(policy.policies.find((rule) => rule.action === 'mcp.use').effect, 'deny');
+      assert.equal(f.launches[0].env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
+      assert.equal(f.prepared[0].runtime.toolExecutionPolicy, 'read_only');
+    });
+  },
+);
+
+test(
+  'post-tool grant needs real same-session evidence and cleans the primary Job before one continuation',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const f = await fixture(t);
+    f.setProbe({ standalone: true, approvalFlag: '--auto' });
+    await f.transport('openSession', f.member, signal, f.openContext());
+    await f.driveTurn(f.turnContext, async (grant) => {
+      const finalPrompt =
+        'The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation.';
+      const finalArgs = [
+        'run',
+        '--standalone',
+        '--agent',
+        'cat-cafe-no-tool-finalizer',
+        '--session',
+        nativeId,
+        '-m',
+        model,
+        '--format',
+        'json',
+        '--',
+        finalPrompt,
+      ];
+      const launch = (args) => grant.openProcess({ hostSessionId: invocationId, args }, signal);
+      const first = await launch(f.args.filter((arg, index) => index !== 2 && index !== 3));
+      await assert.rejects(launch(finalArgs), /arguments are outside/);
+      const output = Array.fromAsync(first.stdout);
+      f.children[0].stdout.end(
+        JSON.stringify({ type: 'tool_use', sessionID: nativeId, part: { tool: 'read' } }) + '\n',
+      );
+      f.children[0].emit('exit', 0, null);
+      assert.equal((await output).length, 1);
+      assert.deepEqual(await Array.fromAsync(first.exit), [{ code: 0, signal: null }]);
+      await assert.rejects(
+        launch(finalArgs.map((arg) => (arg === nativeId ? 'ses_other' : arg))),
+        /arguments are outside/,
+      );
+      await launch(finalArgs);
+      await assert.rejects(launch(finalArgs), /arguments are outside/);
+      assert.deepEqual(f.closedJobs, [0]);
+      assert.equal(f.launches.length, 2);
+      assert.deepEqual(f.launches[1].args, finalArgs);
+      const policy = JSON.parse(f.launches[1].env.OPENCODE_CONFIG_CONTENT);
+      assert.deepEqual(policy.permissions, [{ action: '*', resource: '*', effect: 'deny' }]);
+      assert.deepEqual(policy.agents['cat-cafe-no-tool-finalizer'].permissions, policy.permissions);
+      assert.equal(policy.policies.find((rule) => rule.action === 'tool.use').effect, 'deny');
+      assert.equal(f.prepared[1].boundaryReason, 'provider_continuation');
+      assert.equal(f.prepared[1].message.injectionDecision, 'post_tool_finalizer');
+    });
+  },
+);

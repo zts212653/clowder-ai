@@ -91,6 +91,8 @@ export function createRootMemberSessions(deps: {
       const contribution =
         declaration && agentAdapterEntries(declaration).find(({ id }) => id === codexAdapter.contributionId);
       const member = createCatId(catId);
+      const registration = registry.registrationToken(codexAdapter);
+      const registered = registry.resolve(codexAdapter, { catId: member });
       const ready =
         instance?.pluginId === codexAdapter.pluginId &&
         instance.lifecycleState === 'installed' &&
@@ -101,16 +103,18 @@ export function createRootMemberSessions(deps: {
         rootPackage.packageState === 'installed' &&
         contribution !== undefined &&
         verifyOfficialNativeSession({ instance, packageRecord: rootPackage }, contribution) !== undefined &&
-        registry.resolve(codexAdapter, { catId: member })?.windowsProviderHosts === true;
+        registered?.windowsProviderHosts === true;
       return new RegisteredSessionAgentService({
         catId: member,
         ref: codexAdapter,
         registry,
         metadata: { provider: 'openai', model: config.defaultModel },
+        authorizeScopedMemberTools: () =>
+          ready &&
+          registry.registrationToken(codexAdapter) === registration &&
+          registered.contextIdentity?.carrier === 'exec_json',
         nativePreparation: {
           injectsL0Natively: () => true,
-          supportsToolExecutionPolicy: (policy) =>
-            ready && policy.mode === 'plugin_native' && Boolean(policy.memberSession),
           freshnessCarrierCapability: () => ({
             provider: 'openai_codex',
             carrier: 'codex_exec_json',

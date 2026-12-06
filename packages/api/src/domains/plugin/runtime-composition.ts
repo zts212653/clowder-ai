@@ -46,6 +46,7 @@ import {
   BundledPluginRuntimeCarrier,
 } from './builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
+import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
@@ -105,9 +106,10 @@ import {
 } from './manager/marketplace/git-marketplace-preparation.js';
 import type { GitMarketplaceRepository } from './manager/marketplace/git-marketplace-repository.js';
 import type { GitMarketplaceSources } from './manager/marketplace/git-marketplace-sources.js';
-import type {
-  OfficialPluginCatalogProvider,
-  OfficialPluginCatalogSnapshot,
+import {
+  compareOfficialPluginVersions,
+  type OfficialPluginCatalogProvider,
+  type OfficialPluginCatalogSnapshot,
 } from './manager/official-catalog-provider.js';
 import {
   type BuiltinPluginPackageMaterializer,
@@ -886,9 +888,24 @@ function validatedManifestMap(
 
 function managerCatalogCandidate(
   entry: OfficialPluginCatalogEntry,
-  manifest: PluginManifest | undefined,
+  bundledManifest: PluginManifest | undefined,
 ): PluginManagerCatalogCandidate | undefined {
-  if (manifest?.version !== undefined && manifest.version !== entry.version) return undefined;
+  const differentRelease = bundledManifest !== undefined && bundledManifest.version !== entry.version;
+  if (
+    differentRelease &&
+    (entry.distribution !== 'registry' ||
+      compareOfficialPluginVersions(entry.version, bundledManifest.version) !== 1 ||
+      !BUNDLED_AGENT_DEFINITIONS.some(
+        ({ catalogId, manifest, producer }) =>
+          catalogId === entry.catalogId &&
+          manifest.pluginId === entry.pluginId &&
+          manifest.version === bundledManifest.version &&
+          producer.packageName === entry.packageName,
+      ))
+  )
+    return undefined;
+  // A newer registry candidate uses discovery metadata until its own archive is verified.
+  const manifest = differentRelease ? undefined : bundledManifest;
   if (manifest && !officialPluginPresentationMatches(entry, manifest)) return undefined;
   const presentation = entry.presentation;
   const displayName = manifest?.name ?? presentation?.displayName;

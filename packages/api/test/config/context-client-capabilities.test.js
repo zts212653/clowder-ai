@@ -12,23 +12,7 @@ const { resolveAuthoritativeContextUsage } = await import(
 const { resolveContextLifecycleSupport, resolveSessionExecutionStatus } = await import(
   '../../dist/domains/cats/services/agents/context-lifecycle-capability.js'
 );
-const [
-  { ClaudeAgentService },
-  { ClaudeBgCarrierService },
-  { ClaudeInteractivePtyCarrierService },
-  { CodexAgentService },
-  { AgyNativeAgentService },
-  { OpenCodeAgentService },
-  { AcpAgentService },
-] = await Promise.all([
-  import('../../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/ClaudeBgCarrierService.js'),
-  import('../../dist/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js'),
-  import('../../dist/domains/cats/services/agents/providers/CodexAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js'),
-]);
+const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
 
 const baseCapability = {
   provider: 'test',
@@ -232,28 +216,6 @@ describe('#1208 concrete Client/carrier capability matrix', () => {
 
   const call = (Service, state = {}) => Service.prototype.contextCapability.call(state);
   const rows = [
-    ['anthropic/print', call(ClaudeAgentService), 'available', true, false, false, true],
-    ['anthropic/bg', call(ClaudeBgCarrierService), 'available', true, false, false, true],
-    ['anthropic/pty', call(ClaudeInteractivePtyCarrierService), 'unavailable', false, false, false, false],
-    ['openai/exec_json', call(CodexAgentService, { carrierMode: 'exec_json' }), 'available', true, true, true, true],
-    [
-      // F296 B4b: observesCompression flipped to true. Earned by the Gate 0
-      // dynamic probe against a real codex app-server (codex-cli 0.147.0,
-      // 2026-08-20), which observed an actual `contextCompaction` item, its
-      // `(threadId, turnId, item.id)` envelope binding, and a consumable window
-      // before the next `turn/start`. Usage telemetry is still unproven, so
-      // every other column stays false.
-      // See docs/features/evidence/F296/gate0-app-server-dynamic-probe.md
-      'openai/app_server',
-      call(CodexAgentService, { carrierMode: 'app_server' }),
-      'unavailable',
-      false,
-      false,
-      false,
-      true,
-    ],
-    ['google/agy_stream_json', call(AgyNativeAgentService), 'available', true, false, true, true],
-    ['opencode/cli', call(OpenCodeAgentService), 'available', true, true, true, false],
     [
       'generic/acp-before-usage',
       call(AcpAgentService, { providerName: 'acp', observedUsageUpdate: false }),

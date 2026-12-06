@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createAgyAcpPermissionHandler } from '../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
-import { resolveDefaultClaudeMcpServerPath } from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
 import { buildLiveMcpConfig } from '../dist/domains/concierge/live/live-mcp-config.js';
 import { LiveNativeCredentials } from '../dist/domains/concierge/live/live-native-credentials.js';
+import { resolveDefaultMcpServerPath } from '../dist/utils/mcp-server-path.js';
 
 test('Claude falls back to the declared installation when the project has no readable MCP entry', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'cat-cafe-installed-mcp-'));
@@ -24,16 +24,16 @@ test('Claude falls back to the declared installation when the project has no rea
   mkdirSync(join(installation, 'packages/mcp-server/dist'), { recursive: true });
   writeFileSync(installedEntry, 'export {};');
   process.env.CAT_CAFE_RUNTIME_ROOT = installation;
-  assert.equal(resolveDefaultClaudeMcpServerPath(project), installedEntry);
+  assert.equal(resolveDefaultMcpServerPath(project), installedEntry);
 
   mkdirSync(join(project, 'packages/mcp-server/dist'), { recursive: true });
   writeFileSync(projectEntry, 'export {};');
-  assert.equal(resolveDefaultClaudeMcpServerPath(project), projectEntry, 'readable legacy discovery keeps precedence');
+  assert.equal(resolveDefaultMcpServerPath(project), projectEntry, 'readable legacy discovery keeps precedence');
   delete process.env.CAT_CAFE_RUNTIME_ROOT;
-  assert.equal(resolveDefaultClaudeMcpServerPath(project), projectEntry);
+  assert.equal(resolveDefaultMcpServerPath(project), projectEntry);
   rmSync(projectEntry);
   assert.equal(
-    resolveDefaultClaudeMcpServerPath(project),
+    resolveDefaultMcpServerPath(project),
     undefined,
     'no installation is inferred for standalone callers',
   );

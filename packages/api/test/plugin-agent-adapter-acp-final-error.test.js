@@ -4,7 +4,7 @@ import {
   AcpProtocolError,
   AcpSessionCancelledError,
   AcpTimeoutError,
-} from '@clowder-ai/agent-access/runtime/acp/AcpClient';
+} from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { createAgentAdapterAcpRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
 import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';

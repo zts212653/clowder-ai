@@ -1,5 +1,7 @@
 import type { CatId } from '@cat-cafe/shared';
+import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
 import type { AgentMessage, MessageMetadata } from '../../types.js';
+import { buildCodexServedModelMismatchEvent } from '../providers/codex-served-model.js';
 import type { AgentSessionEvent } from './types.js';
 
 export function projectSessionEvent(
@@ -58,6 +60,9 @@ export function projectSessionEvent(
         content: typeof event.output === 'string' ? event.output : JSON.stringify(event.output),
       };
       break;
+    case 'provider_summary':
+      message = { type: 'text', content: event.text, textMode: 'append', textSource: 'provider_summary' };
+      break;
     case 'status':
       message = { type: 'status', content: event.detail ?? event.phase };
       break;
@@ -87,14 +92,44 @@ export function projectSessionEvent(
       };
       break;
   }
-  return [
-    {
-      ...message,
+  const timestamp = Date.now();
+  const projectedMetadata = {
+    ...metadata,
+    ...(Object.hasOwn(event, 'messageUsage') ? { usage: event.messageUsage } : {}),
+  };
+  const projected: AgentMessage = {
+    ...message,
+    catId: ctx.catId,
+    metadata: projectedMetadata,
+    timestamp,
+  };
+  if (event.type !== 'done' || event.outcome !== 'completed' || !event.nativeServedModel) return [projected];
+  const { carrier, eventType, ...observation } = event.nativeServedModel;
+  Object.assign(projectedMetadata, observation, { modelVerified: true });
+  const usage = projectedMetadata.usage;
+  if (usage && usage.costUsd == null && ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0)) {
+    const costUsd = estimateCostFromTokens(
+      observation.servedModel,
+      usage.inputTokens ?? 0,
+      usage.outputTokens ?? 0,
+      usage.cacheReadTokens,
+    );
+    if (costUsd != null) projectedMetadata.usage = { ...usage, costUsd, costEstimated: true };
+  }
+  const warning =
+    metadata.model &&
+    buildCodexServedModelMismatchEvent({
       catId: ctx.catId,
-      metadata: { ...metadata, ...(Object.hasOwn(event, 'messageUsage') ? { usage: event.messageUsage } : {}) },
-      timestamp: Date.now(),
-    },
-  ];
+      requestedModel: metadata.model,
+      ...observation,
+      carrier,
+      eventType,
+      occurredAt: timestamp,
+      invocationId: event.turn.invocationId,
+    });
+  return warning
+    ? [{ type: 'provider_signal', catId: ctx.catId, semanticEvent: warning, timestamp }, projected]
+    : [projected];
 }
 
 function projectToolInput(input: unknown): Record<string, unknown> | undefined {

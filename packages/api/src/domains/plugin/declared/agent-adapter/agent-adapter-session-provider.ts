@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resolveCliEffortOverride } from '@cat-cafe/shared';
 import type {
   AgentSessionEvent,
@@ -19,6 +20,7 @@ import { projectNativeLaunch } from './project-agent-native-launch.js';
 
 type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'input' | 'cancel' | 'release';
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
+type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
 export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
@@ -38,6 +40,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
         recordNativeExitDetail?: (detail: { code?: string; message: string }) => void;
+        recordNativeServedModel?: (facts: NativeServedModel) => void;
       }
     | {
         action: 'catalog';
@@ -60,7 +63,7 @@ export function createAgentAdapterV2SessionProvider(
   declaresInput: boolean,
   catId: string,
   portableRef?: string,
-  declaresRemoteHttp = false,
+  { declaresRemoteHttp = false, declaresProviderSummary = false, negotiatesInitialReadReceipt = false } = {},
 ): AgentSessionProvider {
   const bindings = new Map<string, { nativeId?: string; instructions: string; model?: string; effort?: string }>();
   let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
@@ -69,14 +72,22 @@ export function createAgentAdapterV2SessionProvider(
     sessionId: string,
     turn: TurnRef,
     readNativeExitDetail: () => { code?: string; message: string } | undefined,
+    readNativeServedModel: () => NativeServedModel | undefined,
+    initialReceipt?: { deliveryId: string; acknowledge: () => void },
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     let emittedTerminalError = false;
     for await (const raw of stream) {
       lifetime.throwIfAborted();
       const event = agentAdapterEventSchema.parse(raw);
+      if (event.type === 'provider_summary' && !declaresProviderSummary)
+        throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare provider summaries');
       if (event.type === 'input_read' && !(declaresInput && description?.input?.readReceipt))
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare input receipts');
+      if (event.type === 'input_read' && initialReceipt && event.deliveryId === initialReceipt.deliveryId) {
+        initialReceipt.acknowledge();
+        continue;
+      }
       if (event.type === 'native_bound') {
         const existing = bindings.get(sessionId);
         if (!existing || (existing.nativeId !== undefined && existing.nativeId !== event.nativeSessionId))
@@ -100,7 +111,16 @@ export function createAgentAdapterV2SessionProvider(
           }
         }
         if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
-        yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
+        const nativeServedModel =
+          event.type === 'done' && event.outcome === 'completed' ? readNativeServedModel() : undefined;
+        yield {
+          ...event,
+          ...(nativeServedModel ? { nativeServedModel } : {}),
+          scope: 'turn',
+          sessionId,
+          turn,
+          seq: ++seq,
+        };
         if (event.type === 'done') return;
       }
     }
@@ -177,12 +197,27 @@ export function createAgentAdapterV2SessionProvider(
       const body = input.prompt.text;
       const prepare = hostOptions?.beforeProviderLaunch;
       let nativeExitDetail: { code?: string; message: string } | undefined;
+      let nativeServedModel: NativeServedModel | undefined;
+      const initialDeliveryId =
+        negotiatesInitialReadReceipt &&
+        declaresInput &&
+        description?.input?.readReceipt &&
+        description.input.initialReadReceipt
+          ? randomUUID()
+          : undefined;
+      let acknowledgeInitialRead!: (at: number) => void;
+      const initialInputRead = initialDeliveryId
+        ? new Promise<number>((resolve) => {
+            acknowledgeInitialRead = resolve;
+          })
+        : undefined;
       const stream = (await invoke(
         'startTurn',
         {
           sessionId,
           invocationId: turn.invocationId,
           prompt: body,
+          ...(initialDeliveryId ? { initialDeliveryId } : {}),
           ...(description?.applies?.model === 'live' ? { model: preferences?.model } : {}),
           ...(liveEffort ? { effort } : {}),
         },
@@ -220,6 +255,9 @@ export function createAgentAdapterV2SessionProvider(
           executionAccount: hostOptions?.executionAccount,
           accountEnv: hostOptions?.accountEnv,
           toolExecutionPolicy: input.invocation.toolExecutionPolicy,
+          recordNativeServedModel(facts) {
+            nativeServedModel = facts;
+          },
           recordNativeExitDetail(detail) {
             nativeExitDetail = detail;
           },
@@ -231,7 +269,22 @@ export function createAgentAdapterV2SessionProvider(
       return {
         ok: true,
         turn,
-        events: readEvents(stream, sessionId, turn, () => (signal?.aborted ? undefined : nativeExitDetail)),
+        events: readEvents(
+          stream,
+          sessionId,
+          turn,
+          () => (signal?.aborted ? undefined : nativeExitDetail),
+          () => (signal?.aborted ? undefined : nativeServedModel),
+          initialDeliveryId
+            ? {
+                deliveryId: initialDeliveryId,
+                acknowledge: () => {
+                  if (!signal?.aborted) acknowledgeInitialRead(Date.now());
+                },
+              }
+            : undefined,
+        ),
+        ...(initialInputRead ? { initialInputRead } : {}),
       };
     },
     async cancelTurn(sessionId, expected, reason) {

@@ -50,7 +50,7 @@ async function withSyntheticProcess(run) {
         case 'agent-adapter-codex-v2-process.js':
           return portSource(
             remote +
-              'export const resolvePinnedExecutable = async () => "fixture-codex.exe"; export const launchCodexV2AppServer = () => ({});',
+              'export const resolveCodexExecutable = async () => "fixture-codex.exe"; export const launchCodexV2AppServer = () => ({});',
           );
         case 'agent-adapter-codex-v2-oauth.js':
           return portSource(

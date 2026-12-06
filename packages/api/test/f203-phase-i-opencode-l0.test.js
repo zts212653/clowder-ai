@@ -3,7 +3,7 @@
  *
  * Covers AC-I1 through AC-I7:
  * - AC-I2: opencode-config-template outputs `instructions` array
- * - AC-I3: OpenCodeAgentService.injectsL0Natively() → true
+ * - AC-I3: registered Run JSON provider supplies native instructions
  * - AC-I5: golden-chinchilla workflow triggers exist in compiled L0
  * - AC-I6: runtime config merge does not break permission/plugin/compaction
  * - AC-I7 ①②: compile + config chain
@@ -16,9 +16,10 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
-import { OpenCodeAgentService } from '../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js';
 import { generateOpenCodeRuntimeConfig } from '../dist/domains/cats/services/agents/providers/opencode-config-template.js';
 import { writeOpenCodeRuntimeConfig } from '../dist/domains/cats/services/agents/providers/opencode-config-writer.js';
+
+import { fixture, nativeId, signal } from './helpers/open-code-run-json-transport-fixture.js';
 
 const projectRoot = resolve(import.meta.dirname, '../../..');
 const projectOpenCodeConfigPath = join(projectRoot, 'opencode.json');
@@ -31,17 +32,16 @@ const projectRuntimeInvariantOptions = hasProjectOpenCodeRuntimeFiles
       skip: 'public checkout does not include local OpenCode runtime config files; committed template tests still run',
     };
 
-// ── AC-I3: OpenCodeAgentService.injectsL0Natively() ──
+// ── AC-I3: registered Run JSON native instructions ──
 
-describe('F203 Phase I — OpenCodeAgentService L0 marker', () => {
-  test('injectsL0Natively() returns true', () => {
-    const service = new OpenCodeAgentService({ catId: 'opencode', model: 'anthropic/claude-opus-4-6' });
-    assert.strictEqual(
-      service.injectsL0Natively(),
-      true,
-      'OpenCodeAgentService must declare native L0 injection so route layer uses pack-only',
-    );
-  });
+test('the registered OpenCode Run JSON launch carries the native L0 plan', async (t) => {
+  const f = await fixture(t);
+  assert.equal(f.transport.usesSessionInstructions, true);
+  await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
+  await f.spawnTurn(f.args);
+  assert.deepEqual(f.prepared[0].nativeInstructions, [
+    { body: 'Frozen QA role instructions.', injectionDecision: 'runtime_config_instruction' },
+  ]);
 });
 
 // ── AC-I2: opencode-config-template instructions support ──

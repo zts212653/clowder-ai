@@ -19,6 +19,7 @@ import {
   inlineToml,
   isCodexConfigObject,
 } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
+import { CODEX_DESKTOP_ISOLATION_ARGS } from '../../../../cats/services/agents/providers/codex-desktop-isolation.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
@@ -330,7 +331,9 @@ export async function planOrdinaryCodexProcess(
     'app-server',
     '--stdio',
     ...CODEX_APPS_WRITE_APPROVAL_ARGS,
-    ...(projectOnly ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin'] : []),
+    ...(projectOnly
+      ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin']
+      : CODEX_DESKTOP_ISOLATION_ARGS),
     ...buildCodexNativeEffectGuardArgs(),
     ...Object.entries({
       model_provider: profile.provider,

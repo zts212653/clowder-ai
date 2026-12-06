@@ -157,6 +157,8 @@ test('an ordinary saved UUID with no matching native account receipt never enter
   );
   assert.deepEqual(launchPlan.nativePolicy, { sandbox: 'danger-full-access', approvalPolicy: 'on-request' });
   assert.ok(launchPlan.args.includes('apps._default.default_tools_approval_mode="writes"'));
+  assert.equal(launchPlan.args.filter((arg) => arg === 'features.plugins=false').length, 1);
+  assert.ok(!launchPlan.args.some((arg) => arg.startsWith('features.apps=')));
   assert.ok(launchPlan.args.includes('features.hooks=true'));
   assert.ok(
     launchPlan.args.some(

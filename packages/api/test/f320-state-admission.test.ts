@@ -1,6 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -12,11 +12,8 @@ import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-env
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
 import { CodexLoginManager } from '../src/config/codex-login-manager.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
-import { CodexAppServerHostPool } from '../src/domains/cats/services/agents/providers/CodexAppServerHostPool.js';
 import { prepareCodexHostLaunch } from '../src/domains/cats/services/agents/providers/CodexUnixWebSocketSession.js';
 import { accountsRoutes } from '../src/routes/accounts.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -183,72 +180,6 @@ test('prepared managed admission also refuses external default config root drift
   );
   assert.equal(existsSync(join(layout.credentialHome, 'auth.json')), false);
 });
-
-for (const carrier of ['probe', 'direct', 'pooled', 'exec'] as const)
-  test(`actual ${carrier} refuses ambient shared-root drift before acquisition/spawn`, async () => {
-    managed();
-    const accepted = resolveCodexAccountLaunch(resolveByAccountRef(root, 'codex')!, { cwd: root });
-    process.env.CODEX_HOME = join(root, 'restart-ambient');
-    let launches = 0;
-    const unexpected = async () => {
-      launches++;
-      throw new Error('unexpected_launch');
-    };
-    const pool = new CodexAppServerHostPool(
-      { idleTtlMs: 0, maxWarmHosts: 0 },
-      {
-        createSocketDirectory: () => {
-          launches++;
-          return join(root, 'socket');
-        },
-        removeSocketDirectory: async () => {},
-        spawnHost: unexpected,
-        connectHost: unexpected,
-      },
-    );
-    const service = new CodexAgentService({
-      carrierMode: carrier === 'exec' ? 'exec_json' : 'app_server',
-      ...(carrier === 'probe' || carrier === 'pooled' ? { appServerHostPool: pool } : {}),
-      cliCommand: process.execPath,
-      l0CompilerFn: fakeL0Compiler,
-      rawArchive: { append: async () => {} },
-      spawnFn: () => {
-        launches++;
-        throw new Error('unexpected_spawn');
-      },
-    });
-    try {
-      if (carrier === 'probe')
-        await assert.rejects(
-          () =>
-            service.requestNativeCapabilitySource({
-              invocationId: 'state-probe',
-              cwd: root,
-              timeoutMs: 1000,
-              account: resolveByAccountRef(root, 'codex')!,
-            }),
-          /state_roots_divergent/,
-        );
-      else {
-        const errors: string[] = [];
-        for await (const event of service.invoke('fixture', {
-          workingDirectory: root,
-          invocationId: 'state-main',
-          codexAccountLaunch: accepted,
-          ...(carrier === 'direct' ? { agentCarrierSessionFactory: unexpected } : {}),
-        }))
-          if (event.type === 'error') errors.push(event.error ?? '');
-        assert.ok(
-          errors.some((error) => error.includes('state_roots_divergent')),
-          JSON.stringify(errors),
-        );
-      }
-      assert.equal(launches, 0);
-      assert.equal(existsSync(join(root, 'restart-ambient')), false);
-    } finally {
-      await pool.closeAll();
-    }
-  });
 
 test('recreated control/attachment host checks the accepted roots without reselecting binding', async () => {
   managed();

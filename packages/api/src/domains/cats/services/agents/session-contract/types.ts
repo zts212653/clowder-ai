@@ -1,6 +1,7 @@
 /** Internal / unstable session contract (#1647). */
 import type { ProviderOutputMessage } from '@cat-cafe/shared';
 import type * as Service from '../../types.js';
+import type { CodexServedModelFacts } from '../providers/codex-served-model.js';
 export type Support = 'supported' | 'unsupported';
 export interface McpServerDescriptor {
   name: string;
@@ -120,7 +121,7 @@ export class SessionFailure extends Error {
 export class HostProviderLaunchRejected extends Error {}
 
 export type StartTurnResult =
-  | { ok: true; turn: TurnRef; events: AsyncIterable<AgentSessionEvent> }
+  | { ok: true; turn: TurnRef; events: AsyncIterable<AgentSessionEvent>; initialInputRead?: Promise<number> }
   | { ok: false; code: 'busy' | 'session_unavailable' | 'failed'; reason?: string };
 
 export interface SupplementInput {
@@ -198,6 +199,7 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
       source?: Service.AgentMessage['toolSource'];
       rawPayload?: Service.AgentMessage['toolRawPayload'];
     }
+  | { type: 'provider_summary'; text: string }
   | { type: 'status'; phase?: string; detail?: string }
   | { type: 'system_info' | 'provider_signal' | 'liveness_signal' | 'agent_loop'; content?: string }
   | {
@@ -219,4 +221,6 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
 export type AgentSessionEvent = (SessionEvent | TurnEvent) & {
   /** Usage belongs to this emitted message, never to the cached session context. */
   messageUsage?: Service.TokenUsage;
+  /** Terminal facts issued by the trusted native Host, never accepted from Worker wire. */
+  nativeServedModel?: CodexServedModelFacts;
 };

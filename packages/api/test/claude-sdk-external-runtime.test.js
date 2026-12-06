@@ -1,132 +1,142 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ClaudeSdkAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
-import { prepareClaudeSdkLaunch } from '../dist/domains/cats/services/agents/providers/claude-sdk-launch.js';
-import { captureClaudeSdkRuntime } from '../dist/domains/cats/services/agents/providers/claude-sdk-runtime.js';
+import { fileURLToPath } from 'node:url';
+import {
+  launchPlatformAgentAdapterProcess,
+  probeCliVersion,
+} from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { resolveClaudeExecutable } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-executable.js';
+import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-test('SDK launch consumes the frozen external program instead of its bundled executable', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'sdk-external-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const file = join(root, 'cli.js');
-  const body = 'console.log("external fixture")';
-  writeFileSync(file, body);
-  const claudeSdkRuntime = Object.freeze({
-    path: file,
-    executable: process.execPath,
-    version: '2.1.312',
-    sha256: createHash('sha256').update(body).digest('hex'),
+test('the archived Claude SDK Worker serves an external program through the Host stdio port', async (t) => {
+  assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
+  const script = fileURLToPath(new URL('./fixtures/fake-claude-sdk-external.cjs', import.meta.url));
+  const nativeId = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
+  const launches = [];
+  const children = [];
+  const resolveAgentAdapterV2Transport = (_admission, declaration, invoke) => {
+    if (declaration.id !== claudeV2CatalogRef.contributionId) return;
+    const transport = (action, payload, signal, context) => {
+      if (action !== 'startTurn') return invoke(action, payload, signal);
+      return invoke(action, payload, signal, {
+        async openProcess({ hostSessionId, args }, processSignal) {
+          processSignal.throwIfAborted();
+          assert.equal(hostSessionId, payload.sessionId);
+          launches.push(args);
+          const child = spawn(process.execPath, [script, ...args], { stdio: 'pipe', env: {}, windowsHide: true });
+          const exited = once(child, 'exit');
+          void exited.catch(() => {});
+          children.push({ child, exited });
+          return launchPlatformAgentAdapterProcess(
+            {
+              launch: () => child,
+              async close() {
+                if (child.exitCode === null && child.signalCode === null) child.kill();
+                await exited;
+                return { verdict: 'absent' };
+              },
+            },
+            { command: process.execPath, args: [script, ...args] },
+            { onFailure: context?.recordNativeExitDetail },
+          );
+        },
+      });
+    };
+    return Object.assign(transport, { usesSessionInstructions: true, sessionLifetime: 'turn' });
+  };
+  t.after(async () => {
+    for (const { child, exited } of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await exited.catch(() => {});
+    }
   });
-  const prepare = () =>
-    prepareClaudeSdkLaunch({
-      catId: 'opus',
-      model: 'fixture',
-      prompt: 'check',
-      l0CompilerFn: async () => 'identity',
-      abortController: new AbortController(),
-      options: { toolExecutionPolicy: { mode: 'read_only' }, claudeSdkRuntime },
-    });
-  const first = await prepare();
-  assert.equal(first.sdkOptions.pathToClaudeCodeExecutable, file);
-  assert.equal(first.sdkOptions.executable, 'node');
-  writeFileSync(file, 'replaced at the same path');
-  await assert.rejects(prepare(), /claude_runtime_changed/);
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [claudeV2CatalogRef.pluginId], {
+    resolveAgentAdapterV2Transport,
+  });
+  const provider = registry.resolve(claudeV2CatalogRef, { catId: 'fixture-claude-sdk' });
+  assert.ok(provider);
+
+  for (const resume of [undefined, { nativeSessionId: nativeId }]) {
+    const sessionId = resume ? 'external-resume' : 'external-first';
+    const opened = await provider.openSession(
+      { sessionId, cwd: projectRoot, instructions: 'external fixture identity', model: 'fixture', resume },
+      t.signal,
+    );
+    assert.equal(opened.ok, true);
+    assert.equal(opened.binding.state, resume ? 'bound' : 'pending_first_input');
+    const turn = await provider.startTurn(
+      sessionId,
+      { invocation: { invocationId: sessionId }, prompt: { kind: 'frozen', text: 'fixture' } },
+      t.signal,
+    );
+    assert.ok(turn.ok);
+    const events = await Array.fromAsync(turn.events);
+    if (!resume) assert.ok(events.some((event) => event.type === 'native_bound' && event.nativeSessionId === nativeId));
+    assert.ok(events.some((event) => event.type === 'output' && event.text === 'external-runtime-used'));
+    assert.equal(events.at(-1)?.outcome, 'completed');
+    assert.equal(launches.at(-1).includes('--resume=' + nativeId), Boolean(resume));
+    assert.equal((await children.at(-1).exited)[0], 0);
+    assert.deepEqual(await provider.release(sessionId, 'fixture-complete'), { ok: true });
+  }
+  assert.equal(launches.length, 2);
+  for (const prompt of ['fixture-stderr', 'fixture-stderr-window']) {
+    const opened = await provider.openSession(
+      { sessionId: prompt, cwd: projectRoot, instructions: 'external fixture identity', model: 'fixture' },
+      t.signal,
+    );
+    assert.ok(opened.ok);
+    const result = await provider.startTurn(
+      prompt,
+      { invocation: { invocationId: prompt }, prompt: { kind: 'frozen', text: prompt } },
+      t.signal,
+    );
+    assert.ok(result.ok);
+    const events = await Array.fromAsync(result.events);
+    assert.equal(events.at(-1)?.outcome, 'failed');
+    assert.equal((await children.at(-1).exited)[0], 1);
+    assert.deepEqual(await provider.release(prompt, 'fixture-complete'), { ok: true });
+    const diagnostics = events.filter(({ type }) => type === 'error').map(({ message }) => message);
+    if (prompt === 'fixture-stderr') {
+      assert.deepEqual(diagnostics, ['error: provider initialization failed']);
+    } else {
+      assert.deepEqual(
+        {
+          redacted: diagnostics.some((message) => message.includes('REDACTED')),
+          partialTokenExposed: diagnostics.some((message) => message.includes('a'.repeat(20))),
+        },
+        { redacted: true, partialTokenExposed: false },
+      );
+    }
+  }
 });
 
-test('missing external Claude is actionable before any SDK/model call', async () => {
+test('the current Claude executable admission refuses a missing external runtime', async (t) => {
+  const parent = resolve(tmpdir());
+  const root = await mkdtemp(join(parent, 'claude-executable-absent-'));
+  t.after(async () => {
+    assert.equal(dirname(root), parent);
+    await rm(root, { recursive: true, force: true });
+  });
   await assert.rejects(
-    () => captureClaudeSdkRuntime(join(tmpdir(), 'not-installed-claude-1748')),
-    /claude_runtime_missing.*安装/,
+    resolveClaudeExecutable(t.signal, join(root, 'absent-claude.exe')),
+    /native executable is not a canonical executable file/,
   );
 });
 
-test(
-  'the real SDK without native packages runs an external program through the product carrier',
-  { timeout: 20000 },
-  async (t) => {
-    const root = mkdtempSync(join(tmpdir(), 'sdk-library-only-'));
-    t.after(() => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }));
-    const sdkRoot = dirname(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'));
-    const library = join(root, 'sdk');
-    cpSync(sdkRoot, library, {
-      recursive: true,
-      filter: (file) => !file.slice(sdkRoot.length).split(/[\\/]/).includes('node_modules'),
-    });
-    assert.equal(
-      readdirSync(library, { recursive: true }).some((name) => /\.(exe|node)$/.test(name)),
-      false,
-    );
-    const { query, getSessionInfo } = await import(pathToFileURL(join(library, 'sdk.mjs')).href);
-    assert.equal(await getSessionInfo('ab37caa9-4d73-4ef3-a969-a1f58cc00ced', { dir: root }), undefined);
-    const executable = join(root, 'external-cli.js');
-    cpSync(fileURLToPath(new URL('./fixtures/fake-claude-sdk-external.cjs', import.meta.url)), executable);
-    chmodSync(executable, 0o755);
-    const runtime = await captureClaudeSdkRuntime(executable);
-    assert.equal(runtime.path, realpathSync(executable));
-    assert.equal(runtime.version, '2.1.312');
-    let session;
-    const service = new ClaudeSdkAgentService({
-      model: 'fixture',
-      mcpServerPath: '',
-      l0CompilerFn: async () => 'identity',
-      runtimeResolver: () => runtime,
-      queryFn(input) {
-        session = query(input);
-        return session;
-      },
-    });
-    const events = [];
-    for await (const event of service.invoke('fixture', { toolExecutionPolicy: { mode: 'read_only' } }))
-      events.push(event);
-    assert.deepEqual(
-      events.filter((event) => event.type === 'error'),
-      [],
-    );
-    assert.ok(events.some((event) => event.content === 'external-runtime-used'));
-    assert.equal(events.at(-1).type, 'done');
-    assert.ok(session);
-    const models = await session.supportedModels();
-    assert.ok(models.some(({ value }) => value === 'claude-fixture'));
-  },
-);
-
-test('a missing runtime prevents the carrier from entering the SDK', async () => {
-  let calls = 0;
-  const service = new ClaudeSdkAgentService({
-    model: 'fixture',
-    mcpServerPath: '',
-    l0CompilerFn: async () => 'identity',
-    runtimeResolver: () => captureClaudeSdkRuntime(join(tmpdir(), 'not-installed-claude-1748')),
-    queryFn: () => {
-      calls++;
-      throw new Error('must not reach SDK');
-    },
-  });
-  const events = [];
-  for await (const event of service.invoke('fixture')) events.push(event);
-  assert.equal(calls, 0);
-  assert.ok(events.some((event) => event.type === 'error' && event.error.includes('claude_runtime_missing')));
-});
-
-test('a slow version probe yields to the Host event loop and can be cancelled', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'sdk-version-async-'));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
-  const path = join(root, 'slow-cli.js');
-  writeFileSync(path, 'setTimeout(() => console.log("2.1.312 (Claude Code)"), 250);');
-  chmodSync(path, 0o755);
-  let heartbeat = false;
-  const timer = setTimeout(() => {
-    heartbeat = true;
-  }, 20);
-  t.after(() => clearTimeout(timer));
-  const captured = await captureClaudeSdkRuntime(path);
-  assert.equal(heartbeat, true, 'other Host work must run while the external process starts');
-  assert.equal(captured.version, '2.1.312');
-  await assert.rejects(captureClaudeSdkRuntime(path, AbortSignal.timeout(20)), { name: 'AbortError' });
+test('the current external version probe releases the event loop and honours cancellation', async () => {
+  const parseVersion = (text) => text.trim();
+  const controller = new AbortController();
+  const probe = probeCliVersion(process.execPath, controller.signal, parseVersion, { isolatedEnv: true });
+  queueMicrotask(() => controller.abort());
+  await assert.rejects(probe, { name: 'AbortError' });
+  assert.equal(
+    await probeCliVersion(process.execPath, new AbortController().signal, parseVersion, { isolatedEnv: true }),
+    process.version,
+  );
 });

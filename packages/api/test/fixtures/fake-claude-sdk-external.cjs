@@ -22,6 +22,15 @@ if (process.argv.includes('--version')) {
         },
       });
     } else if (event.type === 'user') {
+      const prompt = event.message?.content?.[0]?.text;
+      if (prompt === 'fixture-stderr' || prompt === 'fixture-stderr-window') {
+        const body =
+          prompt === 'fixture-stderr'
+            ? 'error: provider initialization failed\n'
+            : `sk-${'a'.repeat(40)} ${'x'.repeat(32 * 1024 - 32)}\n`;
+        process.stderr.write(body, () => process.exit(1));
+        return;
+      }
       send({ type: 'system', subtype: 'init', session_id: session, model: 'fixture', tools: [] });
       send({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: session });
       send({

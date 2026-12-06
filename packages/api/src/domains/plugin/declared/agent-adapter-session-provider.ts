@@ -1,11 +1,12 @@
 import type { NativeSessionBinding } from '@cat-cafe/shared';
 import {
   agentAdapterCancelResultSchema,
-  agentAdapterEventSchema,
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
+  agentAdapterV2EventSchema,
 } from '@clowder-ai/agent-contract';
 import type { NativeExitDiagnostic } from '../../../utils/cli-types.js';
+import type { LivenessWarningEvent } from '../../../utils/ProcessLivenessProbe.js';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
@@ -14,8 +15,11 @@ import type {
 } from '../../cats/services/agents/session-contract/types.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
 type SessionAction = 'openSession' | 'startTurn' | 'cancel' | 'release';
+type NativeContextUsage = { contextWindowSize: number; contextUsedTokens: number };
+type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
 /** Host-only launch facts. This scope, including hostOptions, must never be serialized to the Worker. */
 export type AgentAdapterSessionScope = Readonly<
   Pick<
@@ -26,6 +30,9 @@ export type AgentAdapterSessionScope = Readonly<
     recordNativeLaunchRejected?(reason: string): void;
     recordNativeExitDiagnostic?(code: NativeExitDiagnostic): void;
     recordNativeExitDetail?(detail: { code?: string; message: string }): void;
+    recordNativeUsage?(usage: NativeContextUsage): void;
+    recordNativeServedModel?(facts: NativeServedModel): void;
+    recordNativeLivenessWarning?(warning: LivenessWarningEvent): void;
     resumeNativeSessionId?: string;
     resumePolicy?: NonNullable<OpenSessionInput['resume']>['onUnavailable'];
     nativeSessionId?: string;
@@ -53,6 +60,9 @@ export function createAgentAdapterSessionProvider(
   options: {
     readonly requireExactSavedResume?: 'registered-acp' | 'always';
     readonly restoreHistoryOnIdentityChange?: boolean;
+    readonly declaresProviderSummary?: boolean;
+    readonly nativeLivenessWarnings?: boolean;
+    readonly nativeContextUsage?: boolean;
   } = {},
 ): AgentSessionProvider {
   const bindings = new Map<
@@ -71,6 +81,8 @@ export function createAgentAdapterSessionProvider(
     readVerifiedBinding: () => NativeSessionBinding | undefined,
     readNativeExitDiagnostic: () => NativeExitDiagnostic | undefined,
     readNativeExitDetail: () => { code?: string; message: string } | undefined,
+    readNativeUsage?: () => NativeContextUsage | undefined,
+    readNativeServedModel?: () => NativeServedModel | undefined,
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
@@ -87,9 +99,16 @@ export function createAgentAdapterSessionProvider(
       };
     for await (const value of stream) {
       lifetime.throwIfAborted();
-      const result = agentAdapterEventSchema.safeParse(value);
+      if (value && typeof value === 'object' && nativeLivenessSignal in value) {
+        const content = value[nativeLivenessSignal];
+        if (typeof content !== 'string') protocolError();
+        yield { type: 'liveness_signal', content, scope: 'turn', sessionId, turn, seq: ++seq };
+        continue;
+      }
+      const result = agentAdapterV2EventSchema.safeParse(value);
       if (!result.success) protocolError();
       const event = result.data;
+      if (event.type === 'provider_summary' && !options.declaresProviderSummary) protocolError();
       const verified = readVerifiedBinding();
       const prior = bindings.get(sessionId);
       if (event.type === 'native_bound') {
@@ -156,6 +175,21 @@ export function createAgentAdapterSessionProvider(
         }
       }
       if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
+      if (event.type === 'done' && readNativeUsage) {
+        const { contextWindowSize: _window, contextUsedTokens: _used, ...usage } = event.messageUsage ?? {};
+        const verified = event.outcome === 'completed' ? readNativeUsage() : undefined;
+        const nativeServedModel = event.outcome === 'completed' ? readNativeServedModel?.() : undefined;
+        yield {
+          ...event,
+          ...(event.messageUsage || verified ? { messageUsage: { ...usage, ...verified } } : {}),
+          ...(nativeServedModel ? { nativeServedModel } : {}),
+          scope: 'turn',
+          sessionId,
+          turn,
+          seq: ++seq,
+        };
+        return;
+      }
       yield { ...event, scope: 'turn', sessionId, turn, seq: ++seq };
       if (event.type === 'done') return;
     }
@@ -166,6 +200,7 @@ export function createAgentAdapterSessionProvider(
     : undefined;
   return {
     revalidateInstructions: true,
+    restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
     usesSessionInstructions: true,
     requiresExactSavedResume,
     async openSession(input, signal) {
@@ -264,11 +299,17 @@ export function createAgentAdapterSessionProvider(
       let verifiedBinding: NativeSessionBinding | undefined;
       let nativeExitDiagnostic: NativeExitDiagnostic | undefined;
       let nativeExitDetail: { code?: string; message: string } | undefined;
+      let nativeUsage: NativeContextUsage | undefined;
+      let nativeServedModel: NativeServedModel | undefined;
       const launch: { rejection?: HostProviderLaunchRejected } = {};
+      const liveness =
+        options.nativeLivenessWarnings && input.hostOptions?.livenessProbe
+          ? createNativeLivenessStream(signal)
+          : undefined;
       const stream = await invoke(
         'startTurn',
         { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
-        signal,
+        liveness?.workerSignal ?? signal,
         {
           ...binding.scope,
           recordNativeBinding(nativeBinding) {
@@ -284,22 +325,39 @@ export function createAgentAdapterSessionProvider(
           recordNativeExitDetail(detail) {
             nativeExitDetail = detail;
           },
+          ...(options.nativeContextUsage
+            ? {
+                recordNativeServedModel(facts: NativeServedModel) {
+                  nativeServedModel = facts;
+                },
+                recordNativeUsage(usage: NativeContextUsage) {
+                  nativeUsage = usage;
+                },
+              }
+            : {}),
+          ...(liveness ? { recordNativeLivenessWarning: liveness.report } : {}),
           ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
           ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
           prompt: input.prompt.text,
         },
       ).catch((error: unknown) => {
+        liveness?.dispose();
         throw launch.rejection ?? error;
       });
-      if (launch.rejection) throw launch.rejection;
-      if (!isEventStream(stream)) protocolError();
+      if (launch.rejection || !isEventStream(stream)) {
+        liveness?.dispose();
+        if (launch.rejection) throw launch.rejection;
+        protocolError();
+      }
       const events = readEvents(
-        stream,
+        liveness?.merge(stream) ?? stream,
         sessionId,
         turn,
         () => verifiedBinding,
         () => (signal?.aborted ? undefined : nativeExitDiagnostic),
         () => (signal?.aborted ? undefined : nativeExitDetail),
+        options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeUsage) : undefined,
+        options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeServedModel) : undefined,
       );
       return {
         ok: true,
@@ -312,6 +370,8 @@ export function createAgentAdapterSessionProvider(
             }
           } catch (error) {
             throw launch.rejection ?? error;
+          } finally {
+            liveness?.dispose();
           }
           if (launch.rejection) throw launch.rejection;
         })(),

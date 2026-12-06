@@ -16,7 +16,7 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   };
 
   source('index.ts', "import { register } from './domains/plugin/agent-adapter.js';");
-  source('domains/cats/services/agents/providers/legacy-helper.ts', "import { x } from './CodexAgentService.js';");
+  source('domains/cats/services/agents/providers/legacy-helper.ts', "import { x } from './shared-helper.js';");
   assert.deepEqual(findLegacyProviderImports(root), []);
 
   source('index.ts', "import { x } from './domains/cats/services/agents/providers/CodexAgentService.js';");
@@ -33,11 +33,33 @@ test('rejects new legacy Provider imports from host entry points and a restored 
     "const specifier = '../domains/cats/services/agents/providers/KimiAgentService.js'; await import(specifier);",
   );
   source('domains/plugin/agent-access/index.ts', 'export const worker = {};');
+  source('domains/cats/services/agents/providers/OpenCodeAgentService.ts', 'export class OpenCodeAgentService {}');
+  source(
+    'domains/cats/services/agents/providers/legacy-helper.ts',
+    "import { x } from '@clowder-ai/agent-access/runtime/acp/AcpClient';",
+  );
+  source(
+    'domains/cats/services/agents/providers/legacy-transit.ts',
+    "import { x } from './agy-native/AgyNativeAgentService.js';",
+  );
+  source('domains/cats/services/agents/providers/ClaudeSdkAgentService.ts', 'export class ClaudeSdkAgentService {}');
+  const cli = join(root, 'packages/api/scripts/migrated-smoke.mjs');
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, "await import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');");
+  const retiredPackage = join(root, 'packages/agent-access-plugin/package.json');
+  mkdirSync(dirname(retiredPackage), { recursive: true });
+  writeFileSync(retiredPackage, '{}');
   const violations = findLegacyProviderImports(root);
-  assert.equal(violations.length, 5);
+  assert.equal(violations.length, 11);
   assert.ok(violations.some((line) => /index.ts references .*CodexAgentService/.test(line)));
   assert.ok(violations.some((line) => /probe.ts references .*OpenCodeAgentService/.test(line)));
   assert.ok(violations.some((line) => /url-probe.ts references .*ClaudeAgentService/.test(line)));
   assert.ok(violations.some((line) => /variable-probe.ts references .*KimiAgentService/.test(line)));
   assert.ok(violations.includes('packages/api/src/domains/plugin/agent-access'));
+  assert.ok(violations.includes('packages/agent-access-plugin/package.json'));
+  assert.ok(violations.some((line) => /providers[/\\]OpenCodeAgentService\.ts$/.test(line)));
+  assert.ok(violations.some((line) => /legacy-transit.ts references .*AgyNativeAgentService/.test(line)));
+  assert.ok(violations.some((line) => /providers[/\\]ClaudeSdkAgentService\.ts$/.test(line)));
+  assert.ok(violations.some((line) => /migrated-smoke.mjs references .*CodexAgentService/.test(line)));
+  assert.ok(violations.some((line) => /legacy-helper.ts references @clowder-ai\/agent-access/.test(line)));
 });

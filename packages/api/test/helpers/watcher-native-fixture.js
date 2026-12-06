@@ -1,17 +1,17 @@
 import { spawnSync } from 'node:child_process';
-export const nativeWatcherAvailable =
-  spawnSync('codex', ['--version'], { timeout: 5000, windowsHide: true, encoding: 'utf8' }).status === 0;
 
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
-import { CodexAgentService } from '../../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { createDirectAgentCarrierSession } from '../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
 import { watcherSessionChainKey } from '../../dist/domains/cats/services/session/session-scope.js';
 import { TranscriptWriter } from '../../dist/domains/cats/services/session/TranscriptWriter.js';
 import { runWatcherInvocation } from '../../dist/domains/concierge/watcher/watcher-invocation.js';
 import { watcherCallbackRoutes } from '../../dist/routes/watcher-callbacks.js';
+import { runWatcherFixtureCarrier } from './watcher-native-carrier.js';
+
+export const nativeWatcherAvailable =
+  spawnSync('codex', ['--version'], { timeout: 5000, windowsHide: true, encoding: 'utf8' }).status === 0;
 
 export async function watcherNativeFixture(w, fixtureOptions = {}) {
   const oldImplementation = Boolean(fixtureOptions.invoke);
@@ -164,64 +164,46 @@ export async function watcherNativeFixture(w, fixtureOptions = {}) {
   const cleanup = await fixtureOptions.configure?.({ app, root, state });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const apiUrl = app.listeningOrigin;
-  const native = new CodexAgentService({ catId: 'codex', carrierMode: 'app_server', model: fixtureOptions.model });
   const service = {
-    boundedWatcherSessionCapability: () => native.boundedWatcherSessionCapability(),
+    boundedWatcherSessionCapability: () => ({
+      supported: true,
+      mechanism: 'native_revert',
+      maxWorkingContextTokens: 30000,
+      toolPolicy: 'watcher',
+    }),
     async *invoke(prompt, options) {
-      for await (const event of native.invoke(prompt, {
-        ...options,
-        // The prior implementation did not own the new request boundary's lifecycle. RED loads that exact
-        // implementation with its original direct fixture transport, rather than leaking a new proxy it cannot close.
-        boundedWatcher: {
-          ...options.boundedWatcher,
-          ...(oldImplementation ? { configureProvider: async () => ({}) } : {}),
-          beforeTurn: async (input) => {
-            state.nativeClient = input.client;
-            return options.boundedWatcher.beforeTurn(input);
+      for await (const event of runWatcherFixtureCarrier(
+        prompt,
+        {
+          ...options,
+          boundedWatcher: {
+            ...options.boundedWatcher,
+            ...(oldImplementation ? { configureProvider: async () => ({}) } : {}),
+            beforeTurn: async (input) => {
+              state.nativeClient = input.client;
+              return options.boundedWatcher.beforeTurn(input);
+            },
+          },
+          workingDirectory: root,
+          callbackEnv: {
+            ...options.callbackEnv,
+            OPENAI_API_KEY: 'fixture-only',
+            OPENAI_BASE_URL: `${apiUrl}/v1`,
+            ...(state.nativeEnv ?? {}),
           },
         },
-        workingDirectory: root,
-        agentCarrierSessionFactory: async (sessionOptions) => {
-          let carrierOptions = fixtureOptions.providerId
-            ? {
-                ...sessionOptions,
-                args: sessionOptions.args.map((arg) =>
-                  arg
-                    .replace(/^model_provider="custom"$/, `model_provider="${fixtureOptions.providerId}"`)
-                    .replace(/^model_providers\.custom\./, `model_providers.${fixtureOptions.providerId}.`),
-                ),
-              }
-            : sessionOptions;
-          // Match an account with code mode enabled; the watcher must still own its host policy.
-          if (state.codeMode) {
-            carrierOptions = {
-              ...carrierOptions,
-              args: [...carrierOptions.args, '--enable', 'code_mode', '--enable', 'code_mode_only'],
-            };
-          }
-          const wire = await createDirectAgentCarrierSession(carrierOptions, {
-            executionOwner: options.auditContext
-              ? {
-                  executionId: options.auditContext.executionId,
-                  invocationId: options.auditContext.invocationId,
-                  threadId: options.auditContext.threadId,
-                  userId: options.auditContext.userId,
-                  catId: options.auditContext.catId,
-                }
-              : undefined,
-          });
-          state.nativeSupervisorPid = wire.pid;
-          (state.nativeLaunchPids ??= []).push(wire.pid);
-          return wire;
+        {
+          providerId: fixtureOptions.providerId,
+          model: fixtureOptions.model,
+          proxyEnv: state.nativeEnv,
+          codeMode: state.codeMode,
+          onProcess(pid) {
+            state.nativeSupervisorPid = pid;
+            state.nativeLaunchPids ??= [];
+            state.nativeLaunchPids.push(pid);
+          },
         },
-        callbackEnv: {
-          ...options.callbackEnv,
-          CODEX_AUTH_MODE: 'api_key',
-          OPENAI_API_KEY: 'fixture-only',
-          OPENAI_BASE_URL: `${apiUrl}/v1`,
-          ...(state.nativeEnv ?? {}),
-        },
-      })) {
+      )) {
         if (event.type === 'error') throw new Error(JSON.stringify(event));
         yield event;
       }

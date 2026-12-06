@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { claudeSdkRuntimeFixture } from './helpers/claude-sdk-runtime-fixture.js';
 import './helpers/setup-cat-registry.js';
 import { transcriptEntriesToAgentMessages } from '../dist/domains/cats/services/agents/providers/BgTranscriptEventConsumer.js';
-import { ClaudeBgCarrierService } from '../dist/domains/cats/services/agents/providers/ClaudeBgCarrierService.js';
-import { ClaudeSdkAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
 import { transformClaudeEvent } from '../dist/domains/cats/services/agents/providers/claude-ndjson-parser.js';
+import { TranscriptTailer } from '../dist/domains/cats/services/agents/providers/TranscriptTailer.js';
 import { parseA2AMentions } from '../dist/domains/cats/services/agents/routing/a2a-mentions.js';
 import { accumulateTextAggregate } from '../dist/domains/cats/services/agents/text-aggregation.js';
 
@@ -149,71 +147,29 @@ test('id-less legacy events do not invent a boundary from stale known identity',
   );
 });
 
-test('SDK invoke preserves the handoff boundary and resets identity between invocations', async () => {
-  const service = new ClaudeSdkAgentService({
-    runtimeResolver: claudeSdkRuntimeFixture,
-    catId: 'opus',
-    model: 'claude-test',
-    l0CompilerFn: async () => 'test L0',
-    queryFn: ({ prompt }) => ({
-      interrupt: async () => {},
-      async *[Symbol.asyncIterator]() {
-        await prompt[Symbol.asyncIterator]().next();
-        yield { type: 'system', subtype: 'init', session_id: 'boundary-sdk' };
-        yield start('progress');
-        yield delta('进度：');
-        yield stop();
-        yield snapshot('progress', [textBlock('进度：')]);
-        yield start('final');
-        yield delta('@codex\n请处理');
-        yield stop();
-        yield snapshot('final', [textBlock('@codex\n请处理')]);
-        yield { type: 'result', subtype: 'success', session_id: 'boundary-sdk' };
-        yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
-      },
-    }),
-  });
-  for (let invocation = 0; invocation < 2; invocation++) {
-    let text = '';
-    for await (const message of service.invoke('test', {
-      toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
-    })) {
-      assert.notEqual(message.type, 'error');
-      if (message.type === 'text') text = accumulateTextAggregate(text, message.content, message.textMode);
-    }
-    assert.equal(text, '进度：\n\n@codex\n请处理');
-    assert.deepEqual(parseA2AMentions(text, 'opus'), ['codex']);
-  }
-});
-
-test('background invoke retains boundaries across actual file-tail polls, not across invocations', async (t) => {
+test('transcript file-tail polls retain message boundaries with fresh state for each read', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'f117-boundary-transcript-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const transcript = join(directory, 'transcript.jsonl');
   const progress = snapshot('progress', [textBlock('进度：')]);
   const final = snapshot('final', [textBlock('@codex\n请处理')]);
-  const service = new ClaudeBgCarrierService({ model: 'claude-test', pollMs: 1 });
-  service.startJob = async () => {
-    let poll = 0;
-    writeFileSync(transcript, `${JSON.stringify(progress)}\n`);
-    return {
-      shortId: 'boundary-bg',
-      effectiveModel: 'claude-test',
-      consumer: {
-        async readState() {
-          poll++;
-          if (poll === 1) return { state: 'working', linkScanPath: transcript };
-          writeFileSync(transcript, `${JSON.stringify(progress)}\n${JSON.stringify(final)}\n`);
-          return { state: 'done', linkScanPath: transcript, output: { result: '@codex\n请处理' } };
-        },
-      },
-    };
-  };
+
   for (let invocation = 0; invocation < 2; invocation++) {
-    let text = '';
-    for await (const message of service.invoke('test')) {
-      if (message.type === 'text') text = accumulateTextAggregate(text, message.content, message.textMode);
-    }
+    const tailer = new TranscriptTailer(transcript);
+    const textBoundaryState = {};
+    writeFileSync(transcript, `${JSON.stringify(progress)}\n`);
+    const first = transcriptEntriesToAgentMessages(await tailer.readNew(), { catId: 'opus', textBoundaryState });
+    assert.deepEqual(
+      first.map((message) => message.content),
+      ['进度：'],
+    );
+
+    appendFileSync(transcript, `${JSON.stringify(final)}\n`);
+    const last = transcriptEntriesToAgentMessages(await tailer.readNew(), { catId: 'opus', textBoundaryState });
+    const text = [...first, ...last].reduce(
+      (value, message) => accumulateTextAggregate(value, message.content, message.textMode),
+      '',
+    );
     assert.equal(text, '进度：\n\n@codex\n请处理');
     assert.deepEqual(parseA2AMentions(text, 'opus'), ['codex']);
   }

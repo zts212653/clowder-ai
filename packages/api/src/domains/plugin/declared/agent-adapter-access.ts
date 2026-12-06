@@ -39,6 +39,8 @@ export type AgentAdapterAccountScope = {
   readonly credentialVersion: string;
   /** Host-only terminal bound to this account. Worker arguments contain neither this port nor the account scope. */
   readonly quotaTerminal?: NonNullable<AgentAdapterNativeRuntime['terminal']>;
+  /** Host-only fixed request bound to this account. */
+  readonly quotaRequest?: NonNullable<AgentAdapterNativeRuntime['requestJson']>;
 };
 export type AdapterCatalogIdentity = Pick<
   Extract<PluginPackageProvenance, { kind: 'catalog' }>,

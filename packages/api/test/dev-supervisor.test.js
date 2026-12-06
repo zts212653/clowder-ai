@@ -124,7 +124,7 @@ test('dev supervisor direct execution follows a directory alias', () => {
 test('dev supervisor package entry points at the Node supervisor', async () => {
   const packageJson = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
   assert.deepEqual(packageJson.scripts.dev.split(' && '), [
-    'pnpm --filter @clowder-ai/agent-access... build',
+    'pnpm --filter @clowder-ai/agent-contract... build',
     'node --import tsx ./scripts/copy-bundled-plugin-packages.mjs --source',
     'node scripts/dev-supervisor.mjs',
   ]);

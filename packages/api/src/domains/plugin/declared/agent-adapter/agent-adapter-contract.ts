@@ -59,6 +59,7 @@ const adapterEntry = z
         watcherPanel: z.boolean().optional(),
         liveCompanion: z.boolean().optional(),
         memoryCuration: z.boolean().optional(),
+        providerSummary: z.boolean().optional(),
         remoteHttp: z.boolean().optional(),
       })
       .optional(),
@@ -97,13 +98,28 @@ export function agentAdapterActionName(
   return 'adapters' in declaration ? `${entry.id}.${operation}` : operation;
 }
 
+export function missingAgentAdapterAction(declaration: AgentAdapterDeclaration, actions: unknown): string | undefined {
+  const names = agentAdapterEntries(declaration).flatMap((entry) =>
+    entry.operations.map((operation) => agentAdapterActionName(declaration, entry, operation)),
+  );
+  if (!actions || typeof actions !== 'object' || Array.isArray(actions)) return names[0];
+  const available = actions as Record<string, unknown>;
+  return names.find((operation) => !Object.hasOwn(available, operation) || typeof available[operation] !== 'function');
+}
+
 const label = z.string().trim().min(1).max(120);
 const value = z.string().min(1).max(512);
 const applies = z.enum(['live', 'restart']);
 export const agentAdapterDescription = z.strictObject({
   title: label,
   applies: z.strictObject({ prompt: applies, tools: applies, model: applies, options: applies }).optional(),
-  input: z.strictObject({ steer: z.boolean().optional(), readReceipt: z.boolean().optional() }).optional(),
+  input: z
+    .strictObject({
+      steer: z.boolean().optional(),
+      readReceipt: z.boolean().optional(),
+      initialReadReceipt: z.boolean().optional(),
+    })
+    .optional(),
 });
 export const agentAdapterDetection = z.strictObject({
   status: z.enum(['ready', 'not-installed', 'login-required', 'unavailable']),

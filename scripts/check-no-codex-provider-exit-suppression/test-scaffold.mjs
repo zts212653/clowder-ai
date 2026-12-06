@@ -28,7 +28,7 @@ export const REAL_REPO_ROOT = join(__dirname, '..', '..');
 /** @deprecated legacy alias — new tests use REAL_REPO_ROOT. */
 export const REPO_ROOT = REAL_REPO_ROOT;
 const GUARD_SCRIPT = join(REAL_REPO_ROOT, 'scripts', 'check-no-codex-provider-exit-suppression.mjs');
-const PROVIDERS_DIR = 'packages/api/src/domains/cats/services/agents/providers';
+const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
 
 /**
  * Run the guard against a repo tree. Sol R5 P1 fail-CLOSED contract:
@@ -70,7 +70,7 @@ export function runGuard(options) {
  * Contract (Sol final ACK 2026-07-13):
  *   • repoRoot is inside `os.tmpdir()` (never in any git worktree)
  *   • `git init` is run so `git grep` can operate
- *   • The minimal `packages/api/src/domains/cats/services/agents/providers/`
+ *   • The minimal `packages/api/src/domains/plugin/declared/agent-adapter-native/codex/`
  *     directory exists (checks for target discovery satisfaction)
  *   • Nothing is added to git index by default — tests explicitly stage what
  *     they want, and the canary case validates `--untracked` behaviour by
@@ -89,7 +89,7 @@ export function makeIsolatedFixture() {
     // Create a placeholder Codex file so the AST target-discovery gate passes
     // when the test does not exercise a discovery-failure path. Tests that
     // want to exercise missing-target explicitly can overwrite the fixture.
-    writeFileSync(join(repoRoot, PROVIDERS_DIR, 'CodexAgentService.ts'), 'export function noop() { return 1; }\n');
+    writeFileSync(join(repoRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'), 'export function noop() { return 1; }\n');
   } catch (err) {
     rmSync(repoRoot, { recursive: true, force: true });
     throw err;

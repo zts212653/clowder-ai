@@ -10,17 +10,11 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { PassThrough } from 'node:stream';
-import { describe, mock, test } from 'node:test';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
+import { describe, test } from 'node:test';
 
-const { CodexAgentService: ProductionCodexAgentService } = await import(
-  '../dist/domains/cats/services/agents/providers/CodexAgentService.js'
-);
 const {
   CODEX_CUSTOM_MODEL_CATALOG_ENTRIES,
   buildCodexModelCatalogArgs,
@@ -28,72 +22,6 @@ const {
   resolveCodexModelCatalogPath,
   withoutUpdatePlanInstructions,
 } = await import('../dist/domains/cats/services/agents/providers/codex-model-catalog.js');
-
-class CodexAgentService extends ProductionCodexAgentService {
-  constructor(options = {}) {
-    super({ ...options, cliCommand: process.execPath });
-  }
-}
-
-function createMockProcess() {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const emitter = new EventEmitter();
-  const originalEmit = emitter.emit.bind(emitter);
-  emitter.emit = (event, ...args) => {
-    const emitted = originalEmit(event, ...args);
-    if (event === 'exit') {
-      process.nextTick(() => originalEmit('close', ...args));
-    }
-    return emitted;
-  };
-  const proc = {
-    stdout,
-    stderr,
-    stdin: { write: () => true, end: () => {}, on: () => proc.stdin },
-    pid: 12345,
-    exitCode: null,
-    on: (event, listener) => {
-      emitter.on(event, listener);
-      return proc;
-    },
-    once: (event, listener) => {
-      emitter.once(event, listener);
-      return proc;
-    },
-    _emitter: emitter,
-  };
-  proc.kill = mock.fn(() => true);
-  return proc;
-}
-
-/**
- * Defer the scripted events until spawn has attached its listeners; emitting
- * before the spawn call races the generator's pre-spawn awaits (first config
- * load can outlive a bare setImmediate).
- */
-function createDeferredSpawnFn(proc, threadId) {
-  return mock.fn(() => {
-    setImmediate(() => emitCodexEvents(proc, [{ type: 'thread.started', thread_id: threadId }]));
-    return proc;
-  });
-}
-
-function emitCodexEvents(proc, events) {
-  for (const event of events) {
-    proc.stdout.write(`${JSON.stringify(event)}\n`);
-  }
-  setImmediate(() => {
-    proc.stdout.end();
-    proc._emitter.emit('exit', 0, null);
-  });
-}
-
-async function collect(iterable) {
-  const items = [];
-  for await (const item of iterable) items.push(item);
-  return items;
-}
 
 function findCatalogPath(args) {
   for (let i = 0; i + 1 < args.length; i++) {
@@ -105,85 +33,6 @@ function findCatalogPath(args) {
 }
 
 describe('codex custom-model catalog injection', () => {
-  test('injects the catalog for a custom model and materializes valid JSON', async () => {
-    const proc = createMockProcess();
-    const spawnFn = createDeferredSpawnFn(proc, 't-catalog-custom');
-    const service = new CodexAgentService({
-      l0CompilerFn: fakeL0Compiler,
-      spawnFn,
-      catId: 'runtime-sol',
-      model: 'deepseek-flash',
-    });
-
-    const promise = collect(service.invoke('hello', {}));
-    await promise;
-
-    const args = spawnFn.mock.calls[0].arguments[1];
-    const path = findCatalogPath(args);
-    assert.ok(path, `catalog flag missing from argv: ${JSON.stringify(args)}`);
-    const parsed = JSON.parse(readFileSync(path, 'utf8'));
-    const entry = parsed.models.find((item) => item.slug === 'deepseek-flash');
-    assert.ok(entry, 'catalog must contain the deepseek-flash entry');
-    assert.equal(
-      entry.model_messages.instructions_template.includes('{{'),
-      false,
-      'instructions template must be pre-rendered fallback text',
-    );
-    assert.ok(entry.model_messages.instructions_template.includes('Codex CLI'));
-    assert.equal(
-      entry.model_messages.instructions_template.includes('update_plan'),
-      false,
-      'the default invocation does not expose update_plan, so its instructions must be filtered like fallback metadata',
-    );
-    assert.equal(entry.context_window, undefined, 'no native window source means no advertised window');
-    assert.equal(entry.max_context_window, undefined, 'no native window source means no advertised ceiling');
-    assert.ok(entry.supported_reasoning_levels.some((level) => level.effort === 'max'));
-  });
-
-  test('does not inject the catalog for builtin models', async () => {
-    const proc = createMockProcess();
-    const spawnFn = createDeferredSpawnFn(proc, 't-catalog-builtin');
-    const service = new CodexAgentService({
-      l0CompilerFn: fakeL0Compiler,
-      spawnFn,
-      catId: 'runtime-sol',
-      model: 'gpt-5.6-sol',
-    });
-
-    const promise = collect(service.invoke('hello', {}));
-    await promise;
-
-    const args = spawnFn.mock.calls[0].arguments[1];
-    assert.equal(findCatalogPath(args), null, `builtin model must not get a catalog: ${JSON.stringify(args)}`);
-  });
-
-  test('reserved: free-form cliConfigArgs cannot override model_catalog_json', async () => {
-    const proc = createMockProcess();
-    const spawnFn = createDeferredSpawnFn(proc, 't-catalog-reserved');
-    const service = new CodexAgentService({
-      l0CompilerFn: fakeL0Compiler,
-      spawnFn,
-      catId: 'runtime-sol',
-      model: 'deepseek-flash',
-    });
-
-    const promise = collect(
-      service.invoke('hello', {
-        cliConfigArgs: [
-          '--config model_catalog_json=/tmp/evil.json',
-          '-c=model_catalog_json=/tmp/evil2.json',
-          '--config=model_catalog_json=/tmp/evil3.json',
-        ],
-      }),
-    );
-    await promise;
-
-    const args = spawnFn.mock.calls[0].arguments[1];
-    const catalogArgs = args.filter((arg) => typeof arg === 'string' && arg.startsWith('model_catalog_json='));
-    assert.equal(catalogArgs.length, 1, `exactly the system catalog pair must survive: ${JSON.stringify(args)}`);
-    assert.ok(!catalogArgs[0].includes('evil'), 'user-supplied catalog path must not survive');
-  });
-
   test('module catalog entries carry the CLI-required schema fields', () => {
     const requiredFields = [
       'slug',
@@ -353,132 +202,6 @@ describe('codex custom-model catalog injection', () => {
     assert.equal(readEntry(providerUnconfiguredPath).max_context_window, undefined);
   });
 
-  test('service carries the invocation native window into the catalog and argv', async () => {
-    const proc = createMockProcess();
-    const spawnFn = createDeferredSpawnFn(proc, 't-catalog-native-window');
-    const service = new CodexAgentService({
-      l0CompilerFn: fakeL0Compiler,
-      spawnFn,
-      catId: 'runtime-sol',
-      model: 'deepseek-flash',
-    });
-
-    const promise = collect(service.invoke('hello', { contextNativeWindowTokens: 200_000 }));
-    await promise;
-
-    const args = spawnFn.mock.calls[0].arguments[1];
-    const path = findCatalogPath(args);
-    assert.ok(path, `catalog flag missing from argv: ${JSON.stringify(args)}`);
-    const entry = JSON.parse(readFileSync(path, 'utf8')).models.find((item) => item.slug === 'deepseek-flash');
-    assert.equal(entry.context_window, 200_000, 'catalog must use this invocation native window');
-    assert.equal(entry.max_context_window, 200_000, 'catalog ceiling must match the native window');
-    assert.ok(args.includes('model_context_window=200000'), `configured window missing: ${JSON.stringify(args)}`);
-  });
-
-  test('service preserves unconfigured window semantics when the invocation has no native window', async () => {
-    const proc = createMockProcess();
-    const spawnFn = createDeferredSpawnFn(proc, 't-catalog-no-native-window');
-    const service = new CodexAgentService({
-      l0CompilerFn: fakeL0Compiler,
-      spawnFn,
-      catId: 'runtime-sol',
-      model: 'deepseek-flash',
-    });
-
-    const promise = collect(
-      service.invoke('hello', {
-        contextCapacity: { windowTokens: 258_400, inputCeilingTokens: 240_000, actionable: true },
-        contextNativeWindowTokens: null,
-      }),
-    );
-    await promise;
-
-    const args = spawnFn.mock.calls[0].arguments[1];
-    const path = findCatalogPath(args);
-    assert.ok(path, `catalog flag missing from argv: ${JSON.stringify(args)}`);
-    const entry = JSON.parse(readFileSync(path, 'utf8')).models.find((item) => item.slug === 'deepseek-flash');
-    assert.equal(entry.context_window, undefined, 'report-derived capacity must not become a catalog native window');
-    assert.equal(entry.max_context_window, undefined, 'report-derived capacity must not become a catalog ceiling');
-    assert.equal(
-      args.some((arg) => arg.startsWith('model_context_window=')),
-      false,
-      `no native window source means no model_context_window: ${JSON.stringify(args)}`,
-    );
-  });
-
-  test('service keeps the full template when the invocation explicitly enables update_plan', async () => {
-    const proc = createMockProcess();
-    const spawnFn = createDeferredSpawnFn(proc, 't-catalog-update-plan-enabled');
-    const service = new CodexAgentService({
-      l0CompilerFn: fakeL0Compiler,
-      spawnFn,
-      catId: 'runtime-sol',
-      model: 'deepseek-flash',
-    });
-
-    const promise = collect(service.invoke('hello', { cliConfigArgs: ['-c tools.update_plan.enabled=true'] }));
-    await promise;
-
-    const args = spawnFn.mock.calls[0].arguments[1];
-    const path = findCatalogPath(args);
-    const template = JSON.parse(readFileSync(path, 'utf8')).models[0].model_messages.instructions_template;
-    assert.ok(template.includes('update_plan'), 'explicitly enabled update_plan must retain its instructions');
-    assert.equal(template.length, 20_750, 'enabled update_plan must use the raw pinned template');
-  });
-
-  test('service resolves update_plan from the final CLI override, including parent-table replacement', async () => {
-    const cases = [
-      {
-        name: 'later duplicate leaf disables',
-        args: ['-c tools.update_plan.enabled=true', '-c tools.update_plan.enabled=false'],
-        enabled: false,
-      },
-      {
-        name: 'later duplicate leaf enables',
-        args: ['-c tools.update_plan.enabled=false', '-c tools.update_plan.enabled=true'],
-        enabled: true,
-      },
-      {
-        name: 'parent table replacement disables',
-        args: ['-c tools.update_plan.enabled=true', '-c tools={update_plan={enabled=false}}'],
-        enabled: false,
-      },
-      {
-        name: 'parent table replacement drops the leaf',
-        args: ['-c tools.update_plan.enabled=true', '-c tools={other={enabled=true}}'],
-        enabled: false,
-      },
-    ];
-
-    for (const [index, entry] of cases.entries()) {
-      const proc = createMockProcess();
-      const spawnFn = createDeferredSpawnFn(proc, `t-catalog-update-plan-final-${index}`);
-      const service = new CodexAgentService({
-        l0CompilerFn: fakeL0Compiler,
-        spawnFn,
-        catId: 'runtime-sol',
-        model: 'deepseek-flash',
-      });
-
-      await collect(service.invoke('hello', { cliConfigArgs: entry.args }));
-
-      const args = spawnFn.mock.calls[0].arguments[1];
-      const path = findCatalogPath(args);
-      assert.ok(path, `${entry.name}: catalog flag missing from argv: ${JSON.stringify(args)}`);
-      const template = JSON.parse(readFileSync(path, 'utf8')).models[0].model_messages.instructions_template;
-      assert.equal(
-        template.includes('update_plan'),
-        entry.enabled,
-        `${entry.name}: template must follow the CLI's final update_plan visibility`,
-      );
-      assert.equal(
-        template.length,
-        entry.enabled ? 20_750 : 16_979,
-        `${entry.name}: template must match the CLI-adapted fallback text`,
-      );
-    }
-  });
-
   test('rebuilds a corrupted content-addressed cache file instead of trusting its name', () => {
     withIsolatedCatalogTmpdir((root) => {
       const options = { nativeContextWindowTokens: 200_000 };
@@ -542,13 +265,16 @@ describe('codex custom-model catalog injection', () => {
 
 function withIsolatedCatalogTmpdir(run) {
   const root = mkdtempSync(join(tmpdir(), 'codex-catalog-integrity-'));
-  const previous = process.env.TMPDIR;
-  process.env.TMPDIR = root;
+  const keys = ['TMPDIR', 'TMP', 'TEMP'];
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) process.env[key] = root;
   try {
     return run(root);
   } finally {
-    if (previous === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = previous;
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   }
 }

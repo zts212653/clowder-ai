@@ -22,7 +22,8 @@ export const codexAdapter = {
   packageName: '@clowder-ai/agent-codex',
 } as const;
 export const codexAdapterRef = 'plugin:official.agent-codex/codex';
-export const claudeAdapterRef = 'plugin:official.agent-claude-code/claude-code';
+export const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' } as const;
+export const claudeAdapterRef = `plugin:${claudeAdapter.pluginId}/${claudeAdapter.contributionId}` as const;
 export const openCodeAdapter = {
   pluginId: 'official.agent-opencode',
   contributionId: 'opencode',
@@ -68,8 +69,7 @@ export const officialNativeClients = [
     terminalCommand: undefined,
   },
   {
-    pluginId: 'official.agent-claude-code',
-    contributionId: 'claude-code',
+    ...claudeAdapter,
     catalogId: 'official.agent-claude-code',
     packageName: '@clowder-ai/agent-claude-code',
     command: 'claude',

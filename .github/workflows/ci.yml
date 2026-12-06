@@ -123,6 +123,7 @@ jobs:
           test/plugin-member-router.test.ts
           test/plugin-member-execution.test.ts
           test/plugin-member-settlement-recovery.test.ts
+          test/plugin-member-root-codex.test.ts
           test/codex-plugin-native-launch.test.js
       - name: Owner-confirmed plugin feedback and private-context suppression
         run: pnpm --filter @cat-cafe/api test:plugin-feedback

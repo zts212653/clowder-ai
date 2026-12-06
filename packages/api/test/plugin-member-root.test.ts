@@ -6,23 +6,20 @@ import test from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
 import { AgentRegistry } from '../src/domains/cats/services/agents/registry/AgentRegistry.js';
-import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { FileProfileRepository } from '../src/domains/cats/services/profile/ProfileRepository.js';
 import { InMemoryTurnExecutionStore } from '../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
 import { codexAdapter } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 import { NativePluginActions } from '../src/domains/plugin/declared/native-plugin-actions.js';
-import type { PluginPackageProvenance } from '../src/domains/plugin/host-inventory/types.js';
 import { pluginSentMessageStorageKey } from '../src/domains/plugin/host-surface/plugin-sent-message-read.js';
 import { createRootMemberSessions } from '../src/domains/plugin/member-sessions/root.js';
 import { memberExecutionKey } from '../src/domains/plugin/member-sessions/validation.js';
 import type { DormantPluginRuntimeComposition } from '../src/domains/plugin/runtime-composition.js';
 import { migrateStoredProjectPath } from '../src/utils/persistent-project-path.js';
 import { FakeStorageRedis } from './helpers/fake-plugin-storage-redis.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 import { memberSessionFixture } from './helpers/plugin-member-session-fixture.js';
+import { createRootCodexMemberFixture } from './helpers/root-codex-member-fixture.js';
 
 test('production Root creates a protected thread using canonical profiles and existing account metadata, without models or login copies', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'member-root-'));
@@ -80,38 +77,14 @@ test('production Root creates a protected thread using canonical profiles and ex
     },
     packageRecord: pkg,
   };
-  const codexRef = codexAdapter;
-  const bundled = BUNDLED_PACKAGE_ARCHIVES[codexRef.catalogId];
-  assert.ok(bundled);
-  const { admission: deployed, declaration } = officialAgentArchiveFixture(codexRef.pluginId, codexRef.contributionId);
-  const officialSource = deployed.packageRecord.provenance;
-  assert.equal(deployed.instance.packageDigest, bundled.packageDigest);
-  let activeCodexVersion = bundled.version;
-  let activeCodexDigest: string | undefined;
-  let provenance: PluginPackageProvenance = officialSource;
-  let windowsProviderHosts: true | undefined = true;
-  const sessionImplementations = new SessionImplementationRegistry();
-  sessionImplementations.register(codexRef, () => ({ usesSessionInstructions: true, windowsProviderHosts }) as never);
+  const codex = createRootCodexMemberFixture();
+  const { bundled, officialSource, sessionImplementations, state } = codex;
   const runtime = {
     agentAdaptersV2: {
-      declaration: () => ({ protocolVersion: 2, adapters: [declaration] }),
+      declaration: () => ({ protocolVersion: 2, adapters: [codex.declaration] }),
     },
     inventoryStore: {
-      readCurrentAuthority: async (pluginId: string) => {
-        assert.equal(pluginId, codexRef.pluginId);
-        if (!activeCodexDigest) return;
-        return {
-          instance: { ...deployed.instance, packageDigest: activeCodexDigest, configReadiness: 'ready' },
-          packageRecord: {
-            ...deployed.packageRecord,
-            version: activeCodexVersion,
-            manifest: { ...deployed.packageRecord.manifest, version: activeCodexVersion },
-            packageDigest: activeCodexDigest,
-            packageState: 'installed',
-            provenance,
-          },
-        };
-      },
+      readCurrentAuthority: codex.readCurrentAuthority,
       readAuthority: async (pluginInstanceId: string) => {
         assert.equal(pluginInstanceId, authority.instance.pluginInstanceId);
         return authority;
@@ -174,32 +147,32 @@ test('production Root creates a protected thread using canonical profiles and ex
     [undefined, officialSource, true],
     [
       'sha512-Kqdf2YhOoEkLrVLqLLmf4GTQUmsvIFgF1mEznMB0CNbq6CGn4qTk1nSGkKPhH19DlepNscujDwB9xBP2LwgYCA==',
-      { kind: 'local-archive', packageName: codexRef.packageName },
+      { kind: 'local-archive', packageName: codexAdapter.packageName },
       true,
     ],
-    [bundled.packageDigest, { kind: 'local-archive', packageName: codexRef.packageName }, true],
+    [bundled.packageDigest, { kind: 'local-archive', packageName: codexAdapter.packageName }, true],
     [bundled.packageDigest, officialSource, undefined],
   ] as const) {
-    activeCodexDigest = digest;
-    provenance = source;
-    windowsProviderHosts = job;
+    state.digest = digest;
+    state.provenance = source;
+    state.windowsProviderHosts = job;
     const unavailable = await readResources('owner-unavailable');
     assert.equal(unavailable.available, false);
     assert.equal(unavailable.reason, 'member_native_carrier_unavailable');
   }
-  activeCodexDigest = bundled.packageDigest;
-  provenance = officialSource;
-  windowsProviderHosts = true;
+  state.digest = bundled.packageDigest;
+  state.provenance = officialSource;
+  state.windowsProviderHosts = true;
   const resources = await readResources('owner-resource-read');
   assert.equal(resources.available, true);
   assert.equal(resources.runtime?.carrier, 'codex_exec_json');
-  activeCodexVersion = '0.2.1';
-  activeCodexDigest = 'sha512-' + Buffer.alloc(64, 19).toString('base64');
+  state.version = '0.2.1';
+  state.digest = 'sha512-' + Buffer.alloc(64, 19).toString('base64');
   const updated = await readResources('owner-upgrade');
   assert.equal(updated.available, true);
   assert.equal(updated.runtime?.carrier, 'codex_exec_json');
-  activeCodexVersion = bundled.version;
-  activeCodexDigest = bundled.packageDigest;
+  state.version = bundled.version;
+  state.digest = bundled.packageDigest;
   const option = resources.accounts.find((account) => account.accountRef === 'subscription');
   assert.ok(option?.available && option.selection);
   assert.deepEqual(resources.memory, [{ ...refs[0], bytes: Buffer.byteLength('APPROVED_OWNER_HISTORY') }]);
@@ -348,4 +321,8 @@ test('production Root creates a protected thread using canonical profiles and ex
   assert.equal(await readFile(accounts, 'utf8'), before);
   assert.equal(modelStarts, 0);
   assert.ok(!JSON.stringify(session).includes('APPROVED_OWNER_HISTORY'));
+  codex.lifetime.abort();
+  const expired = await readResources('expired-official-source');
+  assert.equal(expired.available, false);
+  assert.equal(expired.reason, 'member_native_carrier_unavailable');
 });

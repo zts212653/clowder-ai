@@ -29,6 +29,7 @@ export {
   agentAdapterEventSchema,
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
+  agentAdapterV2EventSchema,
 } from './adapter-session.js';
 
 export const AGENT_ACCESS_PLUGIN_ID = 'official.agent-access';
