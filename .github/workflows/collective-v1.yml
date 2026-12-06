@@ -23,6 +23,8 @@ jobs:
   verify:
     name: Collective v1 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      NODE_OPTIONS: ${{ matrix.os == 'macos-latest' && '--max-old-space-size=4096' || '' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
