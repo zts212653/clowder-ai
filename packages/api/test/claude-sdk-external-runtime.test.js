@@ -65,7 +65,13 @@ test('the archived Claude SDK Worker serves an external program through the Host
   for (const resume of [undefined, { nativeSessionId: nativeId }]) {
     const sessionId = resume ? 'external-resume' : 'external-first';
     const opened = await provider.openSession(
-      { sessionId, cwd: projectRoot, instructions: 'external fixture identity', model: 'fixture', resume },
+      {
+        sessionId,
+        cwd: projectRoot,
+        instructions: resume ? 'resumed fixture identity' : 'first fixture identity',
+        model: 'fixture',
+        resume,
+      },
       t.signal,
     );
     assert.equal(opened.ok, true);

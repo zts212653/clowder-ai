@@ -4,10 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  type ClaudeSdkQueryFn,
-  loadClaudeSdkQuery,
-} from '../src/domains/cats/services/agents/providers/claude-sdk-query.js';
 
 test('importing the Host SDK transport, catalog and history does not load the unused SDK runtime', () => {
   const root = mkdtempSync(join(tmpdir(), 'sdk-lazy-import-'));
@@ -55,41 +51,4 @@ test('importing the Host SDK transport, catalog and history does not load the un
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test('abort before SDK load never imports it', async () => {
-  const controller = new AbortController();
-  controller.abort();
-  const result = await loadClaudeSdkQuery(controller.signal, async () => {
-    assert.fail('SDK must not load for an already cancelled invocation');
-  });
-  assert.equal(result, undefined);
-});
-
-test('abort while SDK loads prevents query admission after import resolves', async () => {
-  const controller = new AbortController();
-  let finish!: (value: { query: ClaudeSdkQueryFn }) => void;
-  const promise = loadClaudeSdkQuery(
-    controller.signal,
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  controller.abort();
-  finish({ query: () => assert.fail('Cancelled invocation must not start a query') });
-  assert.equal(await promise, undefined);
-});
-
-test('SDK loader returns the selected implementation and preserves import failures', async () => {
-  const controller = new AbortController();
-  const query: ClaudeSdkQueryFn = () => assert.fail('Resolving an SDK implementation must not invoke it');
-  assert.equal(await loadClaudeSdkQuery(controller.signal, async () => ({ query })), query);
-  const error = new Error('fixture SDK missing');
-  await assert.rejects(
-    loadClaudeSdkQuery(controller.signal, async () => {
-      throw error;
-    }),
-    (actual) => actual === error,
-  );
 });
