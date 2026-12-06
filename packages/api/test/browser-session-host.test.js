@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -105,9 +106,15 @@ test('only the API key and complete identity reach the browser; outputs are per 
     assert.equal(wrongKey.status, 403);
     const badThread = await fetch(h.url, { method: 'POST', headers: { ...json, ...identity('b', '../etc') }, body });
     assert.equal(badThread.status, 400);
+    const relativeWorkspace = await fetch(h.url, {
+      method: 'POST',
+      headers: { ...json, ...identity('b'), 'x-cat-cafe-browser-workspace': 'relative/workspace' },
+      body,
+    });
+    assert.equal(relativeWorkspace.status, 400);
     const client = await cat(h.url, identity('bind-1'));
     assert.equal(text(await client.callTool({ name: 'ping', arguments: {} })), 'pong');
-    assert.equal(h.configs.at(-1).outputDir, `${WORKSPACE}/.playwright-mcp/thread_a`);
+    assert.equal(h.configs.at(-1).outputDir, join(WORKSPACE, '.playwright-mcp', 'thread_a'));
     assert.equal(h.configs.at(-1).sharedBrowserContext, true);
   } finally {
     h.close();
@@ -116,10 +123,15 @@ test('only the API key and complete identity reach the browser; outputs are per 
 
 test('the verified workspace is the only root Playwright sees, whatever the client declares (R1 P1-1)', async () => {
   const h = await harness();
+  const workspace = resolve('verified-workspace');
   try {
-    const client = await cat(h.url, identity('bind-1'), '/attacker/chosen');
+    const client = await cat(
+      h.url,
+      { ...identity('bind-1'), 'x-cat-cafe-browser-workspace': workspace },
+      '/attacker/chosen',
+    );
     const roots = JSON.parse(text(await client.callTool({ name: 'roots', arguments: {} })));
-    assert.deepEqual(roots, [pathToFileURL(WORKSPACE).href]);
+    assert.deepEqual(roots, [pathToFileURL(workspace).href]);
   } finally {
     h.close();
   }
