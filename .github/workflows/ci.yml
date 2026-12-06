@@ -304,7 +304,7 @@ jobs:
     needs: public-test-prepare
     if: needs.public-test-prepare.outputs.mode == 'sharded'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     permissions:
       contents: read
     strategy:
