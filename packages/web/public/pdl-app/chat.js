@@ -407,6 +407,9 @@ function memoryGroupVM(block, read, threadId, key) {
               revision: write.matter.revision,
               at: write.recordedAt,
               sourcesChanged: !!write.sourcesChanged,
+              titleChanged: !!write.titleChange,
+              entryCount: write.entries.length,
+              hasEntries: write.entries.length > 0,
               title: write.titleChange ? matterDiff(write.titleChange.before, write.titleChange.after) : null,
               description: write.descriptionChange
                 ? matterDiff(write.descriptionChange.before, write.descriptionChange.after)

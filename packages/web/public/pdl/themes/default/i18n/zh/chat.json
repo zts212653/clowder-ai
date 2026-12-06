@@ -1497,6 +1497,8 @@
     "changeBlocked": "原对话草稿暂未就绪，请稍后重试。",
     "legacyReceipt": "旧回执没有保存当次变更；以下是当前页面内容。",
     "revision": "第 {0} 版",
+    "titleUpdated": "标题已更新",
+    "appendedEntries": "已追加 {0} 条进展",
     "noNew": "已有记录，本次未新增",
     "beforeCorrection": "更正前的内容",
     "op": {

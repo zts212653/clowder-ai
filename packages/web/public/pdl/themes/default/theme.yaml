@@ -7822,6 +7822,18 @@ pdl:
                             _: "@target"
                         when: "!@title"
                     sub:
+                      - text: t:memoryGroup.titleUpdated
+                        when: "@write.titleChanged"
+                      - text:
+                          t: memoryGroup.appendedEntries
+                          args:
+                            - "@write.entryCount"
+                        when: "@write.hasEntries"
+                      - text:
+                          t: memoryGroup.revision
+                          args:
+                            - "@write.revision"
+                        when: "@write"
                       - text:
                           of: "@state"
                           map:

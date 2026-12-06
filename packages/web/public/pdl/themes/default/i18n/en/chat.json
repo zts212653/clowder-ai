@@ -127,7 +127,10 @@
     "source": "View source",
     "change": "Suggest changes",
     "changePrompt": "Please revise and resubmit this memory proposal:",
-    "changeBlocked": "The original conversation draft is not ready. Please try again."
+    "changeBlocked": "The original conversation draft is not ready. Please try again.",
+    "revision": "v{0}",
+    "titleUpdated": "Title updated",
+    "appendedEntries": "Appended progress entries: {0}"
   },
   "chatCards": {
     "originalQuotes": "Original text"
