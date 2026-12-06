@@ -36,7 +36,7 @@ import {
   readGeminiMcpConfig,
   readKimiMcpConfig,
 } from './mcp-config-adapters.js';
-import { CAT_CAFE_SPLIT_ENTRYPOINTS } from './mcp-constants.js';
+import { CAT_CAFE_SPLIT_ENTRYPOINTS, isRetiredManagedCatCafeSplit } from './mcp-constants.js';
 import {
   isRetiredGithubMcpCapability,
   isRetiredGithubMcpDescriptor,
@@ -1074,16 +1074,14 @@ export function buildCatCafeMcpDescriptor(projectRoot: string): McpServerDescrip
 }
 
 // F193 Phase C: split-only — add cat-cafe-limb (was previously hosted by all-in-one
-// `cat-cafe` server only via registerFullToolset). F207 Phase B0 adds the
-// finance read-only data plane as its own split server. The split servers
-// replace the legacy all-in-one topology for fresh managed installs.
+// `cat-cafe` server only via registerFullToolset). The split servers replace
+// the legacy all-in-one topology for fresh managed installs.
 const CAT_CAFE_SPLIT_SERVER_IDS = [
   'cat-cafe-collab',
   'cat-cafe-memory',
   'cat-cafe-signals',
   'cat-cafe-limb',
   'cat-cafe-audio',
-  'cat-cafe-finance',
 ] as const;
 
 // Discovered-from labels are written by `discoverExternalMcpServersTagged`.
@@ -1157,7 +1155,6 @@ export function resolveClientIdForCat(catId: string): string | undefined {
 const CAT_CAFE_SUPPLEMENTAL_SPLIT_SERVERS = [
   { id: 'cat-cafe-limb', entrypoint: 'limb.js' },
   { id: 'cat-cafe-audio', entrypoint: 'audio.js' },
-  { id: 'cat-cafe-finance', entrypoint: 'finance.js' },
 ] as const;
 
 /**
@@ -1225,14 +1222,6 @@ function buildCatCafeSplitMcpDescriptors(binaryRoot: string): McpServerDescripto
       enabled: true,
       source: 'cat-cafe',
     },
-    {
-      // F207 Phase B0: finance facts get a dedicated read-only data plane.
-      name: 'cat-cafe-finance',
-      command: 'node',
-      args: [resolve(binaryRoot, 'packages/mcp-server/dist/finance.js')],
-      enabled: true,
-      source: 'cat-cafe',
-    },
   ];
 }
 
@@ -1296,7 +1285,7 @@ export function migrateLegacyCatCafeCapability(
   const splitSet = new Set<string>(CAT_CAFE_SPLIT_SERVER_IDS);
 
   // Cloud round 4 P2 (PR #1605): hasSplit must filter by source.
-  // External MCP servers reusing split ids (cat-cafe-collab/memory/signals/limb/finance)
+  // External MCP servers reusing split ids (cat-cafe-collab/memory/signals/limb/audio)
   // are ID collisions, not "already split" — we should not skip migration on
   // their account.
   const hasManagedSplit = config.capabilities.some(
@@ -1372,10 +1361,9 @@ export function migrateResolverBackedCapabilities(config: CapabilitiesConfig): {
  * **Old (F145 Phase C)**: when split servers exist but main `cat-cafe` doesn't
  * → re-add main (because limb tools were piggybacked on the all-in-one server).
  *
- * **New (F193 Phase C, 2026-05-08 + F207 Phase B0)**: split-only direction.
+ * **New (F193 Phase C, 2026-05-08)**: split-only direction.
  *   1. If all-in-one `cat-cafe` entry exists → REMOVE it once supplemental splits are available
  *   2. If core splits exist but supplemental splits are missing → ADD them
- *      (limb for F193, finance for F207)
  *
  * Splits without main is the new canonical state.
  *
@@ -1400,7 +1388,7 @@ export function ensureCatCafeMainServer(
     cap.type === 'mcp' && cap.source === 'cat-cafe' && cap.id === 'cat-cafe';
 
   // Cloud round 1 P2 (PR #1605): require the full canonical 3-split set
-  // (collab + memory + signals) before any migration. Limb and finance are
+  // (collab + memory + signals) before any migration. Limb and audio are
   // supplemental splits we may add; the other three are the fundamental tool surface. Migrating
   // a partial config (e.g. `cat-cafe + cat-cafe-collab` only) would silently
   // remove the only source of memory/signal tools — a data-plane regression.
@@ -1606,8 +1594,8 @@ export async function bootstrapCapabilities(
 
   const capabilities: CapabilityEntry[] = [];
 
-  // F193/F207 split-only direction — only split servers
-  // (collab/memory/signals/limb/finance), no all-in-one. The legacy `cat-cafe` server
+  // F193/F195 split-only direction — only split servers
+  // (collab/memory/signals/limb/audio), no all-in-one. The legacy `cat-cafe` server
   // (registerFullToolset) remains in code for backward compat / tests but is
   // not generated for fresh installs.
   for (const entry of buildSplitCapabilityEntries(catCafeRepoRoot)) {
@@ -1678,7 +1666,7 @@ export function ensureCoreManagedMcps(
   // Exclude plugin MCPs (source='cat-cafe' + pluginId) — they are user-installed
   // extensions, not built-in splits (codex upstream review P2).
   const isBuiltinManaged = (cap: CapabilityEntry): boolean =>
-    cap.type === 'mcp' && cap.source === 'cat-cafe' && !cap.pluginId;
+    cap.type === 'mcp' && cap.source === 'cat-cafe' && !cap.pluginId && !isRetiredManagedCatCafeSplit(cap);
   const existingManagedIds = new Set(config.capabilities.filter(isBuiltinManaged).map((cap) => cap.id));
 
   // Find missing managed splits
@@ -1812,7 +1800,9 @@ export function healCatCafeMcpTopology(
   opts?: { catCafeRepoRoot?: string; projectRoot?: string },
 ): { migrated: boolean; config: CapabilitiesConfig } {
   const retired = retireGithubMcpCapabilities(config);
-  const a = migrateLegacyCatCafeCapability(retired.config, opts);
+  const capabilities = retired.config.capabilities.filter((capability) => !isRetiredManagedCatCafeSplit(capability));
+  const pruned = capabilities.length !== retired.config.capabilities.length;
+  const a = migrateLegacyCatCafeCapability(pruned ? { ...retired.config, capabilities } : retired.config, opts);
   // #1049: ensure managed splits AFTER legacy migration (codex review PR #13 P1).
   // Legacy migration converts overrides→blockedCats; running ensureCoreManagedMcps
   // first would skip that conversion, silently re-enabling blocked cats.
@@ -1821,7 +1811,7 @@ export function healCatCafeMcpTopology(
   const c = ensureCatCafeMainServer(b.config, opts);
   const d = realignManagedCatCafeServerPaths(c.config, opts);
   return {
-    migrated: retired.migrated || a.migrated || z.migrated || b.migrated || c.migrated || d.migrated,
+    migrated: retired.migrated || pruned || a.migrated || z.migrated || b.migrated || c.migrated || d.migrated,
     config: d.config,
   };
 }
@@ -1901,7 +1891,7 @@ export function resolveServersForCat(
       enabledFromConfig,
     );
     if (cap.type !== 'mcp') continue;
-    if (isRetiredGithubMcpCapability(cap)) continue;
+    if (isRetiredGithubMcpCapability(cap) || isRetiredManagedCatCafeSplit(cap)) continue;
 
     // Priority: project mcpServerOverride (explicit per-project replacement) >
     // per-source variant > base mcpServer.

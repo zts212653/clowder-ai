@@ -19,14 +19,7 @@ import { describe, it } from 'node:test';
 const { healCatCafeMcpTopology } = await import('../dist/config/capabilities/capability-orchestrator.js');
 
 const CORE_SPLIT_IDS = ['cat-cafe-collab', 'cat-cafe-memory', 'cat-cafe-signals'];
-const ALL_SPLIT_IDS = [
-  'cat-cafe-collab',
-  'cat-cafe-memory',
-  'cat-cafe-signals',
-  'cat-cafe-limb',
-  'cat-cafe-audio',
-  'cat-cafe-finance',
-];
+const ALL_SPLIT_IDS = ['cat-cafe-collab', 'cat-cafe-memory', 'cat-cafe-signals', 'cat-cafe-limb', 'cat-cafe-audio'];
 
 /** A capabilities config with only external MCP (no managed splits at all). */
 function configWithNoManagedMcps() {
@@ -421,7 +414,7 @@ describe('#1049 — healCatCafeMcpTopology restores missing managed MCPs', () =>
   it('inherits legacy main disabled/env/workingDir over existing splits (codex PR #13 R3 P1)', () => {
     // Regression test: 3 core splits exist + legacy main with disabled state,
     // custom env, and workingDir. ensureCoreManagedMcps adds supplemental splits
-    // (limb/audio/finance) and must inherit from legacy main (P1 priority), NOT
+    // (limb/audio) and must inherit from legacy main (P1 priority), NOT
     // from the first existing split. Legacy main represents user intent for these
     // tools since it hosted them via registerFullToolset.
     const config = {
@@ -475,8 +468,8 @@ describe('#1049 — healCatCafeMcpTopology restores missing managed MCPs', () =>
     const legacyEntry = result.config.capabilities.find((c) => c.id === 'cat-cafe' && c.source === 'cat-cafe');
     assert.equal(legacyEntry, undefined, 'legacy cat-cafe entry should be removed');
 
-    // Supplemental splits (limb/audio/finance) must inherit from legacy main, NOT from collab
-    for (const id of ['cat-cafe-limb', 'cat-cafe-audio', 'cat-cafe-finance']) {
+    // Supplemental splits (limb/audio) must inherit from legacy main, NOT from collab
+    for (const id of ['cat-cafe-limb', 'cat-cafe-audio']) {
       const split = result.config.capabilities.find((c) => c.id === id && c.source === 'cat-cafe');
       assert.ok(split, `${id} should exist`);
 

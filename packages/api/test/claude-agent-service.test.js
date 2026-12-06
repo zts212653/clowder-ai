@@ -1226,7 +1226,7 @@ test('#712: merges user .mcp.json servers as base layer — managed entries take
   const previousAllowedWorkspaceDirs = process.env.ALLOWED_WORKSPACE_DIRS;
   mkdirSync(mcpDistDir, { recursive: true });
   writeFileSync(join(mcpDistDir, 'index.js'), '// stub', 'utf8');
-  for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+  for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js']) {
     writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
   }
   // User .mcp.json with a custom server and a stale managed server
@@ -1327,7 +1327,7 @@ test('#712: Claude reads capabilities from runtime root while cwd is user projec
   const mcpDistDir = join(runtimeRoot, 'packages', 'mcp-server', 'dist');
   const projectDir = mkdtempSync(join(tmpdir(), 'cat-cafe-claude-cap-root-'));
   mkdirSync(mcpDistDir, { recursive: true });
-  for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+  for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js']) {
     writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
   }
   writeCapabilitiesConfig(runtimeRoot, [
@@ -1388,7 +1388,7 @@ test('Claude MCP config resolves Pencil with the current editor host identifier'
   const previousPencilBin = process.env.PENCIL_MCP_BIN;
   const previousPencilApp = process.env.PENCIL_MCP_APP;
   mkdirSync(mcpDistDir, { recursive: true });
-  for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+  for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js']) {
     writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
   }
   writeFileSync(pencilBin, '#!/bin/sh\necho "mock pencil"', 'utf8');
@@ -1455,7 +1455,7 @@ test('#712: Claude merge excludes disabled capability-managed user entries', asy
   const mcpDistDir = join(runtimeRoot, 'packages', 'mcp-server', 'dist');
   const projectDir = mkdtempSync(join(tmpdir(), 'cat-cafe-claude-disabled-merge-project-'));
   mkdirSync(mcpDistDir, { recursive: true });
-  for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+  for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js']) {
     writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
   }
   writeCapabilitiesConfig(runtimeRoot, [
@@ -1529,7 +1529,7 @@ test('falls back to default MCP path when CAT_CAFE_MCP_SERVER_PATH is empty', as
   mkdirSync(mcpDistDir, { recursive: true });
   writeFileSync(join(mcpDistDir, 'index.js'), 'export {};', 'utf8');
   // #712: Create split entrypoint stubs so the fallback path resolves them
-  for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+  for (const entry of ['collab.js', 'memory.js', 'signals.js', 'limb.js']) {
     writeFileSync(join(mcpDistDir, entry), 'export {};', 'utf8');
   }
 

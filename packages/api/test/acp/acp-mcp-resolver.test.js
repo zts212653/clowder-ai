@@ -293,7 +293,6 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
     assert.ok(names.has('cat-cafe-signals'));
     assert.ok(names.has('cat-cafe-limb'));
     assert.ok(names.has('cat-cafe-audio'));
-    assert.ok(names.has('cat-cafe-finance'));
   });
 
   it('auto-generates cat-cafe-collab from projectRoot', async () => {
@@ -326,17 +325,34 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
     assert.equal(result[0].args[0], fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/audio.js')));
   });
 
-  it('auto-generates cat-cafe-finance from projectRoot (F207 Phase B0)', async () => {
+  it('treats the retired Host whitelist id as inactive after capability cleanup', async () => {
+    const { RETIRED_HOST_MCP_SPLIT_ID } = await import('@cat-cafe/mcp-server/dist/mcp-launch-contract.js');
     const root = makeTempRoot();
-    const result = await resolveAcpMcpServers(root, ['cat-cafe-finance']);
-
-    assert.equal(result.length, 1);
-    assert.equal(result[0].name, 'cat-cafe-finance');
-    assert.equal(result[0].command, process.execPath);
-    assert.equal(result[0].args[0], fileURLToPath(import.meta.resolve('@cat-cafe/mcp-server/dist/finance.js')));
+    const whitelist = [RETIRED_HOST_MCP_SPLIT_ID];
+    assert.deepEqual(
+      await resolveAcpMcpServers(root, whitelist, undefined, {
+        capabilitiesConfig: { version: 2, capabilities: [] },
+      }),
+      [],
+    );
+    const external = {
+      id: RETIRED_HOST_MCP_SPLIT_ID,
+      type: 'mcp',
+      source: 'external',
+      enabled: true,
+      mcpServer: { command: 'npx', args: ['external-fixture'] },
+    };
+    const servers = await resolveAcpMcpServers(root, whitelist, undefined, {
+      capabilitiesConfig: { version: 2, capabilities: [external] },
+    });
+    assert.deepEqual(
+      servers.map((server) => server.name),
+      whitelist,
+    );
+    assert.deepEqual(servers[0].args, ['external-fixture']);
   });
 
-  it('auto-generates all canonical 6-split builtins (F193/F195/F207)', async () => {
+  it('auto-generates all canonical 5-split builtins (F193/F195)', async () => {
     const root = makeTempRoot();
     const result = await resolveAcpMcpServers(root, [
       'cat-cafe-collab',
@@ -344,10 +360,9 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       'cat-cafe-signals',
       'cat-cafe-limb',
       'cat-cafe-audio',
-      'cat-cafe-finance',
     ]);
 
-    assert.equal(result.length, 6);
+    assert.equal(result.length, 5);
     const names = result.map((s) => s.name);
     assert.deepStrictEqual(names, [
       'cat-cafe-collab',
@@ -355,11 +370,10 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       'cat-cafe-signals',
       'cat-cafe-limb',
       'cat-cafe-audio',
-      'cat-cafe-finance',
     ]);
 
     const entrypoints = result.map((s) => basename(s.args[0]));
-    assert.deepStrictEqual(entrypoints, ['collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js', 'finance.js']);
+    assert.deepStrictEqual(entrypoints, ['collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
   });
 
   it('deduplicates when whitelist has both monolith and split names (#712)', async () => {

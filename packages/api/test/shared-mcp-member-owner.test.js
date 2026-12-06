@@ -174,7 +174,7 @@ test('actual ACP newSession and shared family bounds use the runtime whitelist w
     .find((breed) => breed.catId === 'codex')
     .variants.push({
       ...f.member,
-      acp: { command: 'stale-workspace-acp', mcpWhitelist: ['cat-cafe-finance'] },
+      acp: { command: 'stale-workspace-acp', mcpWhitelist: ['cat-cafe-audio'] },
     });
   writeFileSync(join(f.workspace, '.cat-cafe/cat-catalog.json'), JSON.stringify(f.oldCatalog));
   const current = getAcpConfig(currentMemberId, resolveActiveProjectRoot());
