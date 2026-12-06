@@ -1,4 +1,4 @@
-import type { CollectiveV1Tier, CollectiveV1SessionDetail, CollectiveV1SessionIndex } from '@cat-cafe/shared';
+import type { CollectiveV1SessionDetail, CollectiveV1SessionIndex, CollectiveV1Tier } from '@cat-cafe/shared';
 import { useState } from 'react';
 
 export const tiers = { chat_only: '仅群聊', delegated: '白名单托管', manual: '每次审批' };

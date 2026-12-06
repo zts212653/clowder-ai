@@ -4,13 +4,13 @@ import type {
   CollectiveV1SharedAttachment,
 } from '@cat-cafe/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type ClientRequest, collectiveClientErrorMessage } from './client-request.js';
 import { CollectiveV1Composer } from './CollectiveV1Composer.js';
 import { CollectiveV1Members } from './CollectiveV1Members.js';
+import { CollectiveV1Messages } from './CollectiveV1Messages.js';
 import { CollectiveV1CreateSession, CollectiveV1Sessions } from './CollectiveV1Sessions.js';
 import { CollectiveV1Work } from './CollectiveV1Work.js';
+import { type ClientRequest, collectiveClientErrorMessage } from './client-request.js';
 import { collectiveV1Api, receiveCollectiveChanges, type V1Subscribe } from './collective-v1-client.js';
-import { CollectiveV1Messages } from './CollectiveV1Messages.js';
 
 type LifecycleAction = 'collapse' | 'expand' | 'archive' | 'leave' | 'delete';
 
