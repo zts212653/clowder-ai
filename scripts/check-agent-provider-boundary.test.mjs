@@ -42,6 +42,7 @@ test('rejects new legacy Provider imports from host entry points and a restored 
     'domains/cats/services/agents/providers/legacy-transit.ts',
     "import { x } from './agy-native/AgyNativeAgentService.js';",
   );
+  source('domains/cats/services/agents/providers/agy-native/run/agy-native-invocation.ts', 'export const run = {};');
   source(
     'domains/cats/services/agents/providers/acp/AcpAgentService.ts',
     "import { invokeDshMember } from './dsh/dsh-member-invocation.js';",
@@ -55,7 +56,7 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   mkdirSync(dirname(retiredPackage), { recursive: true });
   writeFileSync(retiredPackage, '{}');
   const violations = findLegacyProviderImports(root);
-  assert.equal(violations.length, 13);
+  assert.equal(violations.length, 14);
   assert.ok(violations.some((line) => /index.ts references .*CodexAgentService/.test(line)));
   assert.ok(violations.some((line) => /probe.ts references .*OpenCodeAgentService/.test(line)));
   assert.ok(violations.some((line) => /url-probe.ts references .*ClaudeAgentService/.test(line)));
@@ -64,6 +65,7 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   assert.ok(violations.includes('packages/agent-access-plugin/package.json'));
   assert.ok(violations.some((line) => /providers[/\\]OpenCodeAgentService\.ts$/.test(line)));
   assert.ok(violations.some((line) => /legacy-transit.ts references .*AgyNativeAgentService/.test(line)));
+  assert.ok(violations.some((line) => /run[/\\]agy-native-invocation\.ts$/.test(line)));
   assert.ok(violations.some((line) => /AcpAgentService.ts references .*dsh-member-invocation/.test(line)));
   assert.ok(violations.some((line) => /acp[/\\]dsh[/\\]dsh-member-launch\.ts$/.test(line)));
   assert.ok(violations.some((line) => /providers[/\\]ClaudeSdkAgentService\.ts$/.test(line)));

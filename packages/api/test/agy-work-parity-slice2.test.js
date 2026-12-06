@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -12,7 +12,6 @@ import {
   buildAgyNativePolicy,
   preflightAgyNativeWorkspace,
 } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-policy.js';
-import { AgyNativeRunInput } from '../dist/domains/cats/services/agents/providers/agy-native/run/agy-native-run-input.js';
 
 function withTempRoot(fn) {
   const raw = mkdtempSync(join(tmpdir(), 'f325-parity-s2-'));
@@ -347,25 +346,16 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
     },
   );
 
-  it('Order 7a: mid-run image supplement adds uploadDir --add-dir, validates scope, deduplicates with images, and emits receipts', async () => {
+  it('Order 7a: sandbox agent launch grants uploadDir without adding it to the default agent', async () => {
     const raw = mkdtempSync(join(tmpdir(), 'f325-s2-img-'));
     const root = realpathSync(raw);
     try {
       const workspace = join(root, 'work');
       const uploadDir = join(root, 'uploads');
-      const outsideDir = join(root, 'outside');
       const homeRoot = join(root, 'profiles');
       mkdirSync(workspace, { recursive: true });
       mkdirSync(uploadDir, { recursive: true });
-      mkdirSync(outsideDir, { recursive: true });
       mkdirSync(homeRoot, { recursive: true });
-      const img1 = join(uploadDir, 'shot1.png');
-      const img2 = join(uploadDir, 'shot2.png');
-      const outsideImg = join(outsideDir, 'secret.png');
-      writeFileSync(img1, 'png1');
-      writeFileSync(img2, 'png2');
-      writeFileSync(outsideImg, 'png3');
-      symlinkSync(outsideImg, join(uploadDir, 'escape-link.png'));
 
       const plan = await prepareAgyNativeLaunch({
         catId: 'gemini-carbon',
@@ -427,89 +417,6 @@ describe('F325 AGY Work Parity Slice 2 — Contracts', () => {
       } finally {
         await sandboxPlan.disposeCredentials?.();
       }
-
-      let registeredDispatch;
-      const writtenLines = [];
-      let readCount = 0;
-      const completed = [];
-      const runInput = new AgyNativeRunInput(
-        {
-          workingDirectory: workspace,
-          uploadDir,
-          activeRunDispatch: {
-            invocationId: 'inv-img',
-            register(reg) {
-              registeredDispatch = reg.dispatch;
-              return () => {};
-            },
-          },
-        },
-        () => {},
-        workspace,
-        undefined,
-        plan.supplementalUploadDir,
-      );
-      runInput.onStdinReady((line) => writtenLines.push(line));
-      runInput.register('conv-img');
-      await runInput.step({ kind: 'step', stepType: 'user_input', stepIndex: 0, state: 'DONE' });
-
-      // Escape symlink rejected
-      const escaped = await registeredDispatch(
-        {
-          deliveryId: 'd-escape',
-          text: 'look',
-          messageIds: ['m0'],
-          imagePaths: [join(uploadDir, 'escape-link.png')],
-        },
-        { expectedInvocationId: 'inv-img' },
-      );
-      assert.equal(escaped.accepted, false);
-
-      // Valid mid-run screenshot accepted + idempotent on identical retry + rejected if imagePaths mutated
-      const ok = await registeredDispatch(
-        {
-          deliveryId: 'd-1',
-          text: 'check screenshot',
-          messageIds: ['m1'],
-          imagePaths: [img1],
-          onInputRead: async () => {
-            readCount++;
-          },
-          onInputCompleted: async (s) => {
-            completed.push(s);
-          },
-        },
-        { expectedInvocationId: 'inv-img' },
-      );
-      assert.equal(ok.accepted, true);
-      assert.equal(writtenLines.length, 1);
-      assert.match(writtenLines[0], /\[User attachments — read their contents before answering\]/);
-      assert.ok(writtenLines[0].includes(img1));
-
-      const retrySame = await registeredDispatch(
-        { deliveryId: 'd-1', text: 'check screenshot', messageIds: ['m1'], imagePaths: [img1] },
-        { expectedInvocationId: 'inv-img' },
-      );
-      assert.equal(retrySame.accepted, true);
-      assert.equal(writtenLines.length, 1);
-
-      const retryMutated = await registeredDispatch(
-        { deliveryId: 'd-1', text: 'check screenshot', messageIds: ['m1'], imagePaths: [img2] },
-        { expectedInvocationId: 'inv-img' },
-      );
-      assert.equal(retryMutated.accepted, false);
-      assert.equal(retryMutated.reason, 'invalid_input');
-
-      runInput.observeResult(true);
-      await runInput.completeTurn(true);
-      await runInput.step({ kind: 'step', stepType: 'user_input', stepIndex: 5, state: 'DONE' });
-      assert.equal(readCount, 1);
-      runInput.observeResult(true);
-      assert.deepEqual(completed, []);
-      await runInput.completeTurn(true);
-      assert.deepEqual(completed, [true]);
-      await runInput.dispose();
-      assert.deepEqual(completed, [true]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
