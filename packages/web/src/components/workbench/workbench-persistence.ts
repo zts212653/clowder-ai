@@ -1,4 +1,9 @@
-import type { F284WorkspaceSnapshot, RestoreWorkbenchOptions, WorkbenchLayoutState } from './workbench-contract';
+import type {
+  F284WorkspaceSnapshot,
+  RestoreWorkbenchOptions,
+  WorkbenchLayoutState,
+  WorkspaceSurfaceDescriptor,
+} from './workbench-contract';
 import { createInitialWorkbenchState } from './workbench-initial-state';
 import { migrateF284WorkspaceState, restoreWorkbenchState } from './workbench-restore';
 
@@ -25,8 +30,24 @@ function parseStored(raw: string | null): unknown {
   }
 }
 
+// Clients from before the sidecar retirement (2026-12) reject a stored tab without `capabilities.sidecar: true`
+// and expect a `sidecar` slot. Writing that shape keeps a rollback from emptying the layout. The current reader
+// ignores both, so the compatibility stays at this boundary and never reaches the model.
+function withPreRetirementShape(surface: WorkspaceSurfaceDescriptor) {
+  return { ...surface, capabilities: { ...surface.capabilities, sidecar: true } };
+}
+
 export function writeWorkbenchState(storage: Storage, layout: WorkbenchLayoutState): void {
-  storage.setItem(WORKBENCH_STORAGE_KEY, JSON.stringify({ ...layout, activity: [] }));
+  storage.setItem(
+    WORKBENCH_STORAGE_KEY,
+    JSON.stringify({
+      ...layout,
+      surfaces: layout.surfaces.map(withPreRetirementShape),
+      recentlyClosed: layout.recentlyClosed.map(withPreRetirementShape),
+      sidecar: null,
+      activity: [],
+    }),
+  );
 }
 
 export function loadWorkbenchState(options: LoadWorkbenchStateOptions): LoadedWorkbenchState {

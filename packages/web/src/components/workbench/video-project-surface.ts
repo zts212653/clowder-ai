@@ -38,7 +38,7 @@ export function createVideoProjectSurface(input: VideoProjectTarget & { title: s
     objectRef: { kind: 'video-project', id: target.contentRef },
     ownerStateRef: { owner: VIDEO_PROJECT_OWNER, key: JSON.stringify(target) },
     resultTargetRef: { owner: VIDEO_PROJECT_OWNER, key: target.contentRef },
-    capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+    capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
   };
 }
 

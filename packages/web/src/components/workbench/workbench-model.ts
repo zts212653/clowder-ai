@@ -45,10 +45,7 @@ function sameObject(left: WorkspaceSurfaceDescriptor, right: WorkspaceSurfaceDes
 }
 
 function isEntrustedWorkReturnSurface(surface: WorkspaceSurfaceDescriptor): boolean {
-  return (
-    surface.objectRef.kind === 'workspace-destination' &&
-    (surface.objectRef.id === 'mode:needs-me' || surface.objectRef.id === 'mode:product-schedule')
-  );
+  return surface.objectRef.kind === 'workspace-destination' && surface.objectRef.id === 'mode:product-schedule';
 }
 
 function withoutSurface(surfaces: WorkspaceSurfaceDescriptor[], surfaceId: string): WorkspaceSurfaceDescriptor[] {
@@ -103,8 +100,7 @@ function openSurface(
   const surfaces = existing
     ? state.surfaces.map((surface) => (surface.id === existing.id ? action.surface : surface))
     : [...state.surfaces, action.surface];
-  const sidecar = state.sidecar && sameObject(state.sidecar, action.surface) ? null : state.sidecar;
-  const next = { ...state, surfaces, sidecar };
+  const next = { ...state, surfaces };
   const activeSurface = action.surface;
   return {
     ...next,
@@ -157,21 +153,6 @@ function splitWith(
   };
 }
 
-function openSidecar(
-  state: WorkbenchLayoutState,
-  action: Extract<WorkbenchAction, { type: 'open-sidecar' }>,
-): WorkbenchLayoutState {
-  if (!action.surface.capabilities.sidecar) return state;
-  const existing = state.surfaces.find((surface) => sameObject(surface, action.surface));
-  if (existing !== undefined) return state;
-  if (state.sidecar && sameObject(state.sidecar, action.surface)) return state;
-  return {
-    ...state,
-    sidecar: action.surface,
-    recentlyClosed: withoutObject(state.recentlyClosed, action.surface),
-  };
-}
-
 function openArtifactWithReturn(
   state: WorkbenchLayoutState,
   action: Extract<WorkbenchAction, { type: 'open-artifact-with-return' }>,
@@ -185,11 +166,7 @@ function openArtifactWithReturn(
   }
   const isReturnSurface = (surface: WorkspaceSurfaceDescriptor) =>
     surface.id === action.returnSurface.id || sameObject(surface, action.returnSurface);
-  // After the first desktop open the source (Needs Me / Schedule) lives in the sidecar, not the tabs;
-  // opening another item from there must still work.
-  const hasReturnSurface =
-    state.surfaces.some(isReturnSurface) || (state.sidecar !== null && isReturnSurface(state.sidecar));
-  if (!hasReturnSurface) return state;
+  if (!state.surfaces.some(isReturnSurface)) return state;
   const refreshed = state.surfaces.map((surface) =>
     surface.id === action.returnSurface.id || sameObject(surface, action.returnSurface)
       ? action.returnSurface
@@ -197,23 +174,11 @@ function openArtifactWithReturn(
   );
   const withoutArtifact = withoutObject(refreshed, action.artifact);
   const artifact = { ...action.artifact, returnTargetRef: action.returnSurface.resultTargetRef };
-  if (action.presentation === 'desktop') {
-    return {
-      ...state,
-      surfaces: [...withoutObject(withoutArtifact, action.returnSurface), artifact],
-      activeSurfaceId: action.artifact.id,
-      split: null,
-      sidecar: action.returnSurface,
-      pinnedSurfaceIds: state.pinnedSurfaceIds.filter((surfaceId) => surfaceId !== action.returnSurface.id),
-      recentlyClosed: withoutObject(withoutObject(state.recentlyClosed, action.returnSurface), action.artifact),
-    };
-  }
   return {
     ...state,
     surfaces: [...withoutObject(withoutArtifact, action.returnSurface), action.returnSurface, artifact],
     activeSurfaceId: action.artifact.id,
     split: null,
-    sidecar: null,
     recentlyClosed: withoutObject(state.recentlyClosed, action.artifact),
   };
 }
@@ -230,9 +195,8 @@ function closeArtifactToReturn(
   if (artifact.id !== state.activeSurfaceId)
     return closeSurface(state, { ...action, type: 'close-surface', surfaceId: artifact.id });
   const boundReturn = createEntrustedReturnFromRef(artifact.returnTargetRef);
-  const exactReturn = [state.sidecar, ...state.surfaces].find(
+  const exactReturn = state.surfaces.find(
     (surface) =>
-      surface &&
       boundReturn &&
       surface.resultTargetRef?.owner === boundReturn.resultTargetRef?.owner &&
       surface.resultTargetRef?.key === boundReturn.resultTargetRef?.key,
@@ -245,35 +209,10 @@ function closeArtifactToReturn(
     surfaces,
     activeSurfaceId: returnSurface.id,
     split: null,
-    sidecar: state.sidecar && sameObject(state.sidecar, returnSurface) ? null : state.sidecar,
     recentlyClosed: [
       artifact,
       ...withoutObject(withoutSurface(state.recentlyClosed, returnSurface.id), artifact),
     ].slice(0, 5),
-  };
-}
-
-function promoteSidecar(
-  state: WorkbenchLayoutState,
-  action: Extract<WorkbenchAction, { type: 'promote-sidecar' }>,
-): WorkbenchLayoutState {
-  if (state.sidecar === null) return state;
-  const promoted = state.sidecar;
-  const surfaces = [...state.surfaces, promoted];
-  if (action.destination === 'split' && state.activeSurfaceId !== null && promoted.capabilities.split) {
-    return {
-      ...state,
-      surfaces,
-      sidecar: null,
-      split: { primarySurfaceId: state.activeSurfaceId, secondarySurfaceId: promoted.id },
-    };
-  }
-  return {
-    ...state,
-    surfaces,
-    sidecar: null,
-    activeSurfaceId: promoted.id,
-    split: focusSurfaceInSplit(state, promoted.id),
   };
 }
 
@@ -312,10 +251,7 @@ function restoreSurface(
 ): WorkbenchLayoutState {
   const restoring = state.recentlyClosed.find((surface) => surface.id === action.surfaceId);
   if (!restoring) return state;
-  const alreadyHosted =
-    state.surfaces.some((surface) => sameObject(surface, restoring)) ||
-    (state.sidecar !== null && sameObject(state.sidecar, restoring));
-  if (alreadyHosted) {
+  if (state.surfaces.some((surface) => sameObject(surface, restoring))) {
     return { ...state, recentlyClosed: withoutObject(state.recentlyClosed, restoring) };
   }
   return {
@@ -328,13 +264,10 @@ function restoreSurface(
 }
 
 function refreshSurface(state: WorkbenchLayoutState, surface: WorkspaceSurfaceDescriptor): WorkbenchLayoutState {
-  const inTabs = state.surfaces.some((candidate) => candidate.id === surface.id);
-  const inSidecar = state.sidecar?.id === surface.id;
-  if (!inTabs && !inSidecar) return state;
+  if (!state.surfaces.some((candidate) => candidate.id === surface.id)) return state;
   return {
     ...state,
     surfaces: state.surfaces.map((candidate) => (candidate.id === surface.id ? surface : candidate)),
-    sidecar: inSidecar ? surface : state.sidecar,
   };
 }
 
@@ -351,16 +284,6 @@ function reduceUserAction(state: WorkbenchLayoutState, action: WorkbenchAction):
   if (action.type === 'reorder-surface') return reorderSurface(state, action);
   if (action.type === 'pin-surface') return pinSurface(state, action);
   if (action.type === 'split-with') return splitWith(state, action);
-  if (action.type === 'open-sidecar') return openSidecar(state, action);
-  if (action.type === 'promote-sidecar') return promoteSidecar(state, action);
-  if (action.type === 'close-sidecar') {
-    if (state.sidecar === null) return state;
-    return {
-      ...state,
-      sidecar: null,
-      recentlyClosed: [state.sidecar, ...withoutSurface(state.recentlyClosed, state.sidecar.id)].slice(0, 5),
-    };
-  }
   if (action.type === 'close-surface') {
     const closing = state.surfaces.find((surface) => surface.id === action.surfaceId);
     return closing && hasArtifactReturn(closing)
@@ -411,12 +334,10 @@ export function projectWorkbench(state: WorkbenchLayoutState, width: number): Wo
     return {
       kind: 'split',
       visibleSurfaceIds: [state.split.primarySurfaceId, state.split.secondarySurfaceId],
-      sidecarSurfaceId: state.sidecar?.id ?? null,
     };
   }
   return {
     kind: 'stack',
     visibleSurfaceIds: state.activeSurfaceId === null ? [] : [state.activeSurfaceId],
-    sidecarSurfaceId: state.sidecar?.id ?? null,
   };
 }

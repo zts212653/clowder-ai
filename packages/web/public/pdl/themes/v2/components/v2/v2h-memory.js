@@ -16,7 +16,8 @@ PDL_COMPONENTS.v2EvidenceConfig=function(p,sc,root){const variables=pv(p.from,sc
 PDL_COMPONENTS.v2MemoryReportUnavailable=function(p,sc,root){return '<div data-testid="'+pvText(p.test,sc,root)+'" class="rounded-xl bg-[var(--console-card-bg)] p-5" data-tip="'+h(tc('v2h.memory.noSource'))+'"><h4 class="mb-2 text-sm font-semibold text-cafe-black">'+pvText(p.title,sc,root)+'</h4>'+v2Controls(p.actions,sc,root)+'</div>';};
 /* RecallFeed / RecallReplyGroup / RecallRow: local disclosures, existing source/locate actions. */
 PDL_COMPONENTS.v2CatalogCreate=function(p,sc,root){const q=pvDeep(p,root,sc);return '<button type="button" class="px-3 py-1 text-xs text-[var(--cafe-surface)] bg-cafe-accent rounded-lg hover:bg-cafe-interactive" data-testid="create-collection-btn"'+actAttrs(q.act,q.args)+'>'+h(q.label)+'</button>';};
-PDL_COMPONENTS.v2MemoryEvalLink=function(p,sc,root){const q=pvDeep(p,root,sc);return '<a href="'+h(q.href)+'" class="rounded-lg border border-cafe px-3 py-1.5 text-xs font-medium text-cafe-secondary transition-colors hover:text-cafe" data-testid="eval-hub-backlink"'+actAttrs(q.act,q.args)+'>'+h(q.label)+'</a>';};
+/* Opens the PDL evaluation panel. A button, not a link: the classic Settings Eval subpage it used to name was retired. */
+PDL_COMPONENTS.v2MemoryEvalLink=function(p,sc,root){const q=pvDeep(p,root,sc);return '<button type="button" class="rounded-lg border border-cafe px-3 py-1.5 text-xs font-medium text-cafe-secondary transition-colors hover:text-cafe" data-testid="eval-hub-backlink"'+actAttrs(q.act,q.args)+'>'+h(q.label)+'</button>';};
 function v2RecallReadCount(event){return event.consumedCount==null?(event.results||[]).filter(function(r){return r.consumed===true;}).length:event.consumedCount;}
 function v2RecallTypeLabel(type){return tcOr('v2h.memory.recallTypes.'+type,'v2h.memory.title');}
 function v2RecallResultLabel(event){

@@ -132,21 +132,12 @@ describe('F307 temporary main-area attention contract', () => {
     expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBeNull();
   });
 
-  it('returns for artifact and sidecar detach equivalents', () => {
+  it('returns when the artifact closes back to its origin', () => {
     enterProgramAttention(createInitialWorkbenchState([ARTIFACT_SURFACE, PROGRAM_SURFACE]));
     useF307ExperienceWorkbenchStore.getState().dispatch({
       type: 'close-artifact-to-return',
       artifactSurfaceId: ARTIFACT_SURFACE.id,
       entitlement: { kind: 'user', reason: 'close-button' },
-    });
-    expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBeNull();
-
-    const sidecarLayout = createInitialWorkbenchState([PROGRAM_SURFACE]);
-    sidecarLayout.sidecar = FILE_SURFACE;
-    enterProgramAttention(sidecarLayout);
-    useF307ExperienceWorkbenchStore.getState().dispatch({
-      type: 'close-sidecar',
-      entitlement: { kind: 'user', reason: 'sidecar-action' },
     });
     expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBeNull();
   });
@@ -197,7 +188,6 @@ it('keeps the original wide geometry session across the exact Schedule publicati
     type: 'open-artifact-with-return',
     artifact,
     returnSurface: selected,
-    presentation: 'desktop',
     entitlement: { kind: 'user', reason: 'workspace-home-selection' },
   });
   expect(useF307ExperienceWorkbenchStore.getState().mainAreaAttentionSurfaceId).toBe(artifact.id);

@@ -46,7 +46,7 @@ export function createEvolutionMediaSurface(
     ownerStateRef: { owner: 'f311-media', key: JSON.stringify(target) },
     resultTargetRef: { owner: 'f311-media', key },
     ...(navigationOrigin ? { navigationOrigin } : {}),
-    capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+    capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
   };
 }
 export function resolveEvolutionMediaTarget(surface: WorkspaceSurfaceDescriptor): EvolutionMediaLocator | null {

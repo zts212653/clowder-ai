@@ -14,12 +14,6 @@ export function WorkspaceLauncherMark({ mode }: { mode: LauncherMarkMode }) {
   const paths: Record<Exclude<LauncherMarkMode, 'recall' | 'tasks'>, ReactNode> = {
     dev: <path d="M8 4 3 8l5 4M12 4l5 4-5 4M11 2 9 14" />,
     'capability-evolution': <path d="M5 2c6 3 6 9 0 12M11 2c-6 3-6 9 0 12M5.8 5h4.4M5 8h6M5.8 11h4.4" />,
-    'needs-me': (
-      <>
-        <path d="M8 2.5a4 4 0 0 0-4 4v2.25L2.75 11h10.5L12 8.75V6.5a4 4 0 0 0-4-4Z" />
-        <path d="M6.5 13.25h3" />
-      </>
-    ),
     'product-schedule': (
       <>
         <rect x="2.5" y="3.5" width="11" height="10" rx="2" />
@@ -33,13 +27,6 @@ export function WorkspaceLauncherMark({ mode }: { mode: LauncherMarkMode }) {
       </>
     ),
     team: (
-      <>
-        <circle cx="6" cy="6" r="2.5" />
-        <circle cx="11.5" cy="7" r="2" />
-        <path d="M2.5 14c.5-3 2-4.5 4-4.5S10 11 10.5 14M10 10c2 0 3 1.5 3.5 4" />
-      </>
-    ),
-    community: (
       <>
         <circle cx="6" cy="6" r="2.5" />
         <circle cx="11.5" cy="7" r="2" />
@@ -63,12 +50,6 @@ export function WorkspaceLauncherMark({ mode }: { mode: LauncherMarkMode }) {
         <circle cx="4" cy="4" r="1.5" />
         <circle cx="12" cy="12" r="1.5" />
         <path d="M4 5.5v3A3.5 3.5 0 0 0 7.5 12h3" />
-      </>
-    ),
-    eval: (
-      <>
-        <path d="M3 14V8M8 14V3M13 14v-4" />
-        <path d="M2 14h12" />
       </>
     ),
     status: (

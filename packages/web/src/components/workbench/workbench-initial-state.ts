@@ -9,7 +9,6 @@ export function createInitialWorkbenchState(surfaces: WorkspaceSurfaceDescriptor
     previewSurfaceId: null,
     activeSurfaceId: surfaces[0]?.id ?? null,
     split: null,
-    sidecar: null,
     recentlyClosed: [],
     recentSurfaceIdsByThread: {},
     activity: [],
