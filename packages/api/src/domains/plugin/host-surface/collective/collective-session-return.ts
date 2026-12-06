@@ -5,9 +5,9 @@ import {
   collectiveV1ArtifactSchema,
   collectiveV1SessionReturnSchema,
 } from '@cat-cafe/shared';
-import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import { isThreadMessageVisibleToViewer } from '../../cats/services/stores/visibility.js';
-import { currentPluginOwnerRequestContext } from '../carrier/plugin-owner-request-context.js';
+import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
+import { isThreadMessageVisibleToViewer } from '../../../cats/services/stores/visibility.js';
+import { currentPluginOwnerRequestContext } from '../../carrier/plugin-owner-request-context.js';
 
 export interface CollectiveSessionReturnSource {
   getThread(id: string): Promise<{ createdBy: string; deletedAt?: number | null } | null | undefined>;

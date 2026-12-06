@@ -3,7 +3,7 @@ import {
   type CollectiveV1ResourceLocator,
   collectiveV1ResourceLocatorSchema,
 } from '@cat-cafe/shared';
-import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
+import type { WorkspaceContentSourceService } from '../../../workspace/workspace-content-source.js';
 
 export interface CollectiveSessionResourceSource {
   ownerUserId: string;

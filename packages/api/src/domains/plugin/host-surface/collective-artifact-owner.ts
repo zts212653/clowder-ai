@@ -20,15 +20,20 @@ import type {
   CollectiveArtifactOwnerPort,
   CollectiveCustodyOwnerAuthority,
 } from '../../collaborative-content/collective-artifact/owner-port.js';
-import { createCollectiveMessageAttachmentsProxy } from './collective-message-attachments.js';
-import { createCollectiveRetainedMediaProxy, type RetainedMediaOwner } from './collective-retained-media.js';
-
-import { type CollectiveSessionAnswerSource, createCollectiveSessionAnswer } from './collective-session-answer.js';
+import {
+  type CollectiveSessionAnswerSource,
+  createCollectiveSessionAnswer,
+} from './collective/collective-session-answer.js';
 import {
   type CollectiveSessionResourceSource,
   createCollectiveSessionResource,
-} from './collective-session-resource.js';
-import { type CollectiveSessionReturnSource, createCollectiveSessionReturn } from './collective-session-return.js';
+} from './collective/collective-session-resource.js';
+import {
+  type CollectiveSessionReturnSource,
+  createCollectiveSessionReturn,
+} from './collective/collective-session-return.js';
+import { createCollectiveMessageAttachmentsProxy } from './collective-message-attachments.js';
+import { createCollectiveRetainedMediaProxy, type RetainedMediaOwner } from './collective-retained-media.js';
 
 const coordinates = { serviceInstanceId: true, collectiveId: true, connectionId: true, relayRef: true } as const;
 const resultSchema = z.discriminatedUnion('status', [
