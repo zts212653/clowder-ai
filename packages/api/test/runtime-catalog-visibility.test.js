@@ -137,9 +137,11 @@ test('a saved official DSH member never re-enters the legacy catalog or adopts i
   let discoveries = 0;
   const app = Fastify();
   t.after(() => app.close());
-  registerRuntimeCatalogRoute(app, undefined, async () => {
-    discoveries++;
-    return { runtimes: [{ id: 'dsh', installed: true, dshDesktop: true, models: ['wrong-default'] }] };
+  registerRuntimeCatalogRoute(app, {
+    async discoverRuntimes() {
+      discoveries++;
+      return { runtimes: [{ id: 'dsh', installed: true, dshDesktop: true, models: ['wrong-default'] }] };
+    },
   });
   const request = (payload) =>
     app.inject({ method: 'POST', url: '/api/cats/runtime-models', headers: { 'x-cat-cafe-user': 'fixture' }, payload });
