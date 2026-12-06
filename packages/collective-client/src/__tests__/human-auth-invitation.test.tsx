@@ -101,10 +101,11 @@ it('returns from invitation authentication into the invited Collective, even for
   expect(location.hash).toBe('');
 });
 
-it('carries the verified invite target from the authenticated popup to its opener', async () => {
+it.each(['legacy', 'v1'])('returns an authenticated popup to the intended %s workspace', async (view) => {
   const inviteTarget = 'col_12345678';
   const otherTarget = 'col_87654321';
-  history.replaceState(null, '', '/#invite=example');
+  const usesV1 = view === 'v1';
+  history.replaceState(null, '', usesV1 ? '/?view=v1#invite=example' : '/#invite=example');
   const popup = { close: vi.fn(), location: { assign: vi.fn() } };
   vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
   vi.stubGlobal(
@@ -170,7 +171,10 @@ it('carries the verified invite target from the authenticated popup to its opene
     window.dispatchEvent(compatibleCompletion);
   });
   expect(current.collective).toMatchObject({ collectiveId: inviteTarget, name: 'Meow-Club' });
-  expect(location.search).toBe(`?collectiveId=${inviteTarget}&channelId=general`);
+  const query = new URLSearchParams(location.search);
+  expect(query.get('collectiveId')).toBe(inviteTarget);
+  expect(query.get('view')).toBe(usesV1 ? 'v1' : null);
+  expect(query.get('channelId')).toBe(usesV1 ? null : 'general');
   expect(location.hash).toBe('');
 });
 

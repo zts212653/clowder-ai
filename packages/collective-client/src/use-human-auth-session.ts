@@ -142,8 +142,12 @@ export function useHumanAuthSession(snapshot: ClientSnapshot, setSnapshot: Dispa
       const parsedTarget = collectiveId !== undefined ? collectiveIdSchema.safeParse(collectiveId) : undefined;
       if (parsedTarget?.success) {
         cleanUrl.searchParams.set('collectiveId', parsedTarget.data);
-        cleanUrl.searchParams.set('channelId', 'general');
-        cleanUrl.searchParams.delete('view');
+        if (cleanUrl.searchParams.get('view') === 'v1') {
+          cleanUrl.searchParams.delete('channelId');
+        } else {
+          cleanUrl.searchParams.set('channelId', 'general');
+          cleanUrl.searchParams.delete('view');
+        }
       }
       cleanUrl.hash = '';
       // The completion credential is one-time. Clear the callback before the profile read, while
