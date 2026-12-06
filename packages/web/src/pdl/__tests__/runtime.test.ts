@@ -4469,25 +4469,56 @@ describe('unmodified runtime and project chat bindings', () => {
     }));
     const client = vi.fn<(pluginId: string, params: unknown) => void>();
     const prefix = '/api/plugin-manager/pdl/';
-    const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
-      const original = port.get;
-      port.file = (url) => resolveAssetUrl(url, 'https://api.test') ?? '';
-      port.get = async (path, params) => {
-        if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
-        if (path === '/api/plugin-manager/plugins') return { plugins };
-        for (const { pluginId, fragment } of pdl) {
-          if (path === prefix + pluginId + '/index') return { fragment: structuredClone(fragment.index) };
-          if (path === prefix + pluginId) return structuredClone(fragment.subtree);
-          if (path === '/api/plugins/' + pluginId + '/console/client') {
-            client(pluginId, params);
-            return source === 'srcdoc'
-              ? { html: '<p>Embedded content</p>' }
-              : { src: `https://plugin.test/${pluginId}` };
+    const returnRoute = '/api/plugins/official.collective-connector/v1/';
+    const targets = [
+      { connectionId: 'connection-test', sessionId: 'session-test', title: '首个会话' },
+      { connectionId: 'connection-test', sessionId: 'session-second', title: '另一个会话' },
+    ];
+    const returnWork = vi
+      .fn<FixtureApi['post']>()
+      .mockRejectedValueOnce(new Error('write failed'))
+      .mockResolvedValue({});
+    const reviews = contentRuntimeReviews();
+    const widget = { ...reviews.openedWork.artifact, type: 'widget' };
+    const reviewSource = {
+      ...reviews,
+      artifacts: { ...reviews.artifacts, works: [widget] },
+      global: { ...reviews.global, works: [widget] },
+      openedWork: null,
+      widgets: { 'work-one': { work: widget, state: { status: 'ready', block: { html: '<p>Real widget</p>' } } } },
+    };
+    const { dom, w, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        const post = port.post;
+        port.file = (url) => resolveAssetUrl(url, 'https://api.test') ?? '';
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+          if (path === '/api/plugin-manager/plugins') return { plugins };
+          if (path === '/api/workspace/worktrees') return { worktrees: [{ id: 'worktree-test', label: '测试目录' }] };
+          if (path === `${returnRoute}return-targets`) return { targets };
+          for (const { pluginId, fragment } of pdl) {
+            if (path === prefix + pluginId + '/index') return { fragment: structuredClone(fragment.index) };
+            if (path === prefix + pluginId) return structuredClone(fragment.subtree);
+            if (path === '/api/plugins/' + pluginId + '/console/client') {
+              client(pluginId, params);
+              return source === 'srcdoc'
+                ? { html: '<p>Embedded content</p>' }
+                : { src: `https://plugin.test/${pluginId}` };
+            }
           }
-        }
-        return original(path, params);
-      };
-    });
+          return get(path, params);
+        };
+        port.post = (path, params, body) =>
+          path === `${returnRoute}return-artifact` ? returnWork(path, params, body) : post(path, params, body);
+      },
+      {},
+      { reviews: reviewSource },
+    );
     try {
       expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
       for (const { pluginId, key, popups } of frames) {
@@ -4507,28 +4538,66 @@ describe('unmodified runtime and project chat bindings', () => {
             const nav = () => w.document.querySelector('.collective-v1-pdl-nav');
             expect(nav()?.textContent).toContain('登录 Collective 后显示协作会话。');
             w.collectiveFrameProjection = collectiveFrameProjection;
-            const publishSessions = (title?: string) =>
+            const publish = (data: unknown) =>
               w.dispatchEvent(
                 new w.MessageEvent('message', {
                   origin: 'https://plugin.test',
                   source: frame.contentWindow,
-                  data: {
-                    type: 'collective:v1-sessions',
-                    humanId: 'human-lin',
-                    collectiveId: 'collective-test',
-                    sessions: title
-                      ? [{ id: 'session-test', title, status: 'active', collapsed: false, count: 2 }]
-                      : [],
-                  },
+                  data,
                 }),
               );
+            const publishSessions = (title?: string) =>
+              publish({
+                type: 'collective:v1-sessions',
+                humanId: 'human-lin',
+                collectiveId: 'collective-test',
+                sessions: title ? [{ id: 'session-test', title, status: 'active', collapsed: false, count: 2 }] : [],
+              });
             publishSessions();
             expect(nav()?.querySelector('button[data-act="collectiveCreate"]')?.textContent).toBe('新协作对话');
             publishSessions('刚刚建立的会话');
             expect(nav()?.querySelector('button[data-act="collectiveSelect"]')?.textContent).toContain(
               '刚刚建立的会话',
             );
+            const worktree = () => w.document.querySelector('#collective-scope-worktree');
+            expect(worktree()).toBeNull();
+            publish({
+              type: 'collective:v1-resource-grant',
+              connectionId: 'connection-test',
+              sessionId: 'session-test',
+              bindingId: 'binding-test',
+              catId: 'cat-test',
+            });
+            await vi.waitFor(() => expect(worktree()?.value).toBe('worktree-test'));
+            w.document.querySelector('button[data-act="collectiveGrantClose"]').click();
+            expect(worktree()).toBeNull();
             expect(w.document.querySelector('iframe[data-frame-key="collective.home"]')).toBe(frame);
+
+            w.eval("go('home')");
+            await w.eval("A.workOpen({id:'work-one'})");
+            await w.__settled();
+            const launcher = w.document.querySelector('button[data-act="collectiveReturnPick"]');
+            expect(launcher).not.toBeNull();
+            launcher.click();
+            const target = () => w.document.querySelector('#collective-return-target');
+            await vi.waitFor(() => expect(target()?.options).toHaveLength(2));
+            target().value = '1';
+            const send = () => w.document.querySelector('button[data-act="collectiveReturnSend"]');
+            send().click();
+            await vi.waitFor(() =>
+              expect(w.document.querySelector('[data-pop="collectiveReturn"] [role="alert"]')?.textContent).toContain(
+                '作品未能发回',
+              ),
+            );
+            expect(target()?.value).toBe('1');
+            send().click();
+            await vi.waitFor(() => expect(target()).toBeNull());
+            expect(returnWork).toHaveBeenCalledTimes(2);
+            expect(returnWork).toHaveBeenLastCalledWith(
+              `${returnRoute}return-artifact`,
+              {},
+              expect.objectContaining({ sessionId: 'session-second', connectionId: 'connection-test' }),
+            );
           }
         }
       }

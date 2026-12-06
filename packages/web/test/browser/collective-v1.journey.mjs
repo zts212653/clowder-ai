@@ -116,7 +116,9 @@ export async function run({
     await roomA.getByRole('heading', { name: title }).waitFor();
     await member.locator('.collective-v1-pdl-row').filter({ hasText: title }).click();
     await roomB.getByRole('heading', { name: title }).waitFor();
-    for (const room of [roomA, roomB]) await room.getByText('尚未加入猫猫', { exact: false }).waitFor();
+    for (const room of [roomA, roomB]) {
+      await room.locator('.collective-v1-status').filter({ hasText: '尚未加入猫猫' }).waitFor();
+    }
     await shot(owner, 'collective-1440-human-only');
 
     await roomB.getByRole('button', { name: /成员与猫/ }).click();

@@ -1,6 +1,7 @@
 .app.collective-v1-active {
   --rail-w: 46px;
-  --nav-w: 264px;
+  /* The Host applies the general sidebar preference as an inline property. */
+  --nav-w: 264px !important;
   --bg-rail: #f7f7f8;
   --bg-nav: #f7f7f8;
   --bg-page: #fff;
@@ -11,9 +12,13 @@
   --font-display: var(--font-text);
   font-family: var(--font-text);
 }
-.collective-v1-active > .rail,
+.collective-v1-active > [data-okey="rail"],
 .collective-v1-pdl-nav {
   border-inline-end: 1px solid var(--collective-hairline);
+}
+.collective-v1-active > [data-okey="rail"] {
+  width: var(--rail-w);
+  background: var(--bg-rail);
 }
 .collective-v1-pdl-nav [data-slot="nav.cafe"] {
   display: grid;

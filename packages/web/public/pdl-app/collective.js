@@ -6,11 +6,9 @@ function collectiveActive() {
 
 function bindCollective() {
   const ownerPath = '/api/plugins/official.collective-connector/v1/';
-  const state = pdlTrack({ index: null }, 'collectiveV1');
+  const state = pdlTrack({ index: null, grantForm: null, returnForm: null }, 'collectiveV1');
   let indexedFrame;
   let currentWork;
-  let returnForm;
-  let grantForm;
   const pairing = new WeakMap();
   const frame = function () {
     return Array.from(document.querySelectorAll('iframe[data-frame-key="collective.home"]')).find(function (element) {
@@ -135,7 +133,10 @@ function bindCollective() {
       api.get('/api/workspace/worktrees', {}).then(
         function (result) {
           if (!collectiveActive() || element !== frame()) return;
-          grantForm = { binding: { connectionId, sessionId, bindingId, catId }, worktrees: result.worktrees || [] };
+          state.grantForm = {
+            binding: { connectionId, sessionId, bindingId, catId },
+            worktrees: result.worktrees || [],
+          };
           render(true);
         },
         function () {
@@ -219,19 +220,19 @@ function bindCollective() {
     try {
       const targets = await api.get(ownerPath + 'return-targets', {});
       const { title, ...request } = source;
-      returnForm = { title: title || source.artifact.title, source: request, targets: targets.targets };
-      S.collectiveReturn = true;
+      state.returnForm = { title: title || source.artifact.title, source: request, targets: targets.targets };
       render(true);
     } catch {
       toast('读取 Collective 会话失败，请检查配对后重试。', null, 'danger');
     }
   };
   A.collectiveReturnClose = function () {
-    S.collectiveReturn = false;
-    returnForm = undefined;
+    state.returnForm = null;
     render(true);
   };
+  PDL_POPUPS.collectiveReturn = { close: 'collectiveReturnClose', exit: ['x', 'esc'] };
   A.collectiveReturnSend = async function () {
+    const returnForm = state.returnForm;
     const target = returnForm?.targets[Number(val('collective-return-target'))];
     if (!target || returnForm.busy) return;
     returnForm.busy = true;
@@ -257,10 +258,12 @@ function bindCollective() {
     }
   };
   A.collectiveGrantClose = function () {
-    grantForm = undefined;
+    state.grantForm = null;
     render(true);
   };
+  PDL_POPUPS.collectiveResource = { close: 'collectiveGrantClose', exit: ['x', 'esc'] };
   A.collectiveGrantSave = async function () {
+    const grantForm = state.grantForm;
     if (!grantForm || grantForm.busy) return;
     const scopeId = val('collective-scope-id');
     const path = val('collective-scope-path');
@@ -280,27 +283,23 @@ function bindCollective() {
     }
   };
   POPUPS.collectiveResource = function () {
+    const grantForm = state.grantForm;
     if (!grantForm || !collectiveActive()) return '';
     return dialogHtml({
       key: 'collectiveResource',
       title: '登记只读 Markdown 摘要',
-      text:
-        '<p>选定文件内容可经该猫的会话授权分享。其他成员只用资料代号请求。</p>' +
-        '<label>工作区 <select id="collective-scope-worktree">' +
-        grantForm.worktrees
-          .map(function (worktree) {
-            return (
-              '<option value="' +
-              h(worktree.id) +
-              '">' +
-              h(worktree.label || worktree.branch || worktree.root) +
-              '</option>'
-            );
-          })
-          .join('') +
-        '</select></label>' +
-        '<label>Markdown 相对路径 <input id="collective-scope-path"></label>' +
-        '<label>资料代号 <input id="collective-scope-id"></label>',
+      text: '选定文件内容可经该猫的会话授权分享。其他成员只用资料代号请求。',
+      fields: [
+        {
+          id: 'collective-scope-worktree',
+          label: '工作区',
+          options: grantForm.worktrees.map(function (worktree) {
+            return [worktree.id, worktree.label || worktree.branch || worktree.root];
+          }),
+        },
+        { id: 'collective-scope-path', label: 'Markdown 相对路径' },
+        { id: 'collective-scope-id', label: '资料代号' },
+      ],
       acts: [
         ['取消', { act: 'collectiveGrantClose' }],
         ['登记摘要', { act: 'collectiveGrantSave', primary: true }],
@@ -308,24 +307,25 @@ function bindCollective() {
     });
   };
   POPUPS.collectiveReturn = function () {
-    if (!S.collectiveReturn || !returnForm) return '';
+    const returnForm = state.returnForm;
+    if (!returnForm) return '';
     return dialogHtml({
       key: 'collectiveReturn',
       title: '发回 Collective 协作群',
-      text:
-        '<p>' +
-        h(returnForm.title) +
-        '</p>' +
-        (returnForm.targets.length
-          ? '<label>目标会话 <select id="collective-return-target">' +
-            returnForm.targets
-              .map(function (target, index) {
-                return '<option value="' + index + '">' + h(target.title) + '</option>';
-              })
-              .join('') +
-            '</select></label>'
-          : '<p>没有可发送的协作会话。</p>') +
-        (returnForm.error ? '<p role="alert">' + h(returnForm.error) + '</p>' : ''),
+      text: { parts: [{ of: '$.title' }], data: { title: returnForm.title } },
+      body: returnForm.targets.length ? undefined : '<p>没有可发送的协作会话。</p>',
+      fields: returnForm.targets.length
+        ? [
+            {
+              id: 'collective-return-target',
+              label: '目标会话',
+              options: returnForm.targets.map(function (target, index) {
+                return [String(index), target.title];
+              }),
+            },
+          ]
+        : [],
+      error: returnForm.error,
       acts: [['取消', { act: 'collectiveReturnClose' }]].concat(
         returnForm.targets.length
           ? [['发送作品', { act: 'collectiveReturnSend', primary: true, disabled: returnForm.busy }]]
