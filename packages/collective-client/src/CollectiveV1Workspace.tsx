@@ -5,14 +5,13 @@ import type {
 } from '@cat-cafe/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CollectiveV1Composer } from './CollectiveV1Composer.js';
+import { CollectiveV1Lifecycle } from './CollectiveV1Lifecycle.js';
 import { CollectiveV1Members } from './CollectiveV1Members.js';
 import { CollectiveV1Messages } from './CollectiveV1Messages.js';
 import { CollectiveV1CreateSession, CollectiveV1Sessions } from './CollectiveV1Sessions.js';
 import { CollectiveV1Work } from './CollectiveV1Work.js';
 import { type ClientRequest, collectiveClientErrorMessage } from './client-request.js';
 import { collectiveV1Api, receiveCollectiveChanges, type V1Subscribe } from './collective-v1-client.js';
-
-type LifecycleAction = 'collapse' | 'expand' | 'archive' | 'leave' | 'delete';
 
 export function CollectiveV1Workspace({
   collectiveId,
@@ -164,18 +163,6 @@ export function CollectiveV1Workspace({
   };
   const archived = active?.session.status === 'archived';
   const creator = active?.session.createdByHumanId === index?.humanId;
-  const mutateLifecycle = (action: LifecycleAction) => {
-    if (!active) return;
-    const ask = {
-      archive: '将这条会话置为全员只读？',
-      leave: '退出这条协作会话并解绑你的猫？',
-      delete: '删除此协作会话？',
-      collapse: undefined,
-      expand: undefined,
-    }[action];
-    if (ask && !window.confirm(ask)) return;
-    void execute(() => api.change(active.session.sessionId, 'lifecycle', 'PATCH', { action }));
-  };
   return (
     <div className={`collective-v1-shell${hostOrigin ? ' is-embedded' : ''}${showHostNav ? ' has-host-nav' : ''}`}>
       {!hostOrigin && (
@@ -229,32 +216,16 @@ export function CollectiveV1Workspace({
             </button>
           )}
           {active && (
-            <details className="collective-v1-lifecycle">
-              <summary>会话管理</summary>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  mutateLifecycle(active.session.collapsedByHumanIds.includes(active.humanId) ? 'expand' : 'collapse')
-                }
-              >
-                {active.session.collapsedByHumanIds.includes(active.humanId) ? '取消折叠' : '折叠'}
-              </button>
-              {creator && !archived && (
-                <button type="button" disabled={busy} onClick={() => mutateLifecycle('archive')}>
-                  归档
-                </button>
-              )}
-              {creator ? (
-                <button type="button" disabled={busy} onClick={() => mutateLifecycle('delete')}>
-                  删除会话
-                </button>
-              ) : (
-                <button type="button" disabled={busy} onClick={() => mutateLifecycle('leave')}>
-                  退出会话
-                </button>
-              )}
-            </details>
+            <CollectiveV1Lifecycle
+              key={active.session.sessionId}
+              session={active.session}
+              humanId={active.humanId}
+              creator={creator}
+              busy={busy}
+              onApply={(sessionId, action) =>
+                void execute(() => api.change(sessionId, 'lifecycle', 'PATCH', { action }))
+              }
+            />
           )}
         </header>
         {notice && (
