@@ -10,7 +10,7 @@ import {
 } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agentAdapterDeclaration } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { collect, deferred, options } from './fake-session-provider.js';
 
@@ -82,11 +82,11 @@ test('only the selected Host transport publishes V2 invocation capabilities', as
       const registry = new SessionImplementationRegistry();
       const signal = new AbortController().signal;
       const runtime = {
-        agentAdapter: () => declaration,
+        agentAdapterV2: () => declaration,
         operationActivationSignal: () => signal,
         invoke: () => assert.fail('metadata must not call the Worker'),
       };
-      const access = createAgentAdapterAccess({}, runtime, () => Object.assign(runtime.invoke, policy));
+      const access = createAgentAdapterV2Access({}, runtime, () => Object.assign(runtime.invoke, policy));
       access.registerSession(
         { instance: { pluginId: ref.pluginId, pluginInstanceId: 'fixture', packageDigest: 'fixture' } },
         registry,

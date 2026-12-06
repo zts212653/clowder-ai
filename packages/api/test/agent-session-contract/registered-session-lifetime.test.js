@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { createAgentAdapterAccess } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import {
   agentAdapterDeclaration,
   agentAdapterDescription,
@@ -142,7 +142,7 @@ test('V2 registration takes turn lifetime only from the Host-approved transport'
 
   const lifetime = new AbortController().signal;
   const runtime = {
-    agentAdapter: () => declaration,
+    agentAdapterV2: () => declaration,
     operationActivationSignal: () => lifetime,
     invoke: () => assert.fail('Registering a transport must not invoke the Worker'),
   };
@@ -151,7 +151,7 @@ test('V2 registration takes turn lifetime only from the Host-approved transport'
   };
   for (const sessionLifetime of [undefined, 'turn']) {
     const registry = new SessionImplementationRegistry();
-    const access = createAgentAdapterAccess({}, runtime, (_admission, _declaration, invokeModule) =>
+    const access = createAgentAdapterV2Access({}, runtime, (_admission, _declaration, invokeModule) =>
       sessionLifetime ? Object.assign(invokeModule, { sessionLifetime }) : invokeModule,
     );
     access.registerSession(admission, registry);
