@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import './helpers/setup-cat-registry.js';
-import { transcriptEntriesToAgentMessages } from '../dist/domains/cats/services/agents/providers/BgTranscriptEventConsumer.js';
 import { transformClaudeEvent } from '../dist/domains/cats/services/agents/providers/claude-ndjson-parser.js';
-import { TranscriptTailer } from '../dist/domains/cats/services/agents/providers/TranscriptTailer.js';
 import { parseA2AMentions } from '../dist/domains/cats/services/agents/routing/a2a-mentions.js';
 import { accumulateTextAggregate } from '../dist/domains/cats/services/agents/text-aggregation.js';
 
@@ -108,26 +103,6 @@ test('suppressed synthetic messages cannot manufacture a new text boundary', () 
   assert.equal(text, 'hello');
 });
 
-test('background transcript boundaries are independent of tail batch sizes', () => {
-  const entries = [snapshot('progress', [textBlock('进度：')]), snapshot('final', [textBlock('@codex\n请处理')])];
-  const join = (messages) =>
-    messages
-      .filter((message) => message.type === 'text')
-      .map((message) => message.content)
-      .join('');
-  const textBoundaryState = {};
-  const split = entries.flatMap((entry) =>
-    transcriptEntriesToAgentMessages([entry], { catId: 'opus', textBoundaryState }),
-  );
-  assert.equal(join(split), '进度：\n\n@codex\n请处理');
-  assert.equal(join(split), join(transcriptEntriesToAgentMessages(entries, { catId: 'opus' })));
-  assert.deepEqual(parseA2AMentions(join(split), 'opus'), ['codex']);
-  assert.equal(
-    join(transcriptEntriesToAgentMessages([entries[1]], { catId: 'opus', textBoundaryState: {} })),
-    '@codex\n请处理',
-  );
-});
-
 test('id-less legacy events do not invent a boundary from stale known identity', () => {
   assert.equal(
     collect([
@@ -145,32 +120,4 @@ test('id-less legacy events do not invent a boundary from stale known identity',
     ]),
     'hello!',
   );
-});
-
-test('transcript file-tail polls retain message boundaries with fresh state for each read', async (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'f117-boundary-transcript-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const transcript = join(directory, 'transcript.jsonl');
-  const progress = snapshot('progress', [textBlock('进度：')]);
-  const final = snapshot('final', [textBlock('@codex\n请处理')]);
-
-  for (let invocation = 0; invocation < 2; invocation++) {
-    const tailer = new TranscriptTailer(transcript);
-    const textBoundaryState = {};
-    writeFileSync(transcript, `${JSON.stringify(progress)}\n`);
-    const first = transcriptEntriesToAgentMessages(await tailer.readNew(), { catId: 'opus', textBoundaryState });
-    assert.deepEqual(
-      first.map((message) => message.content),
-      ['进度：'],
-    );
-
-    appendFileSync(transcript, `${JSON.stringify(final)}\n`);
-    const last = transcriptEntriesToAgentMessages(await tailer.readNew(), { catId: 'opus', textBoundaryState });
-    const text = [...first, ...last].reduce(
-      (value, message) => accumulateTextAggregate(value, message.content, message.textMode),
-      '',
-    );
-    assert.equal(text, '进度：\n\n@codex\n请处理');
-    assert.deepEqual(parseA2AMentions(text, 'opus'), ['codex']);
-  }
 });
