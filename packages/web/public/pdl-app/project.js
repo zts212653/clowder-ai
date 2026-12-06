@@ -2019,7 +2019,8 @@ function bindProject() {
     SET_AFTER[path] = function () {
       const sk = memorySourceContainer(ACT_FROM);
       if (navArg('detail', sk)) {
-        const base = navStack(sk)[0], args = Object.assign({}, base.a);
+        const base = navStack(sk)[0],
+          args = Object.assign({}, base.a);
         delete args.detail;
         return navSwitchC(sk, base.f, args, function () {
           NAV.fwd[sk] = [];
