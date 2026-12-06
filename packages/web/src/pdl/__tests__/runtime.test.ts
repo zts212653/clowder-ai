@@ -68,6 +68,7 @@ type FixtureApi = {
   readDefaultTheme?: () => Promise<unknown>;
   get: (path: string, params?: Record<string, string>) => Promise<unknown>;
   post: (path: string, params: Record<string, string>, body: unknown) => Promise<unknown>;
+  file: (path: string) => string;
   action: (name: string, args: Record<string, string>, element?: HTMLElement) => unknown;
 };
 
