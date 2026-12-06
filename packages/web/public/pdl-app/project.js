@@ -602,9 +602,6 @@ function bindProject() {
     return chatAction('worksFindContinue');
   };
 
-  A.wsRefluxDelete = function (d) {
-    return chatAction('wsRefluxDelete', d);
-  };
   A.pvDiscovered = function (d) {
     return chatAction('pvDiscovered', d);
   };
@@ -665,29 +662,6 @@ function bindProject() {
     return chatAction('boardSelect');
   };
   SET_AFTER['ws.hbView'] = SET_AFTER['ws.hbItem'];
-  SET_AFTER['ws.boardV'] = function () {
-    return chatAction('boardBrowse');
-  };
-  CHANGES.wsExtSec = function (e) {
-    S.ws.extSec = e.target.value;
-    return chatAction('boardBrowse');
-  };
-  A.wsExtImport = function (d) {
-    return chatAction('wsExtImport', d);
-  };
-  A.wsImportProject = function () {
-    dialog({
-      kind: 'wsImportProject',
-      on: function () {
-        return chatAction('boardImportProject', {
-          name: val('dlg-n'),
-          path: val('dlg-p'),
-          backlog: val('dlg-b'),
-          description: val('dlg-d'),
-        });
-      },
-    });
-  };
   const openBoardDialog = A.dialog;
   A.dialog = async function (d) {
     if (d.kind === 'vote')
@@ -698,200 +672,8 @@ function bindProject() {
           return A.voteStart(this);
         },
       });
-    if (!['intent', 'triage', 'reflux', 'clarification', 'slice', 'hbSelfClaim', 'frame'].includes(d.kind))
-      return openBoardDialog(d);
     if (d.kind === 'hbSelfClaim') return A.hbClaimDialog(d);
-    if (d.kind === 'frame') {
-      const fields = boardModels().boardFrame,
-        owner = boardModels().boardFrameId;
-      return dialog({
-        kind: 'frame',
-        args: fields,
-        on: function () {
-          return chatAction('boardFrameSave', {
-            id: owner,
-            values: JSON.stringify(
-              Object.fromEntries(
-                ['sponsor', 'motivation', 'successMetric', 'constraints', 'currentWorkflow', 'provenanceMap'].map(
-                  function (k, i) {
-                    return [k, val('dlg-q' + i)];
-                  },
-                ),
-              ),
-            ),
-          });
-        },
-      });
-    }
-    if (d.kind === 'triage') {
-      const card = projectData('board').external.detail.cards.find(function (c) {
-        return c.id === d.cardId;
-      });
-      return dialog({
-        kind: 'triage',
-        args: Object.assign({}, d, { values: card.triage || {}, hasValues: !!card.triage }),
-      });
-    }
-    return A[d.kind](d);
-  };
-  A.intent = function (d) {
-    dialog({ kind: 'intent', args: d });
-  };
-  A.intentSave = function (d) {
-    const keys = [
-        'actor',
-        'contextTrigger',
-        'goal',
-        'objectState',
-        'successSignal',
-        'nonGoal',
-        'sourceTag',
-        'sourceDetail',
-        'decisionOwner',
-        'confidence',
-        'originalText',
-      ],
-      body = Object.fromEntries(
-        keys.map(function (k) {
-          return [k, val('intent-' + k)];
-        }),
-      ),
-      required = keys.filter(function (k) {
-        return k !== 'sourceTag';
-      });
-    if (
-      required.some(function (k) {
-        return !body[k].trim();
-      })
-    ) {
-      dialog({ kind: 'intent', args: Object.assign({}, d, { values: body, hasValues: true }) });
-      dlgNeed(
-        S.dialog,
-        required.map(function (k) {
-          return 'intent-' + k;
-        }),
-      );
-      return false;
-    }
-    body.confidence = +body.confidence;
-    return chatAction('wsIntentSave', { projectId: d.projectId, body: JSON.stringify(body) });
-  };
-  A.triageSave = function (d) {
-    const keys = ['clarity', 'groundedness', 'necessity', 'coupling'],
-      body = Object.fromEntries(
-        keys.map(function (k) {
-          return [k, val('triage-' + k)];
-        }),
-      );
-    body.sizeBand = val('triage-sizeBand');
-    if (
-      keys.some(function (k) {
-        return !body[k].trim();
-      })
-    ) {
-      dialog({ kind: 'triage', args: Object.assign({}, d, { values: body, hasValues: true }) });
-      dlgNeed(
-        S.dialog,
-        keys.map(function (k) {
-          return 'triage-' + k;
-        }),
-      );
-      return false;
-    }
-    keys.forEach(function (k) {
-      body[k] = +body[k];
-    });
-    return chatAction('wsTriageSave', { projectId: d.projectId, cardId: d.cardId, body: JSON.stringify(body) });
-  };
-  A.reflux = function (d) {
-    let dd;
-    dialog({
-      kind: 'reflux',
-      on: function () {
-        if (dlgNeed(dd, ['reflux-title', 'reflux-insight', 'reflux-evidence'])) return false;
-        return chatAction('wsRefluxSave', {
-          projectId: d.projectId,
-          body: JSON.stringify(
-            Object.fromEntries(
-              ['category', 'title', 'insight', 'evidence'].map(function (k) {
-                return [k, val('reflux-' + k)];
-              }),
-            ),
-          ),
-        });
-      },
-    });
-    dd = S.dialog;
-  };
-  A.clarification = function (d) {
-    let dd;
-    dialog({
-      kind: 'clarification',
-      on: function () {
-        const op = picked('clarification-op');
-        if (op === 'answer' && dlgNeed(dd, ['clarification-answer'])) return false;
-        return chatAction('wsClarifySave', {
-          projectId: d.projectId,
-          id: d.id,
-          op: op,
-          answer: val('clarification-answer'),
-        });
-      },
-    });
-    dd = S.dialog;
-  };
-  A.slice = function (d) {
-    const x = d.id
-        ? projectData('board').external.detail.slices.find(function (x) {
-            return x.id === d.id;
-          })
-        : {},
-      values = Object.assign(
-        {
-          name: '',
-          description: '',
-          actor: '',
-          workflow: '',
-          verifiableOutcome: '',
-          sliceType: 'learning',
-          status: 'planned',
-        },
-        x,
-        { cardIds: x.cardIds || [] },
-      );
-    let dd;
-    dialog({
-      kind: 'slice',
-      args: { editing: !!d.id, values: values },
-      on: function () {
-        if (
-          dlgNeed(
-            dd,
-            ['name', 'description', 'actor', 'workflow', 'verifiableOutcome'].map(function (k) {
-              return 'slice-' + k;
-            }),
-          )
-        )
-          return false;
-        const body = Object.fromEntries(
-          ['name', 'description', 'actor', 'workflow', 'verifiableOutcome', 'cardIds', 'sliceType', 'status'].map(
-            function (k) {
-              return [k, val('slice-' + k)];
-            },
-          ),
-        );
-        body.cardIds = body.cardIds
-          .split(',')
-          .map(function (v) {
-            return v.trim();
-          })
-          .filter(Boolean);
-        if (d.id) delete body.sliceType;
-        else delete body.status;
-        return chatAction('wsSliceSave', { projectId: d.projectId, id: d.id, body: JSON.stringify(body) });
-      },
-    });
-    dd = S.dialog;
+    return openBoardDialog(d);
   };
   A.hbClaimDialog = async function (d) {
     await chatAction('boardDialog', Object.assign({}, d, { kind: 'hbSelfClaim' }));
@@ -940,9 +722,6 @@ function bindProject() {
     }
     return chatAction('hbSelfClaim', { id: d.k, body: JSON.stringify(values) });
   };
-  A.wsTriage = function (d) {
-    return A.dialog(Object.assign({ kind: 'triage' }, d));
-  };
   CHANGES.hbClaimCat = function (e) {
     S.dialog.args.values = {
       catId: e.target.value,
@@ -953,12 +732,6 @@ function bindProject() {
     S.dialog.args.hasValues = true;
     S.dialog.args.scope = projectData('board').dialog.scopes[e.target.value];
     render(true);
-  };
-  A.hubSliceOrder = function (d) {
-    return chatAction('hubSliceOrder', {
-      projectId: boardModels().hubPanel.ext.projectId,
-      keys: JSON.stringify(d.keys),
-    });
   };
   A.featOpen = function (d) {
     S.ws.boardV = 'list';
@@ -2418,7 +2191,6 @@ function bindProject() {
     'recallEventsMore',
     'cafeBrakesMore',
     'cafeSvc',
-    'wsRiskDetect',
     'hbReclaim',
     'wsRec',
     'transcriptCorrect',

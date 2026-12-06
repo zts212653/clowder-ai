@@ -528,7 +528,6 @@ import {
   evidenceRoutes,
   executionDigestRoutes,
   exportRoutes,
-  externalProjectRoutes,
   externalRuntimeSessionsRoutes,
   featTrajectoryRoutes,
   featureDocDetailRoutes,
@@ -537,7 +536,6 @@ import {
   governanceStatusRoute,
   guideActionRoutes,
   homeStateRoutes,
-  intentCardRoutes,
   invocationsRoutes,
   labelsRoutes,
   leaderboardEventsRoutes,
@@ -568,14 +566,12 @@ import {
   recordThreadSoftDelete,
   refAudioUploadRoutes,
   reflectRoutes,
-  refluxRoutes,
   registerCallbackAuthDebugRoute,
   registerCallbackDocsRoutes,
   registerCustodyOfferRoutes,
   registerDeploymentWaitProjectionRoutes,
   registerEntrustedWorkReadRoutes,
   registerProfileUpdateDecisionRoutes,
-  resolutionRoutes,
   routingContextRoutes,
   routingPreviewRoutes,
   rulesRoutes,
@@ -592,7 +588,6 @@ import {
   signalsRoutes,
   skillsRoutes,
   skillsWriteRoutes,
-  sliceRoutes,
   summariesRoutes,
   tasksRoutes,
   threadBranchRoutes,
@@ -7406,24 +7401,6 @@ async function initializeApi(
     agentKeyRegistry,
   });
 
-  // F076: External projects + Need Audit
-  const { ExternalProjectStore } = await import('./domains/projects/external-project-store.js');
-  const { IntentCardStore } = await import('./domains/projects/intent-card-store.js');
-  const { NeedAuditFrameStore } = await import('./domains/projects/need-audit-frame-store.js');
-  const externalProjectStore = new ExternalProjectStore(redis);
-  const intentCardStore = new IntentCardStore();
-  const needAuditFrameStore = new NeedAuditFrameStore();
-  const { ResolutionStore } = await import('./domains/projects/resolution-store.js');
-  const { SliceStore } = await import('./domains/projects/slice-store.js');
-  const { RefluxPatternStore } = await import('./domains/projects/reflux-pattern-store.js');
-  const resolutionStore = new ResolutionStore();
-  const sliceStore = new SliceStore();
-  const refluxPatternStore = new RefluxPatternStore();
-  await app.register(externalProjectRoutes, { externalProjectStore, needAuditFrameStore, backlogStore });
-  await app.register(intentCardRoutes, { externalProjectStore, intentCardStore });
-  await app.register(resolutionRoutes, { externalProjectStore, resolutionStore });
-  await app.register(sliceRoutes, { externalProjectStore, sliceStore });
-  await app.register(refluxRoutes, { externalProjectStore, refluxPatternStore });
   await app.register(executionDigestRoutes, { executionDigestStore });
   if (workflowSopStore) {
     await app.register(workflowSopRoutes, { workflowSopStore, backlogStore });

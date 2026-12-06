@@ -129,15 +129,7 @@
     "c1": "猫猫球",
     "c2": "通知与推送",
     "c3": "运维",
-    "c4": "猫猫球",
-    "e0": "需求追踪",
-    "e1": "治理健康度",
-    "e2": "功能列表",
-    "e3": "派遣进展",
-    "e4": "風險預警",
-    "e5": "澄清队列",
-    "e6": "切片計劃",
-    "e7": "经验回流"
+    "c4": "猫猫球"
   },
   "v2f": {
     "pluginManagedHint": "启用或停用此工具，请前往插件集成。",
@@ -289,8 +281,6 @@
       "w135": "已批准",
       "w136": "任务进度",
       "w137": "导入 Backlog",
-      "w138": "Stage 0: Frame — 六问定位",
-      "w139": "需求审计",
       "w140": "召回记录",
       "w141": "近",
       "w142": "召回统计",
@@ -457,37 +447,8 @@
       "w303": "全部关闭",
       "w304": "篇，新增",
       "w305": "篇，去重",
-      "w306": "Intent Cards",
-      "w307": "untriaged",
-      "w308": "+ 新建 Intent Card",
-      "w309": "甲方原文",
-      "w310": "Intent Card",
-      "w311": "Source",
-      "w312": "Triage",
-      "w313": "未评估",
-      "w314": "Cards",
-      "w315": "Build Now",
-      "w316": "Unresolved",
-      "w317": "需要确认",
-      "w318": "Triage Distribution",
-      "w319": "Source Tag Distribution",
-      "w320": "文档覆盖率",
-      "w321": "过期待确认",
-      "w322": "暂无功能",
-      "w323": "blocked",
-      "w324": "風險預警",
-      "w325": "运行风险检测",
-      "w326": "澄清队列",
-      "w327": "回答 / 驳回",
-      "w328": "切片計劃",
-      "w329": "Add Slice",
       "w330": "编辑",
-      "w331": "经验回流",
-      "w332": "Capture Insight",
       "w333": "HEX",
-      "w334": "Triage 评估",
-      "w335": "Size Band",
-      "w336": "保存评估",
       "w337": "禁用",
       "w338": "搜索能力...",
       "w339": "Claude",
@@ -1267,17 +1228,6 @@
       "conclude": "生成结论"
     },
     "terms": {
-      "w001": "Actor",
-      "w002": "Context",
-      "w003": "Goal",
-      "w004": "Object State",
-      "w005": "Success Signal",
-      "w006": "Non-goal",
-      "w007": "Build Now",
-      "w008": "Clarify First",
-      "w009": "Validate First",
-      "w010": "Challenge",
-      "w011": "Later",
       "w012": "Custom Terms",
       "w013": "Dictionary",
       "w014": "Language",
@@ -1349,9 +1299,6 @@
       "loading": "加载中...",
       "untitled": "未命名对话",
       "restore": "恢复"
-    },
-    "mission": {
-      "importProject": "+ 导入项目"
     }
   },
   "v2h": {
@@ -1385,10 +1332,6 @@
     },
     "dialog": {
       "processing": "处理中…",
-      "importing": "导入中...",
-      "importTitle": "导入项目",
-      "importNamePlaceholder": "e.g. studio-flow",
-      "importPathPlaceholder": "/home/user/projects/studio-flow",
       "forceTitle": "强制重置这个对话？",
       "forceDoes": "会做什么：",
       "forceDoesText": "取消这个对话里所有正在运行的猫，清掉卡住的“正在回复中”。",
@@ -2952,8 +2895,7 @@
     "detail": {
       "keepCurrent": "保持现状",
       "changeHistory": "更改历史",
-      "versionSource": "版本来源",
-      "goal": "目标"
+      "versionSource": "版本来源"
     },
     "load": {
       "loading": "正在读取能力进化记录…",
@@ -3416,8 +3358,7 @@
     "openThread": "打开对话",
     "sync": "同步",
     "closed": "已关闭",
-    "resolved": "已解决",
-    "evidence": "证据"
+    "resolved": "已解决"
   },
   "player": {
     "pause": "暂停",
@@ -4197,37 +4138,6 @@
     },
     "port": "端口",
     "overwrite": "仍然覆盖",
-    "actor": "使用者",
-    "contextTrigger": "场景与触发",
-    "objectState": "对象与状态",
-    "successSignal": "成功信号",
-    "sourceDetail": "来源详情",
-    "decisionOwner": "决策人",
-    "confidence": "置信度",
-    "originalText": "原始需求",
-    "triage": "分诊",
-    "clarity": "清晰度",
-    "necessity": "必要性",
-    "coupling": "耦合度",
-    "sizeBand": "规模",
-    "category": "类别",
-    "methodology": "方法",
-    "risk_pattern": "风险模式",
-    "resolution_strategy": "解决策略",
-    "insight": "经验",
-    "clarification": "澄清",
-    "answer": "回答",
-    "escalate": "升级",
-    "editSlice": "更新切片",
-    "newSlice": "新建切片",
-    "workflow": "流程",
-    "verifiableOutcome": "可验证结果",
-    "cardIds": "需求卡",
-    "sliceType": "切片类型",
-    "learning": "探索",
-    "value": "价值",
-    "hardening": "加固",
-    "delivered": "已交付",
     "depth": "深度",
     "raw": "原文",
     "limit": "条数"
@@ -4737,11 +4647,7 @@
   },
   "hub": {
     "importProject": {
-      "description": "描述",
-      "placeholder": "项目名称",
-      "projectPath": "项目路径",
-      "backlogPath": "Backlog 路径",
-      "descriptionPlaceholder": "简要描述"
+      "description": "描述"
     },
     "detail": {
       "reason": "理由",
@@ -4780,17 +4686,6 @@
       "value": "宪宪 @opus",
       "ok": "提交建议"
     },
-    "requirement": {
-      "title": "需求审计 · 六个定位问题",
-      "audience": "给谁用",
-      "problem": "解决什么问题",
-      "currentApproach": "现在怎么做",
-      "urgency": "为什么现在做",
-      "successCriteria": "怎么算做成",
-      "exclusions": "不做什么"
-    },
-    "newIntent": "新建需求卡",
-    "recordLesson": "记录一条经验",
     "importBacklogDialog": {
       "title": "从文档导入活跃 Feature？",
       "text": "会读取  docs/ROADMAP.md  和  docs/features/ ，把还没登记的活跃 Feature 加到 Backlog。已有的不会重复。"
