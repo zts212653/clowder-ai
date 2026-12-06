@@ -294,6 +294,11 @@ export function CollectiveV1Workspace({
                 key={active.session.sessionId}
                 bindings={active.bindings}
                 busy={busy}
+                onOpenLocalWorks={
+                  showHostNav && hostOrigin
+                    ? () => window.parent.postMessage({ type: 'collective:v1-open-local-works' }, hostOrigin)
+                    : undefined
+                }
                 send={(value) => execute(() => api.change(active.session.sessionId, 'messages', 'POST', value))}
               />
             )}

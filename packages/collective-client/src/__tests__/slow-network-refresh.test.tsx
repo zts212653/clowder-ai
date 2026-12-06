@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { CollectiveV1Session } from '@cat-cafe/shared';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,6 +21,16 @@ const { meta, me, collective } = ready;
 if (!meta || !me || !collective) throw new Error('Authenticated fixture required');
 const coordinates = { serviceInstanceId: meta.serviceInstanceId, collectiveId: collective.collectiveId };
 const projection = { ...coordinates, works: [], roadmaps: [], votes: [], bindingVotes: [], decisions: [] };
+const v1Session = {
+  sessionId: 'session_fixture',
+  collectiveId: collective.collectiveId,
+  title: '双端验收',
+  createdByHumanId: me.human.humanId,
+  createdAt: '2026-12-06T00:00:00.000Z',
+  status: 'active',
+  memberHumanIds: [me.human.humanId],
+  collapsedByHumanIds: [],
+} satisfies CollectiveV1Session;
 const responses: Record<string, unknown> = {
   '/api/meta': { ...meta, capabilities: { channels: 1, sessionsV1: 1 } },
   '/api/auth/providers': { providers: [] },
@@ -31,7 +42,15 @@ const responses: Record<string, unknown> = {
   '/api/channels': { ...coordinates, channels: [] },
   '/api/artifacts/list': { artifacts: [] },
   '/api/pairing-intents': { ...coordinates, intentId: 'intent_12345678', nonce: 'fixture-nonce' },
-  '/api/v1/sessions': { sessions: [], members: [], humanId: me.human.humanId },
+  '/api/v1/sessions': { sessions: [v1Session], members: [], humanId: me.human.humanId },
+  '/api/v1/sessions/session_fixture': {
+    session: v1Session,
+    humanId: me.human.humanId,
+    messages: [],
+    bindings: [],
+    approvals: [],
+    localCats: [],
+  },
   '/api/fixture-write': { saved: true },
   '/api/collaboration/materials/list': { items: [], pendingCount: 0, unavailable: [] },
   '/api/artifacts/management/read': {
@@ -279,4 +298,37 @@ it('clears the visible v1 pairing notice when the trusted Host confirms pairing'
   await confirm(hostOrigin);
   expect(pairButton()).toBeUndefined();
   expect(container.textContent).not.toContain(PAIRING_PENDING_NOTICE);
+});
+
+it('opens local works from the v1 composer only after the trusted Host is ready', async () => {
+  const postMessage = vi.fn();
+  const parent = { postMessage } as unknown as Window;
+  const hostOrigin = 'https://cafe.test';
+  vi.spyOn(window, 'parent', 'get').mockReturnValue(parent);
+  history.replaceState(null, '', `/?view=v1&collectiveId=${collective.collectiveId}&hostOrigin=${hostOrigin}`);
+  await act(async () => root.render(<CollectiveClient />));
+  await advance(1_000);
+
+  const tools = container.querySelector('[data-slot-page="chat.composer.tools"]');
+  expect(tools, container.textContent ?? '').not.toBeNull();
+  const localWorks = () =>
+    [...(tools?.querySelectorAll('button') ?? [])].find((button) =>
+      button.textContent?.includes('从「我的 Café」发回作品'),
+    );
+  const showHostNavigation = async (origin: string) => {
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', { origin, source: parent, data: { type: 'collective:v1-slot-ready' } }),
+      );
+    });
+  };
+
+  expect(localWorks()).toBeUndefined();
+  await showHostNavigation('https://untrusted.test');
+  expect(localWorks()).toBeUndefined();
+  await showHostNavigation(hostOrigin);
+  expect(localWorks()).toBeDefined();
+  expect(tools?.querySelector('summary [aria-hidden="true"]')?.textContent).toBe('@');
+  await act(async () => localWorks()?.click());
+  expect(postMessage).toHaveBeenLastCalledWith({ type: 'collective:v1-open-local-works' }, hostOrigin);
 });

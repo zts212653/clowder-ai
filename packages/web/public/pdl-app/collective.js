@@ -106,6 +106,11 @@ function bindCollective() {
       typeof message !== 'object'
     )
       return;
+    if (message.type === 'collective:v1-open-local-works') {
+      // The rail action keeps the Host's normal checks for leaving a view.
+      document.querySelector('[data-entry="cafe"][data-from="rail.mark"]')?.click();
+      return;
+    }
     const value = window.collectiveFrameProjection(message);
     if (value?.type === 'collective:v1-sessions') {
       state.index = value;

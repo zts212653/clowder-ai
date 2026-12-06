@@ -4527,6 +4527,7 @@ describe('unmodified runtime and project chat bindings', () => {
         await w.__settled();
         expect(client).toHaveBeenCalledWith(pluginId, { hostOrigin: 'https://pdl.test' });
         const frame = w.document.querySelector(`iframe[data-frame-key="${key}"]`);
+        w.collectiveFrameProjection = collectiveFrameProjection;
         const sandbox = frame.getAttribute('sandbox').split(' ');
         if (source === 'srcdoc') {
           expect(frame.getAttribute('srcdoc')).toContain('Embedded content');
@@ -4538,7 +4539,6 @@ describe('unmodified runtime and project chat bindings', () => {
           if (theme === 'pkg:v2' && popups) {
             const nav = () => w.document.querySelector('.collective-v1-pdl-nav');
             expect(nav()?.textContent).toContain('登录 Collective 后显示协作会话。');
-            w.collectiveFrameProjection = collectiveFrameProjection;
             const publish = (data: unknown) =>
               w.dispatchEvent(
                 new w.MessageEvent('message', {
@@ -4589,7 +4589,18 @@ describe('unmodified runtime and project chat bindings', () => {
           }
 
           if (popups) {
-            w.eval("go('home')");
+            const openLocalWorks = (origin: string, source: MessageEventSource | null) =>
+              w.dispatchEvent(
+                new w.MessageEvent('message', { origin, source, data: { type: 'collective:v1-open-local-works' } }),
+              );
+            openLocalWorks('https://other.test', frame.contentWindow);
+            openLocalWorks('https://plugin.test', null);
+            expect(w.eval('collectiveActive()')).toBe(true);
+            openLocalWorks('https://plugin.test', frame.contentWindow);
+            await w.__settled();
+            expect(w.eval('collectiveActive()')).toBe(false);
+            expect(w.eval('space()')).toBe('cafe');
+            expect(returnWork).not.toHaveBeenCalled();
             await w.eval("A.workOpen({id:'work-one'})");
             await w.__settled();
             if (theme === 'pkg:v2') {

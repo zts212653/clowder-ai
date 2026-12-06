@@ -208,9 +208,29 @@
 }
 .collective-v1-composer-tools {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 4px;
+}
+.collective-v1-composer-tools .collective-v1-local-works {
+  margin-inline-end: auto;
+  border: 1px solid var(--v1-line);
+}
+.collective-v1-composer-tools summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.collective-v1-route-avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 50%;
+  background: var(--v1-ink);
+  color: var(--v1-paper);
+  font-size: 11px;
 }
 .collective-v1-recipients {
   position: absolute;

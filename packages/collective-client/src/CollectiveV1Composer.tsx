@@ -4,10 +4,12 @@ import { useState } from 'react';
 export function CollectiveV1Composer({
   bindings,
   busy,
+  onOpenLocalWorks,
   send,
 }: {
   readonly bindings: CollectiveV1SessionDetail['bindings'];
   readonly busy: boolean;
+  readonly onOpenLocalWorks?: () => void;
   readonly send: (value: {
     text: string;
     mentions: string[];
@@ -48,8 +50,19 @@ export function CollectiveV1Composer({
         onChange={(event) => setDraft(event.target.value)}
       />
       <div className="collective-v1-composer-tools" data-slot-page="chat.composer.tools">
+        {onOpenLocalWorks && (
+          <button type="button" className="collective-v1-local-works" onClick={onOpenLocalWorks}>
+            + 从「我的 Café」发回作品
+          </button>
+        )}
         <details>
-          <summary>发给 {targets.length ? targets.length + ' 只猫' : '谁'} ⌄</summary>
+          <summary>
+            发给
+            <span className="collective-v1-route-avatar" aria-hidden="true">
+              @
+            </span>
+            {targets.length ? targets.length + ' 只猫' : '谁'} ⌄
+          </summary>
           <div className="collective-v1-recipients">
             {bindings.length ? (
               bindings.map((binding) => (
