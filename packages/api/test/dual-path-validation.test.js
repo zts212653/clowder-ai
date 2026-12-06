@@ -182,8 +182,7 @@ describe('Dual-path validation: AssembleBridge + HookPipeline', () => {
       assert.ok(firedIds.includes(id), `${id} should fire`);
     }
 
-    // D12 activity summaries and D20 automatic Signal articles are retired.
-    assert.equal(result.events.length, 22, `Expected 22 per-turn events, got ${result.events.length}`);
+    assert.equal(result.events.length, 21, `Expected 21 per-turn events, got ${result.events.length}`);
     assert.ok(
       result.events.some((event) => event.hookId === 'D21'),
       'D21 session mailbox remains registered',

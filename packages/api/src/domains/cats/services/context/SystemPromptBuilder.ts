@@ -5,13 +5,7 @@
  * 纯函数，无副作用。读取 catRegistry 生成身份上下文。
  */
 
-import type {
-  CatConfig,
-  CatId,
-  CompiledPackBlocks,
-  CrossThreadCoordination,
-  WorldContextEnvelope,
-} from '@cat-cafe/shared';
+import type { CatConfig, CatId, CompiledPackBlocks, CrossThreadCoordination } from '@cat-cafe/shared';
 import { catRegistry, collectRosterFamilyLabels, formatRosterLabel, resolveMemberIdentity } from '@cat-cafe/shared';
 import { getDossierL0Pronouns, loadDossierProfiles } from '@cat-cafe/shared/dossier';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
@@ -168,11 +162,6 @@ export interface InvocationContext {
    * Populated from SqliteEvidenceStore.queryAlwaysOn() at bootstrap time.
    */
   alwaysOnDocs?: readonly { anchor: string; title: string; summary: string }[];
-  /**
-   * F093: World context envelope for world-building mode.
-   * When present, injects world state (characters, scene, canon) into the prompt.
-   */
-  worldContext?: WorldContextEnvelope;
   /**
    * F229: Concierge thread marker.
    * When 'concierge', ConciergePromptSection is injected into the invocation context.

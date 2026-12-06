@@ -116,34 +116,6 @@ export class D17Resolver implements HookResolver {
 }
 
 // ---------------------------------------------------------------------------
-// D18 — 世界上下文 (World Context)
-// Pre-flattened by ContextAssembler into WorldContextInput.
-// ---------------------------------------------------------------------------
-
-export class D18Resolver implements HookResolver {
-  resolve(input: AssemblerInput): ResolveResult {
-    if (!input.worldContext) {
-      return skip('no_world_context', 'No world context envelope');
-    }
-    const wc = input.worldContext;
-    return {
-      status: 'fired',
-      vars: {
-        WORLD_NAME: wc.worldName,
-        WORLD_STATUS: wc.worldStatus,
-        CONSTITUTION_LINE: wc.constitutionLine,
-        SCENE_NAME: wc.sceneName,
-        SCENE_STATUS: wc.sceneStatus,
-        CHARACTERS_BLOCK: wc.charactersBlock,
-        CANON_BLOCK: wc.canonBlock,
-        RECENT_EVENTS_BLOCK: wc.recentEventsBlock,
-        CARE_HINT_LINE: wc.careHintLine,
-      },
-    };
-  }
-}
-
-// ---------------------------------------------------------------------------
 // D19 — Constitutional 知識 (Always-On Docs)
 // Pre-formatted by ContextAssembler into alwaysOnDocsBlock.
 // ---------------------------------------------------------------------------

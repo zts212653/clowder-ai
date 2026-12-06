@@ -127,7 +127,6 @@ describe('Transport boundary + L0 equivalence', () => {
         bootcampMemberCount: null,
         guidePromptLines: null,
         conciergeLines: null,
-        worldContext: null,
         alwaysOnDocsBlock: null,
         a2aBallCheckContent: null,
         handoffDecisionTreeContent: null,

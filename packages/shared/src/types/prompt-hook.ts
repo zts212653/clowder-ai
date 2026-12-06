@@ -325,8 +325,7 @@ export interface AssemblerInput {
   guidePromptLines: string | null;
   conciergeLines: readonly string[] | null;
 
-  // --- World / Knowledge ---
-  worldContext: WorldContextInput | null;
+  // --- Knowledge ---
   alwaysOnDocsBlock: string | null;
 
   // --- Pre-loaded template content (for D8/D21 which use file loading) ---
@@ -335,17 +334,4 @@ export interface AssemblerInput {
 
   // --- Co-creator mention (for D21 template {{CC_MENTION}}) ---
   coCreatorFirstMention: string;
-}
-
-/** Flattened world context for D18 resolver. */
-export interface WorldContextInput {
-  worldName: string;
-  worldStatus: string;
-  constitutionLine: string;
-  sceneName: string;
-  sceneStatus: string;
-  charactersBlock: string;
-  canonBlock: string;
-  recentEventsBlock: string;
-  careHintLine: string;
 }

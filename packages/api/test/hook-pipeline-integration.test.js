@@ -78,7 +78,6 @@ function makeRichInput(overrides = {}) {
     bootcampMemberCount: null,
     guidePromptLines: null,
     conciergeLines: null,
-    worldContext: null,
     alwaysOnDocsBlock: null,
     a2aBallCheckContent: '## A2A Ball Check\nBall ownership rules...',
     handoffDecisionTreeContent: null,
@@ -113,7 +112,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const templatesDir = join(root, 'assets', 'prompt-templates');
     registry = new registryMod.HookRegistry(hooksDir, templatesDir);
     const manifests = registry.scan();
-    assert.equal(manifests.length, 44, `Expected 44 hooks, got ${manifests.length}`);
+    assert.equal(manifests.length, 43, `Expected 43 hooks, got ${manifests.length}`);
   });
 
   it('retired recent-speaker injection has no hook, resolver or fallback output', () => {
@@ -174,8 +173,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const input = makeRichInput();
     const result = pipeline.executeStage('per-turn', input);
 
-    // D12 and D20 are retired; the 22 remaining hooks produce trace events.
-    assert.equal(result.events.length, 22, `Expected 22 events, got ${result.events.length}`);
+    assert.equal(result.events.length, 21, `Expected 21 events, got ${result.events.length}`);
 
     const firedIds = result.events.filter((e) => e.status === 'fired').map((e) => e.hookId);
 

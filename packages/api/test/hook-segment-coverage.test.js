@@ -5,7 +5,7 @@
  * - **Segment coverage**: every expected S/D-prefix hook produces non-empty
  *   content (catches silent drops during refactoring)
  * - Specific segment content from known hooks (identity, mentions, governance)
- * - Correct hook event counts matching the 44-hook manifest catalog
+ * - Correct hook event counts matching the 43-hook manifest catalog
  * - S-prefix scope filtering (L/B/C hooks executed but not in output)
  * - D-prefix scope filtering (R/N hooks executed but not in output)
  * - Trace capture drains correctly (no stale buffer)
@@ -293,10 +293,10 @@ describe('Hook segment coverage (AC-P2-14)', () => {
       mcpAvailable: true,
       a2aEnabled: true,
     });
-    assert.equal(trace.events.length, 22, `Expected 22 per-turn events, got ${trace.events.length}`);
+    assert.equal(trace.events.length, 21, `Expected 21 per-turn events, got ${trace.events.length}`);
     const expectedIds = [
       ...Array.from({ length: 19 }, (_, i) => i + 1)
-        .filter((id) => id !== 12)
+        .filter((id) => id !== 12 && id !== 18)
         .map((id) => `D${id}`),
       'D21',
       'R1',

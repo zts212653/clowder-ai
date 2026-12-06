@@ -57,7 +57,6 @@ function makeInput(overrides = {}) {
     bootcampMemberCount: null,
     guidePromptLines: null,
     conciergeLines: null,
-    worldContext: null,
     alwaysOnDocsBlock: null,
     a2aBallCheckContent: null,
     handoffDecisionTreeContent: null,

@@ -45,13 +45,6 @@ export const ENV_DEFINITIONS_8: readonly EnvDefinition[] = [
     sensitive: false,
   },
   {
-    name: 'WORLD_DB',
-    defaultValue: '{repoRoot}/world.sqlite',
-    description: 'F093 World Engine SQLite 数据库路径',
-    category: 'evidence',
-    sensitive: false,
-  },
-  {
     name: 'TASK_OUTCOME_DB',
     defaultValue: '{repoRoot}/task-outcome-episodes.sqlite',
     description: 'F192 Phase G Task Outcome Episode SQLite 数据库路径',

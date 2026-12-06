@@ -3,35 +3,6 @@
  * 导出所有类型定义
  */
 
-// F093 World Engine types (re-exported from schemas for convenience)
-export type {
-  CanonPromotionRecord,
-  CanonStatus,
-  CanonSummaryEntry,
-  CareLoopHint,
-  CharacterCoreIdentity,
-  CharacterGrowthState,
-  CharacterInnerDrive,
-  CharacterMaskOverlay,
-  CharacterRecord,
-  CharacterRelationshipTension,
-  CharacterVoiceAndImage,
-  JsonPatchOperation,
-  RelationshipBond,
-  SceneRecord,
-  SceneStatus,
-  WorldAction,
-  WorldActionEnvelope,
-  WorldActorKind,
-  WorldActorRef,
-  WorldContextEnvelope,
-  WorldEventEntry,
-  WorldEventType,
-  WorldMode,
-  WorldRecallResult,
-  WorldRecord,
-  WorldStatus,
-} from '../schemas/world.js';
 // A2A Protocol types (F050 Phase 3)
 export type {
   A2AAgentCard,
@@ -1450,7 +1421,6 @@ export type {
   TraceEventSkipped,
   TraceEventSummary,
   TransparencyTier,
-  WorldContextInput,
 } from './prompt-hook.js';
 // Proposal types (F128 Cat Thread Proposal)
 export type {

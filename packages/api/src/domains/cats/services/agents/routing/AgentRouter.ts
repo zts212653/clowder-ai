@@ -532,10 +532,6 @@ export interface AgentRouterOptions {
   guideSessionStore?: import('../../../../guides/GuideSessionRepository.js').IGuideSessionStore;
   /** F155 B-6: Dismiss tracker for guide offer suppression */
   dismissTracker?: import('../../../../guides/GuideDismissTracker.js').IGuideDismissTracker;
-  /** F093: World context provider for world-building mode */
-  worldContextProvider?: import('../../../../world/WorldContextProvider.js').WorldContextProvider;
-  /** F093: World store for thread→world lookup */
-  worldStore?: import('../../../../world/interfaces.js').IWorldStore;
   /** F233 Phase B (B2): ball-custody ingest（注入 route deps 供旁路写球权事件，fail-open） */
   ballCustody?: import('../../../../ball-custody/BallCustodyIngest.js').IBallCustodyIngest;
   /** F167 Phase T: read-only turn-custody projection consumed by the structured stop gate. */
@@ -640,9 +636,6 @@ export class AgentRouter {
   private guideSessionStore?: import('../../../../guides/GuideSessionRepository.js').IGuideSessionStore;
   /** F155 B-6 */
   private dismissTracker?: import('../../../../guides/GuideDismissTracker.js').IGuideDismissTracker;
-  /** F093 */
-  private worldContextProvider?: import('../../../../world/WorldContextProvider.js').WorldContextProvider;
-  private worldStore?: import('../../../../world/interfaces.js').IWorldStore;
   private ballCustody?: import('../../../../ball-custody/BallCustodyIngest.js').IBallCustodyIngest;
   private turnCustodyProjectionService?: import('../../../../ball-custody/TurnCustodyProjectionService.js').TurnCustodyProjectionService;
   /** F222 */
@@ -750,8 +743,6 @@ export class AgentRouter {
     this.skillLoadEventLog = options.skillLoadEventLog;
     this.guideSessionStore = options.guideSessionStore;
     this.dismissTracker = options.dismissTracker;
-    this.worldContextProvider = options.worldContextProvider;
-    this.worldStore = options.worldStore;
     this.ballCustody = options.ballCustody;
     this.turnCustodyProjectionService = options.turnCustodyProjectionService;
     this.frustrationIssueStore = options.frustrationIssueStore;
@@ -1540,8 +1531,6 @@ export class AgentRouter {
       ...(this.toolUsageCounter ? { toolUsageCounter: this.toolUsageCounter } : {}),
       ...(this.toolEventLog ? { toolEventLog: this.toolEventLog } : {}),
       ...(this.skillLoadEventLog ? { skillLoadEventLog: this.skillLoadEventLog } : {}),
-      ...(this.worldContextProvider ? { worldContextProvider: this.worldContextProvider } : {}),
-      ...(this.worldStore ? { worldStore: this.worldStore } : {}),
       ...(this.frustrationIssueStore ? { frustrationIssueStore: this.frustrationIssueStore } : {}),
       ...(this.ballCustody ? { ballCustody: this.ballCustody } : {}),
       ...(this.turnCustodyProjectionService ? { turnCustodyProjectionService: this.turnCustodyProjectionService } : {}),

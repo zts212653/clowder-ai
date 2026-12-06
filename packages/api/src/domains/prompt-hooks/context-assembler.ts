@@ -20,8 +20,6 @@ import type {
   CompiledPackBlocks,
   DirectMessageInfo,
   TeammateSnapshot,
-  WorldContextEnvelope,
-  WorldContextInput,
 } from '@cat-cafe/shared';
 import { catRegistry } from '@cat-cafe/shared';
 import { getCatModel } from '../../config/cat-models.js';
@@ -104,48 +102,6 @@ function resolveDirectMessage(
 }
 
 // ---------------------------------------------------------------------------
-// World context flattening
-// ---------------------------------------------------------------------------
-
-function flattenWorldContext(wc: WorldContextEnvelope): WorldContextInput {
-  const constitutionLine = wc.world.constitution ? `Constitution: ${wc.world.constitution}` : '';
-  const charactersBlock =
-    wc.characters.length > 0
-      ? [
-          'Characters:',
-          ...wc.characters.map((ch) => {
-            const identity = ch.coreIdentity?.name ?? ch.characterId;
-            const drive = ch.innerDrive?.motivation ? ` — ${ch.innerDrive.motivation}` : '';
-            return `- ${identity}${drive}`;
-          }),
-        ].join('\n')
-      : '';
-  const canonBlock =
-    wc.canonSummary.length > 0
-      ? ['Established canon:', ...wc.canonSummary.map((cs) => `- ${cs.summary}`)].join('\n')
-      : '';
-  const eventsBlock =
-    wc.recentEvents.length > 0
-      ? [
-          `Recent events (${wc.recentEvents.length}):`,
-          ...wc.recentEvents.slice(-5).map((ev) => `- [${ev.type}] ${JSON.stringify(ev.payload)}`),
-        ].join('\n')
-      : '';
-  const careHintLine = wc.careLoopHint ? `Care hint: ${wc.careLoopHint.trigger} → ${wc.careLoopHint.suggestion}` : '';
-  return {
-    worldName: wc.world.name,
-    worldStatus: wc.world.status,
-    constitutionLine,
-    sceneName: wc.scene.name,
-    sceneStatus: wc.scene.status,
-    charactersBlock,
-    canonBlock,
-    recentEventsBlock: eventsBlock,
-    careHintLine,
-  };
-}
-
-// ---------------------------------------------------------------------------
 // Teammates resolution
 // ---------------------------------------------------------------------------
 
@@ -190,7 +146,6 @@ function extractPackBlocks(blocks: CompiledPackBlocks | null | undefined) {
 
 export {
   extractPackBlocks,
-  flattenWorldContext,
   formatAlwaysOnDocs,
   formatHandleFreeLabel,
   resolveDirectMessage,

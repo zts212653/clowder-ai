@@ -607,7 +607,6 @@ import {
   workspaceEditRoutes,
   workspaceGitRoutes,
   workspaceRoutes,
-  worldRoutes,
 } from './routes/index.js';
 import { knowledgeFeedRoutes } from './routes/knowledge-feed.js';
 import { createLiveTaskAuthority } from './routes/live-task-authority.js';
@@ -2746,18 +2745,6 @@ async function initializeApi(
     dailyTimer.unref();
   }
 
-  // F093: World Engine — runtime store + coordinator + context provider
-  const { SqliteWorldStore } = await import('./domains/world/SqliteWorldStore.js');
-  const { WorldRuntimeCoordinator } = await import('./domains/world/WorldRuntimeCoordinator.js');
-  const { WorldContextProvider } = await import('./domains/world/WorldContextProvider.js');
-  const { WorldKnowledgeAdapter } = await import('./domains/world/WorldKnowledgeAdapter.js');
-  const worldDbPath = process.env.WORLD_DB ?? resolve(repoRoot, 'world.sqlite');
-  const worldStore = new SqliteWorldStore(worldDbPath);
-  await worldStore.initialize();
-  const worldCoordinator = new WorldRuntimeCoordinator(worldStore);
-  const worldKnowledgeAdapter = new WorldKnowledgeAdapter(memoryServices.evidenceStore);
-  const worldContextProvider = new WorldContextProvider(worldStore, worldKnowledgeAdapter);
-
   // F229: Concierge runtime state store — created before AgentRouter.
   const { RedisConciergeConfigStore: _RCCSEarly, MemoryConciergeConfigStore: _MCCSEarly } = await import(
     './domains/concierge/ConciergeConfigStore.js'
@@ -3185,8 +3172,6 @@ async function initializeApi(
     ...(skillLoadEventLog ? { skillLoadEventLog } : {}),
     guideSessionStore,
     dismissTracker,
-    worldContextProvider,
-    worldStore,
     ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
     turnCustodyProjectionService,
     frustrationIssueStore,
@@ -7282,9 +7267,6 @@ async function initializeApi(
           })
         : null,
   });
-
-  // F093: World Engine — routes (store + coordinator initialized above, before AgentRouter)
-  await app.register(worldRoutes, { worldStore, coordinator: worldCoordinator });
 
   await app.register(backlogRoutes, { backlogStore, threadStore, messageStore });
 

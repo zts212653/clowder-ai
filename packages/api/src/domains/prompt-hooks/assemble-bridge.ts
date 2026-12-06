@@ -27,7 +27,6 @@ import { buildConversationDutyPromptLines } from '../concierge/conversation-duty
 import { buildGuidePromptLines } from '../guides/GuidePromptSection.js';
 import {
   extractPackBlocks,
-  flattenWorldContext,
   formatAlwaysOnDocs,
   formatHandleFreeLabel,
   PROVIDER_LABELS,
@@ -140,7 +139,6 @@ export function assembleForSession(catId: CatId, options?: StaticIdentityOptions
     bootcampMemberCount: null,
     guidePromptLines: null,
     conciergeLines: null,
-    worldContext: null,
     alwaysOnDocsBlock: null,
     a2aBallCheckContent: null,
     handoffDecisionTreeContent: null,
@@ -217,7 +215,6 @@ export function assembleForTurn(context: InvocationContext): AssemblerInput {
       ? buildGuidePromptLines(context.guideCandidate, context.threadId).join('\n')
       : null,
     conciergeLines: buildConversationDutyPromptLines(context),
-    worldContext: context.worldContext ? flattenWorldContext(context.worldContext) : null,
     alwaysOnDocsBlock:
       context.alwaysOnDocs && context.alwaysOnDocs.length > 0 ? formatAlwaysOnDocs(context.alwaysOnDocs) : null,
     a2aBallCheckContent: shouldA2A ? loadA2aBallCheck() || null : null,

@@ -243,7 +243,6 @@ const TEMPLATE_FILES: Record<string, { base: string; local: string }> = {
   S11: { base: 's11-pack-defaults.md', local: '' },
   S12: { base: 's12-world-driver.md', local: '' },
   D17: { base: 'd17-guide-candidate.md', local: '' },
-  D18: { base: 'd18-world-context.md', local: '' },
   D19: { base: 'd19-constitutional-knowledge.md', local: '' },
 };
 
