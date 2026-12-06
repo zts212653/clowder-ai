@@ -49,6 +49,12 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   );
   source('domains/cats/services/agents/providers/acp/dsh/dsh-member-launch.ts', 'export const launch = {};');
   source('domains/cats/services/agents/providers/ClaudeSdkAgentService.ts', 'export class ClaudeSdkAgentService {}');
+  source('domains/cats/services/agents/providers/claude-sdk-launch.ts', 'export const launch = {};');
+  source('domains/cats/services/agents/providers/CodexAppServerHostPool.ts', 'export class CodexAppServerHostPool {}');
+  source(
+    'infrastructure/old-pool.ts',
+    "await import('../domains/cats/services/agents/providers/CodexUnixWebSocketSession.js');",
+  );
   const retiredPty = 'domains/cats/services/agents/providers/pty';
   source(`${retiredPty}/pty-utils.ts`, 'export const restored = {};');
   const cli = join(root, 'packages/api/scripts/migrated-smoke.mjs');
@@ -59,7 +65,10 @@ test('rejects new legacy Provider imports from host entry points and a restored 
   writeFileSync(retiredPackage, '{}');
   const violations = findLegacyProviderImports(root);
   assert.ok(violations.includes(`packages/api/src/${retiredPty}`));
-  assert.equal(violations.length, 15);
+  assert.equal(violations.length, 18);
+  assert.ok(violations.some((line) => /providers[/\\]claude-sdk-launch\.ts$/.test(line)));
+  assert.ok(violations.some((line) => /providers[/\\]CodexAppServerHostPool\.ts$/.test(line)));
+  assert.ok(violations.some((line) => /old-pool.ts references .*CodexUnixWebSocketSession/.test(line)));
   assert.ok(violations.some((line) => /index.ts references .*CodexAgentService/.test(line)));
   assert.ok(violations.some((line) => /probe.ts references .*OpenCodeAgentService/.test(line)));
   assert.ok(violations.some((line) => /url-probe.ts references .*ClaudeAgentService/.test(line)));

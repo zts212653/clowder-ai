@@ -66,8 +66,17 @@ const existingNativeLaunchModules = new Set([
   'verified-native-session-behavior.ts',
 ]);
 const retiredWorker = 'domains/plugin/agent-access';
-const retiredModule =
-  /(?:^|\/)(?:Claude(?:Sdk)?AgentService|Claude(?:BgCarrier|InteractivePtyCarrier)Service|CodexAgentService|AgyNativeAgentService|KimiAgentService|OpenCodeAgentService|CatAgentService|PiAgentService|ICodeAgentService|agy-native-invocation|dsh-member-(?:invocation|launch|plugin))\.[cm]?[jt]sx?$/;
+const retiredModule = new RegExp(
+  String.raw`(?:^|/)(?:${[
+    'Claude(?:Sdk)?AgentService|Claude(?:BgCarrier|InteractivePtyCarrier)Service',
+    'CodexAgentService|AgyNativeAgentService|KimiAgentService|OpenCodeAgentService',
+    'CatAgentService|PiAgentService|ICodeAgentService|agy-native-invocation|dsh-member-(?:invocation|launch|plugin)',
+    'claude-(?:sdk-(?:launch|query)|scoped-native)',
+    'CodexAppServerHost(?:Pool|Attachment|Connections|Lease|Retirement)|CodexUnixWebSocketSession|CodexSessionHostAcquisition',
+    'codex-app-server-(?:control-options|host-(?:metrics|pool-deps)|pool-registry)|codex-host-auth-identity',
+    'acp-permission-policy',
+  ].join('|')})\.[cm]?[jt]sx?$`,
+);
 
 export function findLegacyProviderImports(repoRoot) {
   const source = join(repoRoot, apiSource);
