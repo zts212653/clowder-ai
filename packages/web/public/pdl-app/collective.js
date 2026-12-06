@@ -6,7 +6,7 @@ function collectiveActive() {
 
 function bindCollective() {
   const ownerPath = '/api/plugins/official.collective-connector/v1/';
-  let currentIndex;
+  const state = pdlTrack({ index: null }, 'collectiveV1');
   let indexedFrame;
   let currentWork;
   let returnForm;
@@ -24,6 +24,7 @@ function bindCollective() {
     return collectiveActive() ? 'collective-v1-active' : '';
   });
   PDL_COMPONENTS.collectiveNav = function () {
+    const currentIndex = state.index;
     const rows = currentIndex?.sessions || [];
     const groups = [
       [
@@ -110,7 +111,7 @@ function bindCollective() {
       return;
     const value = window.collectiveFrameProjection(message);
     if (value?.type === 'collective:v1-sessions') {
-      currentIndex = value;
+      state.index = value;
       indexedFrame = element;
       if (!pairing.has(element)) {
         pairing.set(element, true);
@@ -144,7 +145,7 @@ function bindCollective() {
     }
 
     if (message.type === 'collective:pairing-intent' && indexedFrame === element) {
-      window.pairCollectiveFrame(message, event.origin, currentIndex.humanId).then(
+      window.pairCollectiveFrame(message, event.origin, state.index.humanId).then(
         function (paired) {
           if (paired) post(element, { type: 'collective:v1-paired' });
         },

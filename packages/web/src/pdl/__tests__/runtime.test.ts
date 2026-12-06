@@ -30,6 +30,7 @@ import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
+import { collectiveFrameProjection } from '../collective-frame';
 import { request } from '../owner-api';
 import { scriptSources } from '../runtime';
 import { opinionComparison } from '../useFilmBindings';
@@ -4502,6 +4503,33 @@ describe('unmodified runtime and project chat bindings', () => {
           expect(frame.getAttribute('src')).toBe(`https://plugin.test/${pluginId}`);
           expect(sandbox.includes('allow-popups')).toBe(popups);
           expect(sandbox.includes('allow-popups-to-escape-sandbox')).toBe(popups);
+          if (theme === 'pkg:v2' && popups) {
+            const nav = () => w.document.querySelector('.collective-v1-pdl-nav');
+            expect(nav()?.textContent).toContain('登录 Collective 后显示协作会话。');
+            w.collectiveFrameProjection = collectiveFrameProjection;
+            const publishSessions = (title?: string) =>
+              w.dispatchEvent(
+                new w.MessageEvent('message', {
+                  origin: 'https://plugin.test',
+                  source: frame.contentWindow,
+                  data: {
+                    type: 'collective:v1-sessions',
+                    humanId: 'human-lin',
+                    collectiveId: 'collective-test',
+                    sessions: title
+                      ? [{ id: 'session-test', title, status: 'active', collapsed: false, count: 2 }]
+                      : [],
+                  },
+                }),
+              );
+            publishSessions();
+            expect(nav()?.querySelector('button[data-act="collectiveCreate"]')?.textContent).toBe('新协作对话');
+            publishSessions('刚刚建立的会话');
+            expect(nav()?.querySelector('button[data-act="collectiveSelect"]')?.textContent).toContain(
+              '刚刚建立的会话',
+            );
+            expect(w.document.querySelector('iframe[data-frame-key="collective.home"]')).toBe(frame);
+          }
         }
       }
       expect(errors).not.toHaveBeenCalled();
