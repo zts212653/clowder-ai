@@ -102,33 +102,6 @@ pdl:
                       message: $.preview.message
                       title: t:guide.preview
                       tall: true
-    - id: builtin.starry
-      inserts:
-        - id: builtin.starry
-          anchor: nav.settings
-          at: inside
-          after: voice
-          node:
-            title: t:settingsUi.starry
-            icon: planet
-            open:
-              node: builtin.starry
-              anchor: shell
-              as: cover
-              backLabel: true
-      views:
-        builtin.starry:
-          route: starry
-          vm: starryFrame
-          page: full
-          blocks:
-            - type: frame
-              key: starry
-              title: t:settingsUi.starry
-              src: $.src
-              tall: true
-              on:
-                message: starryFrameMessage
     - id: member-setup
       inserts:
         - id: members.detect

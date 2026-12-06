@@ -5136,15 +5136,10 @@ pdl:
             icon: palette
             items:
               - appearance
-          - id: starry
-            title: t:v2b.w5
-            icon: planet
-            divider: true
-            items:
-              - builtin.starry
           - id: mission
             title: t:v2b.w6
             icon: mission
+            divider: true
             items:
               - v2.mission
           - id: signals
@@ -22146,15 +22141,10 @@ pdl:
                 icon: palette
                 items:
                   - appearance
-              - id: starry
-                title: t:v2b.w5
-                icon: planet
-                divider: true
-                items:
-                  - builtin.starry
               - id: mission
                 title: t:v2b.w6
                 icon: mission
+                divider: true
                 items:
                   - v2.mission
               - id: signals
@@ -22724,15 +22714,10 @@ pdl:
                       icon: palette
                       items:
                         - appearance
-                    - id: starry
-                      title: t:v2b.w5
-                      icon: planet
-                      divider: true
-                      items:
-                        - builtin.starry
                     - id: mission
                       title: t:v2b.w6
                       icon: mission
+                      divider: true
                       items:
                         - v2.mission
                     - id: signals
@@ -31109,24 +31094,6 @@ pdl:
                         title: t:guide.preview
                         tall: true
                   role: aside
-    builtin.starry:
-      route: starry
-      vm: starryFrame
-      page: full
-      blocks:
-        - type: component
-          use: v2StarryPage
-          props:
-            blocks:
-              - type: component
-                use: v2Frame
-                props:
-                  key: starry
-                  title: t:settingsUi.starry
-                  src: $.src
-                  tall: true
-                  on:
-                    message: starryFrameMessage
     members.setup.window:
       bare: true
       popup: nativeSetup
@@ -33948,12 +33915,7 @@ pdl:
       opens:
         anchor: main
         as: cover
-      kids:
-        - id: v2.world.add
-          title: t:v2a.plusWorld
-          icon: plus
-          open:
-            space: starry
+      kids: []
     rail.bottom:
       display: icon
       label: t:entryLayout.slot.railBottom
