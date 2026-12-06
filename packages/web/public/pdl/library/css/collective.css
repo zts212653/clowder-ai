@@ -7,6 +7,9 @@
   --bg-panel: #fff;
   --collective-hairline: #eaeaed;
   --collective-ink: #18181b;
+  --font-text: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-display: var(--font-text);
+  font-family: var(--font-text);
 }
 .collective-v1-active > .rail,
 .collective-v1-pdl-nav {
@@ -87,4 +90,13 @@
 .collective-v1-pdl-work :is(.message-markdown, pre) {
   padding: 14px;
   overflow: auto;
+}
+@media (max-width: 960px) {
+  .app.collective-v1-active {
+    grid-template-columns: var(--app-cols-n, var(--rail-w) minmax(0, 1fr));
+  }
+  .collective-v1-active > .collective-v1-pdl-nav {
+    left: var(--rail-w);
+    width: min(var(--nav-w), calc(100vw - var(--rail-w)));
+  }
 }
