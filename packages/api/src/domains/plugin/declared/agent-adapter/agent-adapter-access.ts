@@ -148,7 +148,7 @@ export function createAgentAdapterV2Access(
         : action === 'catalog'
           ? 30_000
           : action === 'quota'
-            ? 16_000
+            ? 22_000
             : 10_000,
     );
     timer.unref();

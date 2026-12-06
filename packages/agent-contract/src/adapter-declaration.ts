@@ -104,7 +104,7 @@ const quotaSchema = z.strictObject({
     .array(
       z.strictObject({
         id: z.string().min(1).max(128),
-        label: z.string().min(1).max(120),
+        label: z.string().min(1).max(200),
         unit: z.literal('ratio'),
         used: z.number().min(0).max(1),
         resetsAt: z.string().datetime().optional(),
