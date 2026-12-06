@@ -6,7 +6,6 @@ import type {
   GovernanceHealthSummary,
   GovernanceProvider,
   GovernanceSelection,
-  LeaderboardStatsResponse,
 } from '@cat-cafe/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSessionSnapshot } from '@/components/agent-session-types';
@@ -41,7 +40,6 @@ import {
 interface OpsUi {
   opsView: string;
   obsV: string;
-  lbRange: string;
   toolCat: string;
   toolType: string;
   toolRange: number;
@@ -112,7 +110,6 @@ interface OpsRead {
   thread?: Thread;
   usage?: Usage;
   tools?: Tools;
-  lb?: LeaderboardStatsResponse;
   health?: HealthData;
   system?: { storage: { mode: 'redis' | 'memory'; persistent: boolean; warning: string | null } };
   steps?: { route: RouteSpan; summary: StepSummary }[];
@@ -136,8 +133,8 @@ export function useBrakeBindings(ready: boolean) {
 }
 export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | number = false) {
   const { threadId } = data;
-  const { opsView, obsV, lbRange, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui;
-  const key = JSON.stringify([opsView, obsV, lbRange, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage]);
+  const { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui;
+  const key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage]);
   const cursors = useRef<{ key: string; pages: number[] }>({ key: '', pages: [0] });
   const [read, setRead] = useState<{ key: string; load: string; value?: OpsRead }>({ key: '', load: 'loading' });
   const governance = useRef<{
@@ -175,11 +172,7 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
           if (generation !== epoch.current) return;
           profiles.current = reconcileQuotaProfiles(accounts.providers, profiles.current);
           value = { quota, profiles: profiles.current, thread, usage, tools };
-        } else if (opsView === 'lb')
-          value.lb = await request<LeaderboardStatsResponse>(
-            `/api/leaderboard/stats?range=${encodeURIComponent(lbRange)}`,
-          );
-        else if (opsView === 'rt' && rtView) {
+        } else if (opsView === 'rt' && rtView) {
           const scope = JSON.stringify([rtView, rtTab]);
           if (cursors.current.key !== scope) cursors.current = { key: scope, pages: [0] };
           const [session, page] = await Promise.all([
@@ -256,7 +249,7 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
         failRead(error);
       }
     },
-    [key, opsView, obsV, lbRange, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage],
+    [key, opsView, obsV, toolCat, toolType, toolRange, threadId, rtView, rtTab, rtPage],
   );
   useEffect(() => {
     if (!needed) return; // Periodic while this operational source is projected.
@@ -386,7 +379,6 @@ export function useOpsBindings(data: ChatData, ui: OpsUi, needed: boolean | numb
         'quota',
         'usage',
         'toolLog',
-        'lb',
         'obs',
         'health',
         'auth',

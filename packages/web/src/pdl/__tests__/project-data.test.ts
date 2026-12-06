@@ -49,7 +49,6 @@ it('keeps the existing error/retry state for a real owner read and adds no dupli
   const ui = {
     opsView: 'daemon',
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,

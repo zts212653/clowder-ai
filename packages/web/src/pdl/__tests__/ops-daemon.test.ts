@@ -10,7 +10,6 @@ afterEach(cleanup);
 const ui = () => ({
   opsView: 'daemon',
   obsV: 'overview',
-  lbRange: 'all',
   toolCat: '',
   toolType: '',
   toolRange: 7,

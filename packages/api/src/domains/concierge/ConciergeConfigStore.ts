@@ -2,7 +2,7 @@
  * ConciergeConfigStore (F229 PR-A1)
  *
  * Per-user 前台猫运行状态持久化。TTL=0（铁律 5 LL-048）。
- * 遵照 LabelStore/GameStore 三件模式：port interface + Redis 实现 + Memory 实现（测试用）。
+ * 遵照 LabelStore 三件模式：port interface + Redis 实现 + Memory 实现（测试用）。
  * 猫猫球的主人设置是 official.companion 的插件配置（companion-settings.ts）。
  */
 

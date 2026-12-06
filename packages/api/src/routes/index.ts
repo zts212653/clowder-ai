@@ -46,8 +46,6 @@ export { homeStateRoutes } from './home-state.js';
 export { intentCardRoutes } from './intent-card-routes.js';
 export { invocationsRoutes } from './invocations.js';
 export { labelsRoutes } from './labels.js';
-export { leaderboardRoutes } from './leaderboard.js';
-export { leaderboardEventsRoutes } from './leaderboard-events.js';
 export { libraryRoutes } from './library.js';
 export { memoryRoutes } from './memory.js';
 export { memoryPublishRoutes } from './memory-publish.js';

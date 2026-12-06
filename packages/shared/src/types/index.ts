@@ -835,23 +835,6 @@ export type {
   InvocationTrajectoryTokens,
   TrajectoryOriginRef,
 } from './invocation-trajectory.js';
-// Leaderboard types (F075 排行榜)
-export type {
-  Achievement,
-  CvoLevel,
-  GameRecord,
-  GameRecordInput,
-  GameStats,
-  LeaderboardEvent,
-  LeaderboardRange,
-  LeaderboardStatsResponse,
-  MentionStats,
-  RankedCat,
-  SillyCatEntry,
-  SillyStats,
-  StreakCat,
-  WorkStats,
-} from './leaderboard.js';
 export {
   type LessonConsumptionReplayV1,
   type LessonPromotionContractV1,

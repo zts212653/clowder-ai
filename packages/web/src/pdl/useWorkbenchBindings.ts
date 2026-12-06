@@ -155,7 +155,6 @@ export function useWorkbenchBindings(
     gov: {} as Record<string, boolean | string>,
     rescueSel: {} as Record<string, boolean>,
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,

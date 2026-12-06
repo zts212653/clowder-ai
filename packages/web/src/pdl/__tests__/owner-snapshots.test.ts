@@ -25,7 +25,6 @@ const ui = {
   evoReading: {},
   opsView: 'daemon',
   obsV: 'overview',
-  lbRange: 'all',
   toolCat: '',
   toolType: '',
   toolRange: 7,
@@ -129,7 +128,7 @@ function evolution() {
   return { before, after, rows: 'query.programs', id: a.program.programId, expected: 'after' };
 }
 function ops() {
-  const key = JSON.stringify(['daemon', 'overview', 'all', '', '', 7, data.threadId, undefined, 'chat', 1]);
+  const key = JSON.stringify(['daemon', 'overview', '', '', 7, data.threadId, undefined, 'chat', 1]);
   const before = {
     ...ownerData().ops,
     read: {

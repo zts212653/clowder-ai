@@ -540,8 +540,6 @@ import {
   intentCardRoutes,
   invocationsRoutes,
   labelsRoutes,
-  leaderboardEventsRoutes,
-  leaderboardRoutes,
   libraryRoutes,
   memoryPublishRoutes,
   memoryRoutes,
@@ -4766,13 +4764,6 @@ async function initializeApi(
   const { promptCaptureRoutes } = await import('./routes/prompt-captures.js');
   await app.register(promptCaptureRoutes);
 
-  // F075 Phase B+C: Game + Achievement stores
-  const { GameStore } = await import('./domains/leaderboard/game-store.js');
-  const { AchievementStore } = await import('./domains/leaderboard/achievement-store.js');
-  const gameStore = new GameStore();
-  const achievementStore = new AchievementStore();
-  await app.register(leaderboardRoutes, { messageStore, gameStore, achievementStore });
-  await app.register(leaderboardEventsRoutes, { gameStore, achievementStore });
   await app.register(bootcampRoutes, { threadStore });
   await app.register(firstRunQuestRoutes, { threadStore });
 
