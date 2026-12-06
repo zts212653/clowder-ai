@@ -2638,16 +2638,16 @@
     };
   }
   globalThis.projectGeneral = projectGeneral;
-  function projectMemory(raw = chatDataSnapshot.project.memory) {
+  function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false) {
     const m = CS.m,
       // 会议 has no reader yet (the theme shows it as not connected): it reads as an empty category, not a failure.
-      cat = raw.detail ? raw.detail.family : m.cat,
+      cat = !browsing && raw.detail ? raw.detail.family : m.cat,
       read = raw.reads[cat] ?? {},
       page = read.data,
       entries = page?.entries ?? page?.events ?? [],
-      d = raw.detail,
+      d = browsing ? null : raw.detail,
       e = d?.entry,
-      doc = raw.document,
+      doc = browsing ? null : raw.document,
       exploration = projectMemoryExplore(raw.explore);
     const sources = (s) =>
       (s?.sources ?? []).map((r) => ({

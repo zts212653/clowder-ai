@@ -205,6 +205,7 @@ function bindOwnerProjections() {
     return projectMemory().memoryBrowse;
   };
   VM.cafeMemory = function () {
-    return projectMemory().cafeMemory;
+    // The held read survives back/forward; the navigation layer owns whether it is shown.
+    return projectMemory(undefined, !navArg('detail')).cafeMemory;
   };
 }

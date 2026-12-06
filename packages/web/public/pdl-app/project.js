@@ -2012,8 +2012,20 @@ function bindProject() {
   SET_AFTER['wc.qMode'] = function () {
     return chatAction('fileSearch', { q: S.ws.q });
   };
+  function memorySourceContainer(from) {
+    return (from && trigChain(from).lc) || navFocusC();
+  }
   ['cs.m.cat', 'cs.m.view', 'cs.m.limits.{family}'].forEach(function (path) {
     SET_AFTER[path] = function () {
+      const sk = memorySourceContainer(ACT_FROM);
+      if (navArg('detail', sk)) {
+        const base = navStack(sk)[0], args = Object.assign({}, base.a);
+        delete args.detail;
+        return navSwitchC(sk, base.f, args, function () {
+          NAV.fwd[sk] = [];
+          return chatAction('memoryBrowse');
+        });
+      }
       return chatAction('memoryBrowse');
     };
   });
@@ -2355,20 +2367,32 @@ function bindProject() {
     return A.msgJump({ t: ref.threadId, mid: ref.messageId });
   };
   A.memOpen = function (d) {
-    const sk = navFocusC();
+    // Capture the source before the owner read: ACT_FROM is cleared after dispatch.
+    const from = ACT_FROM,
+      at = memorySourceContainer(from),
+      entry = pdlPageDecl('memory'),
+      opening = entry && pdlOpenOf(entry, from),
+      region = opening && REGION_TABS[opening.target] ? opening.target : null,
+      key = region && ENGINE_PARTS.rtPage(region, entry),
+      sk = region ? navTabKey(region, key) : opening && opening.target !== ctPages() ? opening.target : at;
     return chatAction('memoryOpen', d).then(function (result) {
       if (result !== false && d.family === 'document' && projectMemory().memoryRecallSources.length > 1)
         return A.menu(
           { menu: 'recallSources', anchor: CS.m.recallAnchor, sources: projectMemory().memoryRecallSources },
-          ACT_FROM,
+          from,
         );
-      if (result !== false)
-        navOpen({
-          f: 'memory',
-          a: { detail: { id: d.id, family: d.family } },
-          into: sk,
-          push: true,
-        });
+      if (result !== false) {
+        if (region) rtOpen(region, key, { from: from });
+        navOpen(
+          {
+            f: 'memory',
+            a: { detail: { id: d.id, family: d.family } },
+            into: sk,
+            push: true,
+          },
+          from,
+        );
+      }
     });
   };
   A.recallSource = function (d) {
@@ -2475,6 +2499,7 @@ function bindProject() {
   });
   A.personForget = function (d) {
     if (d.confirmed === true) return chatPort.action('personForget', d);
+    const sk = memorySourceContainer(ACT_FROM);
     dialog({
       kind: 'memoryForget',
       args: { person: true },
@@ -2482,7 +2507,7 @@ function bindProject() {
         if (!ticked('dlg-ck')) throw new Error(tc('chat.notifications.requireAcknowledgment'));
         await A.personForget(Object.assign({}, d, { confirmed: true }));
         navStale();
-        navBack(navFocusC());
+        navBack(sk);
       },
     });
   };

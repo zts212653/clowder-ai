@@ -132,6 +132,120 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+const clue = (receiptId: string) => ({
+  receiptId,
+  revision: 'r1',
+  subject: receiptId,
+  state: 'deferred',
+  createdAt: 1,
+  updatedAt: 1,
+  sourceCount: 1,
+});
+it('automatically continues empty deferred scan windows without announcing an empty result or offering more', async () => {
+  const later = Promise.withResolvers<Response>();
+  const cursors: string[] = [];
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/memory/people/deferred') return original(path, init);
+    const cursor = url.searchParams.get('cursor')!;
+    cursors.push(cursor);
+    if (cursor === '0') return response({ entries: [], nextCursor: 'scan-1' });
+    if (cursor === 'scan-1') return response({ entries: [], nextCursor: 'scan-2' });
+    return later.promise;
+  });
+  const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred'));
+  await waitFor(() => expect(cursors).toEqual(['0', 'scan-1', 'scan-2']));
+  expect(hook.result.current.data.deferred).toMatchObject({ entries: [], load: 'loading' });
+  expect(hook.result.current.data.deferred.nextCursor).toBeFalsy();
+  await act(async () => later.resolve(response({ entries: [clue('later-clue')], nextCursor: null })));
+  await waitFor(() =>
+    expect(hook.result.current.data.deferred).toMatchObject({
+      entries: [clue('later-clue')],
+      nextCursor: null,
+      load: '',
+    }),
+  );
+});
+it('reports exhausted deferred scans as empty and retries failed continuation without losing earlier clues', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let moreFails = true;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/memory/people/deferred') return original(path, init);
+    const cursor = url.searchParams.get('cursor');
+    if (cursor === '0') return response({ entries: [clue('first')], nextCursor: 'scan-1' });
+    if (cursor === 'scan-1') return response({ entries: [], nextCursor: 'scan-2' });
+    if (moreFails) return response({}, 503);
+    return response({ entries: [clue('last')], nextCursor: null });
+  });
+  const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred'));
+  await waitFor(() => expect(hook.result.current.data.deferred.nextCursor).toBe('scan-1'));
+  await act(async () => {
+    await hook.result.current.action('personDeferredMore', {});
+  });
+  await waitFor(() => expect(hook.result.current.data.deferred.load).toBe('error'));
+  expect(hook.result.current.data.deferred.entries).toEqual([clue('first')]);
+  expect(hook.result.current.data.deferred.nextCursor).toBeFalsy();
+  moreFails = false;
+  await act(async () => {
+    await hook.result.current.action('personDeferredRefresh', {});
+  });
+  await waitFor(() => expect(hook.result.current.data.deferred.nextCursor).toBe('scan-1'));
+  await act(async () => {
+    await hook.result.current.action('personDeferredMore', {});
+  });
+  await waitFor(() => expect(hook.result.current.data.deferred.entries).toEqual([clue('first'), clue('last')]));
+  expect(hook.result.current.data.deferred.nextCursor).toBeNull();
+});
+it('does not expose a continuation after a genuinely empty deferred scan finishes', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/memory/people/deferred') return original(path, init);
+    return response({ entries: [], nextCursor: url.searchParams.get('cursor') === '0' ? 'last-window' : null });
+  });
+  const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred'));
+  await waitFor(() => expect(hook.result.current.data.deferred).toEqual({ entries: [], nextCursor: null, load: '' }));
+});
+it('stops empty deferred scan continuations when their source is no longer needed', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const pending = Promise.withResolvers<Response>();
+  const cursors: string[] = [];
+  let needed = true;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/memory/people/deferred') return original(path, init);
+    cursors.push(url.searchParams.get('cursor')!);
+    return pending.promise;
+  });
+  const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred' && needed));
+  await waitFor(() => expect(cursors).toEqual(['0']));
+  await act(() => {
+    needed = false;
+    hook.rerender();
+  });
+  await act(async () => pending.resolve(response({ entries: [], nextCursor: 'not-needed' })));
+  expect(cursors).toEqual(['0']);
+});
+it('clears earlier deferred clues when a refresh starts with an empty scan window', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let refreshed = false;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname !== '/api/memory/people/deferred') return original(path, init);
+    if (!refreshed) return response({ entries: [clue('removed')], nextCursor: null });
+    return response({ entries: [], nextCursor: url.searchParams.get('cursor') === '0' ? 'last-window' : null });
+  });
+  const hook = renderHook(() => useMemoryBindings((source) => source === 'deferred'));
+  await waitFor(() => expect(hook.result.current.data.deferred.entries).toEqual([clue('removed')]));
+  refreshed = true;
+  await act(async () => {
+    await hook.result.current.action('personDeferredRefresh', {});
+  });
+  await waitFor(() => expect(hook.result.current.data.deferred).toEqual({ entries: [], nextCursor: null, load: '' }));
+});
 const ready = async () => {
   const hook = renderHook(() => useMemoryBindings(() => true));
   await waitFor(() =>
