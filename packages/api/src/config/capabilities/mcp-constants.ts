@@ -3,11 +3,14 @@
  * and callback env keys used across all provider inject-time paths.
  */
 
+import { isAbsolute, resolve } from 'node:path';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   RETIRED_HOST_MCP_SPLIT_ID,
 } from '@cat-cafe/mcp-server/dist/mcp-launch-contract.js';
 import type { CapabilityEntry } from '@cat-cafe/shared';
+import { resolveRuntimeAssetRoot } from '../../utils/monorepo-root.js';
+import { pathsEqual } from '../../utils/project-path.js';
 
 export {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
@@ -44,6 +47,28 @@ export function isRetiredManagedCatCafeSplit(capability: CapabilityEntry): boole
   return (
     typeof entrypoint === 'string' &&
     entrypoint.replace(/\\/g, '/').endsWith(`/packages/mcp-server/dist/${filename}.js`)
+  );
+}
+
+/** Suppress only legacy external descriptors that point to this Host's retired entrypoint. */
+export function isRetiredHostMcpDescriptor(
+  name: string,
+  server: { command?: unknown; args?: unknown },
+  binaryRoot?: string,
+): boolean {
+  if (
+    name !== RETIRED_HOST_MCP_SPLIT_ID ||
+    (server.command !== 'node' && server.command !== resolveCatCafeNodeCommand()) ||
+    !Array.isArray(server.args) ||
+    server.args.length !== 1
+  )
+    return false;
+  const [entrypoint] = server.args;
+  if (typeof entrypoint !== 'string' || !isAbsolute(entrypoint)) return false;
+  const filename = name.slice('cat-cafe-'.length);
+  return pathsEqual(
+    resolve(entrypoint),
+    resolve(binaryRoot ?? resolveRuntimeAssetRoot(), 'packages/mcp-server/dist', filename + '.js'),
   );
 }
 

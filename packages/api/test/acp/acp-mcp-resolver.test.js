@@ -342,6 +342,19 @@ describe('resolveAcpMcpServers — builtin auto-provision (F145 Phase C)', () =>
       enabled: true,
       mcpServer: { command: 'npx', args: ['external-fixture'] },
     };
+    const legacy = {
+      ...external,
+      mcpServer: {
+        command: 'node',
+        args: [join(root, 'packages/mcp-server/dist', RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length) + '.js')],
+      },
+    };
+    assert.deepEqual(
+      await resolveAcpMcpServers(root, whitelist, undefined, {
+        capabilitiesConfig: { version: 2, capabilities: [legacy] },
+      }),
+      [],
+    );
     const servers = await resolveAcpMcpServers(root, whitelist, undefined, {
       capabilitiesConfig: { version: 2, capabilities: [external] },
     });

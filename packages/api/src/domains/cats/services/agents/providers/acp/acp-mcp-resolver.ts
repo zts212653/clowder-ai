@@ -35,6 +35,7 @@ import {
 import { readInvocationMcpFile } from '../../../../../../config/capabilities/invoke-mcp-config.js';
 import { resolveManagedMcpEntrypoint } from '../../../../../../config/capabilities/managed-mcp-config.js';
 import {
+  isRetiredHostMcpDescriptor,
   isRetiredManagedCatCafeSplit,
   RETIRED_HOST_MCP_SPLIT_ID,
 } from '../../../../../../config/capabilities/mcp-constants.js';
@@ -289,7 +290,8 @@ export async function resolveAcpMcpServers(
     loadedConfig && memberCatId
       ? invocationPluginMcpConfig(loadedConfig, memberCatId, (cap) => isMcpEnabledForCat(cap, memberCatId, opts))
       : loadedConfig;
-  assertMappedCapabilitySource(capConfig !== null, resolveBinaryRoot(projectRoot), configSourceRoot);
+  const binaryRoot = resolveBinaryRoot(projectRoot);
+  assertMappedCapabilitySource(capConfig !== null, binaryRoot, configSourceRoot);
   const retiredCapabilityIds = new Set(
     capConfig?.capabilities.filter(isRetiredGithubMcpCapability).map((capability) => capability.id) ?? [],
   );
@@ -297,7 +299,15 @@ export async function resolveAcpMcpServers(
     (capability) => capability.type === 'mcp' && capability.id === RETIRED_HOST_MCP_SPLIT_ID,
   );
   const retiredManagedId =
-    !configuredRetiredSplit || isRetiredManagedCatCafeSplit(configuredRetiredSplit)
+    !configuredRetiredSplit ||
+    isRetiredManagedCatCafeSplit(configuredRetiredSplit) ||
+    (configuredRetiredSplit.source === 'external' &&
+      !configuredRetiredSplit.pluginId &&
+      isRetiredHostMcpDescriptor(
+        configuredRetiredSplit.id,
+        configuredRetiredSplit.mcpServerOverride ?? configuredRetiredSplit.mcpServer ?? {},
+        binaryRoot,
+      ))
       ? RETIRED_HOST_MCP_SPLIT_ID
       : undefined;
   // F286/F333: servers discovered from another carrier's config are not started
@@ -501,7 +511,9 @@ export async function resolveAcpMcpServers(
         continue;
       }
       const server = toAcpMcpServer(name, entry);
-      if (server) servers.push(server);
+      if (server && !('command' in server && isRetiredHostMcpDescriptor(name, server, binaryRoot))) {
+        servers.push(server);
+      }
     }
   }
 

@@ -36,7 +36,11 @@ import {
   readGeminiMcpConfig,
   readKimiMcpConfig,
 } from './mcp-config-adapters.js';
-import { CAT_CAFE_SPLIT_ENTRYPOINTS, isRetiredManagedCatCafeSplit } from './mcp-constants.js';
+import {
+  CAT_CAFE_SPLIT_ENTRYPOINTS,
+  isRetiredHostMcpDescriptor,
+  isRetiredManagedCatCafeSplit,
+} from './mcp-constants.js';
 import {
   isRetiredGithubMcpCapability,
   isRetiredGithubMcpDescriptor,
@@ -1897,7 +1901,9 @@ export function resolveServersForCat(
     // per-source variant > base mcpServer.
     const variant = resolveDiscoveredVariant(storedCapability, provider);
     const mcpServer = cap.mcpServerOverride ?? variant?.mcpServer ?? cap.mcpServer;
-    if (!mcpServer) continue;
+    if (!mcpServer || (cap.source === 'external' && !cap.pluginId && isRetiredHostMcpDescriptor(cap.id, mcpServer))) {
+      continue;
+    }
 
     // Per-cat access: single source of truth via isMcpEnabledForCat
 

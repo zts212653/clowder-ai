@@ -52,10 +52,15 @@ function applyOptionalFields(
   if (fields.terminalRef) record.terminalRef = fields.terminalRef;
   if (fields.expectedCompactionCarrier) record.expectedCompactionCarrier = fields.expectedCompactionCarrier;
   if (fields.sharedMcpContext) {
-    const storedContext = JSON.parse(fields.sharedMcpContext);
-    if (Array.isArray(storedContext?.families)) {
+    const storedContext: unknown = JSON.parse(fields.sharedMcpContext);
+    if (
+      typeof storedContext === 'object' &&
+      storedContext !== null &&
+      'families' in storedContext &&
+      Array.isArray(storedContext.families)
+    ) {
       const retiredFamily = RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length);
-      storedContext.families = storedContext.families.filter((family) => family !== retiredFamily);
+      storedContext.families = storedContext.families.filter((family: unknown) => family !== retiredFamily);
     }
     Object.assign(record, { sharedMcpContext: parseSharedInvocationContext(storedContext) });
   }

@@ -2621,6 +2621,26 @@ describe('reconcileMcpRuntimeConfig', () => {
 // ────────── healCatCafeMcpTopology shared chain (cloud round 7 P1) ──────────
 
 describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
+  it('suppresses a former external Host entry at invocation while preserving a fork with the retired id', async () => {
+    const { resolveRuntimeAssetRoot } = await import('../dist/utils/monorepo-root.js');
+    const entrypoint = join('packages/mcp-server/dist', RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length) + '.js');
+    const external = {
+      id: RETIRED_HOST_MCP_SPLIT_ID,
+      type: 'mcp',
+      source: 'external',
+      enabled: true,
+      mcpServer: { command: 'node', args: [join(resolveRuntimeAssetRoot(), entrypoint)] },
+    };
+    const config = makeConfig([external]);
+    assert.deepEqual(resolveServersForCat(config, 'codex'), []);
+    assert.deepEqual(config.capabilities, [external]);
+    const fork = { ...external, mcpServer: { command: 'node', args: [join(tmpdir(), 'fork', entrypoint)] } };
+    assert.deepEqual(
+      resolveServersForCat(makeConfig([fork]), 'codex').map((server) => server.args),
+      [fork.mcpServer.args],
+    );
+  });
+
   it('removes retired GitHub MCP capabilities from persisted topology', () => {
     const config = makeConfig([
       {
