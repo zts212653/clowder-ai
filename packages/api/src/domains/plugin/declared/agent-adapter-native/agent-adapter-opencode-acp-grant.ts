@@ -205,6 +205,8 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
           launches.has(key)
         )
           return { ok: false as const, code: 'failed' as const };
+        if (getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false })?.transport === 'httpstream')
+          return { ok: false as const, code: 'failed' as const, reason: 'unsupported_transport' };
         const resume = input.resumeNativeSessionId;
         const active = AbortSignal.any([signal, activation]);
         active.throwIfAborted();
