@@ -6,9 +6,8 @@ function collectiveActive() {
 
 function bindCollective() {
   const ownerPath = '/api/plugins/official.collective-connector/v1/';
-  const state = pdlTrack({ index: null, grantForm: null, returnForm: null }, 'collectiveV1');
+  const state = pdlTrack({ index: null, grantForm: null, returnForm: null, work: null }, 'collectiveV1');
   let indexedFrame;
-  let currentWork;
   const pairing = new WeakMap();
   const frame = function () {
     return Array.from(document.querySelectorAll('iframe[data-frame-key="collective.home"]')).find(function (element) {
@@ -119,9 +118,9 @@ function bindCollective() {
       render(true);
     }
     if (value?.type === 'collective:v1-work-open') {
-      currentWork = value.attachment;
+      state.work = value.attachment;
       const key = 'collective-v1-work';
-      PANEL_VIEWS[key] = [currentWork.title, 'works', '', 'other', 'Collective 作品'];
+      PANEL_VIEWS[key] = [value.attachment.title, 'works', '', 'other', 'Collective 作品'];
       ENGINE_PARTS.openTab('panel', key);
     }
     if (message.type === 'collective:v1-open-nav') {
@@ -159,8 +158,8 @@ function bindCollective() {
     if (message.type === 'collective:pairing-error') pairing.delete(element);
   };
   PANELS['collective-v1-work'] = function () {
-    if (!currentWork) return '';
-    const value = currentWork;
+    const value = state.work;
+    if (!value) return '';
     const html =
       "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'\"><meta name=\"referrer\" content=\"no-referrer\">";
     const content =

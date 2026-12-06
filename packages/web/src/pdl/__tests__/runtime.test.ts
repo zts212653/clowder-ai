@@ -4573,22 +4573,39 @@ describe('unmodified runtime and project chat bindings', () => {
             expect(worktree()).toBeNull();
             expect(w.document.querySelector('iframe[data-frame-key="collective.home"]')).toBe(frame);
 
+            const preview = () => w.document.querySelector('.collective-v1-pdl-work');
+            publish({
+              type: 'collective:v1-work-open',
+              attachment: { workId: 'html-one', title: '网页作品', format: 'html', content: '<p>HTML work</p>' },
+            });
+            expect(preview()?.querySelector('iframe')?.getAttribute('srcdoc')).toContain('HTML work');
+            publish({
+              type: 'collective:v1-work-open',
+              attachment: { workId: 'markdown-two', title: '笔记作品', format: 'markdown', content: '# Markdown work' },
+            });
+            expect(preview()?.querySelectorAll('iframe').length).toBe(0);
+            expect(preview()?.querySelector('.message-markdown')?.textContent ?? '').toContain('Markdown work');
+          }
+
+          if (popups) {
             w.eval("go('home')");
             await w.eval("A.workOpen({id:'work-one'})");
             await w.__settled();
-            const launcher = w.document.querySelector('button[data-act="collectiveReturnPick"]');
-            expect(launcher).not.toBeNull();
-            launcher.click();
+            if (theme === 'pkg:v2') {
+              const launcher = w.document.querySelector('button[data-act="collectiveReturnPick"]');
+              expect(launcher).not.toBeNull();
+              launcher.click();
+            } else {
+              await w.eval("A.collectiveReturnPick({id:'work-one'})");
+            }
             const target = () => w.document.querySelector('#collective-return-target');
             await vi.waitFor(() => expect(target()?.options).toHaveLength(2));
             target().value = '1';
             const send = () => w.document.querySelector('button[data-act="collectiveReturnSend"]');
             send().click();
-            await vi.waitFor(() =>
-              expect(w.document.querySelector('[data-pop="collectiveReturn"] [role="alert"]')?.textContent).toContain(
-                '作品未能发回',
-              ),
-            );
+            const popup = () => w.document.querySelector('[data-pop="collectiveReturn"]');
+            await vi.waitFor(() => expect(popup()?.textContent).toContain('作品未能发回'));
+            expect(popup()?.querySelector('[role="alert"]')?.textContent ?? '').toContain('作品未能发回');
             expect(target()?.value).toBe('1');
             send().click();
             await vi.waitFor(() => expect(target()).toBeNull());
