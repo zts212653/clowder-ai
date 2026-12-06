@@ -110,7 +110,7 @@ test('syncAgentRegistry checks startup policy before selecting a registered or g
   );
   assert.match(
     source.slice(guard, select),
-    /windowsPluginAgentBindingFailure\(\s*true,\s*config,\s*acpConfig,\s*sessionRef,[\s\S]*?agentRegistry\.markUnavailable\(id, unavailable\);\s*return;/,
+    /windowsPluginAgentBindingFailure\(\s*true,\s*config,\s*acpConfig,\s*sessionRef\s*\);[\s\S]*?agentRegistry\.markUnavailable\(id, unavailable\);\s*return;/,
   );
   assert.match(source.slice(select, acp), /if \(config\.carrier !== 'acp'\)[\s\S]*?AGENT_PLUGIN_BINDING_REQUIRED/);
   assert.match(source.slice(acp), /if \(service\) agentRegistry\.register\(id, service\)/);

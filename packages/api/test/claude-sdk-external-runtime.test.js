@@ -70,12 +70,16 @@ test(
     const runtime = await captureClaudeSdkRuntime(executable);
     assert.equal(runtime.path, realpathSync(executable));
     assert.equal(runtime.version, '2.1.312');
+    let session;
     const service = new ClaudeSdkAgentService({
       model: 'fixture',
       mcpServerPath: '',
       l0CompilerFn: async () => 'identity',
       runtimeResolver: () => runtime,
-      queryFn: query,
+      queryFn(input) {
+        session = query(input);
+        return session;
+      },
     });
     const events = [];
     for await (const event of service.invoke('fixture', { toolExecutionPolicy: { mode: 'read_only' } }))
@@ -86,10 +90,9 @@ test(
     );
     assert.ok(events.some((event) => event.content === 'external-runtime-used'));
     assert.equal(events.at(-1).type, 'done');
-    const { probeRuntimeCatalog } = await import('../dist/routes/runtime-catalog-probe.js');
-    const catalog = await probeRuntimeCatalog({ kind: 'claude', command: executable, args: [], cwd: root });
-    assert.equal(catalog.status, 'live');
-    assert.ok(catalog.models.some((model) => model.value === 'claude-fixture' || model.id === 'claude-fixture'));
+    assert.ok(session);
+    const models = await session.supportedModels();
+    assert.ok(models.some(({ value }) => value === 'claude-fixture'));
   },
 );
 

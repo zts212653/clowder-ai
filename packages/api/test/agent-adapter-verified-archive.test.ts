@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../src/domains/plugin/bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../src/domains/plugin/carrier/runtime-carrier.js';
-import { agentAdapterDeclaration, agentAdapterEntries } from '../src/domains/plugin/declared/agent-adapter-contract.js';
+import {
+  agentAdapterDeclaration,
+  agentAdapterEntries,
+} from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { isVerifiedAgentArchive } from '../src/domains/plugin/declared/agent-adapter-native/verified-agent-archive.js';
 
 test('native continuation accepts recorded official archives with the exact declared legacy contribution', () => {

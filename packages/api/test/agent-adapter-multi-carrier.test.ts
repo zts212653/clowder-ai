@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../src/domains/plugin/declared/agent-adapter-contract.js';
+import { agentAdapterDeclaration } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { packageCapabilityRejection } from '../src/domains/plugin/package-capability-admission.js';
 
 const instance = {
@@ -28,7 +28,7 @@ const sdkRef = { pluginId: instance.pluginId, contributionId: sdk.id };
 
 test('executable packages admit one stable declaration with independently identified carriers', () => {
   const manifest = { runtime: { transport: 'builtin' as const, entrypoint: 'entrypoint.mjs' } };
-  assert.equal(packageCapabilityRejection(manifest, undefined, '.', undefined, undefined, wire), undefined);
+  assert.equal(packageCapabilityRejection(manifest, undefined, '.', wire), undefined);
   for (const adapters of [
     [],
     [cli, { ...sdk, id: cli.id }],
@@ -53,7 +53,8 @@ test('selection, optional operations and lifecycle are isolated between contribu
       calls.push(action);
       if (action === 'chat-cli.describe') return { title: 'CLI fixture' };
       if (action === 'chat-sdk.detect') return { status: 'ready', version: 'sdk' };
-      if (action === 'chat-sdk.catalog') return { models: [{ value: 'sdk-model' }] };
+      if (action === 'chat-sdk.catalog')
+        return { status: 'live', models: [{ value: 'sdk-model', label: 'SDK fixture' }] };
       assert.fail(`Unexpected Worker operation ${action}`);
     },
   };
@@ -69,7 +70,10 @@ test('selection, optional operations and lifecycle are isolated between contribu
   assert.deepEqual(await access.detect(sdkRef), { status: 'ready', version: 'sdk' });
   const target = { cwd: '.', command: 'fixture' };
   assert.equal(await access.catalog(cliRef, target), undefined);
-  assert.deepEqual(await access.catalog(sdkRef, target), { models: [{ value: 'sdk-model' }] });
+  assert.deepEqual(await access.catalog(sdkRef, target), {
+    status: 'live',
+    models: [{ value: 'sdk-model', label: 'SDK fixture' }],
+  });
   assert.deepEqual(calls, ['chat-cli.describe', 'chat-sdk.detect', 'chat-sdk.catalog']);
   unregister?.();
   assert.equal(registry.has(cliRef), false);

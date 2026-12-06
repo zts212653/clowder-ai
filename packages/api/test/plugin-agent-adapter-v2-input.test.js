@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 
 const ref = { pluginId: 'official.fixture', contributionId: 'fixture' };
@@ -31,10 +31,10 @@ async function startTurn({ declareInput, capabilities, signal, registeredInvocat
   const registrations = [];
   let released = 0;
   const registry = new SessionImplementationRegistry();
-  const access = createAgentAdapterAccess(
+  const access = createAgentAdapterV2Access(
     { readCurrentAuthority: async () => ({ instance }) },
     {
-      agentAdapter: () => declaration,
+      agentAdapterV2: () => declaration,
       operationActivationSignal: () => activation.signal,
       async invoke(_instance, action, params, context) {
         if (action === 'describe') return { title: 'Fixture', ...(capabilities ? { input: capabilities } : {}) };

@@ -4,17 +4,17 @@ import { catRegistry } from '@cat-cafe/shared';
 import './helpers/setup-cat-registry.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
-import { createAgentAdapterAccess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 
 test('an enabled portable Worker registers without a native grant, while reserved native identities stay closed', () => {
   const ref = { pluginId: 'local.example-adapter', contributionId: 'example' };
   const lifetime = new AbortController();
   const instance = { pluginId: ref.pluginId, pluginInstanceId: 'instance', packageDigest: 'digest' };
   const registry = new SessionImplementationRegistry();
-  const access = createAgentAdapterAccess(
+  const access = createAgentAdapterV2Access(
     {},
     {
-      agentAdapter: () => ({ id: ref.contributionId, protocolVersion: 2 }),
+      agentAdapterV2: () => ({ id: ref.contributionId, protocolVersion: 2 }),
       operationActivationSignal: () => lifetime.signal,
     },
   );
@@ -52,10 +52,10 @@ test('only an explicitly bound member sends portable session inputs without Host
   };
   const lifetime = new AbortController();
   const calls = [];
-  const access = createAgentAdapterAccess(
+  const access = createAgentAdapterV2Access(
     { readCurrentAuthority: async () => ({ instance }) },
     {
-      agentAdapter: () => ({
+      agentAdapterV2: () => ({
         id: ref.contributionId,
         protocolVersion: 2,
         operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
@@ -276,10 +276,10 @@ test('a cached Codex member reads its current preparation after hot enable', (t)
   const transport = Object.assign(async () => assert.fail('preparation does not launch the worker'), {
     captureInvocationOptionsFor: (role) => (enabled && role === 'astra' ? capture : undefined),
   });
-  const access = createAgentAdapterAccess(
+  const access = createAgentAdapterV2Access(
     {},
     {
-      agentAdapter: () => ({
+      agentAdapterV2: () => ({
         id: ref.contributionId,
         protocolVersion: 2,
         operations: ['openSession', 'startTurn', 'release'],
