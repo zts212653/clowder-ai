@@ -25,7 +25,7 @@ function wire(Client, config = {}) {
   });
   const replies = [];
   if (Client === AcpClient) {
-    client.child = { stdin: { writable: true, write: (line) => replies.push(JSON.parse(line)) } };
+    client.connection = { isWritable: () => true, write: (line) => replies.push(JSON.parse(line)) };
   } else
     client.sendAgentResponse = async (value) => {
       replies.push(value);
