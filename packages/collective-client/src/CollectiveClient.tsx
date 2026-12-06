@@ -24,10 +24,7 @@ function LiveCollectiveClient({ embedded }: { readonly embedded: boolean }) {
 
   if (!snapshot.restrictedScope && snapshot.phase === 'ready' && snapshot.collective && snapshot.me) {
     const query = new URLSearchParams(location.search);
-    if (
-      snapshot.meta?.capabilities?.sessionsV1 === 1 &&
-      (query.get('view') === 'v1' || (!query.has('channelId') && !query.has('workId') && !query.has('target')))
-    ) {
+    if (snapshot.meta?.capabilities?.sessionsV1 === 1 && query.get('view') === 'v1') {
       return (
         <CollectiveV1Workspace
           key={collectiveClientNamespace(snapshot)}

@@ -44,34 +44,47 @@ export async function run({
       return context;
     }),
   );
-  const [owner, member] = await Promise.all(contexts.map((context) => context.newPage()));
+  const [ownerLogin, memberLogin] = await Promise.all(contexts.map((context) => context.newPage()));
   const shot = (page, label) => page.screenshot({ path: join(runRoot, label + '.png') });
   const title = 'Collective v1 双向验收';
   const message = (room, body) => room.locator('.collective-v1-messages article').filter({ hasText: body });
+  const waitForReply = async (room, source, expected) => {
+    await source.locator('[data-stage="done"]').waitFor({ timeout: 30_000 });
+    const eventId = await source.getAttribute('data-event-id');
+    assert.ok(eventId, 'The cat reply must name the exact source event');
+    await room
+      .locator('article[data-reply-to=' + JSON.stringify(eventId) + ']')
+      .getByText(expected, { exact: false })
+      .waitFor({ timeout: 30_000 });
+  };
   try {
     const link = (await readFile(join(serviceData, 'owner-bootstrap.url'), 'utf8')).trim();
-    assert.equal(new URL(link).origin, serviceUrl);
-    await owner.goto(link).catch(() => {
+    const setup = new URL(link);
+    assert.equal(setup.origin, serviceUrl);
+    setup.searchParams.set('view', 'v1');
+    await ownerLogin.goto(setup.href).catch(() => {
       throw new Error('无法打开隔离 Service 初始化链接');
     });
-    await owner.getByLabel('你希望显示的名字').fill(lin.human);
-    await owner.getByRole('button', { name: '创建管理入口' }).click();
-    await owner.getByLabel('Collective 名称').fill('Collective v1 验收组');
-    await owner.getByRole('button', { name: '建立 Collective' }).click();
-    await owner.getByRole('button', { name: '继续使用 GitHub 验证' }).click();
-    await authCompleted(owner);
-    await owner.getByRole('button', { name: '邀请成员' }).click();
-    const invite = owner.locator('.collective-v1-status a');
+    await ownerLogin.getByLabel('你希望显示的名字').fill(lin.human);
+    await ownerLogin.getByRole('button', { name: '创建管理入口' }).click();
+    await ownerLogin.getByLabel('Collective 名称').fill('Collective v1 验收组');
+    await ownerLogin.getByRole('button', { name: '建立 Collective' }).click();
+    await ownerLogin.getByRole('button', { name: '继续使用 GitHub 验证' }).click();
+    await authCompleted(ownerLogin);
+    await ownerLogin.getByRole('button', { name: '邀请成员' }).click();
+    const invite = ownerLogin.locator('.collective-v1-status a');
     await invite.waitFor();
     const invited = new URL(await invite.getAttribute('href'));
     assert.equal(invited.origin, serviceUrl);
     assert.ok(invited.hash.startsWith('#invite='));
-    await member.goto(invited.href).catch(() => {
+    assert.equal(invited.searchParams.get('view'), 'v1');
+    await memberLogin.goto(invited.href).catch(() => {
       throw new Error('无法打开隔离 Service 邀请链接');
     });
-    await member.getByRole('button', { name: '使用 GitHub 验证并加入' }).click();
-    await authCompleted(member);
+    await memberLogin.getByRole('button', { name: '使用 GitHub 验证并加入' }).click();
+    await authCompleted(memberLogin);
 
+    const [owner, member] = await Promise.all(contexts.map((context) => context.newPage()));
     for (const [page, lane] of [
       [owner, lin],
       [member, yu],
@@ -80,6 +93,10 @@ export async function run({
       await page.goto('http://127.0.0.1:' + lane.web + '/#home');
       const rail = page.locator('[data-from="rail.top"][data-plugin="official.collective-connector"]').first();
       await rail.click({ timeout: 45_000 });
+      const hostFrame = page.locator('iframe[data-frame-key="collective.home"]');
+      await hostFrame.waitFor();
+      assert.ok((await hostFrame.getAttribute('sandbox')).split(' ').includes('allow-popups'));
+      await frameOf(page).getByRole('button', { name: '使用 GitHub 登录', exact: true }).click();
       await frameOf(page).locator('.collective-v1-shell.has-host-nav').waitFor();
       assert.equal(
         new URL(await page.locator('iframe[data-frame-key="collective.home"]').getAttribute('src')).origin,
@@ -126,34 +143,40 @@ export async function run({
     if (prepareResource) {
       await prepareResource({ page: member, room: roomB, lane: yu, scopeId: 'release-note', runRoot });
       await sendToCat('请查看已授权的发布摘要', 'release-note');
-      await message(roomA, '请查看已授权的发布摘要').locator('[data-stage="done"]').waitFor({ timeout: 30_000 });
+      await waitForReply(roomA, message(roomA, '请查看已授权的发布摘要'), 'COLLECTIVE-V1-APPROVED-MARKDOWN');
       assert.equal(await roomB.locator('[aria-label="主人审批"]').count(), 0);
     }
 
     await tier.selectOption('manual');
     await binding.getByRole('button', { name: '保存授权' }).click();
     await roomB.getByRole('button', { name: /成员与猫/ }).click();
-    await sendToCat('请查看需要审批的摘要', 'release-note');
+    await sendToCat('请核对 Redis 是否已配置（先拒绝）', 'redis_configuration_status');
     const approval = roomB.locator('[aria-label="主人审批"]');
     await approval.waitFor();
     assert.equal(await roomA.getByRole('button', { name: '允许这一次' }).count(), 0);
     assert.equal(await roomA.locator('[aria-label="主人审批"]').count(), 0);
+    assert.equal(await roomA.getByText('redis_configuration_status', { exact: true }).count(), 0);
     await shot(owner, 'collective-1440-public-approval-stage');
     await shot(member, 'collective-1440-owner-approval');
     await approval.getByRole('button', { name: '拒绝', exact: true }).click();
-    await message(roomA, '请查看需要审批的摘要').locator('[data-stage="rejected"]').waitFor();
-    await sendToCat('请再次查看需要审批的摘要', 'release-note');
+    await message(roomA, '请核对 Redis 是否已配置（先拒绝）').locator('[data-stage="rejected"]').waitFor();
+    await sendToCat('请核对 Redis 是否已配置（单次允许）', 'redis_configuration_status');
     await approval.getByRole('button', { name: '允许这一次' }).click();
     await approval.waitFor({ state: 'hidden' });
-    if (prepareResource)
-      await message(roomA, '请再次查看需要审批的摘要').locator('[data-stage="done"]').waitFor({ timeout: 30_000 });
+    await waitForReply(roomA, message(roomA, '请核对 Redis 是否已配置（单次允许）'), '已核对 Redis 的配置状态');
 
     if (cycleEndpoint) {
       await cycleEndpoint({ lane: yu, online: false });
-      await sendToCat('这条离线时应排队');
+      await sendToCat('这条离线时应排队', 'redis_configuration_status');
       const queued = message(roomA, '这条离线时应排队');
       await queued.locator('[data-stage="queued_offline"]').waitFor();
       await cycleEndpoint({ lane: yu, online: true });
+      await member.goto('http://127.0.0.1:' + yu.web + '/#home');
+      await member
+        .locator('[data-from="rail.top"][data-plugin="official.collective-connector"]')
+        .first()
+        .click({ timeout: 45_000 });
+      await roomB.locator('.collective-v1-shell.has-host-nav').waitFor();
       await message(roomB, '这条离线时应排队').waitFor();
       await queued.locator('[data-stage="awaiting_owner_approval"]').waitFor({ timeout: 45_000 });
       await approval.getByRole('button', { name: '拒绝', exact: true }).click();

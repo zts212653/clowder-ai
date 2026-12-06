@@ -5681,7 +5681,7 @@ async function initializeApi(
         join(process.env.CAT_CAFE_DATA_DIR ?? join(resolveActiveProjectRoot(), '.cat-cafe'), 'collective-v1-readonly'),
       ),
       sessionReturn: {
-        getThread: (id) => threadStore.get(id),
+        getThread: async (id) => threadStore.get(id),
         getMessage: (id) => messageStore.getById(id),
       },
     };

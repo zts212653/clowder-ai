@@ -146,8 +146,10 @@ export function useCollectiveClient() {
       method: 'POST',
       body: JSON.stringify({ collectiveId: snapshot.collective.collectiveId }),
     });
-    const inviteUrl = `${location.origin}/#invite=${encodeURIComponent(result.inviteToken)}`;
-    setSnapshot((current) => ({ ...current, notice: inviteUrl }));
+    const inviteUrl = new URL('/', location.origin);
+    if (new URLSearchParams(location.search).get('view') === 'v1') inviteUrl.searchParams.set('view', 'v1');
+    inviteUrl.hash = `invite=${encodeURIComponent(result.inviteToken)}`;
+    setSnapshot((current) => ({ ...current, notice: inviteUrl.href }));
   }, [request, snapshot.collective]);
 
   const readLeaveReadiness = useCallback(async () => {

@@ -256,7 +256,7 @@ export function CollectiveV1Workspace({
         </header>
         {notice && (
           <output className="collective-v1-status">
-            {notice.startsWith(location.origin + '/#invite=') ? <a href={notice}>{notice}</a> : notice}
+            {notice.startsWith(`${location.origin}/?view=v1#invite=`) ? <a href={notice}>{notice}</a> : notice}
           </output>
         )}
         {error && (

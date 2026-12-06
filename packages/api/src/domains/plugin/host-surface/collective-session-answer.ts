@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import {
   type CollectiveV1Answer,
   type CollectiveV1Question,
   catRegistry,
   collectiveV1QuestionSchema,
+  createCatId,
 } from '@cat-cafe/shared';
 import type { RuntimeProviderProfile } from '../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../config/cat-account-binding.js';
@@ -11,6 +13,7 @@ import { isCatAvailable } from '../../../config/cat-config-loader.js';
 import { getCatModel } from '../../../config/cat-models.js';
 import { resolveCatRuntimeAccount } from '../../../config/cat-runtime-account.js';
 import { captureExecutionEnvironment } from '../../cats/services/agents/invocation/execution-environment.js';
+import { ClaudeSdkAgentService } from '../../cats/services/agents/providers/ClaudeSdkAgentService.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../../cats/services/agents/providers/env-map.js';
 import { captureInvocationL0Input } from '../../cats/services/agents/providers/l0-input-capture.js';
 import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
@@ -63,11 +66,15 @@ export function createCollectiveSessionAnswerSource(
     select(catId) {
       const config = catRegistry.tryGet(catId)?.config;
       if (config?.clientId !== 'anthropic' || !agents.has(catId) || !isCatAvailable(catId)) return undefined;
-      const service = agents.get(catId);
+      const registered = agents.get(catId);
       const account = resolveCatRuntimeAccount(projectRoot, catId, 'anthropic', config);
       if ((!account && !usesNativeToolConfiguration(config)) || (account?.authType === 'api_key' && !account.apiKey))
         return undefined;
       const model = getCatModel(catId);
+      const service =
+        registered.freshnessCarrierCapability?.().carrier === 'claude_print_sdk'
+          ? new ClaudeSdkAgentService({ catId: createCatId(catId), model, mcpServerPath: '' })
+          : registered;
       const callbackEnv = claudeCallbackEnv(account, model);
       return {
         service,
@@ -106,7 +113,8 @@ export function createCollectiveSessionAnswer(
         !target.service.supportsToolExecutionPolicy?.(readOnly)
       )
         return unavailable;
-      let guardedLaunch = false;
+      const sessionId = randomUUID();
+      let generationOrdinal = 0;
       const provider = {
         catId,
         model: target.model,
@@ -123,11 +131,12 @@ export function createCollectiveSessionAnswer(
               request.runtime.carrier !== 'agent_sdk' ||
               request.runtime.toolExecutionPolicy !== 'read_only' ||
               request.tools.finalSurface !== 'exact' ||
-              request.tools.declaredServerNames.length !== 0 ||
+              request.tools.declaredServerNames?.length !== 0 ||
               request.tools.catCafeSchemas?.length !== 0
             )
               throw new Error('collective_tool_boundary_unavailable');
-            guardedLaunch = true;
+            generationOrdinal += 1;
+            return { requestGenerationId: randomUUID(), generationOrdinal, sessionId };
           },
         },
       };
@@ -140,7 +149,7 @@ export function createCollectiveSessionAnswer(
       });
       await assertCurrent();
       signal.throwIfAborted();
-      return guardedLaunch && result.success
+      return generationOrdinal > 0 && result.success
         ? { status: 'answered', text: result.text.trim().slice(0, 16_000) }
         : unavailable;
     } catch {
