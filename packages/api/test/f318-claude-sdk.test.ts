@@ -294,30 +294,3 @@ test('a long silent SDK tool has no freshness timer or auxiliary input', async (
   assert.deepEqual(calls, []);
   assert.equal(output.filter((item) => item.type === 'done').length, 1);
 });
-
-test('carrier factory opts in explicitly and preserves default and unknown selection', async () => {
-  const { createClaudeAgentServiceForCanary } = await import(
-    '../src/domains/cats/services/agents/providers/claude-carrier-factory.js'
-  );
-  const previous = process.env.CAT_OPUS_MODEL;
-  process.env.CAT_OPUS_MODEL = 'claude-opus-4-6';
-  try {
-    assert.ok(
-      createClaudeAgentServiceForCanary(createCatId('opus'), { CAT_CAFE_CLAUDE_CARRIER: 'agent_sdk' }) instanceof
-        ClaudeSdkAgentService,
-    );
-    assert.equal(
-      createClaudeAgentServiceForCanary(createCatId('opus'), {}).freshnessCarrierCapability?.().carrier,
-      'claude_print_sdk',
-    );
-    assert.equal(
-      createClaudeAgentServiceForCanary(createCatId('opus'), {
-        CAT_CAFE_CLAUDE_CARRIER: 'unknown',
-      }).freshnessCarrierCapability?.().carrier,
-      'claude_print_sdk',
-    );
-  } finally {
-    if (previous === undefined) delete process.env.CAT_OPUS_MODEL;
-    else process.env.CAT_OPUS_MODEL = previous;
-  }
-});

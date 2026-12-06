@@ -25,7 +25,7 @@ import { deleteCredential, hasCredential, writeCredential } from '../config/cred
 import { configuredKimiManagedOAuthHome, prepareKimiManagedOAuthHome } from '../config/kimi-managed-oauth.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
-import { type AgyAccountQuotaSampler, registerAgyQuotaRoutes } from './accounts-agy-quota.js';
+import { type AgentQuotaAccess, registerAgyQuotaRoutes } from './accounts-agy-quota.js';
 import { registerClaudeQuotaRoutes } from './accounts-claude-quota.js';
 import { registerCodexBindingRoutes } from './accounts-codex-binding.js';
 import { registerCodexLoginRoutes } from './accounts-codex-login.js';
@@ -76,7 +76,7 @@ export const accountsRoutes: FastifyPluginAsync<{
   quotaFetcher?: typeof fetch;
   kimiQuotaSampler?: KimiAccountQuotaSampler;
   kimiQuotaDispatch?: KimiAccountQuotaDispatch;
-  agyQuotaSampler?: AgyAccountQuotaSampler;
+  agentQuotaAccess?: AgentQuotaAccess;
   agyKeychainIdentityInspector?: AgyKeychainIdentityInspector;
 }> = async (app, options) => {
   const loginManager = new CodexLoginManager(options.loginDriver);
@@ -88,7 +88,7 @@ export const accountsRoutes: FastifyPluginAsync<{
   registerCodexQuotaRoutes(app, options.quotaFetcher);
   registerClaudeQuotaRoutes(app);
   registerKimiQuotaRoutes(app, options.kimiQuotaSampler, options.kimiQuotaDispatch);
-  registerAgyQuotaRoutes(app, options.agyQuotaSampler, options.agyKeychainIdentityInspector);
+  registerAgyQuotaRoutes(app, options.agyKeychainIdentityInspector, options.agentQuotaAccess);
   app.addHook('onClose', async () => {
     await loginManager.close();
   });

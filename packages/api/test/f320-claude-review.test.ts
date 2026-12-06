@@ -7,8 +7,6 @@ import { createCatId } from '@cat-cafe/shared';
 import { accountToRuntimeProfile, validateRuntimeProviderBinding } from '../src/config/account-resolver.js';
 import { ClaudeAgentService } from '../src/domains/cats/services/agents/providers/ClaudeAgentService.js';
 import { ClaudeInteractivePtyCarrierService } from '../src/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js';
-import { CarrierHealthStore } from '../src/domains/cats/services/agents/providers/carrier-health.js';
-import { FallbackCarrierWrapper } from '../src/domains/cats/services/agents/providers/claude-carrier-factory.js';
 import { prepareClaudeSdkLaunch } from '../src/domains/cats/services/agents/providers/claude-sdk-launch.js';
 import { claudeSdkRuntimeFixture } from './helpers/claude-sdk-runtime-fixture.js';
 import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
@@ -84,50 +82,6 @@ test('read-only PTY refuses a competing token before constructing the driver', a
     else process.env.CLAUDE_CONFIG_DIR = saved;
     rmSync(root, { recursive: true, force: true });
   }
-});
-test('account launch rejection cannot degrade carrier health or silently retry another carrier', async () => {
-  const store = new CarrierHealthStore();
-  let fallbacks = 0;
-  const wrapper = new FallbackCarrierWrapper(
-    {
-      async *invoke() {
-        throw new Error('claude_token_carrier_unsupported');
-      },
-    },
-    createCatId('opus'),
-    'bg_daemon',
-    'bg_daemon',
-    store,
-    () => {
-      fallbacks++;
-      return { async *invoke() {} };
-    },
-  );
-  for (let attempt = 0; attempt < 3; attempt++)
-    await assert.rejects(async () => {
-      for await (const _ of wrapper.invoke('fixture', selected)) {
-      }
-    }, /claude_token_carrier_unsupported/);
-  assert.equal(fallbacks, 0);
-  assert.equal(store.getHealth('bg_daemon').state, 'healthy');
-  store.reportFailure('bg_daemon', 'structural');
-  let launches = 0;
-  const alreadyDegraded = new FallbackCarrierWrapper(
-    {
-      async *invoke() {
-        launches++;
-      },
-    },
-    createCatId('opus'),
-    'print_sdk',
-    'bg_daemon',
-    store,
-  );
-  await assert.rejects(async () => {
-    for await (const _ of alreadyDegraded.invoke('fixture', selected)) {
-    }
-  }, /claude_token_carrier_unsupported/);
-  assert.equal(launches, 0, 'a degraded bg target must not silently reroute the account');
 });
 test('managed Claude secrets are admitted only to the native anthropic client', () => {
   const profile = accountToRuntimeProfile(

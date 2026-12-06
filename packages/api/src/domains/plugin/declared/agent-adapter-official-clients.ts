@@ -1,12 +1,9 @@
 import type { CatConfig } from '@cat-cafe/shared';
 import type { SessionImplementationRef } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import { parsePluginAgentRef } from '../../cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_BINDINGS } from '../bundled-plugin-definitions.js';
 import type { PluginPackageProvenance } from '../host-inventory/types.js';
 import { createOfficialAgentBindings } from './agent-adapter/official-agent-bindings.js';
-import { openCodeV2CanaryRole } from './agent-adapter-native/opencode-run-json-role.js';
-
-export const codexV2CanaryPluginId = 'local.agent-codex-app-server-candidate';
-export const claudeV2CanaryPluginId = 'local.agent-claude-code-sdk-candidate';
 
 export const officialDshClient = {
   pluginId: 'official.agent-dsh',
@@ -16,7 +13,8 @@ export const officialDshClient = {
   command: 'dsh',
 } as const;
 export const dshDesktopAdapterRef = 'plugin:official.agent-dsh/dsh';
-export const agyAdapterRef = 'plugin:official.agent-agy/agy';
+export const agyAdapter = { pluginId: 'official.agent-agy', contributionId: 'agy' } as const;
+export const agyAdapterRef = `plugin:${agyAdapter.pluginId}/${agyAdapter.contributionId}` as const;
 export const codexAdapter = {
   pluginId: 'official.agent-codex',
   contributionId: 'codex',
@@ -59,7 +57,6 @@ export function resolveRuntimeMemberSessionRef(
 export const officialNativeClients = [
   {
     ...kimiAdapter,
-    legacyDiscoveryId: 'kimi',
     catalogId: 'official.agent-kimi',
     packageName: '@clowder-ai/agent-kimi',
     command: 'kimi',
@@ -67,13 +64,11 @@ export const officialNativeClients = [
   },
   {
     ...codexAdapter,
-    legacyDiscoveryId: 'codex',
     command: 'codex',
     terminalCommand: undefined,
   },
   {
     pluginId: 'official.agent-claude-code',
-    legacyDiscoveryId: 'claude',
     contributionId: 'claude-code',
     catalogId: 'official.agent-claude-code',
     packageName: '@clowder-ai/agent-claude-code',
@@ -81,25 +76,27 @@ export const officialNativeClients = [
     terminalCommand: undefined,
   },
   {
-    pluginId: 'official.agent-agy',
-    legacyDiscoveryId: 'agy-native',
-    contributionId: 'agy',
+    ...agyAdapter,
     catalogId: 'official.agent-agy',
     packageName: '@clowder-ai/agent-agy',
     command: 'agy',
     terminalCommand: undefined,
   },
-  { ...openCodeAdapter, legacyDiscoveryId: undefined, terminalCommand: undefined },
-  { ...officialDshClient, legacyDiscoveryId: undefined, terminalCommand: undefined },
+  { ...openCodeAdapter, terminalCommand: undefined },
+  { ...officialDshClient, terminalCommand: undefined },
 ];
 
 /** A rejected native archive must never receive a role prompt through the portable Worker path. */
 export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
-  ...BUNDLED_AGENT_BINDINGS.map(({ pluginId }) => pluginId),
-  ...officialNativeClients.map(({ pluginId }) => pluginId),
-  codexV2CanaryPluginId,
-  claudeV2CanaryPluginId,
-  openCodeV2CanaryRole.pluginId,
+  ...BUNDLED_AGENT_BINDINGS.flatMap(({ pluginId, contributions }) => [
+    pluginId,
+    ...contributions.flatMap(({ legacyRefs }) =>
+      (legacyRefs ?? []).flatMap((ref) => {
+        const alias = parsePluginAgentRef(ref);
+        return alias ? [alias.pluginId] : [];
+      }),
+    ),
+  ]),
 ]);
 
 export function matchesOfficialAgentCatalog(

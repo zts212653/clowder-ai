@@ -7554,6 +7554,7 @@ async function initializeApi(
     loginDriver: createCodexTerminalLoginDriver({
       planLogin: (signal) => pluginRuntime.agentAdaptersV2.loginPlan(codexAdapter, { catalog: codexAdapter, signal }),
     }),
+    agentQuotaAccess: pluginRuntime.agentAdaptersV2,
     kimiQuotaDispatch: {
       async resolve() {
         const selection = await pluginRuntime.agentAdaptersV2.quotaAdapter(kimiAdapter);

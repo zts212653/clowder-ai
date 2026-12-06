@@ -185,10 +185,18 @@ export function createUnifiedSessionGrant({
       lifetime: AbortSignal,
       operation: AgentAdapterOperation,
       context: Pick<GrantRequest, 'catId' | 'hostSession' | 'account'> = {},
-    ) {
+    ): AgentAdapterNativeRuntime | undefined {
       const action = supportedGrantActions[operation];
       if (!action || !entry.operations.includes(operation)) return;
       lifetime.throwIfAborted();
+      const quotaTerminal = context.account?.quotaTerminal;
+      if (action === 'quota' && quotaTerminal) {
+        return {
+          terminal: {
+            capture: (input, signal) => quotaTerminal.capture(input, AbortSignal.any([lifetime, signal])),
+          },
+        };
+      }
       const native = grant({ ...coordinates, ...context, action, activationSignal: lifetime });
       if (!native && (action === 'openSession' || action === 'startTurn'))
         throw new HostProviderLaunchRejected('当前成员没有可用的原生会话授权。请检查账号、工作区和附件。');

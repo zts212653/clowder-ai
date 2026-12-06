@@ -6,10 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
-import {
-  buildCodexAppServerArgs,
-  CodexAgentService,
-} from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
+import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
+import { buildCodexAppServerArgs } from '../src/domains/cats/services/agents/providers/codex-app-server-args.js';
 import type { AgentCarrierSession } from '../src/domains/cats/services/types.js';
 import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
 

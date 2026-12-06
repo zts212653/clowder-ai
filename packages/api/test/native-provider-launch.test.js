@@ -7,12 +7,11 @@ import {
   ClaudeAgentService,
   resolveClaudeEffortLevel,
 } from '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js';
-import { ClaudeSdkAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
 import {
   buildCodexReasoningArgs,
   CodexAgentService,
 } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { createClaudeAgentServiceForCanary } from '../dist/domains/cats/services/agents/providers/claude-carrier-factory.js';
+import { resolveRuntimeMemberSessionRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
 import {
   buildFakeL0Compiler,
@@ -75,11 +74,15 @@ test('native Claude launch omits model and effort and keeps native auth environm
     else process.env.ANTHROPIC_API_KEY = saved;
   }
 });
-test('native Claude preserves explicit SDK carrier selection', () => {
-  assert.ok(
-    createClaudeAgentServiceForCanary('native-claude', { CAT_CAFE_CLAUDE_CARRIER: 'agent_sdk' }) instanceof
-      ClaudeSdkAgentService,
-  );
+test('native Claude uses the registered contribution for the saved carrier', () => {
+  assert.deepEqual(resolveRuntimeMemberSessionRef({ clientId: 'anthropic', carrier: 'sdk' }), {
+    pluginId: 'official.agent-claude-code',
+    contributionId: 'claude-sdk',
+  });
+  assert.deepEqual(resolveRuntimeMemberSessionRef({ clientId: 'anthropic', carrier: 'cli' }), {
+    pluginId: 'official.agent-claude-code',
+    contributionId: 'claude-code',
+  });
   assert.equal(resolveClaudeEffortLevel('native-claude', '', undefined), '');
 });
 test('native Codex preserves explicit exec carrier and omits the reasoning default', () => {

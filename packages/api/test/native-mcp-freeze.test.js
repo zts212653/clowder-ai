@@ -10,8 +10,6 @@ import { ClaudeAgentService } from '../dist/domains/cats/services/agents/provide
 import { ClaudeBgCarrierService } from '../dist/domains/cats/services/agents/providers/ClaudeBgCarrierService.js';
 import { ClaudeInteractivePtyCarrierService } from '../dist/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js';
 import { ClaudeSdkAgentService } from '../dist/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
-import { CarrierHealthStore } from '../dist/domains/cats/services/agents/providers/carrier-health.js';
-import { FallbackCarrierWrapper } from '../dist/domains/cats/services/agents/providers/claude-carrier-factory.js';
 import { prepareClaudeSdkLaunch } from '../dist/domains/cats/services/agents/providers/claude-sdk-launch.js';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
 import {
@@ -27,7 +25,6 @@ for (const scenario of [
   'capabilities',
   'project-mcp',
   'plugin-mcp',
-  'carrier-wrapper',
   'agent-sdk',
   'background',
   'interactive-pty',
@@ -133,10 +130,6 @@ for (const scenario of [
           return { start: async () => assert.fail('pre-aborted fixture started native PTY') };
         },
       });
-    const invocationService =
-      scenario === 'carrier-wrapper'
-        ? new FallbackCarrierWrapper(service, id, 'print_sdk', 'print_sdk', new CarrierHealthStore())
-        : service;
     const deps = {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: { get: () => ({ id: 'thread', projectPath: project, createdBy: 'owner' }) },
@@ -169,7 +162,7 @@ for (const scenario of [
       catId: id,
       threadId: 'thread',
       userId: 'owner',
-      service: invocationService,
+      service,
       toolExecutionPolicy,
     });
     writeConfig('after');
@@ -200,17 +193,17 @@ for (const scenario of [
       });
       launchedServers = JSON.parse(readFileSync(launch.sdkOptions.extraArgs['mcp-config'], 'utf8')).mcpServers;
     } else if (scenario === 'background') {
-      const result = await invocationService.startJob('isolated task', options);
+      const result = await service.startJob('isolated task', options);
       assert.equal(result.shortId, 'abcd1234');
       assert.equal(spawnFn.mock.calls.length, 1);
     } else if (scenario === 'interactive-pty') {
       const messages = await Array.fromAsync(
-        invocationService.invoke('isolated task', { ...options, signal: AbortSignal.abort() }),
+        service.invoke('isolated task', { ...options, signal: AbortSignal.abort() }),
       );
       assert.equal(messages.at(-1).type, 'done');
       assert.match(messages.find((message) => message.type === 'error').error, /cancelled before start/);
     } else {
-      const messages = await Array.fromAsync(invocationService.invoke('isolated task', options));
+      const messages = await Array.fromAsync(service.invoke('isolated task', options));
       assert.deepEqual(
         messages.filter((message) => message.type === 'error'),
         [],

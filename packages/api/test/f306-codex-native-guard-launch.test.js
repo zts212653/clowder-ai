@@ -4,11 +4,13 @@ import { describe, test } from 'node:test';
 const guardLaunchModule = import('../dist/domains/cats/services/agents/providers/CodexNativeEffectGuard.js');
 const serviceModule = import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');
 
+const appServerArgs = import('../dist/domains/cats/services/agents/providers/codex-app-server-args.js');
+
 describe('F306 AC-C7 Codex native guard launch contract', () => {
   test('builds one exact-trusted hook contract for exec and app-server carriers', async () => {
     const { buildCodexNativeEffectGuardArgs, CODEX_NATIVE_GUARD_HOOK_KEY, nativeEffectGuardHookHash } =
       await guardLaunchModule;
-    const { buildCodexAppServerArgs } = await serviceModule;
+    const { buildCodexAppServerArgs } = await appServerArgs;
     const args = buildCodexNativeEffectGuardArgs();
 
     assert.deepEqual(args.filter((value) => value === '--config').length, 2);
@@ -57,7 +59,7 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
 
   test('final checks migrate only this guard Bash matcher with event-specific trust', async () => {
     const { buildCodexNativeEffectGuardArgs } = await guardLaunchModule;
-    const { buildCodexAppServerArgs } = await serviceModule;
+    const { buildCodexAppServerArgs } = await appServerArgs;
     const args = buildCodexNativeEffectGuardArgs({ nativeShellSafetyCheck: true });
     const config = args.find((value) => value.startsWith('hooks='));
     assert.match(config, /PreToolUse=\[\{matcher="Edit\|Write"/);

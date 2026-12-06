@@ -1,91 +1,49 @@
-import { execFile } from 'node:child_process';
-import { lstatSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import {
-  type AgyKeychainIdentityInspector,
-  type AgyQuotaSampleTarget,
-  resolveAgyQuotaExecutionOwner,
-} from '../config/agy-quota-identity.js';
+import { type AgyKeychainIdentityInspector, resolveAgyQuotaExecutionOwner } from '../config/agy-quota-identity.js';
 import { readAgyQuota, recordAgyQuota } from '../config/agy-quota-store.js';
-import { prepareAgyNativeKeychain } from '../domains/cats/services/agents/providers/agy-native/agy-native-keychain.js';
-import { isolatedOAuthEnv } from '../domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
-import { resolveCliCommand } from '../utils/cli-resolve.js';
+import { createAgyQuotaTerminal } from '../config/agy-quota-terminal.js';
+import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agyAdapter } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveUserId } from '../utils/request-identity.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
-import { parseAgyCliUsageOutput } from './agy-cli-usage-parser.js';
-import type { CodexUsageItem } from './quota.js';
 
-const execFileAsync = promisify(execFile);
 const querySchema = z.object({ projectPath: z.string().optional() }).strict();
 
-export type AgyAccountQuotaSampler = (
-  target: AgyQuotaSampleTarget,
-) => Promise<{ observedAt: number; items: CodexUsageItem[] }>;
+export type AgentQuotaAccess = Pick<ReturnType<typeof createAgentAdapterV2Access>, 'quotaAdapter' | 'quota'>;
 
-function ensureSafeSpawnCwd(homePath: string): string {
-  const cwd = join(homePath, 'cwd');
-  const st = lstatSync(cwd, { throwIfNoEntry: false });
-  if (st && (st.isSymbolicLink() || !st.isDirectory())) {
-    throw new Error('agy_quota_cwd_unsafe');
-  }
-  mkdirSync(cwd, { recursive: true, mode: 0o700 });
-  return cwd;
-}
-
-export function buildAgyUsageProcessEnv(target: AgyQuotaSampleTarget): NodeJS.ProcessEnv {
-  const raw = isolatedOAuthEnv(target.homePath);
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') env[key] = value;
-  }
-  if (target.usesKeychain) {
-    delete env.SSH_TTY;
-    delete env.SSH_CLIENT;
-    delete env.SSH_CONNECTION;
-  } else if (target.kind === 'cli_file') {
-    env.SSH_TTY = 'cat-cafe-file-auth';
-  }
-  return env;
-}
-
-const defaultAgyAccountQuotaSampler: AgyAccountQuotaSampler = async (target) => {
-  const agyCommand = resolveCliCommand('agy');
-  if (!agyCommand) throw new Error('agy_quota_cli_missing');
-  if (target.usesKeychain && process.platform === 'darwin') {
-    await prepareAgyNativeKeychain({ profileHome: target.homePath });
-  }
-  const cwd = ensureSafeSpawnCwd(target.homePath);
-  const env = buildAgyUsageProcessEnv(target);
-  const { stdout } = await execFileAsync(
-    agyCommand,
-    ['--app_data_dir=.gemini/antigravity-cli', '--output-format', 'json', '-p', '/usage'],
-    {
-      cwd,
-      env,
-      encoding: 'utf8',
-      timeout: 20_000,
-      maxBuffer: 512 * 1024,
-    },
-  );
-  const observedAt = Date.now();
-  const items = parseAgyCliUsageOutput(stdout);
-  return { observedAt, items };
-};
-
-export async function queryAgyAccountQuota(
+async function queryAgyAccountQuota(
   root: string,
   ref: string,
-  sample: AgyAccountQuotaSampler = defaultAgyAccountQuotaSampler,
-  keychainIdentityInspector?: AgyKeychainIdentityInspector,
+  signal: AbortSignal,
+  options: {
+    quotaAccess?: AgentQuotaAccess;
+    keychainIdentityInspector?: AgyKeychainIdentityInspector;
+  },
 ) {
+  const { quotaAccess, keychainIdentityInspector } = options;
   const owner = await resolveAgyQuotaExecutionOwner(root, ref, { keychainIdentityInspector });
   if (!owner) throw new Error('agy_quota_account_required');
-  if (!owner.snapshot.credentialVersion) throw new Error('agy_quota_owner_unknown');
-  const { observedAt, items } = await sample(owner.target);
-  if (!items.length) throw new Error('agy_quota_reading_unavailable');
+  const { accountRevision, credentialVersion } = owner.snapshot;
+  if (!credentialVersion) throw new Error('agy_quota_owner_unknown');
+  signal.throwIfAborted();
+  const adapter = await quotaAccess?.quotaAdapter(agyAdapter);
+  if (!quotaAccess || !adapter) throw new Error('agy_quota_adapter_unavailable');
+  const account = { projectRoot: root, accountRef: ref, accountRevision, credentialVersion };
+  const { observation } = await quotaAccess.quota(adapter.ref, {
+    account: { ...account, quotaTerminal: createAgyQuotaTerminal(account, keychainIdentityInspector) },
+    catalog: adapter.catalog,
+    signal,
+  });
+  signal.throwIfAborted();
+  const { observedAt, windows } = observation;
+  const items = windows.map((window) => ({
+    label: window.label,
+    poolId: window.id,
+    percentKind: 'remaining',
+    usedPercent: Math.round((1 - window.used) * 10_000) / 100,
+    ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),
+  }));
   const outcome = await recordAgyQuota({ root, account: owner.snapshot, items, observedAt, keychainIdentityInspector });
   if (outcome === 'credential_changed') {
     throw new Error('agy_quota_credential_changed');
@@ -93,7 +51,7 @@ export async function queryAgyAccountQuota(
   if (outcome === 'invalid') {
     throw new Error('agy_quota_reading_unavailable');
   }
-  const agyQuota = readAgyQuota(root, ref, owner.snapshot.credentialVersion);
+  const agyQuota = readAgyQuota(root, ref, credentialVersion);
   if (!agyQuota) throw new Error('agy_quota_reading_unavailable');
   return { accountRef: ref, agyQuota };
 }
@@ -107,8 +65,8 @@ function mapAgyQuotaRouteError(error: unknown): { status: 409 | 503; code: strin
 
 export function registerAgyQuotaRoutes(
   app: FastifyInstance,
-  sample: AgyAccountQuotaSampler = defaultAgyAccountQuotaSampler,
   keychainIdentityInspector?: AgyKeychainIdentityInspector,
+  quotaAccess?: AgentQuotaAccess,
 ): void {
   app.post('/api/accounts/:profileId/agy/quota', async (request, reply) => {
     if (!resolveUserId(request)) return reply.code(401).send({ error: 'Identity required' });
@@ -117,11 +75,22 @@ export function registerAgyQuotaRoutes(
     const root = await resolveAccountProjectRoot(parsed.data.projectPath);
     if (!root) return reply.code(400).send({ error: 'Invalid project path' });
     const { profileId } = request.params as { profileId: string };
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    request.raw.once('aborted', abort);
+    reply.raw.once('close', abort);
+    if (request.raw.aborted || reply.raw.destroyed) abort();
     try {
-      return await queryAgyAccountQuota(root, profileId, sample, keychainIdentityInspector);
+      return await queryAgyAccountQuota(root, profileId, controller.signal, {
+        quotaAccess,
+        keychainIdentityInspector,
+      });
     } catch (error) {
       const mapped = mapAgyQuotaRouteError(error);
       return reply.code(mapped.status).send({ error: mapped.code });
+    } finally {
+      request.raw.off('aborted', abort);
+      reply.raw.off('close', abort);
     }
   });
 }

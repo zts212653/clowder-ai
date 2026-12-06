@@ -17,7 +17,6 @@ import {
 } from '../../../../../../config/cat-account-binding.js';
 import type { AcpVariantConfig } from '../../../../../../config/cat-config-loader.js';
 import { resolveContextCapacity } from '../../../../../../config/context-capacity.js';
-import { inspectDshNativeLaunch } from '../../../../../../config/native-accounts/dsh-installation.js';
 import { inspectKimiNativeLaunch } from '../../../../../../config/native-accounts/kimi-installation.js';
 import { resolveEffectiveOpenCodeModel } from '../../../../../../config/opencode-model.js';
 import { invalidateCliCommand, resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
@@ -27,7 +26,6 @@ import { prepareWindowsProviderHost } from '../../../../../../utils/windows-prov
 import type { AgentRegistrationFailure } from '../../registry/AgentServiceUnavailableError.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../../registry/AgentServiceUnavailableError.js';
 import { retiredAgentExecutionFailure } from '../../registry/retired-agent-execution.js';
-import { prepareDshSecretPatch, verifyDshSecretPatch } from '../dsh-secret-patch.js';
 import { ensureKimiSecretHooks } from '../kimi-secret-hooks.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../opencode-acp-spawn-config.js';
 import { AcpAgentService, type AcpAgentServiceConfig } from './AcpAgentService.js';
@@ -54,7 +52,6 @@ import {
   acpConstructionJson,
   acpLaunchConstructionSource,
 } from './configuration/acp-construction-source.js';
-import { prepareDshTurnPatch, verifyDshTurnPatch } from './dsh/dsh-turn-patch.js';
 import { skipAcpProfile } from './lifecycle/acp-registration-failure.js';
 import { pendingAcpPoolRetirement, trackAcpPoolRetirement } from './pool/acp-pool-retirement-registry.js';
 import { bindAcpServicePoolLease, retainAcpServicePool, retireAcpServicePool } from './pool/acp-service-pool-lease.js';
@@ -392,28 +389,11 @@ export async function createAcpServiceForConfig(
   const accountConstruction = acpAccountConstructionSource(config, bootstrap.model, accountSource);
   const spawn = await saveSpan('acp.prepare', () => prepareAcpSpawnContext(effectiveInput, bootstrap, accountContext));
   if (!spawn) return null;
-  const originalArgs = bootstrap.args;
-  const dshDefaultsLaunch = {
-    command: bootstrap.command,
-    args: originalArgs,
-    projectRoot: bootstrap.projectRoot,
-  };
-  const nativeDsh = inspectDshNativeLaunch({ ...dshDefaultsLaunch, env: spawn.env ?? {} });
-  bootstrap.args = await prepareDshSecretPatch(
-    bootstrap.command,
-    originalArgs,
-    bootstrap.projectRoot,
-    spawn.sessionModel,
-  );
-  const secretPatch = bootstrap.args !== originalArgs ? bootstrap.args.at(-1) : undefined;
-  const secretArgs = bootstrap.args;
-  bootstrap.args = await prepareDshTurnPatch(bootstrap.command, secretArgs, bootstrap.projectRoot, spawn.sessionModel);
-  const turnPatch = bootstrap.args !== secretArgs ? bootstrap.args.at(-1) : undefined;
   const nativeKimi =
     config.clientId === 'kimi' && accountContext.account?.id && acpConfig.transport !== 'httpstream'
       ? inspectKimiNativeLaunch({
           command: bootstrap.command,
-          args: originalArgs,
+          args: bootstrap.args,
           env: {},
           projectRoot: bootstrap.projectRoot,
           accountRef: accountContext.account.id,
@@ -446,18 +426,6 @@ export async function createAcpServiceForConfig(
     acpConfig.bootstrapRoot !== undefined,
     preparedSpawn,
   );
-  if (secretPatch || turnPatch) {
-    const verifyCwd = verified.verifyCwd;
-    verified.verifyCwd = (...args) => {
-      if (secretPatch && !verifyDshSecretPatch(secretPatch)) throw new Error('secret_dsh_patch_changed');
-      if (turnPatch && !verifyDshTurnPatch(turnPatch, bootstrap.command, secretArgs)) {
-        throw new Error(
-          'dsh_turn_admission_changed: DSH Desktop version, launch binding or managed bridge patch changed; refresh this member before retrying.',
-        );
-      }
-      return verifyCwd(...args);
-    };
-  }
   const environment = captureAcpConstructionEnvironment({
     clientId,
     workingDirectory: verified.cwd,
@@ -494,7 +462,6 @@ export async function createAcpServiceForConfig(
   const construction = {
     account: accountConstruction,
     environment: environment.projection,
-    dshDefaultModel: verified.dshDefaultModel,
   };
   const assertConstructionCurrent = () => {
     if (
@@ -518,10 +485,6 @@ export async function createAcpServiceForConfig(
   // #712 P1-1: pass whitelist — MCP resolution happens at invoke time in
   // AcpAgentService so capability toggles take effect without registry rebuild.
   const service = new AcpAgentService({
-    ...(turnPatch ? { dshTurnInput: true } : {}),
-    ...(nativeDsh ? { nativeDsh } : {}),
-    ...(verified.dshDefaultModel ? { dshDefaultModel: verified.dshDefaultModel } : {}),
-    dshDefaultsLaunch,
     ...(nativeKimi ? { nativeKimi } : {}),
     ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
     catId,

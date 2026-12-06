@@ -49,7 +49,10 @@ export function projectAgentAdapterPorts(
       ports.requestJson = (input, requested) => requestJson(input, scopedSignal(requested));
     }
   }
-  if (!legacy && action === 'quota') ports.terminal = native.terminal;
+  if (!legacy && action === 'quota') {
+    const capture = native.terminal?.capture.bind(native.terminal);
+    if (capture) ports.terminal = { capture: (input, requested) => capture(input, scopedSignal(requested)) };
+  }
   const available = Object.entries(ports).filter(([, port]) => port !== undefined);
   return available.length > 0 ? Object.fromEntries(available) : undefined;
 }
