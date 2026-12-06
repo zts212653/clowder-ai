@@ -339,7 +339,7 @@ export class KimiAgentService implements AgentService {
             buildKimiL0AgentFileContent({
               catId: this.catId as string,
               l0,
-              packSystemPrompt: freshStartReason
+              additionalSystemPrompt: freshStartReason
                 ? (options?.resumeFallbackSystemPrompt ?? options?.systemPrompt)
                 : options?.systemPrompt,
             }),

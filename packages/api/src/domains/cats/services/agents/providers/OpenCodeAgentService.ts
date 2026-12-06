@@ -266,8 +266,8 @@ export class OpenCodeAgentService implements L0InjectableAgentService {
    * OpenCode loads instructions files every turn into `role: "system"` messages,
    * making them compression-immune (S8 spike: sst/opencode@v1.15.13).
    *
-   * IMPORTANT: When this returns true, the route layer switches to pack-only
-   * static identity (no full prepend). The caller (invoke-single-cat) MUST ensure
+   * IMPORTANT: When this returns true, the route layer omits
+   * the static identity prepend. The caller (invoke-single-cat) MUST ensure
    * every OpenCode invocation path generates a runtime config with `instructions`
    * containing the compiled L0 file. See AC-I3/I4 guards.
    */

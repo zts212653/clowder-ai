@@ -136,7 +136,6 @@ import { assembleContext } from '../../context/ContextAssembler.js';
 import {
   buildInvocationContext,
   buildStaticIdentity,
-  buildStaticIdentityPackOnly,
   type InvocationContext,
 } from '../../context/SystemPromptBuilder.js';
 import { mayDeleteDraft } from '../../freshness/FreshnessDraftCustody.js';
@@ -1019,14 +1018,8 @@ export async function* routeSerial(
       // identity via the user-message systemPrompt prepend — otherwise they
       // lose identity/家规 entirely (云端 Codex P1-cloud-1, 2026-05-16).
       const mcpAvailable = (catConfig?.mcpSupport ?? false) && !!mcpServerPath;
-      // F129: Load active pack blocks (best-effort, failure does not block invocation)
-      let packBlocks: import('@cat-cafe/shared').CompiledPackBlocks | null = null;
-      if (deps.packStore) {
-        const { getActivePackBlocks } = await import('../../../../packs/getActivePackBlocks.js');
-        packBlocks = await getActivePackBlocks(deps.packStore);
-      }
       let service: AgentService;
-      checkpointPreparation('source_and_pack');
+      checkpointPreparation('source');
       try {
         if (servicePreparationError) throw servicePreparationError;
         if (!pinnedService) throw new Error('No frozen provider service');
@@ -1142,9 +1135,7 @@ export async function* routeSerial(
         if (!duplicate) turnCustodyTerminalWitnesses.push(witness);
       };
       const hasNativeL0 = service.injectsL0Natively?.() ?? false;
-      const staticIdentity = hasNativeL0
-        ? buildStaticIdentityPackOnly(catId, { packBlocks })
-        : buildStaticIdentity(catId, { mcpAvailable, packBlocks });
+      const staticIdentity = hasNativeL0 ? '' : buildStaticIdentity(catId, { mcpAvailable });
       // L0-budget-defense PR-B-impl (ADR-038 件套 ④): staging is NOT prepended
       // to staticIdentity here. Cloud R2 P1 #2237 L1099: folding staging into
       // staticIdentity breaks ADR-038 "每轮注入生效" contract on resumed

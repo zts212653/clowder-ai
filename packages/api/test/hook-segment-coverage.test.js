@@ -5,7 +5,7 @@
  * - **Segment coverage**: every expected S/D-prefix hook produces non-empty
  *   content (catches silent drops during refactoring)
  * - Specific segment content from known hooks (identity, mentions, governance)
- * - Correct hook event counts matching the 43-hook manifest catalog
+ * - Correct hook event counts matching the 38-hook manifest catalog
  * - S-prefix scope filtering (L/B/C hooks executed but not in output)
  * - D-prefix scope filtering (R/N hooks executed but not in output)
  * - Trace capture drains correctly (no stale buffer)
@@ -70,8 +70,8 @@ describe('Hook segment coverage (AC-P2-14)', () => {
 
   /**
    * S-prefix hooks expected to fire for a standard opus config with
-   * mcpAvailable=true, no restrictions, no pack masks.
-   * Conditional hooks (S2=restrictions, S3=packMasks, S7/S10-S12=optional inputs)
+   * mcpAvailable=true, no restrictions.
+   * The optional S2 restrictions hook
    * correctly skip and are NOT listed here.
    */
   const EXPECTED_S_HOOKS = [
@@ -225,9 +225,9 @@ describe('Hook segment coverage (AC-P2-14)', () => {
     assert.ok(!output.includes('── [B1]'), 'B1 marker excluded from S-scoped output');
   });
 
-  it('session trace produces exactly 22 session-init events', () => {
+  it('session trace produces exactly 17 session-init events', () => {
     const { trace } = ppb.buildStaticIdentityViaHookPipelineWithTrace('opus', { mcpAvailable: true });
-    assert.equal(trace.events.length, 22, `Expected 22 session-init events, got ${trace.events.length}`);
+    assert.equal(trace.events.length, 17, `Expected 17 session-init events, got ${trace.events.length}`);
   });
 
   // -- Per-turn scope filtering ----------------------------------------------
@@ -283,7 +283,7 @@ describe('Hook segment coverage (AC-P2-14)', () => {
     }
   });
 
-  it('per-turn trace retains all 22 active hooks after retiring D12 and D20 injection', () => {
+  it('per-turn trace retains all 21 active hooks', () => {
     const { trace } = ppb.buildInvocationContextViaHookPipelineWithTrace({
       catId: 'opus',
       mode: 'serial',
@@ -306,9 +306,9 @@ describe('Hook segment coverage (AC-P2-14)', () => {
     assert.deepEqual(
       trace.events.map((event) => event.hookId).sort(),
       expectedIds.sort(),
-      'Retiring D12 and D20 must preserve every other per-turn hook',
+      'Every active per-turn hook must produce a trace event',
     );
-    for (const id of ['D12', 'D20']) {
+    for (const id of ['D12', 'D18', 'D20']) {
       assert.ok(!trace.patches.some((patch) => patch.hookId === id), `${id} retired injection produces no patch`);
     }
   });

@@ -290,13 +290,6 @@ export interface AssemblerInput {
   governanceDigest: string;
   mcpToolsSection: string;
 
-  // --- Pack blocks ---
-  packMasksBlock: string | null;
-  packWorkflowsBlock: string | null;
-  packGuardrailBlock: string | null;
-  packDefaultsBlock: string | null;
-  packWorldDriverSummary: string | null;
-
   // --- Routing context ---
   mode: RoutingMode;
   chainIndex: number | null;

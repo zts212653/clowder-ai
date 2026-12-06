@@ -514,8 +514,6 @@ export interface AgentRouterOptions {
   tmuxGateway?: import('../../../../terminal/tmux-gateway.js').TmuxGateway;
   /** F089 Phase 2: agent pane registry for observability */
   agentPaneRegistry?: import('../../../../terminal/agent-pane-registry.js').AgentPaneRegistry;
-  /** F129: Pack store for loading active packs at invocation time */
-  packStore?: import('../../../../packs/PackStore.js').PackStore;
   /** F148: Evidence store for hierarchical context recall */
   evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
   /** F282 Phase A: lane-neutral proactive memory prompt carrier. */
@@ -622,7 +620,6 @@ export class AgentRouter {
   private socketManager: import('../../../../../infrastructure/websocket/SocketManager.js').SocketManager | undefined;
   private tmuxGateway: import('../../../../terminal/tmux-gateway.js').TmuxGateway | undefined;
   private agentPaneRegistry: import('../../../../terminal/agent-pane-registry.js').AgentPaneRegistry | undefined;
-  private packStore?: import('../../../../packs/PackStore.js').PackStore;
   private evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
   private proactiveMemoryNudgeService?: import('../../../../memory/ProactiveMemoryNudgeService.js').ProactiveMemoryNudgeService;
   private humanDispositionFeedbackContextService?: import('../../../../human-disposition/HumanDispositionFeedbackContextService.js').HumanDispositionFeedbackContextService;
@@ -734,7 +731,6 @@ export class AgentRouter {
     this.socketManager = options.socketManager;
     this.tmuxGateway = options.tmuxGateway;
     this.agentPaneRegistry = options.agentPaneRegistry;
-    this.packStore = options.packStore;
     this.evidenceStore = options.evidenceStore;
     this.proactiveMemoryNudgeService = options.proactiveMemoryNudgeService;
     this.humanDispositionFeedbackContextService = options.humanDispositionFeedbackContextService;
@@ -1522,7 +1518,6 @@ export class AgentRouter {
         : {}),
       ...(this.draftStore ? { draftStore: this.draftStore } : {}),
       ...(this.socketManager ? { socketManager: this.socketManager } : {}),
-      ...(this.packStore ? { packStore: this.packStore } : {}),
       ...(this.evidenceStore ? { evidenceStore: this.evidenceStore } : {}),
       ...(this.proactiveMemoryNudgeService ? { proactiveMemoryNudgeService: this.proactiveMemoryNudgeService } : {}),
       ...(this.humanDispositionFeedbackContextService

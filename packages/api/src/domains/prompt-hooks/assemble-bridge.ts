@@ -26,7 +26,6 @@ import {
 import { buildConversationDutyPromptLines } from '../concierge/conversation-duty.js';
 import { buildGuidePromptLines } from '../guides/GuidePromptSection.js';
 import {
-  extractPackBlocks,
   formatAlwaysOnDocs,
   formatHandleFreeLabel,
   PROVIDER_LABELS,
@@ -75,7 +74,7 @@ export function formatRoutingPolicy(
 // Shared session-level field gathering
 // ---------------------------------------------------------------------------
 
-function gatherSessionFields(catId: string, mcpAvailable: boolean, packBlocks?: unknown) {
+function gatherSessionFields(catId: string, mcpAvailable: boolean) {
   const config = getConfig(catId);
   if (!config) throw new Error(`[AssembleBridge] Unknown cat: ${catId}`);
 
@@ -86,7 +85,6 @@ function gatherSessionFields(catId: string, mcpAvailable: boolean, packBlocks?: 
   const ccHandles = coCreator.mentionPatterns.map((p: string) => `\`${p}\``).join(' / ');
   const triggers = getWorkflowTriggers();
   const wfContent = triggers[config.breedId ?? ''] ?? triggers[catId] ?? null;
-  const packFields = extractPackBlocks(packBlocks as Parameters<typeof extractPackBlocks>[0]);
 
   return {
     config,
@@ -101,7 +99,6 @@ function gatherSessionFields(catId: string, mcpAvailable: boolean, packBlocks?: 
     governanceDigest: getGovernanceDigest(),
     mcpToolsSection: mcpAvailable ? getMcpToolsSection() : '',
     coCreatorFirstMention: coCreator.mentionPatterns[0] ?? '@co-creator',
-    ...packFields,
   };
 }
 
@@ -115,7 +112,7 @@ function gatherSessionFields(catId: string, mcpAvailable: boolean, packBlocks?: 
  * Per-turn fields are filled with neutral defaults.
  */
 export function assembleForSession(catId: CatId, options?: StaticIdentityOptions): AssemblerInput {
-  const session = gatherSessionFields(catId as string, options?.mcpAvailable ?? false, options?.packBlocks);
+  const session = gatherSessionFields(catId as string, options?.mcpAvailable ?? false);
   return {
     catId: catId as string,
     ...session,
@@ -151,7 +148,7 @@ export function assembleForSession(catId: CatId, options?: StaticIdentityOptions
  * This is the primary bridge for dual-path validation (AC-P2-5).
  */
 export function assembleForTurn(context: InvocationContext): AssemblerInput {
-  const session = gatherSessionFields(context.catId as string, context.mcpAvailable, context.packBlocks);
+  const session = gatherSessionFields(context.catId as string, context.mcpAvailable);
   const shouldA2A = context.mode !== 'parallel' && context.a2aEnabled === true && !context.nativeL0Injected;
   const routingItems: string[] =
     context.mentionRoutingFeedback?.items

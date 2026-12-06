@@ -549,7 +549,6 @@ import {
   messageBundleRoutes,
   messagesRoutes,
   mkdirRoute,
-  packsRoutes,
   pawFeelDispositionRoutes,
   pawFeelInboxAuditScanRoutes,
   pawFeelLegacyCensusRoutes,
@@ -2676,11 +2675,6 @@ async function initializeApi(
     }
   });
 
-  // F129: Pack store — shared between router (invocation) and routes (API)
-  const { PackStore } = await import('./domains/packs/PackStore.js');
-  const packStoreDir = join(findMonorepoRoot(process.cwd()), '.cat-cafe', 'packs');
-  const packStore = new PackStore(packStoreDir);
-
   // F150: Tool usage counter (fire-and-forget INCR on tool_use events)
   const toolUsageArchiver = redis
     ? new (await import('./domains/cats/services/tool-usage/ToolUsageArchiver.js')).ToolUsageArchiver(
@@ -3163,7 +3157,6 @@ async function initializeApi(
     socketManager,
     ...(tmuxGateway ? { tmuxGateway } : {}),
     ...(agentPaneRegistry ? { agentPaneRegistry } : {}),
-    packStore,
     evidenceStore: memoryServices.evidenceStore,
     ...(proactiveMemoryNudgeService ? { proactiveMemoryNudgeService } : {}),
     ...(humanDispositionFeedbackContextService ? { humanDispositionFeedbackContextService } : {}),
@@ -7887,21 +7880,6 @@ async function initializeApi(
     await app.register(distillationRoutes, {
       evidenceStore: memoryServices.evidenceStore,
       distillationService,
-    });
-  }
-
-  // F129: Pack system routes (reuse shared packStore from above)
-  {
-    const { PackSecurityGuard } = await import('./domains/packs/PackSecurityGuard.js');
-    const { PackLoader } = await import('./domains/packs/PackLoader.js');
-    const packGuard = new PackSecurityGuard();
-    const packLoader = new PackLoader(packStore, packGuard);
-    const root = findMonorepoRoot(process.cwd());
-    await app.register(packsRoutes, {
-      packLoader,
-      catTemplatePath: join(root, 'cat-template.json'),
-      sharedRulesPath: join(root, 'cat-cafe-skills', 'refs', 'shared-rules.md'),
-      skillsManifestPath: join(root, 'cat-cafe-skills', 'manifest.yaml'),
     });
   }
 

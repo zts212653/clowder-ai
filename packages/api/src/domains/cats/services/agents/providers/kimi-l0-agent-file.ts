@@ -10,7 +10,7 @@ import { stringify } from 'yaml';
  *
  * The body starts with `${base_prompt}` so the CLI's built-in prompt skeleton
  * (environment, workspace instructions, skills injection) stays in effect; the
- * compiled per-cat L0 and the route layer's pack-only systemPrompt are appended
+ * compiled per-cat L0 and any additional system prompt are appended
  * after it. Both travel the system role instead of the user-message
  * `<system_instructions>` prepend used by the legacy path, making
  * identity/家规 compression-immune like Claude `--system-prompt-file` and
@@ -47,8 +47,8 @@ export interface KimiL0AgentFileOptions {
   catId: string;
   /** Compiled per-cat L0 (identity / 家规 / roster). */
   l0: string;
-  /** Route-layer pack-only systemPrompt (appended after the L0). */
-  packSystemPrompt?: string | undefined;
+  /** Additional system prompt (appended after the L0). */
+  additionalSystemPrompt?: string | undefined;
 }
 
 function toKebabCase(value: string): string {
@@ -75,9 +75,9 @@ export function buildKimiL0AgentFileContent(options: KimiL0AgentFileOptions): st
     '',
     options.l0.trim(),
   ];
-  const pack = options.packSystemPrompt?.trim();
-  if (pack) {
-    sections.push('', '---', '', pack);
+  const additionalPrompt = options.additionalSystemPrompt?.trim();
+  if (additionalPrompt) {
+    sections.push('', '---', '', additionalPrompt);
   }
   return `${sections.join('\n')}\n`;
 }

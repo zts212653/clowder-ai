@@ -146,8 +146,6 @@ export interface RouteStrategyDeps {
   draftStore?: IDraftStore;
   /** F079 Bug 2: Optional broadcaster for real-time vote result delivery */
   socketManager?: RouteBroadcaster;
-  /** F129: Pack store for loading active packs at invocation time */
-  packStore?: import('../../../../packs/PackStore.js').PackStore;
   /** F148: Evidence store for context recall (optional, fail-open) */
   evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
   /** F282 Phase A: lane-neutral proactive memory prompt carrier. */

@@ -31,11 +31,6 @@ function makeInput(overrides = {}) {
     coCreatorHandles: '`@lang` / `@co-creator`',
     governanceDigest: '## 家规摘要\n- 规则1\n- 规则2',
     mcpToolsSection: '## MCP Tools\n- tool1\n- tool2',
-    packMasksBlock: null,
-    packWorkflowsBlock: null,
-    packGuardrailBlock: null,
-    packDefaultsBlock: null,
-    packWorldDriverSummary: null,
     mode: 'independent',
     chainIndex: null,
     chainTotal: null,
@@ -121,17 +116,6 @@ describe('Session resolvers (S1-S13)', () => {
     assert.equal(r.resolve(makeInput()).status, 'skipped');
   });
 
-  it('S3 fires with pack masks', () => {
-    const r = new mod.S3Resolver();
-    const result = r.resolve(makeInput({ packMasksBlock: '## Masks\n- mask1' }));
-    assert.equal(result.status, 'fired');
-    assert.ok(result.vars.PACK_MASKS_BLOCK.includes('mask1'));
-  });
-
-  it('S3 skips without pack masks', () => {
-    assert.equal(new mod.S3Resolver().resolve(makeInput()).status, 'skipped');
-  });
-
   it('S4 fires with callable mentions', () => {
     const r = new mod.S4Resolver();
     const result = r.resolve(makeInput());
@@ -181,11 +165,6 @@ describe('Session resolvers (S1-S13)', () => {
     assert.equal(new mod.S6Resolver().resolve(makeInput()).status, 'skipped');
   });
 
-  it('S7 fires with pack workflows', () => {
-    const input = makeInput({ packWorkflowsBlock: '## Pack WF' });
-    assert.equal(new mod.S7Resolver().resolve(input).status, 'fired');
-  });
-
   it('S8 always fires with co-creator info', () => {
     const result = new mod.S8Resolver().resolve(makeInput());
     assert.equal(result.status, 'fired');
@@ -196,21 +175,6 @@ describe('Session resolvers (S1-S13)', () => {
     const result = new mod.S9Resolver().resolve(makeInput());
     assert.equal(result.status, 'fired');
     assert.ok(result.vars.GOVERNANCE_DIGEST.includes('家规'));
-  });
-
-  it('S10-S12 conditional on pack blocks', () => {
-    const input = makeInput({
-      packGuardrailBlock: 'guard',
-      packDefaultsBlock: 'defaults',
-      packWorldDriverSummary: 'world',
-    });
-    assert.equal(new mod.S10Resolver().resolve(input).status, 'fired');
-    assert.equal(new mod.S11Resolver().resolve(input).status, 'fired');
-    assert.equal(new mod.S12Resolver().resolve(input).status, 'fired');
-    // All skip without pack blocks
-    assert.equal(new mod.S10Resolver().resolve(makeInput()).status, 'skipped');
-    assert.equal(new mod.S11Resolver().resolve(makeInput()).status, 'skipped');
-    assert.equal(new mod.S12Resolver().resolve(makeInput()).status, 'skipped');
   });
 
   it('S13 fires when MCP available', () => {

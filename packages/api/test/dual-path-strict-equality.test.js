@@ -88,9 +88,9 @@ describe('Pipeline equivalence regression (AC-P2-14)', () => {
     assert.ok(!output.includes('── [B1]'), 'B1 marker excluded from S-scoped output');
   });
 
-  it('session trace produces exactly 22 session-init events', () => {
+  it('session trace produces exactly 17 session-init events', () => {
     const { trace } = ppb.buildStaticIdentityViaHookPipelineWithTrace('opus', { mcpAvailable: true });
-    assert.equal(trace.events.length, 22, `Expected 22 session-init events, got ${trace.events.length}`);
+    assert.equal(trace.events.length, 17, `Expected 17 session-init events, got ${trace.events.length}`);
   });
 
   // -- Per-turn scope filtering ----------------------------------------------

@@ -13,14 +13,7 @@
  * 3. Performance — one round of queries per stage, not per hook
  */
 
-import type {
-  CatConfig,
-  CatConfigSnapshot,
-  CatId,
-  CompiledPackBlocks,
-  DirectMessageInfo,
-  TeammateSnapshot,
-} from '@cat-cafe/shared';
+import type { CatConfig, CatConfigSnapshot, CatId, DirectMessageInfo, TeammateSnapshot } from '@cat-cafe/shared';
 import { catRegistry } from '@cat-cafe/shared';
 import { getCatModel } from '../../config/cat-models.js';
 
@@ -130,22 +123,7 @@ function formatAlwaysOnDocs(docs: readonly { title: string; summary: string }[])
   return docs.map((doc) => `### ${doc.title}\n\n${doc.summary}`).join('\n\n');
 }
 
-// ---------------------------------------------------------------------------
-// Pack blocks extraction
-// ---------------------------------------------------------------------------
-
-function extractPackBlocks(blocks: CompiledPackBlocks | null | undefined) {
-  return {
-    packMasksBlock: blocks?.masksBlock ?? null,
-    packWorkflowsBlock: blocks?.workflowsBlock ?? null,
-    packGuardrailBlock: blocks?.guardrailBlock ?? null,
-    packDefaultsBlock: blocks?.defaultsBlock ?? null,
-    packWorldDriverSummary: blocks?.worldDriverSummary ?? null,
-  };
-}
-
 export {
-  extractPackBlocks,
   formatAlwaysOnDocs,
   formatHandleFreeLabel,
   resolveDirectMessage,
