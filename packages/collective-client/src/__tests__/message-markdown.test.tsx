@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ChannelMessage } from '../ChannelMessage.js';
 import type { CollectiveEventEnvelope, CollectiveParticipant } from '../client-types.js';
+import { MessageMarkdown } from '../MessageMarkdown.js';
 import { TopicMessage } from '../TopicMessage.js';
 
 const body = [
@@ -131,5 +132,18 @@ describe('Collective message Markdown projection', () => {
     expect(projection).not.toContain('mailto:');
     expect(projection).not.toContain('href="/api/workspace/file"');
     expect(projection).not.toContain('<img');
+  });
+
+  it('treats links within the preview origin as text for shared Markdown works', () => {
+    vi.stubGlobal('location', new URL('http://localhost:1234'));
+    try {
+      const source = `[本服务](${location.origin}/thread/private) [外部](https://example.com/docs)`;
+      const html = renderToStaticMarkup(<MessageMarkdown source={source} externalLinksOnly />);
+      expect(html).toContain('>本服务</span>');
+      expect(html).toContain('href="https://example.com/docs"');
+      expect(html).not.toContain('/thread/private');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

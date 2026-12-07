@@ -276,7 +276,9 @@ function bindCollective() {
   A.collectiveGrantSave = async function () {
     const grantForm = state.grantForm;
     if (!grantForm || grantForm.busy) return;
-    const scopeId = val('collective-scope-id').trim() || (grantForm.scopeId ??= 'resource-' + crypto.randomUUID());
+    const scopeId =
+      val('collective-scope-id').trim() ||
+      (grantForm.scopeId ??= 'resource-' + crypto.getRandomValues(new Uint32Array(4)).join('-'));
     const displayName = val('collective-scope-name').trim();
     const path = val('collective-scope-path');
     const worktreeId = val('collective-scope-worktree');

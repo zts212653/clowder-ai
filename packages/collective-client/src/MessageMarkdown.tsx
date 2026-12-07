@@ -13,11 +13,14 @@ import {
   openCollectiveWorkResultFile,
 } from './work-result-file-link.js';
 
-function isSafeWebLink(href: string | undefined): href is string {
+function isSafeWebLink(href: string | undefined, externalOnly = false): href is string {
   if (!href) return false;
   try {
     const url = new URL(href);
-    return url.protocol === 'http:' || url.protocol === 'https:';
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      (!externalOnly || url.origin !== globalThis.location?.origin)
+    );
   } catch {
     return false;
   }
@@ -95,7 +98,7 @@ function AuthenticatedWorkResultFile({
 const MessageMarkdownEvent = createContext<CollectiveEventEnvelope | undefined>(undefined);
 const externalMarkdownComponents: Components = {
   a: ({ children, href }) =>
-    isSafeWebLink(href) ? <SafeLink href={href}>{children}</SafeLink> : <InertLink>{children}</InertLink>,
+    isSafeWebLink(href, true) ? <SafeLink href={href}>{children}</SafeLink> : <InertLink>{children}</InertLink>,
 };
 const messageMarkdownComponents: Components = {
   a: function MessageLink({ children, href }) {
