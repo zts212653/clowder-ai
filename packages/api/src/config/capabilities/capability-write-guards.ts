@@ -100,15 +100,10 @@ function hasTrustedLocalOrigin(value: string | undefined): boolean {
   }
 }
 
-function isApiBoundToLocalhost(): boolean {
-  const host = process.env.API_SERVER_HOST?.trim();
-  if (!host) return true;
-  return isLoopbackHost(normalizeHostForLoopbackCheck(host));
-}
-
 function isDirectLocalCapabilityRequest(request: FastifyRequest): boolean {
-  if (!isApiBoundToLocalhost()) return false;
   if (!isLoopbackAddress(request.ip)) return false;
+  const socketPeer = request.socket?.remoteAddress;
+  if (socketPeer && !isLoopbackAddress(socketPeer)) return false;
   if (hasProxyForwardingHeaders(request)) return false;
 
   // Host is client-supplied; it only narrows requests after the peer socket is loopback.
