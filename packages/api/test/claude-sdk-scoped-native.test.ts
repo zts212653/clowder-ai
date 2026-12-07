@@ -36,7 +36,12 @@ test('the official SDK transport refuses both forms of the retired scoped-member
     await assert.rejects(
       transport('openSession', open, new AbortController().signal, {
         ...context,
-        toolExecutionPolicy: { mode: 'plugin_native', pluginInstanceId: 'fixture', contributionId: 'player', memberSession },
+        toolExecutionPolicy: {
+          mode: 'plugin_native',
+          pluginInstanceId: 'fixture',
+          contributionId: 'player',
+          memberSession,
+        },
       }),
       /frozen execution coordinates unavailable/,
     );
@@ -64,28 +69,25 @@ test('revocation while recording the official SDK request prevents the Worker tu
     },
     clearEvidence() {},
   };
-  const run = bindWindowsProviderHostScope(
-    async function* () {
-      await transport(
-        'startTurn',
-        { sessionId: invocationId, invocationId, prompt: 'fixture message' },
-        controller.signal,
-        {
-          ...context,
-          action: 'startTurn',
-          nativeLaunch: {
-            ...nativeLaunch,
-            async beforeProviderLaunch(prepared) {
-              receipt.push(prepared);
-              controller.abort(new Error('owner_revoked'));
-              return { requestGenerationId: 'fixture-request', generationOrdinal: 1, sessionId: invocationId };
-            },
+  const run = bindWindowsProviderHostScope(async function* () {
+    await transport(
+      'startTurn',
+      { sessionId: invocationId, invocationId, prompt: 'fixture message' },
+      controller.signal,
+      {
+        ...context,
+        action: 'startTurn',
+        nativeLaunch: {
+          ...nativeLaunch,
+          async beforeProviderLaunch(prepared) {
+            receipt.push(prepared);
+            controller.abort(new Error('owner_revoked'));
+            return { requestGenerationId: 'fixture-request', generationOrdinal: 1, sessionId: invocationId };
           },
         },
-      );
-    },
-    scope,
-  );
+      },
+    );
+  }, scope);
   await assert.rejects(run.next(), /owner_revoked/);
   assert.deepEqual(calls, ['openSession']);
   assert.equal(receipt.length, 1);

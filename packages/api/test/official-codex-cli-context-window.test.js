@@ -4,16 +4,16 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
-import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
-import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import {
   applyActiveSessionCapacityPin,
   resolveInvocationCapacitySnapshot,
 } from '../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
+import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { createCodexSessionContextSnapshotResolver } from '../dist/domains/cats/services/agents/providers/codex-session-context-snapshot.js';
+import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
+import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';

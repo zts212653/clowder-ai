@@ -51,10 +51,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 });`;
 
 for (const [mode, name] of [
-  ['success', 'official Claude SDK keeps Append acceptance separate from native input-read without freshness injection'],
+  [
+    'success',
+    'official Claude SDK keeps Append acceptance separate from native input-read without freshness injection',
+  ],
   ['stop', 'official Claude SDK Stop closes the active query with an accepted but unread Append'],
   ['stop-after-read', 'official Claude SDK Stop settles while read presentation is still pending'],
-  ['provider-failure', 'official Claude SDK reports a duplicated upstream failure once without replay or raw diagnostics'],
+  [
+    'provider-failure',
+    'official Claude SDK reports a duplicated upstream failure once without replay or raw diagnostics',
+  ],
 ]) {
   test(name, { timeout: 90000 }, async (t) => {
     const stopAfterAppend = mode === 'stop';
@@ -208,11 +214,17 @@ for (const [mode, name] of [
       assert.notEqual(next.value.type, 'done', JSON.stringify(next.value));
     }
     assert.deepEqual(dispatcher?.capabilities, { append: true, steer: true, inputReadReceipt: true });
-    assert.ok(dispatcher.initialInputRead instanceof Promise, 'the verified carrier supports exact primary input receipts');
+    assert.ok(
+      dispatcher.initialInputRead instanceof Promise,
+      'the verified carrier supports exact primary input receipts',
+    );
     let initialReadAt;
-    void dispatcher.initialInputRead.then((readAt) => { initialReadAt = readAt; });
+    void dispatcher.initialInputRead.then((readAt) => {
+      initialReadAt = readAt;
+    });
     await Promise.resolve();
-    if (mode === 'success') assert.ok(Number.isFinite(initialReadAt), 'the exact native assistant confirms primary input before completion');
+    if (mode === 'success')
+      assert.ok(Number.isFinite(initialReadAt), 'the exact native assistant confirms primary input before completion');
     else assert.equal(initialReadAt, undefined, 'SDK init and output without the matching UUID do not prove read');
     const input = {
       text: 'ordinary Append',
@@ -237,7 +249,8 @@ for (const [mode, name] of [
     }
     messages.push(...(await remaining));
     assert.equal(appendReads, mode === 'success' || stopAfterRead ? 1 : 0);
-    if (mode !== 'success') assert.equal(initialReadAt, undefined, 'abort or API error with a matching UUID does not prove read');
+    if (mode !== 'success')
+      assert.equal(initialReadAt, undefined, 'abort or API error with a matching UUID does not prove read');
     assert.equal(inputText[0], 'primary');
     if (!stopAfterAppend) assert.deepEqual(inputText, ['primary', 'ordinary Append']);
     assert.deepEqual(freshnessCalls, []);

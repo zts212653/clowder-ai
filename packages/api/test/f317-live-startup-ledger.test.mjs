@@ -8,8 +8,8 @@ import { CodexAppServerClient } from '../dist/domains/cats/services/agents/provi
 import { CodexLiveStartupCancelledError } from '../dist/domains/cats/services/agents/providers/CodexLiveRunPort.js';
 import { transformCodexEvent } from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
 import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
-import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
 import { wireFixture } from './helpers/f317-live-wire-fixture.mjs';
 
 function deferred() {

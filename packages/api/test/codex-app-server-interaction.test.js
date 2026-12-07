@@ -6,10 +6,10 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CodexAppServerClient } from '../dist/domains/cats/services/agents/providers/CodexAppServerClient.js';
 import { createCodexSubexecutionTracker } from '../dist/domains/cats/services/agents/providers/CodexSubexecutionTracker.js';
-import { safeParseMetadata } from '../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { appendCatCafeGithubWriteRouting } from '../dist/domains/cats/services/agents/providers/codex-app-approval-routing.js';
 import { transformCodexEvent } from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
 import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
+import { safeParseMetadata } from '../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { appendProviderSubexecutionEvent } from '../dist/domains/cats/services/types.js';
 
 async function collect(iterable) {

@@ -5360,7 +5360,11 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
           },
         ),
       );
-      assert.equal(calls[0]?.sessionId, 'old-native-session', JSON.stringify(messages.filter((m) => m.type === 'error')));
+      assert.equal(
+        calls[0]?.sessionId,
+        'old-native-session',
+        JSON.stringify(messages.filter((m) => m.type === 'error')),
+      );
       assert.equal((await chain.get(old.id)).sealReason, 'native_binding_changed');
       assert.equal((await chain.get(old.id)).status, 'sealed');
       assert.equal((await chain.getChain(old.catId, old.threadId, 'owner')).length, failure === 'create' ? 1 : 2);
@@ -11980,7 +11984,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(epoch.contextEpoch, 1, 'verified resume does not create another cold epoch');
     assert.equal(epoch.contextMode, 'hot');
     assert.equal(epoch.boundRuntimeSessionId, nativeId);
-    assert.deepEqual(calls.map(({ sessionId }) => sessionId), [undefined, nativeId]);
+    assert.deepEqual(
+      calls.map(({ sessionId }) => sessionId),
+      [undefined, nativeId],
+    );
     for (const { l0, toolExecutionPolicy } of calls) {
       assert.ok(l0.includes(identity));
       assert.ok(!l0.includes(dynamicPack));

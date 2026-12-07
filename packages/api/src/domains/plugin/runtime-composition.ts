@@ -46,8 +46,8 @@ import {
   BundledPluginRuntimeCarrier,
 } from './builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
-import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
+import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';

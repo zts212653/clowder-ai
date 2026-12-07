@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { agyOAuthFile } from '../dist/config/agy-account.js';
-import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { resolveAgyCapacityScope } from '../dist/domains/cats/services/agents/providers/agy-native/run/agy-native-capacity-store.js';
+import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
 
 test('version and capacity evidence are scoped to the canonical executable, account grant, profile and model', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-capacity-version-')));

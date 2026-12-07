@@ -18,16 +18,20 @@ test('registered Codex exec projects the trusted custom model catalog and its na
   const fixture = join(projectRoot, windows ? 'fixture-codex.js' : 'codex');
   const receipt = join(projectRoot, 'catalog-launch.json');
   if (windows) writeFileSync(cli, '@node "%~dp0\\fixture-codex.js" %*\r\n');
-  writeFileSync(fixture, [
-    ...(windows ? [] : ['#!/usr/bin/env node']),
-    "const { writeFileSync } = await import('node:fs');",
-    `writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(process.argv.slice(2)), { mode: 0o600 });`,
-    'await Array.fromAsync(process.stdin);',
-    "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
-    "send({ type: 'thread.started', thread_id: '11111111-1111-4111-8111-111111111111' });",
-    "send({ type: 'item.completed', item: { id: 'message', type: 'agent_message', text: 'catalog fixture' } });",
-    "send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });",
-  ].join('\n'), { mode: 0o700 });
+  writeFileSync(
+    fixture,
+    [
+      ...(windows ? [] : ['#!/usr/bin/env node']),
+      "const { writeFileSync } = await import('node:fs');",
+      `writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(process.argv.slice(2)), { mode: 0o600 });`,
+      'await Array.fromAsync(process.stdin);',
+      "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
+      "send({ type: 'thread.started', thread_id: '11111111-1111-4111-8111-111111111111' });",
+      "send({ type: 'item.completed', item: { id: 'message', type: 'agent_message', text: 'catalog fixture' } });",
+      "send({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });",
+    ].join('\n'),
+    { mode: 0o700 },
+  );
   const originalPath = process.env.PATH;
   process.env.PATH = projectRoot + delimiter + (originalPath ?? '');
   invalidateCliCommand('codex');
@@ -45,30 +49,44 @@ test('registered Codex exec projects the trusted custom model catalog and its na
   ]) {
     await t.test(`${model} with native window ${nativeWindow ?? 'unset'}`, async (st) => {
       const service = new RegisteredSessionAgentService({
-        catId: 'codex', ref, registry,
+        catId: 'codex',
+        ref,
+        registry,
         metadata: { provider: 'openai', model },
         resolveInstructions: async () => 'catalog fixture instructions',
       });
       st.after(() => service.releaseAll('fixture-close'));
       const id = `catalog-${model}-${nativeWindow ?? 'unset'}`;
       rmSync(receipt, { force: true });
-      const messages = await Array.fromAsync(service.invoke('catalog fixture', {
-        hostSessionId: id, invocationId: id, signal: st.signal,
-        workingDirectory: projectRoot, executionAccountProjectRoot: projectRoot,
-        executionPreferences: { clientId: 'openai', carrier: 'cli', model, nativeAuthentication: true },
-        contextNativeWindowTokens: nativeWindow,
-        contextCapacity: { windowTokens: 258_400, inputCeilingTokens: 240_000, actionable: true },
-        cliConfigArgs: [
-          '--config model_catalog_json=unapproved-a.json', '-c=model_catalog_json=unapproved-b.json',
-          '--config=model_catalog_json=unapproved-c.json', '-c tools.update_plan.enabled=true',
-        ],
-      }));
-      assert.deepEqual(messages.filter(({ type }) => type === 'error'), []);
+      const messages = await Array.fromAsync(
+        service.invoke('catalog fixture', {
+          hostSessionId: id,
+          invocationId: id,
+          signal: st.signal,
+          workingDirectory: projectRoot,
+          executionAccountProjectRoot: projectRoot,
+          executionPreferences: { clientId: 'openai', carrier: 'cli', model, nativeAuthentication: true },
+          contextNativeWindowTokens: nativeWindow,
+          contextCapacity: { windowTokens: 258_400, inputCeilingTokens: 240_000, actionable: true },
+          cliConfigArgs: [
+            '--config model_catalog_json=unapproved-a.json',
+            '-c=model_catalog_json=unapproved-b.json',
+            '--config=model_catalog_json=unapproved-c.json',
+            '-c tools.update_plan.enabled=true',
+          ],
+        }),
+      );
+      assert.deepEqual(
+        messages.filter(({ type }) => type === 'error'),
+        [],
+      );
       assert.equal(messages.at(-1)?.providerOutcome, 'completed');
       const args = JSON.parse(readFileSync(receipt, 'utf8'));
       assert.ok(!args.some((arg) => arg.includes('unapproved-') || arg.includes('tools.update_plan.enabled')));
-      assert.deepEqual(args.filter((arg) => arg.startsWith('model_context_window=')),
-        nativeWindow === null ? [] : [`model_context_window=${nativeWindow}`]);
+      assert.deepEqual(
+        args.filter((arg) => arg.startsWith('model_context_window=')),
+        nativeWindow === null ? [] : [`model_context_window=${nativeWindow}`],
+      );
       const catalogArgs = args.filter((arg) => arg.startsWith('model_catalog_json='));
       const path = catalogArgs[0]?.slice('model_catalog_json='.length);
       if (model === 'gpt-5.6-sol') {

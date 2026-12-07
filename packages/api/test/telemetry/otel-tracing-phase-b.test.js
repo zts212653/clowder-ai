@@ -56,7 +56,10 @@ test('F153 Phase B: parentSpan threading through call chain', async (t) => {
   });
 
   await t.test('AGY native launch forwards parentSpan', () => {
-    const launch = resolve(__dirname, '../../src/domains/cats/services/agents/providers/agy-native/agy-native-launch.ts');
+    const launch = resolve(
+      __dirname,
+      '../../src/domains/cats/services/agents/providers/agy-native/agy-native-launch.ts',
+    );
     const src = readFileSync(launch, 'utf8');
     assert.ok(src.includes('parentSpan'));
   });

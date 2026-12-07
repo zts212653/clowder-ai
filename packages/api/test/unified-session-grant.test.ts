@@ -161,7 +161,10 @@ test('a Kimi carrier change releases the old session before reclaiming history f
   const { admission, entry } = fixture('official.agent-kimi', 'kimi');
   const unified = createUnifiedSessionGrant({ admission, entry });
   assert.ok(unified);
-  for (const [before, after] of [['cli', 'acp'], ['acp', 'cli']] as const) {
+  for (const [before, after] of [
+    ['cli', 'acp'],
+    ['acp', 'cli'],
+  ] as const) {
     const lifetime = new AbortController();
     const catId = createCatId('kimi-fixture');
     const calls: string[] = [];
@@ -183,23 +186,37 @@ test('a Kimi carrier change releases the old session before reclaiming history f
       })();
     });
     const bridge = new AgentSessionBridgeService({
-      catId, provider, passHostOptions: true,
+      catId,
+      provider,
+      passHostOptions: true,
       resolveHostSession: (opts) => ({ sessionId: opts?.hostSessionId ?? '', resumeNativeSessionId: opts?.sessionId }),
     });
     const run = (carrier: typeof before, hostSessionId: string, nativeSessionId?: string) =>
-      Array.fromAsync(bridge.invoke('Fixture prompt', {
-        invocationId: `${hostSessionId}-${carrier}`, hostSessionId, sessionId: nativeSessionId,
-        executionPreferences: {
-          clientId: 'kimi', carrier, model: 'fixture-model', effort: '',
-          configurationSource: 'native_tool', nativeAuthentication: true,
-        },
-      }));
+      Array.fromAsync(
+        bridge.invoke('Fixture prompt', {
+          invocationId: `${hostSessionId}-${carrier}`,
+          hostSessionId,
+          sessionId: nativeSessionId,
+          executionPreferences: {
+            clientId: 'kimi',
+            carrier,
+            model: 'fixture-model',
+            effort: '',
+            configurationSource: 'native_tool',
+            nativeAuthentication: true,
+          },
+        }),
+      );
     assert.equal((await run(before, 'original')).at(-1)?.errorCode, undefined);
     const switched = await run(after, 'original', `native-${before}`);
     assert.equal(switched.at(-1)?.errorCode, 'resume_requires_history');
     assert.equal((await run(after, 'replacement')).at(-1)?.errorCode, undefined);
     assert.deepEqual(calls, [
-      `openSession:${before}`, `startTurn:${before}`, 'release:original', `openSession:${after}`, `startTurn:${after}`,
+      `openSession:${before}`,
+      `startTurn:${before}`,
+      'release:original',
+      `openSession:${after}`,
+      `startTurn:${after}`,
     ]);
     await bridge.releaseAll('fixture_complete');
   }

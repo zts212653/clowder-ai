@@ -1,5 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -7,7 +8,6 @@ import { type TestContext, test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveCatRuntimeAccount } from '../src/config/cat-runtime-account.js';
 import { resolveCurationBinding } from '../src/domains/memory/curation-provider.js';
-import { randomUUID } from 'node:crypto';
 import { grantAgentAdapterNativeRuntime } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 import { installSyntheticCodex, nativeId } from './helpers/synthetic-native-codex-1654.js';

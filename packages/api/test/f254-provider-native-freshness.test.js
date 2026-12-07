@@ -471,18 +471,22 @@ describe('F254 D2 provider-native freshness truth', () => {
     );
   });
 
-  it('keeps tmux protocol input on a FIFO and never embeds JSON payloads in the pane command', { skip: process.platform === 'win32' }, () => {
-    const command = buildTmuxAgentCarrierPaneCommand(
-      { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-1' },
-      '/tmp/in.fifo',
-      '/tmp/out.fifo',
-      '/tmp/stderr.log',
-      '/tmp/exit-code',
-    );
-    assert.match(command, /< '\/tmp\/in\.fifo'/);
-    assert.match(command, /\/tee' '\/tmp\/out\.fifo'/);
-    assert.doesNotMatch(command, /turn\/steer|expectedTurnId|freshness notice/);
-  });
+  it(
+    'keeps tmux protocol input on a FIFO and never embeds JSON payloads in the pane command',
+    { skip: process.platform === 'win32' },
+    () => {
+      const command = buildTmuxAgentCarrierPaneCommand(
+        { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-1' },
+        '/tmp/in.fifo',
+        '/tmp/out.fifo',
+        '/tmp/stderr.log',
+        '/tmp/exit-code',
+      );
+      assert.match(command, /< '\/tmp\/in\.fifo'/);
+      assert.match(command, /\/tee' '\/tmp\/out\.fifo'/);
+      assert.doesNotMatch(command, /turn\/steer|expectedTurnId|freshness notice/);
+    },
+  );
 
   it('records both directions at the App Server envelope boundary', async () => {
     const wire = new FakeAppServerWire();
@@ -500,7 +504,11 @@ describe('F254 D2 provider-native freshness truth', () => {
       params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
     });
     await run;
-    assert.ok(envelopes.some(({ direction, envelope }) => direction === 'outbound' && envelope.method === 'turn/start'));
-    assert.ok(envelopes.some(({ direction, envelope }) => direction === 'inbound' && envelope.method === 'turn/completed'));
+    assert.ok(
+      envelopes.some(({ direction, envelope }) => direction === 'outbound' && envelope.method === 'turn/start'),
+    );
+    assert.ok(
+      envelopes.some(({ direction, envelope }) => direction === 'inbound' && envelope.method === 'turn/completed'),
+    );
   });
 });

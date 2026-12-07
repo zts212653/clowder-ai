@@ -333,7 +333,10 @@ describe('check-no-codex-provider-exit-suppression: AST ownership canaries', () 
     // Confirms fail-CLOSED fires ONLY on missing target, not on legitimate scope.
     const tmpRoot = mkdtempSync(join(tmpdir(), 'r9-clean-'));
     mkdirSync(join(tmpRoot, PROVIDERS_DIR), { recursive: true });
-    writeFileSync(join(tmpRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'), 'export function noop() { return 1; }\n');
+    writeFileSync(
+      join(tmpRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'),
+      'export function noop() { return 1; }\n',
+    );
     writeFileSync(join(tmpRoot, PROVIDERS_DIR, 'GeminiAgentService.ts'), 'export const _ = 1;\n');
 
     const result = detectSuppressShapeInProviders(tmpRoot);

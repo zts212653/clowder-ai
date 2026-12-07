@@ -89,7 +89,10 @@ export function makeIsolatedFixture() {
     // Create a placeholder Codex file so the AST target-discovery gate passes
     // when the test does not exercise a discovery-failure path. Tests that
     // want to exercise missing-target explicitly can overwrite the fixture.
-    writeFileSync(join(repoRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'), 'export function noop() { return 1; }\n');
+    writeFileSync(
+      join(repoRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'),
+      'export function noop() { return 1; }\n',
+    );
   } catch (err) {
     rmSync(repoRoot, { recursive: true, force: true });
     throw err;

@@ -5,9 +5,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { catRegistry } from '@cat-cafe/shared';
 import { resolveCodexAccountLaunch } from '../dist/config/codex-account-launch.js';
 import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../dist/config/win32-fs-security.js';
 import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
@@ -205,15 +205,19 @@ test('scoped OAuth uses the selected auth file in a private home', async (t) => 
     { id: 'selected-oauth', authType: 'oauth', envVars: { CODEX_HOME: accountRoot } },
     { cwd: workspace },
   );
-  const launch = await prepareCodexNativeLaunch({ ...options, codexAccountLaunch }, 'exec_json', true, 'codex', model).catch(
-    (error) => {
-      if (error.code === 'PLUGIN_NATIVE_AUTH_LINK_UNAVAILABLE') {
-        t.skip('Windows runner cannot create the auth-file link');
-        return;
-      }
-      throw error;
-    },
-  );
+  const launch = await prepareCodexNativeLaunch(
+    { ...options, codexAccountLaunch },
+    'exec_json',
+    true,
+    'codex',
+    model,
+  ).catch((error) => {
+    if (error.code === 'PLUGIN_NATIVE_AUTH_LINK_UNAVAILABLE') {
+      t.skip('Windows runner cannot create the auth-file link');
+      return;
+    }
+    throw error;
+  });
   if (!launch) return;
   t.after(() => launch.dispose());
   assert.equal(realpathSync(join(launch.env.CODEX_HOME, 'auth.json')), realpathSync(auth));

@@ -25,10 +25,10 @@ import {
   validateCodexAccountConfiguration,
 } from '../src/domains/cats/services/agents/providers/codex-app-server-account-configuration.js';
 import type { AgentCarrierSession, AgentServiceOptions } from '../src/domains/cats/services/types.js';
+import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import { resolveCodexV2Gateway } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import { grantAgentAdapterCodexExec } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js';
 import { createPrivateCodexV2Home } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
-import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
 
 async function fixture(t: TestContext) {

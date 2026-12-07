@@ -142,7 +142,10 @@ for (const source of ['capabilities', 'http-bearer', 'plugin-mcp']) {
         project,
         frozen,
       );
-      assert.equal(plan.args.some((arg) => arg.includes('fixture-callback')), false);
+      assert.equal(
+        plan.args.some((arg) => arg.includes('fixture-callback')),
+        false,
+      );
       const server = codexConfigObjectFromArgs(plan.args).mcp_servers[serverName];
       assert.ok(server);
       if (source !== 'http-bearer') t.after(() => rmSync(dirname(server.args[1]), { recursive: true, force: true }));

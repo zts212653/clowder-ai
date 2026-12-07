@@ -32,11 +32,7 @@ test('Claude falls back to the declared installation when the project has no rea
   delete process.env.CAT_CAFE_RUNTIME_ROOT;
   assert.equal(resolveDefaultMcpServerPath(project), projectEntry);
   rmSync(projectEntry);
-  assert.equal(
-    resolveDefaultMcpServerPath(project),
-    undefined,
-    'no installation is inferred for standalone callers',
-  );
+  assert.equal(resolveDefaultMcpServerPath(project), undefined, 'no installation is inferred for standalone callers');
 });
 
 test('AGY uses its shipped guard in a project without scripts and retains effect denials', async (t) => {
