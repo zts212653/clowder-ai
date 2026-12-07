@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import Fastify from 'fastify';
 import { resolveForClient } from '../src/config/account-resolver.js';
@@ -16,6 +25,12 @@ const headers = { 'x-cat-cafe-user': 'fixture' };
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'f320-agy-')));
   saved = { ...process.env };
+  const fakeBin = join(root, 'bin');
+  mkdirSync(fakeBin, { recursive: true });
+  const agyStub = join(fakeBin, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  writeFileSync(agyStub, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\nexit 0\n', 'utf8');
+  if (process.platform !== 'win32') chmodSync(agyStub, 0o755);
+  process.env.PATH = `${fakeBin}${delimiter}${process.env.PATH ?? ''}`;
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
   process.env.CAT_CAFE_DATA_DIR = join(root, 'data');
 });
