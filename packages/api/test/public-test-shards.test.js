@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { planPublicTestShards, validatePublicTestShardPlan } from '../scripts/plan-public-test-shards.mjs';
@@ -171,6 +172,132 @@ describe('F308 public-test sharding', () => {
     plan.distributableShards[0].files.push('test/network-state.test.js');
     plan.assignments['test/network-state.test.js'].lane = plan.distributableShards[0].id;
     assert.throws(() => validatePublicTestShardPlan(plan, selectedFiles), /shared resource assignment/);
+  });
+
+  it('marks serialInLane tests as lane-exclusive inside distributable shards without relaxing network isolation', () => {
+    const plan = planPublicTestShards({
+      selectedFiles,
+      selectionHash,
+      exclusionRegistryHash,
+      classification: {
+        ...classification,
+        serialInLane: [
+          {
+            id: 'disk-liveness-budget',
+            match: '^test/fs-watch-state\\.test\\.js$',
+            reason: 'strict real-disk latency budget cannot overlap with sibling worker I/O',
+          },
+        ],
+      },
+      plannerProvenance,
+    });
+
+    assert.deepEqual(plan.sharedSerialLane.files, ['test/network-state.test.js']);
+    const assignment = plan.assignments['test/fs-watch-state.test.js'];
+    assert.match(assignment.lane, /^distributable-/);
+    assert.equal(assignment.isolationEvidence.kind, 'kernel-no-egress-plus-runtime-guard');
+    assert.equal(assignment.serialInLane, true);
+    assert.equal(assignment.serialInLaneRuleId, 'disk-liveness-budget');
+    assert.equal(
+      assignment.serialInLaneReason,
+      'strict real-disk latency budget cannot overlap with sibling worker I/O',
+    );
+    assert.equal(plan.assignments['test/pure-alpha.test.js'].serialInLane, undefined);
+    assert.doesNotThrow(() => validatePublicTestShardPlan(plan, selectedFiles));
+  });
+
+  it('fails closed on invalid, overlapping, or conflicting serialInLane classification rules', () => {
+    assert.throws(
+      () =>
+        planPublicTestShards({
+          selectedFiles,
+          selectionHash,
+          exclusionRegistryHash,
+          classification: {
+            ...classification,
+            serialInLane: [{ id: 'missing-reason', match: '^test/pure-alpha\\.test\\.js$' }],
+          },
+          plannerProvenance,
+        }),
+      /reason is required/,
+    );
+
+    assert.throws(
+      () =>
+        planPublicTestShards({
+          selectedFiles,
+          selectionHash,
+          exclusionRegistryHash,
+          classification: {
+            ...classification,
+            serialInLane: [
+              { id: 'overlap-1', match: '^test/pure-alpha\\.test\\.js$', reason: 'first' },
+              { id: 'overlap-2', match: '^test/pure-alpha\\.test\\.js$', reason: 'second' },
+            ],
+          },
+          plannerProvenance,
+        }),
+      /overlapping serialInLane rules/,
+    );
+
+    assert.throws(
+      () =>
+        planPublicTestShards({
+          selectedFiles,
+          selectionHash,
+          exclusionRegistryHash,
+          classification: {
+            ...classification,
+            serialInLane: [
+              {
+                id: 'conflicts-with-shared',
+                match: '^test/network-state\\.test\\.js$',
+                reason: 'shared lane is already serial',
+              },
+            ],
+          },
+          plannerProvenance,
+        }),
+      /cannot also match serialInLane/,
+    );
+
+    const plan = planPublicTestShards({
+      selectedFiles,
+      selectionHash,
+      exclusionRegistryHash,
+      classification,
+      plannerProvenance,
+    });
+    plan.assignments['test/pure-alpha.test.js'].serialInLane = true;
+    assert.throws(() => validatePublicTestShardPlan(plan, selectedFiles), /serialInLane/);
+  });
+
+  it('keeps the checked-in SQLite WAL liveness contracts serial inside distributable shards', () => {
+    const repoClassification = JSON.parse(
+      readFileSync(new URL('../config/public-test-shard-classification.json', import.meta.url), 'utf8'),
+    );
+    const livenessFiles = [
+      'test/memory/entity-projection-liveness.test.js',
+      'test/memory/index-builder-liveness-contract.test.js',
+    ];
+    const files = [...selectedFiles, ...livenessFiles];
+    const plan = planPublicTestShards({
+      selectedFiles: files,
+      selectionHash: publicTestSelectionHash(files),
+      exclusionRegistryHash,
+      classification: repoClassification,
+      plannerProvenance,
+    });
+
+    for (const file of livenessFiles) {
+      const assignment = plan.assignments[file];
+      assert.match(assignment.lane, /^distributable-/);
+      assert.equal(assignment.isolationEvidence.kind, 'kernel-no-egress-plus-runtime-guard');
+      assert.equal(assignment.serialInLane, true);
+      assert.ok(assignment.serialInLaneRuleId.length > 0);
+      assert.ok(assignment.serialInLaneReason.length > 0);
+    }
+    assert.deepEqual(plan.sharedSerialLane.files, []);
   });
 
   it('only reuses timing from an exact green summary with matching selection and provenance', () => {
