@@ -4577,15 +4577,40 @@ describe('unmodified runtime and project chat bindings', () => {
             const preview = () => w.document.querySelector('.collective-v1-pdl-work');
             publish({
               type: 'collective:v1-work-open',
-              attachment: { workId: 'html-one', title: '网页作品', format: 'html', content: '<p>HTML work</p>' },
+              attachment: {
+                workId: 'html-one',
+                title: '网页作品',
+                format: 'html',
+                content: '<!DOCTYPE html><html><head></head><body><p>HTML work</p></body></html>',
+              },
             });
-            expect(preview()?.querySelector('iframe')?.getAttribute('srcdoc')).toContain('HTML work');
+            const srcdoc = preview()?.querySelector('iframe')?.getAttribute('srcdoc') ?? '';
+            expect(srcdoc).toContain('HTML work');
             publish({
               type: 'collective:v1-work-open',
-              attachment: { workId: 'markdown-two', title: '笔记作品', format: 'markdown', content: '# Markdown work' },
+              attachment: {
+                workId: 'markdown-two',
+                title: '笔记作品',
+                format: 'markdown',
+                content: [
+                  '# Markdown work',
+                  '[文件](file:notes.md) [路径](../notes.md) [会话](/thread/test-thread)',
+                  '- [消息](/thread/test-thread?message=test-message) `file:notes.md`',
+                  `[宿主会话](${w.location.origin}/thread/test-thread)`,
+                  '| [外链](https://example.org) | [内部](thread:test-thread) |',
+                  '| --- | --- |',
+                  '| 描述 | 内容 |',
+                ].join('\n'),
+              },
             });
             expect(preview()?.querySelectorAll('iframe').length).toBe(0);
             expect(preview()?.querySelector('.message-markdown')?.textContent ?? '').toContain('Markdown work');
+            expect(preview()?.querySelectorAll('[data-act]').length).toBe(0);
+            const links = Array.from(preview()?.querySelectorAll('a') ?? []);
+            expect(links.map((link) => [link.getAttribute('href'), link.getAttribute('rel')])).toEqual([
+              ['https://example.org', 'noopener noreferrer'],
+            ]);
+            expect(srcdoc).toMatch(/^<!doctype html><meta http-equiv="Content-Security-Policy"/i);
           }
 
           if (popups) {

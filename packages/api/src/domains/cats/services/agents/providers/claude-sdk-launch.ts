@@ -93,8 +93,9 @@ export async function prepareClaudeSdkLaunch(input: {
   abortController: AbortController;
   runtime?: ClaudeSdkRuntime;
   options?: AgentServiceOptions;
+  isolatedTextTurn?: boolean;
 }): Promise<{ prompt: string; model: string; sdkOptions: Options }> {
-  const { catId } = input;
+  const { catId, isolatedTextTurn } = input;
   const member = captureClaudeMemberOptions(input.options);
   const options = member ?? input.options;
   const launch = member?.pluginNativeLaunch;
@@ -104,7 +105,7 @@ export async function prepareClaudeSdkLaunch(input: {
   if (options?.spawnCliOverride) throw new Error('claude_sdk_spawn_override_unsupported');
   const runtime =
     options?.claudeSdkRuntime ?? input.runtime ?? (await captureClaudeSdkRuntime('claude', options?.signal));
-  const readOnly = options?.toolExecutionPolicy?.mode === 'read_only';
+  const readOnly = isolatedTextTurn || options?.toolExecutionPolicy?.mode === 'read_only';
   const imagePaths = await extractTrustedImagePaths(
     options?.contentBlocks,
     options?.uploadDir,
@@ -159,10 +160,11 @@ export async function prepareClaudeSdkLaunch(input: {
       : options?.callbackEnv?.[ANTHROPIC_PROFILE_MODE_KEY] === 'api_key'
         ? ['project', 'local']
         : ['user', 'project', 'local'];
+  const baseSettings = isolatedTextTurn ? CLAUDE_MEMBER_SETTINGS : operator.settings;
   const accountSettings =
     !member && options?.claudeTokenAccount
-      ? await composeClaudeTokenSettingsDocument(operator.settings, options?.workingDirectory, settingSources)
-      : operator.settings;
+      ? await composeClaudeTokenSettingsDocument(baseSettings, options?.workingDirectory, settingSources)
+      : baseSettings;
   const composedSettings = plan?.ready
     ? composeManagedSettingsDocument(plan, accountSettings, options?.workingDirectory)
     : accountSettings;
@@ -180,7 +182,7 @@ export async function prepareClaudeSdkLaunch(input: {
   if (options?.callbackEnv?.[ANTHROPIC_PROFILE_MODE_KEY] === 'subscription')
     for (const key of SUBSCRIPTION_MODE_DENY_KEYS) overrides[key] = null;
   applyClaudeTokenAccountEnv(overrides, options?.claudeTokenAccount);
-  if (member) applyClaudeMemberEnvironment(overrides);
+  if (member || isolatedTextTurn) applyClaudeMemberEnvironment(overrides);
   const env = buildChildEnv(overrides, { workingDirectory: options?.workingDirectory });
   // Opt in after account/env assembly so inherited SDK labels cannot overwrite the app label.
   // The native CLI also branches on this label; it is not a telemetry-only setting.
@@ -212,6 +214,7 @@ export async function prepareClaudeSdkLaunch(input: {
       finalSurface: readOnly ? ('exact' as const) : ('declared_only' as const),
       declaredServerNames: Object.freeze(Object.keys(mcpServers).sort()),
       ...(readOnly ? { catCafeSchemas: Object.freeze([]) } : {}),
+      ...(isolatedTextTurn ? { executionMode: 'isolated_text' as const } : {}),
     }),
     providerNativeVisibility: 'unknown',
   });
@@ -237,7 +240,8 @@ export async function prepareClaudeSdkLaunch(input: {
       includePartialMessages: true,
       permissionMode: member ? 'default' : readOnly ? 'plan' : 'bypassPermissions',
       ...(readOnly || member ? { tools: [] } : { allowDangerouslySkipPermissions: true }),
-      ...(launch ? { allowedTools: [claudeMemberToolPattern(launch.server.name)], persistSession: false } : {}),
+      ...(launch ? { allowedTools: [claudeMemberToolPattern(launch.server.name)] } : {}),
+      ...(launch || isolatedTextTurn ? { persistSession: false } : {}),
       strictMcpConfig: true,
       mcpServers: {},
       settingSources,
@@ -252,11 +256,15 @@ export async function prepareClaudeSdkLaunch(input: {
                 : resolve(options?.workingDirectory ?? process.cwd(), settings),
           }
         : {}),
-      ...(!readOnly || Object.keys(operator.extraArgs).length > 0
+      ...(!readOnly || isolatedTextTurn || Object.keys(operator.extraArgs).length > 0
         ? {
             extraArgs: {
               ...operator.extraArgs,
-              ...(member ? { 'no-chrome': null, 'disable-slash-commands': null } : readOnly ? {} : { chrome: null }),
+              ...(member || isolatedTextTurn
+                ? { 'no-chrome': null, 'disable-slash-commands': null }
+                : readOnly
+                  ? {}
+                  : { chrome: null }),
               ...(mcpResolution || launch
                 ? { 'mcp-config': writeInvocationMcpConfigFile({ mcpServers }, options?.callbackEnv) }
                 : {}),

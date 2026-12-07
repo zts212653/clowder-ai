@@ -44,11 +44,11 @@ export function CollectiveV1Work({
         <iframe
           title={work.title}
           sandbox="allow-scripts"
-          srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">${work.content}`}
+          srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">${work.content.replace(/^\s*<!doctype html\s*>/i, '')}`}
         />
       ) : work.format === 'markdown' ? (
         <div className="collective-v1-work-body">
-          <MessageMarkdown source={work.content} />
+          <MessageMarkdown source={work.content} externalLinksOnly />
         </div>
       ) : (
         <pre className="collective-v1-work-body">{work.content}</pre>

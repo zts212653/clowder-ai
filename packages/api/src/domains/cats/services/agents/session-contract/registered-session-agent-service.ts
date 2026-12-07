@@ -1,5 +1,11 @@
 import type { CatId } from '@cat-cafe/shared';
-import type { AgentMessage, AgentService, AgentServiceOptions, ProviderContinuityPreflight } from '../../types.js';
+import type {
+  AgentMessage,
+  AgentService,
+  AgentServiceOptions,
+  IsolatedTextTurnOptions,
+  ProviderContinuityPreflight,
+} from '../../types.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
 import { AgentSessionBridgeService } from './AgentSessionBridgeService.js';
@@ -57,6 +63,9 @@ export class RegisteredSessionAgentService implements AgentService {
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
     const service = this.hostService();
     return service?.supportsToolExecutionPolicy?.bind(service);
+  }
+  get invokeIsolatedText(): AgentService['invokeIsolatedText'] {
+    return this.forInvocation().invokeIsolatedText;
   }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
     const service = this.hostService();
@@ -133,6 +142,11 @@ export class RegisteredSessionAgentService implements AgentService {
   forInvocation(): AgentService {
     const binding = this.preparedBinding();
     const { service } = binding;
+    const isolated = service?.invokeIsolatedText?.bind(service);
+    const assertBinding = () => {
+      const reason = this.bindingFailure(binding);
+      if (reason) throw new ExecutionAdmissionConflict(reason, reason === 'session_host_generation_changed');
+    };
     const view: AgentService = {
       cancellationMode: this.cancellationMode,
       windowsProviderHosts: service?.windowsProviderHosts,
@@ -141,6 +155,22 @@ export class RegisteredSessionAgentService implements AgentService {
       injectsL0Natively: service?.injectsL0Natively?.bind(service),
       captureInvocationOptions: service?.captureInvocationOptions?.bind(service),
       supportsToolExecutionPolicy: service?.supportsToolExecutionPolicy?.bind(service),
+      ...(isolated
+        ? {
+            invokeIsolatedText: (prompt: string, options: IsolatedTextTurnOptions) => {
+              assertBinding();
+              const { beforeProviderLaunch } = options;
+              if (!beforeProviderLaunch) throw new Error('isolated_text_launch_authority_required');
+              return isolated(prompt, {
+                ...options,
+                async beforeProviderLaunch(request) {
+                  assertBinding();
+                  return beforeProviderLaunch(request);
+                },
+              });
+            },
+          }
+        : {}),
       boundedWatcherSessionCapability: service?.boundedWatcherSessionCapability?.bind(service),
       assertScopedMemberAccount: service?.assertScopedMemberAccount?.bind(service),
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),

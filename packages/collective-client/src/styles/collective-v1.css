@@ -4,6 +4,9 @@
   --v1-line: #eaeaed;
   --v1-ink: #18181b;
   --v1-muted: #52525b;
+  --v1-primary-hover: #3f3f46;
+  --v1-error: #b91c1c;
+  --v1-approval: #fffbeb;
   position: relative;
   display: flex;
   width: 100%;
@@ -20,6 +23,18 @@
     "PingFang SC",
     "Noto Sans SC",
     sans-serif;
+}
+:root[data-theme="dark"] .collective-v1-shell,
+.collective-v1-shell[data-host-scheme="dark"] {
+  --v1-paper: #18181b;
+  --v1-chrome: #222225;
+  --v1-line: #39393f;
+  --v1-ink: #f7f7f8;
+  --v1-muted: #bdbdc4;
+  --v1-primary-hover: #d4d4d8;
+  --v1-error: #fca5a5;
+  --v1-approval: #312716;
+  color-scheme: dark;
 }
 .collective-v1-shell button,
 .collective-v1-shell input,
@@ -54,7 +69,7 @@
   color: var(--v1-paper);
 }
 .collective-v1-shell .collective-v1-primary:hover:not(:disabled) {
-  background: #3f3f46;
+  background: var(--v1-primary-hover);
 }
 .collective-v1-rail,
 .collective-v1-nav {
@@ -152,7 +167,7 @@
   overflow-wrap: anywhere;
 }
 .collective-v1-status[role="alert"] {
-  color: #b91c1c;
+  color: var(--v1-error);
 }
 .collective-v1-empty {
   margin: auto;
@@ -271,7 +286,7 @@
 }
 .collective-v1-popover input:not([type="checkbox"]),
 .collective-v1-members textarea,
-.collective-v1-composer > label input {
+.collective-v1-composer > label :is(input, select) {
   display: block;
   width: 100%;
 }
@@ -292,7 +307,7 @@
   justify-content: flex-start;
   border: 1px solid #e9d4a1;
   padding: 5px;
-  background: #fffbeb;
+  background: var(--v1-approval);
 }
 .collective-v1-shell .collective-v1-work-link {
   display: flex;

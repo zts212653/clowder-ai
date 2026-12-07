@@ -27,6 +27,9 @@ export async function fetchClientJson<Result>(path: string, init: RequestInit, p
 }
 
 export function collectiveClientErrorMessage(error: unknown): string {
+  if (error instanceof CollectiveClientRequestError && error.code === 'V1_CAT_UNAVAILABLE') {
+    return '目标猫暂不可用，请重新选择收件人。';
+  }
   return error instanceof Error ? error.message : String(error);
 }
 

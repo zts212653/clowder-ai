@@ -300,7 +300,7 @@ it('clears the visible v1 pairing notice when the trusted Host confirms pairing'
   expect(container.textContent).not.toContain(PAIRING_PENDING_NOTICE);
 });
 
-it('opens local works from the v1 composer only after the trusted Host is ready', async () => {
+it('takes the v1 theme and local works entry from the trusted Host', async () => {
   const postMessage = vi.fn();
   const parent = { postMessage } as unknown as Window;
   const hostOrigin = 'https://cafe.test';
@@ -315,19 +315,28 @@ it('opens local works from the v1 composer only after the trusted Host is ready'
     [...(tools?.querySelectorAll('button') ?? [])].find((button) =>
       button.textContent?.includes('从「我的 Café」发回作品'),
     );
-  const showHostNavigation = async (origin: string) => {
+  const showHostNavigation = async (origin: string, scheme: string, source: Window = parent) => {
     await act(async () => {
       window.dispatchEvent(
-        new MessageEvent('message', { origin, source: parent, data: { type: 'collective:v1-slot-ready' } }),
+        new MessageEvent('message', { origin, source, data: { type: 'collective:v1-slot-ready', scheme } }),
       );
     });
   };
 
+  const shell = container.querySelector('.collective-v1-shell');
+  expect(shell?.getAttribute('data-host-scheme')).toBeNull();
   expect(localWorks()).toBeUndefined();
-  await showHostNavigation('https://untrusted.test');
+  await showHostNavigation('https://untrusted.test', 'dark');
+  await showHostNavigation(hostOrigin, 'dark', window);
   expect(localWorks()).toBeUndefined();
-  await showHostNavigation(hostOrigin);
+  expect(shell?.getAttribute('data-host-scheme')).toBeNull();
+  await showHostNavigation(hostOrigin, 'dark');
   expect(localWorks()).toBeDefined();
+  expect(shell?.getAttribute('data-host-scheme')).toBe('dark');
+  await showHostNavigation(hostOrigin, 'sunset');
+  expect(shell?.getAttribute('data-host-scheme')).toBe('dark');
+  await showHostNavigation(hostOrigin, 'light');
+  expect(shell?.getAttribute('data-host-scheme')).toBe('light');
   expect(tools?.querySelector('summary [aria-hidden="true"]')?.textContent).toBe('@');
   await act(async () => localWorks()?.click());
   expect(postMessage).toHaveBeenLastCalledWith({ type: 'collective:v1-open-local-works' }, hostOrigin);

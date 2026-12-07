@@ -42,6 +42,7 @@ export function CollectiveV1Workspace({
   const [revision, setRevision] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const [showHostNav, setShowHostNav] = useState(false);
+  const [hostScheme, setHostScheme] = useState<'light' | 'dark'>();
   const [creating, setCreating] = useState(false);
   const [work, setWork] = useState<CollectiveV1SharedAttachment>();
   const [membersOpen, setMembersOpen] = useState(false);
@@ -96,7 +97,11 @@ export function CollectiveV1Workspace({
     if (!hostOrigin) return;
     const receive = (event: MessageEvent) => {
       if (event.source !== window.parent || event.origin !== hostOrigin) return;
-      if (event.data?.type === 'collective:v1-slot-ready') setShowHostNav(true);
+      if (event.data?.type === 'collective:v1-slot-ready') {
+        setShowHostNav(true);
+        const scheme = event.data.scheme;
+        if (scheme === 'light' || scheme === 'dark') setHostScheme(scheme);
+      }
       if (event.data?.type === 'collective:v1-create') setCreating(true);
       if (event.data?.type === 'collective:v1-select' && typeof event.data.sessionId === 'string') {
         if (input.current !== event.data.sessionId) {
@@ -163,8 +168,12 @@ export function CollectiveV1Workspace({
   };
   const archived = active?.session.status === 'archived';
   const creator = active?.session.createdByHumanId === index?.humanId;
+  const members = index?.members.filter((member) => active?.session.memberHumanIds.includes(member.humanId)) ?? [];
   return (
-    <div className={`collective-v1-shell${hostOrigin ? ' is-embedded' : ''}${showHostNav ? ' has-host-nav' : ''}`}>
+    <div
+      className={`collective-v1-shell${hostOrigin ? ' is-embedded' : ''}${showHostNav ? ' has-host-nav' : ''}`}
+      data-host-scheme={hostScheme}
+    >
       {!hostOrigin && (
         <nav className="collective-v1-rail" aria-label="Collective">
           <strong>C</strong>
@@ -254,6 +263,7 @@ export function CollectiveV1Workspace({
             )}
             <CollectiveV1Messages
               detail={active}
+              members={members}
               busy={busy}
               openWork={openWork}
               decide={(id, decision) => void execute(() => api.decide(id, decision))}
@@ -264,6 +274,7 @@ export function CollectiveV1Workspace({
               <CollectiveV1Composer
                 key={active.session.sessionId}
                 bindings={active.bindings}
+                members={members.filter((member) => member.humanId !== active.humanId)}
                 busy={busy}
                 onOpenLocalWorks={
                   showHostNav && hostOrigin
@@ -279,6 +290,12 @@ export function CollectiveV1Workspace({
                 members={index.members}
                 busy={busy}
                 onSave={(value) => void execute(() => api.change(active.session.sessionId, 'cats', 'POST', value))}
+                onAddMembers={
+                  creator && !archived
+                    ? (memberHumanIds) =>
+                        execute(() => api.change(active.session.sessionId, 'members', 'POST', { memberHumanIds }))
+                    : undefined
+                }
                 onGrant={
                   showHostNav && hostOrigin
                     ? (binding) =>

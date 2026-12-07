@@ -7,11 +7,11 @@ function refChip(r) {
   const t = PDL_FRAGS.refChip, act = pv(t.act, r, r);
   return '<button type="button" class="ref-chip"' + toneAttr(pv(t.tone, r, r)) + (act ? ' data-act="' + act + '"' + argAttrs(pvDeep(t.args, r, r)) : ' disabled') + ' data-tip="' + pvText(t.tip, r, r) + '">' + icon(pv(t.icon, r, r), 13) + '<span class="ref-n">' + pvParts(t.name, r, r) + '</span></button>';
 }
-function mdInline(t) {
+function mdInline(t, externalOnly) {
   const keep = [], ph = function (x) { keep.push(x); return '\u0000' + (keep.length - 1) + '\u0000'; };
-  let s = h(t).replace(/`([^`]+)`/g, function (m, c) { return ph(mdRef(c) || '<code>' + c + '</code>'); });
-  s = s.replace(/(^|[^\w$])\$([^\s$](?:[^$]*?[^\s$])?)\$(?![\w$])/g, function (m, p, c) { return p + ph(mdRich('math', mdUnesc(c), true)); });   /* 行内公式 $…$（不跨行；$5 这类价格不是公式：结尾不能紧跟空格或字母） */
-  s = mdLinks(s, ph);
+  let s = h(t).replace(/`([^`]+)`/g, function (m, c) { return ph((!externalOnly && mdRef(c)) || '<code>' + c + '</code>'); });
+  if (!externalOnly) s = s.replace(/(^|[^\w$])\$([^\s$](?:[^$]*?[^\s$])?)\$(?![\w$])/g, function (m, p, c) { return p + ph(mdRich('math', mdUnesc(c), true)); });   /* 行内公式 $…$（不跨行；$5 这类价格不是公式：结尾不能紧跟空格或字母） */
+  s = mdLinks(s, ph, externalOnly);
   s = s.replace(/\*\*([^*]+?)\*\*/g, '<b>$1</b>').replace(/(^|[^\w])__([^_]+?)__(?!\w)/g, '$1<b>$2</b>')
     .replace(/(^|[^\w*])\*(?![\s*])([^*]+?)\*(?![\w*])/g, '$1<i>$2</i>').replace(/(^|[^\w])_(?![\s_])([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
   s = s.replace(/(^|[^\w@])(@[\w\u4e00-\u9fff-]+)/g, function (m, p, hd) { const w = WHO_DATA.handleWho(hd), c = w ? whoInfo(w).color : null; return w ? p + '<span class="mention"' + (c ? ' style="--mention-c:' + c + '"' : '') + '>' + hd + '</span>' : m; });   /* 有效的 @（成员、你、插件）用那个身份的颜色（和作者名同一处取） */
@@ -53,7 +53,7 @@ function mdHrefTarget(url) {
   return target;
 }
 
-function mdLinks(s, ph) {
+function mdLinks(s, ph, externalOnly) {
   let out = '', i = 0;
   while (i < s.length) {
     const a = s.indexOf('[', i); if (a < 0) break;
@@ -61,6 +61,14 @@ function mdLinks(s, ph) {
     const tx = s.slice(a + 1, b);
     if (tx.indexOf('[') >= 0 || tx.indexOf('\n') >= 0 || !tx) { out += s.slice(i, a + 1); i = a + 1; continue; }
     const destination = mdLinkDestination(s, b + 2), url = destination?.url, j = destination?.end;
+    if (url && externalOnly) {
+      const href = mdUnesc(url);
+      out += s.slice(i, a) + (/^https?:\/\//i.test(href) && URL.canParse(href) && new URL(href).origin !== location.origin
+        ? ph('<a class="md-ext" href="' + h(href) + '" target="_blank" rel="noopener noreferrer">') + tx + ph('</a>')
+        : tx);
+      i = j;
+      continue;
+    }
     const t = url && mdHrefTarget(url);
     if (!t) { out += s.slice(i, a + 1); i = a + 1; continue; }
     out += s.slice(i, a);
@@ -96,30 +104,32 @@ function annotationHtml(html, annotations, markdown) {
   });
   return root.innerHTML;
 }
-function mdLite(src) {
+function mdLite(src, options) {
   let fm = '', body = String(src == null ? '' : src);
   if (!body.trim()) return '';   /* 没有正文就什么都不画（调用方据此不画空的正文块） */
   const m = /^---\n([\s\S]*?)\n---\n?/.exec(body);
   if (m) { fm = '<pre class="cap-fm mono">' + h(m[1]) + '</pre>'; body = body.slice(m[0].length); }
   const out = []; let list = null, ord = false, code = null, table = null, math = null;
+  const externalOnly = options?.externalOnly === true;
+  const inline = function (text) { return mdInline(text, externalOnly); };
   const flush = function () {
     if (list) { out.push((ord ? '<ol>' : '<ul>') + list.join('') + (ord ? '</ol>' : '</ul>')); list = null; }
     if (table) { const cells = function (r) { return r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(function (c) { return c.trim(); }); }, rows = table.filter(function (r) { return !/^\s*\|?\s*:?-{2,}/.test(r); });
-      out.push('<table><thead><tr>' + cells(rows[0]).map(function (c) { return '<th>' + mdInline(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.slice(1).map(function (r) { return '<tr>' + cells(r).map(function (c) { return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'); table = null; }
+      out.push('<table><thead><tr>' + cells(rows[0]).map(function (c) { return '<th>' + inline(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.slice(1).map(function (r) { return '<tr>' + cells(r).map(function (c) { return '<td>' + inline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'); table = null; }
   };
   body.split('\n').forEach(function (line) {
     if (math) { if (/^\s*\$\$\s*$/.test(line)) { out.push(mdRich('math', math.join('\n'))); math = null; } else math.push(line); return; }
-    if (/^\s*\$\$\s*$/.test(line)) { flush(); math = []; return; }   /* 块公式：$$ 单独成行开始、结束 */
-    if (code) { if (/^\s*```/.test(line)) { out.push(code.lang === 'mermaid' ? mdRich('mermaid', code.join('\n')) : '<pre><code>' + mdCode(code.join('\n'), code.lang) + '</code></pre>'); code = null; } else code.push(line); return; }
+    if (!externalOnly && /^\s*\$\$\s*$/.test(line)) { flush(); math = []; return; }   /* 块公式：$$ 单独成行开始、结束 */
+    if (code) { if (/^\s*```/.test(line)) { out.push(!externalOnly && code.lang === 'mermaid' ? mdRich('mermaid', code.join('\n')) : '<pre><code>' + mdCode(code.join('\n'), code.lang) + '</code></pre>'); code = null; } else code.push(line); return; }
     if (/^\s*```/.test(line)) { flush(); code = []; code.lang = line.replace(/^\s*```/, '').trim(); return; }
     if (/^\s*\|.*\|\s*$/.test(line)) { if (list) { const t = table; table = null; flush(); table = t; } table = table || []; table.push(line); return; }
     const li = /^\s*(-|\*|\d+\.) (.*)$/.exec(line);
-    if (li) { if (table) flush(); const o = /\d/.test(li[1]); if (list && o !== ord) flush(); ord = o; list = list || []; list.push('<li>' + mdInline(li[2]) + '</li>'); return; }
+    if (li) { if (table) flush(); const o = /\d/.test(li[1]); if (list && o !== ord) flush(); ord = o; list = list || []; list.push('<li>' + inline(li[2]) + '</li>'); return; }
     flush();
-    if (/^#{1,6} /.test(line)) out.push('<h4>' + mdInline(line.replace(/^#+ /, '')) + '</h4>');
-    else if (/^\s*> ?/.test(line)) out.push('<blockquote>' + mdInline(line.replace(/^\s*> ?/, '')) + '</blockquote>');
+    if (/^#{1,6} /.test(line)) out.push('<h4>' + inline(line.replace(/^#+ /, '')) + '</h4>');
+    else if (/^\s*> ?/.test(line)) out.push('<blockquote>' + inline(line.replace(/^\s*> ?/, '')) + '</blockquote>');
     else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) out.push('<div class="divider" role="separator"></div>');
-    else if (line.trim()) out.push('<p>' + mdInline(line) + '</p>');
+    else if (line.trim()) out.push('<p>' + inline(line) + '</p>');
   });
   if (code) out.push('<pre><code>' + h(code.join('\n')) + '</code></pre>');
   if (math) out.push(mdRich('math', math.join('\n')));

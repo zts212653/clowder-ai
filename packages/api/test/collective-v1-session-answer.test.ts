@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { prepareClaudeSdkLaunch } from '../src/domains/cats/services/agents/providers/claude-sdk-launch.js';
+import { ClaudeSdkAgentService } from '../src/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
 import type { AgentService } from '../src/domains/cats/services/types.js';
 import { createCollectiveArtifactOwnerProxy } from '../src/domains/plugin/host-surface/collective-artifact-owner.js';
 import { claudeSdkRuntimeFixture } from './helpers/claude-sdk-runtime-fixture.js';
@@ -18,42 +18,59 @@ function host(service: AgentService) {
     assertCurrent: async () => {},
     sessionAnswer: {
       workingDirectory: async () => process.cwd(),
-      select: () => ({ service, model: 'claude-test', options: {} }),
+      canCollectiveSessionAnswer: () => true,
+      select: () => service,
     },
   });
 }
 
 test('Collective answers through the real Claude SDK launch constraints and returns only contributed text', async () => {
-  const subject = host({
-    supportsToolExecutionPolicy: (policy) => policy.mode === 'read_only',
-    freshnessCarrierCapability: () => ({
-      provider: 'anthropic',
-      carrier: 'claude_agent_sdk',
-      deliverySemantics: 'queued_internal_turn',
-      activeInvocationGuidance: 'supported',
+  const subject = host(
+    new ClaudeSdkAgentService({
+      catId: createCatId(input.catId),
+      model: 'claude-test',
+      runtimeResolver: claudeSdkRuntimeFixture,
+      mcpServerPath: 'ignored-private-mcp.json',
+      l0CompilerFn: async ({ frozenInput }) => {
+        assert.equal(frozenInput?.projection, 'public');
+        return 'public identity';
+      },
+      queryFn({ prompt, options }) {
+        assert.deepEqual(options.tools, []);
+        assert.deepEqual(options.mcpServers, {});
+        assert.equal(options.strictMcpConfig, true);
+        assert.deepEqual(options.settingSources, []);
+        assert.equal(options.resume, undefined);
+        assert.equal(options.persistSession, false);
+        assert.equal(JSON.parse(String(options.settings)).disableAllHooks, true);
+        assert.deepEqual(options.extraArgs, { 'no-chrome': null, 'disable-slash-commands': null });
+        return {
+          async *[Symbol.asyncIterator]() {
+            const first = await prompt[Symbol.asyncIterator]().next();
+            assert.equal(first.done, false);
+            const { content } = first.value.message;
+            assert(Array.isArray(content) && content[0]?.type === 'text');
+            assert.deepEqual(JSON.parse(content[0].text), {
+              question: input.text,
+              conversation: input.context,
+            });
+            yield { type: 'system', subtype: 'init', session_id: 'native-private-session' };
+            yield { type: 'assistant', message: { content: [{ type: 'text', text: 'Friday.' }] } };
+            yield {
+              type: 'result',
+              subtype: 'success',
+              terminal_reason: 'completed',
+              session_id: 'native-private-session',
+              user_message_uuids: [first.value.uuid],
+              queued_turn_count: 0,
+            };
+            yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
+          },
+          close() {},
+        };
+      },
     }),
-    async *invoke(prompt, options) {
-      assert.deepEqual(JSON.parse(prompt), { question: input.text, conversation: input.context });
-      assert.equal(options?.frozenL0Input?.projection, 'public');
-      assert.equal(options?.sessionId, undefined);
-      const prepared = await prepareClaudeSdkLaunch({
-        runtime: claudeSdkRuntimeFixture(),
-        catId: createCatId(input.catId),
-        model: 'claude-test',
-        prompt,
-        mcpServerPath: 'ignored-private-mcp.json',
-        l0CompilerFn: async () => 'public identity',
-        abortController: new AbortController(),
-        options,
-      });
-      assert.deepEqual(prepared.sdkOptions.tools, []);
-      assert.deepEqual(prepared.sdkOptions.mcpServers, {});
-      assert.deepEqual(prepared.sdkOptions.settingSources, []);
-      assert.equal(prepared.sdkOptions.resume, undefined);
-      yield { type: 'text', catId: createCatId(input.catId), content: 'Friday.' };
-      yield { type: 'done', catId: createCatId(input.catId), sessionId: 'native-private-session' };
-    },
-  });
+  );
   assert.ok(subject.answerSessionMessage);
   assert.deepEqual(await subject.answerSessionMessage(input), { status: 'answered', text: 'Friday.' });
 });
@@ -62,6 +79,12 @@ test('a carrier without a proven no-tool surface never runs the question', async
   let starts = 0;
   const subject = host({
     supportsToolExecutionPolicy: () => true,
+    freshnessCarrierCapability: () => ({
+      provider: 'anthropic',
+      carrier: 'claude_agent_sdk',
+      deliverySemantics: 'queued_internal_turn',
+      activeInvocationGuidance: 'supported',
+    }),
     invoke() {
       starts++;
       throw new Error('unsupported carrier');

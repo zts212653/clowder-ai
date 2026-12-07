@@ -14,6 +14,7 @@ import type {
   AgentMessage,
   AgentService,
   AgentServiceOptions,
+  IsolatedTextTurnOptions,
   MessageMetadata,
   ToolExecutionPolicy,
 } from '../../types.js';
@@ -22,6 +23,7 @@ import { captureClaudeMcpConfig } from './claude-mcp-config.js';
 import { extractClaudeUsage, transformClaudeEvent } from './claude-ndjson-parser.js';
 import { captureClaudeMemberOptions } from './claude-scoped-native.js';
 import { sdkCompactionHooks } from './claude-sdk-compaction-hooks.js';
+import { resolveClaudeSdkIsolatedAccount } from './claude-sdk-isolated-account.js';
 import { prepareClaudeSdkLaunch } from './claude-sdk-launch.js';
 import { loadClaudeSdkQuery } from './claude-sdk-query.js';
 import { type ClaudeSdkRuntime, captureClaudeSdkRuntime } from './claude-sdk-runtime.js';
@@ -151,7 +153,27 @@ export class ClaudeSdkAgentService implements AgentService {
     };
   }
 
-  async *invoke(prompt: string, options?: AgentServiceOptions): AsyncIterable<AgentMessage> {
+  invokeIsolatedText(prompt: string, options: IsolatedTextTurnOptions): AsyncIterable<AgentMessage> {
+    const { projectRoot, frozenL0Input, beforeProviderLaunch, workingDirectory, systemPrompt, signal } = options;
+    if (frozenL0Input?.projection !== 'public' || !beforeProviderLaunch)
+      throw new Error('isolated_text_launch_authority_required');
+    const account = projectRoot ? resolveClaudeSdkIsolatedAccount(projectRoot, this.catId) : {};
+    return this.run(
+      prompt,
+      { frozenL0Input, beforeProviderLaunch, workingDirectory, systemPrompt, signal, ...account },
+      true,
+    );
+  }
+
+  invoke(prompt: string, options?: AgentServiceOptions): AsyncIterable<AgentMessage> {
+    return this.run(prompt, options, false);
+  }
+
+  private async *run(
+    prompt: string,
+    options: AgentServiceOptions | undefined,
+    isolatedTextTurn: boolean,
+  ): AsyncIterable<AgentMessage> {
     const member = captureClaudeMemberOptions(options);
     options = member ?? options;
     const abortController = new AbortController();
@@ -256,6 +278,7 @@ export class ClaudeSdkAgentService implements AgentService {
         abortController,
         runtime: options?.claudeSdkRuntime ?? (await this.runtimeResolver(abortController.signal)),
         options,
+        isolatedTextTurn,
       });
       const queryFn = this.queryFn ?? (await loadClaudeSdkQuery(abortController.signal));
       if (!queryFn || abortController.signal.aborted) {

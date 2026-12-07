@@ -93,6 +93,10 @@ function AuthenticatedWorkResultFile({
 }
 
 const MessageMarkdownEvent = createContext<CollectiveEventEnvelope | undefined>(undefined);
+const externalMarkdownComponents: Components = {
+  a: ({ children, href }) =>
+    isSafeWebLink(href) ? <SafeLink href={href}>{children}</SafeLink> : <InertLink>{children}</InertLink>,
+};
 const messageMarkdownComponents: Components = {
   a: function MessageLink({ children, href }) {
     const result = href ? collectiveWorkResultFileAddress(href) : undefined;
@@ -115,11 +119,13 @@ export function MessageMarkdown({
   prefix,
   sourceCoordinates = false,
   event,
+  externalLinksOnly = false,
 }: {
   readonly source: string;
   readonly prefix?: ReactNode;
   readonly sourceCoordinates?: boolean;
   readonly event?: CollectiveEventEnvelope;
+  readonly externalLinksOnly?: boolean;
 }) {
   return (
     <MessageMarkdownEvent.Provider value={event}>
@@ -128,7 +134,11 @@ export function MessageMarkdown({
         <MarkdownSurface
           sourceCoordinates={sourceCoordinates}
           urlTransform={(url) => (isCollectiveAttachmentUrl(url) ? url : defaultUrlTransform(url))}
-          components={messageMarkdownComponents}
+          components={
+            externalLinksOnly
+              ? { ...messageMarkdownComponents, ...externalMarkdownComponents }
+              : messageMarkdownComponents
+          }
         >
           {source}
         </MarkdownSurface>

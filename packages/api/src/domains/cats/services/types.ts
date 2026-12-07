@@ -1292,6 +1292,8 @@ export interface PreparedProviderRequestV1 {
 
 export interface PreparedProviderToolSurfaceV1 {
   readonly finalSurface: 'exact' | 'declared_only' | 'unsupported' | 'unknown';
+  /** Carrier proof that native tools, local instructions and session reuse are disabled. */
+  readonly executionMode?: 'isolated_text';
   /** Secret-free server identifiers actually declared to the carrier. */
   readonly declaredServerNames?: readonly string[];
   /** Clowder AI-owned schemas actually placed on the request boundary. */
@@ -1313,10 +1315,17 @@ export interface ProviderRequestGenerationCommitV1 {
   readonly sessionId: string;
 }
 
+export type IsolatedTextTurnOptions = Pick<
+  AgentServiceOptions,
+  'beforeProviderLaunch' | 'frozenL0Input' | 'signal' | 'systemPrompt' | 'workingDirectory'
+> & { readonly projectRoot?: string };
+
 /**
  * Interface that all agent services must implement
  */
 export interface AgentService {
+  /** Fresh text-only turn with no Host, MCP or native tools and no private history. */
+  invokeIsolatedText?(prompt: string, options: IsolatedTextTurnOptions): AsyncIterable<AgentMessage>;
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */

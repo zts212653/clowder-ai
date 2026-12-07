@@ -5,22 +5,12 @@ import {
   type CollectiveV1Question,
   catRegistry,
   collectiveV1QuestionSchema,
-  createCatId,
 } from '@cat-cafe/shared';
-import type { RuntimeProviderProfile } from '../../../../config/account-resolver.js';
-import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
-import { getCatModel } from '../../../../config/cat-models.js';
-import { resolveCatRuntimeAccount } from '../../../../config/cat-runtime-account.js';
-import { captureExecutionEnvironment } from '../../../cats/services/agents/invocation/execution-environment.js';
-import { ClaudeSdkAgentService } from '../../../cats/services/agents/providers/ClaudeSdkAgentService.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../../../cats/services/agents/providers/env-map.js';
 import { captureInvocationL0Input } from '../../../cats/services/agents/providers/l0-input-capture.js';
 import type { AgentRegistry } from '../../../cats/services/agents/registry/AgentRegistry.js';
-import type { AgentService, AgentServiceOptions, ToolExecutionPolicy } from '../../../cats/services/types.js';
-import { runLunaNative } from '../../../memory/curation/LunaNativeRun.js';
+import type { AgentService } from '../../../cats/services/types.js';
 
-const readOnly = { mode: 'read_only', replayDeniedToolNames: [] } satisfies ToolExecutionPolicy;
 const unavailable = { status: 'unavailable' } as const;
 const instructions =
   'Answer the question from the supplied Collective conversation and owner-shared excerpts. ' +
@@ -28,29 +18,10 @@ const instructions =
   'Say what you could not verify. Send only the answer intended for the whole group.';
 
 export interface CollectiveSessionAnswerSource {
+  readonly projectRoot?: string;
   workingDirectory(): Promise<string>;
-  select(catId: string):
-    | {
-        service: AgentService;
-        model: string;
-        options: Pick<AgentServiceOptions, 'accountEnv' | 'callbackEnv' | 'claudeTokenAccount'>;
-      }
-    | undefined;
-}
-
-function claudeCallbackEnv(account: RuntimeProviderProfile | null, model: string): Record<string, string> | undefined {
-  if (!account || account.syntheticNative) return undefined;
-  if (account.authType !== 'api_key') return { CAT_CAFE_ANTHROPIC_PROFILE_MODE: 'subscription' };
-  return {
-    ...resolveEnvMap(
-      'anthropic',
-      undefined,
-      { apiKey: account.apiKey, baseUrl: account.baseUrl, baseModel: model },
-      extractUserEnvTemplates(account.envVars ?? {}),
-    ),
-    CAT_CAFE_ANTHROPIC_PROFILE_MODE: 'api_key',
-    CAT_CAFE_ANTHROPIC_MODEL_OVERRIDE: model,
-  };
+  canCollectiveSessionAnswer(catId: string): boolean;
+  select(catId: string): AgentService | undefined;
 }
 
 export function createCollectiveSessionAnswerSource(
@@ -58,34 +29,18 @@ export function createCollectiveSessionAnswerSource(
   projectRoot: string,
   workingDirectory: string,
 ): CollectiveSessionAnswerSource {
+  const registered = (catId: string) =>
+    catRegistry.has(catId) && isCatAvailable(catId) && agents.has(catId) ? agents.get(catId) : undefined;
   return {
+    projectRoot,
     async workingDirectory() {
       await mkdir(workingDirectory, { recursive: true, mode: 0o700 });
       return workingDirectory;
     },
-    select(catId) {
-      const config = catRegistry.tryGet(catId)?.config;
-      if (config?.clientId !== 'anthropic' || !agents.has(catId) || !isCatAvailable(catId)) return undefined;
-      const registered = agents.get(catId);
-      const account = resolveCatRuntimeAccount(projectRoot, catId, 'anthropic', config);
-      if ((!account && !usesNativeToolConfiguration(config)) || (account?.authType === 'api_key' && !account.apiKey))
-        return undefined;
-      const model = getCatModel(catId);
-      const service =
-        registered.freshnessCarrierCapability?.().carrier === 'claude_print_sdk'
-          ? new ClaudeSdkAgentService({ catId: createCatId(catId), model, mcpServerPath: '' })
-          : registered;
-      const callbackEnv = claudeCallbackEnv(account, model);
-      return {
-        service,
-        model,
-        options: {
-          accountEnv: captureExecutionEnvironment(config, account, model),
-          ...(callbackEnv ? { callbackEnv } : {}),
-          ...(account?.claude ? { claudeTokenAccount: true } : {}),
-        },
-      };
+    canCollectiveSessionAnswer(catId) {
+      return registered(catId)?.invokeIsolatedText !== undefined;
     },
+    select: registered,
   };
 }
 
@@ -107,51 +62,45 @@ export function createCollectiveSessionAnswer(
     try {
       await assertCurrent();
       signal.throwIfAborted();
-      const target = source.select(catId);
-      if (
-        target?.service.freshnessCarrierCapability?.().carrier !== 'claude_agent_sdk' ||
-        !target.service.supportsToolExecutionPolicy?.(readOnly)
-      )
-        return unavailable;
+      const service = source.select(catId);
+      const invoke = service?.invokeIsolatedText?.bind(service);
+      if (!invoke) return unavailable;
       const sessionId = randomUUID();
       let generationOrdinal = 0;
-      const provider = {
-        catId,
-        model: target.model,
-        service: target.service,
-        options: {
-          ...target.options,
-          frozenL0Input: captureInvocationL0Input({ catId, projection: 'public' }),
-          beforeProviderLaunch: async (
-            request: Parameters<NonNullable<AgentServiceOptions['beforeProviderLaunch']>>[0],
-          ) => {
-            await assertCurrent();
-            signal.throwIfAborted();
-            if (
-              request.runtime.carrier !== 'agent_sdk' ||
-              request.runtime.toolExecutionPolicy !== 'read_only' ||
-              request.tools.finalSurface !== 'exact' ||
-              request.tools.declaredServerNames?.length !== 0 ||
-              request.tools.catCafeSchemas?.length !== 0
-            )
-              throw new Error('collective_tool_boundary_unavailable');
-            generationOrdinal += 1;
-            return { requestGenerationId: randomUUID(), generationOrdinal, sessionId };
-          },
-        },
-      };
-      const result = await runLunaNative({
-        provider,
-        prompt: JSON.stringify({ question: text, conversation: context }),
-        instructions,
+      let answer = '';
+      let completed = false;
+      const stream = invoke(JSON.stringify({ question: text, conversation: context }), {
+        projectRoot: source.projectRoot,
+        frozenL0Input: captureInvocationL0Input({ catId, projection: 'public' }),
+        systemPrompt: instructions,
         workingDirectory: await source.workingDirectory(),
         signal,
+        async beforeProviderLaunch(request) {
+          await assertCurrent();
+          signal.throwIfAborted();
+          if (
+            request.tools.executionMode !== 'isolated_text' ||
+            request.runtime.toolExecutionPolicy !== 'read_only' ||
+            request.tools.finalSurface !== 'exact' ||
+            request.tools.declaredServerNames?.length !== 0 ||
+            request.tools.catCafeSchemas?.length !== 0
+          )
+            throw new Error('collective_tool_boundary_unavailable');
+          generationOrdinal += 1;
+          return { requestGenerationId: randomUUID(), generationOrdinal, sessionId };
+        },
       });
+      for await (const message of stream) {
+        if (message.type === 'tool_use' || message.type === 'tool_result') return unavailable;
+        if (message.type === 'error' && message.errorDisposition !== 'transient') return unavailable;
+        if (message.type === 'text')
+          answer = message.textMode === 'replace' ? (message.content ?? '') : answer + (message.content ?? '');
+        if (message.type === 'done') completed = !message.errorCode;
+      }
       await assertCurrent();
       signal.throwIfAborted();
-      return generationOrdinal > 0 && result.success
-        ? { status: 'answered', text: result.text.trim().slice(0, 16_000) }
-        : unavailable;
+      const reply = answer.trim().slice(0, 16_000);
+      return generationOrdinal > 0 && completed && reply ? { status: 'answered', text: reply } : unavailable;
     } catch {
       return unavailable;
     }

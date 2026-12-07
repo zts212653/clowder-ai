@@ -2,6 +2,8 @@ import type { ClientRequest } from './client-request.js';
 
 export type V1Subscribe = (path: string, init?: RequestInit) => Promise<Response>;
 
+export const collectiveV1RedisResource = { scopeId: 'redis_configuration_status', displayName: '核对 Redis 配置状态' };
+
 export function collectiveV1Api(request: ClientRequest) {
   return {
     list: (collectiveId: string, signal?: AbortSignal) =>

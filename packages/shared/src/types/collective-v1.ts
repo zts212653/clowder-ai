@@ -33,7 +33,13 @@ export type CollectiveV1PreparedSessionReturn = Pick<CollectiveV1SessionReturn, 
 };
 
 export type CollectiveV1Tier = 'chat_only' | 'delegated' | 'manual';
-export type CollectiveV1Stage = 'queued_offline' | 'executing' | 'awaiting_owner_approval' | 'done' | 'rejected';
+export type CollectiveV1Stage =
+  | 'queued_offline'
+  | 'executing'
+  | 'awaiting_owner_approval'
+  | 'done'
+  | 'rejected'
+  | 'unavailable';
 
 export interface CollectiveV1Session {
   sessionId: string;
@@ -68,6 +74,8 @@ export interface CollectiveV1Binding extends CollectiveV1LocalCat {
   canonicalIdentity: string;
   authTier: CollectiveV1Tier;
   allowedProjectPaths?: string[];
+  publicResources?: { scopeId: string; displayName: string }[];
+  acceptsMention?: boolean;
 }
 
 export interface CollectiveV1Message {

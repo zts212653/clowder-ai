@@ -17,6 +17,13 @@ function bindCollective() {
   function post(element, message) {
     element?.contentWindow?.postMessage(message, new URL(element.src, location.href).origin);
   }
+  function syncTheme() {
+    const scheme = stIsDark() ? 'dark' : 'light';
+    document.documentElement.dataset.collectiveScheme = scheme;
+    if (collectiveActive()) post(frame(), { type: 'collective:v1-slot-ready', scheme });
+  }
+  new MutationObserver(syncTheme).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme);
   APP_CLASS.push(function () {
     return collectiveActive() ? 'collective-v1-active' : '';
   });
@@ -119,7 +126,7 @@ function bindCollective() {
         pairing.set(element, true);
         post(element, { type: 'collective:request-pairing' });
       }
-      post(element, { type: 'collective:v1-slot-ready' });
+      syncTheme();
       render(true);
     }
     if (value?.type === 'collective:v1-work-open') {
@@ -172,10 +179,10 @@ function bindCollective() {
         ? '<iframe title="' +
           h(value.title) +
           '" sandbox="allow-scripts" srcdoc="' +
-          h(html + value.content) +
+          h('<!doctype html>' + html + value.content.replace(/^\s*<!doctype html\s*>/i, '')) +
           '"></iframe>'
         : value.format === 'markdown'
-          ? '<div class="message-markdown">' + mdLite(value.content) + '</div>'
+          ? '<div class="message-markdown">' + mdLite(value.content, { externalOnly: true }) + '</div>'
           : '<pre>' + h(value.content) + '</pre>';
     return '<article class="collective-v1-pdl-work" aria-label="Collective 作品预览">' + content + '</article>';
   };
@@ -269,16 +276,17 @@ function bindCollective() {
   A.collectiveGrantSave = async function () {
     const grantForm = state.grantForm;
     if (!grantForm || grantForm.busy) return;
-    const scopeId = val('collective-scope-id');
+    const scopeId = val('collective-scope-id').trim() || (grantForm.scopeId ??= 'resource-' + crypto.randomUUID());
+    const displayName = val('collective-scope-name').trim();
     const path = val('collective-scope-path');
     const worktreeId = val('collective-scope-worktree');
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scopeId) || !/\.m(?:d|arkdown)$/i.test(path) || !worktreeId) {
-      toast('请选择本机工作区，并填写有效的资料代号与 Markdown 相对路径。');
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scopeId) || !displayName || !/\.m(?:d|arkdown)$/i.test(path) || !worktreeId) {
+      toast('请选择工作区，并填写公开名称与 Markdown 相对路径。');
       return;
     }
     grantForm.busy = true;
     try {
-      await api.post(ownerPath + 'resource-grant', {}, Object.assign({ worktreeId, path, scopeId }, grantForm.binding));
+      await api.post(ownerPath + 'resource-grant', {}, Object.assign({ worktreeId, path, scopeId, displayName }, grantForm.binding));
       A.collectiveGrantClose();
       toast('只读 Markdown 摘要已登记。');
     } catch (error) {
@@ -292,7 +300,7 @@ function bindCollective() {
     return dialogHtml({
       key: 'collectiveResource',
       title: '登记只读 Markdown 摘要',
-      text: '选定文件内容可经该猫的会话授权分享。其他成员只用资料代号请求。',
+      text: '群成员按公开名称选择资料。本机工作区与文件路径只由你选择。',
       fields: [
         {
           id: 'collective-scope-worktree',
@@ -302,7 +310,8 @@ function bindCollective() {
           }),
         },
         { id: 'collective-scope-path', label: 'Markdown 相对路径' },
-        { id: 'collective-scope-id', label: '资料代号' },
+        { id: 'collective-scope-name', label: '公开资料名称' },
+        { id: 'collective-scope-id', label: '资料代号（可选）' },
       ],
       acts: [
         ['取消', { act: 'collectiveGrantClose' }],
