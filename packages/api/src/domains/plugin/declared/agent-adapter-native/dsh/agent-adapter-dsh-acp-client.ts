@@ -260,7 +260,7 @@ export async function createDshAcpClient(
       })());
   }
   const promptStream = client.promptStream.bind(client);
-  client.promptStream = async function* (id, input, ...request) {
+  client.promptStream = async function* (id, input, request) {
     const opts = launch.options;
     const images = await readAcpImageBlocks(
       opts.contentBlocks,
@@ -269,7 +269,10 @@ export async function createDshAcpClient(
       opts.uploadDir,
       opts.resolveTrustedImagePath,
     );
-    return yield* promptStream(id, typeof input === 'string' ? withAcpImages(input, images) : input, ...request);
+    // A saved Desktop session can perform successive history summaries before emitting its first ACP update.
+    const promptOptions =
+      desktop && id === resumeNativeSessionId ? { ...request, initialIdleStallMs: 180_000 } : request;
+    return yield* promptStream(id, typeof input === 'string' ? withAcpImages(input, images) : input, promptOptions);
   };
   return {
     client,

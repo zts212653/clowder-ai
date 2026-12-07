@@ -930,6 +930,7 @@ export class AcpClient {
       timeoutMs?: number;
       idleWarningMs?: number;
       idleStallMs?: number;
+      initialIdleStallMs?: number;
       onCancelQueued?: () => void;
       onTerminalUsage?: (usage: Readonly<Record<string, number>>) => void;
     },
@@ -951,7 +952,7 @@ export class AcpClient {
     const idleWarningMs = options?.idleWarningMs ?? 20_000;
     // Idle stall catches true hangs. Gemini CLI doesn't emit tool_call for MCP
     // tools, so pendingTool never activates. 90s covers most MCP calls (10-30s).
-    const idleStallMs = options?.idleStallMs ?? 90_000;
+    const regularIdleStallMs = options?.idleStallMs ?? 90_000;
     const requestCeilingMs = timeoutMs > 0 ? resolveAcpPromptRequestCeilingMs(timeoutMs) : 0;
     const queue: AcpSessionUpdate[] = [];
     let waitResolve: (() => void) | null = null;
@@ -1005,7 +1006,9 @@ export class AcpClient {
      *  zero-first-event, producing AcpStreamIdleError at the configured TTL. */
     const scheduleIdleCheck = () => {
       if (idleTimer) clearTimeout(idleTimer);
-      if (done || idleStallMs <= 0) return;
+      if (done || regularIdleStallMs <= 0) return;
+      const idleStallMs =
+        eventCount === 0 ? Math.max(regularIdleStallMs, options?.initialIdleStallMs ?? 0) : regularIdleStallMs;
       // P1-fix: stall delay is relative to lastEventAt, not relative to warning.
       // With warning at 20s and stall at 45s, the stall timer fires 25s after warning.
       // Cap initial delay at idleStallMs so short TTLs (< idleWarningMs) still fire on time.
