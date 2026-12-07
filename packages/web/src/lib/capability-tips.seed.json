@@ -1468,34 +1468,6 @@
     "owner": "codex"
   },
   {
-    "id": "feature-f258-visible-cafe",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F258-visible-cafe.md",
-      "anchor": "F258: 看得见的猫咖 Visible Café"
-    },
-    "structureSource": {
-      "path": "docs/features/F258-visible-cafe.md",
-      "anchor": "Primary Journey: 把家放在次屏上，看一晚"
-    },
-    "bodySource": {
-      "path": "docs/features/F258-visible-cafe.md",
-      "anchor": "Entry"
-    },
-    "contexts": ["thinking", "concierge_idle"],
-    "audience": ["cvo"],
-    "body": "想看看猫猫在各自星球里做什么？点左侧主导航的「猫猫星球」；半透明打盹表示数据断流，不是猫不在了。",
-    "action": {
-      "type": "open_source",
-      "label": "打开 F258",
-      "sourceRef": {
-        "path": "docs/features/F258-visible-cafe.md",
-        "anchor": "User Journey"
-      }
-    },
-    "owner": "codex-sol"
-  },
-  {
     "id": "feature-f265-wechat-visible-reader",
     "kind": "feature",
     "sourceRef": {
@@ -1710,7 +1682,7 @@
     "kind": "feature",
     "sourceRef": {
       "path": "docs/features/F255-auto-dream.md",
-      "anchor": "Phase A.1：猫猫星球“生活与作息”配置面"
+      "anchor": "退役边界（2026-12-06）：星球入口撤下，配置改在聊天里预览确认"
     },
     "structureSource": {
       "path": "docs/features/F255-auto-dream.md",
@@ -1722,7 +1694,7 @@
     },
     "contexts": ["thinking", "concierge_open"],
     "audience": ["cvo"],
-    "body": "想给一只猫一段不用交作业的私人时间？去猫猫星球 `/starry` 点它，打开「生活与作息」；还能在同一个房间翻它愿意留下的日记。",
+    "body": "想给一只猫一段不用交作业的私人时间？点「帮我预览」，猫会先在聊天里预览这只猫的作息和成本，你确认后才写入。",
     "action": {
       "type": "open_concierge_draft",
       "label": "帮我预览",
@@ -3704,31 +3676,6 @@
       "type": "open_concierge_draft",
       "label": "打开记忆整理设置",
       "draftPrompt": "请打开 /settings?s=ops&ops=memory，带我查看记忆整理的实际开关状态和运行记录。先说明当前状态，不替我改变开关。"
-    },
-    "owner": "codex61-sol"
-  },
-  {
-    "id": "feature-f247-dot-plugin-entry",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F247-cloud-cat-family.md",
-      "anchor": "### Phase G — dot 独立接入、猫咖内召唤与协作"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/settings/PluginsContent.tsx",
-      "anchor": "PluginManagerLiveContent"
-    },
-    "bodySource": {
-      "path": "packages/api/src/domains/plugin/chatgpt-dot-manifest.ts",
-      "anchor": "CHATGPT_DOT_PLUGIN_MANIFEST"
-    },
-    "contexts": ["concierge_open", "feature_dev"],
-    "audience": ["cvo"],
-    "body": "想在原对话召唤同一只 dot？从头像 → 设置与管理 → 连接与扩展 → 插件集成安装 ChatGPT Dot。先启用插件，再点“准备连接”，按配对说明在目标云端对话订阅；随后用“发起往返测试”核对读取与回复。",
-    "action": {
-      "type": "open_capability_surface",
-      "label": "连接 ChatGPT Dot",
-      "surfaceId": "settings.plugins"
     },
     "owner": "codex61-sol"
   },

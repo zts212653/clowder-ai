@@ -5098,15 +5098,10 @@ pdl:
             icon: palette
             items:
               - appearance
-          - id: starry
-            title: t:v2b.w5
-            icon: planet
-            divider: true
-            items:
-              - builtin.starry
           - id: mission
             title: t:v2b.w6
             icon: mission
+            divider: true
             items:
               - v2.mission
           - id: signals
@@ -22101,15 +22096,10 @@ pdl:
                 icon: palette
                 items:
                   - appearance
-              - id: starry
-                title: t:v2b.w5
-                icon: planet
-                divider: true
-                items:
-                  - builtin.starry
               - id: mission
                 title: t:v2b.w6
                 icon: mission
+                divider: true
                 items:
                   - v2.mission
               - id: signals
@@ -22679,15 +22669,10 @@ pdl:
                       icon: palette
                       items:
                         - appearance
-                    - id: starry
-                      title: t:v2b.w5
-                      icon: planet
-                      divider: true
-                      items:
-                        - builtin.starry
                     - id: mission
                       title: t:v2b.w6
                       icon: mission
+                      divider: true
                       items:
                         - v2.mission
                     - id: signals
@@ -25920,12 +25905,6 @@ pdl:
                   label: t:v2f.copy.w137
                   act: wsImportBacklog
                   args: {}
-              - type: component
-                use: v2SettingsButton
-                props:
-                  label: t:v2g.mission.importProject
-                  act: wsImportProject
-                  args: {}
             tabs:
               type: component
               use: v2MissionTabs
@@ -25940,7 +25919,6 @@ pdl:
                     label: t:workbench.hubView.list
                   - v: deps
                     label: t:workbench.hubView.deps
-                projects: $.projects
             summary:
               type: component
               use: v2MissionSummary
@@ -26127,103 +26105,6 @@ pdl:
               props:
                 data: $.deps
               when: $.deps
-            ext:
-              type: component
-              use: v2MissionExternalProject
-              props:
-                data: $.ext
-                tabs:
-                  - v: intent
-                    label: t:v2c.e0
-                  - v: health
-                    label: t:v2c.e1
-                  - v: features
-                    label: t:v2c.e2
-                  - v: dispatch
-                    label: t:v2c.e3
-                  - v: risk
-                    label: t:v2c.e4
-                  - v: clarify
-                    label: t:v2c.e5
-                  - v: slice
-                    label: t:v2c.e6
-                  - v: reflux
-                    label: t:v2c.e7
-                sections:
-                  - type: component
-                    use: v2TranslationMatrix
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        intent: true
-                        _: false
-                  - type: component
-                    use: v2GovernanceHealth
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        health: true
-                        _: false
-                  - type: component
-                    use: v2ExternalFeatures
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        features: true
-                        _: false
-                  - type: component
-                    use: v2DispatchProgress
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        dispatch: true
-                        _: false
-                  - type: component
-                    use: v2RiskPanel
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        risk: true
-                        _: false
-                  - type: component
-                    use: v2ResolutionQueue
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        clarify: true
-                        _: false
-                  - type: component
-                    use: v2SliceLadder
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        slice: true
-                        _: false
-                  - type: component
-                    use: v2RefluxCapture
-                    props:
-                      data: "@"
-                    when:
-                      of: "@cur"
-                      map:
-                        reflux: true
-                        _: false
-              when: $.ext
-            projects: $.projects
             policy: $.policy
     ws.files:
       vm: files
@@ -27635,273 +27516,10 @@ pdl:
           label: t:common.tags
           placeholder: t:common.tags
       ok: t:common.create
-    dlg.frame:
-      title: t:hub.requirement.title
-      fields:
-        - id: dlg-q0
-          label: t:hub.requirement.audience
-        - id: dlg-q1
-          label: t:hub.requirement.problem
-        - id: dlg-q2
-          label: t:hub.requirement.currentApproach
-        - id: dlg-q3
-          label: t:hub.requirement.urgency
-        - id: dlg-q4
-          label: t:hub.requirement.successCriteria
-        - id: dlg-q5
-          label: t:hub.requirement.exclusions
-      ok: t:common.save
-    dlg.intent:
-      vm: taskForm
-      title: t:hub.newIntent
-      ok: t:common.create
-      okAct: intentSave
-      okArgs:
-        projectId: $.projectId
-      fields:
-        - id: intent-actor
-          label: t:workspaceOwners.actor
-          value: $.values.actor
-          area: true
-          req: true
-        - id: intent-contextTrigger
-          label: t:workspaceOwners.contextTrigger
-          value: $.values.contextTrigger
-          area: true
-          req: true
-        - id: intent-goal
-          label: t:wsEvolution.detail.goal
-          value: $.values.goal
-          area: true
-          req: true
-        - id: intent-objectState
-          label: t:workspaceOwners.objectState
-          value: $.values.objectState
-          area: true
-          req: true
-        - id: intent-successSignal
-          label: t:workspaceOwners.successSignal
-          value: $.values.successSignal
-          area: true
-          req: true
-        - id: intent-nonGoal
-          label: t:hub.requirement.exclusions
-          value: $.values.nonGoal
-          area: true
-          req: true
-        - id: intent-sourceTag
-          label: t:common.source
-          options:
-            - Q
-            - O
-            - D
-            - R
-            - A
-          value:
-            of: $.hasValues
-            map:
-              "true": $.values.sourceTag
-              "false": Q
-              _: $.hasValues
-        - id: intent-sourceDetail
-          label: t:workspaceOwners.sourceDetail
-          value: $.values.sourceDetail
-          req: true
-        - id: intent-decisionOwner
-          label: t:workspaceOwners.decisionOwner
-          value: $.values.decisionOwner
-          req: true
-        - id: intent-confidence
-          label: t:workspaceOwners.confidence
-          value: $.values.confidence
-          type: number
-          min: 1
-          maxv: 3
-          req: true
-        - id: intent-originalText
-          label: t:workspaceOwners.originalText
-          value: $.values.originalText
-          area: true
-          req: true
-    dlg.triage:
-      vm: taskForm
-      title: t:workspaceOwners.triage
-      ok: t:common.save
-      okAct: triageSave
-      okArgs:
-        projectId: $.projectId
-        cardId: $.cardId
-      fields:
-        - id: triage-clarity
-          label: t:workspaceOwners.clarity
-          value: $.values.clarity
-          type: number
-          min: 1
-          maxv: 3
-          req: true
-        - id: triage-groundedness
-          label: t:evolutionFlow.reason
-          value: $.values.groundedness
-          type: number
-          min: 1
-          maxv: 3
-          req: true
-        - id: triage-necessity
-          label: t:workspaceOwners.necessity
-          value: $.values.necessity
-          type: number
-          min: 1
-          maxv: 3
-          req: true
-        - id: triage-coupling
-          label: t:workspaceOwners.coupling
-          value: $.values.coupling
-          type: number
-          min: 1
-          maxv: 3
-          req: true
-        - id: triage-sizeBand
-          label: t:workspaceOwners.sizeBand
-          options:
-            - S
-            - M
-            - L
-            - XL
-          value:
-            of: $.hasValues
-            map:
-              "true": $.values.sizeBand
-              "false": S
-              _: $.hasValues
-    dlg.reflux:
-      title: t:hub.recordLesson
-      fields:
-        - id: reflux-category
-          label: t:workspaceOwners.category
-          options:
-            - v: methodology
-              label: t:workspaceOwners.methodology
-            - v: risk_pattern
-              label: t:workspaceOwners.risk_pattern
-            - v: resolution_strategy
-              label: t:workspaceOwners.resolution_strategy
-          value: methodology
-        - id: reflux-title
-          label: t:hub.create.placeholder
-          req: true
-        - id: reflux-insight
-          label: t:workspaceOwners.insight
-          area: true
-          req: true
-        - id: reflux-evidence
-          label: t:wsCommunity.evidence
-          area: true
-          req: true
-      ok: t:common.save
-    dlg.clarification:
-      title: t:workspaceOwners.clarification
-      fields:
-        - id: clarification-op
-          radios:
-            - v: answer
-              title: t:workspaceOwners.answer
-            - v: escalate
-              title: t:workspaceOwners.escalate
-        - id: clarification-answer
-          label: t:workspaceOwners.answer
-          area: true
-      ok: t:common.save
-    dlg.slice:
-      title:
-        of: $.editing
-        map:
-          "true": t:workspaceOwners.editSlice
-          "false": t:workspaceOwners.newSlice
-          _: $.editing
-      fields:
-        - id: slice-name
-          label: t:common.name
-          value: $.values.name
-          req: true
-        - id: slice-description
-          label: t:hub.importProject.description
-          value: $.values.description
-          area: true
-          req: true
-        - id: slice-actor
-          label: t:workspaceOwners.actor
-          value: $.values.actor
-          area: true
-          req: true
-        - id: slice-workflow
-          label: t:workspaceOwners.workflow
-          value: $.values.workflow
-          area: true
-          req: true
-        - id: slice-verifiableOutcome
-          label: t:workspaceOwners.verifiableOutcome
-          value: $.values.verifiableOutcome
-          area: true
-          req: true
-        - id: slice-cardIds
-          label: t:workspaceOwners.cardIds
-          value:
-            of: $.values.cardIds
-            sep: ", "
-        - id: slice-sliceType
-          label: t:workspaceOwners.sliceType
-          options:
-            - v: learning
-              label: t:workspaceOwners.learning
-            - v: value
-              label: t:workspaceOwners.value
-            - v: hardening
-              label: t:workspaceOwners.hardening
-          value: $.values.sliceType
-          disabled: $.editing
-        - id: slice-status
-          label: t:common.state
-          options:
-            - v: planned
-              label: t:schedule.todo
-            - v: in_progress
-              label: t:schedule.doing
-            - v: delivered
-              label: t:workspaceOwners.delivered
-            - v: validated
-              label: t:wsEval.continuation.verified_outcome
-          value: $.values.status
-      ok: t:common.save
     dlg.wsImportBacklog:
       title: t:hub.importBacklogDialog.title
       text: t:hub.importBacklogDialog.text
       ok: t:common.import
-    dlg.wsImportProject:
-      title: t:v2h.dialog.importTitle
-      fields:
-        - id: dlg-n
-          label: t:hub.importProject.placeholder
-          placeholder: t:v2h.dialog.importNamePlaceholder
-          req: true
-        - id: dlg-p
-          label: t:hub.importProject.projectPath
-          mono: true
-          placeholder: t:v2h.dialog.importPathPlaceholder
-          req: true
-        - id: dlg-b
-          label: t:hub.importProject.backlogPath
-          mono: true
-          value: docs/ROADMAP.md
-        - id: dlg-d
-          label: t:hub.importProject.description
-          placeholder: t:hub.importProject.descriptionPlaceholder
-      ok: t:common.import
-      blocks:
-        - type: component
-          use: v2ImportProjectDialog
-          props:
-            data: "@"
-      bare: true
     dlg.wsEvoNew:
       title: t:wsEvolution.create.title
       fields:
@@ -31064,24 +30682,6 @@ pdl:
                         title: t:guide.preview
                         tall: true
                   role: aside
-    builtin.starry:
-      route: starry
-      vm: starryFrame
-      page: full
-      blocks:
-        - type: component
-          use: v2StarryPage
-          props:
-            blocks:
-              - type: component
-                use: v2Frame
-                props:
-                  key: starry
-                  title: t:settingsUi.starry
-                  src: $.src
-                  tall: true
-                  on:
-                    message: starryFrameMessage
     members.setup.window:
       bare: true
       popup: nativeSetup
@@ -33903,12 +33503,7 @@ pdl:
       opens:
         anchor: main
         as: cover
-      kids:
-        - id: v2.world.add
-          title: t:v2a.plusWorld
-          icon: plus
-          open:
-            space: starry
+      kids: []
     rail.bottom:
       display: icon
       label: t:entryLayout.slot.railBottom

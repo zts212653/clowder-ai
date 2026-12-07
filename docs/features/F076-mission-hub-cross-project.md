@@ -4,13 +4,29 @@ related_features: [F049, F058, F070]
 topics: [mission-hub, cross-project, dispatch, reflux, command-center, client-governance]
 doc_kind: spec
 created: 2026-03-07
+tips_exempt: "2026-12-06 退役：外部项目页与 /api/external-projects 已删除，没有用户入口可以提示；依据见「退役（2026-12-06）」一节。"
 ---
 
 # F076: Mission Hub 跨项目作战面板 + 甲方项目治理引擎
 
-> **Status**: done (superseded by F152) | **Owner**: Ragdoll | **Completed**: 2026-04-10
+> **Status**: done · retired 2026-12-06 (superseded by F152) | **Owner**: Ragdoll | **Completed**: 2026-04-10
 > **Evolved from**: F049（Mission Control MVP）+ F058（Mission Hub 增强）+ F070（Portable Governance）
 > **Superseded by**: F152（Expedition Memory — 外部项目记忆冷启动 + 经验回流）
+
+## 退役（2026-12-06）
+
+跨项目这一块已从公开版删除：
+- 接口与存储：`/api/external-projects/**`，包括外部项目、需求卡（Intent Card）、需求审计、澄清、切片、风险检测、经验回流；
+- 界面：PDL 看板里的外部项目标签页、「导入项目」，以及这些功能的对话框。
+
+家里在同一天先删了：operator 盘点 Workspace 时问「这个东西倒是比较难讲，有没有人用？就是开源社区的。」，家里随后决定删除。
+
+保留：
+- Mission Hub 面板和它的 Backlog 看板：列表、依赖图、Feature 详情、建议 / 批准 / 拒绝、自领、导入 Backlog；
+- `/api/backlog` 和工作流告示牌；
+- 执行摘要：派发时照常写入，`/api/execution-digests` 照常可读。看板原本只在外部项目详情里显示它，所以现在界面上没有地方展示执行摘要。
+
+Redis 里已有的外部项目数据没有删，也不再被读取。下文是退役前的设计记录。
 
 ## Why
 
