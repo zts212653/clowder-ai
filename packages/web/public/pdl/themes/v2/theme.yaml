@@ -20149,6 +20149,7 @@ pdl:
                   empty: t:work.widgetGone
                 when: $.widget
                 load: $.widget.load
+                empty: t:work.widgetGone
                 error: t:work.widgetFailed
                 retry:
                   act: cafeWidgetRetry

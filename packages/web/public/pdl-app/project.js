@@ -2262,18 +2262,21 @@ function bindProject() {
     const widget = (reviewsModels().widgetWorks || []).find(function (row) {
       return row.id === (d.id || d.k);
     });
-    if (widget) {
+    return chatAction('workOpen', d).then(function (result) {
+      if (result === false) return result;
+      // The owner may resolve a fixed chat reference that is absent from the current catalogue.
+      const opened = result && result.kind === 'widget' ? result : widget;
+      if (!opened) return result;
       let key = Object.keys(projectWorks).find(function (k) {
-        return projectWorks[k] === widget.id;
+        return projectWorks[k] === opened.id;
       });
       if (!key) key = 'work:' + Object.keys(projectWorks).length;
-      projectWorks[key] = widget.id;
-      PANEL_VIEWS[key] = [widget.title, 'code', '', 'work', widget.id];
-      return chatAction('workOpen', { id: widget.id }).then(function (result) {
-        if (result !== false) rtOpen('panel', key);
-      });
-    }
-    return chatAction('workOpen', d);
+      projectWorks[key] = opened.id;
+      PANEL_VIEWS[key] = [opened.title, 'code', '', 'work', opened.id];
+      rtOpen('panel', key);
+      render(true);
+      return result;
+    });
   };
   PANELS.work = function () {
     return pdlView('page.work');
