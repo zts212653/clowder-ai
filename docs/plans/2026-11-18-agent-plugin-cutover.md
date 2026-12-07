@@ -81,3 +81,15 @@ created: 2026-11-18
 3. 迁移角色 store、检测、配置和运行逻辑，各提交沿依赖排列。逐步切换 PDL 和仍被其他产品使用的公共 HTTP 路由，旧 URL 可作为必要兼容代理。删除旧分支和适配实现前，以启动图、生产 grep、编译及端到端负向证据确认已无调用方。
 4. 在独立 Windows 程序、Clowder 数据、Redis 与客户端 HOME 运行安装包。记录 Host/包 SHA、实例 PID/端口、客户端版本、场景步骤及脱敏产物。用隔离的旧版本生成真实数据证明升级。运行受影响测试、`pnpm check`、`pnpm lint` 和适用构建。分别保存契约检查、实机结果及 CI。
 5. 中文 PR 正文用 UTF-8 文件提交并远端逐字回读。设计结论及最终代码独立审查均绑定版本。验收报告逐项标记证据或缺口，保留 GitHub、Worktree 与最终 SHA。合并发布另有授权。
+
+## 白皮书 §4.2 Q3 过渡代码退场契约
+
+里程碑沿用 [Host 演进路线 #2286](https://github.com/zts212653/clowder-ai/issues/2286)。缺独立 Issue 的工作按表中的母 Issue 子项跟踪。五项清理由后续 PR 交付。
+
+| Finding 与暂留范围 | 退场触发条件 | 清理跟踪 Issue | 最迟清理里程碑 |
+| --- | --- | --- | --- |
+| F-WP-Q1Q2 · `providers/`、`agent-adapter-native/`、`legacyRefs`、具名路由和 `member-official-agent-choices.ts` | Host #2267 与 Plugin #258 各自合入。七包在 Windows/Linux 验通原地升级和存量身份、会话、历史读回，通用 Launch Plan 与 Gatekeeper 接手启动和授权，路由与 Web 从贡献项派生。停用和卸载后主对话正常、设置与历史入口零 404。生产调用图确认旧入口不可达后移除过渡实现 | [#2286 · S1-2 原生签发与具名分支子项](https://github.com/zts212653/clowder-ai/issues/2286) · [#2119 迁出路线](https://github.com/zts212653/clowder-ai/issues/2119) | Stage 1 · S1-2 收口前 |
+| F-REV-04 · `@clowder-ai/agent-contract` V1 与 Host 私有 V2 声明 | 发布统一的 V2 声明与兼容解析。Host 和七包采用同一公开版本，V1 历史声明与存量绑定回读通过后删除 Host 私有重复定义 | [#2286 · S1-2 跨仓 V2 契约子项](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 · S1-2 收口前 |
+| F-OE-04 · 三套 `session-provider` 与重复会话接线 | 单一 Provider 覆盖现有载体的授权、启动、续接和停止。存量原生 ID、取消和两代声明兼容用例通过，旧实现无生产调用者后删除 | [#1647 · 统一会话与动态注册](https://github.com/zts212653/clowder-ai/issues/1647) · [#2286 · S1-2](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 · S1-2 收口前 |
+| F-OE-05 · Plugin 内重复的 ACP 帧、工具事件、stdin/stdout | 配对七包基线稳定后，AGY、DSH、Kimi、OpenCode 迁至插件仓共享 ACP 工具包。四包回放的帧、错误、工具、用量语义保持一致，七包独立离线打包通过后删除重复实现 | [#2286 · S1-2 Plugin ACP 工具包子项](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 关闭前独立合入 Plugin 清理 PR |
+| F-WP-G · 白皮书人工门禁 | [#2298](https://github.com/zts212653/clowder-ai/pull/2298) 的模板和结构守卫先进入 `next`。派生插件标识与棘轮检查在 Lint 覆盖新增、移除及有到期日的豁免，稳定后撤销同口径人工核对 | [#2286 · S0-1 / 第 5 章 CI 门禁子项](https://github.com/zts212653/clowder-ai/issues/2286) | S0-1 完成结构守卫，Stage 1 关闭前撤销对应人工门禁 |
