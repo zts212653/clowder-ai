@@ -9,7 +9,7 @@ import { builtinThemes } from './builtin-theme';
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
-async function bootTheme(themeId: 'default' | 'v2') {
+async function bootTheme(themeId: 'default') {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'http://console.test/',
     runScripts: 'outside-only',
@@ -35,14 +35,11 @@ async function bootTheme(themeId: 'default' | 'v2') {
   for (const script of scriptSources.filter((url) => url.startsWith('/pdl/'))) {
     evaluate(readFileSync(path.join('public', script), 'utf8'));
   }
-  evaluate(`pdlPackApply(${JSON.stringify(await builtinThemes.read('default'))})`);
-  if (themeId !== 'default') {
-    const pack = (await builtinThemes.read(themeId)) as { components: Record<string, { js: string[] }> };
-    evaluate(`pdlPackApply(${JSON.stringify(pack)})`);
-    for (const comp of Object.values(pack.components)) {
-      for (const js of comp.js) evaluate(js);
-    }
-  }
+  const pack = (await builtinThemes.read('default')) as { components: Record<string, { js: string[] }> };
+  evaluate(`pdlPackApply(${JSON.stringify(pack)})`);
+  // Supply the release projection without starting the application layer in this component test.
+  evaluate('VM.ynChatStream = function () { return VM.chatStream(); };');
+
   return { dom, w, evaluate };
 }
 
@@ -140,40 +137,7 @@ describe('stream loading dots, passive ticks, and lightbox subtitle', () => {
     }
   });
 
-  it('renders three-dot loading in v2Stream without skeletons and isolates stream ids', async () => {
-    const { dom, w, evaluate } = await bootTheme('v2');
-    try {
-      evaluate(`
-        WHO_DATA.member = (id) => ({ id, name: '墨墨', handle: '@momo', color: '#4f8' });
-        VM.chatStream = () => ({
-          items: Array.from({ length: 40 }, (_, i) => ({
-            kind: 'cat',
-            mid: 'v2m-' + i,
-            from: 'cat-1',
-            html: '<p>msg ' + i + '</p>',
-            time: '10:00',
-          })),
-        });
-        VM.guide = () => ({
-          items: [{ kind: 'cat', mid: 'guide-1', from: 'cat-1', html: '<p>guide</p>', time: '10:00' }],
-        });
-      `);
-      const app = w.document.getElementById('app');
-      if (!app) throw new Error('missing #app');
-      app.innerHTML = evaluate('pdlView("chat.stream") + pdlView("guide.messages")');
-      const stream = w.document.querySelector('[data-stream="chat"]');
-      const theater = w.document.querySelector('[data-stream="theater"]');
-      expect(stream).not.toBeNull();
-      expect(theater).not.toBeNull();
-      expect(stream?.querySelectorAll('[data-units-held] .load-dots > i')).toHaveLength(3);
-      expect(stream?.querySelector('.skel')).toBeNull();
-      expect(evaluate('Boolean(UNITS_HELD["stream:chat"] && UNITS_HELD["stream:chat"].keys.size > 0)')).toBe(true);
-    } finally {
-      dom.window.close();
-    }
-  });
-
-  for (const themeId of ['default', 'v2'] as const) {
+  for (const themeId of ['default'] as const) {
     it(`omits missing author and version from media.preview subtitle (${themeId})`, async () => {
       const { dom, w, evaluate } = await bootTheme(themeId);
       try {

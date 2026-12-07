@@ -10,7 +10,7 @@ import { createOwnerConsole, fixtureWorkbenchSource, fixtureWorkspace } from './
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
-async function bootTheme(themeId: 'default' | 'v2') {
+async function bootTheme(themeId: 'default') {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'http://console.test/',
     runScripts: 'outside-only',
@@ -36,14 +36,11 @@ async function bootTheme(themeId: 'default' | 'v2') {
   for (const script of scriptSources.filter((url) => url.startsWith('/pdl/'))) {
     evaluate(readFileSync(path.join('public', script), 'utf8'));
   }
-  evaluate(`pdlPackApply(${JSON.stringify(await builtinThemes.read('default'))})`);
-  if (themeId !== 'default') {
-    const pack = (await builtinThemes.read(themeId)) as { components: Record<string, { js: string[] }> };
-    evaluate(`pdlPackApply(${JSON.stringify(pack)})`);
-    for (const comp of Object.values(pack.components)) {
-      for (const js of comp.js) evaluate(js);
-    }
-  }
+  const pack = (await builtinThemes.read('default')) as { components: Record<string, { js: string[] }> };
+  evaluate(`pdlPackApply(${JSON.stringify(pack)})`);
+  // Supply the release projection without starting the application layer in this component test.
+  evaluate('VM.ynChatStream = function () { return VM.chatStream(); };');
+
   return { dom, w, evaluate };
 }
 
@@ -55,8 +52,8 @@ const parkedRecovery = {
   canRecheck: true,
 };
 
-describe('recovery.notice parity across default and v2 themes', () => {
-  for (const themeId of ['default', 'v2'] as const) {
+describe('recovery.notice in the default theme', () => {
+  for (const themeId of ['default'] as const) {
     it(`renders recovery.notice and recoveryRecheck action in execDetail, chat messages, and tasks (${themeId})`, async () => {
       const { dom, w, evaluate } = await bootTheme(themeId);
       try {
@@ -167,8 +164,8 @@ describe('recovery.notice parity across default and v2 themes', () => {
   }
 });
 
-describe('Git status availability across default and v2 themes', () => {
-  for (const themeId of ['default', 'v2'] as const) {
+describe('Git status availability in the default theme', () => {
+  for (const themeId of ['default'] as const) {
     it.each([
       'loading',
       'error',

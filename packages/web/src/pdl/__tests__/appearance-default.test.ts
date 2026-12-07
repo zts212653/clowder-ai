@@ -14,8 +14,8 @@ function themeDocs(saved: unknown) {
   return runInContext('THEME_DOCS', context) as { read: () => Promise<unknown> };
 }
 
-it('starts on the v2 package when the owner has not saved a theme yet', async () => {
-  expect(await themeDocs(null).read()).toEqual({ active: 'pkg:v2', customs: [] });
+it('starts on the built-in default when the owner has not saved a theme yet', async () => {
+  expect(await themeDocs(null).read()).toEqual({ active: 'sys:1', customs: [] });
 });
 
 it('keeps a saved theme choice as it is', async () => {
