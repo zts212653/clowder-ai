@@ -898,6 +898,8 @@ const updateThreadSchema = z
       .optional(),
     /** F187: Thread label IDs. */
     labels: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
+    /** Rebind thread projectPath (e.g. after a worktree or project directory is moved/removed). */
+    projectPath: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
   .refine(
@@ -914,7 +916,8 @@ const updateThreadSchema = z
       data.bubbleThinking !== undefined ||
       data.bubbleCli !== undefined ||
       data.preferredWorkspaceMode !== undefined ||
-      data.labels !== undefined,
+      data.labels !== undefined ||
+      data.projectPath !== undefined,
     {
       message: 'At least one field must be provided',
     },
@@ -1436,6 +1439,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       bubbleCli,
       preferredWorkspaceMode,
       labels,
+      projectPath,
     } = parseResult.data;
     // Feature association is owner-only and validated before ANY mutation so a
     // combined PATCH cannot partially apply title/pin when the Feature is invalid.
@@ -1456,12 +1460,45 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
         }
       }
     }
+    // projectPath rebinding is owner-only and validated before ANY mutation so a
+    // combined PATCH cannot partially apply title/pin when projectPath is invalid.
+    let resolvedProjectPath: string | undefined;
+    if (projectPath !== undefined) {
+      if (thread.createdBy !== patchUserId) {
+        reply.status(404);
+        return { error: 'Thread not found' };
+      }
+      if (isConciergeThread(thread) || thread.projectPath?.startsWith('games/')) {
+        reply.status(400);
+        return { error: 'Cannot change projectPath for this thread' };
+      }
+      if (projectPath === 'default') {
+        resolvedProjectPath = 'default';
+      } else {
+        const resolved = await validateNewProjectPath(projectPath);
+        if (!resolved.ok) {
+          reply.status(
+            resolved.restriction ? { configuration_unknown: 500, runtime_read_only: 403 }[resolved.restriction] : 400,
+          );
+          return { error: resolved.error };
+        }
+        resolvedProjectPath = resolved.path;
+      }
+    }
     if (title !== undefined) {
       await threadStore.updateTitle(id, title);
       try {
         opts.indexBuilder?.markThreadDirty(id);
       } catch (err) {
         log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after title update');
+      }
+    }
+    if (resolvedProjectPath !== undefined) {
+      await threadStore.updateProjectPath(id, resolvedProjectPath);
+      try {
+        opts.indexBuilder?.markThreadDirty(id);
+      } catch (err) {
+        log.warn({ err, threadId: id }, 'failed to mark thread evidence dirty after projectPath update');
       }
     }
     if (pinned !== undefined) await threadStore.updatePin(id, pinned);
