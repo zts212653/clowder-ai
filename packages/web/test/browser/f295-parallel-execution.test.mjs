@@ -199,9 +199,6 @@ for (const theme of ['default', 'v2']) {
     const cancelPath = `/api/threads/${THREAD_ID}/executions/live/${executionId}/cancel`;
     let stopped = false;
     try {
-      if (theme === 'v2') {
-        await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
-      }
       const page = await context.newPage();
       await page.route('**/api/**', async (route) => {
         const url = new URL(route.request().url());

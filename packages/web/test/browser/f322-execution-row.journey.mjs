@@ -10,7 +10,7 @@ import { build } from 'vite';
  * F322 original-B COMPONENT PREVIEW journey — the one-row execution/queue surface in a real browser.
  *
  * Two kinds of page: the row on its own (a component preview, scenes below), and `?mount=1`, the footer as the app
- * mounts it (real ChatContainerHeader + ThreadExecutionLayer + ChatInput) in v2 and in classic. The REAL ExecutionRow,
+ * mounts it (real ChatContainerHeader + ThreadExecutionLayer + ChatInput). The REAL ExecutionRow,
  * ExecutionRowPanel, QueueEntryRow, CatAvatar, ForceResetDialog and the real stores run on a column the width of the
  * reading column, and every button is PRESSED here. Each API request is answered (or refused) inside the isolated
  * browser and recorded; no dev or runtime service, user account or Redis is used.
@@ -117,7 +117,6 @@ async function open(
     respond = () => null,
     width = 800,
     allowConsole = [],
-    shell = 'v2',
     mount = false,
     ready = '[data-testid="execution-row"]',
     catalog = cats,
@@ -134,7 +133,6 @@ async function open(
     if (msg.type() === 'error' && !allowConsole.some((part) => msg.text().includes(part)))
       errors.push(`console: ${msg.text()}`);
   });
-  await page.addInitScript((value) => localStorage.setItem('cat-cafe:shell-presentation', value), shell);
   await page.route('**/*', async (handler) => {
     const request = handler.request();
     const url = new URL(request.url());
@@ -443,7 +441,7 @@ test('orphaned pending recovery posts queue/next and rereads refusals without re
 
 /**
  * The composer's stop buttons and mic: how many of each, and how many stops come BEFORE the mic in the document. (The
- * classic composer has one stop and no mic while running; v2 has one stop and it is last.)
+ * composer has one stop and it is last.)
  */
 const composerControls = (page) =>
   page.evaluate(() => {
@@ -1019,36 +1017,6 @@ test('mounted, new shell: the title ⌄ holds the normal force-reset — the sam
   await page.waitForFunction(() => window.__row.toasts().some((t) => t.title === '已重置'));
   assert.equal(await page.locator('[role="dialog"]').count(), 0, 'dialog closes on success');
   assert.equal(session.calls.filter((c) => c.key.endsWith('/force-reset')).length, 2);
-  finish(session);
-  await page.close();
-});
-
-test('mounted classic keeps its execution bar and one stop without a duplicate banner or v2 row', async () => {
-  const session = await open('working', { mount: true, shell: 'classic', ready: '[data-testid="chat-body"]' });
-  const { page } = session;
-  await page.getByText('执行中', { exact: true }).first().waitFor();
-  assert.equal(
-    await page.locator('[data-testid="active-invocation-banner"]').count(),
-    0,
-    'no duplicate replying banner',
-  );
-  assert.equal(await page.locator('[data-testid="execution-row"]').count(), 0, 'no new row in classic');
-  assert.equal(await page.locator('[data-testid="thread-title-menu-toggle"]').count(), 0, 'no ⌄ in classic');
-  assert.equal(
-    await page.locator('[data-testid="message-disposition-selector"]').count(),
-    0,
-    'the old standalone strategy chip is absent in classic too',
-  );
-  assert.deepEqual(
-    await composerControls(page),
-    { stop: 1, mic: 0, stopsBeforeMic: -1 },
-    'classic has one composer stop and no spare mic during an active turn',
-  );
-  await page.waitForSelector('button[aria-label="Stop generation"]:not([disabled])');
-  await shot(page, 'classic-mounted');
-  await page.click('button[aria-label="Stop generation"]');
-  await waitForCall(session, (call) => call.key === `POST /api/threads/${THREAD}/executions/live/exec-opus/cancel`);
-  assert.deepEqual(session.calls.find((call) => call.key.endsWith('/exec-opus/cancel')).body, { catId: 'opus' });
   finish(session);
   await page.close();
 });

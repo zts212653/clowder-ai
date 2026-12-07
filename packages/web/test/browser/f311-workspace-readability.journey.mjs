@@ -180,7 +180,7 @@ export async function verifyV2HomeTruth({ page, base, threadId, programFixture, 
     return route.fulfill({ status: 404, json: { error: 'program_not_found' } });
   });
 
-  await navigateShell(page, new URL(`/thread/${threadId}?shell=v2`, base).href);
+  await navigateShell(page, new URL(`/thread/${threadId}`, base).href);
   await (await openWorkspaceTools(page)).getByTestId('workspace-launcher-capability-evolution').click();
   const workspace = page.getByTestId('capability-evolution-workspace');
   await workspace.getByText('待判断 0', { exact: true }).waitFor();

@@ -20,9 +20,9 @@ it.each([
   'notes.mdx',
   'notes.txt',
   'notes.docx',
-])('v2 %s uses the existing artwork split and fullscreen controller', (path) => {
+])('%s uses the existing artwork split and fullscreen controller', (path) => {
   const file = createFileSurface({ worktreeId: 'wt-a', path });
-  expect(isWorkspaceFullWindowSurface(file, 'v2')).toBe(true);
+  expect(isWorkspaceFullWindowSurface(file)).toBe(true);
   const projected = projectWorkspaceWorkHost(
     {
       threadId: 'thread-a',
@@ -30,14 +30,12 @@ it.each([
       isDesktop: true,
       statusPanelOpen: true,
       rightPanelMode: 'workspace',
-      shellPresentation: 'v2',
     },
     createInitialWorkbenchState([file]),
     createArtifactWorkPresentationState(),
   );
   expect(projected.hostEligible).toBe(true);
   expect(projected.splitPreferenceActive).toBe(true);
-  expect(isWorkspaceFullWindowSurface(file, 'classic')).toBe(false);
 });
 
 it.each([
@@ -58,9 +56,9 @@ it.each([
   'notes.xlsx',
   'source.ts',
   'source.py',
-])('v2 %s stays in the ordinary file surface instead of implicitly entering work presentation', (path) => {
+])('%s stays in the ordinary file surface instead of implicitly entering work presentation', (path) => {
   const file = createFileSurface({ worktreeId: 'wt-a', path });
-  expect(isWorkspaceFullWindowSurface(file, 'v2')).toBe(false);
+  expect(isWorkspaceFullWindowSurface(file)).toBe(false);
   const projected = projectWorkspaceWorkHost(
     {
       threadId: 'thread-a',
@@ -68,7 +66,6 @@ it.each([
       isDesktop: true,
       statusPanelOpen: true,
       rightPanelMode: 'workspace',
-      shellPresentation: 'v2',
     },
     createInitialWorkbenchState([file]),
     createArtifactWorkPresentationState(),
@@ -85,7 +82,6 @@ it('explicit work mode suppresses the sidebar beside Chat and keeps it suppresse
     isDesktop: true,
     statusPanelOpen: true,
     rightPanelMode: 'workspace' as const,
-    shellPresentation: 'v2' as const,
   };
   const initial = createArtifactWorkPresentationState();
   const presentation = {
@@ -130,12 +126,12 @@ it('explicit work mode suppresses the sidebar beside Chat and keeps it suppresse
 
 it('code files and malformed file identities keep the ordinary viewer geometry', () => {
   const code = createFileSurface({ worktreeId: 'wt-a', path: 'source.ts' });
-  expect(isWorkspaceFullWindowSurface(code, 'v2')).toBe(false);
+  expect(isWorkspaceFullWindowSurface(code)).toBe(false);
   const invalid = {
     ...createFileSurface({ worktreeId: 'wt-a', path: 'cover.png' }),
     ownerStateRef: { owner: 'other-owner', key: 'wt-a' },
   };
-  expect(isWorkspaceFullWindowSurface(invalid, 'v2')).toBe(false);
+  expect(isWorkspaceFullWindowSurface(invalid)).toBe(false);
 });
 
 it('a visible same-thread narrow artwork keeps the one composer without opening a desktop session', () => {
@@ -148,7 +144,6 @@ it('a visible same-thread narrow artwork keeps the one composer without opening 
     isDesktop: false,
     statusPanelOpen: true,
     rightPanelMode: 'workspace' as const,
-    shellPresentation: 'v2' as const,
   };
   const project = (patch = {}) =>
     projectWorkspaceWorkHost(
@@ -163,7 +158,6 @@ it('a visible same-thread narrow artwork keeps the one composer without opening 
     { currentThreadId: 'foreign' },
     { statusPanelOpen: false },
     { viewMode: 'split' },
-    { shellPresentation: 'classic' },
     { mediaComposerSurfaceId: null },
     { rightPanelMode: 'status' },
   ])
@@ -179,7 +173,6 @@ it('projects the explicit Schedule wide session beside visible Chat and suppress
     isDesktop: true,
     statusPanelOpen: true,
     rightPanelMode: 'workspace',
-    shellPresentation: 'v2',
   };
   const attention = {
     surfaceId: schedule.id,
@@ -214,7 +207,6 @@ it('projects an evolution Program reading beside the exact visible Chat instead 
     isDesktop: true,
     statusPanelOpen: true,
     rightPanelMode: 'workspace',
-    shellPresentation: 'v2',
   };
   const attention = {
     surfaceId: program.id,
@@ -245,7 +237,6 @@ it.each([
     isDesktop: false,
     statusPanelOpen: true,
     rightPanelMode: 'workspace' as const,
-    shellPresentation: 'v2' as const,
     workModeRequested: true,
   };
   const layout = createInitialWorkbenchState([file]);
@@ -270,7 +261,6 @@ it.each([
     { currentThreadId: 'foreign' },
     { statusPanelOpen: false },
     { viewMode: 'split' as const },
-    { shellPresentation: 'classic' as const },
     { rightPanelMode: 'status' as const },
     { workModeRequested: false },
   ])

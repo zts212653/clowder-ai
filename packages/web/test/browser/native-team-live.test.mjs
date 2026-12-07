@@ -31,7 +31,7 @@ test(
           journey,
           cats.find((cat) => cat.id === id),
         );
-      await page.goto(new URL('/settings?s=members&view=setup&shell=v2&lang=zh', web).href);
+      await page.goto(new URL('/settings?s=members&view=setup&lang=zh', web).href);
       await page.waitForURL(
         (url) =>
           url.pathname === '/settings' &&

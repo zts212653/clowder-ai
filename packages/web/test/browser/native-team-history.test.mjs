@@ -34,7 +34,7 @@ test('installed application retains every recorded outcome after restart', { tim
           `Original outcome changed: ${message.id}`,
         );
       }
-      await journey.page.goto(new URL(`/thread/${thread.id}?shell=v2&lang=zh`, journey.web).href);
+      await journey.page.goto(new URL(`/thread/${thread.id}?lang=zh`, journey.web).href);
       for (const message of thread.messages.filter((row) => row.type === 'assistant')) {
         journey.record.renderedHistory.push(await waitForRenderedHistory(journey.page, message));
       }

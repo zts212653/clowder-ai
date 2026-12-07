@@ -73,7 +73,7 @@ function cat(id, nickname, available = true, extra = {}) {
     ...extra,
   };
 }
-export async function scene(width = 1440, dark = false, classic = false, protectedMember = false, options = {}) {
+export async function scene(width = 1440, dark = false, protectedMember = false, options = {}) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
     deviceScaleFactor: options.deviceScaleFactor ?? 1,
@@ -270,7 +270,7 @@ export async function scene(width = 1440, dark = false, classic = false, protect
       });
     return route.abort();
   });
-  await page.goto(`${origin}/settings${classic ? '?classic=1' : ''}`);
+  await page.goto(`${origin}/settings`);
   if (dark) await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   return { context, page, state };
 }

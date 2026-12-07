@@ -56,7 +56,7 @@ test('v2 host: filters, keyboard sorting, detail, failed save, discard and exact
   }
 });
 test('protected identity stays locked; deletion uses the original confirmation on disposable members only', async () => {
-  const { context, page, state } = await scene(1440, false, false, true);
+  const { context, page, state } = await scene(1440, false, true);
   try {
     await page.getByTestId('member-list-page').waitFor();
     assert.equal(await page.getByRole('button', { name: '删除成员', exact: true }).count(), 0);
@@ -212,36 +212,30 @@ test('English at 240px keeps full member names and confines overflow to the tabl
     await context.close();
   }
 });
-test('wide, narrow, dark and classic production surfaces; every approved avatar loads', async () => {
-  for (const [width, dark, classic] of [
-    [1440, false, false],
-    [390, true, false],
-    [1440, false, true],
+test('wide, narrow and dark production surfaces; every approved avatar loads', async () => {
+  for (const [width, dark] of [
+    [1440, false],
+    [390, true],
   ]) {
-    const { context, page } = await scene(width, dark, classic);
+    const { context, page } = await scene(width, dark);
     try {
-      if (classic) {
-        await page.locator('[data-guide-id="cats.first-member"]').waitFor();
-        assert.equal(await page.getByTestId('member-list-page').count(), 0);
-      } else {
-        await page.getByTestId('member-list-page').waitFor();
-        if (screenshots)
-          await page.screenshot({ path: path.join(screenshots, `members-${width}-${dark ? 'dark' : 'light'}.png`) });
-        await page.getByRole('button', { name: '添加成员', exact: true }).click();
-        await page.getByTestId('member-detail-page').waitFor();
-        await page.locator('.member-template').filter({ hasText: '墨墨' }).click();
-        assert.equal(await page.locator('input[aria-label="Name"]').inputValue(), '梵花猫');
-        assert.equal(await page.locator('input[aria-label="Model"]').inputValue(), '');
-        assert.equal(await page.locator('.member-avatar-option').count(), catalog.length);
-        await page.waitForFunction(() =>
-          Array.from(document.querySelectorAll('.member-avatar-option img')).every(
-            (img) => img.complete && img.naturalWidth > 0 && !img.src.startsWith('data:'),
-          ),
-        );
-        if (screenshots)
-          await page.screenshot({ path: path.join(screenshots, `add-${width}-${dark ? 'dark' : 'light'}.png`) });
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      }
+      await page.getByTestId('member-list-page').waitFor();
+      if (screenshots)
+        await page.screenshot({ path: path.join(screenshots, `members-${width}-${dark ? 'dark' : 'light'}.png`) });
+      await page.getByRole('button', { name: '添加成员', exact: true }).click();
+      await page.getByTestId('member-detail-page').waitFor();
+      await page.locator('.member-template').filter({ hasText: '墨墨' }).click();
+      assert.equal(await page.locator('input[aria-label="Name"]').inputValue(), '梵花猫');
+      assert.equal(await page.locator('input[aria-label="Model"]').inputValue(), '');
+      assert.equal(await page.locator('.member-avatar-option').count(), catalog.length);
+      await page.waitForFunction(() =>
+        Array.from(document.querySelectorAll('.member-avatar-option img')).every(
+          (img) => img.complete && img.naturalWidth > 0 && !img.src.startsWith('data:'),
+        ),
+      );
+      if (screenshots)
+        await page.screenshot({ path: path.join(screenshots, `add-${width}-${dark ? 'dark' : 'light'}.png`) });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     } finally {
       await context.close();
     }
