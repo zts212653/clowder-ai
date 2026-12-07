@@ -5,6 +5,7 @@ import { acpChoices, acpOption, parseAcpCatalog, type RuntimeModelCatalog, recor
 
 export interface CatalogTarget {
   kind: 'codex' | 'claude' | 'acp';
+  adapterRef?: { pluginId: string; contributionId: string };
   command: string;
   args: string[];
   cwd: string;
@@ -12,6 +13,8 @@ export interface CatalogTarget {
   env?: Record<string, string>;
   generation?: string;
 }
+
+export type CatalogSource = CatalogTarget['kind'] | NonNullable<CatalogTarget['adapterRef']>;
 
 /** Fixture entry point for the native catalog without constructing a plugin inventory. */
 export async function probeRuntimeCatalog(

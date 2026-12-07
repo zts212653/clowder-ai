@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configuredCredentialValues } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
@@ -9,7 +9,8 @@ import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';
-import { readKimiModelMetadata } from '../../../../utils/kimi-model-metadata.js';
+import { parseKimiModelMetadata, readKimiModelMetadata } from '../../../../utils/kimi-model-metadata.js';
+import { pathsEqual } from '../../../../utils/project-path.js';
 import { bindWindowsProviderHostScope, windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import { sanitizeRawEvent } from '../../../cats/services/agents/providers/codex-audit-hooks.js';
 import { collectImageAccessDirectories } from '../../../cats/services/agents/providers/image-cli-bridge.js';
@@ -50,6 +51,46 @@ import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
 export { createKimiLocalSessionReader as grantKimiLocalSessions } from '../../../cats/services/session/import/KimiLocalSessionReader.js';
+
+/** A verified catalog action can read only the native tool's model metadata, once. */
+export function grantKimiCatalog(activation: AbortSignal) {
+  let started = false;
+  return {
+    async readCatalog(requested: AbortSignal) {
+      const signal = AbortSignal.any([activation, requested]);
+      signal.throwIfAborted();
+      if (started) throw new Error('catalog_request_not_approved');
+      started = true;
+      const home = await realpath(resolveKimiRuntimePaths({}).shareDir).catch(() => undefined);
+      const path = home && join(home, 'config.toml');
+      const physical = path && (await realpath(path).catch(() => undefined));
+      signal.throwIfAborted();
+      if (!path || !physical || !pathsEqual(path, physical)) return { models: [] };
+      const file = await open(physical, 'r');
+      try {
+        const info = await file.stat();
+        const maxCatalogBytes = 256 * 1024;
+        if (!info.isFile() || info.size > maxCatalogBytes) return { models: [] };
+        const buffer = Buffer.alloc(info.size + 1);
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+        signal.throwIfAborted();
+        if (bytesRead !== info.size) return { models: [] };
+        const metadata = parseKimiModelMetadata(buffer.toString('utf8', 0, bytesRead));
+        return {
+          defaultModel: metadata?.defaultModel,
+          thinkingEnabled: metadata?.thinkingEnabled,
+          models: (metadata?.models ?? []).map(({ alias, defaultEffort, efforts }) => ({
+            alias,
+            defaultEffort,
+            efforts,
+          })),
+        };
+      } finally {
+        await file.close();
+      }
+    },
+  };
+}
 
 export function kimiNativeMemberPreparation(catId: CatId) {
   const nativePreparation = {

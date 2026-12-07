@@ -123,7 +123,7 @@ test('the bundled OpenCode ACP reloads the same native session for changed froze
         {
           invocation: { invocationId: `fixture-acp-turn-${index}`, callbackEnv: {}, mcpServers: [] },
           prompt: { kind: 'frozen', text: 'fixture prompt' },
-          hostOptions: { ...options, frozenAcpMcpServers: servers },
+          hostOptions: { ...options, systemPrompt: `dynamic context ${index}`, frozenAcpMcpServers: servers },
         },
         t.signal,
       );
@@ -143,6 +143,10 @@ test('the bundled OpenCode ACP reloads the same native session for changed froze
   assert.equal(reloaded.length, 1);
   assert.equal(reloaded[0].params.sessionId, nativeId);
   assert.deepEqual(reloaded[0].params.mcpServers, after);
+  assert.deepEqual(
+    rpc.filter(({ method }) => method === 'session/prompt').map(({ params }) => params.prompt[0].text),
+    ['fixture identity\n\ndynamic context 0\n\nfixture prompt', 'dynamic context 1\n\nfixture prompt'],
+  );
   assert.ok(
     rpc.some(({ method, params }) => method === 'session/set_config_option' && params.value === 'fixture/model'),
   );

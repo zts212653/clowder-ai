@@ -994,7 +994,8 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     let prepareNativeHistory: PrepareNativeHistory | undefined;
     if (parseResult.data.externalImport) {
       const member = catRegistry.tryGet(catId)?.config;
-      const importTool = member && localSessionImportTool(member);
+      const importTool =
+        member && localSessionImportTool(member, opts.supportsLocalSessionRead?.(catId, 'inspectLocalSession'));
       if (!importTool || !isLocalSessionId(importTool.clientId, cliSessionId))
         return reply.status(400).send({ error: 'Invalid session ID' });
       const conflict = await localSessionConflict(opts, cliSessionId, userId, threadId);

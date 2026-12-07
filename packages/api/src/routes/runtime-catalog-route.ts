@@ -7,12 +7,15 @@ import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
-import { dshDesktopAdapterRef } from '../domains/plugin/declared/agent-adapter-official-clients.js';
+import {
+  dshDesktopAdapterRef,
+  resolveRuntimeMemberSessionRef,
+} from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
 import { dshLauncherProfileState, dshProfileState } from './native-dsh-profile.js';
 import { discoverNativeRuntimes } from './native-runtimes.js';
-import type { CatalogTarget } from './runtime-catalog-probe.js';
+import type { CatalogSource, CatalogTarget } from './runtime-catalog-probe.js';
 import type { RuntimeModelCatalog } from './runtime-model-catalog.js';
 
 const inputSchema = z
@@ -28,7 +31,7 @@ const inputSchema = z
 const ttl = 5 * 60_000;
 export interface RuntimeCatalogRouteOptions {
   /** Active package generation; undefined means the package is not available. */
-  modelCatalogGeneration?: (kind: CatalogTarget['kind']) => Promise<string | undefined>;
+  modelCatalogGeneration?: (source: CatalogSource) => Promise<string | undefined>;
   /** Active-package discovery; Host still executes the trusted command. */
   discoverModelCatalog?: (target: CatalogTarget) => Promise<RuntimeModelCatalog | undefined>;
   /** Test seam; production keeps the existing native discovery. */
@@ -138,10 +141,26 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
         }
       }
     }
-    const runtime = (await (options.discoverRuntimes ?? discoverNativeRuntimes)(root)).runtimes.find(
-      (item) => item.id === data.runtimeId,
-    );
+    const member = catRegistry.tryGet(acpMemberId ?? data.catId ?? '')?.config;
+    const savedAcp = acpMemberId && member && getRegisteredAcpConfig(member.id, root, { persistMigrations: false });
+    const savedAdapter =
+      acpMemberId && member?.carrier === 'acp'
+        ? resolveRuntimeMemberSessionRef(member, undefined, savedAcp ? savedAcp.agentProvider : undefined)
+        : undefined;
+    const { runtimes } = await (options.discoverRuntimes ?? discoverNativeRuntimes)(root);
+    const boundRuntime =
+      savedAdapter && 'pluginId' in savedAdapter
+        ? runtimes.find(
+            (item) =>
+              'catalogAdapter' in item &&
+              item.clientId === member?.clientId &&
+              item.catalogAdapter.pluginId === savedAdapter.pluginId &&
+              item.catalogAdapter.contributionId === savedAdapter.contributionId,
+          )
+        : undefined;
+    const runtime = boundRuntime ?? runtimes.find((item) => item.id === runtimeId);
     if (!runtime) return reply.code(404).send({ error: '运行工具不存在，请重新探测' });
+    const catalogAdapter = 'catalogAdapter' in runtime ? runtime.catalogAdapter : undefined;
     const fallback: RuntimeModelCatalog = {
       status: 'configured',
       models:
@@ -149,8 +168,11 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
           ? runtime.modelCatalog
           : runtime.models.map((value) => ({ value, label: value })),
     };
-    if (data.accountRef) {
-      const account = resolveByAccountRef(root, data.accountRef);
+    const accountRef =
+      data.accountRef ??
+      (boundRuntime && member?.configurationSource !== 'native_tool' ? member?.accountRef : undefined);
+    if (accountRef) {
+      const account = resolveByAccountRef(root, accountRef);
       if (!account) return { status: 'unavailable', models: [], message: 'account_unavailable' };
       const accountModels = (account?.models ?? []).map((value) => ({ value, label: value }));
       if ('agyCarrier' in runtime) {
@@ -174,16 +196,21 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
         message: 'account_catalog',
       };
     }
-    const member = catRegistry.tryGet(data.catId ?? (runtime.id.startsWith('acp:') ? runtime.id.slice(4) : ''))?.config;
     // Desktop needs explicit route preparation before ACP may initialize; catalog reads never select a provider.
     if ('dshDesktop' in runtime && runtime.dshDesktop) return { ...fallback, message: 'configured_only' };
     if (data.customStartup || member?.cliConfigArgs?.length) return { ...fallback, message: 'custom_startup' };
     // Native streams cannot use ACP discovery. AGY ACP also needs its isolated
     // profile launch contract, so this read path only returns configured/reference models.
-    if ('agyCarrier' in runtime || runtime.id === 'kimi' || runtime.id === 'opencode') {
+    if ('agyCarrier' in runtime || runtime.id === 'opencode') {
       const isAgy = 'agyCarrier' in runtime;
-      const configuredModel = 'configuredModel' in runtime ? runtime.configuredModel : undefined;
-      const configuredEffort = 'configuredEffort' in runtime ? runtime.configuredEffort : undefined;
+      const configuredModel =
+        'configuredModel' in runtime && typeof runtime.configuredModel === 'string'
+          ? runtime.configuredModel
+          : undefined;
+      const configuredEffort =
+        'configuredEffort' in runtime && typeof runtime.configuredEffort === 'string'
+          ? runtime.configuredEffort
+          : undefined;
       const selectedModel = data.model || configuredModel;
       const selected =
         'modelCatalog' in runtime ? runtime.modelCatalog.find((model) => model.value === selectedModel) : undefined;
@@ -201,7 +228,6 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
         defaultEffort: configuredEffort,
         ...(!isAgy || configuredModel ? { defaultModelSource: 'tool_config' as const } : {}),
         ...(!isAgy || configuredEffort ? { defaultEffortSource: 'tool_config' as const } : {}),
-        ...('configuredThinkingEnabled' in runtime ? { thinkingEnabled: runtime.configuredThinkingEnabled } : {}),
         ...('modelCatalog' in runtime || isAgy
           ? {
               selectedModel,
@@ -214,14 +240,15 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
       };
     }
     // Arbitrary draft commands are never executable via this read-side API.
-    if (member?.cli?.command && !['codex', 'claude'].includes(member.cli.command) && !runtime.id.startsWith('acp:'))
+    if (
+      !catalogAdapter &&
+      member?.cli?.command &&
+      !['codex', 'claude'].includes(member.cli.command) &&
+      !runtime.id.startsWith('acp:')
+    )
       return { ...fallback, message: 'custom_startup' };
     if (!runtime.installed) return { ...fallback, status: 'unavailable', message: 'not_installed' };
-    const acp = runtime.id.startsWith('acp:')
-      ? getRegisteredAcpConfig(runtime.id.slice(4), root)
-      : 'acp' in runtime
-        ? runtime.acp
-        : undefined;
+    const acp = savedAcp || ('acp' in runtime ? runtime.acp : undefined);
     if (acp?.transport === 'httpstream') return { ...fallback, message: 'unsupported_transport' };
     const env = member ? resolveMemberEnvironment(member.env) : undefined;
     const privateDsh =
@@ -245,7 +272,8 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
       };
     if (!runtime.command) return { ...fallback, status: 'unavailable', message: 'not_installed' };
     const target: CatalogTarget = {
-      kind: runtime.id === 'codex' ? 'codex' : runtime.id === 'claude' ? 'claude' : 'acp',
+      kind: runtime.id === 'codex' || runtime.id === 'claude' ? runtime.id : 'acp',
+      ...(catalogAdapter ? { adapterRef: catalogAdapter } : {}),
       command: runtime.command,
       args: acp?.startupArgs ?? [],
       cwd: root,
@@ -277,10 +305,11 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
           }
         : {}),
     };
-    const generation = await modelCatalogGeneration?.(target.kind);
+    const catalogSource = target.adapterRef ?? target.kind;
+    const generation = await modelCatalogGeneration?.(catalogSource);
     if (!generation || !cached) return { ...configured, message: 'plugin_unavailable' };
     const result = await cached(`${key}:${generation}`, { ...target, generation }, data.refresh);
-    if ((await modelCatalogGeneration?.(target.kind)) !== generation)
+    if ((await modelCatalogGeneration?.(catalogSource)) !== generation)
       return { ...configured, message: 'plugin_unavailable' };
     return {
       ...configured,

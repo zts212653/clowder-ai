@@ -3,9 +3,11 @@ import { once } from 'node:events';
 import { chmodSync, lstatSync, realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
+import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { readCliExecutionStopEvidence } from '../../../../utils/cli-execution-stop-evidence.js';
 import {
   CLI_EXECUTION_OWNER_BINDING_ENV,
@@ -26,6 +28,31 @@ import { HostProviderLaunchRejected } from '../../../cats/services/agents/sessio
 const execFileAsync = promisify(execFile);
 const STDERR_TAP_MAX_CHARS = 32 * 1024;
 const UNIX_KILL_GRACE_MS = 2_000;
+const log = createModuleLogger('plugin/native-process');
+
+/** Keep the process owner and profile lease until the Job is confirmed absent. */
+export async function confirmProviderRetired(
+  host: Pick<WindowsProviderHost, 'close'>,
+  provider: string,
+  timeoutMs = 60_000,
+) {
+  const timer = new AbortController();
+  const { signal } = timer;
+  const poll = (async () => {
+    while (!signal.aborted) {
+      if ((await host.close().catch(() => undefined))?.verdict === 'absent') return true;
+      await delay(300, undefined, { signal, ref: false });
+    }
+    return false;
+  })();
+  try {
+    if (await Promise.race([poll, delay(timeoutMs, false, { signal })])) return;
+    log.fatal({ provider, timeoutMs }, 'Native provider Job exit is unconfirmed');
+    throw new HostProviderLaunchRejected(`${provider} provider Job exit is unconfirmed`);
+  } finally {
+    timer.abort();
+  }
+}
 
 export function hardenPrivateDirectory(directoryPath: string): void {
   if (process.platform === 'win32') {

@@ -33,6 +33,8 @@ interface AgentAdapterAcpRuntime {
           stopReason: AcpStopReason;
           finalResponse: boolean;
           usage?: Readonly<Record<string, number>>;
+          errorCode?: string;
+          errorMessage?: string;
         }
     >
   >;

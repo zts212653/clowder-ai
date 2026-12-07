@@ -14,11 +14,13 @@ import {
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
 import type { AgentServiceOptions } from '../../../cats/services/types.js';
+import { deferred } from '../../external-runtime/runtime-execution.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
 
 type AcpRuntime = NonNullable<AgentAdapterNativeRuntime['acp']>;
 type AcpFrame = Awaited<ReturnType<AcpRuntime['prompt']>> extends AsyncIterable<infer Frame> ? Frame : never;
+type PromptFailure = Pick<Extract<AcpFrame, { kind: 'terminal' }>, 'errorCode' | 'errorMessage'>;
 type TurnBridge = Pick<AcpClient, 'probeTurnBridge' | 'onTurnBridgeEvent' | 'steerTurn' | 'inspectTurnInput'>;
 type NativeClient = Pick<
   AcpClient,
@@ -76,7 +78,7 @@ export function createAgentAdapterAcpRuntime(
   activation: AbortSignal,
   describeResumeFailure?: (error: AcpProtocolError) => string | undefined,
   onSettledIdle?: (hostSessionId: string, error: AcpStreamIdleError) => void,
-  onConfirmedPromptError?: (hostSessionId: string, error: AcpProtocolError) => void,
+  describePromptFailure?: (error: AcpProtocolError) => PromptFailure,
 ) {
   const sessions = new Map<string, Session>();
   const release = async (hostSessionId: string) => {
@@ -232,20 +234,30 @@ export function createAgentAdapterAcpRuntime(
         const session = await ready(hostSessionId, scope, refresh);
         const { client, nativeId, turnBridge } = session;
         const receipts = turnBridge ? new PassThrough({ objectMode: true }) : undefined;
+        const turnEnded = turnBridge ? deferred<void>() : undefined;
+        let observedTurnId: number | undefined;
         const unsubscribe = turnBridge?.onTurnBridgeEvent((event) => {
           if (event.sessionId !== nativeId || !receipts || receipts.writableEnded || receipts.destroyed) return;
-          if (event.type === 'turn_started') session.nativeTurnId = event.nativeTurnId;
-          else if (event.nativeTurnId !== session.nativeTurnId) return;
-          else if (event.type === 'turn_ended') session.nativeTurnId = undefined;
+          if (event.type === 'turn_started' && observedTurnId === undefined) {
+            observedTurnId = session.nativeTurnId = event.nativeTurnId;
+          } else if (event.nativeTurnId !== observedTurnId) return;
           receipts.write({ kind: 'dsh_turn', event } satisfies AcpFrame);
+          if (event.type === 'turn_ended') {
+            session.nativeTurnId = undefined;
+            turnEnded?.resolve();
+          }
         });
         let usage: Readonly<Record<string, number>> | undefined;
+        let failure: PromptFailure | undefined;
         const stream = client.promptStream(nativeId, hostPrompt ?? input.prompt, {
           onTerminalUsage: (observed) => {
             usage = observed;
           },
         });
-        const abort = addAbortListener(scope, () => client.cancelSession(nativeId, true));
+        const abort = addAbortListener(scope, () => {
+          turnEnded?.resolve();
+          client.cancelSession(nativeId, true);
+        });
         let terminal: AcpFrame | undefined;
         const updates = (async function* (): AsyncGenerator<AcpFrame> {
           try {
@@ -254,15 +266,21 @@ export function createAgentAdapterAcpRuntime(
                 if (error instanceof AcpSessionCancelledError) signal.throwIfAborted();
                 // The matching prompt RPC still proves that the provider finished the turn.
                 if (!(error instanceof AcpProtocolError) || !client.hasPromptFinalResponse(nativeId)) throw error;
-                if (!scope.aborted) onConfirmedPromptError?.(hostSessionId, error);
+                if (!scope.aborted) failure = describePromptFailure?.(error);
                 return { done: true, value: 'refusal' } as const;
               });
               if (next.done) {
+                if (turnEnded && observedTurnId !== undefined && next.value === 'end_turn' && !scope.aborted) {
+                  const timer = setTimeout(turnEnded.resolve, 2_000);
+                  await turnEnded.promise;
+                  clearTimeout(timer);
+                }
                 terminal = {
                   kind: 'terminal',
                   stopReason: next.value,
                   finalResponse: client.hasPromptFinalResponse(nativeId),
                   ...(usage ? { usage } : {}),
+                  ...failure,
                 };
                 return;
               }

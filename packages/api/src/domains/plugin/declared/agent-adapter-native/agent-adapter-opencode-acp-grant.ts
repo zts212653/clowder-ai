@@ -380,13 +380,8 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
           throw new Error('OpenCode ACP turn does not match the approved session');
         const turnAbort = new AbortController();
         const active = AbortSignal.any([activation, signal, turnAbort.signal]);
-        const effectivePrompt =
-          !launch.sentIdentity && launch.role.trim()
-            ? `${launch.role.trim()}\n\n${input.prompt}`
-            : options.systemPrompt?.trim()
-              ? `${options.systemPrompt.trim()}\n\n${input.prompt}`
-              : input.prompt;
-        launch.sentIdentity = true;
+        const context = [!launch.sentIdentity && launch.role.trim(), options.systemPrompt?.trim()].filter(Boolean);
+        const effectivePrompt = [...context, input.prompt].join('\n\n');
         await options.beforeProviderLaunch?.({
           v: 1,
           message: { body: effectivePrompt },
@@ -411,7 +406,10 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
             cancelTurn: () => turnAbort.abort('provider_cancelled'),
           };
           try {
-            yield* await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active, refresh);
+            active.throwIfAborted();
+            const frames = await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active, refresh);
+            launch.sentIdentity = true;
+            yield* frames;
           } finally {
             turnAbort.abort('turn_ended');
             launch.turn = undefined;

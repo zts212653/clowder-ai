@@ -29,14 +29,17 @@ import {
   resolveAcpBootstrap,
   verifyAcpBootstrap,
 } from '../../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
-import { describeDshResumeFailure } from '../../../../cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
+import {
+  describeDshPromptFailure,
+  describeDshResumeFailure,
+} from '../../../../cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { createWindowsResidentAcpClient } from '../../../../cats/services/agents/providers/acp/lifecycle/windows-resident-acp-client.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions, AuditContext } from '../../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { createAgentAdapterAcpRuntime } from '../agent-adapter-acp-runtime.js';
-import { launchPlatformAgentAdapterProcess } from '../agent-adapter-platform-process.js';
+import { confirmProviderRetired, launchPlatformAgentAdapterProcess } from '../agent-adapter-platform-process.js';
 
 type Acp = ReturnType<typeof createAgentAdapterAcpRuntime>;
 type SavedLaunch = NonNullable<AgentServiceOptions['registeredAcpLaunch']>;
@@ -364,6 +367,8 @@ export const grantAgentAdapterDshDesktop: AgentAdapterRuntimeGrant = (request) =
         },
         activation,
         (error) => (error.code === -32603 ? describeDshResumeFailure(error.data) : undefined),
+        undefined,
+        describeDshPromptFailure,
       );
       state = { acp, launches };
       activations.set(activation, state);
@@ -596,8 +601,7 @@ export const grantAgentAdapterDshDesktopStdio: AgentAdapterRuntimeGrant = (reque
         const retire = () =>
           (retirement ??= (async () => {
             if (host) {
-              while ((await host.close().catch(() => undefined))?.verdict !== 'absent')
-                await delay(300, undefined, { ref: false });
+              await confirmProviderRetired(host, 'DSH ACP');
               clearExecution(record);
               if (!ownerScope) clearWindowsJobOwner(host.job.path);
               if (record.host === host) record.host = undefined;
@@ -648,7 +652,7 @@ export const grantAgentAdapterDshDesktopStdio: AgentAdapterRuntimeGrant = (reque
       });
       record.writer = writer;
       return writer.catch((error) => {
-        if (record.writer === writer) record.writer = undefined;
+        if (record.writer === writer && !record.host) record.writer = undefined;
         throw error;
       });
     },

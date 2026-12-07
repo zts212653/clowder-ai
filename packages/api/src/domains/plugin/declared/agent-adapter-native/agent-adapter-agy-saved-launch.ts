@@ -12,6 +12,7 @@ import { denyAgyAcpPermission } from '../../../cats/services/agents/providers/ac
 import { prepareAgyAcpProfile } from '../../../cats/services/agents/providers/acp/agy/agy-acp-profile.js';
 import { AgentAdapterAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { resolveSavedAgentProvider } from '../../../cats/services/agents/session-contract/plugin-agent-provider.js';
+import { inspectAcpLocalSession } from '../../../cats/services/session/import/AcpLocalSessionReader.js';
 import type { LocalSessionList } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { agyAdapterRef } from '../agent-adapter-official-clients.js';
@@ -59,64 +60,89 @@ export function createSavedAgyAcpClient(
 }
 
 export const grantSavedAgyLocalSessions: AgentAdapterRuntimeGrant = ({
+  action,
   catId,
   localSession: scope,
   activationSignal,
 }) => {
-  if (process.platform !== 'win32' || !catId || !scope || !('limit' in scope)) return;
+  if (process.platform !== 'win32' || !catId || !scope) return;
+  const read = async <T>(
+    signal: AbortSignal,
+    observe: (client: AgentAdapterAcpClient, cwd: string, active: AbortSignal) => Promise<T>,
+  ) => {
+    const active = AbortSignal.any([activationSignal, signal, AbortSignal.timeout(scope.timeoutMs)]);
+    active.throwIfAborted();
+    const member = catRegistry.tryGet(catId)?.config;
+    const profile = member?.agyProfile;
+    if (
+      !isAbsolute(scope.cwd) ||
+      scope.cliConfigArgs?.length ||
+      member?.clientId !== 'google' ||
+      member.carrier !== 'acp' ||
+      !profile?.enabled ||
+      profile.carrier !== 'acp' ||
+      !profile.model
+    )
+      throw new Error('Saved AGY ACP history is unavailable');
+    const account = resolveCatRuntimeAccount(scope.cwd, catId, 'google', member);
+    if (
+      account?.id !== scope.account?.id ||
+      account?.client !== 'google' ||
+      account.authType !== 'oauth' ||
+      account.agy ||
+      account.baseUrl ||
+      Object.keys(account.envVars ?? {}).length
+    )
+      throw new Error('Saved AGY ACP history is unavailable');
+    const config = getRegisteredAcpConfig(catId, scope.cwd, { persistMigrations: false });
+    if (
+      !config ||
+      !isSavedAgyAcpTransport(config, member.env) ||
+      resolveSavedAgentProvider(member.agentProvider, config.agentProvider) !== agyAdapterRef
+    )
+      throw new Error('Saved AGY ACP history is unavailable');
+    const installed = await resolveSavedAgyAcpCommand(config.command);
+    if (!installed) throw new Error('Saved AGY ACP history is unavailable');
+    const cwd = await realpath(scope.cwd);
+    const prepared = await prepareAgyAcpProfile({
+      catId,
+      model: profile.model,
+      projectRoot: scope.cwd,
+      profile,
+      existingOnly: true,
+    });
+    active.throwIfAborted();
+    const boot = () => resolveAcpBootstrapCwd(scope.cwd, catId, config.bootstrapRoot);
+    const client = createSavedAgyAcpClient(installed, boot, prepared, active, true);
+    const abort = addAbortListener(active, () => {
+      void client.close().catch(() => {});
+    });
+    try {
+      await client.initialize(active);
+      return await observe(client, cwd, active);
+    } finally {
+      abort[Symbol.dispose]();
+      await client.close();
+    }
+  };
+  if (action === 'inspectLocalSession' && 'sessionId' in scope) {
+    return {
+      localSessions: {
+        inspect(sessionId, signal) {
+          if (sessionId !== scope.sessionId) throw new Error('AGY history read is outside its admitted session');
+          return read(signal, (client, cwd, active) =>
+            inspectAcpLocalSession(client, cwd, 'google', sessionId, active),
+          );
+        },
+      },
+    };
+  }
+  if (action !== 'listLocalSessions' || !('limit' in scope)) return;
   return {
     localSessions: {
-      async list(limit, signal): Promise<LocalSessionList> {
-        const active = AbortSignal.any([activationSignal, signal, AbortSignal.timeout(scope.timeoutMs)]);
-        active.throwIfAborted();
-        const member = catRegistry.tryGet(catId)?.config;
-        const profile = member?.agyProfile;
-        if (
-          limit !== scope.limit ||
-          !isAbsolute(scope.cwd) ||
-          scope.cliConfigArgs?.length ||
-          member?.clientId !== 'google' ||
-          member.carrier !== 'acp' ||
-          !profile?.enabled ||
-          profile.carrier !== 'acp' ||
-          !profile.model
-        )
-          throw new Error('Saved AGY ACP history is unavailable');
-        const account = resolveCatRuntimeAccount(scope.cwd, catId, 'google', member);
-        if (
-          account?.id !== scope.account?.id ||
-          account?.client !== 'google' ||
-          account.authType !== 'oauth' ||
-          account.agy ||
-          account.baseUrl ||
-          Object.keys(account.envVars ?? {}).length
-        )
-          throw new Error('Saved AGY ACP history is unavailable');
-        const config = getRegisteredAcpConfig(catId, scope.cwd, { persistMigrations: false });
-        if (
-          !config ||
-          !isSavedAgyAcpTransport(config, member.env) ||
-          resolveSavedAgentProvider(member.agentProvider, config.agentProvider) !== agyAdapterRef
-        )
-          throw new Error('Saved AGY ACP history is unavailable');
-        const installed = await resolveSavedAgyAcpCommand(config.command);
-        if (!installed) throw new Error('Saved AGY ACP history is unavailable');
-        const cwd = await realpath(scope.cwd);
-        const prepared = await prepareAgyAcpProfile({
-          catId,
-          model: profile.model,
-          projectRoot: scope.cwd,
-          profile,
-          existingOnly: true,
-        });
-        active.throwIfAborted();
-        const boot = () => resolveAcpBootstrapCwd(scope.cwd, catId, config.bootstrapRoot);
-        const client = createSavedAgyAcpClient(installed, boot, prepared, active, true);
-        const abort = addAbortListener(active, () => {
-          void client.close().catch(() => {});
-        });
-        try {
-          await client.initialize(active);
+      list(limit, signal): Promise<LocalSessionList> {
+        if (limit !== scope.limit) throw new Error('AGY history read is outside its admitted limit');
+        return read(signal, async (client, cwd, active) => {
           const { sessions, nextCursor } = await client.listNativeSessions({ cwd }, active);
           const scoped = sessions
             .filter((session) => isAbsolute(session.cwd) && pathsEqual(normalize(session.cwd), cwd))
@@ -132,10 +158,7 @@ export const grantSavedAgyLocalSessions: AgentAdapterRuntimeGrant = ({
               };
             });
           return { sessions: scoped.slice(0, limit), limited: !!nextCursor || scoped.length > limit };
-        } finally {
-          abort[Symbol.dispose]();
-          await client.close();
-        }
+        });
       },
     },
   };

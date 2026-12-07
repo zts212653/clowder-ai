@@ -29,7 +29,7 @@ export function projectAgentAdapterPorts(
   const legacy = !('clientId' in entry);
   const ports: AgentAdapterNativeRuntime = {};
   if (sessionAction || action === 'catalog') ports.openProcess = native.openProcess?.bind(native);
-  if (action === 'catalog' && 'catalogProbe' in entry && entry.catalogProbe) {
+  if (action === 'catalog' && entry.operations.includes('catalog')) {
     const readCatalog = native.readCatalog?.bind(native);
     if (readCatalog) ports.readCatalog = (requested) => readCatalog(scopedSignal(requested));
   }

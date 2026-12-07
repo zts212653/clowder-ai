@@ -6,7 +6,10 @@ import { dshDesktopL0Compatibility } from '../../../../../utils/dsh-desktop-laun
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import { resolveAcpBootstrap } from '../../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
-import { describeDshResumeFailure } from '../../../../cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
+import {
+  describeDshPromptFailure,
+  describeDshResumeFailure,
+} from '../../../../cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions } from '../../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
@@ -128,15 +131,7 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
         launch.readyFor = undefined;
         launch.onFailure?.({ code: 'stream_idle_stall', message: error.message });
       },
-      (id, error) => {
-        const launch = launches.get(id);
-        if (launch?.desktop && error.code === -32603) {
-          launch.onFailure?.({
-            code: 'dsh_prompt_rejected',
-            message: 'DeepSeek Harness ACP request rejected',
-          });
-        }
-      },
+      describeDshPromptFailure,
     );
     state = { acp, launches };
     activations.set(activation, state);
