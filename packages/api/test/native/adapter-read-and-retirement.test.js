@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { inspectAcpLocalSession } from '../../dist/domains/cats/services/session/import/AcpLocalSessionReader.js';
+import {
+  inspectAcpLocalSession,
+  readAcpLocalSessions,
+} from '../../dist/domains/cats/services/session/import/AcpLocalSessionReader.js';
 import { confirmProviderRetired } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 
 test('ACP session inspection matches the requested ID and authorized workspace across pages', async (t) => {
@@ -34,6 +37,40 @@ test('ACP session inspection matches the requested ID and authorized workspace a
   assert.deepEqual(observed, [undefined, 'second-page', undefined, 'second-page']);
   await assert.rejects(inspectAcpLocalSession(client, cwd, 'acp', 'missing-id', t.signal), /session is unavailable/);
 });
+
+test(
+  'Windows ACP inventory matches only the rooted drive spelling of its authorized workspace',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const cwd = resolve('selected AGY workspace');
+    const rootedDrive = '/' + cwd.replaceAll('\\', '/');
+    const client = {
+      async listNativeSessions() {
+        return {
+          sessions: [
+            { sessionId: 'foreign-id', cwd: rootedDrive + '-other' },
+            { sessionId: 'traversal-id', cwd: rootedDrive + '/foreign/..' },
+            { sessionId: 'uri-id', cwd: 'file://' + rootedDrive },
+            { sessionId: 'expected-id', cwd: rootedDrive },
+          ],
+        };
+      },
+    };
+    const listing = await readAcpLocalSessions(client, cwd, 10, t.signal);
+    assert.deepEqual(
+      listing.sessions.map(({ sessionId, projectPath }) => [sessionId, projectPath]),
+      [['expected-id', cwd]],
+    );
+    for (const foreign of ['foreign-id', 'traversal-id', 'uri-id']) {
+      await assert.rejects(inspectAcpLocalSession(client, cwd, 'google', foreign, t.signal), /session is unavailable/);
+    }
+    const inspected = await inspectAcpLocalSession(client, cwd, 'google', 'expected-id', t.signal);
+    assert.equal(inspected.clientId, 'google');
+    assert.equal(inspected.projectPath, cwd);
+  },
+);
 
 test('provider retirement succeeds only after the process owner reports absent', async () => {
   const evidence = ['present', 'absent'];

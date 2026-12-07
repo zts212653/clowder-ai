@@ -1,18 +1,20 @@
 import { addAbortListener } from 'node:events';
 import { realpath } from 'node:fs/promises';
-import { basename, isAbsolute, normalize } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import type { AcpVariantConfig } from '@clowder-ai/agent-contract';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveCatRuntimeAccount } from '../../../../config/cat-runtime-account.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import { denyAgyAcpPermission } from '../../../cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { prepareAgyAcpProfile } from '../../../cats/services/agents/providers/acp/agy/agy-acp-profile.js';
 import { AgentAdapterAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { resolveSavedAgentProvider } from '../../../cats/services/agents/session-contract/plugin-agent-provider.js';
-import { inspectAcpLocalSession } from '../../../cats/services/session/import/AcpLocalSessionReader.js';
+import {
+  inspectAcpLocalSession,
+  matchesAcpSessionWorkspace,
+} from '../../../cats/services/session/import/AcpLocalSessionReader.js';
 import type { LocalSessionList } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { agyAdapterRef } from '../agent-adapter-official-clients.js';
@@ -145,7 +147,7 @@ export const grantSavedAgyLocalSessions: AgentAdapterRuntimeGrant = ({
         return read(signal, async (client, cwd, active) => {
           const { sessions, nextCursor } = await client.listNativeSessions({ cwd }, active);
           const scoped = sessions
-            .filter((session) => isAbsolute(session.cwd) && pathsEqual(normalize(session.cwd), cwd))
+            .filter((session) => matchesAcpSessionWorkspace(session.cwd, cwd))
             .map(({ sessionId, updatedAt }) => {
               const timestamp = updatedAt ? Date.parse(updatedAt) : NaN;
               return {

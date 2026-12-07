@@ -3,6 +3,14 @@ import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from '@cl
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { AcpClient } from '../../agents/providers/acp/AcpClient.js';
 
+export function matchesAcpSessionWorkspace(reported: string, cwd: string): boolean {
+  // Some Windows ACP clients report an extra slash before the drive letter.
+  if (process.platform === 'win32' && /^\/[a-z]:\//i.test(reported)) {
+    return reported.slice(1).replaceAll('/', '\\').toLowerCase() === cwd.toLowerCase();
+  }
+  return isAbsolute(reported) && pathsEqual(normalize(reported), cwd);
+}
+
 /** Enumerate reported candidates without loading a native session or inferring activity. */
 export async function readAcpLocalSessions(
   client: Pick<AcpClient, 'listNativeSessions'>,
@@ -18,7 +26,7 @@ export async function readAcpLocalSessions(
     if (cursor) seen.add(cursor);
     const page = await client.listNativeSessions({ cwd, ...(cursor ? { cursor } : {}) }, signal);
     for (const row of page.sessions) {
-      if (!isAbsolute(row.cwd) || !pathsEqual(normalize(row.cwd), cwd)) continue;
+      if (!matchesAcpSessionWorkspace(row.cwd, cwd)) continue;
       const observedAt = row.updatedAt === undefined ? undefined : Date.parse(row.updatedAt);
       sessions.push({
         clientId: 'acp',
@@ -50,9 +58,7 @@ export async function inspectAcpLocalSession(
     signal.throwIfAborted();
     if (cursor) seen.add(cursor);
     const page = await client.listNativeSessions({ cwd, ...(cursor ? { cursor } : {}) }, signal);
-    const found = page.sessions.find(
-      (row) => row.sessionId === sessionId && isAbsolute(row.cwd) && pathsEqual(normalize(row.cwd), cwd),
-    );
+    const found = page.sessions.find((row) => row.sessionId === sessionId && matchesAcpSessionWorkspace(row.cwd, cwd));
     if (found) {
       const observedAt = Date.parse(found.updatedAt ?? '');
       return {
