@@ -30,18 +30,13 @@ export function parseFileCardOrigin(value: Record<string, unknown>): FileCardOri
     typeof value.threadId === 'string' &&
     value.threadId.trim() &&
     value.threadId.length <= 256 &&
-    (value.destination === 'status' || value.destination === 'eval')
+    value.destination === 'status'
   )
-    return { kind: 'workspace-card', threadId: value.threadId, destination: value.destination, ...position };
+    return { kind: 'workspace-card', threadId: value.threadId, destination: 'status', ...position };
   return null;
 }
 
-export function captureFileCardOrigin(
-  element: HTMLElement | null,
-  anchorId: string,
-  threadId: string,
-  destination: 'status' | 'eval',
-): FileCardOrigin {
+export function captureFileCardOrigin(element: HTMLElement | null, anchorId: string, threadId: string): FileCardOrigin {
   const container = element?.closest<HTMLElement>('[data-trajectory-origin-scroll], [data-file-origin-scroll]');
   const viewportOffsetPx =
     element && container ? element.getBoundingClientRect().top - container.getBoundingClientRect().top : 0;
@@ -50,7 +45,7 @@ export function captureFileCardOrigin(
   const href = `${url.pathname}${url.search}${url.hash}`;
   return validSettingsHref(href)
     ? { kind: 'settings', href, anchorId, viewportOffsetPx }
-    : { kind: 'workspace-card', threadId, destination, anchorId, viewportOffsetPx };
+    : { kind: 'workspace-card', threadId, destination: 'status', anchorId, viewportOffsetPx };
 }
 
 /** Navigation coordinates only: the target component consumes them once it is actually mounted and visible. */

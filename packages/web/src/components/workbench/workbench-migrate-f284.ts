@@ -25,7 +25,6 @@ function failedMigration(id: string): WorkbenchLayoutState {
 function migratedCapabilities(): WorkspaceSurfaceDescriptor['capabilities'] {
   return {
     split: true,
-    sidecar: true,
     pin: true,
     closePolicy: 'detach-host',
     restorePolicy: 'descriptor',

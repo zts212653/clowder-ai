@@ -820,7 +820,7 @@ export type WorkspaceFileNavigationOrigin =
   | {
       kind: 'workspace-card';
       threadId: string;
-      destination: 'status' | 'eval';
+      destination: 'status';
       anchorId: string;
       viewportOffsetPx: number;
     }
@@ -985,29 +985,6 @@ export type PresentationLockView = Pick<
   PresentationLockSnapshot,
   'surfaceId' | 'worktreeId' | 'filePath' | 'line' | 'tabs' | 'scrollTop'
 >;
-
-/** F226: Presentation Surface — file/md tear-off floating window for demo mode */
-export interface PresentationSurfaceContent {
-  worktreeId: string | null;
-  filePath: string;
-  tabs: string[];
-  fileKind: 'file' | 'image' | 'markdown';
-  renderMode: 'rendered' | 'raw';
-  line: number | null;
-  scrollTop: number | null;
-  title: string;
-}
-
-export interface PresentationSurfaceState {
-  content: PresentationSurfaceContent;
-  pos: { x: number; y: number };
-  size: { width: number; height: number };
-  minimized: boolean;
-  /** F226 尺寸快捷: 一键适配 PPT 的放大态 */
-  maximized: boolean;
-  /** geometry before maximize — toggle restores the user's manual size/pos so they needn't re-drag */
-  preMaximizeGeometry: { pos: { x: number; y: number }; size: { width: number; height: number } } | null;
-}
 
 /** F097: CLI Output unified event stream */
 export type CliEventKind = 'tool_use' | 'tool_result' | 'text' | 'error';

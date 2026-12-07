@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildInvocationTimelineRows,
-  rankInvocationSummariesForRecall,
-  reconcileInvocationSummary,
-} from '../invocation-trajectory-model';
+import { buildInvocationTimelineRows, reconcileInvocationSummary } from '../invocation-trajectory-model';
 
 function rawEvent(eventNo: number, event: Record<string, unknown>) {
   return {
@@ -285,15 +281,5 @@ describe('F299 invocation trajectory primary projection', () => {
       messageCount: 1,
       toolNames: ['command_execution'],
     });
-  });
-
-  it('puts abnormal recent invocations before healthy ones without exceeding three', () => {
-    const ranked = rankInvocationSummariesForRecall([
-      { invocationId: 'done-new', status: 'done', startedAt: 300 },
-      { invocationId: 'timeout-old', status: 'timeout', startedAt: 100 },
-      { invocationId: 'error-new', status: 'error', startedAt: 200 },
-      { invocationId: 'done-old', status: 'done', startedAt: 50 },
-    ]);
-    expect(ranked.map((item) => item.invocationId)).toEqual(['error-new', 'timeout-old', 'done-new']);
   });
 });

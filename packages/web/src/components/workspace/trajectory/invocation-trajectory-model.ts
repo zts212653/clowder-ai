@@ -9,7 +9,7 @@ import { appendNativeMessage, type NativeMessageCursor } from './invocation-nati
 import { toolChannel, toolResultStatus, toolSource } from './invocation-tool-values';
 import { boundTimelineRows } from './invocation-trajectory-bounds';
 
-export { rankInvocationSummariesForRecall, reconcileInvocationSummary } from './invocation-trajectory-summary';
+export { reconcileInvocationSummary } from './invocation-trajectory-summary';
 
 export interface RawTranscriptEvent {
   v: number;

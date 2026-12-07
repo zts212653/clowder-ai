@@ -1029,6 +1029,30 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  // The classic Settings Eval subpage was retired; a copied or new-tab link to it would land on the Settings overview.
+  it('opens the PDL evaluation panel from the v2 memory health report without a link to the retired Settings Eval page', async () => {
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const { get } = port;
+      port.get = async (path) =>
+        path === '/api/config/console-themes' ? { themes: { active: 'pkg:v2', customs: [] } } : get(path);
+    });
+    try {
+      w.eval("CS.m.hubTab='health';CS.m.view='status';go('memory');render(true)");
+      await w.__settled();
+      const main = () => w.document.querySelector('#main')?.textContent ?? '';
+      const backlink = w.document.querySelector('[data-testid="eval-hub-backlink"]') as HTMLElement | null;
+      expect(backlink?.tagName).toBe('BUTTON');
+      expect(backlink?.hasAttribute('href')).toBe(false);
+      expect(w.document.querySelector('a[href*="obs=eval"]')).toBeNull();
+      expect(main()).not.toContain('加载周期评估事件');
+      backlink?.click();
+      await w.__settled();
+      expect(main()).toContain('加载周期评估事件');
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('相关处置 shows only on a signal message with dispositions on record', async () => {
     const { dom, w } = await boot();
     try {
