@@ -9,23 +9,24 @@ export async function readSavedAgyRecovery(scope: AgentAdapterSessionScope, catI
   const options = scope.hostOptions;
   const context = options?.agyAcpRecovery;
   if (!context) return;
-  const previous = options.nativeSessionBinding;
-  const audit = options.auditContext;
+  const { hostSessionId, nativeSessionBinding: previous, auditContext: audit } = options;
   if (
     !resume ||
     !legacyNativeId.test(resume) ||
     scope.resumePolicy !== 'fail' ||
     resume !== scope.resumeNativeSessionId ||
-    options.hostSessionId !== scope.sessionId ||
+    !hostSessionId ||
+    !audit ||
+    scope.sessionId !== audit.invocationId ||
     options.toolExecutionPolicy ||
-    audit?.catId !== catId ||
+    audit.catId !== catId ||
     !previous ||
     previous.carrier !== 'agy_acp' ||
     previous.agentName !== `cat-cafe-${catId}` ||
     previous.cliSessionId !== resume
   )
     throw new SavedAgyResumeUnavailable('Saved AGY ACP recovery scope changed');
-  const current = await context.store.get(scope.sessionId);
+  const current = await context.store.get(hostSessionId);
   if (
     current?.status !== 'active' ||
     current.userId !== audit.userId ||
@@ -35,5 +36,5 @@ export async function readSavedAgyRecovery(scope: AgentAdapterSessionScope, catI
     !isDeepStrictEqual(current.nativeSessionBinding, previous)
   )
     throw new SavedAgyResumeUnavailable('Saved AGY ACP recovery does not match the current Host session');
-  return { context, previous, audit, resume };
+  return { context, previous, audit, resume, hostSessionId };
 }

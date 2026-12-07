@@ -121,7 +121,7 @@ async function prepareSavedCarrier(launch: Launch, resume: string | undefined, s
   if (options.requiredTools?.length && !launch.fileMode)
     throw new Error('AGY workspace tool permission is unavailable');
   if (recovery) {
-    const { context, previous, audit } = recovery;
+    const { context, previous, audit, hostSessionId } = recovery;
     try {
       signal.throwIfAborted();
       await prepareAgyAcpResume(
@@ -129,7 +129,7 @@ async function prepareSavedCarrier(launch: Launch, resume: string | undefined, s
         {
           userId: audit.userId,
           threadId: audit.threadId,
-          hostSessionId: scope.sessionId,
+          hostSessionId,
           memberId: catId,
           sessionId: recovery.resume,
           workspaceRoot: cwd,

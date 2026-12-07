@@ -3,9 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { catRegistry, createCatId } from '@cat-cafe/shared';
+import { catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
 import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/session-contract/types.js';
+import type { AgentAdapterSessionScope } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-v1-session-provider.js';
 import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';
+import {
+  readSavedAgyRecovery,
+  SavedAgyResumeUnavailable,
+} from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-saved-recovery.js';
 import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
@@ -14,6 +19,75 @@ const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
 const { admission } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
 const attachmentRejected = 'AGY ACP 仅支持文本和图片输入，本次请求未送出。';
 const accountRejected = 'AGY ACP 未获准执行当前会话或回合，本次请求未送出。';
+
+test('saved AGY ACP validates the new turn while recovering the original durable Host session', async (t) => {
+  const nativeId = '76717c81-70fa-417f-82fb-03964cec5b9e';
+  const audit = {
+    invocationId: 'turn-after-restart',
+    executionId: 'new-dispatch',
+    threadId: 'original-thread',
+    userId: 'original-owner',
+    catId: createCatId('saved-agy-fixture'),
+  };
+  const binding: NativeSessionBinding = {
+    v: 1,
+    carrier: 'agy_acp',
+    cliSessionId: nativeId,
+    workspaceRoot: process.cwd(),
+    profileHome: join(process.cwd(), 'fixture-profile'),
+    l0Hash: 'fixture',
+    model: 'fixture-model',
+    permissionMode: 'request-review',
+    agentName: `cat-cafe-${audit.catId}`,
+  };
+  const original = {
+    id: 'original-host-session',
+    status: 'active' as const,
+    seq: 1,
+    messageCount: 2,
+    compressionCount: null,
+    createdAt: 1,
+    updatedAt: 2,
+    threadId: audit.threadId,
+    userId: audit.userId,
+    catId: audit.catId,
+    cliSessionId: nativeId,
+    nativeSessionBinding: binding,
+  };
+  const get = t.mock.fn((id: string) => (id === original.id ? original : null));
+  const hostOptions = {
+    hostSessionId: original.id,
+    auditContext: audit,
+    agyAcpRecovery: { legacyDataRoot: binding.profileHome, store: { get } },
+    nativeSessionBinding: binding,
+  };
+  const scope = {
+    sessionId: audit.invocationId,
+    cwd: binding.workspaceRoot,
+    instructions: 'Fixture',
+    resumeNativeSessionId: nativeId,
+    resumePolicy: 'fail',
+    hostOptions,
+  } satisfies AgentAdapterSessionScope;
+
+  await assert.rejects(
+    readSavedAgyRecovery({ ...scope, sessionId: 'another-turn' }, audit.catId, nativeId),
+    SavedAgyResumeUnavailable,
+  );
+  assert.equal(get.mock.callCount(), 0);
+  const recovery = await readSavedAgyRecovery(scope, audit.catId, nativeId);
+  assert.equal(recovery?.hostSessionId, original.id);
+  assert.equal(recovery?.resume, nativeId);
+  assert.deepEqual(get.mock.calls[0]?.arguments, [original.id]);
+  await assert.rejects(
+    readSavedAgyRecovery(
+      { ...scope, hostOptions: { ...hostOptions, auditContext: { ...audit, userId: 'another-owner' } } },
+      audit.catId,
+      nativeId,
+    ),
+    SavedAgyResumeUnavailable,
+  );
+});
 
 test(
   'saved AGY ACP admits images and rejects foreign packages, fallback resume, and non-image files before launch',
