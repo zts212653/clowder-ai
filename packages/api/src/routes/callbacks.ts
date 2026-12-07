@@ -6255,6 +6255,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       ...(opts.actionSuccessorAdmissionService
         ? { actionSuccessorAdmissionService: opts.actionSuccessorAdmissionService }
         : {}),
+      getOutboundHook: () => opts.outboundHook,
     });
     // Wire orchestrator into SocketManager for cancel propagation (P1-1 fix)
     if (typeof socketManager.setMultiMentionOrchestrator === 'function') {
