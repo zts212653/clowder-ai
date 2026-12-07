@@ -24,7 +24,15 @@ export const builtinThemes = {
         i18n: {},
         assets: {},
       });
-    if (!reads.has(id)) reads.set(id, readPackage(roots, id));
+    if (!reads.has(id))
+      reads.set(
+        id,
+        readPackage(roots, id).catch((error: NodeJS.ErrnoException & { status?: number }) => {
+          // The production package route translates a missing file into HTTP 404.
+          if (error.code === 'ENOENT') error.status = 404;
+          throw error;
+        }),
+      );
     return reads.get(id)!;
   },
 };
