@@ -303,6 +303,17 @@ F332的整理归纳、推断关联与Matter索引按该合同在原census登记�
 
 ---
 
+## Host 内核白皮书 §4.2 Q3 过渡代码退场契约
+
+本表记录 Host [#2056](https://github.com/zts212653/clowder-ai/pull/2056) 的四项存量过渡代码。清理验收按 [#2286](https://github.com/zts212653/clowder-ai/issues/2286) 的阶段和 [#2119](https://github.com/zts212653/clowder-ai/issues/2119) 的迁出标准执行。
+
+| 过渡代码锚点 | 退场触发条件 | 清理追踪 | 最迟清理里程碑 |
+| --- | --- | --- | --- |
+| `packages/api/src/domains/plugin/host-surface/memory/*` | [#2216](https://github.com/zts212653/clowder-ai/issues/2216) 的回合交付钩子与通用能力承接桥接调用，受支持的 Host 接管和回滚窗口关闭。历史记忆、画像和日记读回、单写者、冷重启及停用/卸载均验过。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 兼容窗口关闭前。 |
+| `packages/api/src/domains/plugin/manager/local-package-admission.ts` 中的 `retainedMemoryPredecessors`、`publishedMemoryPredecessor` 和 `MEMORY_PLUGIN_ID` 前序特判 | 受支持的前序版本均可由通用目录或已安装包的官方证据完成回退，历史版本退出支持窗口。验收覆盖回退排空、来源保留、未核验归档在写入前拒绝和旧数据读回。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 回滚窗口关闭前。 |
+| `packages/api/src/domains/plugin/manager/host-official-catalog.ts` 中的 `registryUpgradeIds: ['official.memory']` | 正式官方目录成为安装来源。退役对应内置候选，或由通用目录来源规则接管同包严格升版，验证离线和坏目录回退、禁止静默降级，以及 Manager 安装、升级和回滚。 | [#2286](https://github.com/zts212653/clowder-ai/issues/2286) | Stage 1 S1-3 正式目录验收时，且在该阶段关闭前。 |
+| `packages/web/public/pdl-app/project.js` 的 `PAGES.memoryPlugin` 与 `packages/web/public/pdl/themes/default/theme.yaml` 的 `memoryPlugin` 路由组 | 通用视图树锚点和声明式插件自有页面覆盖侧栏及深链。停用或卸载后路由和入口一同撤除，验收零 404、主对话零报错。 | [#2119](https://github.com/zts212653/clowder-ai/issues/2119) 与 [#2286](https://github.com/zts212653/clowder-ai/issues/2286) RFC B | Stage 2 RFC B 验收前。 |
+
 ## 十条硬边界
 
 1. **Observation / opportunity 不等于结论**：detector 只报机械事实；`WriteOpportunity` 必须由猫明确 disposition。
