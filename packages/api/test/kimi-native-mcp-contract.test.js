@@ -267,9 +267,9 @@ test('host-approved collaboration remains executable and per-cat denial cannot l
   }
 });
 
-test('Kimi native parsers accept private shared HTTP headers with the six unchanged server names', async (t) => {
+test('Kimi native parsers accept private shared HTTP headers for the five managed servers', async (t) => {
   const f = await kimiNativeFixture(t, {
-    capabilities: ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'].map((name) =>
+    capabilities: ['collab', 'memory', 'signals', 'limb', 'audio'].map((name) =>
       managedCapability({ id: `cat-cafe-${name}` }),
     ),
   });
@@ -290,7 +290,7 @@ test('Kimi native parsers accept private shared HTTP headers with the six unchan
   try {
     for (const load of Object.values(nativeLoaders)) {
       const servers = await load(f.loadInput);
-      assert.equal(Object.keys(servers).length, 6);
+      assert.equal(Object.keys(servers).length, 5);
       for (const [name, server] of Object.entries(servers)) {
         assert.equal(server.command, undefined);
         assert.equal(new URL(server.url).searchParams.get('family'), name.slice('cat-cafe-'.length));

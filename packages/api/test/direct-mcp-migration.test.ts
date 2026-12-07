@@ -21,7 +21,7 @@ for (const preview of [false, true])
     await writeFile(join(root, 'pnpm-workspace.yaml'), 'packages: []\n');
     await writeFile(join(root, '.cat-cafe/capabilities.json'), '{"version":2,"capabilities":[]}');
     const servers: Record<string, unknown> = {};
-    for (const family of ['collab', 'memory', 'signals', 'limb', 'audio', 'finance']) {
+    for (const family of ['collab', 'memory', 'signals', 'limb', 'audio']) {
       const entry = join(root, 'packages/mcp-server/dist', `${family}.js`);
       await writeFile(entry, '// isolated owned entrypoint\n');
       servers[`cat-cafe-${family}`] = {
@@ -65,7 +65,7 @@ for (const preview of [false, true])
     assert.ok(profile);
     assert.equal(await readFile(join(root, '.codex', backup), 'utf8'), original);
     const stdio = parse(await readFile(join(root, '.codex', profile), 'utf8')).mcp_servers as Record<string, unknown>;
-    for (const family of ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'])
+    for (const family of ['collab', 'memory', 'signals', 'limb', 'audio'])
       assert.deepEqual(stdio[`cat-cafe-${family}`], servers[`cat-cafe-${family}`]);
     await regenerateStartupCliConfigs(root, {
       ...process.env,

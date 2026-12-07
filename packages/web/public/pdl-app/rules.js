@@ -181,9 +181,7 @@ function bindRules() {
   };
   A.compiledOpen = async function () {
     const s = await api.get('/api/prompt-injection/compiled-preview', { catId: previewCat }),
-      text = [s.systemPrompt, s.dynamicContext, s.bootstrapContext, s.nativePackContext, s.userInput]
-        .filter(Boolean)
-        .join('\n\n');
+      text = [s.systemPrompt, s.dynamicContext, s.bootstrapContext, s.userInput].filter(Boolean).join('\n\n');
     dialog({
       kind: 'compiled',
       args: {

@@ -4,12 +4,10 @@
  * GET /api/prompt-injection/compiled-preview?catId=xxx
  * Returns injection content pieces for a given cat. Frontend assembles
  * them based on selected scenario (first-turn / subsequent / after-handoff).
- * Includes active pack blocks when packs are installed.
  *
  * Extracted from prompt-injection.ts to stay within the 350-line limit.
  */
 
-import { join } from 'node:path';
 import { type CatId, resolveMemberIdentity } from '@cat-cafe/shared';
 import { loadDossierProfiles } from '@cat-cafe/shared/dossier';
 import type { FastifyPluginAsync } from 'fastify';
@@ -22,12 +20,7 @@ import {
   type OpeningCapsuleReader,
 } from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
-import {
-  buildStaticIdentity,
-  buildStaticIdentityPackOnly,
-} from '../domains/cats/services/context/SystemPromptBuilder.js';
-import { getActivePackBlocks } from '../domains/packs/getActivePackBlocks.js';
-import { PackStore } from '../domains/packs/PackStore.js';
+import { buildStaticIdentity } from '../domains/cats/services/context/SystemPromptBuilder.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 import { resolveUserId } from '../utils/request-identity.js';
 
@@ -49,9 +42,6 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsu
   app,
   opts,
 ) => {
-  const packStoreDir = join(findMonorepoRoot(), '.cat-cafe', 'packs');
-  const packStore = new PackStore(packStoreDir);
-
   app.get<{ Querystring: { catId?: string } }>('/api/prompt-injection/compiled-preview', async (request, reply) => {
     const userId = resolveUserId(request);
     if (!userId) {
@@ -69,9 +59,8 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsu
       const catConfig = allCats[catId];
       const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH || resolveDefaultClaudeMcpServerPath();
       const mcpAvailable = (catConfig?.mcpSupport ?? false) && !!mcpServerPath;
-      const packBlocks = await getActivePackBlocks(packStore);
 
-      const compiled = buildStaticIdentity(catId as CatId, { mcpAvailable, packBlocks, annotateSegments: true });
+      const compiled = buildStaticIdentity(catId as CatId, { mcpAvailable, annotateSegments: true });
       if (!compiled) {
         reply.status(404);
         return { error: `Cat "${catId}" not found or has no identity config` };
@@ -82,13 +71,11 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsu
       // For native-L0: show actual compiled L0 (includes L1-L7, identity, governance, etc.)
       // For non-native: show S-segment view from buildStaticIdentity
       let systemPromptContent = compiled;
-      let nativePackContext = '';
       if (isNativeL0 && catConfig) {
         try {
           const openingCapsule = (await opts.readOpeningCapsule?.(userId)) ?? null;
           const frozenInput = captureInvocationL0Input({ catId, catConfig, userId, openingCapsule });
           systemPromptContent = await compileL0ViaSubprocess({ catId, userId, frozenInput });
-          nativePackContext = buildStaticIdentityPackOnly(catId as CatId, { packBlocks });
         } catch (e) {
           const nativeL0CompileError = e instanceof Error ? e.message : String(e);
           reply.status(500);
@@ -161,9 +148,6 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsu
         '── [D17] Guide 候选（条件：匹配到引导）──',
         tpl('D17'),
         '',
-        '── [D18] 世界上下文（条件：世界模式）──',
-        tpl('D18'),
-        '',
         '── [D19] Constitutional 知识（条件：always_on 文档）──',
         tpl('D19'),
         '',
@@ -208,12 +192,10 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsu
         dynamicContext,
         bootstrapContext,
         userInput,
-        nativePackContext,
         isNativeL0,
         clientId: catConfig?.clientId ?? 'unknown',
         staticLength: systemPromptContent.length,
         staticLines: systemPromptContent.split('\n').length,
-        hasPackBlocks: !!packBlocks,
       };
     } catch (e) {
       reply.status(500);

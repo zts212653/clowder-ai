@@ -174,10 +174,6 @@ export function buildSignalTools(env?: ToolsetEnv): readonly ToolDef[] {
   return buildFamilyTools('signals', env);
 }
 
-export function buildFinanceTools(env?: ToolsetEnv): readonly ToolDef[] {
-  return buildFamilyTools('finance', env);
-}
-
 export function buildAudioTools(env?: ToolsetEnv): readonly ToolDef[] {
   return buildFamilyTools('audio', env);
 }
@@ -309,7 +305,7 @@ export function registerMemoryToolset(server: McpServer, env?: ToolsetEnv): void
   registerTools(server, buildMemoryTools(e), e);
 }
 
-export type SessionToolFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio' | 'finance';
+export type SessionToolFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio';
 
 const SESSION_FAMILY_BUILDERS: Record<SessionToolFamily, (env?: ToolsetEnv) => readonly ToolDef[]> = {
   collab: buildCollabTools,
@@ -317,7 +313,6 @@ const SESSION_FAMILY_BUILDERS: Record<SessionToolFamily, (env?: ToolsetEnv) => r
   signals: buildSignalTools,
   limb: buildLimbTools,
   audio: buildAudioTools,
-  finance: buildFinanceTools,
 };
 
 /**
@@ -380,11 +375,6 @@ export function registerAudioToolset(server: McpServer, env?: ToolsetEnv): void 
   registerTools(server, buildAudioTools(e), e);
 }
 
-export function registerFinanceToolset(server: McpServer, env?: ToolsetEnv): void {
-  const e = env ?? parseToolsetEnv();
-  registerTools(server, buildFinanceTools(e), e);
-}
-
 export function registerFullToolset(server: McpServer, env?: ToolsetEnv): void {
   // Parse the env ONCE and thread it explicitly so a single,
   // injectable ToolsetEnv governs every family. Under CAT_CAFE_READONLY=true
@@ -397,5 +387,4 @@ export function registerFullToolset(server: McpServer, env?: ToolsetEnv): void {
   registerSignalToolset(server, e);
   registerLimbToolset(server, e);
   registerAudioToolset(server, e);
-  registerFinanceToolset(server, e);
 }

@@ -24,7 +24,7 @@ import {
   resolveManagedMcpEntrypoint,
 } from '../../../../../config/capabilities/managed-mcp-config.js';
 import { resolveWorkspaceRoot } from '../../../../../config/capabilities/mcp-config-adapters.js';
-import { isManagedCatCafeSplit } from '../../../../../config/capabilities/mcp-constants.js';
+import { isManagedCatCafeSplit, isRetiredHostMcpDescriptor } from '../../../../../config/capabilities/mcp-constants.js';
 import { captureMcpEnvironment } from '../../../../../config/capabilities/mcp-environment-capture.js';
 import {
   resolveMcpArgs,
@@ -185,6 +185,7 @@ export async function captureProviderMcpConfig(input: {
               if (isRetiredGithubMcpConfigEntry(name, entry)) continue;
               if (!excludedMcpServerNames.has(name) && entry && typeof entry === 'object') {
                 const server = captureMcpEnvironment(entry as Record<string, unknown>);
+                if (isRetiredHostMcpDescriptor(name, server, binaryProjectRoot)) continue;
                 if (input.projectMcpRoot && typeof server.command === 'string') {
                   server.cwd = resolve(userMcpRoot, typeof server.cwd === 'string' ? server.cwd : '.');
                 }

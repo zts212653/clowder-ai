@@ -120,6 +120,22 @@ for (const version of [84, 89]) {
     await owner.finishStop(pluginInstanceId);
     assert.equal(index.canRebuildOnHost(), true);
 
+    await t.test('quiet Host takeover publishes mentions on the first projection', async (quiet) => {
+      const processEvents = channel('cat-cafe.memory-process');
+      let attempts = 0;
+      const countProjection = ({ kind }) => {
+        if (kind === 'project-mentions') attempts++;
+      };
+      processEvents.subscribe(countProjection);
+      quiet.after(() => processEvents.unsubscribe(countProjection));
+      publish('F780', 'Quiet lavender');
+      await index.refreshHostPublication();
+      assert.equal(attempts, 1);
+      assert.equal(documents.getStatus().state, 'up_to_date');
+      assert.ok((await store.search('Quiet lavender', { scope: 'docs' })).some(({ anchor }) => anchor === 'F780'));
+      assert.equal(db.prepare('SELECT count(*) FROM entity_mention_generations').pluck().get(), 0);
+    });
+
     const projection = channel('cat-cafe.entity-mention-projection');
     const changeSourceDuringStaging = (alias) => {
       const changeSource = ({ phase }) => {
@@ -164,7 +180,7 @@ for (const version of [84, 89]) {
       assert.ok(hits.some(({ anchor }) => anchor === 'F779'));
     });
     const mentions = db.prepare('SELECT DISTINCT doc_anchor FROM entity_mentions ORDER BY doc_anchor').pluck().all();
-    assert.deepEqual(mentions, ['F777', 'F778', 'F779']);
+    assert.deepEqual(mentions, ['F777', 'F778', 'F779', 'F780']);
     assert.deepEqual(
       db
         .prepare(`SELECT DISTINCT surface_norm FROM entity_mentions

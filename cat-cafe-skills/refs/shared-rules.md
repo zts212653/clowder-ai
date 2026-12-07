@@ -907,7 +907,7 @@ beforeEach(() => {
 | 类型 | 例子 | 处置 |
 |------|------|------|
 | **无状态残留** | `*.log` / `forzadata-*.txt` / `cookies.json`（调试 / 自动化一次性产物） | hygiene 管：不许留根目录，写到 `tmp/`；merge 前由 `pnpm gate` 的 Root Artifact Guard 检查 |
-| **有状态核心存储** | `dump.rdb*` / `evidence.sqlite*` / `world.sqlite*`（Redis / Hindsight / World Engine） | **不归 hygiene**：位置是架构决策，迁移 = 不兼容修改 = 独立立项；**不动、不清、不迁** |
+| **有状态核心存储** | `dump.rdb*` / `evidence.sqlite*`（Redis / Hindsight） | **不归 hygiene**：位置是架构决策，迁移 = 不兼容修改 = 独立立项；**不动、不清、不迁** |
 
 **铁律**：
 1. 临时 / 调试 / 可重生成产物**不许写在根目录**——重定向到 `tmp/` / `data/` 等已 ignore 的专用目录。调试完 `> foo.log` 留根目录 = 下一只猫的认知噪声。

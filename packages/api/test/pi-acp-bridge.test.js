@@ -154,6 +154,7 @@ test('Pi MCP injection is temporary and never replaces a user configuration file
     const seen = JSON.parse(readFileSync(join(root, 'mcp-seen.json'), 'utf8'));
     assert.match(seen.name, /^clowder-[a-f0-9-]+-cat-cafe$/);
     assert.equal(seen.config.env.TOKEN, 'test-sensitive-sentinel');
+    assert.equal(seen.config.exposure, 'codemode');
     assert.equal(readFileSync(original, 'utf8'), '{"user":"untouched"}');
     assert.ok(existsSync(seen.entry));
     await bridge.close();

@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
+import Fastify from 'fastify';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
 import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
+import { promptInjectionPreviewRoutes } from '../dist/routes/prompt-injection-preview.js';
 
 function fixture(t) {
   const all = catRegistry.getAllConfigs();
@@ -151,6 +153,26 @@ test('a stopped Memory provider omits the Capsule even when the historical file 
     { catId, userId: 'isolated-owner', threadId: 'frozen-thread', service },
   );
   assert.equal(binding.frozenL0Input.variables.USER_CAPSULE, '');
+});
+
+test('compiled preview renders the owner Capsule and omits retired world context', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(promptInjectionPreviewRoutes, {
+    readOpeningCapsule: async (owner) => {
+      assert.equal(owner, 'preview-owner');
+      return 'PREVIEW_OPENING_CAPSULE_FIXTURE';
+    },
+  });
+  const response = await app.inject({
+    url: '/api/prompt-injection/compiled-preview?catId=codex',
+    headers: { 'x-cat-cafe-user': 'preview-owner' },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  const preview = response.json();
+  assert.equal(preview.isNativeL0, true);
+  assert.match(preview.systemPrompt, /PREVIEW_OPENING_CAPSULE_FIXTURE/);
+  assert.doesNotMatch(preview.dynamicContext, /\[D18\]/);
 });
 
 test('admission fences a member change while the concrete provider captures MCP options', async (t) => {

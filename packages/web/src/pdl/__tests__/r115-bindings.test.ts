@@ -15,7 +15,6 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
 const opsUi = () => ({
   opsView: 'rt',
   obsV: 'overview',
-  lbRange: 'all',
   toolCat: '',
   toolType: '',
   toolRange: 7,

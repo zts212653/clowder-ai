@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { bundledAcpFixture, clients } from './helpers/bundled-acp-fixture.js';
+import { after, test } from 'node:test';
+import { bundledAcpFixture, clients, disposeBundledAcpFixture } from './helpers/bundled-acp-fixture.js';
+
+after(() => disposeBundledAcpFixture());
 
 for (const client of clients) {
   test(`${client.id}: real bundled catalog installs, enables and unregisters its declaration`, async (t) => {

@@ -155,7 +155,6 @@ export function useWorkbenchBindings(
     gov: {} as Record<string, boolean | string>,
     rescueSel: {} as Record<string, boolean>,
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,
@@ -255,9 +254,11 @@ export function useWorkbenchBindings(
   });
   const [patch, setPatch] = useState<{
     id: string;
-    data: WorkspacePatch;
+    path: string;
+    load: string;
     parsed: ReturnType<typeof parseUnifiedDiff>;
   }>();
+  const [patchTarget, setPatchTarget] = useState<{ id: string; path: string; attempt: number } | null>(null);
   const fileSearch = useWorkspaceSearch(workspace.worktreeId);
   const [taskError, setTaskError] = useState<Error | null>(null);
   const heldTasks = useRef<TaskItem[] | null>(null);
@@ -265,7 +266,13 @@ export function useWorkbenchBindings(
   if (needed.tasks) heldTasks.current = liveTasks;
   const tasks = heldTasks.current;
   const recall = useRecallBindings(data, state.current, needed.recall);
-  const [git, setGit] = useState<{ id: string; data?: GitData; errors?: Record<string, string>; load: string }>({
+  const [git, setGit] = useState<{
+    id: string;
+    data?: GitData;
+    errors?: Record<string, string>;
+    loads?: Record<string, string>;
+    load: string;
+  }>({
     id: '',
     load: 'loading',
   });
@@ -336,62 +343,75 @@ export function useWorkbenchBindings(
       setGit({ id, load: '' });
       return;
     }
-    setGit((current) => (current.id === id ? current : { id, load: 'loading' }));
+    setGit({ id, load: 'loading', loads: { status: 'loading', log: 'loading', health: 'loading' } });
     const query = new URLSearchParams({ worktreeId: id });
-    const read = async () => {
-      const errors: Record<string, string> = {};
-      const result = await Promise.allSettled([
-        request<GitStatusResult>(`/api/workspace/git-status?${query}`, { signal: abort.signal }),
-        request<{ commits: GitCommit[] }>(`/api/workspace/git-log?${query}&limit=20`, { signal: abort.signal }).then(
-          async (log) => ({
-            commits: await Promise.all(
-              log.commits.map(async (commit) => ({
-                ...commit,
-                files: (
-                  await request<CommitDetail>(`/api/workspace/git-show?${query}&hash=${commit.hash}`, {
-                    signal: abort.signal,
-                  })
-                ).files,
-              })),
-            ),
-          }),
-        ),
-        request<GitHealthResult>(`/api/workspace/git-health?${query}`, { signal: abort.signal }),
-        request<WorkspacePatch>(`/api/workspace/diff?${query}`, { signal: abort.signal }),
-      ]);
-      const keys = ['status', 'log', 'health', 'diff'];
-      result.forEach((value, i) => {
-        if (value.status === 'rejected') {
-          const failure = value.reason;
-          errors[keys[i]] =
-            failure.status === 409 && failure.code === 'git_worktree_required'
-              ? failure.code
-              : failure.status === 503 && failure.code === 'git_unavailable'
-                ? failure.code
-                : 'error';
-        }
-      });
+    const read = async <K extends keyof GitData>(key: K, operation: Promise<GitData[K]>) => {
+      let value: GitData[K] | undefined;
+      let failure = '';
+      try {
+        value = await operation;
+      } catch (error) {
+        const e = error as { code?: string; status?: number };
+        failure =
+          e.status === 409 && e.code === 'git_worktree_required'
+            ? e.code
+            : e.status === 503 && ['git_unavailable', 'git_base_unavailable'].includes(e.code ?? '')
+              ? e.code!
+              : 'error';
+      }
       if (abort.signal.aborted) return;
-      const [status, log, health, patch] = result;
-      setGit({
-        id,
-        data: {
-          status: status.status === 'fulfilled' ? status.value : undefined,
-          log: log.status === 'fulfilled' ? log.value : undefined,
-          health: health.status === 'fulfilled' ? health.value : undefined,
-        },
-        errors,
-        load: Object.values(errors).includes('error') ? 'error' : '',
-      });
-      setPatch(
-        patch.status === 'fulfilled'
-          ? { id, data: patch.value, parsed: parseUnifiedDiff(patch.value.diff) }
-          : undefined,
-      );
+      setGit((current) => ({
+        ...current,
+        data: { ...current.data, [key]: value },
+        errors: { ...current.errors, [key]: failure },
+        // The view keeps its picker/tabs; its own notice reports this source's error.
+        loads: { ...current.loads, [key]: '' },
+        load: '',
+      }));
     };
-    void read();
-    return () => abort.abort();
+    void read('status', request<GitStatusResult>(`/api/workspace/git-status?${query}`, { signal: abort.signal }));
+    void read(
+      'log',
+      request<{ commits: GitCommit[] }>(`/api/workspace/git-log?${query}&limit=20`, { signal: abort.signal }).then(
+        async (log) => ({
+          commits: await Promise.all(
+            log.commits.map(async (commit) => ({
+              ...commit,
+              files: (
+                await request<CommitDetail>(`/api/workspace/git-show?${query}&hash=${commit.hash}`, {
+                  signal: abort.signal,
+                })
+              ).files,
+            })),
+          ),
+        }),
+      ),
+    );
+    void read('health', request<GitHealthResult>(`/api/workspace/git-health?${query}`, { signal: abort.signal }));
+    return () => {
+      abort.abort();
+    };
   }, [needed.git, workspace.worktreeId, workspace.worktrees, generation]);
+  useEffect(() => {
+    if (!needed.git || !patchTarget || patchTarget.id !== workspace.worktreeId) {
+      setPatch(undefined);
+      return;
+    }
+    const { id, path } = patchTarget;
+    const abort = new AbortController();
+    setPatch({ id, path, load: 'loading', parsed: [] });
+    void request<WorkspacePatch>(`/api/workspace/diff?${new URLSearchParams({ worktreeId: id, path })}`, {
+      signal: abort.signal,
+    }).then(
+      (result) => {
+        if (!abort.signal.aborted) setPatch({ id, path, load: '', parsed: parseUnifiedDiff(result.diff) });
+      },
+      () => {
+        if (!abort.signal.aborted) setPatch({ id, path, load: 'error', parsed: [] });
+      },
+    );
+    return () => abort.abort();
+  }, [needed.git, workspace.worktreeId, patchTarget, generation]);
   const fileScope = JSON.stringify([opened?.worktreeId, opened?.file.path]);
   useEffect(() => {
     const file = opened?.file,
@@ -468,6 +488,16 @@ export function useWorkbenchBindings(
     )
       throw new Error('文件来源已变化，请重新读取');
     switch (name) {
+      case 'gitDiff': {
+        const id = workspace.worktreeId;
+        if (!id || !args.path) return false;
+        setPatchTarget((current) =>
+          args.op !== 'retry' && current?.id === id && current.path === args.path
+            ? current
+            : { id, path: args.path, attempt: (current?.attempt ?? 0) + 1 },
+        );
+        return true;
+      }
       case 'taskCreate': {
         await write<TaskItem>('/api/tasks', {
           threadId: data.threadId,

@@ -543,38 +543,41 @@ it('reveals cinematic assistant text gradually and restores the complete canonic
     return frameId;
   });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
-  vi.mocked(fetchThreadReplayEvents).mockResolvedValue([
-    {
-      v: 1,
-      t: 1000,
-      threadId: 'pdl-test',
-      catId: 'codex',
-      sessionId: 'session',
-      cliSessionId: 'cli',
-      eventNo: 0,
-      event: { type: 'user', content: 'Question' },
-    },
-    {
-      v: 1,
-      t: 2000,
-      threadId: 'pdl-test',
-      catId: 'codex',
-      sessionId: 'session',
-      cliSessionId: 'cli',
-      eventNo: 1,
-      event: { type: 'assistant', content: full },
-    },
-    {
-      v: 1,
-      t: 11000,
-      threadId: 'pdl-test',
-      catId: 'codex',
-      sessionId: 'session',
-      cliSessionId: 'cli',
-      eventNo: 2,
-      event: { type: 'user', content: 'Later question' },
-    },
-  ]);
+  vi.mocked(fetchThreadReplayEvents).mockResolvedValue({
+    partial: false,
+    events: [
+      {
+        v: 1,
+        t: 1000,
+        threadId: 'pdl-test',
+        catId: 'codex',
+        sessionId: 'session',
+        cliSessionId: 'cli',
+        eventNo: 0,
+        event: { type: 'user', content: 'Question' },
+      },
+      {
+        v: 1,
+        t: 2000,
+        threadId: 'pdl-test',
+        catId: 'codex',
+        sessionId: 'session',
+        cliSessionId: 'cli',
+        eventNo: 1,
+        event: { type: 'assistant', content: full },
+      },
+      {
+        v: 1,
+        t: 11000,
+        threadId: 'pdl-test',
+        catId: 'codex',
+        sessionId: 'session',
+        cliSessionId: 'cli',
+        eventNo: 2,
+        event: { type: 'user', content: 'Later question' },
+      },
+    ],
+  });
   const { result } = renderHook(() => useOwnerProjection('replay', useReplayBindings(undefined, true)));
   await act(() => result.current.action('replayOpen', { id: 'pdl-test' }));
   await waitFor(() => expect(result.current.project().theater.load).toBe(''));
@@ -1015,9 +1018,10 @@ it('aggregates the selected feature lanes into the same replay engine and return
   });
   const originals = [raw('lane-a', 1000), raw('lane-b', 2000)];
   const before = JSON.stringify(originals);
-  vi.mocked(fetchThreadReplayEvents).mockImplementation(async (threadId) =>
-    threadId === 'pdl-test' ? [raw(threadId, 500)] : [originals.find((event) => event.threadId === threadId)!],
-  );
+  vi.mocked(fetchThreadReplayEvents).mockImplementation(async (threadId) => ({
+    events: threadId === 'pdl-test' ? [raw(threadId, 500)] : [originals.find((event) => event.threadId === threadId)!],
+    partial: threadId === 'lane-b',
+  }));
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     expect(path).toBe('/api/story/feat:F901/rendering');
     return response({ lanes: [{ threadId: 'lane-a' }, { threadId: 'lane-b' }] });
@@ -1053,10 +1057,12 @@ it('aggregates the selected feature lanes into the same replay engine and return
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Source lane-a');
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Source lane-b');
   expect(result.current.project().theater.title).toBe('Owner feature');
+  expect(result.current.project().theater.partial).toBe(true);
   expect(JSON.stringify(originals)).toBe(before);
   await act(() => result.current.action('rpSource', { v: 'thread' }));
   await waitFor(() => expect(result.current.project().theater.player?.time.count).toBe(1));
   expect(result.current.project().replayState.source).toBe('thread');
+  expect(result.current.project().theater.partial).toBe(false);
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Source pdl-test');
 });
 
@@ -1426,7 +1432,6 @@ it('reads persistence warnings and per-route summaries without turning missing s
   const state = {
     opsView: 'obs',
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,

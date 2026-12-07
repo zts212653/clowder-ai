@@ -1152,8 +1152,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     // Resolve the owner's one canonical concierge carrier before reading the
     // list. This also repairs a generated blank title without creating a thread.
     sidebarTiming?.mark('setupMs');
-    const canonicalConciergeId = await trackStage(sidebarStages, 'sidebar_concierge', () =>
-      opts.conciergeThreadService?.findThreadId(userId),
+    const canonicalConciergeId = await readUntilDisconnect('sidebar_concierge', () =>
+      opts.conciergeThreadService?.findThreadId(userId, sidebarReadOptions),
     );
     sidebarTiming?.mark('conciergeMs');
     if (sidebarSignal?.aborted) return reply.hijack();
@@ -1171,9 +1171,10 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
     sidebarTiming?.mark('listMs');
     if (!threads || sidebarSignal?.aborted) return reply.hijack();
     if (canonicalConciergeId && !threads.some((thread) => thread.id === canonicalConciergeId)) {
-      const canonical = await trackStage(sidebarStages, 'sidebar_concierge_attach', () =>
-        threadStore.get(canonicalConciergeId),
+      const canonical = await readUntilDisconnect('sidebar_concierge_attach', () =>
+        threadStore.get(canonicalConciergeId, sidebarReadOptions),
       );
+      if (sidebarSignal?.aborted) return reply.hijack();
       if (
         canonical &&
         !canonical.deletedAt &&

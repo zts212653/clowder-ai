@@ -3733,8 +3733,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       : resolveInvocationMcpServerPath();
 
     // F203 Phase I: compile L0 for OpenCode BEFORE the runtime config condition.
-    // OpenCodeAgentService.injectsL0Natively() = true, so the route layer does
-    // pack-only. We MUST ensure every OpenCode invocation path gets compiled L0
+    // OpenCodeAgentService.injectsL0Natively() = true, so the route layer omits
+    // the static identity prepend. We MUST ensure every OpenCode invocation path gets compiled L0
     // in the runtime config's instructions array — otherwise the cat loses its
     // identity/governance/roster post-compaction (砚砚 P1 guard).
     //

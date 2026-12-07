@@ -852,7 +852,7 @@ function bindProject() {
     S.ws.toolRange = +e.target.value;
     return chatAction('opsBrowse');
   };
-  ['ws.lbRange', 'ws.obsV', 'ws.rtPage'].forEach(function (path) {
+  ['ws.obsV', 'ws.rtPage'].forEach(function (path) {
     SET_AFTER[path] = function () {
       return chatAction('opsBrowse');
     };
@@ -1623,6 +1623,34 @@ function bindProject() {
     return projectTeam().cafeWsTeam;
   };
   const git = VM.git;
+  const gitFold = A.fold;
+  A.fold = function (d, el) {
+    const result = gitFold(d, el);
+    if (
+      d.f === 'row' &&
+      ['staged', 'unstaged', 'untracked'].some(function (label) {
+        return d.l === tc('wsCode.git.listId', label);
+      }) &&
+      rowOpen(d.l, d.k)
+    ) {
+      const model = workbenchModels().git;
+      if (
+        model.groups.some(function (group) {
+          return (
+            d.l === tc('wsCode.git.listId', group.label) &&
+            group.items.some(function (row) {
+              return row.path === d.k;
+            })
+          );
+        })
+      )
+        return chatAction('gitDiff', { path: d.k });
+    }
+    return result;
+  };
+  A.gitDiff = function (d) {
+    return chatAction('gitDiff', d);
+  };
   VM.git = function () {
     const model = git();
     return model
@@ -2265,18 +2293,21 @@ function bindProject() {
     const widget = (reviewsModels().widgetWorks || []).find(function (row) {
       return row.id === (d.id || d.k);
     });
-    if (widget) {
+    return chatAction('workOpen', d).then(function (result) {
+      if (result === false) return result;
+      // The owner may resolve a fixed chat reference that is absent from the current catalogue.
+      const opened = result && result.kind === 'widget' ? result : widget;
+      if (!opened) return result;
       let key = Object.keys(projectWorks).find(function (k) {
-        return projectWorks[k] === widget.id;
+        return projectWorks[k] === opened.id;
       });
       if (!key) key = 'work:' + Object.keys(projectWorks).length;
-      projectWorks[key] = widget.id;
-      PANEL_VIEWS[key] = [widget.title, 'code', '', 'work', widget.id];
-      return chatAction('workOpen', { id: widget.id }).then(function (result) {
-        if (result !== false) rtOpen('panel', key);
-      });
-    }
-    return chatAction('workOpen', d);
+      projectWorks[key] = opened.id;
+      PANEL_VIEWS[key] = [opened.title, 'code', '', 'work', opened.id];
+      rtOpen('panel', key);
+      render(true);
+      return result;
+    });
   };
   PANELS.work = function () {
     return pdlView('page.work');

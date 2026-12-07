@@ -63,8 +63,7 @@ function registry() {
     memory: [tool('cat_cafe_read', ['full', 'readonly'])],
     signals: [],
     limb: [tool('limb_control', ['full', 'readonly'])],
-    audio: [],
-    finance: [tool('cat_cafe_desktop', ['full', 'desktop:fable-phase0', 'desktop:cloud-pro-phase0'])],
+    audio: [tool('cat_cafe_desktop', ['full', 'desktop:fable-phase0', 'desktop:cloud-pro-phase0'])],
   });
 }
 
@@ -79,7 +78,6 @@ describe('F286 canonical MCP registry projections', () => {
           signals: [],
           limb: [],
           audio: [],
-          finance: [],
         }),
       /duplicate canonical/i,
     );
@@ -100,7 +98,6 @@ describe('F286 canonical MCP registry projections', () => {
           signals: [],
           limb: [],
           audio: [],
-          finance: [],
         }),
       /governance certificate/i,
     );
@@ -142,8 +139,7 @@ describe('F286 canonical MCP registry projections', () => {
       memory: [tool('cat_cafe_read', ['full', 'readonly'], 'discoverable')],
       signals: [],
       limb: [],
-      audio: [],
-      finance: [tool('cat_cafe_desktop', ['full', 'desktop:fable-phase0', 'desktop:cloud-pro-phase0'], 'discoverable')],
+      audio: [tool('cat_cafe_desktop', ['full', 'desktop:fable-phase0', 'desktop:cloud-pro-phase0'], 'discoverable')],
     });
 
     assert.deepEqual(

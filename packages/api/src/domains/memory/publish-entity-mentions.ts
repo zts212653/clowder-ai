@@ -59,12 +59,19 @@ async function publishWithCheckpoints(
       ...input,
     });
     if (!projection.changed) return;
-    const currentRevision = () =>
-      (db.prepare('SELECT revision FROM memory_source_revision WHERE id=1').get() as { revision: number }).revision;
+    const expectedRevision = projection.sourceRevision;
     const assertCurrent = () => {
-      if (currentRevision() !== projection.sourceRevision)
-        throw new EntityMentionProjectionConflictError(
-          'Entity mention source revision changed during projection; retry against current truth',
+      const { revision: actualRevision } = db
+        .prepare('SELECT revision FROM memory_source_revision WHERE id=1')
+        .get() as {
+        revision: number;
+      };
+      if (actualRevision !== expectedRevision)
+        throw Object.assign(
+          new EntityMentionProjectionConflictError(
+            `Entity mention source revision changed during projection; retry against current truth (expectedRevision=${expectedRevision}, actualRevision=${actualRevision})`,
+          ),
+          { expectedRevision, actualRevision },
         );
     };
     assertCurrent();
