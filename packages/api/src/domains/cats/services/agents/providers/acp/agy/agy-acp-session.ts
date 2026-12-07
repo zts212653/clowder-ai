@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import type { AgyProfileConfig, NativeSessionBinding } from '@cat-cafe/shared';
 import type { AgentServiceOptions } from '../../../../types.js';
+import { compileAgyAcpRoleInstructions } from '../../../session-contract/agy-acp-role-instructions.js';
 import { preflightAgyNativeWorkspace } from '../../agy-native/agy-native-policy.js';
 import { assertSafeAgyAccountEnv } from '../../agy-native/launch/agy-native-launch-env.js';
 import {
@@ -71,30 +72,6 @@ export function assertAgyAcpWorkspaceAdmission(input: {
   ) {
     throw new Error('AGY ACP workspace requires operator admission');
   }
-}
-
-function compileAgyAcpRoleInstructions(
-  catId: string,
-  options: AgentServiceOptions | undefined,
-  compile = compileL0ViaSubprocess,
-) {
-  return compile({
-    frozenInput: options?.frozenL0Input,
-    requireFrozenInput: true,
-    catId,
-    userId: options?.callbackEnv?.CAT_CAFE_USER_ID ?? options?.auditContext?.userId,
-    projection: 'owner',
-  });
-}
-
-export function agyAcpMemberPreparation(catId: string) {
-  return {
-    async resolveInstructions(options: AgentServiceOptions) {
-      return options.registeredAcpLaunch?.agyProfile
-        ? compileAgyAcpRoleInstructions(catId, options)
-        : (options.systemPrompt ?? '');
-    },
-  };
 }
 
 /** Provider-specific session inputs; SessionChain remains the sole durable binding owner. */

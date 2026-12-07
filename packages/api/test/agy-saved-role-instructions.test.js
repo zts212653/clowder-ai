@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { freezeL0Input, L0_COMPILER_VERSION } from '@cat-cafe/shared/l0-input';
-import * as agySession from '../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-session.js';
 import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { agyAcpMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import { buildStaticIdentity } from '../dist/domains/cats/services/context/SystemPromptBuilder.js';
 import { openSavedAgySession } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-agy-acp-grant.js';
 
@@ -79,7 +79,7 @@ test('saved AGY ACP uses the admitted owner L0 through the session bridge and re
     },
   };
   const facts = { catId, model, cwd: work, config };
-  const preparation = agySession.agyAcpMemberPreparation?.(catId);
+  const preparation = agyAcpMemberPreparation(catId);
   const bridge = new AgentSessionBridgeService({
     catId,
     passHostOptions: true,
