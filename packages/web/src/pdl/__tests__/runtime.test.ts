@@ -9131,6 +9131,8 @@ describe('W2 handler coverage', () => {
       w.eval('A.download(window.__downloadArgs)');
       expect(download).toHaveBeenCalledWith('second.wav', { url: source });
       w.eval("A.close({path:'s.menu'})");
+      await vi.waitFor(() => expect(w.eval("PACK_LIST.some((pack) => pack.id === 'test-overlay')")).toBe(true));
+      await w.__settled();
       const render = vi.fn(w.eval('render'));
       w.__menuRender = render;
       w.eval('render=__menuRender');
@@ -10085,8 +10087,12 @@ it.each([
   };
   const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
     const get = port.get;
-    port.get = (url, params) =>
-      url === '/api/config/console-themes' ? Promise.resolve({ themes: themes ? saved : null }) : get(url, params);
+    port.get = (url, params) => {
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: themes ? saved : null });
+      if (url === '/api/console-themes/packages/v2')
+        return Promise.reject(Object.assign(new Error('Theme package not found'), { status: 404 }));
+      return get(url, params);
+    };
   });
   try {
     expect(w.eval('PDL_THEME.name')).toBe("Yuki's Nest");
