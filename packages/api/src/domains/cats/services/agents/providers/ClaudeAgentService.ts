@@ -162,14 +162,24 @@ function isInvalidThinkingSignatureMessage(message: string | undefined): boolean
 }
 
 /**
- * clowder-ai#1063: Claude CLI `--resume` requires a standard UUID session ID.
- * Cross-provider or synthetic IDs (e.g. `catagent-<ts>-<rand>`) make `claude`
- * reject the invocation immediately, so guard before forwarding `--resume`.
+ * clowder-ai#1063: Claude CLI `--resume` (both `-p` and `--bg` carriers) requires
+ * a standard UUID session ID. Cross-provider or synthetic IDs (e.g. `catagent-<ts>-<rand>`
+ * or 8-hex daemon shortIds) make `claude` reject the invocation immediately, so guard
+ * at the Claude adapter launch boundary before forwarding `--resume`.
+ * (Retire with the Host-side Claude adapter when the adapter finishes migrating out of Host.)
  */
 const CLAUDE_RESUME_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isValidClaudeResumeSessionId(sessionId: string | undefined): sessionId is string {
   return typeof sessionId === 'string' && CLAUDE_RESUME_UUID_RE.test(sessionId);
+}
+
+export type InvalidClaudeResumeSessionIdKind = 'whitespace_wrapped_uuid' | 'synthetic_catagent' | 'non_uuid';
+
+export function classifyInvalidClaudeResumeSessionId(sessionId: string): InvalidClaudeResumeSessionIdKind {
+  if (CLAUDE_RESUME_UUID_RE.test(sessionId.trim())) return 'whitespace_wrapped_uuid';
+  if (/^catagent-/i.test(sessionId)) return 'synthetic_catagent';
+  return 'non_uuid';
 }
 
 function formatThinkingSignatureRescueError(sessionId: string | undefined): string {
@@ -596,7 +606,7 @@ export class ClaudeAgentService implements AgentService {
         args.push('--resume', options.sessionId);
       } else {
         log.warn(
-          { catId: this.catId, sessionId: options.sessionId },
+          { catId: this.catId, invalidSessionIdKind: classifyInvalidClaudeResumeSessionId(options.sessionId) },
           'Skipping --resume for non-UUID sessionId; starting fresh Claude session',
         );
       }

@@ -60,6 +60,7 @@ import {
 import {
   ANTHROPIC_PROFILE_MODE_KEY,
   buildClaudeEnvOverrides,
+  isValidClaudeResumeSessionId,
   resolveClaudeEffortLevel,
   resolveClaudeModelSelection,
   resolveDefaultClaudeMcpServerPath,
@@ -72,11 +73,6 @@ import { writeInvocationMcpConfigFile } from './session-credential-file.js';
 import { TranscriptTailer } from './TranscriptTailer.js';
 
 const SHORT_ID_PATTERN = /backgrounded\s*·\s*([a-f0-9]{8})/;
-
-// F198 Bug #3: `claude --bg --resume <id>` requires a full conversation UUID —
-// the 8-hex daemon shortId (or any non-UUID) makes the resumed daemon error
-// out. Guard sessionId before forwarding it as --resume.
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const log = createModuleLogger('claude-bg-carrier');
 
@@ -408,7 +404,7 @@ export class ClaudeBgCarrierService implements AgentService {
       // record's latestResumeSessionId. Spike 2026-06-03 (3-turn real run):
       // `claude --bg --resume <uuid>` restores history with NO replay/cross-talk.
       // Guard non-UUID ids (e.g. the 8-hex daemon shortId) — the daemon rejects them.
-      if (options?.sessionId && UUID_PATTERN.test(options.sessionId)) {
+      if (isValidClaudeResumeSessionId(options?.sessionId)) {
         args.push('--resume', options.sessionId);
       }
       // #840: write the append-system-prompt payload (pack blocks + briefing) to
