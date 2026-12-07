@@ -4,7 +4,7 @@ import type {
   PluginManagerUninstallRequest,
 } from '@cat-cafe/shared';
 import multipart from '@fastify/multipart';
-import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { type EventAuditLog, getEventAuditLog } from '../domains/cats/services/orchestration/EventAuditLog.js';
 import type { PluginRuntimeCarrierRouter } from '../domains/plugin/carrier/runtime-carrier.js';
@@ -13,7 +13,6 @@ import {
   type PluginManagerPackageAssetPort,
   type PluginManagerPackageDocumentationPort,
   type PluginManagerService,
-  PluginManagerServiceError,
 } from '../domains/plugin/index.js';
 import { PluginAddressError } from '../domains/plugin/manager/addressing/plugin-addressed-targets.js';
 import type { PluginManagerBindings } from '../domains/plugin/manager/plugin-manager-bindings.js';
@@ -21,12 +20,7 @@ import { MAX_PLUGIN_PACKAGE_BYTES } from '../domains/plugin/official-package-arc
 import { PluginSharedExtensionError } from '../domains/plugin/shared-extension/plugin-shared-extension.js';
 import { type CallbackAuthRegistry, registerCallbackAuthHook } from './callback-auth-prehandler.js';
 import type { getDeletedCallbackThreadGuard } from './callback-scope-helpers.js';
-import {
-  pluginAccessError,
-  requirePluginOwnerLocalAccess,
-  requirePluginReadAccess,
-  requirePluginWriteAccess,
-} from './plugin-access-guards.js';
+import { pluginAccessError, requirePluginReadAccess, requirePluginWriteAccess } from './plugin-access-guards.js';
 import { captureDirectToolCaller } from './plugin-direct-tool-caller.js';
 import { registerPluginManagerConfigurationRoute } from './plugin-manager-configuration-route.js';
 import { registerPluginManagerReadRoutes } from './plugin-manager-read-routes.js';
@@ -76,115 +70,13 @@ export interface PluginManagerRouteOptions {
   readonly auditLog?: Pick<EventAuditLog, 'append'>;
   readonly callbackRegistry?: CallbackAuthRegistry & { verifyLatest?: CallbackAuthRegistry['verify'] };
   readonly threadStore?: Parameters<typeof getDeletedCallbackThreadGuard>[0];
-  readonly installedMigration?: {
-    applies(pluginId: string): boolean;
-    needsMigration(pluginId: string, ownerUserId: string): Promise<boolean>;
-    ensure(input: {
-      readonly pluginId: string;
-      readonly pluginInstanceId: string;
-      readonly packageDigest: string;
-      readonly ownerUserId: string;
-      readonly requestId: string;
-      readonly signal: AbortSignal;
-      readonly assertCurrent: () => void;
-    }): Promise<unknown>;
-    afterEnable?(input: {
-      readonly pluginId: string;
-      readonly pluginInstanceId: string;
-      readonly packageDigest: string;
-      readonly ownerUserId: string;
-      readonly requestId: string;
-      readonly signal: AbortSignal;
-      readonly assertCurrent: () => void;
-    }): Promise<void>;
-  };
 }
 
 function sendManagerError(reply: FastifyReply, error: unknown) {
   if (error instanceof PluginSharedExtensionError) {
     return reply.status(error.statusCode).send({ error: error.message, code: error.code });
   }
-  const migrationCode = error instanceof Error && /^dot_[a-z0-9_]{1,80}$/.test(error.message) ? error.message : null;
-  if (migrationCode) {
-    const upstream =
-      migrationCode === 'dot_migration_receipt_invalid' || migrationCode === 'dot_migration_receipt_mismatch';
-    return reply.status(upstream ? 502 : 409).send({ error: 'Dot legacy migration failed', code: migrationCode });
-  }
   return sendBaseManagerError(reply, error);
-}
-
-async function ensureInstalledMigration(
-  options: PluginManagerRouteOptions,
-  request: FastifyRequest,
-  reply: FastifyReply,
-  ownerUserId: string,
-  installed: { readonly pluginId: string; readonly pluginInstanceId: string | null },
-  phase: 'prepare' | 'enabled' = 'prepare',
-): Promise<void> {
-  if (
-    !options.installedMigration ||
-    !options.installedMigration.applies(installed.pluginId) ||
-    installed.pluginInstanceId === null
-  )
-    return;
-  const migrate = phase === 'enabled' ? options.installedMigration.afterEnable : options.installedMigration.ensure;
-  if (!migrate) return;
-  const owner = requirePluginOwnerLocalAccess(request, 'write');
-  if ('error' in owner || owner.operator !== ownerUserId) throw new Error('dot_migration_owner_required');
-  const current = (await options.manager.get(installed.pluginId)).plugin;
-  if (current.packageDigest === null) return;
-  const lifetime = new AbortController();
-  const abort = () => lifetime.abort();
-  request.raw.once('aborted', abort);
-  reply.raw.once('close', abort);
-  if (request.raw.aborted || reply.raw.destroyed) abort();
-  try {
-    await migrate.call(options.installedMigration, {
-      pluginId: installed.pluginId,
-      pluginInstanceId: installed.pluginInstanceId,
-      packageDigest: current.packageDigest,
-      ownerUserId: owner.operator,
-      requestId: request.id,
-      signal: lifetime.signal,
-      assertCurrent: () => {
-        if (lifetime.signal.aborted) throw new Error('dot_migration_request_expired');
-        request.assertSessionCurrent?.();
-        const latest = requirePluginOwnerLocalAccess(request, 'write');
-        if ('error' in latest || latest.operator !== owner.operator) throw new Error('dot_migration_request_expired');
-      },
-    });
-  } finally {
-    abort();
-    request.raw.off('aborted', abort);
-    reply.raw.off('close', abort);
-  }
-}
-
-async function prepareDormantMigrationReplacement(
-  options: PluginManagerRouteOptions,
-  request: FastifyRequest,
-  ownerUserId: string,
-  pluginId: string,
-  expectedRevision?: number,
-): Promise<number | undefined> {
-  if (!options.installedMigration || !(await options.installedMigration.needsMigration(pluginId, ownerUserId))) {
-    return expectedRevision;
-  }
-  const owner = requirePluginOwnerLocalAccess(request, 'write');
-  if ('error' in owner || owner.operator !== ownerUserId) throw new Error('dot_migration_owner_required');
-  const current = (await options.manager.get(pluginId)).plugin;
-  if (current.artifact !== 'installed' || current.pluginInstanceId === null) return expectedRevision;
-  if (current.lifecycleRevision === null) throw new Error('dot_migration_binding_changed');
-  if (expectedRevision !== undefined && current.lifecycleRevision !== expectedRevision) {
-    throw new PluginManagerServiceError('STALE_REVISION', 'Plugin state changed; refresh before updating');
-  }
-  if (current.intent !== 'enabled') return current.lifecycleRevision;
-  await options.manager.setEnabled(pluginId, { enabled: false, expectedRevision: current.lifecycleRevision });
-  const dormant = (await options.manager.get(pluginId)).plugin;
-  if (dormant.lifecycleRevision === null || dormant.intent !== 'disabled') {
-    throw new Error('dot_migration_binding_changed');
-  }
-  return dormant.lifecycleRevision;
 }
 
 export function registerPluginManagerRoutes(app: FastifyInstance, options: PluginManagerRouteOptions): void {
@@ -351,16 +243,7 @@ export function registerPluginManagerRoutes(app: FastifyInstance, options: Plugi
       return reply.status(503).send({ error: 'Plugin audit log is unavailable', code: 'AUDIT_UNAVAILABLE' });
     }
     try {
-      const migration = options.installedMigration;
-      const result =
-        migration && installRequest.source.kind === 'catalog'
-          ? await options.manager.install(installRequest, async (pluginId) => {
-              if (migration.applies(pluginId)) {
-                await prepareDormantMigrationReplacement(options, request, access.operator, pluginId);
-              }
-            })
-          : await options.manager.install(installRequest);
-      await ensureInstalledMigration(options, request, reply, access.operator, result);
+      const result = await options.manager.install(installRequest);
       return reply.status(201).send(result);
     } catch (error) {
       warnPluginPackageFailure(
@@ -398,19 +281,7 @@ export function registerPluginManagerRoutes(app: FastifyInstance, options: Plugi
       return reply.status(503).send({ error: 'Plugin audit log is unavailable', code: 'AUDIT_UNAVAILABLE' });
     }
     try {
-      const expectedRevision = await prepareDormantMigrationReplacement(
-        options,
-        request,
-        access.operator,
-        parsedId.data,
-        parsed.data.expectedRevision,
-      );
-      const result = await options.manager.update(parsedId.data, {
-        ...parsed.data,
-        expectedRevision: expectedRevision ?? parsed.data.expectedRevision,
-      });
-      await ensureInstalledMigration(options, request, reply, access.operator, result);
-      return result;
+      return await options.manager.update(parsedId.data, parsed.data);
     } catch (error) {
       warnPluginPackageFailure(request, { operation: 'update', pluginId: parsedId.data }, error);
       return sendManagerError(reply, error);
@@ -437,18 +308,7 @@ export function registerPluginManagerRoutes(app: FastifyInstance, options: Plugi
         return reply.status(503).send({ error: 'Plugin audit log is unavailable', code: 'AUDIT_UNAVAILABLE' });
       }
       try {
-        if (mutation.enabled && options.installedMigration?.applies(parsedId.data)) {
-          const current = (await options.manager.get(parsedId.data)).plugin;
-          await ensureInstalledMigration(options, request, reply, access.operator, {
-            pluginId: parsedId.data,
-            pluginInstanceId: current.pluginInstanceId,
-          });
-        }
-        const result = await options.manager.setEnabled(parsedId.data, mutation);
-        if (mutation.enabled) {
-          await ensureInstalledMigration(options, request, reply, access.operator, result, 'enabled');
-        }
-        return result;
+        return await options.manager.setEnabled(parsedId.data, mutation);
       } catch (error) {
         return sendManagerError(reply, error);
       }
@@ -523,7 +383,6 @@ export const pluginManagerUploadRoutes: FastifyPluginAsync<PluginManagerRouteOpt
       const installed = await installPluginUpload(bytes, options.manager, () =>
         appendMutationAudit(auditLog, { operator: access.operator, operation: 'install', sourceKind: 'local-archive' }),
       );
-      await ensureInstalledMigration(options, request, reply, access.operator, installed);
       return reply.status(201).send(installed);
     } catch (error) {
       warnPluginPackageFailure(request, { operation: 'install', sourceKind: 'local-archive' }, error);

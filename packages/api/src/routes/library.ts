@@ -4,7 +4,6 @@ import { isValidRecentSince } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { ToolEventLog } from '../domains/cats/services/tool-usage/ToolEventLog.js';
 import { BindingDryRun } from '../domains/memory/BindingDryRun.js';
-import type { CollectionEmbedDeps } from '../domains/memory/CollectionIndexBuilder.js';
 import { CollectionIndexBuilder } from '../domains/memory/CollectionIndexBuilder.js';
 import { CollectionReadModel } from '../domains/memory/CollectionReadModel.js';
 import type {
@@ -14,8 +13,12 @@ import type {
   CollectionStatus,
 } from '../domains/memory/collection-types.js';
 import { COLLECTION_SENSITIVITY_ORDER, validateManifestInput } from '../domains/memory/collection-types.js';
-import { prepareCollectionVectorBinding } from '../domains/memory/collection-vector-binding.js';
 import {
+  captureCollectionRebuildStatus,
+  prepareCollectionVectorBinding,
+} from '../domains/memory/collection-vector-binding.js';
+import {
+  isExternalCollection,
   resolveCollectionStorePath,
   saveExternalCollection,
   updateExternalCollection,
@@ -337,18 +340,22 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
       prepared = await prepareCollectionVectorBinding(store, resolveEmbeddingService, resolveEmbedMode);
       return prepared?.deps;
     };
-    if (store instanceof SqliteEvidenceStore) store.setEmbedDeps(undefined);
+    const sqliteStore = store instanceof SqliteEvidenceStore ? store : undefined;
+    const finishRebuildStatus = captureCollectionRebuildStatus(sqliteStore, manifest.status);
+    sqliteStore?.setEmbedDeps(undefined);
     setCollectionStatusBestEffort(opts.catalog, manifest.id, 'indexing');
     try {
-      const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, prepareVectors);
+      const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, prepareVectors, {
+        perDocumentSecretRejection: isExternalCollection(manifest, opts.dataDir),
+      });
       const result = await builder.rebuild({ force });
-      const published = !result.blocked && prepared?.publish();
-      const finalStatus = result.blocked ? 'blocked' : vectorAttempted && !published ? 'stale' : 'active';
+      const published = !result.blocked && prepared?.publish() === true;
+      const finalStatus = finishRebuildStatus(result, { attempted: vectorAttempted, published });
       setCollectionStatusBestEffort(opts.catalog, manifest.id, finalStatus);
       persistCollectionStatusBestEffort(opts.dataDir, manifest.id, finalStatus);
       return result;
     } catch (error) {
-      if (store instanceof SqliteEvidenceStore) store.setEmbedDeps(undefined);
+      sqliteStore?.setEmbedDeps(undefined);
       setCollectionStatusBestEffort(opts.catalog, manifest.id, 'blocked');
       persistCollectionStatusBestEffort(opts.dataDir, manifest.id, 'blocked');
       throw error;
@@ -529,7 +536,10 @@ export const libraryRoutes: FastifyPluginAsync<LibraryRoutesOptions> = async (ap
         } else if (store) {
           const manifest = opts.catalog.get(collectionId)!;
           const scanner = resolveCollectionScanner(manifest);
-          await new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner).rebuild({ force: true });
+          const builder = new CollectionIndexBuilder(store as SqliteEvidenceStore, manifest, scanner, undefined, {
+            perDocumentSecretRejection: isExternalCollection(manifest, opts.dataDir),
+          });
+          await builder.rebuild({ force: true });
           reindexTriggered = true;
         }
       } catch {

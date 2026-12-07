@@ -351,6 +351,7 @@ export interface MaterializeResult {
   anchor: string;
   committed: boolean;
   reindexed: boolean;
+  reindexError?: string;
 }
 
 export interface CollectionGroup {
@@ -429,6 +430,15 @@ export interface ThreadIndexRefreshOptions {
   onProgress?: RebuildProgressCallback;
 }
 
+export interface IncrementalUpdateResult {
+  indexedPaths: string[];
+  declinedPaths: string[];
+}
+
+export interface MaterializeIndexBuilder {
+  incrementalUpdate(changedPaths: string[]): Promise<IncrementalUpdateResult> | Promise<void>;
+}
+
 export interface IIndexBuilder {
   rebuild(options?: {
     force?: boolean;
@@ -460,7 +470,7 @@ export interface IMarkerQueue {
 
 export interface MaterializeOptions {
   targetRoot?: string;
-  indexBuilder?: Pick<IIndexBuilder, 'incrementalUpdate'> | null;
+  indexBuilder?: MaterializeIndexBuilder | null;
   /**
    * Opt-in: git-commit the materialized .md (default off). Auto-committing onto
    * the current branch (e.g. runtime/main-sync) silently diverges it and breaks

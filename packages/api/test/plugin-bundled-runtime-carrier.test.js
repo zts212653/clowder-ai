@@ -1,27 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHATGPT_DOT_PLUGIN_MANIFEST } from '../dist/domains/plugin/chatgpt-dot-manifest.js';
+import { validateManifest } from '@clowder-ai/plugin-contract';
 
 import {
   BundledPluginRuntimeCarrier,
   HostInventoryControlPlane,
   MemoryPluginInventoryStore,
-  OFFICIAL_PLUGIN_CATALOG,
 } from '../dist/domains/plugin/index.js';
 
+const builtinManifest = validateManifest({
+  pluginId: 'fixture.builtin-runtime',
+  version: '1.0.0',
+  contractVersion: '0.3.3-candidate.1',
+  name: 'Builtin runtime fixture',
+  features: [{ id: 'fixture', name: 'Fixture', resources: [], capabilities: [] }],
+  runtime: { transport: 'builtin', entrypoint: 'dist/plugin-entrypoint.js' },
+});
+if (!builtinManifest.valid) throw new Error('invalid builtin fixture manifest');
+const BUILTIN_MANIFEST = builtinManifest.manifest;
+const BUILTIN_DIGEST = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
+
 test('bundled carrier starts and stops the bundled Connector without external process authority', async () => {
-  const entry = OFFICIAL_PLUGIN_CATALOG.find((candidate) => candidate.catalogId === 'chatgpt-dot');
-  assert.ok(entry);
   const store = new MemoryPluginInventoryStore();
   const inventory = new HostInventoryControlPlane(store, {
     createInstanceId: () => 'pi_collective_connector',
     now: () => 30_000,
   });
   const installed = await inventory.installPackage({
-    manifest: CHATGPT_DOT_PLUGIN_MANIFEST,
-    computedPackageDigest: entry.packageDigest,
-    expectedPackageDigest: entry.packageDigest,
-    packagePluginId: entry.pluginId,
+    manifest: BUILTIN_MANIFEST,
+    computedPackageDigest: BUILTIN_DIGEST,
+    expectedPackageDigest: BUILTIN_DIGEST,
+    packagePluginId: BUILTIN_MANIFEST.pluginId,
     signalSchemas: {},
   });
   await store.transaction((transaction) => {
@@ -35,7 +44,7 @@ test('bundled carrier starts and stops the bundled Connector without external pr
 
   const calls = [];
   const runtime = {
-    claims: (packageRecord) => packageRecord.manifest.pluginId === entry.pluginId,
+    claims: (packageRecord) => packageRecord.manifest.pluginId === BUILTIN_MANIFEST.pluginId,
     async start(pluginInstanceId) {
       calls.push(['builtin-start', pluginInstanceId]);
     },
@@ -60,7 +69,7 @@ test('bundled carrier starts and stops the bundled Connector without external pr
       instance: snapshot.instances[0],
       packageRecord: {
         ...snapshot.packages[0],
-        manifest: { ...CHATGPT_DOT_PLUGIN_MANIFEST, pluginId: 'official.other-package' },
+        manifest: { ...BUILTIN_MANIFEST, pluginId: 'official.other-package' },
       },
     }),
     false,
