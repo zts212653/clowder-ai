@@ -307,15 +307,15 @@
     {
       "packageName": "@clowder-ai/agent-opencode",
       "pluginId": "official.agent-opencode",
-      "version": "0.2.0-alpha.2",
-      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.2.tgz",
-      "sha256": "656b5ff8af95cdb022ed115a80a9605b222362a9abd8ac7a3b20c9c42bcef511",
-      "sri": "sha512-7AKsAjUEm/zL1IHJY1e1V/ZcxXYVIs2ISUdSt8vfQnuURa/ZUIGjh1c44fgSOdn700QvuJLnQX29SzzDTGHkEA==",
-      "contentSri": "sha512-3z3SEE5pwSgP4KBPdtC6RAUcrrArO+/O/RUE3F/cQ7FU2y9bvhcJOmqYlPEmdqlIu/ZLl4bO4ci9SVuVVOAUVQ==",
-      "size": 7313,
+      "version": "0.2.0-alpha.3",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.3.tgz",
+      "sha256": "5d54f9f775ec7856f8df881fc78ea88ca25d3f29fcdaeeb5ca6922fa08944ecd",
+      "sri": "sha512-vz1gl0GyUjzRF0We9HY7eYLeQH+ji88S4ntARQmN+IM50fMEKjrmKN0yHFYnb0yi2rE+q0ptnlLI+vxN5Ib7NA==",
+      "contentSri": "sha512-ceDrj+tCw1c3BVZu82zSXLaJ7PkB7KKEvLXY4kgX26cuK4WEXcDligv6tKmmaWNBBW1n4QsSxbNAZTrzSZ8xzw==",
+      "size": 7395,
       "manifest": {
         "pluginId": "official.agent-opencode",
-        "version": "0.2.0-alpha.2",
+        "version": "0.2.0-alpha.3",
         "contractVersion": "0.4.0-candidate.2",
         "name": "OpenCode",
         "description": {
