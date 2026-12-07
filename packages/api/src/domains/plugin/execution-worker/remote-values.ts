@@ -4,7 +4,7 @@ import { isMainThread } from 'node:worker_threads';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError, type ExternalPluginRuntimeErrorCode } from '../external-runtime/types.js';
 import { PluginExecutionWorkerError, type RemoteValue, RetainedRemoteValue, TeardownRemoteValue } from './protocol.js';
-import { ResponseLifetime, retainResponseIterator } from './response-lifetime.js';
+import { ownResponseIterator, ResponseLifetime } from './response-lifetime.js';
 
 type Callable = (...args: unknown[]) => unknown;
 interface FunctionEntry {
@@ -159,27 +159,9 @@ export class RemoteValues {
   }
 
   #encodeIterator(value: AsyncIterable<unknown>, scopeId: string, lifetime?: ResponseLifetime): RemoteValue {
-    const scope = this.#scope(scopeId);
-    const source = retainResponseIterator(value[Symbol.asyncIterator](), () => scope.cleanups.delete(dispose));
-    const iterator = lifetime ? lifetime.iterator(source) : source;
-    let returning: Promise<{ done: true }> | undefined;
-    const end = () => {
-      if (returning) return returning;
-      scope.cleanups.delete(dispose);
-      const pending = Promise.resolve().then(async () => {
-        await iterator.return?.();
-        return { done: true } as const;
-      });
-      returning = pending;
-      this.#iteratorReturns.add(pending);
-      const retire = () => this.#iteratorReturns.delete(pending);
-      void pending.then(retire, retire);
-      return pending;
-    };
-    const dispose = () => {
-      void end();
-    };
-    scope.cleanups.add(dispose);
+    const source = value[Symbol.asyncIterator]();
+    const { cleanups } = this.#scope(scopeId);
+    const { iterator, end } = ownResponseIterator(source, lifetime, cleanups, this.#iteratorReturns);
     return {
       kind: 'iterator',
       next: this.encode((...args: unknown[]) => iterator.next(...(args as [] | [unknown])), scopeId),

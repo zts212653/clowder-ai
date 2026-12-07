@@ -39,6 +39,36 @@ export function retainResponseIterator(
   };
 }
 
+/** The exporting scope owns a pull stream until the iterator or the scope ends. */
+export function ownResponseIterator(
+  source: AsyncIterator<unknown>,
+  lifetime: ResponseLifetime | undefined,
+  cleanups: Set<() => void>,
+  pendingReturns: Set<Promise<unknown>>,
+) {
+  const owned = retainResponseIterator(source, () => cleanups.delete(dispose));
+  const iterator = lifetime ? lifetime.iterator(owned) : owned;
+  let returning: Promise<{ done: true }> | undefined;
+  const end = () => {
+    if (returning) return returning;
+    cleanups.delete(dispose);
+    const pending = Promise.resolve().then(async () => {
+      await iterator.return?.();
+      return { done: true } as const;
+    });
+    returning = pending;
+    pendingReturns.add(pending);
+    const retire = () => pendingReturns.delete(pending);
+    void pending.then(retire, retire);
+    return pending;
+  };
+  const dispose = () => {
+    void end();
+  };
+  cleanups.add(dispose);
+  return { iterator, end };
+}
+
 /** Both codec directions own exactly the resources visited during response construction. */
 export class ResponseLifetime {
   readonly #readables = new Set<Readable>();
