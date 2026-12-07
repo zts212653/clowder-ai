@@ -299,7 +299,7 @@ jobs:
         if: steps.contract.outputs.mode == 'sharded'
         run: |
           mkdir -p "$RUNNER_TEMP/public-test-build"
-          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/finance/dist packages/mcp-server/dist packages/api/dist
+          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/mcp-server/dist packages/api/dist
       - name: Upload exact public-test build outputs
         id: build_artifact
         if: steps.contract.outputs.mode == 'sharded'
