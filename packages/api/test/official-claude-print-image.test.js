@@ -11,6 +11,7 @@ import sharp from 'sharp';
 import { areWin32DirectoriesAclPrivate } from '../dist/config/win32-fs-security.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { RemoteValues } from '../dist/domains/plugin/execution-worker/remote-values.js';
 import { saveUploadedImages } from '../dist/routes/image-upload.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
@@ -202,6 +203,32 @@ function processExists(pid) {
 
 async function until(check, deadline) {
   while (!(await check())) await delay(15, undefined, { signal: deadline });
+}
+
+for (const endFirst of [false, true]) {
+  test(`returns a Host iterator between Worker pulls when ${endFirst ? 'its scope ends' : 'its port closes'}`, async () => {
+    const remote = new RemoteValues({});
+    let disposed = 0;
+    const source = (async function* () {
+      try {
+        yield 'native frame';
+      } finally {
+        await delay(1);
+        disposed++;
+      }
+    })();
+    const { value } = remote.encodeResponse(source, 'turn', () => remote.end('turn'));
+    assert.deepEqual(await remote.invoke(value.next.id, []), { value: 'native frame', done: false });
+    if (endFirst) {
+      remote.end('turn');
+      remote.end('turn');
+    }
+    const closing = remote.close();
+    assert.equal(remote.close(), closing);
+    assert.equal(disposed, 0);
+    await closing;
+    assert.equal(disposed, 1);
+  });
 }
 
 test('disabling the official Claude worker drains the physical image reader before removing its copy', async (t) => {

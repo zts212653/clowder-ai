@@ -146,10 +146,10 @@ export class ModuleExecutionLease {
   }
   close(): Promise<void> {
     this.#closing ??= (async () => {
-      this.peer.close();
-      await this.release();
+      const [failures] = await Promise.all([this.peer.close(), this.release()]);
       this.#exitListeners.clear();
       this.#resolveCompletion(undefined);
+      if (failures.length) throw new AggregateError(failures, 'Host execution stream cleanup failed');
     })();
     return this.#closing;
   }

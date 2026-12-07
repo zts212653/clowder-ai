@@ -259,8 +259,8 @@ export class ExecutionRpcPeer {
     } else this.#post(reply);
   }
 
-  close(error = new PluginExecutionWorkerError('Execution lease closed')): void {
-    if (this.#closed) return;
+  close(error = new PluginExecutionWorkerError('Execution lease closed')): Promise<readonly unknown[]> {
+    if (this.#closed) return this.#values.close();
     this.#closed = error;
     Atomics.store(this.#synchronousState, 1, 1);
     Atomics.store(this.#synchronousState, 0, 2);
@@ -270,10 +270,11 @@ export class ExecutionRpcPeer {
     this.#pendingCounts.business = 0;
     this.#pendingCounts.teardown = 0;
     this.#contexts.clear();
-    this.#values.close();
+    const drained = this.#values.close();
     this.port.close();
     for (const listener of this.#closeListeners) listener(error);
     this.#closeListeners.clear();
+    return drained;
   }
 
   #transportLost(error: Error): void {

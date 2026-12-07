@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { isMainThread } from 'node:worker_threads';
 import { ExternalPluginRuntimeError, type ExternalPluginRuntimeErrorCode } from '../external-runtime/types.js';
 import { PluginExecutionWorkerError, type RemoteValue, RetainedRemoteValue, TeardownRemoteValue } from './protocol.js';
-import { ResponseLifetime } from './response-lifetime.js';
+import { ResponseLifetime, retainResponseIterator } from './response-lifetime.js';
 
 type Callable = (...args: unknown[]) => unknown;
 interface FunctionEntry {
@@ -30,6 +30,8 @@ export class RemoteValues {
   readonly #signals = new Map<string, AbortController>();
   readonly #scopes = new Map<string, Scope>();
   readonly #readables = new Set<Readable>();
+  readonly #iteratorReturns = new Set<Promise<unknown>>();
+  #closing: Promise<readonly unknown[]> | undefined;
   readonly #finalizedErrors = new FinalizationRegistry<string>((id) => this.#errors.delete(id));
   readonly #remoteFunctions = new Map<string, WeakRef<Callable>>();
   readonly #finalizedFunctions = new FinalizationRegistry<string>((id) => {
@@ -75,7 +77,10 @@ export class RemoteValues {
     this.#scopes.delete(scopeId);
   }
 
-  close(): void {
+  close(): Promise<readonly unknown[]> {
+    if (this.#closing) return this.#closing;
+    const closing = Promise.withResolvers<readonly unknown[]>();
+    this.#closing = closing.promise;
     for (const stream of this.#readables) stream.destroy();
     this.#readables.clear();
     for (const id of [...this.#scopes.keys()]) this.end(id);
@@ -85,6 +90,10 @@ export class RemoteValues {
       controller.abort(new DOMException('Execution lease ended', 'AbortError'));
     this.#signals.clear();
     this.#remoteFunctions.clear();
+    void Promise.allSettled([...this.#iteratorReturns]).then((results) => {
+      closing.resolve(results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : [])));
+    });
+    return closing.promise;
   }
 
   encodeResponse(value: unknown, scopeId: string, retire: () => void): { value: RemoteValue; retained: boolean } {
@@ -149,18 +158,31 @@ export class RemoteValues {
   }
 
   #encodeIterator(value: AsyncIterable<unknown>, scopeId: string, lifetime?: ResponseLifetime): RemoteValue {
-    const source = value[Symbol.asyncIterator]();
+    const scope = this.#scope(scopeId);
+    const source = retainResponseIterator(value[Symbol.asyncIterator](), () => scope.cleanups.delete(dispose));
     const iterator = lifetime ? lifetime.iterator(source) : source;
+    let returning: Promise<{ done: true }> | undefined;
+    const end = () => {
+      if (returning) return returning;
+      scope.cleanups.delete(dispose);
+      const pending = Promise.resolve().then(async () => {
+        await iterator.return?.();
+        return { done: true } as const;
+      });
+      returning = pending;
+      this.#iteratorReturns.add(pending);
+      const retire = () => this.#iteratorReturns.delete(pending);
+      void pending.then(retire, retire);
+      return pending;
+    };
+    const dispose = () => {
+      void end();
+    };
+    scope.cleanups.add(dispose);
     return {
       kind: 'iterator',
       next: this.encode((...args: unknown[]) => iterator.next(...(args as [] | [unknown])), scopeId),
-      end: this.encode(
-        new TeardownRemoteValue(async () => {
-          await iterator.return?.();
-          return { done: true };
-        }),
-        scopeId,
-      ),
+      end: this.encode(new TeardownRemoteValue(end), scopeId),
     };
   }
 
