@@ -478,88 +478,6 @@ it('keeps the collection coordinate when a graph query has more than one possibl
   ).toMatchObject({ id: 'F900' });
 });
 
-it('keeps same-named external projects distinct and writes audit/import commands to the selected project', async () => {
-  const projects = ['one', 'two'].map((id) => ({
-    id,
-    name: 'Same name',
-    sourcePath: '/public-fixture/' + id,
-    backlogPath: 'docs/ROADMAP.md',
-    description: '',
-    userId: 'test-owner',
-    createdAt: 1,
-    updatedAt: 1,
-  }));
-  const writes: { path: string; body: unknown }[] = [];
-  let patterns = [
-      { id: 'lesson/two', category: 'methodology', title: 'Selected lesson', insight: 'Insight', evidence: 'Evidence' },
-    ],
-    rejectDelete = true;
-  const deletes: string[] = [];
-  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
-    const url = new URL(String(path), 'https://api.test');
-    if (init?.method === 'DELETE') {
-      deletes.push(url.pathname);
-      if (rejectDelete) return response({ error: 'delete_refused' }, 409);
-      patterns = [];
-      return response({ ok: true });
-    }
-    if (init?.method === 'POST') {
-      writes.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
-      return response({ imported: 1 });
-    }
-    if (url.pathname === '/api/external-projects') return response({ projects });
-    if (url.pathname === '/api/backlog/items') return response({ items: [] });
-    if (url.pathname === '/api/execution-digests') return response({ digests: [] });
-    if (url.pathname.endsWith('/frame')) return response({ error: 'not_found' }, 404);
-    if (url.pathname.endsWith('/intent-cards')) return response({ cards: [] });
-    if (url.pathname.endsWith('/resolutions')) return response({ resolutions: [] });
-    if (url.pathname.endsWith('/slices')) return response({ slices: [] });
-    if (url.pathname.endsWith('/reflux-patterns'))
-      return response({ patterns: url.pathname.includes('/two/') ? patterns : [] });
-    if (url.pathname.endsWith('/risk-summary')) return response({ signals: {}, totalCards: 0, cardsWithRisks: 0 });
-    throw new Error(String(path));
-  });
-  const state = { boardV: 'list', hbItem: null, hbView: 'sug', depScope: 'all', node: null, zoom: 1, pan: [0, 0] };
-  const { result } = renderHook(() =>
-    useOwnerProjection('board', useBoardBindings(fixtureData(), state, true), { ws: state }),
-  );
-  await act(() => result.current.action('boardBrowse', {}));
-  await waitFor(() => expect(result.current.project().hubPanel.projects).toHaveLength(2));
-  state.boardV = 'x:two';
-  await act(() => result.current.action('boardBrowse', {}));
-  await waitFor(() => expect(result.current.project().hubPanel.ext?.name).toBe('two'));
-  const values = {
-    sponsor: 'Owner',
-    motivation: 'Actual intent',
-    successMetric: 'Exact AC',
-    constraints: '',
-    currentWorkflow: 'Current',
-    provenanceMap: 'Source',
-  };
-  await act(() => result.current.action('boardFrameSave', { id: 'two', values: JSON.stringify(values) }));
-  await act(() => result.current.action('wsExtImport', { n: 'two' }));
-  expect(writes).toEqual([
-    { path: '/api/external-projects/two/frame', body: values },
-    { path: '/api/external-projects/two/import-backlog', body: {} },
-  ]);
-  expect(result.current.project().boardItems).toEqual([]);
-  Object.assign(state, { extSec: 'reflux' });
-  expect(result.current.project().hubPanel.ext.rows[0]).toMatchObject({ id: 'lesson/two', canDeleteReflux: true });
-  await act(async () => {
-    await expect(result.current.action('wsRefluxDelete', { projectId: 'two', id: 'lesson/two' })).rejects.toThrow(
-      'delete_refused',
-    );
-  });
-  expect(result.current.project().hubPanel.ext.rows).toHaveLength(1);
-  rejectDelete = false;
-  await act(() => result.current.action('wsRefluxDelete', { projectId: 'two', id: 'lesson/two' }));
-  expect(result.current.project().hubPanel.ext.rows).toEqual([]);
-  expect(deletes).toEqual([
-    '/api/external-projects/two/reflux-patterns/lesson%2Ftwo',
-    '/api/external-projects/two/reflux-patterns/lesson%2Ftwo',
-  ]);
-});
-
 it('opens published Markdown, PR, audio and binary content in the existing work VM', async () => {
   works = [
     {
@@ -1142,44 +1060,7 @@ it('aggregates the selected feature lanes into the same replay engine and return
   expect(JSON.stringify(result.current.project().theater.items)).toContain('Source pdl-test');
 });
 
-it('binds Mission Hub structured fields and writes clarification, slices, risk and claim commands to their real owners', async () => {
-  const project = {
-    id: 'project-owner',
-    name: 'Owner project',
-    sourcePath: '/fixture/project',
-    backlogPath: 'docs/ROADMAP.md',
-  };
-  const card = {
-    id: 'intent-owner',
-    projectId: project.id,
-    actor: 'Actor',
-    contextTrigger: 'Trigger',
-    goal: 'Goal',
-    objectState: 'State',
-    successSignal: 'Signal',
-    nonGoal: 'Non-goal',
-    sourceTag: 'Q',
-    sourceDetail: 'Source',
-    decisionOwner: 'Owner',
-    confidence: 2,
-    dependencyTags: [],
-    riskSignals: [],
-    originalText: 'Original',
-    triage: { clarity: 3, groundedness: 2, necessity: 1, coupling: 2, sizeBand: 'M' },
-  };
-  const slices = ['one', 'two', 'three'].map((id, order) => ({
-    id,
-    order,
-    projectId: project.id,
-    name: id,
-    sliceType: 'learning',
-    description: 'Description',
-    actor: 'Actor',
-    workflow: 'Workflow',
-    verifiableOutcome: 'Outcome',
-    cardIds: ['intent-owner'],
-    status: 'delivered',
-  }));
+it('opens only the self-claim board dialog and writes claim commands to the backlog owner', async () => {
   const item = {
     id: 'backlog-owner',
     title: '[F901] Owner item',
@@ -1193,167 +1074,35 @@ it('binds Mission Hub structured fields and writes clarification, slices, risk a
   };
   const writes: { path: string; method: string; body: unknown }[] = [];
   vi.mocked(apiFetch).mockImplementation(async (raw, init) => {
-    const url = new URL(String(raw), 'https://api.test'),
-      path = url.pathname;
+    const path = new URL(String(raw), 'https://api.test').pathname;
     if (init?.method && init.method !== 'GET') {
-      const body = JSON.parse(String(init.body));
-      writes.push({ path, method: init.method, body });
-      if (path.endsWith('/slices/reorder')) {
-        const a = slices.find((slice) => slice.id === body.id1)!,
-          b = slices.find((slice) => slice.id === body.id2)!;
-        [a.order, b.order] = [b.order, a.order];
-      }
-      return response(
-        path.endsWith('/detect-risks')
-          ? {
-              risks: [
-                {
-                  signal: 'hidden_dependencies',
-                  severity: 'high',
-                  evidence: 'Detected owner evidence',
-                  autoDetected: true,
-                },
-              ],
-            }
-          : { ok: true },
-      );
+      writes.push({ path, method: init.method, body: JSON.parse(String(init.body)) });
+      return response({ ok: true });
     }
-    if (path === '/api/external-projects') return response({ projects: [project] });
-    if (path === '/api/backlog/items') return response({ items: url.searchParams.has('projectId') ? [] : [item] });
-    if (path === '/api/backlog/feature-doc-detail') return response({ error: 'not_found' }, 404);
+    if (path === '/api/backlog/items') return response({ items: [item] });
     if (path === '/api/backlog/self-claim-policy') return response({ scopes: { codex: 'once' } });
-    if (path === '/api/threads') return response({ threads: [] });
-    if (path === '/api/execution-digests') return response({ digests: [] });
-    if (path.endsWith('/frame')) return response({ error: 'not_found' }, 404);
-    if (path.endsWith('/intent-cards')) return response({ cards: [card] });
-    if (path.endsWith('/resolutions'))
-      return response({
-        resolutions: [
-          { id: 'resolution-owner', status: 'open', question: 'Question', recommendation: 'Recommendation' },
-        ],
-      });
-    if (path.endsWith('/slices')) return response({ slices });
-    if (path.endsWith('/reflux-patterns')) return response({ patterns: [] });
-    if (path.endsWith('/risk-summary')) return response({ signals: {}, totalCards: 1, cardsWithRisks: 0 });
     throw new Error(String(raw));
   });
-  const state = {
-    boardV: 'x:project-owner',
-    hbItem: null,
-    hbView: 'sug',
-    depScope: 'all',
-    node: null,
-    zoom: 1,
-    pan: [0, 0],
-    extSec: 'intent',
-  };
+  const state = { boardV: 'list', hbItem: null, hbView: 'sug', depScope: 'all', node: null, zoom: 1, pan: [0, 0] };
   const { result } = renderHook(() =>
     useOwnerProjection('board', useBoardBindings(fixtureData(), state, true), { ws: state }),
   );
-  await act(() => result.current.action('boardBrowse', {}));
   await waitFor(() => expect(result.current.project().hubPanel.load).toBe(''));
-  await act(() => result.current.action('boardDialog', { kind: 'triage', projectId: project.id, cardId: card.id }));
-  expect(result.current.project().boardDialog?.args).toMatchObject({
-    kind: 'triage',
-    projectId: project.id,
-    cardId: card.id,
+  await act(async () => {
+    expect(
+      await result.current.action('boardDialog', { kind: 'triage', projectId: 'retired', cardId: 'retired' }),
+    ).toBe(false);
   });
-  expect(result.current.data.external.detail!.cards[0].triage).toMatchObject({ groundedness: 2 });
-  await act(() => result.current.action('boardDialog', { kind: 'slice', projectId: project.id, id: 'one' }));
-  expect(result.current.data.external.detail!.slices[0]).toMatchObject({ id: 'one', status: 'delivered' });
-  const intent = {
-    actor: 'New actor',
-    contextTrigger: 'New trigger',
-    goal: 'New goal',
-    objectState: 'New state',
-    successSignal: 'New signal',
-    nonGoal: 'New non-goal',
-    sourceTag: 'R',
-    sourceDetail: 'Original evidence',
-    decisionOwner: 'Lang',
-    confidence: 3,
-    originalText: 'Original request',
-  };
-  const triage = { clarity: 3, groundedness: 2, necessity: 1, coupling: 2, sizeBand: 'M' };
-  const reflux = { category: 'methodology', title: 'Lesson', insight: 'Insight', evidence: 'Evidence' };
-  for (const [name, body] of [
-    ['wsIntentSave', intent],
-    ['wsTriageSave', triage],
-    ['wsRefluxSave', reflux],
-  ] as const)
-    await act(() =>
-      result.current.action(name, { projectId: project.id, cardId: card.id, body: JSON.stringify(body) }),
-    );
-  for (const op of ['answer', 'escalate'])
-    await act(() =>
-      result.current.action('wsClarifySave', {
-        projectId: project.id,
-        id: 'resolution-owner',
-        body: JSON.stringify({ op, answer: 'Actual answer' }),
-      }),
-    );
-  const slice = {
-    name: 'Edited',
-    description: 'Description',
-    actor: 'Actor',
-    workflow: 'Workflow',
-    verifiableOutcome: 'Outcome',
-    cardIds: 'intent-owner, second',
-    sliceType: 'hardening',
-    status: 'validated',
-  };
-  await act(() =>
-    result.current.action('wsSliceSave', { projectId: project.id, id: 'one', body: JSON.stringify(slice) }),
-  );
-  await act(() =>
-    result.current.action('hubSliceOrder', { projectId: project.id, keys: JSON.stringify(['three', 'one', 'two']) }),
-  );
-  state.extSec = 'risk';
-  await act(() => result.current.action('wsRiskDetect', { projectId: project.id, cardId: card.id }));
-  expect(result.current.project().hubPanel.ext?.rows[0]).toMatchObject({
-    risk: 'hidden_dependencies',
-    sub: 'Detected owner evidence',
-    severity: 'high',
-  });
+  expect(result.current.project().boardDialog).toBeNull();
   await act(() => result.current.action('boardDialog', { kind: 'hbSelfClaim', k: item.id }));
   expect(result.current.project().boardDialog).toMatchObject({
     scopes: { codex: 'once' },
     args: { kind: 'hbSelfClaim', k: item.id },
   });
-  expect(result.current.project().boardDialog?.args.k).toBe(item.id);
   const claim = { catId: 'codex', why: 'Owner why', plan: 'Owner plan', requestedPhase: 'research' };
   await act(() => result.current.action('hbSelfClaim', { id: item.id, body: JSON.stringify(claim) }));
   await act(() => result.current.action('hbReclaim', { id: item.id }));
   expect(writes).toEqual([
-    { path: '/api/external-projects/project-owner/intent-cards', method: 'POST', body: intent },
-    { path: '/api/external-projects/project-owner/intent-cards/intent-owner/triage', method: 'POST', body: triage },
-    { path: '/api/external-projects/project-owner/reflux-patterns', method: 'POST', body: reflux },
-    {
-      path: '/api/external-projects/project-owner/resolutions/resolution-owner/answer',
-      method: 'PATCH',
-      body: { answer: 'Actual answer' },
-    },
-    { path: '/api/external-projects/project-owner/resolutions/resolution-owner/escalate', method: 'PATCH', body: {} },
-    {
-      path: '/api/external-projects/project-owner/slices/one',
-      method: 'PATCH',
-      body: {
-        name: 'Edited',
-        description: 'Description',
-        actor: 'Actor',
-        workflow: 'Workflow',
-        verifiableOutcome: 'Outcome',
-        cardIds: ['intent-owner', 'second'],
-        status: 'validated',
-      },
-    },
-    {
-      path: '/api/external-projects/project-owner/slices/reorder',
-      method: 'PATCH',
-      body: { id1: 'one', id2: 'three' },
-    },
-    { path: '/api/external-projects/project-owner/slices/reorder', method: 'PATCH', body: { id1: 'two', id2: 'one' } },
-    { path: '/api/external-projects/project-owner/intent-cards/intent-owner/detect-risks', method: 'POST', body: {} },
     { path: '/api/backlog/items/backlog-owner/self-claim', method: 'POST', body: claim },
     { path: '/api/backlog/items/backlog-owner/lease/reclaim', method: 'POST', body: {} },
   ]);
@@ -1501,57 +1250,6 @@ it('opens a project recent work in the existing work owner with shared Office me
     },
   });
   expect(ui.lb).not.toBeNull();
-});
-
-it('reads risk-summary from the selected external project instead of deriving counts from loaded cards (#073)', async () => {
-  let reject = false;
-  vi.mocked(apiFetch).mockImplementation(async (raw) => {
-    const path = new URL(String(raw), 'https://api.test').pathname;
-    if (path === '/api/external-projects')
-      return response({
-        projects: [
-          { id: 'risk-owner', name: 'Project', sourcePath: '/fixture/project', backlogPath: 'docs/ROADMAP.md' },
-        ],
-      });
-    if (path === '/api/backlog/items') return response({ items: [] });
-    if (path === '/api/execution-digests') return response({ digests: [] });
-    if (path.endsWith('/frame')) return response({ error: 'not_found' }, 404);
-    if (path.endsWith('/intent-cards')) return response({ cards: [] });
-    if (path.endsWith('/slices')) return response({ slices: [] });
-    if (path.endsWith('/resolutions')) return response({ resolutions: [] });
-    if (path.endsWith('/reflux-patterns')) return response({ patterns: [] });
-    expect(path).toBe('/api/external-projects/risk-owner/risk-summary');
-    return reject
-      ? response({ error: 'risk_unavailable' }, 503)
-      : response({ totalCards: 17, cardsWithRisks: 8, signals: { missing_actors: 6, hidden_dependencies: 3 } });
-  });
-  const state = {
-    boardV: 'x:risk-owner',
-    hbItem: null,
-    hbView: 'sug',
-    depScope: 'all',
-    node: null,
-    zoom: 1,
-    pan: [0, 0],
-    extSec: 'risk',
-  };
-  const { result } = renderHook(() =>
-    useOwnerProjection('board', useBoardBindings(fixtureData(), state, true), { ws: state }),
-  );
-  await act(() => result.current.action('boardBrowse', {}));
-  await waitFor(() => expect(result.current.project().hubPanel.load).toBe(''));
-  expect(result.current.project().hubPanel.ext).toMatchObject({
-    cards: 17,
-    risks: 8,
-    rows: [
-      { risk: 'missing_actors', count: 6 },
-      { risk: 'hidden_dependencies', count: 3 },
-    ],
-  });
-  reject = true;
-  await act(() => result.current.action('refresh', { k: 'board' }));
-  await waitFor(() => expect(result.current.project().hubPanel.load).toBe('error'));
-  expect(result.current.project().hubPanel.ext).toBeNull();
 });
 
 it('projects full knowledge health and library tool sample quality through the existing status rows (#076/#092)', async () => {

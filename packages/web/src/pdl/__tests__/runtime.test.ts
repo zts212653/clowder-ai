@@ -2901,23 +2901,8 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('registers r141 recovery and reflux menus and waits for the force-reset confirmation', async () => {
-    const board = {
-      items: [],
-      featureIds: [],
-      sopDefinition: { stages: [] },
-      read: { load: '' },
-      docs: {},
-      threads: [],
-      projects: [],
-      projectsLoad: '',
-      external: { id: 'project-owner', load: '' },
-      riskResults: null,
-      sop: { id: '', value: null, load: '' },
-      browsing: false,
-      dialog: null,
-    };
-    const { dom, w, action } = await boot(undefined, undefined, undefined, {}, undefined, {}, { board });
+  it('registers r141 recovery menus and waits for the force-reset confirmation', async () => {
+    const { dom, w, action } = await boot();
     try {
       w.eval(
         "window.execDetailBase=VM.execDetail;VM.execDetail=function(){return {id:'job-owner',threadId:'thread-owner',state:'failed',failed:true,stuck:true,trace:[]}};",
@@ -2938,18 +2923,6 @@ describe('unmodified runtime and project chat bindings', () => {
       action.mockResolvedValueOnce(true);
       await w.eval('dialogSubmit(S.dialog)');
       expect(w.eval('S.dialog')).toBeNull();
-      w.eval(
-        "window.boardBase=VM.hubPanel;VM.hubPanel=function(){return {ext:{cur:'reflux',hasRows:true,rows:[{id:'lesson-owner',projectId:'project-owner',canDeleteReflux:true,title:'Owner lesson'}]}}};S.ws.hubView='ext';",
-      );
-      recovery.innerHTML = w.eval("pdlView('ws.board')");
-      const item = declaredMenu(w, 'wsRefluxDelete')[0];
-      expect(item).toMatchObject({
-        act: 'wsRefluxDelete',
-        danger: true,
-        data: { projectId: 'project-owner', id: 'lesson-owner' },
-      });
-      await w.eval(`A.wsRefluxDelete(${JSON.stringify(item.data)})`);
-      expect(action).toHaveBeenCalledWith('wsRefluxDelete', item.data, undefined);
     } finally {
       await w.__settled();
       dom.window.close();
@@ -8443,7 +8416,7 @@ it('renders r135 file editing and conflict actions without another editor', asyn
   }
 });
 
-it('uses the r135 library form values and captured Mission Hub dialog fields through the copied popup shells', async () => {
+it('uses the r135 library form values and Mission Hub suggestion fields through the copied popup shells', async () => {
   const memoryLibraryForm = {
     draft: { kind: 'research', name: '', displayName: '', root: '', sensitivity: 'internal' },
     scan: { totalFiles: 12, markdownFiles: 7, secretFindings: 0, safe: true },
@@ -8458,21 +8431,8 @@ it('uses the r135 library form values and captured Mission Hub dialog fields thr
     read: { load: '' },
     docs: {},
     threads: [],
-    projects: [],
-    projectsLoad: '',
-    external: {
-      id: 'captured-project',
-      load: '',
-      detail: {
-        cards: [
-          { id: 'captured-card', triage: { clarity: 2, groundedness: 2, necessity: 2, coupling: 2, sizeBand: 'M' } },
-        ],
-      },
-    },
-    riskResults: null,
     sop: { id: '', value: null, load: '' },
-    browsing: false,
-    dialog: { kind: 'triage', args: { kind: 'triage', projectId: 'captured-project', cardId: 'captured-card' } },
+    dialog: null,
   };
   const { dom, w, action, errors } = await boot(
     undefined,
@@ -8514,18 +8474,6 @@ it('uses the r135 library form values and captured Mission Hub dialog fields thr
       undefined,
     );
     w.eval('CS.modal=null;render(true)');
-    await w.eval("A.dialog({kind:'triage',projectId:'captured-project',cardId:'captured-card'})");
-    w.document.getElementById('triage-clarity').value = '3';
-    await w.eval('dialogSubmit(S.dialog)');
-    expect(action).toHaveBeenCalledWith(
-      'wsTriageSave',
-      {
-        projectId: 'captured-project',
-        cardId: 'captured-card',
-        body: JSON.stringify({ clarity: 3, groundedness: 2, necessity: 2, coupling: 2, sizeBand: 'M' }),
-      },
-      undefined,
-    );
     const suggest = w.document.createElement('form');
     suggest.id = 'suggest-form';
     suggest.dataset.k = 'owner-item';
@@ -8695,13 +8643,8 @@ it('renders bound workbench tools and voice settings through the same copied dec
         read: { load: '' },
         docs: {},
         threads: [],
-        projects: [],
-        projectsLoad: '',
-        external: { id: '', load: '' },
-        riskResults: null,
         sop: { id: '', load: '', value: null },
         sopDefinition: { stages: [] },
-        browsing: false,
         dialog: null,
       },
       schedule: {
