@@ -80,18 +80,18 @@ export function verifyAcpBootstrap(
   }
   const startupEnv = launch.env ?? buildChildEnv(env, { workingDirectory: base.projectRoot });
   const isolation = auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, isolatedDshRoot);
-  if (isolatedDshRoot && isolation !== 'dsh-desktop-0.2.2-rc.5')
+  if (isolatedDshRoot && !isolation?.startsWith('dsh-desktop-'))
     throw new Error('dsh_setup_bootstrap_startup_unverified');
   const proofRoot = isolatedDshRoot ?? base.projectRoot;
-  // The second audit discovers defaults without changing directory admission or L0's startup checks.
+  // Discover defaults without changing directory admission or L0 startup checks.
+  const defaultModelIsolation =
+    isWindowsDsh && (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot));
   const dshDefaultModel =
-    isWindowsDsh &&
-    (isolation ?? auditedWindowsAcpStartup(launch.command, [...launch.args], startupEnv, proofRoot)) ===
-      'dsh-desktop-0.2.2-rc.5'
+    defaultModelIsolation && defaultModelIsolation.startsWith('dsh-desktop-')
       ? readDefaultModel(launch.command, launch.args, base.projectRoot)
       : undefined;
   const options = {
-    allowVolumeRootDelete: isolation === 'dsh-desktop-0.2.2-rc.5' || (!strictRoot && isolation !== undefined),
+    allowVolumeRootDelete: isolation?.startsWith('dsh-desktop-') || (!strictRoot && isolation !== undefined),
     preserveExistingPermissions: strictRoot,
   };
   const resolveCwd = (root: string | undefined, allowFallback: false | undefined) => {
@@ -109,7 +109,7 @@ export function verifyAcpBootstrap(
     args = [...launch.args],
     childEnv = launch.env ?? buildChildEnv(env, { workingDirectory: cwd }),
   ) => {
-    const expected = isolation ?? (dshDefaultModel ? 'dsh-desktop-0.2.2-rc.5' : undefined);
+    const expected = isolation ?? (dshDefaultModel ? defaultModelIsolation : undefined);
     if (
       expected &&
       auditedWindowsAcpStartup(command, args, childEnv, dshDefaultModel ? proofRoot : isolatedDshRoot) !== expected
