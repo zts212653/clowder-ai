@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import {
-  detectMagicWords,
-  MAGIC_WORD_PATTERNS,
-} from '../../dist/domains/memory/magic-word-detector.js';
+import { detectMagicWords, MAGIC_WORD_PATTERNS } from '../../dist/domains/memory/magic-word-detector.js';
 
 const SHARED_RULES_URL = new URL('../../../../cat-cafe-skills/refs/shared-rules.md', import.meta.url);
 const STAGING_CONTENT_URL = new URL('../../../../cat-cafe-skills/refs/l0-staging-content.md', import.meta.url);

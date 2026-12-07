@@ -904,15 +904,7 @@ function bindProject() {
   CHANGES.wsBrakeMin = function (e) {
     return chatAction('opsBrakeSet', { k: 'thresholdMinutes', v: e.target.value });
   };
-  [
-    'opsBrakeSet',
-    'brakeCheckin',
-    'filmSync',
-    'wsGovPrev',
-    'wsGovApply',
-    'wsScan',
-    'wsRescue',
-  ].forEach(function (name) {
+  ['opsBrakeSet', 'brakeCheckin', 'filmSync', 'wsGovPrev', 'wsGovApply', 'wsScan', 'wsRescue'].forEach(function (name) {
     A[name] = function (d) {
       return chatAction(name, d);
     };

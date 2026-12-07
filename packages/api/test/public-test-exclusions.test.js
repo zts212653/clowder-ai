@@ -239,10 +239,7 @@ test('focused public selection accepts only explicit files from the live selecte
   );
   const resolved = await resolvePublicTestFiles({ packageRoot, configPath: registryPath });
   assert.deepEqual(
-    selectFocusedPublicTestFiles(
-      resolved,
-      'test/capabilities-route.test.js,test/memory/magic-word-detector.test.js',
-    ),
+    selectFocusedPublicTestFiles(resolved, 'test/capabilities-route.test.js,test/memory/magic-word-detector.test.js'),
     ['test/capabilities-route.test.js', 'test/memory/magic-word-detector.test.js'],
   );
   assert.throws(
