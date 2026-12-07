@@ -5170,7 +5170,14 @@ async function initializeApi(
   const { LimbLeaseManager } = await import('./domains/limb/LimbLeaseManager.js');
   const { LimbActionLog } = await import('./domains/limb/LimbActionLog.js');
   const limbAccessPolicy = redisClient
-    ? await LimbAccessPolicy.restore(new RedisLimbAccessPolicyPersistence(redisClient))
+    ? (
+        await LimbAccessPolicy.restoreIsolated(new RedisLimbAccessPolicyPersistence(redisClient), (err) => {
+          app.log.error(
+            { err },
+            'Limb access policy restore failed; continuing Host startup with fail-closed default limb auth levels',
+          );
+        })
+      ).policy
     : new LimbAccessPolicy();
   const limbRegistry = new LimbRegistry();
   limbRegistry.setDeps({
@@ -5186,7 +5193,11 @@ async function initializeApi(
   const limbPairingStore = redisClient
     ? await LimbPairingStore.restore(new RedisApprovedLimbPairingPersistence(redisClient))
     : new LimbPairingStore();
-  registerLimbNodeRoutes(app, { limbRegistry, pairingStore: limbPairingStore });
+  registerLimbNodeRoutes(app, {
+    limbRegistry,
+    pairingStore: limbPairingStore,
+    accessPolicy: limbAccessPolicy,
+  });
 
   // F285 Phase B: raw-free physical observations enter through the paired
   // Remote Limb identity and a persistent one-body/one-cat binding.

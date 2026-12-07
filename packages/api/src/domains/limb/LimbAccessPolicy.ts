@@ -39,6 +39,23 @@ export class LimbAccessPolicy {
     return policy;
   }
 
+  /**
+   * Fault-isolated restore for Host composition: a corrupt or unreadable Limb
+   * store degrades to an empty policy (fail-closed to each node's default
+   * authLevel, never relaxing permissions) instead of aborting Host startup.
+   */
+  static async restoreIsolated(
+    persistence: LimbAccessPolicyPersistence,
+    onError?: (error: unknown) => void,
+  ): Promise<{ policy: LimbAccessPolicy; degraded: boolean; error?: unknown }> {
+    try {
+      return { policy: await LimbAccessPolicy.restore(persistence), degraded: false };
+    } catch (error) {
+      onError?.(error);
+      return { policy: new LimbAccessPolicy(persistence), degraded: true, error };
+    }
+  }
+
   private runMutation<T>(fn: () => Promise<T>): Promise<T> {
     const result = this.mutationTail.then(fn);
     this.mutationTail = result.then(
