@@ -4731,7 +4731,10 @@
     "screeningContext": "{0} · {1}"
   },
   "sidebarHistory": {
-    "earlier": "Show earlier conversations"
+    "earlier": "Expand earlier conversations",
+    "collapsed": "{0} earlier conversations are hidden",
+    "expandAll": "Expand all history",
+    "loading": "Loading…"
   },
   "frame": {
     "loadError": "Temporarily unavailable",

@@ -4735,7 +4735,10 @@
     "screeningContext": "{0} · {1}"
   },
   "sidebarHistory": {
-    "earlier": "查看更早会话"
+    "earlier": "展开更早会话",
+    "collapsed": "还有 {0} 条更早会话未展开",
+    "expandAll": "展开全部历史",
+    "loading": "正在加载…"
   },
   "frame": {
     "loadError": "暂时读不到。",

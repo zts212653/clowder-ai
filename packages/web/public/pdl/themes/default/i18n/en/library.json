@@ -1,7 +1,10 @@
 {
  "sidebarHistory": {
   "markAllRead": "Mark all as read",
-  "earlier": "Show earlier conversations",
+  "earlier": "Expand earlier conversations",
+  "collapsed": "{0} earlier conversations are hidden",
+  "expandAll": "Expand all history",
+  "loading": "Loading…",
   "failed": "Could not load conversations.",
   "empty": "No conversations yet.",
   "refreshing": "Updating conversations…",
