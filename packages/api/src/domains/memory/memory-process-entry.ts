@@ -257,11 +257,8 @@ async function execute(
               }
             },
           });
-        const sourceRevision = job.observeSourceRevision
-          ? db.prepare('SELECT revision FROM memory_source_revision WHERE id=1').pluck().get()
-          : undefined;
         const result = await store.searchWithMeta(job.query, job.options);
-        return { result, shadow: lookupShadowRanking(result.items.map((item) => item.anchor)), sourceRevision };
+        return { result, shadow: lookupShadowRanking(result.items.map((item) => item.anchor)) };
       }
       case 'project-mentions':
         return projectEntityMentions(db, job.stagingPath, job);

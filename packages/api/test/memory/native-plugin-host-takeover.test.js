@@ -40,6 +40,7 @@ const packageName = '@clowder-ai/memory-plugin';
 const ownerUserId = 'owner';
 const headers = { 'x-cat-cafe-user': ownerUserId };
 const require = createRequire(import.meta.url);
+const sourceRevisionSql = 'SELECT revision FROM memory_source_revision WHERE id=1';
 const nativeAddon = join(
   dirname(require.resolve('better-sqlite3/package.json')),
   'build',
@@ -119,6 +120,24 @@ function git(cwd, ...args) {
     windowsHide: true,
     timeout: 15_000,
   }).trim();
+}
+
+function readSourceRevisionInChild(dbPath) {
+  const code = `
+    const [sqliteModule, path, sql] = process.argv.slice(1);
+    const Database = require(sqliteModule);
+    const db = new Database(path, { readonly: true, fileMustExist: true });
+    const revision = db.prepare(sql).pluck().get();
+    db.close();
+    process.stdout.write(JSON.stringify({ pid: process.pid, revision }));
+  `;
+  return JSON.parse(
+    execFileSync(
+      process.execPath,
+      ['--input-type=commonjs', '-e', code, '--', require.resolve('better-sqlite3'), dbPath, sourceRevisionSql],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 15_000 },
+    ),
+  );
 }
 
 async function publicationFixture(root) {
@@ -384,8 +403,7 @@ for (const version of [84, 89]) {
       // the ordinary maintenance path after the first publication has bound the builder.
       await running.index.embedMissingDocumentVectors();
 
-      const sourceRevision = () =>
-        running.db.getDb().prepare('SELECT revision FROM memory_source_revision WHERE id=1').pluck().get();
+      const sourceRevision = () => running.db.getDb().prepare(sourceRevisionSql).pluck().get();
       for (const [anchor, title] of [
         ['F778', 'NativeFirstCycle'],
         ['F779', 'NativeSecondCycle'],
@@ -412,15 +430,18 @@ for (const version of [84, 89]) {
           1,
           'publication must not need a revision-conflict retry',
         );
-        const readRevision = await runMemoryRead({
+        const { result: lexical } = await runMemoryRead({
           kind: 'search',
           dbPath,
           query: title,
-          observeSourceRevision: true,
           flags: {},
-          options: { scope: 'docs', mode: 'lexical' },
+          options: { scope: 'docs', mode: 'lexical', depth: 'raw' },
         });
-        assert.equal(readRevision.sourceRevision, actual);
+        assert.equal(lexical.meta.degraded, false);
+        assert.ok(
+          lexical.items.some((item) => item.anchor === anchor),
+          JSON.stringify(lexical),
+        );
         const searchOffset = witnesses.length;
         const search = await running.app.inject({
           url: `/api/memory/search?q=${title}&type=documents&depth=raw`,
@@ -437,6 +458,7 @@ for (const version of [84, 89]) {
         const read = witnesses.slice(searchOffset).find(({ kind }) => kind === 'search');
         assert.ok(typeof read?.pid === 'number' && read.pid > 0, 'the real HTTP search must use the read worker');
         assert.notEqual(read.pid, process.pid);
+        const projectionOffset = witnesses.length;
         const projection = await runMemoryProjection({
           kind: 'project-mentions',
           dbPath,
@@ -444,7 +466,17 @@ for (const version of [84, 89]) {
           operation: 'mentions',
           docAnchors: [anchor],
         });
+        const projector = witnesses.slice(projectionOffset).find(({ kind }) => kind === 'project-mentions');
+        assert.ok(typeof projector?.pid === 'number' && projector.pid > 0, 'the projection must use a worker');
+        assert.notEqual(projector.pid, process.pid);
         assert.equal(projection.sourceRevision, actual);
+        const independentRead = readSourceRevisionInChild(dbPath);
+        assert.ok(Number.isInteger(independentRead.pid) && independentRead.pid > 0);
+        assert.notEqual(independentRead.pid, process.pid);
+        assert.notEqual(independentRead.pid, projector.pid);
+        assert.notEqual(independentRead.pid, read.pid);
+        assert.equal(independentRead.revision, actual);
+        assert.equal(sourceRevision(), actual);
         assert.equal(running.db.getDb().prepare('SELECT count(*) FROM entity_mention_generations').pluck().get(), 0);
       }
       assert.deepEqual(running.failures, []);

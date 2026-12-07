@@ -18,7 +18,6 @@ export type MemoryProcessJob =
       options?: Omit<SearchOptions, 'signal'>;
       sourceRoot?: string;
       sourceRef?: string;
-      observeSourceRevision?: boolean;
       embedding?: EmbeddingSnapshot;
       flags: Record<string, string>;
     }
