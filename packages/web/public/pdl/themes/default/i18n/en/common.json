@@ -1,15 +1,126 @@
 {
-  "retainedRelease": {"action": "Restore {0}", "title": "Restore a retained version", "versions": "Restore {0} from {1} to {2}.", "retention": "Your installation, settings and data are kept.", "confirm": "Restore version"},
- "common": {
-  "viewError": "Failed to load. Reopen or refresh to try again.",
-  "viewMode": {
-   "list": "List",
-   "cards": "Cards"
+  "retainedRelease": {
+    "action": "Restore {0}",
+    "title": "Restore a retained version",
+    "versions": "Restore {0} from {1} to {2}.",
+    "retention": "Your installation, settings and data are kept.",
+    "confirm": "Restore version"
+  },
+  "common": {
+    "threads": "Chat",
+    "undo": "Undo",
+    "export": "Export",
+    "save": "Save",
+    "delete": "Delete",
+    "done": "Completed",
+    "rename": "Rename",
+    "copy": "Copy",
+    "import": "Import",
+    "restore": "Restore",
+    "search": "Search",
+    "gotIt": "Got it",
+    "retry": "Retry",
+    "moreActions": "More actions",
+    "note": "About this filter",
+    "close": "Close",
+    "create": "Create",
+    "cancel": "Cancel",
+    "remove": "Remove",
+    "add": "Add",
+    "loading": "Loading…",
+    "none": "None",
+    "expand": "Expanded",
+    "collapse": "Collapsed",
+    "select": "Select",
+    "send": "Send",
+    "clear": "Clear",
+    "messages": "Messages",
+    "works": "Works",
+    "memory": "Memory",
+    "open": "Open",
+    "source": "Source",
+    "type": "Type",
+    "refresh": "Refresh",
+    "reject": "Rejected",
+    "approve": "Approve",
+    "accept": "Accepted",
+    "state": "Status",
+    "optional": "Optional",
+    "tags": "Labels",
+    "download": "Download",
+    "edit": "Edit",
+    "details": "Details",
+    "install": "Install",
+    "uninstall": "Uninstall",
+    "effectRestart": "Restart required",
+    "currentThread": "This conversation",
+    "confirm": "Confirm",
+    "back": "Back",
+    "view": "View",
+    "stop": "Stop",
+    "justNow": "just now",
+    "you": "You",
+    "artType": {
+      "image": "Image",
+      "file": "Documents",
+      "code": "Code",
+      "pr": "PR",
+      "audio": "Voice",
+      "video": "Videos",
+      "widget": "Widget"
+    },
+    "viewMode": {
+      "list": "List",
+      "cards": "Cards"
+    },
+    "status": {
+      "completed": "Completed",
+      "cancelled": "Cancelled",
+      "connected": "Connected",
+      "running": "Running",
+      "disconnected": "Disconnected",
+      "notConfigured": "Not configured",
+      "notInstalled": "Not installed",
+      "disabled": "Disabled",
+      "permissionDenied": "Denied",
+      "error": "Error"
+    },
+    "all": "All",
+    "name": "Name",
+    "cat": "Cat",
+    "time": "Time",
+    "identifier": "ID",
+    "viewError": "Failed to load. Reopen or refresh to try again."
+  },
+  "media": {
+    "group": {
+      "play": "Play together",
+      "pause": "Pause together",
+      "point": "Align to point"
+    },
+    "markup": {
+      "stroke": "Stroke",
+      "arrow": "Arrow",
+      "text": "Text"
+    },
+    "preview": "Preview"
+  },
+  "calendar": {
+    "count": "{0} items"
+  },
+  "schedule": {
+    "monthTitle": "{0}-{1}",
+    "unknown": "Work goal needed",
+    "todo": "Not started",
+    "doing": "Active",
+    "blocked": "Blocked",
+    "actual_start": "Actual start",
+    "business_deadline": "Due",
+    "partial": "Some schedule data is temporarily unavailable"
+  },
+  "platform": {
+    "clipboardImage": {
+      "invalid": "Only PNG images up to 8 MB can be copied"
+    }
   }
- },
- "platform": {
-  "clipboardImage": {
-   "invalid": "Only PNG images up to 8 MB can be copied"
-  }
- }
 }

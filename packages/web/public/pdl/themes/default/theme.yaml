@@ -1,6 +1,6 @@
 id: default
-name: t:theme.presets.name
-version: "1"
+name: Yuki's Nest
+version: "release-0.0.1"
 contractVersion: 0.4.0
 assets:
   brand.logo:
@@ -313,7 +313,7 @@ pdl:
           args:
             menu: work
     chat.pop:
-      view: chat.pop
+      view: ynChatPop
       when: cs.pop
       at: trigger
       exit:
@@ -562,14 +562,16 @@ pdl:
       label: t:entryLayout.slot.railTop
       accepts: "*"
       opens:
-        $frag: MAIN
+        anchor: main
+        as: cover
       kids: []
     rail.bottom:
       display: icon
       label: t:entryLayout.slot.railBottom
       accepts: "*"
       opens:
-        $frag: MAIN
+        anchor: main
+        as: cover
       kids:
         - id: inbox
           title: t:inbox.title
@@ -589,7 +591,8 @@ pdl:
       label: t:entryLayout.slot.conversationSidebar
       accepts: "*"
       opens:
-        $frag: MAIN
+        anchor: main
+        as: cover
       kids:
         - id: home
           title: t:workbench.route.new
@@ -603,6 +606,8 @@ pdl:
           open:
             page: memory
             node: mem
+            anchor: panel
+            as: beside
         - id: works
           hidden: true
           title: t:home.allWorks
@@ -702,7 +707,121 @@ pdl:
         as: beside
         force: true
       kids:
-        $panels: panel
+        - id: ws.tasks
+          title: 毛线球
+          icon: tasks
+          open:
+            page: ws.tasks
+            node: tasks
+          essential: true
+        - id: ws.works-t
+          title: t:common.works
+          icon: works
+          open:
+            page: ws.works-t
+            node: works-t
+          essential: true
+        - id: ws.exec
+          title: t:wsExec.title
+          icon: trace
+          open:
+            page: ws.exec
+            node: exec
+          essential: true
+        - id: ws.replay
+          title: t:workbench.panels.replay
+          icon: history
+          open:
+            page: ws.replay
+            node: replay
+        - id: ws.recall
+          title: t:workbench.panels.recall
+          icon: bookmark
+          open:
+            page: ws.recall
+            node: recall
+          essential: true
+        - id: ws.voice
+          title: t:workbench.panels.voice
+          icon: mic
+          open:
+            page: ws.voice
+            node: voice
+        - id: ws.eval
+          title: t:memory.evaluate
+          icon: chart
+          open:
+            page: ws.eval
+            node: eval
+          essential: true
+        - id: ws.files
+          title: t:workbench.panels.files
+          icon: folder
+          open:
+            page: ws.files
+            node: files
+          essential: true
+        - id: ws.ynMaterials
+          title: 项目资料
+          icon: memory
+          open:
+            page: ws.ynMaterials
+            node: ynMaterials
+        - id: ws.preview
+          title: t:workbench.panels.preview
+          icon: eye
+          open:
+            page: ws.preview
+            node: preview
+          essential: true
+        - id: ws.terminal
+          title: t:wsTrace.event.kindLabel.terminal
+          icon: terminal
+          open:
+            page: ws.terminal
+            node: terminal
+        - id: ws.git
+          title: Git
+          icon: git
+          open:
+            page: ws.git
+            node: git
+        - id: ws.board
+          title: Mission Hub
+          icon: kanban
+          open:
+            page: ws.board
+            node: board
+        - id: ws.ops
+          title: t:workbench.panels.ops
+          icon: wrench
+          open:
+            page: ws.ops
+            node: ops
+        - id: ws.schedule
+          title: t:workbench.panels.schedule
+          icon: clock
+          open:
+            page: ws.schedule
+            node: schedule
+        - id: ws.signals
+          title: t:chat.commands.group.signals
+          icon: signal
+          open:
+            page: ws.signals
+            node: signals
+        - id: ws.clips
+          title: t:workbench.panels.clips
+          icon: video
+          open:
+            page: ws.clips
+            node: clips
+        - id: ws.evolution
+          title: t:workbench.evoName.false
+          icon: spark
+          open:
+            page: ws.evolution
+            node: evolution
     home.actions:
       display: button
       label: t:home.guide
@@ -1594,6 +1713,7 @@ pdl:
       n: 1
       skin: default
       palette: cream
+      name: Yuki's Nest
     - id: sys:2
       n: 2
       skin: classic
@@ -1609,116 +1729,128 @@ pdl:
       - t:wsExec.title
       - trace
       - thread
-      - thread
+      - yn-thread
       - t:workbench.panels.executionHelp
     works-t:
       - t:common.works
       - works
       - thread
-      - thread
+      - yn-thread
       - t:workbench.panels.threadWorks
     tasks:
-      - t:system.tasks
+      - 毛线球
       - tasks
       - thread
-      - thread
+      - yn-thread
       - t:workbench.panels.threadTasks
     recall:
       - t:workbench.panels.recall
       - bookmark
-      - ""
-      - act
+      - thread
+      - yn-thread
       - t:workbench.panels.recallHelp
     replay:
       - t:workbench.panels.replay
       - history
-      - ""
-      - act
+      - thread
+      - yn-thread
       - t:workbench.panels.replayHelp
     schedule:
       - t:workbench.panels.schedule
       - clock
       - ""
-      - act
+      - yn-home
       - t:workbench.panels.scheduleHelp
     eval:
       - t:memory.evaluate
       - chart
-      - ""
-      - act
+      - thread
+      - yn-thread
       - t:workbench.panels.evaluationHelp
     board:
       - Mission Hub
       - kanban
       - ""
-      - act
+      - yn-project
       - t:workbench.panels.board
     files:
       - t:workbench.panels.files
       - folder
       - ""
-      - code
+      - yn-project
       - t:workbench.panels.fileHelp
     git:
       - Git
       - git
       - ""
-      - code
+      - yn-project
       - t:workbench.panels.git
     terminal:
       - t:wsTrace.event.kindLabel.terminal
       - terminal
       - ""
-      - code
+      - yn-project
       - t:workbench.panels.terminalHelp
     preview:
       - t:workbench.panels.preview
       - eye
       - ""
-      - code
+      - yn-project
       - t:workbench.panels.previewHelp
     mem:
       - t:common.memory
       - memory
       - ""
-      - other
-      - t:workbench.panels.memoryHelp
+      - ""
+      - 全局记忆、事情、资料库与状态
     voice:
       - t:workbench.panels.voice
       - mic
-      - ""
-      - other
+      - thread
+      - yn-thread
       - t:workbench.panels.voiceHelp
     clips:
       - t:workbench.panels.clips
       - video
       - ""
-      - other
+      - yn-home
       - t:workbench.panels.filmsHelp
     team:
       - t:workbench.panels.team
       - users
       - ""
-      - other
+      - yn-home
       - t:workbench.panels.teamHelp
     evolution:
       - t:workbench.evoName.false
       - spark
       - ""
-      - other
+      - yn-home
       - t:workbench.panels.evolutionHelp
     signals:
       - t:chat.commands.group.signals
       - signal
       - ""
-      - other
+      - yn-home
       - t:workbench.panels.signalsHelp
     ops:
       - t:workbench.panels.ops
       - wrench
       - ""
-      - other
+      - yn-home
       - t:workbench.panels.operationsHelp
+    ynTools:
+      - 管理工具
+      - sliders
+      - ""
+      - ""
+      - 管理工作台与全家工具入口
+    ynMaterials:
+      - 项目资料
+      - memory
+      - ""
+      - yn-project
+      - 查看记忆中的项目资料收录状态并试搜
   titles:
     file: t:workbench.panels.files
     system: t:env.title
@@ -1735,6 +1867,12 @@ pdl:
       - t:entryLayout.actions.push
     - - other
       - t:workbench.groups.other
+    - - yn-thread
+      - 本对话
+    - - yn-project
+      - 本项目
+    - - yn-home
+      - 全家
   nav:
     cafe: nav.cafe.shell
     settings: nav.settings.shell
@@ -11607,215 +11745,10 @@ pdl:
           row: inbox.item
           empty: t:inbox.noMatch
     cafe.ws.recall:
-      vm: cafeWsRecall
+      vm: ynRecall
       blocks:
-        - type: toolbar
-          when: $.filtered
-          items:
-            - type: button
-              link: true
-              label: t:skills.clearFilter
-              act: set
-              args:
-                path: ws.recallFor
-                v: ""
-        - type: text
-          parts:
-            - text:
-                t: wsRecall.replies
-                args:
-                  - $.replyCount
-              variant: meta
-          help: t:wsRecall.help
-          when: $.replyCount
-        - type: text
-          parts:
-            - text: t:wsRecall.partial
-              variant: meta
-            - control:
-                type: button
-                link: true
-                label: t:wsRecall.reread
-                act: refresh
-                args:
-                  k: recall
-          when: $.partial
-        - type: list
-          id: ws-recall
-          groups: $.groups
-          group:
-            title:
-              of: "@reply"
-              map:
-                "true":
-                  t: workbench.recallGroupTitle.true
-                  args:
-                    - "@who.name"
-                    - of: "@at"
-                      fmt: hm
-                    - of: "@eventAt"
-                      fmt: hm
-                "false":
-                  t: workbench.recallGroupTitle.false
-                  args:
-                    - "@who.name"
-                    - of: "@at"
-                      fmt: hm
-                    - of: "@eventAt"
-                      fmt: hm
-                _: "@reply"
-            count:
-              of: "@reply"
-              map:
-                "true":
-                  t: wsRecall.summary.count
-                  args:
-                    - "@count"
-                "false": ""
-                _: "@reply"
-          row:
-            layout: two
-            key: "@key"
-            title:
-              - text: "@title"
-                when: "!@matter"
-              - text:
-                  of: "@matter.kind"
-                  map:
-                    both:
-                      t: wsRecall.matter.both
-                      args:
-                        - "@matter.title"
-                        - "@matter.summaries"
-                        - "@matter.excerpts"
-                    summaries:
-                      t: wsRecall.matter.summaries
-                      args:
-                        - "@matter.title"
-                        - "@matter.summaries"
-                    messages:
-                      t: wsRecall.matter.messages
-                      args:
-                        - "@matter.title"
-                        - "@matter.excerpts"
-                    changed: t:wsRecall.matter.changed
-                    _: t:wsRecall.matter.gone
-                when: "@matter"
-            sub:
-              parts:
-                - parts:
-                    - of: "@push"
-                      map:
-                        "true": t:memory.delivery
-                        "false":
-                          of: "@graph"
-                          map:
-                            "true":
-                              t: workbench.recallTool
-                              args:
-                                - "@tool"
-                            "false":
-                              t: workbench.recallToolDefault.false
-                              args:
-                                - t: workbench.recallTool
-                                  args:
-                                    - "@tool"
-                            _: "@graph"
-                        _: "@push"
-                    - " · "
-                    - t: workbench.dayTime
-                      args:
-                        - of: "@date"
-                          fmt: day
-                        - of: "@date"
-                          fmt: hm
-                  sep: ""
-                - text:
-                    of: "@resultStatus"
-                    map:
-                      error: t:wsRecall.result.error
-                      timeout: t:wsRecall.result.timeout
-                      cancelled: t:wsRecall.result.cancelled
-                      parser_miss: t:wsRecall.result.parser_miss
-                      no_results: t:wsRecall.result.no_results
-                      unrecorded: t:wsRecall.result.unrecorded
-                      read: t:wsRecall.result.read
-                      presented_unreported: t:wsRecall.result.presented_unreported
-                      drilled: t:wsRecall.result.drilled
-                      applied: t:wsRecall.result.applied
-                      dismissed: t:wsRecall.result.dismissed
-                      invalidated: t:wsRecall.result.invalidated
-                      hits:
-                        t: wsRecall.result.hits
-                        args:
-                          - "@resultCount"
-                          - of: "@readCount"
-                            gte: 1
-                            map:
-                              "true":
-                                t: wsRecall.result.afterRead
-                                args:
-                                  - "@readCount"
-                              _: t:wsRecall.result.noRead
-            expand:
-              - type: text
-                variant: meta
-                text:
-                  of: "@emptyReason"
-                  map:
-                    error: t:wsRecall.emptyReason.error
-                    timeout: t:wsRecall.emptyReason.timeout
-                    cancelled: t:wsRecall.emptyReason.cancelled
-                    parser_miss: t:wsRecall.emptyReason.parser_miss
-                    result_unmerged: t:wsRecall.emptyReason.result_unmerged
-                    no_results: t:wsRecall.result.no_results
-                    _: t:wsRecall.emptyReason.unrecorded
-                when: "@empty"
-              - type: each
-                from: "@results"
-                blocks:
-                  - type: text
-                    parts:
-                      - text: "@title"
-                        when: "!@act"
-                      - control:
-                          type: button
-                          link: true
-                          label: "@title"
-                          act: "@act"
-                          args: "@args"
-                        when: "@act"
-                      - text: "@sub"
-                        variant: meta
-                        when: "@sub"
-              - type: toolbar
-                items:
-                  - type: button
-                    label: t:memory.locateReply
-                    act: msgJump
-                    args:
-                      mid: "@mid"
-                      t: "@thread"
-                    when: "@canLocate"
-                  - type: button
-                    label: t:wsRecall.matter.open
-                    act: memoryGroupOpen
-                    args:
-                      target: matter
-                      id: "@matter.id"
-                    when: "@matter.id"
-          empty: t:wsRecall.empty
-        - type: toolbar
-          when:
-            - $.events.next
-            - "!$.filtered"
-          items:
-            - type: button
-              link: true
-              label: t:workspaceOwners.earlierEvents
-              act: recallEventsMore
-              args:
-                cursor: $.events.next
+        - type: view
+          id: ynRecall
     cafe.ws.voice:
       vm: cafeWsVoice
       error: t:frame.loadError
@@ -13551,242 +13484,9 @@ pdl:
                       args:
                         - "@"
               value: $.cur
-        - type: head
-          variant: detail
+        - type: view
+          id: ynOpsQuota
           when: $.quota
-          desc:
-            t: wsOps.lastRefresh
-            args:
-              - $.facts.refreshedAt
-          actions:
-            - type: button
-              iconOnly: true
-              icon: refresh
-              label: t:workbench.quota.refreshAll
-              act: refresh
-              args:
-                k: quota
-        - type: each
-          from: $.quota.pools
-          blocks:
-            - type: section
-              title: "@title"
-              help: "@desc"
-              blocks:
-                - type: list
-                  from: "@items"
-                  row: ops.pool
-        - type: section
-          when: $.quota
-          title: t:wsOps.routeRules
-          help: t:wsOps.routeHelp
-          blocks:
-            - type: settings
-              rows:
-                - label: t:workbench.quota.label
-                  help: t:workbench.quota.help
-                  control:
-                    type: switch
-                    value: $.quota.review
-                    act: toggle
-                    args:
-                      path: ws.rpReview
-                    label: t:workbench.quota.avoidOpus
-                - label: t:workbench.quota.designScope
-                  help: t:workbench.quota.preferOpus
-                  control:
-                    type: switch
-                    value: $.quota.archive
-                    act: toggle
-                    args:
-                      path: ws.rpArch
-                    label: t:workbench.quota.preferOpus
-            - type: text
-              variant: meta
-              text:
-                t: workbench.routeNote
-                args:
-                  - $.quota.constrained
-        - type: section
-          when: $.quota
-          title: t:wsOps.usage7d
-          actions:
-            - type: button
-              iconOnly: true
-              icon: refresh
-              label: t:common.refresh
-              act: refresh
-              args:
-                k: usage
-          blocks:
-            - type: list
-              groups: $.quota.days
-              group:
-                title:
-                  t: workbench.dailyUsageTitle
-                  args:
-                    - "@date"
-                    - t: workbench.quota.text
-                      args:
-                        - "@invocations"
-                count: ""
-              row: ops.usage
-            - type: text
-              variant: meta
-              parts:
-                - text:
-                    t: wsOps.usageTotal
-                    args:
-                      - $.facts.usage.calls
-                      - $.facts.usage.total
-                      - $.facts.usage.input
-                      - $.facts.usage.output
-                      - $.facts.usage.cost
-                  num: true
-        - type: section
-          when: $.quota
-          title: t:wsOps.toolUsage
-          help: t:wsOps.toolUsageHelp
-          blocks:
-            - type: toolbar
-              items:
-                - type: select
-                  id: ws-tool-cat
-                  options:
-                    - v: t:memory.allCats
-                      label: t:memory.allCats
-                    - from: $.quota.cats
-                      item:
-                        v:
-                          t: workbench.identity
-                          args:
-                            - "@name"
-                            - "@handle"
-                        label:
-                          t: workbench.identity
-                          args:
-                            - "@name"
-                            - "@handle"
-                  value:
-                    of: $.quota.hasToolcat
-                    map:
-                      "true": $.quota.tf
-                      "false": t:memory.allCats
-                      _: $.quota.hasToolcat
-                  change: wsToolCat
-                  label: t:common.cat
-                - type: select
-                  id: ws-tool-type
-                  options:
-                    - v: t:inbox.allTypes
-                      label: t:inbox.allTypes
-                    - v: t:wsOps.nativeTools
-                      label: t:wsOps.nativeTools
-                    - v: t:wsOps.mcpBridge
-                      label: t:wsOps.mcpBridge
-                    - v: t:wsOps.skillCalls
-                      label: t:wsOps.skillCalls
-                  value:
-                    of: $.quota.hasTooltype
-                    map:
-                      "true": $.quota.tt
-                      "false": t:inbox.allTypes
-                      _: $.quota.hasTooltype
-                  change: wsToolType
-                  label: t:common.type
-                - type: select
-                  id: ws-tool-range
-                  options:
-                    - v: t:wsOps.last7d
-                      label: t:wsOps.last7d
-                    - v: t:wsOps.last14d
-                      label: t:wsOps.last14d
-                    - v: t:wsOps.last30d
-                      label: t:wsOps.last30d
-                    - v: t:wsOps.last90d
-                      label: t:wsOps.last90d
-                    - v: t:common.all
-                      label: t:common.all
-                  value:
-                    of: $.quota.hasToolrange
-                    map:
-                      "true": $.quota.tr
-                      "false": t:wsOps.last7d
-                      _: $.quota.hasToolrange
-                  change: wsToolRange
-                  label: t:common.time
-                - type: button
-                  iconOnly: true
-                  icon: refresh
-                  label: t:common.refresh
-                  act: refresh
-                  args:
-                    k: toolLog
-            - type: stats
-              from:
-                - v: $.quota.toolStats.total
-                  l: t:workbench.quota.totalInvocations
-                  format: number
-                - v: $.quota.toolStats.native
-                  l:
-                    t: workbench.quota.nativeShare
-                    args:
-                      - $.quota.toolStats.nativeShare
-                  format: number
-                - v: $.quota.toolStats.mcp
-                  l:
-                    t: workbench.quota.mcpShare
-                    args:
-                      - $.quota.toolStats.mcpShare
-                  format: number
-                - v: $.quota.toolStats.skill
-                  l:
-                    t: workbench.quota.skillShare
-                    args:
-                      - $.quota.toolStats.skillShare
-                  format: number
-            - type: component
-              use: bars
-              props:
-                label: t:workbench.quota.dailyTrend
-                from: $.quota.bars
-                item:
-                  label:
-                    of: "@date"
-                    slice:
-                      - 8
-                  tip:
-                    t: workbench.quota.usageBreakdown
-                    args:
-                      - of: "@date"
-                        slice:
-                          - 5
-                      - "@value"
-                      - "@native"
-                      - "@mcp"
-                      - "@skill"
-            - type: each
-              from:
-                - {}
-              item:
-                groups:
-                  - kind: tools
-                    items:
-                      - from: $.quota.tools
-                        item:
-                          tool: true
-                  - kind: cats
-                    items: $.quota.toolCats
-              blocks:
-                - type: list
-                  groups: "@groups"
-                  group:
-                    title:
-                      t: workbench.toolGroup
-                      args:
-                        - "@kind"
-                    count: ""
-                  row: ops.toolUsage
         - type: toolbar
           when: $.lb
           items:
@@ -14921,39 +14621,9 @@ pdl:
           from: $.prefs
           row: team.preference
           empty: t:wsTeam.list.noPreferences
-        - type: head
-          variant: detail
+        - type: view
+          id: ynTeamLedger
           when: $.ledger
-          actions:
-            - type: button
-              iconOnly: true
-              icon: refresh
-              label: t:wsTeam.refreshLedger
-              act: refresh
-              args:
-                k: ledger
-        - type: section
-          when: $.ledger
-          title: t:wsTeam.signalEvents
-          help:
-            t: wsTeam.list.evDesc
-            args:
-              - $.ledger.eventCount
-          blocks:
-            - type: list
-              from: $.ledger.events
-              row: team.event
-        - type: section
-          when: $.ledger
-          title: t:wsTeam.preferenceVersions
-          help:
-            t: wsTeam.list.evDesc
-            args:
-              - $.ledger.versionCount
-          blocks:
-            - type: list
-              from: $.ledger.versions
-              row: team.version
         - type: head
           variant: detail
           when: $.roster
@@ -15692,7 +15362,7 @@ pdl:
           row: signal.item
           empty: t:wsSignals.list.noArticles
     chat.header:
-      vm: chatHeader
+      vm: ynChatHeader
       bare: true
       blocks:
         - type: toolbar
@@ -15777,71 +15447,86 @@ pdl:
                 k: $.id
                 items:
                   - label:
-                      of: $.pinned
+                      of: "@pinned"
                       map:
                         "true": t:chat.thread.pinLabel.true
                         "false": t:composer.pin
-                        _: $.pinned
+                        _: "@pinned"
                     act: setStatus
                     args:
                       entity: pin
-                      id: $.id
+                      id: "@id"
                   - label:
-                      of: $.fav
+                      of: "@fav"
                       map:
                         "true": t:workbench.star.true
                         "false": t:wsSignals.starred
-                        _: $.fav
+                        _: "@fav"
                     act: setStatus
                     args:
                       entity: thread
-                      id: $.id
+                      id: "@id"
                       field: fav
-                  - label: t:chat.thread.menu.settings
-                    act: modal
-                    args:
-                      v: tset
-                      id: $.id
                   - label: t:chat.thread.menu.organize
                     act: modal
                     args:
                       v: org
-                      id: $.id
-                  - label: t:chat.thread.menu.exportPng
-                    act: cafeExport
+                      id: "@id"
+                  - label: 导出对话…
+                    act: dialog
                     args:
-                      v: png
-                  - label: t:chat.thread.menu.downloadMarkdown
-                    act: cafeExport
+                      kind: ynExport
+                      id: "@id"
+                  - label: t:chat.thread.menu.settings
+                    act: modal
                     args:
-                      v: md
-                  - label: t:chat.thread.menu.downloadText
-                    act: cafeExport
-                    args:
-                      v: txt
-                  - label: t:theater.label
-                    act: theater
-                    args:
-                      id: $.id
+                      v: tset
+                      id: "@id"
                   - label: t:threadSettings.reveal.title
                     act: cafeReveal
                     args:
-                      id: $.id
+                      id: "@id"
                   - slot: chat.thread.more
                     args:
-                      id: $.id
+                      id: "@id"
                   - label: t:execDetail.forceReset.title
                     act: opForceReset
                     args:
-                      threadId: $.id
+                      threadId: "@id"
                     tone: danger
-                    when: $.running
+                    when: "@running"
                   - label: t:chat.thread.menu.moveToTrash
                     act: remove
                     args:
                       entity: thread
-                      id: $.id
+                      id: "@id"
                     tone: danger
+            - type: button
+              key: ynProjectIndex
+              move: chat.header.bar
+              iconOnly: true
+              icon: refresh
+              label: $.projectIndex.shortLabel
+              tip:
+                of: $.projectIndex.working
+                map:
+                  "true": ""
+                  _: $.projectIndex.updateTip
+              busy: $.projectIndex.working
+              act: ynProjectIndex
+              disabled:
+                of: $.projectIndex.canUpdate
+                map:
+                  "true": false
+                  _: true
+              when: "!$.projectIndex.noProject"
+            - type: button
+              key: ynWorkbench
+              move: chat.header.bar
+              icon: panel
+              label: 工作台
+              act: wsReopen
+              when: "!$.panelOpen"
     memory.matters:
       vm: memoryMatters
       error: t:memoryOwners.matter.readError
@@ -16037,7 +15722,7 @@ pdl:
           _: t:memoryOwners.personMaintenance.forgetConfirm
       ok: t:common.confirm
     chat.stream:
-      vm: chatStream
+      vm: ynChatStream
       blocks:
         - type: stream
           from: $.items
@@ -16304,26 +15989,29 @@ pdl:
                           map:
                             waiting:
                               t: queue.handoff.waiting
-                              args: ["@taskHandoffWait.ownerName"]
+                              args:
+                                - "@taskHandoffWait.ownerName"
                             blocked:
                               of: "@taskHandoffWait.reason"
                               map:
                                 execution_active:
                                   t: queue.handoff.active
-                                  args: ["@taskHandoffWait.ownerName"]
+                                  args:
+                                    - "@taskHandoffWait.ownerName"
                                 _:
                                   t: queue.handoff.blocked
-                                  args: ["@taskHandoffWait.ownerName"]
+                                  args:
+                                    - "@taskHandoffWait.ownerName"
                         actions:
                           - label:
                               of: "@taskHandoff"
                               map:
-                                true: t:queue.handoff.check
+                                "true": t:queue.handoff.check
                                 _: t:queue.item.label
                             icon:
                               of: "@taskHandoff"
                               map:
-                                true: refresh
+                                "true": refresh
                                 _: send
                             act: cafeQueueSend
                             args:
@@ -16339,7 +16027,7 @@ pdl:
                           - label:
                               of: "@taskHandoff"
                               map:
-                                true: t:queue.handoff.withdraw
+                                "true": t:queue.handoff.withdraw
                                 _: t:common.delete
                             icon: delete
                             act: cafeQueue
@@ -16792,41 +16480,6 @@ pdl:
                   args:
                     k: $.preflight.path
                   disabled: $.preflight.git.off
-                - type: button
-                  key: bar.index
-                  when: $.preflight.index
-                  parts:
-                    - text: t:memory.index
-                    - control:
-                        type: status
-                        tone:
-                          of: $.preflight.index.state
-                          map:
-                            failed: danger
-                            building: info
-                            _: warn
-                        text:
-                          of: $.preflight.index.state
-                          map:
-                            missing: t:chat.projectIndex.missing
-                            stale: t:runtime.hooks.stale
-                            building: t:chat.projectIndex.building
-                            failed: t:chat.projectIndex.failed
-                            _: $.preflight.index.state
-                  items:
-                    - label: t:workspaceOwners.projectSetup.prepare
-                      act: cafeProjectPrepare
-                      args:
-                        path: $.preflight.path
-                        op: start
-                    - label: t:workspaceOwners.projectSetup.later
-                      act: cafeProjectPrepare
-                      args:
-                        path: $.preflight.path
-                        op: later
-                  args:
-                    k: $.preflight.path
-                  disabled: $.preflight.index.busy
                 - type: grow
                 - type: picker
                   key: bar.target
@@ -18724,7 +18377,15 @@ pdl:
                 of: "@head.kind"
                 map:
                   proj:
-                    $frag: THREAD_PROJECT_OPEN
+                    of: "@override"
+                    map:
+                      "true": true
+                      "false": false
+                      _:
+                        of: "@idle"
+                        map:
+                          "true": false
+                          _: true
                   _: "@head.open"
               add:
                 of: "@head.kind"
@@ -18757,7 +18418,87 @@ pdl:
                   sections:
                     - from: "@other.sections"
                       item:
-                        $frag: THREAD_SECTION_ITEM
+                        key: "@key"
+                        rows: "@rows"
+                        peek: "@peek"
+                        peekMore: "@peekMore"
+                        collapsed:
+                          of: "@head.kind"
+                          map:
+                            proj:
+                              of: "@override"
+                              map:
+                                "true": false
+                                "false": true
+                                _:
+                                  of: "@idle"
+                                  map:
+                                    "true": true
+                                    _: false
+                            _: "@collapsed"
+                        empty:
+                          of: "@head.kind"
+                          map:
+                            proj:
+                              of: "@head.unassigned"
+                              map:
+                                "true": ""
+                                _: project
+                            _:
+                              of: $.group
+                              map:
+                                pinned: pinned
+                                favorites: favorites
+                                _: ""
+                        head:
+                          kind: "@head.kind"
+                          id: "@head.id"
+                          name: "@head.name"
+                          path: "@head.path"
+                          tip: "@head.path"
+                          n: "@head.n"
+                          unassigned: "@head.unassigned"
+                          warn: "@head.warn"
+                          fixed: "@head.fixed"
+                          peek: "@head.peek"
+                          attention: "@head.attention"
+                          sort: "@head.sort"
+                          open:
+                            of: "@head.kind"
+                            map:
+                              proj:
+                                of: "@override"
+                                map:
+                                  "true": true
+                                  "false": false
+                                  _:
+                                    of: "@idle"
+                                    map:
+                                      "true": false
+                                      _: true
+                              _: "@head.open"
+                          add:
+                            of: "@head.kind"
+                            map:
+                              proj:
+                                of: "@head.unassigned"
+                                map:
+                                  "true": false
+                                  _: true
+                              _: false
+                          note:
+                            of: $.route
+                            map:
+                              chat:
+                                of: $.group
+                                map:
+                                  recent:
+                                    of: "@key"
+                                    map:
+                                      pinned: "10"
+                                      _: ""
+                                  _: ""
+                              _: ""
                 _: "@other"
           note:
             of: $.route
@@ -18956,20 +18697,6 @@ pdl:
                 args:
                   - "@title"
               items:
-                - label: t:chat.thread.menu.settings
-                  act: modal
-                  args:
-                    v: tset
-                    id: "@id"
-                - label: t:wsSessions.copyThreadId
-                  act: copy
-                  args:
-                    v: "@id"
-                - label: t:chat.thread.menu.organize
-                  act: modal
-                  args:
-                    v: org
-                    id: "@id"
                 - label:
                     of: "@pinned"
                     map:
@@ -18991,39 +18718,34 @@ pdl:
                     entity: thread
                     id: "@id"
                     field: fav
-                - label: t:common.rename
-                  act: rename
+                - label: t:chat.thread.menu.organize
+                  act: modal
                   args:
-                    entity: thread
+                    v: org
                     id: "@id"
-                - label: t:chat.thread.menu.removeFromGroup
-                  act: remove
+                - label: 导出对话…
+                  act: dialog
                   args:
-                    entity: grouped
+                    kind: ynExport
                     id: "@id"
-                  when: "@grouped"
-                - label: t:chat.thread.menu.exportPng
-                  act: cafeExport
+                - label: t:chat.thread.menu.settings
+                  act: modal
                   args:
+                    v: tset
                     id: "@id"
-                    v: png
-                - label: t:chat.thread.menu.downloadMarkdown
-                  act: cafeExport
-                  args:
-                    id: "@id"
-                    v: md
-                - label: t:chat.thread.menu.downloadText
-                  act: cafeExport
-                  args:
-                    id: "@id"
-                    v: txt
-                - label: t:theater.label
-                  act: theater
+                - label: t:threadSettings.reveal.title
+                  act: cafeReveal
                   args:
                     id: "@id"
                 - slot: chat.thread.more
                   args:
                     id: "@id"
+                - label: t:execDetail.forceReset.title
+                  act: opForceReset
+                  args:
+                    threadId: "@id"
+                  tone: danger
+                  when: "@running"
                 - label: t:chat.thread.menu.moveToTrash
                   act: remove
                   args:
@@ -22358,7 +22080,7 @@ pdl:
           - $.count
       ok: t:wsPreview.clear
     nav.cafe.shell:
-      vm: cafeNavShell
+      vm: ynNavShell
       bare: true
       blocks:
         - type: component
@@ -22625,6 +22347,17 @@ pdl:
                     args:
                       path: cs.projAll
                       v: "0"
+                - key: earlier
+                  move: nav.cafe.bar
+                  anchor: end
+                  when: $.hasEarlier
+                  control:
+                    type: button
+                    iconOnly: true
+                    icon: history
+                    label: t:sidebarHistory.earlier
+                    tip: 查看更早会话
+                    act: sidebarLoadEarlier
                 - key: locate
                   move: nav.cafe.bar
                   anchor: end
@@ -28255,7 +27988,32 @@ pdl:
       blocks:
         - type: toolbar
           items:
-            - $frag: WC_PICKER
+            - type: picker
+              icon: folder
+              label:
+                of: $.wt.root
+                fmt: basename
+              tip:
+                t: wsGit.worktree.tip
+                args:
+                  - $.wt.root
+                  - $.wt.branch
+                  - $.wt.head
+              items:
+                - scope: t:wsGit.worktrees
+                - from: $.wt.worktrees
+                  item:
+                    label:
+                      t: wsGit.worktree.option
+                      args:
+                        - of: "@root"
+                          fmt: basename
+                        - "@branch"
+                    act: set
+                    args:
+                      path: wc.wt
+                      v: "@id"
+                    cur: "@current"
             - type: grow
             - type: button
               iconOnly: true
@@ -28331,10 +28089,7 @@ pdl:
               of: "@path"
               fmt: basename
             slot: ws.files.file
-            actsCtx:
-              path: "@targetPath"
-              quote: "@quote"
-              dir: "@dir"
+            actsCtx: "@actsCtx"
           row: file.row
           fileAct: wsFile
           fileArgs:
@@ -29235,24 +28990,7 @@ pdl:
         args:
           - $.name
       text:
-        - text:
-            of: $.workspace
-            map:
-              "true":
-                t: wsFiles.delete.confirm
-                args:
-                  - $.many
-                  - $.count
-              "false":
-                of: $.many
-                map:
-                  "true":
-                    t: workbench.fsDelete.true
-                    args:
-                      - $.children
-                  "false": ""
-                  _: $.many
-              _: $.workspace
+        - text: 将从本地删除所选文件或文件夹，无法在这里撤销。
       ok: t:common.delete
       danger: true
     dlg.tmClose:
@@ -32189,6 +31927,1192 @@ pdl:
                 args:
                   - $.source
       ok: t:wsSessions.compression.ok
+    ynChatPop:
+      vm: chatPop
+      bare: true
+      blocks:
+        - type: view
+          id: ynBrowsePop
+          when: $.browse
+          stay: true
+        - type: view
+          id: chat.pop
+          when: "!$.browse"
+    ynBrowsePop:
+      vm: ynBrowsePop
+      drill:
+        - when: $.from
+          act: popBack
+          label: t:composerPop.heading.projPick
+      blocks:
+        - type: pop
+          page: $.page
+          pos:
+            - up: $.up
+              span: 6
+          blocks:
+            - type: head
+              variant: detail
+              title: t:composerPop.heading.browse
+              close: chat.pop
+            - type: toolbar
+              items:
+                - type: search
+                  form: cafePathGo
+                  id: pp-path
+                  placeholder: t:composerPop.pathPlaceholder
+                  value: $.browse.input
+                  input: cafePathComplete
+            - type: opts
+              from: $.browse.completions
+              item:
+                title: "@name"
+                sub: "@path"
+                act: cafePathPick
+                args:
+                  path: "@path"
+                stay: true
+              when: $.browse.completions
+            - type: box
+              variant: scroll
+              blocks:
+                - type: tree
+                  id: ppTree
+                  nodes: $.browse.nodes
+                  item:
+                    cur: "@selected"
+                    slot: pick.folder
+                    actsCtx:
+                      path: "@path"
+                      src: "@source"
+                  row: file.row
+                  select:
+                    act: ynPickFolder
+                    args:
+                      path: "@path"
+                  stay: true
+            - type: toolbar
+              items:
+                - type: grow
+                - type: button
+                  primary: true
+                  label: t:composerPop.useFolder
+                  act: ynPickFolder
+                  disabled: $.browse.restriction
+                  tip:
+                    of: $.browse.restriction
+                    map:
+                      runtime_read_only: t:composerPop.restriction.runtime_read_only
+                      configuration_unknown: t:composerPop.restriction.configuration_unknown
+                      _: ""
+    dlg.ynExport:
+      title: 导出这条对话
+      fields:
+        - id: yn-export-fmt
+          label: 格式
+          arg: v
+          value: png
+          options:
+            - - png
+              - 长图（PNG）
+            - - md
+              - Markdown
+            - - txt
+              - 纯文本
+      ok: 导出
+      okAct: cafeExport
+      okArgs:
+        id: $.id
+    menu.ynTab:
+      vm: ynTab
+      items:
+        - label: 关闭当前页签
+          act: tab
+          args:
+            op: close
+            r: panel
+            k: $.k
+        - label: 关闭其他页签
+          act: ynTabBatch
+          args:
+            op: others
+            k: $.k
+        - label: 关闭所有页签
+          act: ynTabBatch
+          args:
+            op: all
+        - label: 左右分栏
+          act: ynTabSplit
+          args:
+            k: $.k
+          when: "!$.split"
+        - label: 退出左右分栏
+          act: tab
+          args:
+            op: splitLeave
+            r: panel
+          when: $.split
+        - label: $.pinLabel
+          act: tab
+          args:
+            op: pin
+            r: panel
+            k: $.k
+        - label: 关闭未固定页签
+          act: tab
+          args:
+            op: closeUnpinned
+            r: panel
+    ynTools:
+      vm: ynTools
+      blocks:
+        - type: text
+          variant: para
+          text: 开关只控制工作台与加号菜单的工具显示，不会打开页面、生成主题或停用服务。显示偏好会保存；点击工具入口才打开对应界面。
+        - type: label
+          text: 本对话
+        - type: list
+          from: $.thread
+          row:
+            layout: item
+            key: "@id"
+            lead:
+              - glyph: "@icon"
+            title:
+              - text: "@title"
+            sub:
+              - text: "@desc"
+            subLines: 1
+            tone:
+              - when: "!@on"
+                value: past
+              - value: ""
+            aside:
+              - - text: 常驻
+                  when: "@core"
+                - control:
+                    type: switch
+                    value: "@on"
+                    act: ynToolToggle
+                    args:
+                      k: "@id"
+                    label: "@title"
+                    stay: true
+                  when:
+                    - "!@core"
+                    - "!@openOnly"
+        - type: label
+          text: 本项目
+        - type: list
+          from: $.project
+          row:
+            layout: item
+            key: "@id"
+            lead:
+              - glyph: "@icon"
+            title:
+              - text: "@title"
+            sub:
+              - text: "@desc"
+            subLines: 1
+            tone:
+              - when: "!@on"
+                value: past
+              - value: ""
+            aside:
+              - - text: 常驻
+                  when: "@core"
+                - control:
+                    type: switch
+                    value: "@on"
+                    act: ynToolToggle
+                    args:
+                      k: "@id"
+                    label: "@title"
+                    stay: true
+                  when:
+                    - "!@core"
+                    - "!@openOnly"
+        - type: label
+          text: 全家工具
+        - type: list
+          from: $.home
+          row:
+            layout: item
+            key: "@id"
+            lead:
+              - glyph: "@icon"
+            title:
+              - text: "@title"
+            sub:
+              - text: "@desc"
+            subLines: 1
+            tone:
+              - when: "!@on"
+                value: past
+              - value: ""
+            aside:
+              - - text: 常驻
+                  when: "@core"
+                - control:
+                    type: switch
+                    value: "@on"
+                    act: ynToolToggle
+                    args:
+                      k: "@id"
+                    label: "@title"
+                    stay: true
+                  when:
+                    - "!@core"
+                    - "!@openOnly"
+        - type: label
+          text: 其他工具
+          when: $.hasOther
+        - type: list
+          from: $.other
+          row:
+            layout: item
+            key: "@id"
+            lead:
+              - glyph: "@icon"
+            title:
+              - text: "@title"
+            sub:
+              - text: "@desc"
+            subLines: 1
+            tone:
+              - when: "!@on"
+                value: past
+              - value: ""
+            aside:
+              - - text: 常驻
+                  when: "@core"
+                - control:
+                    type: switch
+                    value: "@on"
+                    act: ynToolToggle
+                    args:
+                      k: "@id"
+                    label: "@title"
+                    stay: true
+                  when:
+                    - "!@core"
+                    - "!@openOnly"
+          when: $.hasOther
+    ynTeamLedger:
+      vm: ynTeamLedger
+      blocks:
+        - type: toolbar
+          items:
+            - type: seg
+              value: $.activeTabOpt
+              options: $.tabOpts
+              act: set
+              args:
+                path: s.ynLedgerF|s.ynLedgerP
+            - type: grow
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:wsTeam.refreshLedger
+              act: refresh
+              args:
+                k: ledger
+        - type: toolbar
+          when: $.isEvents
+          items:
+            - type: picker
+              label: $.activeSubjectLabel
+              tip: 筛选成员或服务
+              icon: users
+              items:
+                - from: $.subjectOpts
+                  item:
+                    label: "@label"
+                    cur: "@cur"
+                    act: set
+                    args:
+                      path: s.ynLedgerSubj|s.ynLedgerP
+                      v: "@v"
+            - type: grow
+            - type: button
+              variant: ghost
+              label: 合并连续探测
+              pressed: $.foldProbes
+              act: set
+              args:
+                path: s.ynLedgerRaw|s.ynLedgerP
+                v: $.toggleRawVal
+        - type: text
+          variant: para
+          text: $.summaryText
+        - type: list
+          id: yn-ledger-events
+          when: $.isEvents
+          groups: $.groups
+          empty: $.emptyText
+          row:
+            layout: two
+            key: "@key"
+            tone: "@rowTone"
+            lead:
+              - who: "@catId"
+                form: avatar
+                when: "@hasCatId"
+              - glyph: users
+                when: "@useCatGlyph"
+              - glyph: wrench
+                when: "@isProvider"
+            title:
+              - text: "@title"
+            inline:
+              - status: "@badge"
+            sub:
+              - text: "@sub"
+            subLines: 1
+            cols:
+              - v:
+                  - text: "@timeText"
+                w: time
+                tip: "@timeTip"
+            expand:
+              - type: kv
+                from: "@techRows"
+                item:
+                  k: "@k"
+                  v: "@v"
+        - type: list
+          id: yn-ledger-versions
+          when: $.isVersions
+          from: $.versionItems
+          empty: $.emptyText
+          row:
+            layout: two
+            key: "@key"
+            lead:
+              - glyph: sliders
+            title:
+              - text: "@title"
+            inline:
+              - status: "@badge"
+            sub:
+              - text: "@sub"
+            subLines: 2
+            cols:
+              - v:
+                  - text: "@timeText"
+                w: time
+        - type: toolbar
+          when: $.showPager
+          items:
+            - type: button
+              label: 上一页
+              disabled: $.prevDisabled
+              act: set
+              args:
+                path: s.ynLedgerP
+                v: $.prevPage
+            - type: grow
+            - type: text
+              text: $.pageText
+            - type: grow
+            - type: button
+              label: 下一页
+              disabled: $.nextDisabled
+              act: set
+              args:
+                path: s.ynLedgerP
+                v: $.nextPage
+    ynRecall:
+      vm: ynRecall
+      blocks:
+        - type: toolbar
+          when: $.filtered
+          items:
+            - type: text
+              text: $.filterBannerText
+            - type: button
+              link: true
+              label: 查看全部召回
+              act: set
+              args:
+                path: ws.recallFor
+                v: ""
+        - type: toolbar
+          when: $.partial
+          items:
+            - type: text
+              text: 部分历史召回或回答关联暂未完整读到。
+            - &a7
+              type: button
+              link: true
+              label: 重新读取
+              act: refresh
+              args:
+                k: recall
+        - type: toolbar
+          when: $.showReadError
+          items:
+            - type: text
+              text: 本次刷新失败，暂时显示上次已加载的记录。
+            - *a7
+        - type: text
+          variant: meta
+          text: 正在更新召回记录…
+          when: $.showRefreshing
+        - type: stats
+          from: $.stats
+          when: $.showStats
+        - type: toolbar
+          when: $.showTabs
+          items:
+            - type: seg
+              value: $.activeTab
+              options: $.tabOpts
+              act: set
+              args:
+                path: s.ynRecallTab
+        - type: empty
+          when: $.isLoading
+          icon: history
+          text: 正在读取本对话的召回记录…
+        - type: empty
+          when: $.isError
+          icon: alert
+          text: 暂时无法读取本对话的召回记录
+          help: 请稍后重试，或切换对话后重新打开。
+          action: *a7
+        - type: empty
+          when: $.isEmpty
+          icon: bookmark
+          text: 这条对话还没有记忆召回记录
+          help: 猫猫查阅记忆后，可在这里查看查询、资料摘要与来源，并定位对应回答。
+        - type: empty
+          when: $.isFilterEmpty
+          text: 这条回答暂未关联到召回详情
+          action:
+            type: button
+            link: true
+            label: 查看全部召回
+            act: set
+            args:
+              path: ws.recallFor
+              v: ""
+        - type: empty
+          when: $.isTabEmpty
+          text: $.tabEmptyText
+          action:
+            type: button
+            link: true
+            label: 切回全部
+            act: set
+            args:
+              path: s.ynRecallTab
+              v: all
+        - type: each
+          from: $.replyGroups
+          blocks:
+            - type: section
+              title: "@title"
+              label:
+                text: "@sub"
+                pos: below
+              actions:
+                - type: button
+                  link: true
+                  label: 定位回答
+                  act: msgJump
+                  args:
+                    mid: "@mid"
+                    t: "@thread"
+                  when: "@canLocate"
+              blocks:
+                - type: box
+                  variant: group
+                  blocks:
+                    - type: each
+                      from: "@items"
+                      blocks:
+                        - type: box
+                          variant: expand
+                          faint: "@muted"
+                          blocks:
+                            - type: text
+                              variant: title
+                              text: "@headline"
+                            - type: text
+                              variant: meta
+                              text: "@statusText"
+                              tone: "@statusTone"
+                            - type: text
+                              variant: meta
+                              text: "@metaLine"
+                            - type: text
+                              variant: para
+                              text: "@reasonText"
+                              when: "@reasonText"
+                            - type: each
+                              from: "@visibleResults"
+                              blocks:
+                                - type: box
+                                  variant: expand
+                                  blocks:
+                                    - type: text
+                                      text: "@title"
+                                      variant: title
+                                      when: "!@canOpen"
+                                    - type: button
+                                      link: true
+                                      label: "@title"
+                                      act: "@act"
+                                      args: "@args"
+                                      when: "@canOpen"
+                                    - type: text
+                                      variant: meta
+                                      text: "@sourceMeta"
+                                    - type: text
+                                      variant: para
+                                      text: "@snippet"
+                                      when: "@snippet"
+                                    - type: text
+                                      variant: meta
+                                      text: "@unavailableReason"
+                                      when: "@unavailableReason"
+                            - type: disclosure
+                              key: "@extraKey"
+                              title: "@extraTitle"
+                              when: "@hasExtraResults"
+                              blocks:
+                                - type: each
+                                  from: "@extraResults"
+                                  blocks:
+                                    - type: box
+                                      variant: expand
+                                      blocks:
+                                        - type: text
+                                          text: "@title"
+                                          variant: title
+                                          when: "!@canOpen"
+                                        - type: button
+                                          link: true
+                                          label: "@title"
+                                          act: "@act"
+                                          args: "@args"
+                                          when: "@canOpen"
+                                        - type: text
+                                          variant: meta
+                                          text: "@sourceMeta"
+                                        - type: text
+                                          variant: para
+                                          text: "@snippet"
+                                          when: "@snippet"
+                                        - type: text
+                                          variant: meta
+                                          text: "@unavailableReason"
+                                          when: "@unavailableReason"
+                            - type: toolbar
+                              when: "@canOpenMatter"
+                              items:
+                                - type: button
+                                  link: true
+                                  label: "@matterBtnLabel"
+                                  act: memoryGroupOpen
+                                  args:
+                                    target: matter
+                                    id: "@matterId"
+        - type: disclosure
+          key: $.unlocatedKey
+          title: $.unlocatedTitle
+          sub: $.unlocatedSub
+          open: $.unlocatedOpen
+          when: $.hasUnlocated
+          blocks:
+            - type: box
+              variant: group
+              blocks:
+                - type: each
+                  from: $.unlocatedItems
+                  blocks:
+                    - type: box
+                      variant: expand
+                      faint: "@muted"
+                      blocks:
+                        - type: text
+                          variant: title
+                          text: "@headline"
+                        - type: text
+                          variant: meta
+                          text: "@statusText"
+                          tone: "@statusTone"
+                        - type: text
+                          variant: meta
+                          text: "@metaLine"
+                        - type: text
+                          variant: para
+                          text: "@reasonText"
+                          when: "@reasonText"
+                        - type: each
+                          from: "@visibleResults"
+                          blocks:
+                            - type: box
+                              variant: expand
+                              blocks:
+                                - type: text
+                                  text: "@title"
+                                  variant: title
+                                  when: "!@canOpen"
+                                - type: button
+                                  link: true
+                                  label: "@title"
+                                  act: "@act"
+                                  args: "@args"
+                                  when: "@canOpen"
+                                - type: text
+                                  variant: meta
+                                  text: "@sourceMeta"
+                                - type: text
+                                  variant: para
+                                  text: "@snippet"
+                                  when: "@snippet"
+                                - type: text
+                                  variant: meta
+                                  text: "@unavailableReason"
+                                  when: "@unavailableReason"
+                        - type: disclosure
+                          key: "@extraKey"
+                          title: "@extraTitle"
+                          when: "@hasExtraResults"
+                          blocks:
+                            - type: each
+                              from: "@extraResults"
+                              blocks:
+                                - type: box
+                                  variant: expand
+                                  blocks:
+                                    - type: text
+                                      text: "@title"
+                                      variant: title
+                                      when: "!@canOpen"
+                                    - type: button
+                                      link: true
+                                      label: "@title"
+                                      act: "@act"
+                                      args: "@args"
+                                      when: "@canOpen"
+                                    - type: text
+                                      variant: meta
+                                      text: "@sourceMeta"
+                                    - type: text
+                                      variant: para
+                                      text: "@snippet"
+                                      when: "@snippet"
+                                    - type: text
+                                      variant: meta
+                                      text: "@unavailableReason"
+                                      when: "@unavailableReason"
+                        - type: toolbar
+                          when: "@canOpenMatter"
+                          items:
+                            - type: button
+                              link: true
+                              label: "@matterBtnLabel"
+                              act: memoryGroupOpen
+                              args:
+                                target: matter
+                                id: "@matterId"
+        - type: toolbar
+          when: $.hasMore
+          items:
+            - type: button
+              link: true
+              label: 加载更早的召回记录
+              act: recallEventsMore
+              args:
+                cursor: $.nextCursor
+    ynOpsQuota:
+      vm: ynOpsQuota
+      blocks:
+        - type: toolbar
+          items:
+            - type: text
+              text: $.refreshLabel
+            - type: grow
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:workbench.quota.refreshAll
+              act: refresh
+              args:
+                k: quota
+        - type: stats
+          from: $.kpiCards
+        - type: toolbar
+          items:
+            - type: seg
+              value: $.activeTabOpt
+              options: $.tabOpts
+              act: set
+              args:
+                path: s.ynOpsTab|s.ynOpsPage
+        - type: section
+          id: yn-sec-monitored
+          when:
+            - $.isOverview
+            - $.hasMonitored
+          title: 实时额度池
+          blocks:
+            - type: list
+              id: yn-ops-monitored
+              from: $.monitoredItems
+              row:
+                layout: two
+                key: "@key"
+                title:
+                  - text: "@title"
+                inline:
+                  - status: "@badge"
+                sub:
+                  - text: "@sub"
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-standby
+          when:
+            - $.isOverview
+            - $.hasStandby
+          title: 已登记账号组（未回传实时额度）
+          blocks:
+            - type: list
+              id: yn-ops-standby
+              from: $.standbyItems
+              row:
+                layout: line
+                key: "@key"
+                title:
+                  - text: "@title"
+                inline:
+                  - text: "@stateText"
+                    variant: meta
+        - type: section
+          id: yn-sec-usage-bars
+          when:
+            - $.isOverview
+            - $.hasUsageBars
+          title: 近 7 日 Token 趋势 · 蓝 输入 / 黄 输出
+          actions:
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: usage
+          blocks:
+            - type: component
+              use: bars
+              props:
+                label: 近 7 日 Token 趋势
+                from: $.usageBars
+        - type: section
+          id: yn-sec-tool-bars
+          when:
+            - $.isOverview
+            - $.hasToolBars
+          title: 工具调用趋势 · 蓝 原生 / 黄 扩展
+          actions:
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: toolLog
+          blocks:
+            - type: component
+              use: bars
+              props:
+                label: 工具调用趋势（当前筛选）
+                from: $.toolBars
+        - type: list
+          id: yn-ops-daily
+          when: $.isDaily
+          groups: $.dailyGroups
+          empty: 暂无近 7 日调用明细。
+          row:
+            layout: two
+            key: "@key"
+            lead:
+              - who: "@who"
+                form: avatar
+            title:
+              - who: "@who"
+                form: title
+            sub:
+              - text: "@sub"
+            cols:
+              - v:
+                  - text: "@totalText"
+                w: num
+            bar:
+              pct: "@pct"
+              tone: "@barTone"
+        - type: toolbar
+          when:
+            - $.isDaily
+            - $.showDailyPager
+          items:
+            - type: button
+              label: 上一页
+              disabled: $.dailyPrevDisabled
+              act: set
+              args:
+                path: s.ynOpsPage
+                v: $.dailyPrevPage
+            - type: grow
+            - type: text
+              text: $.dailyPageText
+            - type: grow
+            - type: button
+              label: 下一页
+              disabled: $.dailyNextDisabled
+              act: set
+              args:
+                path: s.ynOpsPage
+                v: $.dailyNextPage
+        - type: toolbar
+          when: $.isTools
+          items:
+            - type: select
+              id: ws-tool-cat
+              options:
+                - v: ""
+                  label: t:memory.allCats
+                - from: $.cats
+                  item:
+                    v: "@id"
+                    label:
+                      t: workbench.identity
+                      args:
+                        - "@name"
+                        - "@handle"
+              value: $.tf
+              change: wsToolCat
+              label: t:common.cat
+            - type: select
+              id: ws-tool-type
+              options:
+                - v: ""
+                  label: t:inbox.allTypes
+                - v: native
+                  label: t:wsOps.nativeTools
+                - v: mcp
+                  label: t:wsOps.mcpBridge
+                - v: skill
+                  label: t:wsOps.skillCalls
+              value: $.tt
+              change: wsToolType
+              label: t:common.type
+            - type: select
+              id: ws-tool-range
+              options:
+                - v: "7"
+                  label: t:wsOps.last7d
+                - v: "14"
+                  label: t:wsOps.last14d
+                - v: "30"
+                  label: t:wsOps.last30d
+                - v: "90"
+                  label: t:wsOps.last90d
+                - v: "0"
+                  label: t:common.all
+              value: $.tr
+              change: wsToolRange
+              label: t:common.time
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: toolLog
+        - type: section
+          id: yn-sec-top-tools
+          when: $.isTools
+          title: 高频工具 · 蓝 原生 / 黄 扩展
+          blocks:
+            - type: list
+              id: yn-ops-top-tools
+              from: $.topToolItems
+              empty: t:wsOps.load.empty
+              row:
+                layout: two
+                key: "@key"
+                title:
+                  - text: "@title"
+                    mono: true
+                inline:
+                  - status: "@badge"
+                sub:
+                  - text: "@sub"
+                cols:
+                  - v:
+                      - text: "@countText"
+                    w: num
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-cat-tools
+          when: $.isTools
+          title: 成员活跃度
+          blocks:
+            - type: list
+              id: yn-ops-cat-tools
+              from: $.catToolItems
+              empty: t:wsOps.load.empty
+              row:
+                layout: two
+                key: "@key"
+                lead:
+                  - who: "@who"
+                    form: avatar
+                title:
+                  - who: "@who"
+                    form: title
+                sub:
+                  - text: "@sub"
+                cols:
+                  - v:
+                      - text: "@countText"
+                    w: num
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-rules
+          when: $.isRules
+          title: t:wsOps.routeRules
+          help: t:wsOps.routeHelp
+          blocks:
+            - type: settings
+              rows:
+                - label: t:workbench.quota.label
+                  help: t:workbench.quota.help
+                  control:
+                    type: switch
+                    value: $.review
+                    act: toggle
+                    args:
+                      path: ws.rpReview
+                    label: t:workbench.quota.avoidOpus
+                - label: t:workbench.quota.designScope
+                  help: t:workbench.quota.preferOpus
+                  control:
+                    type: switch
+                    value: $.archive
+                    act: toggle
+                    args:
+                      path: ws.rpArch
+                    label: t:workbench.quota.preferOpus
+            - type: text
+              variant: meta
+              text: $.ruleStatusText
+    ynMaterials:
+      vm: ynMaterials
+      panel:
+        - 项目资料
+        - memory
+        - ""
+        - yn-project
+        - 查看记忆中的项目资料收录状态并试搜
+      blocks:
+        - type: box
+          key: yn-materials
+          when: "!$.sourceOpen"
+          blocks:
+            - type: text
+              variant: para
+              text: 先选择一个项目，再查看项目资料。
+              when: $.noProject
+            - type: head
+              variant: detail
+              title: $.name
+              when: "!$.noProject"
+            - type: status
+              tone: $.tone
+              text: $.statusText
+              when:
+                - "!$.load"
+                - "!$.noProject"
+            - type: text
+              variant: para
+              text: $.description
+              when: $.description
+            - type: text
+              variant: para
+              text:
+                of: $.load
+                map:
+                  loading: 正在读取项目资料状态…
+                  error: 暂时读不到项目资料状态，请重新读取。
+              when: $.load
+            - type: text
+              variant: para
+              text: 正在收进「记忆」的资料库，可以继续聊天。
+              when: $.busy
+            - type: text
+              variant: para
+              text: $.errorText
+              when: $.error
+            - type: disclosure
+              id: yn-materials-error
+              title: 原始错误
+              when: $.error
+              blocks:
+                - type: text
+                  variant: meta
+                  text: $.error
+            - type: text
+              variant: meta
+              text: $.snoozeNotice
+              when: $.snoozeNotice
+            - type: toolbar
+              items:
+                - type: button
+                  primary: true
+                  label: $.updateLabel
+                  act: ynProjectIndex
+                  disabled:
+                    of: $.canUpdate
+                    map:
+                      "true": false
+                      _: true
+                  when:
+                    - "!$.noProject"
+                    - "!$.load"
+                - type: button
+                  label: 重新读取
+                  icon: refresh
+                  act: cafeProjectPrepare
+                  args:
+                    path: $.path
+                    op: refresh
+                  when: $.canRefresh
+                - type: grow
+                - type: button
+                  label: 在记忆中浏览资料库 ›
+                  link: true
+                  act: wsTool
+                  args:
+                    k: mem
+                    path: cs.m.view
+                    v: library
+                  when: $.canBrowse
+            - type: text
+              variant: meta
+              text: $.updateNotice
+              when: $.updateNotice
+            - type: text
+              variant: meta
+              text: $.updateDisabledReason
+              when: $.updateDisabledReason
+            - type: status
+              tone: danger
+              text: $.updateError
+              when: $.updateError
+            - type: section
+              title: 搜索全部资料库
+              when: $.canSearch
+              blocks:
+                - type: toolbar
+                  items:
+                    - type: input
+                      id: yn-materials-q
+                      label: 搜索资料
+                      input: cafeMemQ
+                      value: $.query
+                      placeholder: 输入文档中的词，验证能否搜到
+                      go: ynMaterialsSearch
+                      goLabel: 搜索
+                      icon: search
+                - type: text
+                  variant: meta
+                  text: $.search.summary
+                  when: $.search.summary
+                - type: text
+                  variant: meta
+                  text: 正在检索资料…
+                  when:
+                    - $.search.queried
+                    - of: $.search.load
+                      map:
+                        loading: true
+                        _: false
+                - type: text
+                  variant: para
+                  text: 这次检索没有成功。请重新提交查询。
+                  when:
+                    of: $.search.load
+                    map:
+                      error: true
+                      _: false
+                - type: text
+                  variant: meta
+                  text: 部分资料库暂时未读到，结果可能不全。可重新搜索。
+                  when: $.search.partial
+                - type: text
+                  variant: para
+                  text: 本次返回的结果没有匹配项。可换一个词再试。
+                  when: $.search.empty
+                - type: each
+                  from: $.search.items
+                  blocks:
+                    - type: box
+                      key: yn-materials-hit
+                      blocks:
+                        - type: toolbar
+                          items:
+                            - type: button
+                              link: true
+                              label: "@title"
+                              tip: "@title"
+                              act: "@act"
+                              args: "@args"
+                            - type: text
+                              variant: meta
+                              text: "@source"
+                        - type: text
+                          variant: para
+                          text: "@snippet"
+                          when: "@snippet"
+                - type: button
+                  link: true
+                  label: 在记忆中查看全部结果 ›
+                  act: wsTool
+                  args:
+                    k: mem
+                    path: cs.m.view
+                    v: search
+                  when: $.search.hasItems
+            - type: disclosure
+              id: yn-materials-scope
+              title: 查看收录范围
+              when: "!$.noProject"
+              blocks:
+                - type: text
+                  variant: meta
+                  text: $.path
+                - type: text
+                  variant: para
+                  text: 收录范围由当前项目的扫描规则决定。完整文档在「记忆」的资料库中浏览；资料可被检索，不代表每次回答都会使用。
+        - type: box
+          key: yn-materials-source
+          when: $.sourceOpen
+          blocks:
+            - type: view
+              id: cafe.memory
+              data: $.nativeMemory
   tokens:
     lengths:
       - --unit
@@ -32457,6 +33381,27 @@ pdl:
       --glass-group: color-mix(in srgb, var(--bg-group) 62%, transparent)
       --glass-secondary: color-mix(in srgb, var(--bg-page) 70%, transparent)
       --glass-head: color-mix(in srgb, var(--bg-page) 70%, transparent)
+      --yn-ink: var(--fg-strong)
+      --yn-sub: var(--fg)
+      --yn-muted: var(--fg-muted)
+      --yn-faint: var(--fg-faint)
+      --yn-blue: "#0071e3"
+      --yn-amber: color-mix(in oklab, var(--warn) 82%, var(--fg-strong))
+      --yn-amber-dot: var(--warn)
+      --yn-mask-subtle: color-mix(in oklab, var(--fg-strong) 2.8%, transparent)
+      --yn-mask-hover: color-mix(in oklab, var(--fg-strong) 4.2%, transparent)
+      --yn-mask-selected: color-mix(in oklab, var(--fg-strong) 7.5%, transparent)
+      --yn-mask-badge: color-mix(in oklab, var(--fg-strong) 7.5%, transparent)
+      --yn-mask-border: color-mix(in oklab, var(--fg-strong) 10%, transparent)
+      --yn-mask-border-strong: color-mix(in oklab, var(--fg-strong) 15%, transparent)
+      --yn-glass-bg: color-mix(in oklab, var(--bg-page) 68%, transparent)
+      --yn-composer-glass: color-mix(in oklab, var(--bg-raised) 75%, transparent)
+      --yn-composer-focus-glass: color-mix(in oklab, var(--bg-raised) 80%, transparent)
+      --yn-composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 3px 14px rgba(0, 0, 0, 0.04)
+      --yn-spring: cubic-bezier(0.3, 1.45, 0.5, 1)
+      --yn-ease-out: cubic-bezier(0.16, 1, 0.3, 1)
+      --yn-press-ease: cubic-bezier(0.2, 0.8, 0.2, 1)
+      --yn-shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.03)
     queries:
       - media: "(max-width: 600px)"
         vars:
@@ -32522,6 +33467,18 @@ pdl:
       --d-wash: 15%
       --d-tone: 28%
       --diff-bg: "color-mix(in oklab, #000 35%, var(--bg-page))"
+      --yn-blue: "#2997ff"
+      --yn-mask-subtle: color-mix(in oklab, var(--fg-strong) 3.8%, transparent)
+      --yn-mask-hover: color-mix(in oklab, var(--fg-strong) 5.5%, transparent)
+      --yn-mask-selected: color-mix(in oklab, var(--fg-strong) 10%, transparent)
+      --yn-mask-badge: color-mix(in oklab, var(--fg-strong) 11%, transparent)
+      --yn-mask-border: color-mix(in oklab, var(--fg-strong) 12%, transparent)
+      --yn-mask-border-strong: color-mix(in oklab, var(--fg-strong) 18%, transparent)
+      --yn-glass-bg: color-mix(in oklab, var(--bg-page) 66%, transparent)
+      --yn-composer-glass: color-mix(in oklab, var(--bg-raised) 84%, transparent)
+      --yn-composer-focus-glass: color-mix(in oklab, var(--bg-raised) 88%, transparent)
+      --yn-composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 3px 14px rgba(0, 0, 0, 0.14)
+      --yn-shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.38), 0 6px 16px rgba(0, 0, 0, 0.24)
     skins:
       graphite:
         light:
@@ -39283,3 +40240,582 @@ pdl:
         $frag: CHAT_FOOTER
       acts:
         $frag: CHAT_ACTS
+    chat.rich/card.memory_group:
+      blocks:
+        - type: box
+          variant: card
+          blocks:
+            - type: text
+              text: "@title"
+            - type: box
+              when: "@group"
+              load: "@group.load"
+              error: t:memoryGroup.unreadable
+              retry:
+                act: memoryGroupRefresh
+                args:
+                  key: "@group.key"
+              blocks:
+                - type: list
+                  id: "@group.key"
+                  from: "@group.rows"
+                  row:
+                    layout: two
+                    key: "@key"
+                    title:
+                      - text: "@ynReceiptTitle"
+                        when: "@ynReceiptTitle"
+                      - text: "@title"
+                        when:
+                          - "!@ynReceiptTitle"
+                          - "@title"
+                      - text:
+                          of: "@target"
+                          map:
+                            matter: t:memoryGroup.matter
+                            person_revision: t:memoryGroup.person
+                            profile: t:memoryGroup.profile
+                            taste: t:memoryGroup.taste
+                            person: t:memoryGroup.person
+                            entity: t:memoryGroup.entity
+                            event_correction: t:memoryGroup.event
+                            _: "@target"
+                        when:
+                          - "!@ynReceiptTitle"
+                          - "!@title"
+                    sub:
+                      - text: "@ynReceiptSummary"
+                        when: "@ynReceiptTitle"
+                      - br: true
+                        when:
+                          - "@ynReceiptTitle"
+                          - "@ynReceiptSummary"
+                      - text: "@title"
+                        when: "@ynReceiptTitle"
+                        variant: meta
+                      - text:
+                          of: "@state"
+                          map:
+                            saved: t:memoryGroup.saved
+                            updated: t:memoryGroup.saved
+                            written: t:memoryGroup.saved
+                            applied: t:memoryGroup.saved
+                            deferred: t:memoryGroup.deferred
+                            joined: t:memoryGroup.joined
+                            deduped: t:memoryGroup.joined
+                            unavailable: t:memoryGroup.unavailable
+                            refused: t:memoryGroup.refused
+                            stale_ignored: t:memoryGroup.refused
+                            _: t:memoryGroup.completed
+                        when: "!@ynReceiptTitle"
+                      - text: "@error"
+                        when: "@error"
+                    acts:
+                      - label: t:common.open
+                        act: memoryGroupOpen
+                        args: "@open"
+                        when: "@canOpen"
+                      - label: t:memoryGroup.change
+                        act: memoryGroupChange
+                        args:
+                          key: "@groupKey"
+                          itemId: "@itemId"
+                          prompt: t:memoryGroup.changePrompt
+                          blocked: t:memoryGroup.changeBlocked
+                        when: "@canChange"
+                    expand:
+                      - type: notice
+                        tone: warn
+                        text: t:memoryGroup.unreadable
+                        when: "@unreadable"
+                      - type: text
+                        text: t:memoryGroup.forgotten
+                        when: "@redacted"
+                      - type: text
+                        text: t:memoryGroup.legacyReceipt
+                        variant: meta
+                        when: "@legacy"
+                      - type: text
+                        variant: meta
+                        when: "@write"
+                        parts:
+                          - text:
+                              of: "@write.op"
+                              map:
+                                create: t:memoryGroup.op.create
+                                append: t:memoryGroup.op.append
+                                edit: t:memoryGroup.op.edit
+                                correct: t:memoryGroup.op.correct
+                                retire_entry: t:memoryGroup.op.retire_entry
+                                retire: t:memoryGroup.op.retire
+                                forget: t:memoryGroup.op.forget
+                                _: "@write.op"
+                          - lit: " · "
+                          - text:
+                              t: memoryGroup.revision
+                              args:
+                                - "@write.revision"
+                          - lit: " · "
+                          - text:
+                              of: "@write.at"
+                              fmt: stamp
+                      - type: notice
+                        tone: warn
+                        text: t:memoryGroup.sourceChanged
+                        when: "@write.sourcesChanged"
+                      - type: component
+                        use: diff
+                        props: "@write.title"
+                        when: "@write.title"
+                      - type: component
+                        use: diff
+                        props: "@write.description"
+                        when: "@write.description"
+                      - type: markdown
+                        text: "@body"
+                        when: "@body"
+                      - type: list
+                        from: "@sources"
+                        row: matter.entry
+                        optional: true
+                      - type: text
+                        text: t:memoryGroup.noNew
+                        when: "@write.joined"
+                      - type: list
+                        from: "@write.previous"
+                        row: matter.entry
+                        label: t:memoryGroup.beforeCorrection
+                        optional: true
+    chat.node/ynNotice:
+      frame: msg
+      card: true
+      who: "@who"
+      from: "@from"
+      source: "@source"
+      time:
+        of: "@time"
+        fmt: stamp
+      receivedAt:
+        of: "@receivedAt"
+        fmt: stamp
+      recv: "@recv"
+      quote:
+        when: "@quote"
+        mid: "@quote.mid"
+        from: "@quote.from"
+        text:
+          of: "@quote.derived"
+          map:
+            "true":
+              of: "@quote.text"
+              max: 20
+            _: "@quote.text"
+        state: "@quote.state"
+        busy: "@quote.busy"
+        time: "@quote.time"
+      delivery:
+        - from: "@delivery"
+          item:
+            who: "@who"
+            thread: "@thread"
+            title: "@title"
+            state: "@state"
+            live: "@live"
+            time: "@time"
+            mid: "@mid"
+            detail:
+              of: "@detail"
+              sep: " · "
+            open: "@open"
+      jump: "@jump"
+      acts:
+        slot: chat.message.actions
+        ctx: "@actsCtx"
+        items:
+          - label: t:chatMessage.menu.label
+            act: copy
+            args:
+              v: "@mid"
+          - label: t:placement.relatedDisposition
+            act: msgDisposition
+            args:
+              mid: "@mid"
+            when: "@paw"
+          - label: t:chatMessage.menu.viewExecution
+            act: traceOpen
+            args:
+              i: "@i"
+            when: "@isCat"
+          - label: t:chatMessage.menu.revealWhisper
+            act: setStatus
+            args:
+              entity: msg
+              id: "@i"
+              field: revealed
+              v: "true"
+              cast: bool
+            when: "@canReveal"
+          - label: t:chatMessage.menu.branchHere
+            act: modal
+            args:
+              v: branch
+              i: "@i"
+          - label: t:composerPop.forwardMore
+            act: modal
+            args:
+              v: forward
+              id: msg
+          - label: t:chatMessage.menu.deleteMenu
+            act: setStatus
+            args:
+              entity: msgDel
+              id: "@i"
+              v: "true"
+              cast: bool
+            tone: danger
+      body:
+        - type: box
+          when: "@ynWhisper"
+          note: yn-fb-whisper
+          tone: "@ynTone"
+          blocks:
+            - type: toolbar
+              left:
+                - type: status
+                  tone: "@ynDotTone"
+                  text: "@ynSourceLabel"
+                  when: "@ynHasDot"
+                - type: text
+                  variant: meta
+                  parts:
+                    - icon: "@ynIcon"
+                      size: xs
+                    - lit: " "
+                    - text: "@ynSourceLabel"
+                  when: "!@ynHasDot"
+                - type: text
+                  text: "@ynSummary"
+              right:
+                - type: text
+                  variant: meta
+                  num: true
+                  text:
+                    of: "@time"
+                    fmt: stamp
+                  when: "@time"
+        - type: box
+          when: "!@ynWhisper"
+          note: yn-fb-slip
+          tone: "@ynTone"
+          blocks:
+            - type: toolbar
+              note: yn-fb-head
+              left:
+                - type: status
+                  tone: "@ynDotTone"
+                  text: "@ynHeadline"
+                  when: "@ynHasDot"
+                - type: text
+                  parts:
+                    - icon: "@ynIcon"
+                      size: xs
+                    - lit: " "
+                    - text: "@ynHeadline"
+                      strong: true
+                  when: "!@ynHasDot"
+                - type: text
+                  variant: meta
+                  tone: "@ynBadgeTone"
+                  num: true
+                  text: "@ynBadge"
+                  when: "@ynBadge"
+              right:
+                - type: button
+                  label: t:holdNotice.open
+                  act: holdOpen
+                  args:
+                    k: "@hold.k"
+                    wait: "@hold.wait"
+                  when: "@hold"
+                - type: button
+                  label: t:holdNotice.cancel
+                  act: holdCancel
+                  args:
+                    k: "@hold.k"
+                    wait: "@hold.wait"
+                  when:
+                    - "@hold"
+                    - "@hold.cancelable"
+                - type: text
+                  variant: meta
+                  num: true
+                  text:
+                    of: "@time"
+                    fmt: stamp
+                  when: "@time"
+            - type: kv
+              from: "@ynKv"
+              when: "@ynKv"
+            - type: content
+              when: "@ynFallbackHtml"
+              html: "@ynFallbackHtml"
+              fold:
+                shape: bottom
+                key: "@mid"
+            - type: disclosure
+              when: "@ynTailText"
+              key: "@ynTailKey"
+              note: yn-fb-tail
+              open: "@ynTailOpen"
+              title: "@ynTailTitle"
+              trail: "@ynTailMeta"
+              blocks:
+                - type: pre
+                  rows: 8
+                  text: "@ynTailText"
+            - type: disclosure
+              when: "@ynNextStep"
+              key: "@ynPlanKey"
+              note: yn-fb-plan
+              title: "@ynPlanTitle"
+              sub: "@ynNextPreview"
+              blocks:
+                - type: text
+                  variant: para
+                  text: "@ynNextStep"
+      below:
+        - type: view
+          id: recovery.notice
+          data: "@recovery"
+          when: "@recovery"
+        - type: each
+          from: "@routingWarnings"
+          blocks:
+            - type: text
+              variant: meta
+              text:
+                t: chatMessage.routing.handoff
+                args:
+                  - of: "@targetCats"
+                    each:
+                      t: chatMessage.routing.mention
+                      args:
+                        - "@"
+                    sep: ", "
+              when:
+                of: "@kind"
+                map:
+                  handoff_blocked_by_failed_turn: true
+                  _: false
+            - type: notice
+              tone: warn
+              text:
+                of: "@kind"
+                map:
+                  cat_disabled:
+                    t: chatMessage.routing.disabled
+                    args:
+                      - "@catId"
+                      - of: "@alternatives"
+                        each: "@mention"
+                        sep: 、
+                  target_not_in_thread:
+                    t: chatMessage.routing.outside
+                    args:
+                      - "@catId"
+                  suppressed_by_terminal_ack:
+                    t: chatMessage.routing.ack
+                    args:
+                      - of: "@droppedMentions"
+                        each:
+                          t: chatMessage.routing.mention
+                          args:
+                            - "@"
+                        sep: 、
+                  cat_not_found:
+                    t: chatMessage.routing.missing
+                    args:
+                      - "@mention"
+              when:
+                of: "@kind"
+                map:
+                  handoff_blocked_by_failed_turn: false
+                  _: true
+        - type: box
+          when: "@watcher"
+          blocks:
+            - type: toolbar
+              items:
+                - type: text
+                  variant: meta
+                  text: t:chatMessage.watcher.title
+                - type: text
+                  variant: meta
+                  text:
+                    t: chatMessage.watcher.target
+                    args:
+                      - "@nudge.target"
+                  when: "@nudge.target"
+                - type: button
+                  link: true
+                  label: t:chatMessage.watcher.original
+                  act: msgJump
+                  args:
+                    mid: "@nudge.source"
+                    t: "@nudge.thread"
+                  when: "@nudge.source"
+            - type: list
+              id: watcher-suggestions
+              from: "@suggestions"
+              optional: true
+              row:
+                layout: record
+                key: "@id"
+                title:
+                  - text: "@label"
+                    when:
+                      of: "@state"
+                      map:
+                        open: true
+                        _: false
+                  - text: "@receipt.text"
+                    when: "@receipt"
+                  - text:
+                      of: "@state"
+                      map:
+                        dismissed: t:chatMessage.watcher.dismissed
+                        undone: t:chatMessage.watcher.undone
+                        _: ""
+                lead:
+                  who: "@catId"
+                  size: s
+                acts:
+                  - label: "@label"
+                    icon: check
+                    act: watcherNudge
+                    args:
+                      threadId: "@threadId"
+                      id: "@id"
+                      decision: apply
+                    when:
+                      of: "@state"
+                      map:
+                        open: true
+                        _: false
+                  - label: t:chatMessage.watcher.dismiss
+                    icon: close
+                    act: watcherNudge
+                    args:
+                      threadId: "@threadId"
+                      id: "@id"
+                      decision: dismiss
+                    when:
+                      of: "@state"
+                      map:
+                        open: true
+                        _: false
+                  - label:
+                      of: "@undo"
+                      map:
+                        resume: t:common.restore
+                        _: t:common.undo
+                    icon: undo
+                    act: watcherNudge
+                    args:
+                      threadId: "@threadId"
+                      id: "@id"
+                      decision: undo
+                    when:
+                      of: "@state"
+                      map:
+                        applied: "@undo"
+                        dismissed: true
+                        _: false
+        - type: box
+          key: supp
+          when: "@supp"
+          blocks:
+            - type: text
+              parts:
+                - text:
+                    t: chatMessage.supplement.title
+                    args:
+                      - "@supp.count"
+                  variant: meta
+                - text: t:chatMessage.supplement.status
+                  variant: meta
+                  when: "@supp.read"
+            - type: fold
+              shape: bottom
+              key: "@supp.key"
+              height: s
+              blocks:
+                - type: list
+                  inline: true
+                  reverse: true
+                  from: "@supp.items"
+                  row:
+                    layout: record
+                    key: "@key"
+                    lead:
+                      - who: "@who"
+                        form: dot
+                    title:
+                      - text:
+                          of: "@fromMessage"
+                          map:
+                            "true":
+                              of: "@who"
+                              fmt: identity
+                            _: "@name"
+                        strong: true
+                      - lit: ：
+                      - text:
+                          of: "@fromMessage"
+                          map:
+                            "true":
+                              of: "@text"
+                              slice:
+                                - 0
+                                - 80
+                            _: "@text"
+                        variant: meta
+                    cols:
+                      - v:
+                          - icon: check
+                            size: xs
+                            when:
+                              of: "@state"
+                              map:
+                                unknown: false
+                                _: true
+                          - text:
+                              of: "@state"
+                              map:
+                                read: t:delivery.read
+                                delivered: t:delivery.delivered
+                                received: t:delivery.received
+                                unknown: t:delivery.unknown
+                                _: "@state"
+                          - text:
+                              of: "@timestamp"
+                              map:
+                                "true":
+                                  of: "@time"
+                                  fmt: hm
+                                _: "@time"
+                            when:
+                              - "@time"
+                              - of: "@state"
+                                map:
+                                  delivered: false
+                                  _: true
+                        w: state
+                    acts:
+                      - label: t:reply.jump
+                        icon: jump
+                        act: msgJump
+                        args:
+                          mid: "@mid"
+uses:
+  - yukis-nest

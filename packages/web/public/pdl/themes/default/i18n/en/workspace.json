@@ -1,117 +1,1492 @@
 {
- "wsReplay": {
-  "partial": "Some supplemental records could not be loaded. This replay may be incomplete."
- },
- "memory": {
-  "flagRerank": "Auto re-rank memory search results",
-  "tasteNotPublished": "No published preferences yet."
- },
- "wsPreview": {
-  "discovered": "Discovered services"
- },
- "execDetail": {
-  "feedback": "Also tell the cat why it ended",
-  "forceReset": {
-   "title": "Stop the whole conversation",
+  "workbench": {
+    "tabs": {
+      "menu": {
+        "focus": "Focus",
+        "focusHelp": "Keep only this tool open and collapse other tabs; chat remains alongside",
+        "splitHorizontal": "Side by side",
+        "closeOthers": "Close other tabs",
+        "closeUnpinned": "Close all unpinned tabs"
+      }
+    },
+    "panels": {
+      "board": "Feature board: progress, claiming and assignment"
+    },
+    "empty": {
+      "emptyState": "No evolution records yet."
+    },
+    "file": {
+      "openProject": "Open project file",
+      "openWith": "Choose an application…",
+      "openLocalWithName": "Open with default application · {0}",
+      "revealWindows": "Show in File Explorer",
+      "missing": "The file does not exist.",
+      "denied": "You do not have permission to read this file.",
+      "actionFailed": "The system could not complete this file action.",
+      "noDefaultApplication": "Windows has no default application for this file.",
+      "noPreview": "This file type cannot be previewed here",
+      "openLocal": "Open with default application",
+      "collabEdit": "Collaborative edit",
+      "outsideWorkspace": "This file's folder is not registered as a workspace",
+      "needsConnection": "Connect the file's folder first to open it",
+      "connectionRequiredHint": "Connect the folder below, then open the original file again.",
+      "inventoryRetry": "The workspace directory for this file could not be verified. Check that your connected folders are accessible, then retry opening this file.",
+      "unreadable": "This file cannot be opened right now"
+    },
+    "runtime": {
+      "sub": "Event {0}",
+      "sessionSummary": "{0} · {1} · Last observed {2} · Context policy {3}"
+    },
+    "notifications": {
+      "due": "In {0}",
+      "retired": "Retired"
+    },
+    "quota": {
+      "refreshAll": "Refresh all",
+      "sub": "Current default",
+      "tokenUsageSuffix": " · Input {0} / output {1} tokens",
+      "invocationCount": "{0} times",
+      "nativeMcpBreakdown": "Native tools: {0} · MCP: {1}"
+    },
+    "observe": {
+      "callbackAuthorization": "Callback authorization",
+      "uptime": "Elapsed",
+      "fails": "{0} failures",
+      "pseudonymizationHelp": "Pseudonymizes telemetry IDs; required in production"
+    },
+    "daemon": {
+      "sub": " · Created Oct 19 00:12 · Updated 01:50"
+    },
+    "govern": {
+      "skipped": "Skipped",
+      "existingClaudeFile": "CLAUDE.md (already exists)",
+      "lastSynced": "Version {0} · Last synced {1}"
+    },
+    "brake": {
+      "label": "Enable break reminders",
+      "interval": "Reminder interval",
+      "unit": " minutes",
+      "mode": "Reminder mode",
+      "gentle": "Gentle",
+      "strict": "Strict"
+    },
+    "commands": {
+      "startWerewolf": "Start a Werewolf game"
+    },
+    "rescue": {
+      "sub": "Thinking-only turns: {0}"
+    },
+    "rest": {
+      "confirm": {
+        "title": "Time for a break!",
+        "text": "You have been focused for {0} minutes.",
+        "rest": "Take a break",
+        "wrap": "Wrap up, then stop",
+        "go": "Continue",
+        "goSub": "An emergency requires a reason"
+      }
+    },
+    "signalState": {
+      "archived": "Archive"
+    },
+    "star": {
+      "true": "Unstar"
+    },
+    "busyFetch": {
+      "true": "Fetching...",
+      "false": "Fetch"
+    },
+    "profileKind": {
+      "good": "Suitable tasks · {0}",
+      "care": "Collaboration notes · {0}"
+    },
+    "assertState": {
+      "true": "Expired (awaiting confirmation)"
+    },
+    "reason": {
+      "owner-constraint": "Your temporary restriction",
+      "owner-maintenance": "Under maintenance",
+      "quota-window": "Quota window restriction",
+      "quota_exhausted": "Quota exhausted",
+      "authentication_rejected": "Authentication rejected",
+      "provider_unreachable": "Service temporarily unreachable",
+      "provider_timeout": "Service timed out"
+    },
+    "providerName": {
+      "true": "All {0} members"
+    },
+    "eventName": {
+      "true": "{0} service"
+    },
+    "versionTitle": {
+      "true": "Replaced · v1 · @opus preferred over @codex",
+      "false": "{0} · v{1} · {2} preferred over {3}"
+    },
+    "versionSub": {
+      "true": "Initial version · ",
+      "false": "{0} · Evidence: {1} · "
+    },
+    "route": {
+      "new": "New conversation"
+    },
+    "timelineAct": "{0} · {1}",
+    "fsDelete": {
+      "true": "The {0} folders inside will also be deleted."
+    },
+    "providerSubKey": "p:{0}",
+    "unknownSuffix": {
+      "true": " · {0} with unknown status"
+    },
+    "providerMeta": {
+      "true": "{0} with unknown status"
+    },
+    "fileBody": {
+      "false": "(empty file)"
+    },
+    "envDescription": {
+      "cfg3": "Set to 1 to skip pseudonymization",
+      "cfg4": "Uses only Prometheus when unset",
+      "cfg5": "Enabled when unset"
+    },
+    "runtimeState": {
+      "sealing": "Sealing",
+      "conflict": "Conflict requires attention"
+    },
+    "runtimeOrigin": {
+      "true": "{0} · Archive reason: {1}"
+    },
+    "governState": {
+      "outdated": "Older version"
+    },
+    "governOption": {
+      "guide": "Project guide",
+      "claude": "CLAUDE.md entry",
+      "gemini": "GEMINI.md entry",
+      "skills": "Project skills",
+      "sk": "Skill ID",
+      "docs": "Document lifecycle templates"
+    },
+    "governOptionSub": {
+      "guide": "Generate a standard AGENTS.md",
+      "skills": "Link only the named skills and clients",
+      "docs": "SOP, BACKLOG and feature templates; not generated by default"
+    },
+    "governOperation": {
+      "remove": "Will delete",
+      "write": "Will create",
+      "install": "Will link"
+    },
+    "governApply": {
+      "true": "Confirm reverting {0} items",
+      "false": "Confirm writing {0} items"
+    },
+    "brakeHelp": {
+      "gentle": "A gentle reminder that can be dismissed with one click.",
+      "hard": "A reason is required to continue; emergency bypasses are limited."
+    },
+    "brakeLevel": {
+      "1": "The cats remind you to drink some water.",
+      "2": "The cats are a little worried!",
+      "3": "Three-cat emergency intervention!"
+    },
+    "evoName": {
+      "false": "Capability evolution"
+    },
+    "evoHeaderName": {
+      "true": "Evolution records temporarily unavailable"
+    },
+    "evoState": {
+      "paused": "Paused",
+      "terminal": "Closed",
+      "needs_expert": "Waiting for owner",
+      "needs_update": "Update needed",
+      "source_unavailable": "Source unavailable",
+      "source_invalid": "Invalid source",
+      "materializing": "Organizing",
+      "invalid": "Invalid record"
+    },
+    "evoNotice": {
+      "conflict": "The project changed. Review it and retry.",
+      "waiting": "The executor is still working",
+      "blocked": "The executor has not finished",
+      "writeFailed": "Operation unconfirmed; read again",
+      "requestTargetChanged": "The project or original request target changed. Review it and retry.",
+      "requestDelivered": "Request delivered",
+      "requestUnconfirmed": "Delivery is unconfirmed; you can retry the same request"
+    },
+    "evoComparison": {
+      "comparisonUnavailable": "Comparison records not yet available",
+      "sameExperiment": "Choose another experiment round for comparison",
+      "conditionsDiffer": "Conditions differ; these results cannot establish comparative effects",
+      "incompleteRecords": "Records are incomplete or not bound to the current conditions",
+      "differentSamples": "Samples are not fully paired; review the original records separately"
+    },
+    "evoVersion": {
+      "false": "Recorded version"
+    },
+    "evoEvidenceTitle": {
+      "false": "Evaluation evidence"
+    },
+    "evoLifecycleLabel": {
+      "true": "Pause project",
+      "false": "Resume project"
+    },
+    "pageActionState": {
+      "ready": "Ready to inspect",
+      "inspecting": "Inspecting",
+      "awaiting_consent": "Awaiting consent"
+    },
+    "memberName": "{0} {1}",
+    "hubView": {
+      "list": "Features",
+      "deps": "Dependency overview"
+    },
+    "evoField": {
+      "boundary": "Change boundary",
+      "choiceReason": "Decision evidence",
+      "observationUnit": "Observation unit",
+      "estimator": "Measurement method",
+      "counterexample": "Counterexample",
+      "validity": "Applicable scope",
+      "collection": "Collection method",
+      "missing": "Gap",
+      "variable": "Primary variable",
+      "controls": "Keep unchanged",
+      "holdout": "Independent holdout",
+      "repeatability": "Retest method",
+      "confidence": "Evidence confidence",
+      "comparability": "Comparable conditions"
+    },
+    "fileInfoField": {
+      "size": "Size",
+      "modified": "Modified",
+      "pages": "Pages",
+      "slides": "Slides",
+      "sheets": "Sheets"
+    },
+    "execField": {
+      "elapsed": "Duration",
+      "exit": "Exit code",
+      "thread": "Source conversation",
+      "blocked": "Stop"
+    },
+    "identity": "{0} {1}",
+    "workCardSub": "{0} · {1}",
+    "diffEmpty": {
+      "??": "New untracked file; no diff available yet.",
+      "M": "No text differences."
+    },
+    "routingEvidence": {
+      "unknown": "provider_timeout expired without recovery evidence · routing-signal:a1a5… · turn-execution:8082…"
+    },
+    "rosterSub": {
+      "true": "{0} · {1} · Routing status and capability evidence temporarily incomplete",
+      "false": "{0} · {1} · {2}"
+    },
+    "rosterProfile": {
+      "true": "Specialties: {0}",
+      "false": "Capability profile incomplete"
+    },
+    "memberRef": "m:{0}",
+    "pageName": "{0} · {1}",
+    "pageActionField": {
+      "page": "Page",
+      "field": "Goal",
+      "operation": "Action",
+      "expires": "Expires",
+      "result": "Result"
+    },
+    "liveActionWhat": {
+      "false": "Reply"
+    },
+    "point": "{0} · {1}",
+    "pageActionResult": {
+      "applied": "Applied",
+      "no_effect": "No effect",
+      "denied": "Denied"
+    },
+    "sessionNumber": "#{0}",
+    "planProgress": "{0}/{1}",
+    "flagName": {
+      "true": "Run the curator cat automatically"
+    },
+    "flagRestart": {
+      "true": "Takes effect after restart"
+    },
+    "flagLocked": {
+      "true": "Can only be changed in the configuration file"
+    },
+    "eventUntil": {
+      "true": "Until {0} from now"
+    },
+    "profileEmpty": "No records",
+    "affectedPrefix": "Affects {0} members:",
+    "runTip": {
+      "idle": "Idle {1}",
+      "spawning": "Starting · Running for {0}",
+      "streaming": "Running · Elapsed {0}",
+      "alive_but_silent": "Silent wait · Running for {0}",
+      "suspected_stall": "Possibly stalled · Running for {0}",
+      "error": "Error · Running for {0}"
+    },
+    "previousRun": {
+      "true": "Last run {0}"
+    },
+    "replaySource": {
+      "feature": "{0} {1}"
+    },
+    "statusGroupPrefix": "{0} status events · ",
+    "commitTip": "{0} {1} · {2}",
+    "percent": "{0}%",
+    "homePath": "~/{0}",
+    "nativeReviewTarget": {
+      "label": "Choose reviewer"
+    }
+  },
+  "wsEvolution": {
+    "load": {
+      "loading": "Loading capability evolution records…",
+      "error": "Evolution records temporarily unavailable.",
+      "stale": "One record is temporarily unavailable; the original is preserved. Completed records are incomplete, so confirmation is unavailable."
+    },
+    "list": {
+      "noFinishedItems": "No completed or stopped projects yet."
+    },
+    "detail": {
+      "changeHistory": "Change history",
+      "keepCurrent": "Keep current state",
+      "versionSource": "Version source"
+    },
+    "create": {
+      "title": "New evolution goal",
+      "label": "Which capability should keep improving?",
+      "ok": "Bring to this conversation"
+    },
+    "evidenceOn": "Supporting evidence",
+    "competing": "Competing explanations",
+    "stillMissing": "What is still missing",
+    "adopted": "Adopted and candidate versions",
+    "evalAttribution": "Evaluation and attribution",
+    "eyesAttached": "Evaluation sources",
+    "approveRun": "Approval, execution and revalidation",
+    "submitDecision": "Submit decision",
+    "changesKept": "Changes retained",
+    "roundResults": "Results by round",
+    "inProgress": "In progress",
+    "recentDone": "Recently completed",
+    "doneHelp": "Completed, stopped and abandoned items remain here with their reasons.",
+    "newGoal": "New goal",
+    "automaticRetired": "Automatic evaluation retired; start one on demand"
+  },
+  "wsCommunity": {
+    "openThread": "Open conversation",
+    "closed": "Off",
+    "sync": "Sync",
+    "resolved": "Resolved"
+  },
+  "wsSignals": {
+    "list": {
+      "enableNamed": "Enable {0}",
+      "selectNamed": "Select {0}",
+      "sub": " · Has note",
+      "studyCountSuffix": " · Studied {0} times"
+    },
+    "detail": {
+      "sub": "Linked to {0}",
+      "label": "Unlink",
+      "downloadAudio": "Download audio",
+      "msg": "Audio downloaded (demo)"
+    },
+    "batchTag": {
+      "title": "Tag {0} articles",
+      "label": "Tag name",
+      "ok": "OK"
+    },
+    "batchDelete": {
+      "title": "Delete {0} articles?",
+      "text": "Cannot be restored after deletion. Study records are also deleted."
+    },
+    "delete": {
+      "title": "Delete this article?"
+    },
+    "body": "Body",
+    "threadId": "Conversation ID",
+    "memo": "Notes",
+    "inbox": "Inbox",
+    "starred": "Starred",
+    "read": "Read",
+    "archive": "Archive",
+    "tier": "Tier",
+    "markRead": "Mark as read",
+    "discuss": "Discussion"
+  },
+  "wsTeam": {
+    "load": {
+      "loading": "Loading members…",
+      "error": "Could not load members.",
+      "stale": "The latest read failed. The last successful data is shown below and may be outdated.",
+      "text": "No members are available in this directory."
+    },
+    "list": {
+      "noPreferences": "No collaboration preferences yet.",
+      "noMatchingMembers": "No matching members found.",
+      "preferences": "Collaboration preferences",
+      "assignmentHistory": "Dispatch history",
+      "text": "{0} need attention{1}",
+      "preferenceSummary": "{0} preferred over {1} · {2} · v{3}",
+      "active": "Active",
+      "evDesc": "{0} records",
+      "degradedText": " Affected members: {0}, {1}.",
+      "needsAttention": "Needs attention",
+      "missingProfile": "Profile incomplete",
+      "by": "Source: {0}"
+    },
+    "preference": {
+      "menu": {
+        "retirePreference": "Retire this preference"
+      }
+    },
+    "signal": {
+      "untilSuffix": " · Until {0}",
+      "label": "Confirm recovery",
+      "withdraw": "Undo"
+    },
+    "detail": {
+      "profileVersion": "Profile version",
+      "noAppliedProfiles": "No applied profile versions yet",
+      "statusEvidence": "Status evidence",
+      "memberCount": "{0} members use this service",
+      "memberIdentity": "Member identifier",
+      "evidencePrefix": "Evidence"
+    },
+    "editInSettings": "Edit in settings",
+    "abilities": "Capabilities",
+    "profileMissing": "Capability profile needs details.",
+    "evidenceDetails": "Evidence and technical details",
+    "routeSignals": "Routing signals",
+    "signalsHelp": "Registered signals affect future dispatch decisions only. They do not cancel running executions or automatically change existing targets.",
+    "noSignals": "No active signals.",
+    "throttle": "Throttled",
+    "degraded": "Capability degraded",
+    "validFor": "Validity period",
+    "hours1": "1 hour",
+    "hours4": "4 hours",
+    "hours24": "24 hours",
+    "reasonHelp": "You can enter a reason code, such as owner-maintenance.",
+    "registerSignal": "Register signal",
+    "refreshLedger": "Refresh dispatch history",
+    "signalEvents": "Signal events",
+    "preferenceVersions": "Preference versions",
+    "settingsMembers": "Manage members in settings",
+    "routeIncomplete": "Routing information is incomplete. Existing members and targets will not be silently reassigned.",
+    "searchPlaceholder": "Search cats or specialties",
+    "memberFilter": "Filter members",
+    "byService": "By service",
+    "eventType": {
+      "asserted": "Marked restricted",
+      "recovered": "Recovered",
+      "retracted": "Retracted"
+    },
+    "source": {
+      "quota_probe": "Quota probe",
+      "provider_error": "Provider error",
+      "health_probe": "Health probe",
+      "dispatch_success": "Dispatch succeeded"
+    }
+  },
+  "wsOps": {
+    "load": {
+      "loading": "Loading operations data…",
+      "error": "Backend connection error: no response received.",
+      "stale": "Quota data failed to load; the data below may be outdated.",
+      "empty": "No tool usage records yet"
+    },
+    "lastRefresh": "Last refreshed {0}",
+    "toolUsage": "Tool usage",
+    "nativeTools": "Native tools",
+    "mcpBridge": "MCP bridge",
+    "previewReminder": "Preview reminder",
+    "commitment": "Strict mode:",
+    "skipLimit": "Two emergency bypasses per four hours; reminders persist from the third attempt.",
+    "nightSoft": "Gentler reminders at night",
+    "nightSoftHelp": "Quieter reminders and softer colors from 23:00 to 06:00.",
+    "eval": {
+      "noAct": "No evaluation events need action",
+      "settled": {
+        "true": "Recently resolved and observing",
+        "false": "Recent observations"
+      }
+    },
+    "featureFlags": "Feature switches",
+    "metricDirection": {
+      "higher": "Higher is better",
+      "lower": "Lower is better",
+      "neutral": "Observation"
+    }
+  },
+  "wsRecall": {
+    "summary": {
+      "count": "Recall {0}"
+    },
+    "partial": "Partly read: some records or their replies cannot be read right now.",
+    "reread": "Read again",
+    "result": {
+      "error": "Search failed",
+      "timeout": "Search timed out",
+      "cancelled": "Search cancelled",
+      "parser_miss": "Unable to read search results",
+      "no_results": "No matches",
+      "unrecorded": "Results were not recorded",
+      "read": "Read",
+      "presented_unreported": "Delivered · unreported",
+      "drilled": "Opened",
+      "applied": "Applied",
+      "dismissed": "Dismissed",
+      "invalidated": "Delivery invalidated",
+      "hits": "{0} matches · {1}",
+      "afterRead": "{0} read later",
+      "noRead": "No later reads recorded"
+    },
+    "emptyReason": {
+      "error": "Tool call failed",
+      "timeout": "Tool call timed out",
+      "cancelled": "Search cancelled before results returned",
+      "parser_miss": "The tool returned results that could not be parsed",
+      "result_unmerged": "Results from this search have not been recorded yet",
+      "unrecorded": "Match details were not recorded"
+    }
+  },
+  "voiceReview": {
+    "recording": {
+      "startRecording": "Start recording"
+    },
+    "advisory": {
+      "dnd": "Do not disturb",
+      "mode": "Advisory mode",
+      "passive": "Passive",
+      "active": "Active"
+    },
+    "shareMeeting": "Share meeting transcript",
+    "pageAction": {
+      "title": "Current page",
+      "inspect": "Inspect"
+    }
+  },
+  "wsEval": {
+    "runNow": "Evaluate now",
+    "concludeNow": "Generate verdict",
+    "overview": "Overview",
+    "metrics": "Metrics",
+    "metricField": "Field name:",
+    "metricDescription": "About this filter",
+    "noMetrics": "No metric descriptions yet",
+    "domains": "Evaluations",
+    "attention": "Needs attention",
+    "closedObserving": "Resolved / observing",
+    "expired": "Stale",
+    "pending": "Pending",
+    "handled": "Handled",
+    "noReports": "No reports match the current filter.",
+    "needsAttention": "Needs attention",
+    "expiredSuffix": "Expired",
+    "nowDo": "Action now",
+    "nextLook": "Next check",
+    "progress": "Resolution progress",
+    "followUp": "Follow-up",
+    "reeval": "Reevaluation status",
+    "ownerTask": "Responsibility task",
+    "conclusion": "Verdict file",
+    "snapshot": "Snapshot bundle",
+    "attribution": "Attribution bundle",
+    "fixTrace": "View fix evidence in execution",
+    "rawReport": "Original report",
+    "sourceMessage": "Source messages",
+    "evalCat": "Evaluation cat",
+    "dutySettings": "On-call settings",
+    "primary": "Primary",
+    "backup": "Backup",
+    "onCallHelp": "The primary remains responsible; the backup takes over only after an explicit handoff",
+    "load": {
+      "loading": "Loading evaluation events...",
+      "error": "Evaluations are temporarily unavailable",
+      "empty": "No evaluation data yet."
+    },
+    "kind": {
+      "label": {
+        "needs_decision": "Needs a decision",
+        "needs_action": "Needs attention",
+        "awaiting_reeval": "Awaiting reevaluation"
+      }
+    },
+    "life": {
+      "observing": "Keep observing",
+      "unavailable": "Action records unavailable",
+      "open": "Awaiting acceptance",
+      "acknowledged": "Accepted",
+      "action_planned": "Repair planned",
+      "fix_landed": "Repair landed",
+      "main_landed": "Landed on main",
+      "live_active": "Active in the runtime",
+      "monitoring": "Monitoring",
+      "reeval_pending": "Awaiting reevaluation",
+      "resolved": "Verified resolved",
+      "suppressed_with_reason": "Declined with a reason",
+      "escalated": "Overdue and escalated"
+    },
+    "owner": {
+      "not_required": "No response required",
+      "unavailable": "Acceptance status unavailable",
+      "not_started": "Awaiting the responsible cat",
+      "acknowledged": "Accepted by the responsible cat"
+    },
+    "reevaluation": {
+      "not_required": "No reevaluation required",
+      "unavailable": "Reevaluation unavailable",
+      "not_requested": "Reevaluation not submitted",
+      "passed": "Reevaluation passed",
+      "failed": "Reevaluation failed; repair reopened"
+    },
+    "verdict": {
+      "fix": "Needs repair",
+      "build": "Build a new capability",
+      "delete_sunset": "Can sunset",
+      "": "Awaiting first evaluation"
+    },
+    "escalation": {
+      "acknowledgement": "Owner acceptance overdue",
+      "reevaluation": "Reevaluation overdue"
+    },
+    "event": {
+      "nextAt": "· Originally scheduled for {0}",
+      "escalation": "{0} · Original deadline {1}"
+    },
+    "basis": {
+      "message": "Same message",
+      "turn_invocation": "Same invocation",
+      "legacy_invocation": "Historical invocation",
+      "single_signal": "Single report"
+    },
+    "responsibility": {
+      "unreviewed": "No business outcome path yet",
+      "bound_in_repair": "Repair ownership assigned",
+      "signature_waiting": "Awaiting independent signature",
+      "blocked": "Structured blocker present",
+      "terminal": "Terminated"
+    },
+    "continuation": {
+      "review_required": "Awaiting review",
+      "route_pending": "Awaiting assignment",
+      "repair_active": "Repair in progress",
+      "duplicate_following": "Following original issue",
+      "verified_outcome": "Verified",
+      "no_action": "No action needed",
+      "observe": "Observing"
+    },
+    "report": {
+      "basisLine": "Context group: {0}",
+      "state": {
+        "open": "Issue still open{0}",
+        "resolved": "Issue resolved{0}"
+      },
+      "overdue": {
+        "true": " · 72h+"
+      },
+      "count": "{0}{1}",
+      "unseen": {
+        "true": " · Unseen {0}"
+      },
+      "age": {
+        "true": "Action duration"
+      }
+    },
+    "ledger": {
+      "backup": "Unassigned",
+      "next": {
+        "true": "Next {0}",
+        "false": "Automatic scheduling stopped"
+      },
+      "verdict": {
+        "true": "Expired"
+      },
+      "last": {
+        "true": "Last result: {0}"
+      }
+    },
+    "previousCadence": "Previous cadence: {0}",
+    "automaticRetiredDetail": "Automatic evaluation retired; history and on-demand access remain"
+  },
+  "wsLive": {
+    "load": {
+      "loading": "Syncing project runtime state…",
+      "error": "Cannot currently verify project runtime state.",
+      "stale": "Couldn't sync. Showing the last verified status."
+    },
+    "activity": {
+      "full_gate": "Full check",
+      "test": "Tests",
+      "build": "Build",
+      "lint": "Code checks",
+      "check": "Focused check",
+      "command": "Command"
+    },
+    "blocked": {
+      "control_plane_unavailable": "Control plane unavailable; cannot stop safely",
+      "terminalizing": "Finishing and can no longer be stopped",
+      "foreign_principal": "Started by a schedule; you are not the initiator"
+    },
+    "status": {
+      "state": {
+        "true": "Running {0}",
+        "false": "Replying"
+      }
+    },
+    "entry": {
+      "timeTip": "Running for {0}"
+    },
+    "wait": {
+      "state": {
+        "label": {
+          "ready_to_return": "Ready to resume",
+          "unknown": "Not yet determined",
+          "waiting_for_update": "Waiting for update"
+        }
+      },
+      "reason": {
+        "label": {
+          "deployment_evidence_unavailable": "Can't read run status right now; this item stays.",
+          "deployment_evidence_incomplete": "Runtime information is insufficient to confirm that the condition is met",
+          "deployment_match_pending_recheck": "Looks ready; rechecking before the original cat resumes."
+        },
+        "fallback": {
+          "unknown": "Can't tell yet whether the condition is met"
+        }
+      },
+      "condition": {
+        "prefix": {
+          "true": "Running version includes",
+          "false": "Waiting for running version to include"
+        },
+        "postfix": {
+          "true": "; {0} is ready",
+          "false": "; {0} ready"
+        },
+        "servicePrefix": {
+          "true": "Restarted; {0} ready",
+          "false": "Waiting for a restart and {0} to be ready"
+        }
+      },
+      "item": {
+        "ownerLabel": {
+          "false": "Owner not confirmed"
+        },
+        "nextPrefix": {
+          "true": "Can continue:",
+          "false": "After resuming"
+        },
+        "nextText": {
+          "null": "Confirm the next step in the original task",
+          "undefined": "Confirm the next step in the original task",
+          "": "Confirm the next step in the original task"
+        }
+      },
+      "list": {
+        "rest": "· As of {0} · {1} conditions expected to be met",
+        "more": "{0} more items to confirm"
+      }
+    },
+    "stop": {
+      "title": "Stop {0}'s {1}?",
+      "stopConsequences": "Stops only this execution. Work in progress may not be able to continue."
+    },
+    "live": "In progress",
+    "liveEmpty": "Nothing running now",
+    "waits": "Waiting",
+    "hold": {
+      "label": "Waiting to wake",
+      "wakeAt": "Expected to resume at {0}"
+    }
+  },
+  "wsPreview": {
+    "closeTab": "Close tab",
+    "newTab": "New tab",
+    "back": "Back",
+    "forward": "Forward",
+    "address": "Preview URL",
+    "screenshot": "Screenshot",
+    "console": "Console",
+    "addressHint": "No open pages",
+    "clear": "Clear",
+    "discovered": "Discovered services",
+    "load": {
+      "loading": "Loading preview…",
+      "error": "Preview gateway unavailable",
+      "empty": "No preview"
+    },
+    "navigate": {
+      "text": "This appears to be a Clowder AI Hub page. Page preview is intended for development servers such as Vite or Next.js."
+    },
+    "storybook": "Storybook"
+  },
+  "wsTrace": {
+    "searchPlaceholder": "Invocation ID, session ID or content",
+    "notFound": "Not found.",
+    "timeline": "Trajectory",
+    "raw": "Raw",
+    "status": {
+      "label": {
+        "timeout": "Timed out"
+      }
+    },
+    "source": {
+      "host_cli": "Local",
+      "unknown": "Unknown source",
+      "mcp": "MCP",
+      "plugin_connector": "Plugin",
+      "undefined": ""
+    },
+    "event": {
+      "toolIcon": {
+        "error": "alert",
+        "success": "wrench",
+        "ok": "wrench",
+        "undefined": "wrench"
+      },
+      "kindLabel": {
+        "error": "Error",
+        "subexecution": "Subagent",
+        "terminal": "Terminal",
+        "system": "System",
+        "pending": "Still in progress…"
+      },
+      "roleLabel": {
+        "status": "Status"
+      },
+      "channelLabel": {
+        "final": "Final reply",
+        "analysis": "Progress",
+        "commentary": "Progress",
+        "undefined": "Progress"
+      },
+      "toolTip": {
+        "true": "Input: {0}\nResult: {1}"
+      },
+      "result": {
+        "": "Result unknown",
+        "undefined": "Result unknown",
+        "null": "Result unknown"
+      },
+      "msTone": {
+        "error": "danger",
+        "success": "",
+        "ok": "",
+        "undefined": ""
+      },
+      "msTip": {
+        "error": "{0}",
+        "success": "",
+        "ok": "",
+        "undefined": ""
+      }
+    },
+    "overview": {
+      "preview": "No verifiable first output yet",
+      "toolsTip": "{0} tools · {1} messages · {2} status events",
+      "durTip": "Started at {0}",
+      "sealed": {
+        "true": "Sealed"
+      },
+      "tokens": {
+        "true": "Input {0} · output {1}",
+        "false": "Tokens not reported"
+      },
+      "output": {
+        "null": "Not reported"
+      },
+      "errorTip": {
+        "true": "{0} errors"
+      }
+    },
+    "messageJump": {
+      "toast": "The original message is not in the current view"
+    }
+  },
+  "wsReplay": {
+    "partial": "Some supplemental records could not be loaded. This replay may be incomplete.",
+    "load": {
+      "loading": "Loading replay…",
+      "error": "Replay temporarily unavailable."
+    },
+    "speed": {
+      "text": "Fastest"
+    },
+    "chapter": {
+      "session_start": "Start",
+      "invocation": "New turn",
+      "pass_ball": "Handoff",
+      "post_idle": "Resumed after idle",
+      "session_end": "Stop"
+    },
+    "controls": {
+      "label": "Playback speed",
+      "skipIdle": "Skip idle time",
+      "tip": "Skip long idle periods and slow down during handoffs; playback speed is unchanged",
+      "navigateEvents": "Previous / next event or chapter",
+      "playLabel": {
+        "true": "Pause replay"
+      },
+      "stoppedLabel": {
+        "true": "Play again",
+        "false": "Play replay"
+      },
+      "modeTip": {
+        "true": "Faithful: show reasoning and tools",
+        "false": "Cinematic: conversation only"
+      }
+    },
+    "menu": {
+      "label": "Previous event",
+      "nextEvent": "Next event",
+      "chapter": "{0} · {1}"
+    },
+    "empty": "No replay records yet."
+  },
+  "execDetail": {
+    "task": "Background task",
+    "close": "Close details",
+    "stop": "Stop task",
+    "log": "Output and execution history",
+    "noOutput": "No output yet",
+    "state": {
+      "queued": "Queued",
+      "running": "Running",
+      "failed": "Failed",
+      "cancelled": "Stopped",
+      "timed_out": "Timed out",
+      "lost": "Execution interrupted; not replayed"
+    },
+    "feedback": "Also tell the cat why it ended",
+    "forceReset": {
+      "title": "Stop the whole conversation",
       "body": "Stops every member running in this conversation; nothing resumes automatically."
-  }
- },
- "workspaceOwners": {
-  "projectSetup": {
-   "initialize": "Initialize Git",
-   "clone": "Clone from URL",
-   "prepare": "Start preparation",
-   "later": "Later"
-  }
- },
- "voiceReview": {
-  "advisory": {
-   "dnd": "Do not disturb",
-   "mode": "Advisory mode",
-   "passive": "Passive",
-   "active": "Active"
+    }
   },
-  "pageAction": {
-   "title": "Current page",
-   "inspect": "Inspect"
-  }
- },
- "workbench": {
-  "file": {
-   "outsideWorkspace": "This file's folder is not registered as a workspace",
-   "openWith": "Choose an application…",
-   "openLocalWithName": "Open with default application · {0}",
-   "revealWindows": "Show in File Explorer",
-   "missing": "The file does not exist.",
-   "denied": "You do not have permission to read this file.",
-   "actionFailed": "The system could not complete this file action.",
-   "noDefaultApplication": "Windows has no default application for this file.",
-   "openLocal": "Open with default application",
-   "needsConnection": "Connect the file's folder first to open it",
-   "connectionRequiredHint": "Connect the folder below, then open the original file again.",
-   "inventoryRetry": "The workspace directory for this file could not be verified. Check that your connected folders are accessible, then retry opening this file.",
-   "unreadable": "This file cannot be opened right now",
-   "collabEdit": "Collaborative edit"
+  "workspaceOwners": {
+    "overwrite": "Overwrite anyway",
+    "earlierEvents": "Earlier",
+    "source": "Playback source",
+    "depth": "Depth",
+    "limit": "Limit",
+    "raw": "Original text",
+    "totalFiles": "Total files",
+    "markdownFiles": "Markdown files",
+    "secretFindings": "Sensitive findings",
+    "safe": "Security",
+    "unsafe": "At risk",
+    "world": "World",
+    "domain": "Domain",
+    "research": "Research",
+    "configure": "Reconfigure",
+    "port": "Port",
+    "originalCard": "Open original card",
+    "severity": {
+      "critical": "Critical"
+    },
+    "projectSetup": {
+      "clone": "Clone from URL",
+      "initialize": "Initialize Git",
+      "prepare": "Start preparation",
+      "later": "Later"
+    }
   },
-  "pageActionResult": {
-   "applied": "Applied",
-   "no_effect": "No effect",
-   "denied": "Denied"
+  "wsItems": {
+    "notifications": {
+      "phase": "Coding",
+      "unmarked": "Untagged"
+    }
   },
-  "pageActionState": {
-   "ready": "Ready to inspect",
-   "inspecting": "Inspecting",
-   "awaiting_consent": "Awaiting consent"
+  "wsTasks": {
+    "load": {
+      "loading": "Loading tasks…",
+      "error": "Tasks temporarily unavailable.",
+      "empty": "No tasks in this conversation yet."
+    },
+    "state": {
+      "blocked": "Blocked",
+      "todo": "To-do"
+    },
+    "kind": {
+      "tip": {
+        "pr_tracking": "PR tracking{0}",
+        "issue_tracking": "Issue tracking{0}"
+      }
+    },
+    "item": {
+      "tip": "Change to {1}",
+      "label": "Status: {0}",
+      "updatedTip": "Updated at {0}",
+      "created": "{0} created at {1}",
+      "sourceMessage": "Source message",
+      "owner": {
+        "true": "Owner: {0} {1}",
+        "false": "Unassigned"
+      },
+      "kindSubject": {
+        "true": " · {0}"
+      }
+    },
+    "list": {
+      "emptyState": {
+        "true": "No tasks with status {0}."
+      }
+    },
+    "create": {
+      "assignee": "Assignee",
+      "value": "Sol @sol"
+    },
+    "newTask": "New task"
   },
-  "pageActionField": {
-   "operation": "Action",
-   "expires": "Expires",
-   "result": "Result"
-  }
- },
- "wsRecall": {
-  "partial": "Partly read: some records or their replies cannot be read right now.",
-  "reread": "Read again",
-  "result": {
-   "error": "Search failed",
-   "timeout": "Search timed out",
-   "cancelled": "Search cancelled",
-   "parser_miss": "Unable to read search results",
-   "no_results": "No matches",
-   "unrecorded": "Results were not recorded",
-   "read": "Read",
-   "presented_unreported": "Delivered · unreported",
-   "drilled": "Opened",
-   "applied": "Applied",
-   "dismissed": "Dismissed",
-   "invalidated": "Delivery invalidated",
-   "hits": "{0} matches · {1}",
-   "afterRead": "{0} read later",
-   "noRead": "No later reads recorded"
+  "hub": {
+    "detail": {
+      "label": "Suggestion details",
+      "threadStatus": "Thread status",
+      "suggestedMember": "Suggested cat",
+      "reason": "Reason: ",
+      "stage": "Phase",
+      "claimScope": {
+        "disabled": "Disable",
+        "once": "Once only"
+      }
+    },
+    "summary": {
+      "policy": "Claim blocked: this cat already has an active claim. Release or reclaim it first."
+    },
+    "suggestion": {
+      "title": "Suggest claiming: {0}",
+      "value": "Opus @opus",
+      "ok": "Submit suggestion"
+    },
+    "rejection": {
+      "title": "Reject this suggestion?",
+      "label": "Note (optional)",
+      "ok": "Reject and return to suggestions"
+    },
+    "create": {
+      "title": "New backlog item",
+      "placeholder": "Title",
+      "valueSummary": "Value in one sentence",
+      "priority": "Priority"
+    },
+    "importBacklogDialog": {
+      "title": "Import active features from documents?",
+      "text": "Read docs/ROADMAP.md and docs/features/ and add unregistered active features to the backlog. Existing entries are not duplicated."
+    },
+    "importProject": {
+      "description": "Description"
+    },
+    "add": "New folder",
+    "approveDispatch": "Approve and assign",
+    "renewLease": "Renew",
+    "releaseLease": "Release claim",
+    "takeLease": "Claim",
+    "selfClaimPolicy": "Self-claim policy",
+    "reclaimLease": "Reclaim"
   },
-  "emptyReason": {
-   "error": "Tool call failed",
-   "timeout": "Tool call timed out",
-   "cancelled": "Search cancelled before results returned",
-   "parser_miss": "The tool returned results that could not be parsed",
-   "result_unmerged": "Results from this search have not been recorded yet",
-   "unrecorded": "Match details were not recorded"
-  }
- },
- "wsEval": {
-  "previousCadence": "Previous cadence: {0}",
-  "automaticRetiredDetail": "Automatic evaluation retired; history and on-demand access remain"
- },
- "wsEvolution": {
-  "automaticRetired": "Automatic evaluation retired; start one on demand"
- },
+  "wsTerminal": {
+    "load": {
+      "loading": "Connecting to terminal…",
+      "error": "Terminal service unavailable.",
+      "empty": "No terminals in this worktree yet."
+    },
+    "close": {
+      "title": "Close my terminal?",
+      "text": "Stops commands running in this terminal. Cat terminals are unaffected."
+    },
+    "closeTerminal": "End terminal",
+    "mine": "My terminal"
+  },
   "wsGit": {
+    "worktree": {
+      "tip": "Worktree: {0} · {1} @ {2}",
+      "option": "{0} · {1}"
+    },
+    "readOnlyHelp": "Read-only: no commit, push or PR here",
+    "clean": "Working tree clean",
+    "behindMain": "Commits behind main",
+    "mergedBranches": "Merged branches",
+    "worktrees": "Worktree",
+    "orphan": "Orphaned: directory remains, but no branch uses it",
     "worktreeRequired": "This is a bare Git repository; this view requires a worktree",
     "unavailable": "Git repository unavailable",
     "behindBase": "Commits behind {0}",
     "showDiff": "View diff",
     "baseUnavailable": "The repository base branch is unavailable. Check its default branch reference.",
     "readFailed": "Could not read Git"
+  },
+  "wsCode": {
+    "files": {
+      "filename": "File name",
+      "lineTip": "Line {0}",
+      "line": "L{0}"
+    },
+    "changes": {
+      "targets": "Uncommitted changes",
+      "baseBranch": "Relative to branch",
+      "specificCommit": "Specific commit",
+      "customDescription": "Custom description",
+      "modes": "Current session",
+      "separateCodexThread": "Separate Codex thread",
+      "sub": "Reviewing…",
+      "state": {
+        "running": "Reviewing",
+        "failed": "Could not complete"
+      }
+    },
+    "git": {
+      "branchTip": "Branch {0}",
+      "label": "Changes",
+      "health": "Healthy",
+      "driftHint": {
+        "true": "runtime ahead of main by {0} · behind by {1}\nruntime {2} · main {3}",
+        "false": "Unknown how far runtime is from main"
+      },
+      "group": {
+        "staged": "Staged",
+        "untracked": "Untracked"
+      },
+      "worktreeState": {
+        "true": "Orphaned"
+      },
+      "listId": {
+        "staged": "wcGit-staged",
+        "modified": "wcGit-modified",
+        "untracked": "wcGit-untracked"
+      }
+    },
+    "terminal": {
+      "roTip": "Read-only: this terminal belongs to {0}",
+      "state": {
+        "connecting": "Connecting…",
+        "disconnected": "Disconnected",
+        "crashed": "Crashed"
+      },
+      "paneTip": {
+        "true": "My terminal · {2}",
+        "undefined": "{0} {1} · {2} · {3}",
+        "false": "{0} {1} · {2} · {3}"
+      }
+    },
+    "preview": {
+      "title": "New tab",
+      "down": "localhost:{0} has stopped or can't be reached",
+      "connectionTip": {
+        "unreachable": "localhost:{0} is not responding — the preview target has stopped or can't be reached",
+        "hmr": "Hot reload connected · localhost:{0}",
+        "disconnected": "Hot reload disconnected."
+      }
+    }
+  },
+  "wsFiles": {
+    "create": {
+      "uploadFile": "Upload file",
+      "fields": {
+        "title": {
+          "file": "New file"
+        }
+      }
+    },
+    "delete": {
+      "title": "Delete {0}",
+      "confirm": {
+        "true": "The folder's {0} files will also be deleted. Deletions appear in Changes and can be restored before committing.",
+        "false": "Deletions appear in Changes and can be restored before committing."
+      }
+    },
+    "newUpload": "New or upload",
+    "searchPlaceholder": "Search files",
+    "noMatch": "No matching files found."
+  },
+  "wsChanges": {
+    "fileState": {
+      "label": {
+        "A": "Added",
+        "D": "Deleted",
+        "R": "Rename"
+      }
+    },
+    "review": "Review changes",
+    "unified": "Unified",
+    "split": "Side by side",
+    "reviewTarget": "Review target",
+    "runMode": "Execution mode",
+    "baseBranch": "Base branch",
+    "commit": "Commit",
+    "commitSha": "Commit SHA",
+    "notePlaceholder": "Specify review scope and risks",
+    "startReview": "Start review",
+    "recentResults": "Recent results",
+    "noReviews": "No review records yet"
+  },
+  "wsStatus": {
+    "copySessionId": "Copy session ID",
+    "sessions": {
+      "warn": "{0} has multiple current sessions"
+    }
+  },
+  "wsSessions": {
+    "sealReason": {
+      "budget_exhausted": "Context budget exhausted",
+      "cat_initiated_handoff": "Cat-initiated handoff",
+      "threshold": "Compaction threshold reached",
+      "cli_session_replaced": "CLI session replaced",
+      "manual": "Manually archived",
+      "oversized_retire": "Session retired due to size"
+    },
+    "context": {
+      "tip": {
+        "value": {
+          "true": "{0} / {1} (input limit) · {2}",
+          "false": "Limit unknown"
+        },
+        "source": {
+          "exact": "Measured",
+          "approx": "Estimated",
+          "undefined": "Estimated"
+        }
+      }
+    },
+    "compression": {
+      "title": "Compact {0}'s context?",
+      "compressionHelp": "Summarize the earlier content of this session without changing its ID. Current usage: {0}.",
+      "ok": "Compactions",
+      "value": {
+        "false": "Compaction count unknown"
+      },
+      "known": {
+        "true": "Compacted {0} times",
+        "false": "No compactions"
+      }
+    },
+    "member": {
+      "ctxTip": "Context {0}",
+      "ctxWarn": "Near the limit; next turn will {0}",
+      "noCurrentSession": "No current session",
+      "compressNext": {
+        "true": "compact automatically"
+      },
+      "overviewLabel": {
+        "usage": "Usage"
+      },
+      "overviewValue": {
+        "usage": "Input {0} · Output {1} · Cache hit {2}% · Cost ${3}",
+        "started": "{7} · {8} messages · {9}"
+      },
+      "sessionAt": {
+        "false": "Archived {0}"
+      }
+    },
+    "empty": "No cat has spoken in this conversation yet, so there are no sessions.",
+    "pastMembers": "Past members",
+    "copyThreadId": "Copy thread ID",
+    "record": "Activity record",
+    "showThinking": "Show reasoning",
+    "showWhisper": "Show whispers",
+    "plan": "Plan",
+    "sessions": "Sessions",
+    "runtime": "Runtime",
+    "started": "Start",
+    "sealed": "Sealed"
+  },
+  "reviewDetail": {
+    "round": "Round {0}",
+    "historyKind": {
+      "add_visual_marks": "Add visual marks",
+      "delete_visual_mark": "Remove visual marks",
+      "annotate": "Add annotation",
+      "edit": "Edit annotation",
+      "set_annotation_state": "Change annotation status",
+      "judge_response": "Judge modification result",
+      "prepare": "Start review"
+    },
+    "useNext": "Use the new canonical asset in the next version: {0}. {1}",
+    "canonical": "Canonical",
+    "experimental": "Experimental",
+    "ratio": "Aspect ratio",
+    "canon": "Canonical assets",
+    "keep": "Keep this version",
+    "nextVersion": "Use in the next version"
+  },
+  "memory": {
+    "tasteNotPublished": "No published preferences yet.",
+    "loadMore": "Read more",
+    "confirmSentence": "Confirm this statement",
+    "newLibrary": "New collection",
+    "reread": "Read again",
+    "semanticService": "Semantic search service",
+    "refreshStatus": "Refresh status",
+    "rebuildIndex": "Rebuild index",
+    "warmupPending": "Index pending",
+    "continueWarmup": "Continue indexing",
+    "flagsHelp": "Three modes: observe in shadow mode before enabling.",
+    "health": "Health",
+    "evaluate": "Eval",
+    "recallCount": "Recall count",
+    "serviceActions": "Service actions",
+    "confidence": "Confidence",
+    "runLog": "Runtime logs",
+    "noLogs": "No logs yet",
+    "flagRerank": "Auto re-rank memory search results"
+  },
+  "wsExec": {
+    "loading": "Loading execution records…",
+    "error": "Execution records temporarily unavailable.",
+    "copyRunId": "Copy run ID",
+    "session": "Session #{0}",
+    "current": "Current"
+  },
+  "wsMem": {
+    "allMemory": "All memories"
+  },
+  "wsSchedule": {
+    "empty": "Nothing scheduled for this day",
+    "undated": "Unscheduled",
+    "month": "Month",
+    "week": "Week",
+    "previous": "Previous period",
+    "next": "Next period",
+    "loading": "Loading schedule…",
+    "error": "Schedule temporarily unavailable."
+  },
+  "evolutionFlow": {
+    "pairedSubset": "Compare only the {0} paired samples",
+    "sourceThread": "View original conversation",
+    "objects": "Object scope",
+    "success": "Success criteria",
+    "measurement": "Measurement plan",
+    "baseline": "Baseline diagnosis",
+    "preparationHistory": "Preparation materials",
+    "exploration": "Exploration results",
+    "thisRound": "This round",
+    "reason": "Based on",
+    "choiceSource": "Decision source",
+    "summary": "Summary",
+    "choice": {
+      "explore": "Include in exploration",
+      "fixed": "Keep fixed",
+      "excluded": "Exclude this round"
+    },
+    "stage": {
+      "constituting": "Preparing",
+      "instrumenting": "Connecting",
+      "observing": "Observing",
+      "evaluating": "Eval",
+      "attributing": "Attributing",
+      "awaiting_intervention": "Intervening",
+      "awaiting_approval": "Approval",
+      "writing_back": "Writing back",
+      "revalidating": "Revalidating",
+      "deciding": "Deciding"
+    },
+    "decision": {
+      "keep": "Adopt this improvement",
+      "tune": "Keep refining",
+      "rollback": "Roll back version",
+      "sunset": "Stop this evolution"
+    },
+    "change": {
+      "pending": "Awaiting approval",
+      "approved": "Approved; awaiting effect receipt",
+      "changed": "Executed; awaiting revalidation",
+      "no_change": "Executor confirmed no change",
+      "outcome": "Revalidation records received",
+      "superseded": "Superseded",
+      "target_drift": "Target changed"
+    },
+    "use": {
+      "applied": "Used",
+      "dismissed": "Not used this time",
+      "unconfirmed": "Use awaiting confirmation"
+    },
+    "intent": {
+      "explore": "Continue exploring",
+      "adopt": "Request adoption of this version"
+    },
+    "reading": "Reading target",
+    "experiment": "Experiment records",
+    "comparison": "Comparison records",
+    "noComparison": "No comparison",
+    "request": "Request",
+    "requestPlaceholder": "What would you like to check next?",
+    "progress": "Ask a member to continue",
+    "remind": "Follow up again",
+    "sync": "Sync execution and revalidation results",
+    "rollbackSource": "View rollback evidence",
+    "publicationChanged": "Published exploration records changed",
+    "readCurrent": "Read current source",
+    "evidenceInsufficient": "Insufficient evidence",
+    "preparationUnavailable": "Preparation materials not yet available",
+    "explorationUnavailable": "Exploration records not yet available",
+    "noCases": "No case records yet",
+    "requestIntent": {
+      "retest": "Retest this version"
+    }
+  },
+  "serviceState": {
+    "stopping": "Stopping…",
+    "uninstalling": "Uninstalling"
+  },
+  "films": {
+    "syncPending": "{0} review comments have not been imported (original messages are preserved).",
+    "syncRetry": "Import remaining",
+    "story": "Storyboard",
+    "assets": "Assets",
+    "review": "Review",
+    "register": "Register film",
+    "import": "Import project",
+    "summary": "{0} shots · {1} film versions",
+    "version": "Version {0}",
+    "inputVersion": "Input version {0}",
+    "noCompare": "No comparison",
+    "compare": "Compare versions",
+    "compareResult": "Compare with the new film",
+    "current": "Current version",
+    "reference": "Reference version",
+    "locate": "Locate",
+    "reopen": "Reopen",
+    "generated": "Generate frame",
+    "sourceChanged": "Source changed",
+    "source": "Locate source",
+    "history": "History",
+    "noProjects": "No video projects yet",
+    "noScreening": "No film registered yet",
+    "noStory": "No storyboard",
+    "noAssets": "No assets",
+    "noUses": "Not referenced in this version",
+    "noOpinions": "No review comments",
+    "archived": "Project archived",
+    "loading": "Loading video projects…",
+    "error": "Video projects temporarily unavailable",
+    "filmTitle": "Film name",
+    "path": "File path",
+    "mapping": "Timing map file",
+    "output": "Film",
+    "opinionState": {
+      "modified": "Modified",
+      "open": "Pending"
+    },
+    "historyKind": {
+      "created": "Proposed",
+      "replied": "Replied",
+      "reopened": "Reopened",
+      "resolved": "Off",
+      "unchanged": "Unchanged"
+    }
+  },
+  "log": {
+    "level": {
+      "info": "Info",
+      "warn": "Warnings",
+      "error": "Error"
+    }
   },
   "recovery": {
     "paused": "Automatic recovery paused",
