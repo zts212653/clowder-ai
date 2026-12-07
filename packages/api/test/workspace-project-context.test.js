@@ -10,6 +10,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 // Both repos share basename "myproject" to test worktreeId collision
 const TEMP_PARENT_A = join(import.meta.dirname, '__b1_parent_a__');
@@ -46,7 +47,7 @@ describe('project-aware workspace worktrees', () => {
     execFileSync('git', ['commit', '-m', 'init'], { cwd: TEMP_REPO_2 });
 
     const { workspaceRoutes } = await import('../dist/routes/workspace.js');
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.ready();
   });

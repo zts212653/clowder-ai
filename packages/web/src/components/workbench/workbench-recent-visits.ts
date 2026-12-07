@@ -12,7 +12,6 @@ function availableSurfaces(layout: WorkbenchLayoutState): Map<string, WorkspaceS
   // Live owners win over retained closed descriptors with the same identity.
   return new Map([
     ...layout.recentlyClosed.map((surface) => [surface.id, surface] as const),
-    ...(layout.sidecar ? [[layout.sidecar.id, layout.sidecar] as const] : []),
     ...layout.surfaces.map((surface) => [surface.id, surface] as const),
   ]);
 }
@@ -39,7 +38,7 @@ function uniqueRecentIds(
 export function restoreRecentSurfaceIds(value: unknown, layout: WorkbenchLayoutState): Record<string, string[]> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const available = availableSurfaces(layout);
-  const live = [...layout.surfaces, ...(layout.sidecar ? [layout.sidecar] : [])];
+  const live = layout.surfaces;
   return Object.fromEntries(
     Object.entries(value).flatMap(([thread, ids]) => {
       if (!validThreadId(thread) || !Array.isArray(ids)) return [];
@@ -86,7 +85,7 @@ function remapAcceptedIdentities(
     if (retained) remapped.set(id, retained.id);
   }
   if (action.type === 'resolve-content-surface' && previous.has(action.sourceSurfaceId)) {
-    const retained = [...after.surfaces, ...(after.sidecar ? [after.sidecar] : [])].find(
+    const retained = after.surfaces.find(
       (surface) => surface.id === action.surface.id || sameIdentity(surface, action.surface),
     );
     if (retained) remapped.set(action.sourceSurfaceId, retained.id);
@@ -134,8 +133,6 @@ function acceptedVisitId(
     case 'restore-surface':
     case 'promote-preview-surface':
       return action.surfaceId === active ? active : null;
-    case 'promote-sidecar':
-      return before.sidecar?.id === active ? active : null;
     case 'open-artifact-with-return':
       return action.artifact.id === active ? active : null;
     case 'close-artifact-to-return':

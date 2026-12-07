@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 describe('workspace-routes', () => {
   let mod;
@@ -36,7 +37,7 @@ describe('current discovery root identity', () => {
     writeFileSync(join(testRoot, 'original.md'), '# Original root');
     previousRoot = process.env.CAT_CAFE_WORKSPACE_ROOT;
     process.env.CAT_CAFE_WORKSPACE_ROOT = testRoot;
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     const { workspaceRoutes } = await import('../dist/routes/workspace.js');
     await app.register(workspaceRoutes);
     await app.ready();

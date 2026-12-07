@@ -13,6 +13,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 // Public gates can run concurrently against the same discovered worktree.
 // Keep each Node test process in its own directory so one suite cannot delete
@@ -40,7 +41,7 @@ describe('workspace file management endpoints', () => {
     await mkdir(testBase, { recursive: true });
     await writeFile(join(testBase, 'existing.md'), '# Hello\n');
 
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     await app.register(workspaceRoutes);
     await app.register(workspaceEditRoutes);
     await app.ready();

@@ -15,7 +15,7 @@ const surface: WorkspaceSurfaceDescriptor = {
   objectRef: { kind: 'video-project', id: contentRef },
   ownerStateRef: { owner: 'f138-video-project', key: JSON.stringify({ contentRef, screeningId: 'first' }) },
   resultTargetRef: { owner: 'f138-video-project', key: contentRef },
-  capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+  capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
 };
 
 describe('video project in the ordinary workbench', () => {

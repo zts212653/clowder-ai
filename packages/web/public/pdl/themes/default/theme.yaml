@@ -4202,8 +4202,31 @@ pdl:
               v: "@id"
             cur: "@current"
     CHANGE_EXPAND:
+      - type: text
+        when:
+          of: "@diff.load"
+          map:
+            loading: true
+            _: false
+        text: t:common.loading
+      - type: notice
+        when:
+          of: "@diff.load"
+          map:
+            error: true
+            _: false
+        tone: warn
+        text: t:wsGit.readFailed
+        action:
+          type: button
+          label: t:common.retry
+          act: gitDiff
+          args:
+            path: "@diff.path"
+            op: retry
       - type: component
         use: diff
+        when: "!@diff.load"
         props:
           hunks: "@diff.hunks"
           mode: "@diff.mode"
@@ -19645,6 +19668,16 @@ pdl:
                     at: $.rp.annotation.at
                   goLabel: t:common.save
                   when: $.rp.annotation
+            - type: notice
+              tone: warn
+              text: t:wsReplay.partial
+              when: $.partial
+              action:
+                type: button
+                label: t:common.retry
+                act: refresh
+                args:
+                  k: replay
             - type: box
               variant: scroll
               follow: true
@@ -28378,6 +28411,9 @@ pdl:
                   act: set
                   args:
                     path: wc.gitView
+            - type: text
+              when: $.gitLoading
+              text: t:common.loading
             - type: notice
               when: $.gitError
               tone: warn
@@ -28386,6 +28422,7 @@ pdl:
                 map:
                   git_worktree_required: t:wsGit.worktreeRequired
                   git_unavailable: t:wsGit.unavailable
+                  git_base_unavailable: t:wsGit.baseUnavailable
                   _: t:wsGit.readFailed
               action:
                 type: button
@@ -28394,7 +28431,9 @@ pdl:
                 args:
                   k: git
             - type: box
-              when: "!$.gitError"
+              when:
+                - "!$.gitError"
+                - "!$.gitLoading"
               blocks:
                 - type: toolbar
                   when:
@@ -28676,7 +28715,10 @@ pdl:
                       commits: true
                       _: false
                 - type: label
-                  text: t:wsGit.behindMain
+                  text:
+                    t: wsGit.behindBase
+                    args:
+                      - $.baseBranch
                   count: $.behind.length
                   when:
                     of: $.view

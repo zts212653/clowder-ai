@@ -556,6 +556,7 @@ function replayModels() {
             : null,
       },
       load: read.load,
+      partial: read.partial === true,
       items: nodes,
       empty: !read.load && !events.length,
       player: !events.length

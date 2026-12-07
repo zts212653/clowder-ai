@@ -25,22 +25,24 @@ describe('F299 typed trajectory origin navigation', () => {
     vi.restoreAllMocks();
   });
 
-  it('round-trips message and Eval origins without copying source content', () => {
+  it('round-trips a message origin without copying source content', () => {
     const message = {
       kind: 'message' as const,
       threadId: 'thread-message',
       messageId: 'message-17',
       viewportOffsetPx: 42,
     };
-    const evalOrigin = {
-      kind: 'eval' as const,
-      threadId: 'thread-eval',
-      eventId: 'verdict-a',
-      viewportOffsetPx: 18,
-    };
     expect(decodeTrajectoryOriginRef(encodeTrajectoryOriginRef(message))).toEqual(message);
-    expect(decodeTrajectoryOriginRef(encodeTrajectoryOriginRef(evalOrigin))).toEqual(evalOrigin);
     expect(encodeTrajectoryOriginRef(message)).not.toContain('source content');
+  });
+
+  it('ignores an origin from the retired Eval page in an old link', () => {
+    const oldLink = 'eval:{"threadId":"thread-eval","eventId":"verdict-a","viewportOffsetPx":18}';
+    expect(decodeTrajectoryOriginRef(oldLink)).toBeUndefined();
+    const target = readTrajectoryTarget(
+      new URL(`http://localhost/thread/thread-a?inv=inv-a&origin=${encodeURIComponent(oldLink)}`),
+    );
+    expect(target).toEqual({ invocationId: 'inv-a' });
   });
 
   it('rejects malformed origin and treats a direct link as source-less detail', () => {
@@ -122,81 +124,5 @@ describe('F299 typed trajectory origin navigation', () => {
     expect(chat.scrollTop).toBe(180);
     expect(window.requestAnimationFrame).toHaveBeenCalledTimes(12);
     expect(useChatStore.getState().rightPanelOpen).toBe(false);
-  });
-
-  it('restores an exact Eval card and viewport offset', () => {
-    const scroll = document.createElement('div');
-    scroll.dataset.evalWorkspaceScroll = '';
-    scroll.scrollTop = 50;
-    scroll.getBoundingClientRect = () => ({ top: 20, bottom: 500 }) as DOMRect;
-    const card = document.createElement('article');
-    card.dataset.evalEventId = 'eval-17';
-    card.tabIndex = -1;
-    card.getBoundingClientRect = () => ({ top: 180, bottom: 260 }) as DOMRect;
-    scroll.appendChild(card);
-    document.body.appendChild(scroll);
-
-    restoreTrajectoryOrigin({
-      kind: 'eval',
-      threadId: 'thread-a',
-      eventId: 'eval-17',
-      viewportOffsetPx: 30,
-    });
-
-    expect(scroll.scrollTop).toBe(180);
-    expect(useChatStore.getState().workspaceMode).toBe('eval');
-    expect(document.activeElement).toBe(card);
-  });
-
-  it('focuses an already-mounted Eval origin before the next animation frame', () => {
-    vi.mocked(window.requestAnimationFrame).mockImplementation(() => 1);
-    const scroll = document.createElement('div');
-    scroll.dataset.evalWorkspaceScroll = '';
-    scroll.getBoundingClientRect = () => ({ top: 0, bottom: 500 }) as DOMRect;
-    const card = document.createElement('article');
-    card.dataset.evalEventId = 'eval-mounted';
-    card.tabIndex = -1;
-    card.getBoundingClientRect = () => ({ top: 40, bottom: 120 }) as DOMRect;
-    scroll.appendChild(card);
-    document.body.appendChild(scroll);
-
-    restoreTrajectoryOrigin({
-      kind: 'eval',
-      threadId: 'thread-a',
-      eventId: 'eval-mounted',
-      viewportOffsetPx: 40,
-    });
-
-    expect(document.activeElement).toBe(card);
-  });
-
-  it('refocuses the current Eval origin if a render replaces the first focused node', () => {
-    let nextFrame: FrameRequestCallback | undefined;
-    vi.mocked(window.requestAnimationFrame).mockImplementation((callback) => {
-      nextFrame = callback;
-      return 1;
-    });
-    const scroll = document.createElement('div');
-    scroll.dataset.evalWorkspaceScroll = '';
-    scroll.getBoundingClientRect = () => ({ top: 0, bottom: 500 }) as DOMRect;
-    const card = document.createElement('article');
-    card.dataset.evalEventId = 'eval-replaced';
-    card.tabIndex = -1;
-    card.getBoundingClientRect = () => ({ top: 40, bottom: 120 }) as DOMRect;
-    scroll.appendChild(card);
-    document.body.appendChild(scroll);
-
-    restoreTrajectoryOrigin({
-      kind: 'eval',
-      threadId: 'thread-a',
-      eventId: 'eval-replaced',
-      viewportOffsetPx: 40,
-    });
-    const replacement = card.cloneNode(true) as HTMLElement;
-    replacement.getBoundingClientRect = card.getBoundingClientRect;
-    card.replaceWith(replacement);
-    nextFrame?.(0);
-
-    expect(document.activeElement).toBe(replacement);
   });
 });

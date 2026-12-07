@@ -193,7 +193,8 @@ describe('fetchThreadReplayEvents', () => {
       throw new Error(`Unexpected request: ${path}`);
     });
 
-    const events = await fetchThreadReplayEvents('thread_1');
+    const { events, partial } = await fetchThreadReplayEvents('thread_1');
+    expect(partial).toBe(false);
     const replayMessages = buildReplayChatMessages(adaptTranscriptEvents(events));
 
     const narrativeMessages = replayMessages.filter((message) => message.type !== 'system');
@@ -267,7 +268,8 @@ describe('fetchThreadReplayEvents', () => {
       throw new Error(`Unexpected request: ${path}`);
     });
 
-    const events = await fetchThreadReplayEvents('thread_1');
+    const { events, partial } = await fetchThreadReplayEvents('thread_1');
+    expect(partial).toBe(false);
     const replayMessages = buildReplayChatMessages(adaptTranscriptEvents(events));
 
     expect(replayMessages.map((message) => [message.type, message.catId, message.content])).toEqual([
@@ -277,5 +279,84 @@ describe('fetchThreadReplayEvents', () => {
       ['user', undefined, 'newer user'],
     ]);
     expect(events.some((event) => event.event.content === 'older transcript duplicate')).toBe(false);
+  });
+
+  it.each([
+    'sessions',
+    'events',
+    'network',
+  ])('keeps canonical messages and marks replay partial when optional %s fail', async (failure) => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?'))
+        return Response.json({ messages: [{ id: 'user', type: 'user', content: 'Still readable', timestamp: 1000 }] });
+      if (path.endsWith('/sessions'))
+        return failure === 'sessions'
+          ? new Response('', { status: 500 })
+          : Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      if (failure === 'network') throw new TypeError('Network unavailable');
+      return new Response('', { status: 500 });
+    });
+    const result = await fetchThreadReplayEvents('thread_1');
+    expect(result.partial).toBe(true);
+    expect(buildReplayChatMessages(adaptTranscriptEvents(result.events))).toMatchObject([
+      { content: 'Still readable' },
+    ]);
+  });
+
+  it('retains successful sessions and pages while skipping oversized source placeholders', async () => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?')) return Response.json({ messages: [] });
+      if (path.endsWith('/sessions'))
+        return Response.json({ sessions: ['good', 'paged'].map((id) => ({ id, status: 'sealed' })) });
+      if (path.includes('cursor=2')) return new Response('', { status: 500 });
+      if (path.includes('/paged/'))
+        return Response.json({
+          events: [
+            makeRawEvent({ event: { type: 'system_info', content: 'First page' } }),
+            { eventNo: 1, oversized: true, eventChars: 50_000, drillDown: {} },
+          ],
+          nextCursor: { eventNo: 2 },
+        });
+      return Response.json({ events: [makeRawEvent({ event: { type: 'system_info', content: 'Healthy session' } })] });
+    });
+    const result = await fetchThreadReplayEvents('thread_1');
+    expect(result.partial).toBe(true);
+    expect(result.events.map((event) => event.event.content)).toEqual(['Healthy session', 'First page']);
+  });
+
+  it('continues after an oversized placeholder and can recover fully on retry', async () => {
+    let oversized = true;
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?')) return Response.json({ messages: [] });
+      if (path.endsWith('/sessions')) return Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      if (path.includes('cursor=1'))
+        return Response.json({
+          events: [makeRawEvent({ eventNo: 1, event: { type: 'system_info', content: 'After' } })],
+        });
+      return Response.json({
+        events: oversized ? [{ eventNo: 0, oversized: true }] : [makeRawEvent()],
+        nextCursor: { eventNo: 1 },
+      });
+    });
+    const partial = await fetchThreadReplayEvents('thread_1');
+    expect(partial.partial).toBe(true);
+    expect(partial.events).toHaveLength(1);
+    oversized = false;
+    const complete = await fetchThreadReplayEvents('thread_1');
+    expect(complete.partial).toBe(false);
+    expect(complete.events).toHaveLength(2);
+  });
+
+  it('keeps canonical message failures fatal even when transcripts are readable', async () => {
+    apiFetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.startsWith('/api/messages?')) return new Response('', { status: 403 });
+      if (path.endsWith('/sessions')) return Response.json({ sessions: [{ id: 'session_1', status: 'sealed' }] });
+      return Response.json({ events: [makeRawEvent()] });
+    });
+    await expect(fetchThreadReplayEvents('thread_1')).rejects.toThrow('Failed to fetch thread messages: 403');
   });
 });

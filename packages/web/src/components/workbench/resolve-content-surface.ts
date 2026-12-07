@@ -27,8 +27,7 @@ export function resolveContentSurfaceIdentity(
   sourceId: string,
   target: WorkspaceSurfaceDescriptor,
 ): WorkbenchLayoutState {
-  const source =
-    state.surfaces.find((item) => item.id === sourceId) ?? (state.sidecar?.id === sourceId ? state.sidecar : null);
+  const source = state.surfaces.find((item) => item.id === sourceId) ?? null;
   if (
     !source ||
     (!resolvePublicationTarget(target) && !resolveArtifactReviewTarget(target) && !resolveFileTarget(target))
@@ -41,9 +40,7 @@ export function resolveContentSurfaceIdentity(
     const file = resolveFileTarget(item);
     return !!file && file.worktreeId === fileTarget.worktreeId && file.path === fileTarget.path;
   };
-  const retained =
-    state.surfaces.find((item) => item.id !== sourceId && matchesTarget(item)) ??
-    (state.sidecar && state.sidecar.id !== sourceId && matchesTarget(state.sidecar) ? state.sidecar : null);
+  const retained = state.surfaces.find((item) => item.id !== sourceId && matchesTarget(item)) ?? null;
   const resolvedId = retained?.id ?? target.id;
   const resolved =
     retained && state.activeSurfaceId !== sourceId
@@ -56,14 +53,6 @@ export function resolveContentSurfaceIdentity(
   const surfaces = state.surfaces.flatMap((item) =>
     item.id === sourceId ? (alreadyOpen ? [] : [resolved]) : item.id === resolvedId ? [resolved] : [item],
   );
-  const sidecar =
-    state.sidecar?.id === sourceId
-      ? surfaces.some((item) => item.id === resolvedId)
-        ? null
-        : resolved
-      : state.sidecar?.id === resolvedId && surfaces.some((item) => item.id === resolvedId)
-        ? null
-        : state.sidecar;
   const replace = (id: string) => (id === sourceId ? resolvedId : id);
   const split = state.split
     ? {
@@ -74,7 +63,6 @@ export function resolveContentSurfaceIdentity(
   return {
     ...state,
     surfaces,
-    sidecar,
     previewSurfaceId: state.previewSurfaceId === sourceId ? (retained ? null : resolvedId) : state.previewSurfaceId,
     activeSurfaceId: state.activeSurfaceId ? replace(state.activeSurfaceId) : null,
     pinnedSurfaceIds: [...new Set(state.pinnedSurfaceIds.map(replace))].filter((id) =>

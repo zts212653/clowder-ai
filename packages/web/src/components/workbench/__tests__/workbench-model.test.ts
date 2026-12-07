@@ -11,7 +11,7 @@ import {
 
 const CAPABILITIES: WorkspaceSurfaceDescriptor['capabilities'] = {
   split: true,
-  sidecar: true,
+
   pin: true,
   closePolicy: 'detach-host',
   restorePolicy: 'descriptor',
@@ -88,52 +88,6 @@ describe('shared Workbench kernel', () => {
     expect(state.pinnedSurfaceIds).toEqual([BROWSER.id]);
   });
 
-  it('keeps sidecar identity outside the tab set and promotes it without copying owner state', () => {
-    const initial = createInitialWorkbenchState([FILE, BROWSER]);
-    const withSidecar = reduceWorkbench(initial, {
-      type: 'open-sidecar',
-      surface: REVIEW,
-      entitlement: USER,
-    });
-
-    expect(withSidecar.sidecar).toEqual(REVIEW);
-    expect(withSidecar.surfaces).not.toContainEqual(REVIEW);
-    expect(withSidecar.activeSurfaceId).toBe(FILE.id);
-
-    const promoted = reduceWorkbench(withSidecar, {
-      type: 'promote-sidecar',
-      destination: 'split',
-      entitlement: { kind: 'user', reason: 'explicit-split' },
-    });
-
-    expect(promoted.sidecar).toBeNull();
-    expect(promoted.surfaces.filter((candidate) => candidate.objectRef.id === REVIEW.objectRef.id)).toHaveLength(1);
-    expect(promoted.split).toEqual({ primarySurfaceId: FILE.id, secondarySurfaceId: REVIEW.id });
-  });
-
-  it('detaches a sidecar into recent history and restores it as a user-owned tab', () => {
-    const withSidecar = reduceWorkbench(createInitialWorkbenchState([FILE]), {
-      type: 'open-sidecar',
-      surface: REVIEW,
-      entitlement: USER,
-    });
-    const closed = reduceWorkbench(withSidecar, {
-      type: 'close-sidecar',
-      entitlement: { kind: 'user', reason: 'close-button' },
-    });
-
-    expect(closed.sidecar).toBeNull();
-    expect(closed.recentlyClosed).toEqual([REVIEW]);
-
-    const restored = reduceWorkbench(closed, {
-      type: 'restore-surface',
-      surfaceId: REVIEW.id,
-      entitlement: { kind: 'user', reason: 'recently-closed' },
-    });
-    expect(restored.surfaces).toEqual([FILE, REVIEW]);
-    expect(restored.activeSurfaceId).toBe(REVIEW.id);
-  });
-
   it('denies background focus and topology actions while preserving an explicit user split', () => {
     const split = reduceWorkbench(createInitialWorkbenchState([FILE, BROWSER]), {
       type: 'split-with',
@@ -152,12 +106,7 @@ describe('shared Workbench kernel', () => {
       surface: REVIEW,
       entitlement: background,
     });
-    const deniedSidecar = reduceWorkbench(deniedOpen, {
-      type: 'open-sidecar',
-      surface: REVIEW,
-      entitlement: background,
-    });
-    const deniedBulkClose = reduceWorkbench(deniedSidecar, {
+    const deniedBulkClose = reduceWorkbench(deniedOpen, {
       type: 'close-other-surfaces',
       preserveSurfaceId: FILE.id,
       entitlement: background,
@@ -170,7 +119,6 @@ describe('shared Workbench kernel', () => {
     expect(deniedCollapse.activeSurfaceId).toBe(FILE.id);
     expect(deniedCollapse.surfaces).toEqual([FILE, BROWSER]);
     expect(deniedCollapse.split).toEqual(split.split);
-    expect(deniedCollapse.sidecar).toBeNull();
     expect(deniedCollapse.activity).toEqual([expect.objectContaining({ surfaceId: REVIEW.id })]);
   });
 
@@ -260,7 +208,7 @@ describe('shared Workbench kernel', () => {
     expect(restored.pinnedSurfaceIds).toEqual([FILE.id]);
     expect(restored.activeSurfaceId).toBe(FILE.id);
     expect(restored.split).toBeNull();
-    expect(restored.sidecar).toEqual(REVIEW);
+    expect(restored).not.toHaveProperty('sidecar');
     expect(restored.activity).toContainEqual(expect.objectContaining({ kind: 'restore-warning' }));
   });
 
@@ -299,26 +247,22 @@ describe('shared Workbench kernel', () => {
     expect(rejected.activity).toContainEqual(expect.objectContaining({ id: 'migration:ignored-f290' }));
   });
 
-  it('projects desktop and 390px from the same split, pin, order, and sidecar truth', () => {
+  it('projects desktop and 390px from the same split, pin, and order truth', () => {
     let state = createInitialWorkbenchState([FILE, BROWSER]);
     state = reduceWorkbench(state, {
       type: 'split-with',
       surfaceId: BROWSER.id,
       entitlement: { kind: 'user', reason: 'explicit-split' },
     });
-    state = reduceWorkbench(state, { type: 'open-sidecar', surface: REVIEW, entitlement: USER });
 
     expect(projectWorkbench(state, 1024)).toMatchObject({
       kind: 'split',
       visibleSurfaceIds: [FILE.id, BROWSER.id],
-      sidecarSurfaceId: REVIEW.id,
     });
     expect(projectWorkbench(state, 390)).toMatchObject({
       kind: 'stack',
       visibleSurfaceIds: [FILE.id],
-      sidecarSurfaceId: REVIEW.id,
     });
     expect(state.split).not.toBeNull();
-    expect(state.sidecar).toEqual(REVIEW);
   });
 });

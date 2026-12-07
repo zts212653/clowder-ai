@@ -6,11 +6,12 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { EventAuditLog } from '../src/domains/cats/services/orchestration/EventAuditLog.js';
 import { workspaceRoutes } from '../src/routes/workspace.js';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 test('file source resolution uses the exact registered absolute path for code and Office without content mutation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'f309-file-source-'));
   const other = await mkdtemp(join(tmpdir(), 'f309-other-source-'));
-  const app = Fastify();
+  const app = asLocalOwner(Fastify());
   const prior = process.env.WORKSPACE_LINKED_ROOTS;
   const priorData = process.env.CAT_CAFE_DATA_DIR;
   process.env.CAT_CAFE_DATA_DIR = join(root, 'state');
@@ -34,7 +35,7 @@ test('file source resolution uses the exact registered absolute path for code an
       assert.equal(response.json().kind, 'file');
       assert.match(response.headers['cache-control'] ?? '', /no-store/);
     }
-    assert.equal((await resolve(join(root, 'code.ts'), {})).statusCode, 401);
+    assert.equal((await resolve(join(root, 'code.ts'), { 'x-cat-cafe-user': '' })).statusCode, 401);
     assert.equal(
       (await resolve(join(root, 'code.ts'), { 'x-cat-cafe-user': 'operator', 'x-invocation-id': 'cat' })).statusCode,
       401,
@@ -60,7 +61,7 @@ test('file source resolution uses the exact registered absolute path for code an
 
 test('legacy locations require an explicit registered root even when only one file remains', async () => {
   const root = await mkdtemp(join(tmpdir(), 'f309-legacy-location-'));
-  const app = Fastify();
+  const app = asLocalOwner(Fastify());
   const prior = process.env.WORKSPACE_LINKED_ROOTS;
   process.env.WORKSPACE_LINKED_ROOTS = `f309_chosen:${root}`;
   const headers = { 'x-cat-cafe-user': 'operator' };
@@ -72,7 +73,11 @@ test('legacy locations require an explicit registered root even when only one fi
     assert.equal(locations.json().ownerUserId, 'operator');
     const canonical = await realpath(root);
     assert.ok(locations.json().locations.some((entry: { root: string }) => entry.root === canonical));
-    assert.equal((await app.inject({ method: 'GET', url: '/api/workspace/file-locations' })).statusCode, 401);
+    assert.equal(
+      (await app.inject({ method: 'GET', url: '/api/workspace/file-locations', headers: { 'x-cat-cafe-user': '' } }))
+        .statusCode,
+      401,
+    );
     const selected = await app.inject({
       method: 'POST',
       url: '/api/workspace/resolve-file-source',
@@ -108,7 +113,7 @@ test('an already resolved file never follows a reassigned linked-root alias', as
   const a = await mkdtemp(join(tmpdir(), 'f309-bound-A-'));
   const b = await mkdtemp(join(tmpdir(), 'f309-bound-B-'));
   const prior = process.env.WORKSPACE_LINKED_ROOTS;
-  const app = Fastify();
+  const app = asLocalOwner(Fastify());
   try {
     await Promise.all([writeFile(join(a, 'same.txt'), 'original A'), writeFile(join(b, 'same.txt'), 'unrelated B')]);
     process.env.WORKSPACE_LINKED_ROOTS = `f309_bound:${a}`;
