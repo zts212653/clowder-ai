@@ -10,6 +10,11 @@ import {
   resolveServersForCat,
   writeCapabilitiesConfig,
 } from '../../../dist/config/capabilities/capability-orchestrator.js';
+import {
+  isLocalCapabilityReadRequest,
+  isLocalCapabilityWriteRequest,
+  requireLocalCapabilityReadRequest,
+} from '../../../dist/config/capabilities/capability-write-guards.js';
 import { migrateStartupCodexMcpConfig } from '../../../dist/config/capabilities/startup-cli-config.js';
 import { capabilitiesMcpWriteRoutes } from '../../../dist/routes/capabilities-mcp-write.js';
 import '../../helpers/setup-cat-registry.js';
@@ -302,6 +307,28 @@ describe('capabilities MCP write routes', () => {
     assert.ok(auditEntries.length > 0, 'capability write must emit an audit entry');
     assert.ok(!serializedAudit.includes('super-secret-value'), 'audit log must redact secret env values');
     assert.ok(serializedAudit.includes('API_TOKEN'), 'audit log should retain redacted key name');
+  });
+
+  it('keeps the existing bind-host gate on isLocalCapabilityReadRequest while allowing direct localhost writes under API_SERVER_HOST=0.0.0.0', () => {
+    const directLoopbackReq = {
+      ip: '127.0.0.1',
+      hostname: 'localhost',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: {
+        host: 'localhost:3004',
+        origin: 'http://localhost:3003',
+      },
+    };
+
+    setEnv('API_SERVER_HOST', '0.0.0.0');
+    assert.equal(isLocalCapabilityWriteRequest(directLoopbackReq), true);
+    assert.equal(isLocalCapabilityReadRequest(directLoopbackReq), false);
+    assert.equal(requireLocalCapabilityReadRequest(directLoopbackReq)?.status, 403);
+
+    setEnv('API_SERVER_HOST', '127.0.0.1');
+    assert.equal(isLocalCapabilityWriteRequest(directLoopbackReq), true);
+    assert.equal(isLocalCapabilityReadRequest(directLoopbackReq), true);
+    assert.equal(requireLocalCapabilityReadRequest(directLoopbackReq), null);
   });
 
   it('rejects header-only identity for every MCP write route', async () => {
