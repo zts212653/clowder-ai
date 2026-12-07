@@ -56,4 +56,27 @@ describe('findLineStartMentions', () => {
   it('repairs whitespace a model inserted inside a line-start handle', () => {
     expect(findLineStartMentions('@ codex please', handles)).toEqual(['codex']);
   });
+
+  it('strips zero-width characters and markdown bold/italic wrappers at line start (clowder-ai#969)', () => {
+    expect(findLineStartMentions('\u200B@opus 请继续', handles)).toEqual(['opus']);
+    expect(findLineStartMentions('\uFEFF@codex\n> \u200D@布偶猫', handles)).toEqual(['codex', 'opus']);
+    expect(findLineStartMentions('**@opus** 请继续', handles)).toEqual(['opus']);
+    expect(findLineStartMentions('*@codex* review this', handles)).toEqual(['codex']);
+    expect(findLineStartMentions('__@opus__ 请看下', handles)).toEqual(['opus']);
+    expect(findLineStartMentions('- **@codex** 请处理\n> ***@opus*** 跟进', handles)).toEqual(['codex', 'opus']);
+    expect(findLineStartMentions('**@opus** **@codex**', handles)).toEqual(['opus', 'codex']);
+    expect(findLineStartMentions('**@ codex** 请看下', handles)).toEqual(['codex']);
+  });
+
+  it('preserves U+200C ZWNJ mention-defusal sentinel used by concierge quotes', () => {
+    expect(findLineStartMentions('@opus\n\n> \u200C@codex 帮我看看', handles)).toEqual(['opus']);
+    expect(findLineStartMentions('> \u200C**@codex** quoted', handles)).toEqual([]);
+  });
+
+  it('keeps non-line-start, code block, and continuation guards intact (clowder-ai#969)', () => {
+    expect(findLineStartMentions('please ask **@opus** later', handles)).toEqual([]);
+    expect(findLineStartMentions('```\n**@opus**\n```', handles)).toEqual([]);
+    expect(findLineStartMentions('@opus_extra look', handles)).toEqual([]);
+    expect(findLineStartMentions('foo@opus.com', handles)).toEqual([]);
+  });
 });
