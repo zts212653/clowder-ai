@@ -210,24 +210,32 @@ onRender(function () {
   if (!stream || !track) return;
   const keys = track.querySelectorAll('[data-message-piano-key]'), byId = {};
   stream.querySelectorAll('[data-stream] > [data-message-id]').forEach(function (m) { byId[m.dataset.messageId] = m; });   /* messages only: a quote inside a message carries the quoted id too */
-  const offset = function () { return stream.scrollHeight - stream.clientHeight + stream.scrollTop; };
   /* The viewport box: centred on what is in view, kept inside the track (upstream piano geometry). */
-  const thumb = function () {
-    const total = stream.scrollHeight, height = track.clientHeight, box = track.querySelector('[data-message-piano-thumb]'), th = Math.min(height, Math.max(18, stream.clientHeight / total * height)), center = (offset() + stream.clientHeight / 2) / total * height;
+  const thumb = function (total, height, viewport, scrollTop) {
+    const box = track.querySelector('[data-message-piano-thumb]'), th = Math.min(height, Math.max(18, viewport / total * height)), center = (total - viewport + scrollTop + viewport / 2) / total * height;
     box.style.top = Math.max(0, Math.min(center - th / 2, height - th)) + 'px'; box.style.height = th + 'px'; box.style.width = '16px';
   };
   /* Keys tile the track in content proportion: each reaches the next message, so none overlaps; ink keeps a 1px gap once a key is 3px tall. */
   const paint = function () {
-    const total = stream.scrollHeight, height = track.clientHeight, top = stream.getBoundingClientRect().top - offset();
-    /* A message the stream has not drawn yet (a long list fills in batches) has no place yet: its key waits hidden. */
-    const rows = Array.from(keys).map(function (key) { const m = byId[key.dataset.messagePianoKey]; key.style.visibility = m ? '' : 'hidden'; return m && { key: key, top: m.getBoundingClientRect().top - top, bottom: m.getBoundingClientRect().bottom - top }; }).filter(Boolean);
+    const total = stream.scrollHeight, height = track.clientHeight, viewport = stream.clientHeight, scrollTop = stream.scrollTop;
+    const top = stream.getBoundingClientRect().top - (total - viewport + scrollTop);
+    const rows = [], hidden = [];
+    /* Long lists fill in batches. Leave their unmounted keys hidden until the next paint. */
+    keys.forEach(function (key) {
+      const m = byId[key.dataset.messagePianoKey];
+      if (!m) { hidden.push(key); return; }
+      const rect = m.getBoundingClientRect();
+      rows.push({ key: key, top: rect.top - top, bottom: rect.bottom - top });
+    });
+    hidden.forEach(function (key) { key.style.visibility = 'hidden'; });
     rows.forEach(function (r, i) {
       const end = Math.min(total, Math.max(r.bottom, i + 1 < rows.length ? rows[i + 1].top : r.bottom)), kh = (end - r.top) / total * height, gap = kh >= 3 ? 1 : 0;
+      r.key.style.visibility = '';
       r.key.style.top = r.top / total * height + 'px'; r.key.style.height = kh + 'px'; r.key.style.borderBlock = gap / 2 + 'px solid transparent'; r.key.style.backgroundClip = 'padding-box';
     });
-    thumb();
+    thumb(total, height, viewport, scrollTop);
   };
-  stream.onscroll = thumb;
+  stream.onscroll = function () { thumb(stream.scrollHeight, track.clientHeight, stream.clientHeight, stream.scrollTop); };
   track.onpointerdown = function (e) {
     if (!e.target.closest('[data-message-piano-thumb]')) return;
     e.preventDefault(); const start=e.clientY, offset=stream.scrollTop, range=stream.scrollHeight-stream.clientHeight;
@@ -389,7 +397,8 @@ PDL_COMPONENTS.v2WorkspaceMenu = function (p, sc, root) { return '<div class="v2
 /* Separate old component implementations stay separate package drawings. */
 PDL_COMPONENTS.v2RailButton = function (p,sc,root) {
   const q=pvDeep(p,root,sc), cur=q.current!=null?q.current:q.entry&&pdlCur(q.entry);
-  return '<button type="button" class="shell-rail-item shell-focusable relative flex h-9 w-9 flex-none items-center justify-center rounded-[9px] text-[var(--shell-muted)]"' + actAttrs(q.act,q.args) + (q.attrs || '') + (q.disabled?' disabled':'') + (q.entry?' data-entry="'+h(q.entry)+'"':'') + (cur?' aria-current="page" data-selected="true" style="background:var(--shell-selected);color:var(--shell-ink)"':'') + ' aria-label="'+h(q.label)+'" data-tip="'+h(q.label)+'">' + (q.asset?'<img src="'+h(asset(q.asset))+'"'+(q.asset2?' srcset="'+h(asset(q.asset))+' 1x, '+h(asset(q.asset2))+' 2x"':'')+' alt="" width="'+(q.size||24)+'" height="'+(q.size||24)+'">':'') + (q.avatar?v2Avatar(q.avatar,28,q.portrait,q.avatarName):'') + (q.icon?v2Glyph(q.icon,'h-5 w-5'):'') + (q.count?'<span class="absolute right-0 top-0 rounded-full bg-[var(--shell-primary)] px-1 text-micro text-[var(--shell-primary-on)]">'+h(q.count)+'</span>':'') + '</button>';
+  const activity=railActivity(q.count), label=activity?.label?q.label+' · '+activity.label:q.label;
+  return '<button type="button" class="shell-rail-item shell-focusable relative flex h-9 w-9 flex-none items-center justify-center rounded-[9px] text-[var(--shell-muted)]"' + actAttrs(q.act,q.args) + (q.attrs || '') + (q.disabled?' disabled':'') + (q.entry?' data-entry="'+h(q.entry)+'"':'') + (cur?' aria-current="page" data-selected="true" style="background:var(--shell-selected);color:var(--shell-ink)"':'') + ' aria-label="'+h(label)+'" data-tip="'+h(label)+'">' + (q.asset?'<img src="'+h(asset(q.asset))+'"'+(q.asset2?' srcset="'+h(asset(q.asset))+' 1x, '+h(asset(q.asset2))+' 2x"':'')+' alt="" width="'+(q.size||24)+'" height="'+(q.size||24)+'">':'') + (q.avatar?v2Avatar(q.avatar,28,q.portrait,q.avatarName):'') + (q.icon?v2Glyph(q.icon,'h-5 w-5'):'') + (activity?.html || (q.count&&typeof q.count!=='object'?'<span class="absolute right-0 top-0 rounded-full bg-[var(--shell-primary)] px-1 text-micro text-[var(--shell-primary-on)]">'+h(q.count)+'</span>':'')) + '</button>';
 };
 /* shell/QuotaRingButton + QuotaRingIcon: four family bars (布偶 · 缅因 · 暹罗 · 梵花); a family without a reading is an empty bar, never a fake 0%. */
 const V2_QUOTA_COLOR = { claude: 'var(--family-ragdoll-ring)', codex: 'var(--family-mainecoon-ring)', agy: 'var(--family-siamese-ring)', kimi: 'var(--family-turkish-van-ring)' };
@@ -407,8 +416,9 @@ PDL_COMPONENTS.v2SidebarIconButton = function (p,sc,root) {
   return '<button type="button" class="shell-rail-item shell-focusable flex h-[30px] w-[30px] flex-none items-center justify-center rounded-lg" style="color:var(--shell-muted)"'+(menu?actAttrs('menu',{menu:menu})+MENU_DECL:actAttrs(q.act,q.args))+' aria-label="'+h(q.label)+'" data-tip="'+h(q.label)+'">'+v2Glyph(q.icon)+'</button>';
 };
 PDL_COMPONENTS.v2SidebarNavRow = function (p,sc,root) {
-  const q=pvDeep(p,root,sc);
-  return '<button type="button" class="shell-nav-row shell-focusable flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm disabled:opacity-50" style="color:var(--shell-body)"'+actAttrs(q.act,q.args)+(q.attrs || '')+(q.disabled?' disabled':'')+(q.current?' aria-current="page" data-selected="true"':'')+(q.test?' data-testid="'+h(q.test)+'"':'')+'><span class="flex-none" style="color:var(--shell-muted)">'+v2Glyph(q.icon)+'</span><span class="min-w-0 flex-1 truncate">'+h(q.label)+'</span>'+(q.count?'<span class="tabular-nums text-xs text-cafe-accent">'+h(q.count)+'</span>':'')+'</button>';
+  const q=pvDeep(p,root,sc), activity=railActivity(q.count,false), count=typeof q.count==='object'?null:q.count;
+  const label=activity?.label?q.label+' · '+activity.label:q.label;
+  return '<button type="button" class="shell-nav-row shell-focusable flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-sm disabled:opacity-50" style="color:var(--shell-body)"'+actAttrs(q.act,q.args)+(q.attrs || '')+(q.disabled?' disabled':'')+(q.current?' aria-current="page" data-selected="true"':'')+(q.test?' data-testid="'+h(q.test)+'"':'')+(activity?.label?' aria-label="'+h(label)+'" data-tip="'+h(label)+'"':'')+'><span class="flex-none" style="color:var(--shell-muted)">'+v2Glyph(q.icon)+'</span><span class="min-w-0 flex-1 truncate">'+h(q.label)+'</span>'+(activity?.html||(count?'<span class="tabular-nums text-xs text-cafe-accent">'+h(count)+'</span>':''))+'</button>';
 };
 PDL_COMPONENTS.v2ChatIconButton = function (p,sc,root) {
   const q=pvDeep(p,root,sc),menu=p.menu?menuLive(rowMenuItems(p.menu,sc,root)):null;

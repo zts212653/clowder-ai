@@ -8,6 +8,9 @@ export function stageBuiltWeb(source, destination) {
     const asset = path.join(source, 'public/vendor/app', file);
     if (!fs.existsSync(asset) || !fs.statSync(asset).size) throw new Error(`Missing built Web CSS asset: ${file}`);
   }
+  const defaultTheme = path.join(source, 'public/vendor/pdl/default-theme.json');
+  if (!fs.existsSync(defaultTheme) || !fs.statSync(defaultTheme).size)
+    throw new Error('Missing built Web default theme');
   if (!fs.existsSync(path.join(source, '.next/BUILD_ID'))) throw new Error('Missing Web build identity');
   const copy = (from, to) =>
     fs.cpSync(from, to, {

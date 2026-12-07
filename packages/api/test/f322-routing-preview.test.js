@@ -1,5 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import { describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { migrateRouterOpts } from './helpers/agent-registry-helpers.js';
@@ -137,6 +138,89 @@ describe('POST /api/routing/preview', () => {
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(response.json(), { targetCats: ['codex'], reason: { kind: 'recent_replier' } });
     assert.deepEqual(calls, [{ content: 'draft @codex', options: { threadId: owned.id } }]);
+  });
+
+  it('abandons paged recipient history when the preview connection closes', { timeout: 15_000 }, async (t) => {
+    const { routingPreviewRoutes } = await import('../dist/routes/routing-preview.js');
+    const { ThreadStore } = await import('../dist/domains/cats/services/stores/ports/ThreadStore.js');
+    const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
+    const threadStore = new ThreadStore();
+    const messageStore = new MessageStore();
+    const thread = threadStore.create('owner', 'paged preview');
+    for (let i = 0; i < 51; i++) {
+      messageStore.append({
+        threadId: thread.id,
+        userId: 'owner',
+        from: { kind: 'user', userId: 'owner' },
+        content: i === 0 ? '@opus' : 'unaddressed',
+        ...(i === 0 ? { mentions: ['opus'] } : {}),
+        timestamp: 100 + i,
+      });
+    }
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const responseClosed = Promise.withResolvers();
+    const previewSettled = Promise.withResolvers();
+    const getByThread = messageStore.getByThread.bind(messageStore);
+    t.mock.method(messageStore, 'getByThread', async (...args) => {
+      started.resolve();
+      await release.promise;
+      return getByThread(...args);
+    });
+    const getOlder = t.mock.method(messageStore, 'getByThreadBefore');
+    const router = await createRouter(threadStore, messageStore);
+    const preview = router.previewTargets.bind(router);
+    let abortedSignal;
+    let previewCanceled = false;
+    t.mock.method(router, 'previewTargets', (content, scope, readOptions) => {
+      if (content !== 'drop this preview') return preview(content, scope, readOptions);
+      abortedSignal = readOptions?.signal;
+      const pending = preview(content, scope, readOptions);
+      void pending.then(previewSettled.resolve, () => {
+        previewCanceled = true;
+        previewSettled.resolve();
+      });
+      return pending;
+    });
+    const app = Fastify();
+    let responses = 0;
+    app.addHook('onRequest', (request, reply, done) => {
+      if (request.headers['x-drop-fixture']) reply.raw.once('close', responseClosed.resolve);
+      done();
+    });
+    app.addHook('onSend', (request, _reply, payload, done) => {
+      if (request.headers['x-drop-fixture']) responses++;
+      done(null, payload);
+    });
+    await app.register(routingPreviewRoutes, { threadStore, router });
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    const url = '/api/routing/preview';
+    const headers = { 'x-cat-cafe-user': 'owner', 'content-type': 'application/json' };
+    const payload = { scope: 'thread', threadId: thread.id, content: 'drop this preview' };
+    const client = request(address + url, { method: 'POST', headers: { ...headers, 'x-drop-fixture': '1' } });
+    client.on('error', () => {});
+    t.after(async () => {
+      client.destroy();
+      release.resolve();
+      await app.close();
+    });
+    client.end(JSON.stringify(payload));
+    await started.promise;
+    client.destroy();
+    await responseClosed.promise;
+    await new Promise(setImmediate);
+    const stoppedAwaitingPage = previewCanceled;
+    release.resolve();
+    await previewSettled.promise;
+    assert.equal(getOlder.mock.callCount(), 0, 'a dropped preview must not fetch another page');
+    assert.equal(abortedSignal?.aborted, true);
+    assert.equal(stoppedAwaitingPage, true, 'the preview must settle before the store finishes its current page');
+
+    const next = await app.inject({ method: 'POST', url, headers, payload: { ...payload, content: 'still here' } });
+    assert.equal(next.statusCode, 200);
+    assert.deepEqual(next.json(), { targetCats: ['opus'], reason: { kind: 'previous_user_mentions' } });
+    assert.equal(getOlder.mock.callCount(), 1, 'a live preview must still read the older mention');
+    assert.equal(responses, 0, 'the disconnected preview must not attempt to send a response');
   });
 
   it('uses prospective preferred cats for a new conversation and rejects foreign threads', async () => {

@@ -130,11 +130,12 @@ test('startup failure handler awaits failing cleanup and still shows the dialog 
 test('the asynchronous startup prompt opens the actual logs directory only when selected', async () => {
   const opened = [];
   let supplied;
+  let calls = 0;
   await showStartupFailure({
     dialog: {
       showMessageBox: async (options) => {
         supplied = options;
-        return { response: 0 };
+        return { response: calls++ === 0 ? options.buttons.indexOf('打开日志目录') : options.cancelId };
       },
     },
     shell: { openPath: async (dir) => opened.push(dir) },
@@ -159,7 +160,7 @@ test('the startup prompt offers one-launch memory storage only for a recoverable
       dialog: {
         showMessageBox: async (options) => {
           supplied = options;
-          return { response: 1 };
+          return { response: 0 };
         },
       },
       shell: { openPath: async () => {} },
@@ -171,7 +172,7 @@ test('the startup prompt offers one-launch memory storage only for a recoverable
       }),
     });
     assert.equal(supplied.buttons.length, 3);
-    assert.match(supplied.buttons[1], /仅本次使用内存存储/);
+    assert.match(supplied.buttons[0], /仅本次使用内存存储/);
     assert.deepEqual(events, ['relaunch', 'exit:0']);
     assert.equal(outcome, 'relaunch');
     assert.equal(fs.existsSync(consentPath(root)), true, 'the chosen degraded launch is recorded for the relaunch');
@@ -181,14 +182,14 @@ test('the startup prompt offers one-launch memory storage only for a recoverable
   }
 });
 
-for (const response of [1, 2]) {
-  test(`a port conflict lets the user ${response === 1 ? 'relaunch after freeing the port' : 'quit and keep the listener'}`, async () => {
+for (const response of [0, 2]) {
+  test(`a port conflict lets the user ${response === 0 ? 'relaunch after freeing the port' : 'quit and keep the listener'}`, async () => {
     const events = [];
     const outcome = await showStartupFailure({
       app: { relaunch: () => events.push('relaunch'), exit: (code) => events.push(`exit:${code}`) },
       dialog: {
         showMessageBox: async ({ buttons, defaultId, cancelId, detail }) => {
-          assert.deepEqual(buttons, ['打开日志目录', '已关闭占用方，重启桌面版', '退出桌面版，保留原服务']);
+          assert.deepEqual(buttons, ['已关闭占用方，重启桌面版', '打开日志目录', '退出桌面版，保留原服务']);
           assert.equal(defaultId, 2);
           assert.equal(cancelId, 2);
           assert.match(detail, /先确认占用方并正常退出/);
@@ -199,8 +200,8 @@ for (const response of [1, 2]) {
       logDir: 'private/logs',
       error: { code: 'DESKTOP_PORT_CONFLICT' },
     });
-    assert.equal(outcome, response === 1 ? 'relaunch' : 'quit');
-    assert.deepEqual(events, response === 1 ? ['relaunch', 'exit:0'] : []);
+    assert.equal(outcome, response === 0 ? 'relaunch' : 'quit');
+    assert.deepEqual(events, response === 0 ? ['relaunch', 'exit:0'] : []);
   });
 }
 

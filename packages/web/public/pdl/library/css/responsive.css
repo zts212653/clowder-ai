@@ -23,7 +23,7 @@
   .stream-inner { padding: var(--sp-m) var(--gutter-main) var(--sp-xl); }
   .chat:has(> .cafe-mini, > .vw-view > .cafe-mini) > .stream { --g-edge: 0px; }   /* 窄屏没有消息导航 */
   .composer-wrap { padding: 0 var(--gutter-main) var(--sp-m); }
-  .hide-sm { display: none; }
+  .hide-sm, .cafe-mini.hide-sm { display: none; }
   .plugin-float { left: 56px; }
   .greet { --fs-hero: var(--fs-title); }
   .type-row { grid-template-columns: 1fr; gap: var(--sp-hair); }

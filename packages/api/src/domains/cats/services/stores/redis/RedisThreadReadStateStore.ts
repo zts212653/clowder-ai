@@ -6,11 +6,14 @@
 import { type RedisClient, VISIBILITY_RESOLVE_SEQ_LUA } from '@cat-cafe/shared/utils';
 import { messageFrom } from '../message-from.js';
 import type { IMessageStore } from '../ports/MessageStore.js';
-import type {
-  IThreadReadStateStore,
-  ThreadReadCoordinate,
-  ThreadReadState,
-  ThreadUnreadSummary,
+import { awaitStoreRead, type StoreReadOptions, throwIfStoreReadAborted } from '../ports/StoreReadOptions.js';
+import {
+  type IThreadReadStateStore,
+  type MeasureUnreadRead,
+  type ThreadReadCoordinate,
+  type ThreadReadState,
+  type ThreadUnreadSummary,
+  unmeasuredUnreadRead,
 } from '../ports/ThreadReadStateStore.js';
 import { ReadStateKeys } from '../redis-keys/read-state-keys.js';
 
@@ -226,7 +229,10 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     userId: string,
     threadIds: string[],
     messageStore: IMessageStore,
+    measure: MeasureUnreadRead = unmeasuredUnreadRead,
+    options?: StoreReadOptions,
   ): Promise<ThreadUnreadSummary[]> {
+    throwIfStoreReadAborted(options);
     if (threadIds.length === 0) return [];
 
     // Sidebar reads can cover thousands of threads. Fetch every cursor in one
@@ -237,7 +243,8 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     for (const threadId of threadIds) {
       cursorPipeline.hgetall(ReadStateKeys.cursor(userId, threadId));
     }
-    const cursorResults = await cursorPipeline.exec();
+    const cursorResults = await measure('cursorReadMs', () => awaitStoreRead(cursorPipeline.exec(), options));
+    throwIfStoreReadAborted(options);
     if (!cursorResults) throw new Error('Unread cursor pipeline returned no results');
 
     const states = cursorResults.map((entry, index) => {
@@ -248,7 +255,8 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
       return this.parseReadState(userId, threadId, rawData as Record<string, string> | null);
     });
 
-    if (messageStore.getUnreadSummaryProjection) {
+    const readProjection = messageStore.getUnreadSummaryProjection;
+    if (readProjection) {
       const cursors = states.flatMap((state, index) => {
         const threadId = threadIds[index];
         return state && threadId
@@ -261,7 +269,9 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
             ]
           : [];
       });
-      const projected = await messageStore.getUnreadSummaryProjection(cursors, userId);
+      const projected = await measure('messageProjectionMs', () =>
+        readProjection.call(messageStore, cursors, userId, options, measure),
+      );
       const projectedByThread = new Map(projected.map((summary) => [summary.threadId, summary]));
       return threadIds.map((threadId, index) => {
         if (!states[index]) return { threadId, unreadCount: 0, hasUserMention: false };
@@ -296,15 +306,18 @@ export class RedisThreadReadStateStore implements IThreadReadStateStore {
     const summaries = new Array<ThreadUnreadSummary>(threadIds.length);
     const concurrency = Math.min(32, threadIds.length);
     let nextIndex = 0;
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        while (nextIndex < threadIds.length) {
-          const index = nextIndex++;
-          const threadId = threadIds[index];
-          if (!threadId) throw new Error(`Unread worker received unexpected index ${index}`);
-          summaries[index] = await summarize(threadId, states[index] ?? null);
-        }
-      }),
+    await measure('messageProjectionMs', () =>
+      Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (nextIndex < threadIds.length) {
+            throwIfStoreReadAborted(options);
+            const index = nextIndex++;
+            const threadId = threadIds[index];
+            if (!threadId) throw new Error(`Unread worker received unexpected index ${index}`);
+            summaries[index] = await summarize(threadId, states[index] ?? null);
+          }
+        }),
+      ),
     );
 
     return summaries;

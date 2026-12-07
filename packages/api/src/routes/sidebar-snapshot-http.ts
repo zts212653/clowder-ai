@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { UnreadReadStage } from '../domains/cats/services/stores/ports/ThreadReadStateStore.js';
+
+const SLOW_SIDEBAR_COMPOSITION_MS = 1_000;
 
 export function createSidebarCompositionTimer() {
   let previous = performance.now();
+  let unreadReadStages: Partial<Record<UnreadReadStage, number>> | undefined;
   const phases = {
     setupMs: 0,
     conciergeMs: 0,
@@ -17,6 +21,16 @@ export function createSidebarCompositionTimer() {
   };
   return {
     phases,
+    get unreadReadStages() {
+      return unreadReadStages;
+    },
+    async measureUnread<T>(stage: UnreadReadStage, operation: () => T | Promise<T>): Promise<T> {
+      const startedAt = performance.now();
+      const result = await operation();
+      unreadReadStages ??= {};
+      unreadReadStages[stage] = Math.round(((unreadReadStages[stage] ?? 0) + elapsedMs(startedAt)) * 1_000) / 1_000;
+      return result;
+    },
     mark(phase: keyof typeof phases) {
       const now = performance.now();
       phases[phase] += Math.max(0, Math.round((now - previous) * 1000) / 1000);
@@ -53,6 +67,8 @@ function traceSidebarSnapshotStage(
     responseBytes?: number;
     serializedBytes?: number;
     phases?: ReturnType<typeof createSidebarCompositionTimer>['phases'];
+    // Wall-time children of phases.unreadReadMs.
+    unreadReadStages?: Partial<Record<UnreadReadStage, number>>;
   },
 ): void {
   request.log.info(
@@ -79,10 +95,15 @@ export function sendCanonicalSidebarSnapshot(
   reply: FastifyReply,
   payload: unknown,
   compositionStartedAt: number,
-  phases?: ReturnType<typeof createSidebarCompositionTimer>['phases'],
+  timing?: ReturnType<typeof createSidebarCompositionTimer>,
 ): FastifyReply {
-  const compositionDurationMs = elapsedMs(compositionStartedAt);
-  traceSidebarSnapshotStage(request, 'composition', { durationMs: compositionDurationMs, ...(phases && { phases }) });
+  const compositionElapsedMs = performance.now() - compositionStartedAt;
+  const compositionDurationMs = Math.round(compositionElapsedMs * 1_000) / 1_000;
+  traceSidebarSnapshotStage(request, 'composition', {
+    durationMs: compositionDurationMs,
+    ...(timing && { phases: timing.phases }),
+    unreadReadStages: compositionElapsedMs >= SLOW_SIDEBAR_COMPOSITION_MS ? timing?.unreadReadStages : undefined,
+  });
 
   const serializeStartedAt = performance.now();
   const serialized = JSON.stringify(payload);

@@ -15,6 +15,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   useMemberModelCatalogs.setState({ runtimes: [{ ...runtime, label: 'DSH Desktop', clientId: 'acp', models: [] }] });
   vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (url.endsWith('/v1/detect')) return new Response(null, { status: 404 });
     if (url.endsWith('/native-runtimes')) return Response.json({ runtimes: [runtime] });
     if (url.endsWith('/inspect'))
       return Response.json({
@@ -154,6 +155,7 @@ it('does not prepare a Desktop route for effort or pool edits and retains its HO
     ),
   ).toBe(false);
   vi.mocked(apiFetch).mockImplementation(async (url) => {
+    if (url.endsWith('/v1/detect')) return new Response(null, { status: 404 });
     if (url.endsWith('/native-runtimes'))
       return Response.json({ runtimes: [{ ...runtime, acp: { ...runtime.acp, command: cat.acp.command } }] });
     if (url.endsWith('/inspect'))

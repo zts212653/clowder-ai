@@ -248,10 +248,18 @@ const DEFAULT_SETTINGS = {
   etag: null,
 };
 
+function desktopSettingsPath(userDataRoot) {
+  return path.join(userDataRoot, 'update-settings.json');
+}
+
+function isStartupThemeMode(mode) {
+  return mode === 'light' || mode === 'dark' || mode === 'system';
+}
+
 /**
  * Load update settings from disk. Returns defaults on missing/corrupt file.
  * @param {string} settingsPath — absolute path to update-settings.json
- * @returns {{ autoCheck: boolean, skippedVersion: string|null, lastCheckAt: string|null, etag: string|null }}
+ * @returns {{ autoCheck: boolean, skippedVersion: string|null, lastCheckAt: string|null, etag: string|null, startupThemeMode?: 'light'|'dark'|'system' }}
  */
 function loadSettings(settingsPath) {
   try {
@@ -262,6 +270,7 @@ function loadSettings(settingsPath) {
       skippedVersion: parsed.skippedVersion ?? DEFAULT_SETTINGS.skippedVersion,
       lastCheckAt: parsed.lastCheckAt ?? DEFAULT_SETTINGS.lastCheckAt,
       etag: parsed.etag ?? DEFAULT_SETTINGS.etag,
+      ...(isStartupThemeMode(parsed.startupThemeMode) ? { startupThemeMode: parsed.startupThemeMode } : {}),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -271,7 +280,7 @@ function loadSettings(settingsPath) {
 /**
  * Save update settings to disk. Creates parent directory if needed.
  * @param {string} settingsPath
- * @param {{ autoCheck: boolean, skippedVersion: string|null, lastCheckAt: string|null, etag: string|null }} settings
+ * @param {ReturnType<typeof loadSettings>} settings
  */
 function saveSettings(settingsPath, settings) {
   const dir = path.dirname(settingsPath);
@@ -285,6 +294,8 @@ module.exports = {
   resolveAssetName,
   extractAssetQuad,
   selectUpdateTarget,
+  desktopSettingsPath,
+  isStartupThemeMode,
   loadSettings,
   saveSettings,
 };

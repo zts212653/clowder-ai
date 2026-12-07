@@ -28,6 +28,8 @@ import { mergeThreadRoadmap, type RoadmapMutation, type ThreadRoadmap, threadRoa
 /** Default thread ID for the lobby (backwards-compatible single-thread mode) */
 export const DEFAULT_THREAD_ID = 'default';
 
+export type UserRequestedTitleResult = 'applied' | 'revision_conflict' | 'stale_request' | 'not_found' | 'deleted';
+
 /** Stable, user-scoped identity for a first-run thread retry. */
 export function onboardingThreadId(userId: string, journeyId: string): string {
   // Preserve every code point in a reversible, key-safe representation. The
@@ -232,6 +234,10 @@ export interface Thread {
   title: string | null;
   titleSource?: 'user' | 'temporary' | 'cat';
   titleCatId?: string;
+  /** Version of directly set titles, including a same-name menu save. */
+  userTitleRevision?: number;
+  /** Sortable source message ID of the last applied user-requested rename. */
+  lastAppliedTitleRequestId?: string;
   /** Successful import coordinate; the chain record remains the origin authority. */
   sessionImport?: { sessionId: string; catId: string };
   createdBy: string;
@@ -500,6 +506,7 @@ export interface ThreadMetadataV1 {
   notes?: Record<string, string>;
   /** F277: owner-created Sidebar Group membership. Absent means the default ungrouped list. */
   attentionGroup?: ThreadAttentionGroupMembershipV1;
+  storageArchive?: { at: number | null; operationId: string };
 }
 
 /** F277: typed per-thread membership written only by an explicit owner organize action. */
@@ -524,6 +531,7 @@ export type ThreadMetadataPatch = {
   notes?: Record<string, string | null>;
   /** F277: set or clear this thread's explicit Group membership. */
   attentionGroup?: ThreadAttentionGroupMembershipV1 | null;
+  storageArchive?: ThreadMetadataV1['storageArchive'];
   removeWorktrees?: string[];
   removePrs?: Array<{ repo: string; number: number }>;
   removeIssues?: Array<{ repo: string; number: number }>;
@@ -597,6 +605,7 @@ export function mergeThreadMetadata(
     if (patch.attentionGroup === null) delete base.attentionGroup;
     else base.attentionGroup = { ...patch.attentionGroup };
   }
+  if (patch.storageArchive) base.storageArchive = { ...patch.storageArchive };
 
   return base;
 }
@@ -660,6 +669,15 @@ export function parseThreadMetadataJson(raw: string): ThreadMetadataV1 | null {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
     if (parsed.roadmap !== undefined && !threadRoadmapSchema.safeParse(parsed.roadmap).success) return null;
+    const archive = parsed.storageArchive as Record<string, unknown> | null | undefined;
+    if (
+      archive !== undefined &&
+      (!archive ||
+        typeof archive !== 'object' ||
+        (archive.at !== null && (!Number.isSafeInteger(archive.at) || Number(archive.at) <= 0)) ||
+        typeof archive.operationId !== 'string')
+    )
+      return null;
 
     // Shape validation — reject malformed v1 to prevent merge corruption
     if (parsed.worktrees !== undefined) {
@@ -793,7 +811,14 @@ export interface IThreadStore {
     title: string,
     source: 'temporary' | 'cat',
     catId?: string,
+    intent?: 'name' | 'update',
   ): boolean | Promise<boolean>;
+  setUserRequestedTitle(
+    threadId: string,
+    title: string,
+    expectedUserTitleRevision: number,
+    requestMessageId: string,
+  ): UserRequestedTitleResult | Promise<UserRequestedTitleResult>;
   /** Exact title CAS used to scrub/restore message-derived copies without clobbering user edits. */
   compareAndSetTitle(threadId: string, expectedTitle: string, nextTitle: string): boolean | Promise<boolean>;
   /** ISSUE-16: backfill projectPath for threads created before the fix */
@@ -1282,6 +1307,7 @@ export class ThreadStore implements IThreadStore {
       thread.title = title;
       thread.titleSource = 'user';
       delete thread.titleCatId;
+      thread.userTitleRevision = (thread.userTitleRevision ?? 0) + 1;
     }
   }
 
@@ -1290,15 +1316,45 @@ export class ThreadStore implements IThreadStore {
     if (thread) thread.sessionImport = value;
   }
 
-  setAutomaticTitle(threadId: string, title: string, source: 'temporary' | 'cat', catId?: string): boolean {
+  setAutomaticTitle(
+    threadId: string,
+    title: string,
+    source: 'temporary' | 'cat',
+    catId?: string,
+    intent: 'name' | 'update' = 'name',
+  ): boolean {
     const thread = this.get(threadId);
-    if (!thread || thread.deletedAt || (thread.titleSource ?? (thread.title ? 'user' : 'temporary')) !== 'temporary')
-      return false;
+    if (!thread || thread.deletedAt) return false;
+    const currentSource = thread.titleSource ?? (thread.title ? 'user' : 'temporary');
+    const effectiveIntent = source === 'cat' ? intent : 'name';
+    if (effectiveIntent === 'name' && currentSource !== 'temporary') return false;
+    if (effectiveIntent === 'update' && currentSource === 'user') return false;
     if (source === 'temporary' && thread.title !== null) return false;
     thread.title = title;
     thread.titleSource = source;
-    if (source === 'cat' && catId) thread.titleCatId = catId;
+    if (thread.titleSource === 'cat' && catId) thread.titleCatId = catId;
+    else delete thread.titleCatId;
     return true;
+  }
+
+  setUserRequestedTitle(
+    threadId: string,
+    title: string,
+    expectedUserTitleRevision: number,
+    requestMessageId: string,
+  ): UserRequestedTitleResult {
+    const thread = this.get(threadId);
+    if (!thread) return 'not_found';
+    if (thread.deletedAt) return 'deleted';
+    if ((thread.userTitleRevision ?? 0) !== expectedUserTitleRevision) return 'revision_conflict';
+    if (thread.lastAppliedTitleRequestId && requestMessageId <= thread.lastAppliedTitleRequestId) {
+      return 'stale_request';
+    }
+    thread.title = title;
+    thread.titleSource = 'user';
+    delete thread.titleCatId;
+    thread.lastAppliedTitleRequestId = requestMessageId;
+    return 'applied';
   }
 
   compareAndSetTitle(threadId: string, expectedTitle: string, nextTitle: string): boolean {

@@ -78,7 +78,7 @@ const killed = await turns.run({
     while (!existsSync(config.treeFile)) await new Promise((resolve) => setTimeout(resolve, 100));
     const tree = JSON.parse(readFileSync(config.treeFile, 'utf8'));
     const auth = minted.find((entry) => entry.invocationId === execution.invocationId);
-    const [jobName] = readWindowsJobNamesLinkedTo(execution.invocationId, config.dataDir) ?? [];
+    const [jobName] = (await readWindowsJobNamesLinkedTo(execution.invocationId, config.dataDir)) ?? [];
     writeFileSync(
       config.hostAFile,
       JSON.stringify({

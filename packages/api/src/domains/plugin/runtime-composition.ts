@@ -87,6 +87,7 @@ import type { PluginMembersServices } from './host-surface/plugin-members-host.j
 import { createPluginNeutralHost } from './host-surface/plugin-neutral-host.js';
 import { createPluginOwnerChatHost } from './host-surface/plugin-owner-chat.js';
 import { type PluginPrivateStoragePort, RedisPluginPrivateStorage } from './host-surface/plugin-private-storage.js';
+import { createPluginUsageHost } from './host-surface/plugin-usage-host.js';
 import { PluginAddressedTargets } from './manager/addressing/plugin-addressed-targets.js';
 import { connectorPermissionsProjection } from './manager/connector-settings.js';
 import { GitPluginPackageAdmission } from './manager/git-package-admission.js';
@@ -147,6 +148,10 @@ export interface PluginRuntimePersistencePaths {
 }
 
 export interface DormantPluginRuntimeCompositionOptions {
+  readonly invocationRecordStore?: Pick<
+    import('../cats/services/stores/redis/RedisInvocationRecordStore.js').RedisInvocationRecordStore,
+    'usageIndex'
+  >;
   readonly agentSessionImplementations?: SessionImplementationRegistry;
   readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
@@ -173,6 +178,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   readonly members?: PluginMembersServices;
   readonly worktreeRetention?: import('../../infrastructure/worktrees/plugin-worktree-retention.js').WorktreeRetentionFactory;
   readonly runtimeInfo?: () => import('./host-surface/plugin-neutral-host.js').PluginRuntimeInfo;
+  readonly conversationStorage?: import('./host-surface/plugin-neutral-host.js').ConversationStorageReader;
+  readonly threadStorageLifecycle?: import('../cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle;
   readonly memberSessions?: (
     scope: import('./member-sessions/types.js').MemberSessionScope,
     signal?: AbortSignal,
@@ -539,6 +546,7 @@ export function createDormantPluginRuntimeComposition(
     options.threadStore && options.threadOwnerUserId
       ? { threads: options.threadStore, ownerUserId: options.threadOwnerUserId }
       : undefined;
+  const usageIndex = options.invocationRecordStore?.usageIndex;
   const moduleRuntime = new ModulePluginRuntime({
     ...(options.taskArtifactReader ? { taskArtifactReader: options.taskArtifactReader } : {}),
     ...(options.onTaskDataChanged ? { onTaskDataChanged: options.onTaskDataChanged } : {}),
@@ -555,6 +563,18 @@ export function createDormantPluginRuntimeComposition(
       }),
     neutral: (pluginInstanceId, packageDigest, assertActivation, activationSignal) =>
       createPluginNeutralHost({
+        ...(ownerChatSource && usageIndex
+          ? {
+              usage: (assertCurrent: () => Promise<void>) =>
+                createPluginUsageHost({
+                  pluginInstanceId,
+                  ownerUserId: ownerChatSource.ownerUserId,
+                  threadStore: ownerChatSource.threads,
+                  index: usageIndex,
+                  assertCurrent,
+                }),
+            }
+          : {}),
         ...(options.collectiveMaterialSource ? { collectiveMaterialSource: options.collectiveMaterialSource } : {}),
         ...(options.collectiveArtifactOwner ? { collectiveArtifactOwner: options.collectiveArtifactOwner } : {}),
         ...(activationSignal ? { activationSignal } : {}),
@@ -579,6 +599,13 @@ export function createDormantPluginRuntimeComposition(
         ...(options.members ? { members: options.members } : {}),
         ...(options.worktreeRetention ? { worktreeRetention: options.worktreeRetention } : {}),
         ...(options.runtimeInfo ? { runtimeInfo: options.runtimeInfo } : {}),
+        ...(options.conversationStorage && options.threadOwnerUserId
+          ? {
+              conversationStorage: options.conversationStorage,
+              conversationStorageOwnerUserId: options.threadOwnerUserId,
+            }
+          : {}),
+        ...(options.threadStorageLifecycle ? { threadStorageLifecycle: options.threadStorageLifecycle } : {}),
         ...(options.memberSessions && options.threadOwnerUserId
           ? {
               memberSessions: (assertCurrent: () => Promise<void>) =>
@@ -1112,7 +1139,7 @@ export function createPluginManagerRuntimeComposition(
   });
   const manager = new PluginManagerService({
     addressedTargets,
-    consoleFiles: (pluginId) => assets.readConsole(pluginId),
+    consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
     delivery: options.runtime.supervisor,
     ...(options.pluginOperationChanged ? { operationChanged: options.pluginOperationChanged } : {}),
     catalog,

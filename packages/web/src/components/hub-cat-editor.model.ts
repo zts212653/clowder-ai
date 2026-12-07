@@ -63,6 +63,7 @@ export interface HubCatEditorFormState {
   acpMaxLiveProcesses: string;
   acpIdleTtlMinutes: string;
   executionApproval?: 'auto' | 'ask_user';
+  standaloneClaudeReadApproval?: 'auto' | 'ask_user';
   mcpSupport: boolean;
   sessionChain: SessionChainValue;
   /** clowder-ai#1208: single context window cap; empty = Auto. */
@@ -365,6 +366,51 @@ export function autoSlug(name: string, currentId?: string): string {
   return `cat-${rand}`;
 }
 
+export function standaloneMemberRuntime(ref?: string | null) {
+  switch (ref) {
+    case 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk':
+      return { clientId: 'anthropic', carrier: 'sdk' } as const;
+    case 'plugin:local.agent-codex-app-server-candidate/codex-app-server':
+      return { clientId: 'openai', carrier: 'app_server' } as const;
+    case 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json':
+      return { clientId: 'opencode', carrier: 'cli' } as const;
+  }
+}
+
+export function validateStandaloneMemberRuntime(
+  form: HubCatEditorFormState,
+  accountAuthType?: 'oauth' | 'api_key' | null,
+): void {
+  const runtime = standaloneMemberRuntime(form.acpAgentProvider);
+  if (!runtime) return;
+  if (runtime.clientId !== form.clientId || runtime.carrier !== form.carrier)
+    throw new Error('所选 Agent 插件与当前客户端或载体不兼容，请重新选择。');
+
+  if (form.mcpSupport && (runtime.clientId !== 'openai' || accountAuthType === 'oauth'))
+    throw new Error('所选 Agent 插件的此运行方式不支持已启用的 MCP，请先调整成员配置。');
+
+  if (runtime.clientId === 'anthropic' && (form.configurationSource === 'native_tool' || accountAuthType === 'oauth'))
+    throw new Error('独立 Claude SDK 需要兼容的 API Key 账户。');
+  if (
+    runtime.clientId === 'opencode' &&
+    (form.configurationSource !== 'native_tool' ||
+      form.accountRef?.trim() ||
+      form.accountBindingMode === 'override' ||
+      form.executionApproval === 'ask_user' ||
+      form.cliConfigArgs?.length ||
+      Object.keys(form.env ?? {}).length)
+  )
+    throw new Error('独立 OpenCode 需要本机工具模式，且不支持受管账户、逐项审批、附加 CLI 参数或成员环境覆盖。');
+}
+
+export function isStandaloneClaudeSdkRole(cat?: CatData | null): boolean {
+  return (
+    cat?.clientId === 'anthropic' &&
+    cat.carrier === 'sdk' &&
+    standaloneMemberRuntime(cat.agentProvider)?.carrier === 'sdk'
+  );
+}
+
 export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | null): HubCatEditorFormState {
   const createDraft = !cat ? draft : null;
   const clientId = (cat?.clientId as ClientId | undefined) ?? createDraft?.clientId ?? 'anthropic';
@@ -438,7 +484,7 @@ export function initialState(cat?: CatData | null, draft?: HubCatEditorDraft | n
     acpMaxLiveProcesses: acpConfig?.pool?.maxLiveProcesses !== undefined ? String(acpConfig.pool.maxLiveProcesses) : '',
     acpIdleTtlMinutes:
       acpConfig?.pool?.idleTtlMs !== undefined ? String(Math.round(acpConfig.pool.idleTtlMs / 60_000)) : '',
-    executionApproval: cat?.executionApproval ?? 'auto',
+    executionApproval: isStandaloneClaudeSdkRole(cat) ? cat?.executionApproval : (cat?.executionApproval ?? 'auto'),
     mcpSupport: cat?.mcpSupport ?? defaultMcpSupportForClient(clientId),
     sessionChain: String(cat?.sessionChain ?? true) as SessionChainValue,
     contextWindow: cat?.contextWindow ? String(cat.contextWindow) : '',

@@ -4,9 +4,6 @@ title: Plugin Framework
 summary: Plugin Manager, verified package inventory, Host-bound clients, module lifecycle, ordinary actions/messages/streams, owner-approved shared MCP projection and Console/Agent management; plugin business stays in packages.
 canonical_features: [F202, F247, F285, F290, F292]
 code_anchors:
-  - packages/api/src/domains/plugin/chatgpt-dot-manifest.ts
-  - packages/api/src/domains/plugin/migration/dot-legacy-migration-coordinator.ts
-  - packages/api/src/domains/plugin/migration/dot-legacy-migration-journey.ts
   - packages/api/src/domains/plugin/migration/dot-legacy-image-reader.ts
   - packages/api/src/domains/plugin/shared-extension/plugin-shared-extension.ts
   - packages/api/src/routes/plugin/plugin-shared-extension-routes.ts
@@ -108,8 +105,9 @@ retain their alias reservation; retirement cannot redirect queued inputs to a re
 
 ## Retained Specialized Consumers
 
-Dot business behavior is package-owned. Host retains only the bounded one-time legacy importer,
-old-image compatibility reader and a package-neutral, owner-approved single shared MCP projection.
+Dot business behavior is package-owned. The built-in Dot package and its one-time legacy importer
+were retired on 2026-12-06; Host retains only the read-only old-image compatibility reader and a
+package-neutral, owner-approved single shared MCP projection.
 The projection freezes one installed instance's complete tool/event surface and invokes only its
 fixed `handle`; it does not understand Dot methods, pairing credentials or package business state.
 Verified legacy adoption runs only after the migrated package is enabled. None of these boundaries

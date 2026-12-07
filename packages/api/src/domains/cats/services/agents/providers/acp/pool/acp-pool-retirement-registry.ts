@@ -1,3 +1,5 @@
+import { AcpProviderJobExitTimeout } from '../lifecycle/acp-child-shutdown.js';
+
 /** Registry membership is a service projection, not proof that a prior native writer exited. */
 const retirements = new WeakMap<object, Map<string, Promise<void>>>();
 
@@ -9,7 +11,11 @@ export function trackAcpPoolRetirement(registry: object, profileId: string, comp
   const profiles = retirements.get(registry) ?? new Map<string, Promise<void>>();
   retirements.set(registry, profiles);
   const previous = profiles.get(profileId);
-  const finished = Promise.all([previous, completion]).then(() => {});
+  const stopped = completion.catch((error: unknown) => {
+    if (error instanceof AcpProviderJobExitTimeout) return error.lateExit;
+    throw error;
+  });
+  const finished = Promise.all([previous, stopped]).then(() => {});
   profiles.set(profileId, finished);
   void finished.then(
     () => {

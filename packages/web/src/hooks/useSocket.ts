@@ -26,7 +26,7 @@ import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
 import { beginThreadRecovery } from '@/stores/thread-recovery';
 import { useToastStore } from '@/stores/toastStore';
 import { API_URL, refreshApiSession } from '@/utils/api-client';
-import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { scheduleSidebarBackgroundInvalidation } from '@/utils/sidebar-thread-snapshot';
 import { getUserId } from '@/utils/userId';
 import { MEMORY_CHANGED } from './memory-changed';
 import { writeStoredSnapshot } from './named-message-writer';
@@ -528,7 +528,7 @@ export function useSocket(
       // depth exceeded" when 200+ events arrive synchronously in one macrotask.
       agentMessageCoalescerRef.current?.push(msg);
       if (msg.isFinal === true || msg.type === 'done' || msg.type === 'error') {
-        if (needs('sidebar')) void invalidateSidebarProjection();
+        if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('agent_message');
         if (msg.threadId && needs('chat.executions')) refreshActiveExecutionForThread(msg.threadId);
       }
     });
@@ -606,7 +606,7 @@ export function useSocket(
         bootcampState?: Record<string, unknown>;
       }) => {
         callbacksRef.current.onThreadUpdated?.(data);
-        if (needs('sidebar')) void invalidateSidebarProjection();
+        if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('thread_updated');
       },
     );
 
@@ -615,7 +615,7 @@ export function useSocket(
       window.dispatchEvent(new CustomEvent('thread:teleport', { detail: data }));
     });
     socket.on('thread_created', () => {
-      if (needs('sidebar')) void invalidateSidebarProjection();
+      if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('thread_created');
     });
     for (const event of ['vote_started', 'vote_cast', 'vote_closed']) {
       socket.on(event, (data: { threadId: string }) => {
@@ -699,7 +699,7 @@ export function useSocket(
     socket.on(
       'intent_mode',
       (data: { threadId: string; mode: string; targetCats: string[]; invocationId?: string }) => {
-        if (needs('sidebar')) void invalidateSidebarProjection();
+        if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('intent_mode');
         const storeThread = useChatStore.getState().currentThreadId;
         recordInvocationEvent({
           event: 'intent_mode',
@@ -772,7 +772,7 @@ export function useSocket(
 
     // F118 D2: spawn_started — earliest per-cat spawning signal (fires before intent_mode).
     socket.on('spawn_started', (data: { threadId: string; targetCats: string[]; invocationId: string }) => {
-      if (needs('sidebar')) void invalidateSidebarProjection();
+      if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('spawn_started');
       if (data.threadId && needs('chat.executions')) refreshActiveExecutionForThread(data.threadId);
       const storeThread = useChatStore.getState().currentThreadId;
 
@@ -888,7 +888,7 @@ export function useSocket(
     // The socket event is committed pending-target truth. Apply it immediately;
     // /queue adds rich previews and fenced actions without delaying retirement.
     socket.on('queue_updated', (data: { threadId: string; queue: unknown[]; action: string }) => {
-      if (needs('sidebar')) void invalidateSidebarProjection();
+      if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('queue_updated');
       // A Queue entry the server accepted is proof that attempt is held, even when
       // the browser had already abandoned its own request (the late-commit clock is
       // the server's, not the client's). That proof arrives only here: no response
@@ -921,7 +921,11 @@ export function useSocket(
           ? {
               ...entry,
               messagePreview: entry.messagePreview ?? previous.messagePreview,
-              lifecycleActions: entry.lifecycleActions ?? previous.lifecycleActions,
+              taskHandoff: entry.taskHandoff ?? previous.taskHandoff,
+              taskHandoffWait:
+                entry.status === 'queued' ? (entry.taskHandoffWait ?? previous.taskHandoffWait) : undefined,
+              lifecycleActions:
+                entry.status === 'queued' ? (entry.lifecycleActions ?? previous.lifecycleActions) : undefined,
             }
           : entry;
       });
@@ -988,7 +992,7 @@ export function useSocket(
           mentionsUser?: boolean;
         }>;
       }) => {
-        if (needs('sidebar')) void invalidateSidebarProjection();
+        if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('messages_queued');
         void data;
       },
     );
@@ -1022,7 +1026,7 @@ export function useSocket(
           source?: import('../stores/chat-types').ConnectorSourceData;
         }>;
       }) => {
-        if (needs('sidebar')) void invalidateSidebarProjection();
+        if (needs('sidebar')) scheduleSidebarBackgroundInvalidation('messages_delivered');
         // Delivery is the terminal proof of admission, covering a Queue event this
         // page missed entirely: the same attempt's notice must not outlive its input.
         // Record it before the messages projection gate so a later HTTP rejection
@@ -1038,31 +1042,34 @@ export function useSocket(
         }
       },
     );
-    const onStoredMessageSnapshot = (data: {
-      threadId: string;
-      commit?: unknown;
-      message: {
-        id: string;
-        from?: MessageFrom;
-        catId: string | null;
-        content: string;
-        lifecycle?: unknown;
-        timestamp: number;
-        timelineOrderAt?: number;
-        contentBlocks?: readonly unknown[];
-        toolEvents?: import('../stores/chat-types').ToolEvent[];
-        thinking?: string;
-        metadata?: import('../stores/chat-types').ChatMessageMetadata & {
-          cliDiagnostics?: import('@cat-cafe/shared').CliDiagnostics;
-          timeoutDiagnostics?: import('../stores/chat-types').TimeoutDiagnostics;
+    const onStoredMessageSnapshot = (
+      data: {
+        threadId: string;
+        commit?: unknown;
+        message: {
+          id: string;
+          from?: MessageFrom;
+          catId: string | null;
+          content: string;
+          lifecycle?: unknown;
+          timestamp: number;
+          timelineOrderAt?: number;
+          contentBlocks?: readonly unknown[];
+          toolEvents?: import('../stores/chat-types').ToolEvent[];
+          thinking?: string;
+          metadata?: import('../stores/chat-types').ChatMessageMetadata & {
+            cliDiagnostics?: import('@cat-cafe/shared').CliDiagnostics;
+            timeoutDiagnostics?: import('../stores/chat-types').TimeoutDiagnostics;
+          };
+          mentionsUser?: boolean;
+          extra?: Record<string, unknown>;
+          origin?: 'stream' | 'callback' | 'briefing';
+          replyTo?: string;
+          source?: import('../stores/chat-types').ConnectorSourceData;
         };
-        mentionsUser?: boolean;
-        extra?: Record<string, unknown>;
-        origin?: 'stream' | 'callback' | 'briefing';
-        replyTo?: string;
-        source?: import('../stores/chat-types').ConnectorSourceData;
-      };
-    }) => {
+      },
+      event: 'message_lifecycle_updated' | 'message_snapshot_updated',
+    ) => {
       const lifecycle = isLifecycleStoredMessageMetadata(data.message.lifecycle) ? data.message.lifecycle : undefined;
       if (data.message.lifecycle !== undefined && !lifecycle) return;
       if (lifecycle?.kind === 'response' && lifecycle.status !== 'processing') {
@@ -1117,16 +1124,15 @@ export function useSocket(
       // only the stored message waits for the stream; the terminal (sidebar re-read, background slot) and the execution refresh are for every thread
       if (needs('chat.messages', data.threadId)) writeStoredSnapshot(data.threadId, snapshot);
       if (lifecycle)
-        observeLifecycleSnapshot({
-          threadId: data.threadId,
-          message: snapshot,
-          commit: lifecycleCommitOf(data.commit),
-        });
+        observeLifecycleSnapshot(
+          { threadId: data.threadId, message: snapshot, commit: lifecycleCommitOf(data.commit) },
+          event,
+        );
       if (lifecycle?.kind === 'response' && needs('chat.executions')) refreshActiveExecutionForThread(data.threadId);
     };
     socket.on('message_lifecycle_updated', (data: Parameters<typeof onStoredMessageSnapshot>[0]) => {
       if (!isLifecycleStoredMessageMetadata(data.message.lifecycle)) return;
-      onStoredMessageSnapshot(data);
+      onStoredMessageSnapshot(data, 'message_lifecycle_updated');
     });
     socket.on('message_snapshot_updated', (data: Parameters<typeof onStoredMessageSnapshot>[0]) => {
       if (
@@ -1137,7 +1143,7 @@ export function useSocket(
         !Number.isFinite(data.message.timestamp)
       )
         return;
-      onStoredMessageSnapshot(data);
+      onStoredMessageSnapshot(data, 'message_snapshot_updated');
     });
 
     socket.on('queue_full_warning', (data: { threadId: string; source: 'user' | 'connector'; queue: unknown[] }) => {
@@ -1300,7 +1306,6 @@ export function useSocket(
       typeof document !== 'undefined'
         ? () => {
             if (document.visibilityState === 'visible') {
-              if (needs('sidebar')) void invalidateSidebarProjection();
               if (needs('chat.executions')) checkForStaleActiveInvocations();
               resumeActiveConnection();
               reconcileUnconfirmedRoomMembership();

@@ -8,7 +8,11 @@ import { fixture, git, idle } from '../../../scripts/lib/worktree-finish-fixture
 import { mergedNoticeKey } from '../../../scripts/lib/worktree-merged-notices.mjs';
 import { moveToQuarantine, quarantineRoot } from '../../../scripts/lib/worktree-quarantine.mjs';
 import { ownerWorktreeRetention } from '../../../scripts/worktree-owner-retention.mjs';
-import { selectedWorktreeRoots } from '../src/infrastructure/worktrees/managed-worktree-repos.ts';
+import {
+  deploymentWorktreeRepo,
+  managedWorktreeRepos,
+  selectedWorktreeRoots,
+} from '../src/infrastructure/worktrees/managed-worktree-repos.ts';
 import { WorktreeNoticeService } from '../src/infrastructure/worktrees/WorktreeNoticeService.ts';
 import { WorktreeNoticeStartGuard } from '../src/infrastructure/worktrees/WorktreeNoticeStartGuard.ts';
 import { worktreeNoticeQueryEnv as queryEnv } from './helpers/worktree-notice-cli-fixture.mjs';
@@ -28,6 +32,30 @@ test('only an explicit and current directory selection from the current account 
     }),
     [],
   );
+});
+
+test('a linked deployment resolves to the main checkout even when optional directory selections cannot be read', async (t) => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const linked = f.make('deployed-checkout', 'never');
+  const { origin } = defaultNoticeFixture(f);
+  const state = join(f.root, 'state');
+  mkdirSync(join(state, 'workspace'), { recursive: true });
+  writeFileSync(join(state, 'workspace', 'linked-roots.json'), '[]');
+  const saved = process.env.CAT_CAFE_DATA_DIR;
+  process.env.CAT_CAFE_DATA_DIR = state;
+  t.after(() => {
+    if (saved === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+    else process.env.CAT_CAFE_DATA_DIR = saved;
+  });
+  const warnings = [];
+  const deployment = await deploymentWorktreeRepo(linked);
+  assert.equal(deployment, f.repo);
+  const discover = () => managedWorktreeRepos(origin.userId, linked, (message) => warnings.push(message));
+  assert.deepEqual(await discover(), [f.repo]);
+  writeFileSync(join(state, 'workspace', 'linked-roots.json'), '{');
+  assert.deepEqual(await discover(), [f.repo]);
+  assert.equal(warnings.length, 1);
 });
 
 function defaultNoticeFixture(f, head = git(f.repo, 'rev-parse', 'HEAD').trim()) {

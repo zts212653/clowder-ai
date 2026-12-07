@@ -83,6 +83,10 @@ function decodeInvocationRecord(data: Record<string, string>, expectedId: string
   const errorValue = data.error;
   const hasError = errorValue !== undefined && errorValue !== '';
   const usageByCat = safeParseObject(data.usageByCat);
+  const toolCounts = safeParseObject<NonNullable<InvocationRecord['toolCounts']>[string]>(data.toolCounts);
+  const usageIdentityByCat = safeParseObject<NonNullable<InvocationRecord['usageIdentityByCat']>[string]>(
+    data.usageIdentityByCat,
+  );
   const successfulCatIds = data.successfulCatIds
     ? Object.freeze(safeParseArray(data.successfulCatIds) as CatId[])
     : undefined;
@@ -93,6 +97,7 @@ function decodeInvocationRecord(data: Record<string, string>, expectedId: string
     threadId: data.threadId,
     userId: data.userId,
     userMessageId: data.userMessageId === '' ? null : (data.userMessageId ?? null),
+    ...(data.queueClaimId ? { queueClaimId: data.queueClaimId } : {}),
     targetCats: Object.freeze(targetCats) as CatId[],
     intent: (data.intent as 'execute' | 'ideate') ?? 'execute',
     status: data.status as InvocationStatus,
@@ -101,7 +106,10 @@ function decodeInvocationRecord(data: Record<string, string>, expectedId: string
     ...(hasError ? { error: errorValue } : {}),
     ...(data.executionStartedAt ? { executionStartedAt: parseInt(data.executionStartedAt, 10) } : {}),
     ...(usageByCat ? { usageByCat } : {}),
+    ...(toolCounts ? { toolCounts } : {}),
+    ...(usageIdentityByCat ? { usageIdentityByCat } : {}),
     ...(data.usageRecordedAt ? { usageRecordedAt: parseInt(data.usageRecordedAt, 10) } : {}),
+    ...(data.usageIndexAt ? { usageIndexAt: parseInt(data.usageIndexAt, 10) } : {}),
     actionLeaseCarrier,
     ...(waitContinuationCarrier ? { waitContinuationCarrier } : {}),
     createdAt,
@@ -240,12 +248,12 @@ function safeParseArray(value: string | undefined): string[] {
 }
 
 /** Lenient：遥测/展示字段，不参与 liveness 判断（分界见文件头）。 */
-function safeParseObject(value: string | undefined): Record<string, TokenUsage> | null {
+function safeParseObject<T = TokenUsage>(value: string | undefined): Record<string, T> | null {
   if (!value) return null;
   try {
     const parsed = JSON.parse(value);
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, TokenUsage>)
+      ? (parsed as Record<string, T>)
       : null;
   } catch {
     return null;

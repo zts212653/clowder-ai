@@ -3,7 +3,7 @@ import { formatCatDisplayName } from '@/lib/cat-display-name';
 import type { ChatMessage } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
 import { useToastStore } from '@/stores/toastStore';
-import { invalidateSidebarProjection } from '@/utils/sidebar-thread-snapshot';
+import { scheduleSidebarBackgroundInvalidation } from '@/utils/sidebar-thread-snapshot';
 import {
   findTerminalActiveInvocationSlot,
   isStaleTerminalEvent,
@@ -156,9 +156,12 @@ export interface ObservedLifecycleSnapshot {
   commit: LifecycleCommit | undefined;
 }
 
-export function observeLifecycleSnapshot({ threadId, message, commit }: ObservedLifecycleSnapshot): void {
+export function observeLifecycleSnapshot(
+  { threadId, message, commit }: ObservedLifecycleSnapshot,
+  event: 'message_lifecycle_updated' | 'message_snapshot_updated' = 'message_lifecycle_updated',
+): void {
   if (!isTerminalLifecycleMessage(message)) return;
-  void invalidateSidebarProjection();
+  scheduleSidebarBackgroundInvalidation(event);
   if (threadId === useChatStore.getState().currentThreadId) return;
   endBackgroundSlot(threadId, message);
   alertBackgroundTerminal(threadId, message, commit);

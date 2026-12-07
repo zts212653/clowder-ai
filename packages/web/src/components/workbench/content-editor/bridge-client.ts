@@ -21,7 +21,20 @@ export interface EditorBridgeClientOptions {
   readonly expectedSessionToken: string;
   readonly apiBase?: string;
   readonly fetchImpl?: typeof fetch;
-  readonly onUnavailable?: () => void;
+  readonly sessionRef?: string;
+  readonly onUnavailable?: (code: string) => void;
+  readonly onSaved?: () => void;
+}
+
+interface EditorHostSession {
+  token: string;
+  attemptedRecoveryFrom?: string;
+  reconnecting?: Promise<BridgeHttpResult | undefined>;
+}
+
+interface BridgeHttpResult {
+  response: Response;
+  parsed: ReturnType<typeof readHostResponse>;
 }
 
 interface ValidatedBridgeRequest {
@@ -34,6 +47,8 @@ interface ValidatedBridgeRequest {
 export async function dispatchEditorBridgeRequest(
   value: unknown,
   options: EditorBridgeClientOptions,
+  hostSession: EditorHostSession = { token: options.expectedSessionToken },
+  signal?: AbortSignal,
 ): Promise<EditorBridgeDispatchResult> {
   const envelope = readEnvelope(value);
   if (!envelope) return deniedResponse(options.expectedSessionToken, requestIdFrom(value), 'invalid_bridge_request');
@@ -62,20 +77,7 @@ export async function dispatchEditorBridgeRequest(
   }
 
   try {
-    const fetchImpl = options.fetchImpl ?? fetch;
-    const response = await fetchImpl(`${options.apiBase ?? API_URL}/api/collaborative-content/editor-bridge`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        v: 1,
-        sessionToken: request.sessionToken,
-        operation: request.operation,
-        payload,
-      }),
-    });
-    const body: unknown = await response.json();
-    const parsed = readHostResponse(body);
+    const { response, parsed } = await postEditorOperation(request.operation, payload, options, hostSession, signal);
     if (!parsed) return deniedResponse(options.expectedSessionToken, request.requestId, 'invalid_host_response');
     if (!response.ok || !parsed.ok) {
       return {
@@ -91,6 +93,7 @@ export async function dispatchEditorBridgeRequest(
       };
     }
     if (request.operation !== 'content.load') {
+      if (request.operation === 'content.settle' && !signal?.aborted) options.onSaved?.();
       return {
         response: successResponse(options.expectedSessionToken, request.requestId, parsed.value),
         transfers: [],
@@ -107,19 +110,108 @@ export async function dispatchEditorBridgeRequest(
   }
 }
 
-export function attachEditorBridgePort(port: MessagePort, options: EditorBridgeClientOptions): () => void {
-  let attached = true;
-  const listener = (event: MessageEvent<unknown>): void => {
-    void dispatchEditorBridgeRequest(event.data, options).then(({ response, transfers }) => {
-      if (!attached) return;
-      port.postMessage(response, transfers);
-      if (!response.ok && response.error && UNAVAILABLE_ERRORS.has(response.error.code)) options.onUnavailable?.();
+async function postEditorOperation(
+  operation: EditorBridgeOperation,
+  payload: Record<string, unknown>,
+  options: EditorBridgeClientOptions,
+  hostSession: EditorHostSession,
+  signal?: AbortSignal,
+) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const apiBase = options.apiBase ?? API_URL;
+  const post = (path: string, body: unknown) =>
+    fetchImpl(apiBase + path, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
+  const bridgePath = '/api/collaborative-content/editor-bridge';
+  const sentToken = hostSession.token;
+  const body = { v: 1, sessionToken: sentToken, operation, payload };
+  const response = await post(bridgePath, body);
+  const parsed = readHostResponse(await response.json());
+  const code = parsed?.error?.code;
+  const rotated = response.status === 409 && (code === 'authority_changed' || code === 'session_revoked');
+  const lostResume =
+    response.status === 404 &&
+    code === 'session_not_found' &&
+    (hostSession.attemptedRecoveryFrom === sentToken || hostSession.token !== sentToken);
+  if (operation !== 'content.settle' || !options.sessionRef || (!rotated && !lostResume)) {
+    return { response, parsed };
+  }
+
+  if (hostSession.token === sentToken) {
+    const reconnecting =
+      hostSession.reconnecting ??
+      reconnectEditorSave(post, options.sessionRef, payload.expectedOwnerRevision, hostSession);
+    hostSession.reconnecting = reconnecting;
+    try {
+      const failure = await reconnecting;
+      if (failure) return failure;
+    } finally {
+      if (hostSession.reconnecting === reconnecting) hostSession.reconnecting = undefined;
+    }
+  }
+  signal?.throwIfAborted();
+  // Keep the iframe's port and the initial save's revision, operation ID and bytes.
+  const retried = await post(bridgePath, { ...body, sessionToken: hostSession.token });
+  return { response: retried, parsed: readHostResponse(await retried.json()) };
+}
+
+async function reconnectEditorSave(
+  post: (path: string, body: unknown) => Promise<Response>,
+  sessionRef: string,
+  expectedOwnerRevision: unknown,
+  hostSession: EditorHostSession,
+): Promise<BridgeHttpResult | undefined> {
+  const previousSessionToken = hostSession.token;
+  hostSession.attemptedRecoveryFrom = previousSessionToken;
+  const path = `/api/collaborative-content/editor-sessions/${encodeURIComponent(sessionRef)}/resume`;
+  const response = await post(path, { recovery: { expectedOwnerRevision, previousSessionToken } });
+  const value: unknown = await response.json();
+  if (!response.ok) {
+    const error = isRecord(value) && isRecord(value.error) ? value.error.code : undefined;
+    return {
+      response,
+      parsed: {
+        ok: false,
+        error: { code: typeof error === 'string' ? error : 'host_bridge_failed', message: 'Editor reconnect failed' },
+      },
+    };
+  }
+  if (
+    !isRecord(value) ||
+    value.sessionRef !== sessionRef ||
+    typeof value.sessionToken !== 'string' ||
+    value.sessionToken.length < 32 ||
+    value.sessionToken.length > 256 ||
+    value.sessionToken === previousSessionToken
+  ) {
+    return { response, parsed: null };
+  }
+  hostSession.token = value.sessionToken;
+  hostSession.attemptedRecoveryFrom = undefined;
+}
+
+export function attachEditorBridgePort(port: MessagePort, options: EditorBridgeClientOptions): () => void {
+  const controller = new AbortController();
+  const hostSession: EditorHostSession = { token: options.expectedSessionToken };
+  const listener = (event: MessageEvent<unknown>): void => {
+    void dispatchEditorBridgeRequest(event.data, options, hostSession, controller.signal).then(
+      ({ response, transfers }) => {
+        if (controller.signal.aborted) return;
+        port.postMessage(response, transfers);
+        const code = response.error?.code;
+        if (!response.ok && code && UNAVAILABLE_ERRORS.has(code)) options.onUnavailable?.(code);
+      },
+    );
   };
   port.addEventListener('message', listener);
   port.start();
   return () => {
-    attached = false;
+    controller.abort();
     port.removeEventListener('message', listener);
     port.close();
   };
@@ -136,6 +228,10 @@ const UNAVAILABLE_ERRORS = new Set([
   'content_access_denied',
   'host_bridge_failed',
   'invalid_host_response',
+  'editor_surface_unavailable',
+  'principal_mismatch',
+  'content_not_found',
+  'owner_revision_conflict',
 ]);
 
 function readEnvelope(value: unknown): ValidatedBridgeRequest | null {

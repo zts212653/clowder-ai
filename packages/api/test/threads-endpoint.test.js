@@ -1153,6 +1153,7 @@ describe('Thread API', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 204);
 
@@ -1162,10 +1163,23 @@ describe('Thread API', () => {
     assert.ok(check.deletedAt, 'deletedAt should be set');
   });
 
+  it('DELETE /api/threads/:id keeps the thread when identity is missing or belongs to another account', async () => {
+    const thread = threadStore.create('alice', 'Protected from other accounts');
+    const url = `/api/threads/${thread.id}`;
+    const anonymous = await app.inject({ method: 'DELETE', url });
+    assert.equal(anonymous.statusCode, 401);
+    const foreign = await app.inject({ method: 'DELETE', url, headers: { 'x-cat-cafe-user': 'bob' } });
+    assert.equal(foreign.statusCode, 403);
+    const stored = threadStore.get(thread.id);
+    assert.ok(stored);
+    assert.ok(!stored.deletedAt);
+  });
+
   it('DELETE /api/threads/:id cannot delete default thread', async () => {
     const res = await app.inject({
       method: 'DELETE',
       url: '/api/threads/default',
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 400);
   });
@@ -1339,6 +1353,7 @@ describe('Thread soft-delete preserves data (Phase D)', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${threadId}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 204);
 
@@ -1375,6 +1390,7 @@ describe('Thread delete invocation protection (#35)', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 409);
     const body = JSON.parse(res.body);
@@ -1410,6 +1426,7 @@ describe('Thread delete invocation protection (#35)', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 204);
     // Guard must be released after delete
@@ -1476,6 +1493,7 @@ describe('Thread delete audit failure resilience (P1 fix)', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 204);
 
@@ -1519,6 +1537,7 @@ describe('F095 Phase D: Soft delete + trash bin', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 204);
 
@@ -1552,11 +1571,23 @@ describe('F095 Phase D: Soft delete + trash bin', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/threads/${thread.id}/restore`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 200);
 
     const restored = threadStore.get(thread.id);
     assert.ok(!restored.deletedAt, 'deletedAt should be cleared after restore');
+  });
+
+  it('POST /api/threads/:id/restore requires the account that owns a legacy trash item', async () => {
+    const thread = threadStore.create('alice', 'Legacy trash');
+    threadStore.softDelete(thread.id);
+    const url = `/api/threads/${thread.id}/restore`;
+    const unauthenticated = await app.inject({ method: 'POST', url });
+    assert.equal(unauthenticated.statusCode, 401);
+    const foreign = await app.inject({ method: 'POST', url, headers: { 'x-cat-cafe-user': 'bob' } });
+    assert.equal(foreign.statusCode, 403);
+    assert.ok(threadStore.get(thread.id).deletedAt);
   });
 
   it('POST /api/threads/:id/restore rejects concierge threads (R17 failure-mode audit)', async () => {
@@ -1570,6 +1601,7 @@ describe('F095 Phase D: Soft delete + trash bin', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/threads/${concierge.id}/restore`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 400);
 
@@ -1583,6 +1615,7 @@ describe('F095 Phase D: Soft delete + trash bin', () => {
     const res = await app.inject({
       method: 'POST',
       url: `/api/threads/${thread.id}/restore`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 400);
   });
@@ -1591,6 +1624,7 @@ describe('F095 Phase D: Soft delete + trash bin', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/threads/nonexistent-id/restore',
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 404);
   });
@@ -1708,6 +1742,7 @@ describe('F095 Phase D: Soft delete + trash bin', () => {
     const res = await app.inject({
       method: 'DELETE',
       url: `/api/threads/${thread.id}`,
+      headers: { 'x-cat-cafe-user': 'alice' },
     });
     assert.equal(res.statusCode, 400, 'double soft-delete should fail');
   });

@@ -1,16 +1,23 @@
 import { execFile } from 'node:child_process';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, type Stats } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
-import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { type PluginManifest } from '@clowder-ai/plugin-contract';
 import { parse as parseYaml } from 'yaml';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
 import { validateHostPluginManifest as validateManifest } from '../desktop-window-runtime/presentation-manifest.js';
 import type { SealReadDiagnostics } from '../diagnostics/observation-work.js';
 import { PLUGIN_ARCHIVE_BUDGET, preflightPluginArchive } from './archive-preflight.js';
-import { recordPackageStagingPhase } from './package-staging-diagnostics.js';
+import {
+  type PackageLocatePhase,
+  type PackageStagingPhase,
+  type PackageTreeSize,
+  recordPackageStagingPhase,
+} from './package-staging-diagnostics.js';
 import { sealStaticPackage } from './static-package-seal.js';
 import type { VerifiedPluginPackage } from './types.js';
 import { ExternalPluginRuntimeError } from './types.js';
@@ -19,6 +26,58 @@ const execFileAsync = promisify(execFile);
 const PACKAGE_ARCHIVE_FILENAME = 'package.tgz';
 const PACKAGE_MANIFEST_FILENAMES = ['plugin.yaml', 'manifest.json'] as const;
 const NPM_ARCHIVE_ROOT = 'package';
+const log = createModuleLogger('plugin/package-staging');
+const RETIRED_NATIVE_PREFIX = '.native-retired-';
+const RETIRED_BY_THIS_HOST = `${RETIRED_NATIVE_PREFIX}${randomUUID()}-`;
+const retiredNativeStage = /^\.native-retired-[a-f0-9-]{36}-\.(?:builtin|runtime-stage)-[a-zA-Z0-9]{6}$/;
+
+async function reapRetiredNativeStages(parent: string): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const entries = await readdir(parent, { withFileTypes: true });
+  await Promise.all(
+    entries
+      .filter(
+        (entry) =>
+          entry.isDirectory() && retiredNativeStage.test(entry.name) && !entry.name.startsWith(RETIRED_BY_THIS_HOST),
+      )
+      .map(async (entry) => {
+        try {
+          await rm(resolve(parent, entry.name), { recursive: true, force: true });
+        } catch (error) {
+          log.warn({ code: (error as NodeJS.ErrnoException).code }, 'Retired native plugin stage could not be cleaned');
+        }
+      }),
+  );
+}
+
+async function removeReleasedPackage(root: string): Promise<void> {
+  try {
+    await rm(root, { recursive: true, force: true });
+  } catch (error) {
+    const { code, syscall, path } = error as NodeJS.ErrnoException;
+    if (
+      process.platform !== 'win32' ||
+      code !== 'EPERM' ||
+      syscall !== 'unlink' ||
+      !path?.toLowerCase().endsWith('.node')
+    ) {
+      throw error;
+    }
+    const inside = relative(root, path);
+    if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw error;
+    // Windows can rename the stage while its native image is still mapped. Only the old,
+    // already released stage moves here, so the next Host can reclaim it after handle release.
+    const retired = resolve(dirname(root), RETIRED_BY_THIS_HOST + basename(root));
+    try {
+      await rename(root, retired);
+    } catch (renameError) {
+      // Recursive removal can reject on the locked image while its sibling work is still closing.
+      if ((renameError as NodeJS.ErrnoException).code !== 'EPERM') throw renameError;
+      await delay(100);
+      await rename(root, retired);
+    }
+  }
+}
 
 interface FileFingerprint {
   readonly path: string;
@@ -40,10 +99,14 @@ export type PluginManifestValidator = (value: unknown) => PluginManifestValidati
 interface StageVerifiedPackageArchiveInput {
   readonly artifactRoot: string;
   readonly packagesRoot: string;
+  /** The caller allocated this private materialization root for this package only. */
+  readonly ownsPackagesRoot?: true;
   readonly packageDigest: string;
   readonly tarBin: string;
   readonly signal?: AbortSignal;
   readonly validateManifest?: PluginManifestValidator;
+  readonly onLocatePhase?: (phase: PackageLocatePhase) => void;
+  readonly onTreeProgress?: (size: Readonly<PackageTreeSize>) => void;
 }
 
 function runtimeError(message: string, cause?: unknown): ExternalPluginRuntimeError {
@@ -137,7 +200,7 @@ async function inspectPackageTreePath(
   };
 }
 
-async function snapshotPackageTree(rootDir: string): Promise<PackageTreeSnapshot> {
+async function snapshotPackageTree(rootDir: string, size?: PackageTreeSize): Promise<PackageTreeSnapshot> {
   const rootStat = await lstat(rootDir);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
     throw runtimeError('staged package root must be a real directory');
@@ -149,6 +212,7 @@ async function snapshotPackageTree(rootDir: string): Promise<PackageTreeSnapshot
     const directory = pending.pop();
     if (!directory) break;
     const entries = (await readdir(directory)).sort((left, right) => left.localeCompare(right));
+    if (size) size.directoriesVisited++;
     for (const entry of entries) {
       const path = resolve(directory, entry);
       const inspected = await inspectPackageTreePath(rootDir, path);
@@ -156,7 +220,13 @@ async function snapshotPackageTree(rootDir: string): Promise<PackageTreeSnapshot
         directories.push(inspected.directory);
         pending.push(path);
       }
-      if (inspected.file) files.push(inspected.file);
+      if (inspected.file) {
+        files.push(inspected.file);
+        if (size) {
+          size.filesHashed++;
+          size.bytesHashed += inspected.file.size;
+        }
+      }
     }
   }
   directories.sort((left, right) => left.localeCompare(right));
@@ -206,24 +276,35 @@ export async function stageVerifiedPackageContent(
   }
   input.signal?.throwIfAborted();
   await mkdir(input.packagesRoot, { recursive: true });
+  await reapRetiredNativeStages(input.ownsPackagesRoot ? dirname(input.packagesRoot) : input.packagesRoot);
   const stageParent = await mkdtemp(resolve(input.packagesRoot, '.runtime-stage-'));
+  const releaseRoot = input.ownsPackagesRoot ? input.packagesRoot : stageParent;
   const sealedArchivePath = resolve(stageParent, PACKAGE_ARCHIVE_FILENAME);
   const partialRoot = resolve(stageParent, 'partial');
   const readyRoot = resolve(stageParent, 'ready');
   let released = false;
-  const release = async () => {
-    if (released) return;
+  let removal: Promise<void> | undefined;
+  const release = () => {
     released = true;
-    await rm(stageParent, { recursive: true, force: true });
+    removal ??= removeReleasedPackage(releaseRoot).catch((error: unknown) => {
+      removal = undefined;
+      throw error;
+    });
+    return removal;
   };
-  let phase = 'copy';
+  let phase: PackageStagingPhase = 'copy';
+  const enter = (next: PackageStagingPhase) => {
+    phase = next;
+    input.onLocatePhase?.(next);
+  };
   try {
+    enter('copy');
     await sealArchive(archivePath, sealedArchivePath, input.signal);
-    phase = 'digest';
+    enter('digest');
     await verifyArchiveDigest(sealedArchivePath, input.packageDigest);
-    phase = 'preflight';
+    enter('preflight');
     await preflightPluginArchive(sealedArchivePath, input.signal);
-    phase = 'list';
+    enter('list');
     const archiveEnvironment = { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' };
     const listings = [
       // GNU tar interprets the colon in Windows drive paths as host:file.
@@ -253,7 +334,7 @@ export async function stageVerifiedPackageContent(
     });
     const members = archiveMembers(list.stdout);
     validateArchiveMemberTypes(verboseList.stdout, members.length);
-    phase = 'extract';
+    enter('extract');
     await mkdir(partialRoot);
     await execFileAsync(input.tarBin, ['-xzf', PACKAGE_ARCHIVE_FILENAME, '-C', 'partial', '--strip-components=1'], {
       windowsHide: true,
@@ -263,8 +344,10 @@ export async function stageVerifiedPackageContent(
       timeout: PLUGIN_ARCHIVE_BUDGET.deadlineMs,
       signal: input.signal,
     });
-    phase = 'tree';
-    const admittedSnapshot = await snapshotPackageTree(partialRoot);
+    enter('tree');
+    const size = input.onTreeProgress ? { directoriesVisited: 0, filesHashed: 0, bytesHashed: 0 } : undefined;
+    if (size) input.onTreeProgress?.(size);
+    const admittedSnapshot = await snapshotPackageTree(partialRoot, size);
     await rename(partialRoot, readyRoot);
 
     const verifyIntegrity = async () => {
@@ -274,7 +357,7 @@ export async function stageVerifiedPackageContent(
         throw runtimeError('launchable package bytes changed after verified staging');
       }
     };
-    phase = 'seal';
+    enter('seal');
     const verifySeal = await sealStaticPackage(readyRoot, verifyIntegrity);
     const verifyStaticIntegrity = async (diagnostics?: SealReadDiagnostics) => {
       if (released) throw runtimeError('staged package was released');
@@ -283,6 +366,7 @@ export async function stageVerifiedPackageContent(
     };
     return { rootDir: readyRoot, verifyIntegrity, verifyStaticIntegrity, release };
   } catch (error) {
+    input.onLocatePhase?.('cleanup');
     await release().catch(() => undefined);
     const failure =
       error instanceof ExternalPluginRuntimeError
@@ -299,6 +383,7 @@ export async function stageVerifiedPackageArchive(
 ): Promise<VerifiedPluginPackage> {
   const staged = await stageVerifiedPackageContent(input);
   try {
+    input.onLocatePhase?.('manifest');
     const value = await readPackageManifest(staged.rootDir);
     const validation = (input.validateManifest ?? validateManifest)(value);
     if (!validation.valid) throw runtimeError('installed package manifest fails the published contract');
@@ -306,6 +391,7 @@ export async function stageVerifiedPackageArchive(
     // Validation may normalize retired metadata; package execution receives its own original declaration.
     return { ...staged, manifest: structuredClone(value) as PluginManifest };
   } catch (error) {
+    input.onLocatePhase?.('cleanup');
     await staged.release();
     if (error instanceof ExternalPluginRuntimeError) throw error;
     throw runtimeError('installed package manifest could not be verified', error);

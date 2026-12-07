@@ -137,7 +137,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     app = undefined;
   });
 
-  it('keeps structured deliveries and human attachments while ignoring body references', async (t) => {
+  it('recovers verified workspace deliveries from explicit Markdown links', async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'recent-works-links-'));
     t.after(() => rm(root, { recursive: true, force: true }));
     registerWorktrees([{ id: 'work-delivery', root, branch: 'test', head: 'test' }]);
@@ -154,7 +154,12 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
       catId: 'codex',
       timestamp: 2,
       content: [
-        `[PDF source](${workspaceUrl('cited.pdf')})`,
+        `[PDF delivery](${workspaceUrl('cited.pdf')})`,
+        `[same PDF](<${join(root, 'cited.pdf').replaceAll('\\', '/')}>)`,
+        `[external destination](https://elsewhere.invalid${workspaceUrl('cited.pdf')})`,
+        `[line reference](<${join(root, 'cited.pdf').replaceAll('\\', '/')}:7>)`,
+        `[duplicate locator](${workspaceUrl('cited.pdf')}&path=other.pdf)`,
+        `[outside workspace](${workspaceUrl('../private.pdf')})`,
         `[broken citation](<${join(root, 'x'.repeat(300) + '.pdf').replaceAll('\\', '/')}>)`,
       ].join('\n\n'),
       extra: {
@@ -180,9 +185,8 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
       const response = await app.inject({ url: path, headers: AUTH });
       assert.equal(response.statusCode, 200, response.body);
       const works = response.json().artifacts;
-      assert.deepEqual(works.map((work) => work.name).sort(), ['example.ts', 'report.md']);
+      assert.deepEqual(works.map((work) => work.name).sort(), ['cited.pdf', 'example.ts', 'report.md']);
       assert.ok(works.every((work) => work.sourceMessageId === delivery.id));
-      assert.ok(!works.some((work) => work.name === 'cited.pdf'));
     }
     for (const path of [
       '/api/artifacts?view=works&read=pages',
@@ -193,6 +197,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
       assert.equal(response.statusCode, 200, response.body);
       const works = response.json().artifacts;
       assert.deepEqual(works.map((work) => work.name).sort(), [
+        'cited.pdf',
         'example.ts',
         'notes.pdf',
         'report.md',
@@ -203,7 +208,6 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
         'human-image',
         'human-material',
       ]);
-      assert.ok(!works.some((work) => work.name === 'cited.pdf'));
       for (const work of works.filter((candidate) => candidate.sourceMessageId === delivery.id)) {
         const opened = await app.inject({ url: work.url, headers: AUTH });
         assert.equal(opened.statusCode, 200, opened.body);
@@ -212,6 +216,7 @@ describe('GET /api/artifacts bounded recent works view (F232 KD-9)', () => {
     }
     const classic = await app.inject({ url: '/api/threads/T1/artifacts', headers: AUTH });
     assert.equal(classic.statusCode, 200, classic.body);
+    assert.ok(!classic.json().artifacts.some((artifact) => artifact.name === 'cited.pdf'));
     for (const sourceMessageId of ['human-material', 'human-image']) {
       assert.ok(classic.json().artifacts.some((artifact) => artifact.sourceMessageId === sourceMessageId));
     }

@@ -61,12 +61,17 @@ A.selToggle = function (d, el) {
 const COMBO = {};
 A.comboOpen = function (d, el) {
   const input = document.getElementById(d.for); if (!input) return;
-  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === input.value }; }) }; menuAnchor(el);
+  const cur = input.dataset.cur != null ? input.dataset.cur : input.value;   /* 显示值可以和候选值不同，当前选择由 data-cur 记 */
+  S.menu = { sel: d.for, q: '', items: (COMBO[d.for] || []).map(function (c) { return { label: c.label, sub: c.sub || '', act: 'comboPick', data: { for: d.for, v: c.v }, cur: c.v === cur }; }) }; menuAnchor(el);
   render(true);
 };
 A.comboPick = function (d) {
   const input = document.getElementById(d.for); S.menu = null; if (!input) { render(true); return; }
-  input.value = d.v; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+  /* 第一个事件可能重绘输入框并显示标签，两个事件都要携带候选值。 */
+  const options = { bubbles: true, detail: { comboValue: d.v } };
+  input.value = d.v;
+  input.dispatchEvent(new CustomEvent('input', options));
+  input.dispatchEvent(new CustomEvent('change', options));
   render(true);
 };
 INPUTS.menuQ = function (e) { if (S.menu) { S.menu.q = e.target.value; render(true); } };
@@ -327,7 +332,28 @@ function taGhost(ta) {
   g.children[0].textContent = v; g.children[1].textContent = hit.slice(v.length);
   ta.dataset.ghost = hit;   /* 滚动对齐交给下面的 scroll 监听：打字时不读 scrollTop（读它会让整页先排一次版） */
 }
-document.addEventListener('input', function (e) { const t = e.target; if (t && t.tagName === 'TEXTAREA' && TA_COMPLETE[t.id]) taGhost(t); }, true);
+let COMPOSER_INPUT_SAMPLE = null;
+document.addEventListener('input', function (e) {
+  const t = e.target;
+  if (!t || t.tagName !== 'TEXTAREA') return;
+  if (e.isTrusted && t.id === 'chat-input') {
+    const pending = COMPOSER_INPUT_SAMPLE;
+    const pathname = window.location.pathname, thread = S.thread;
+    if (!pending || pending.target !== t || pending.pathname !== pathname || pending.thread !== thread) {
+      COMPOSER_INPUT_SAMPLE = { target: t, pathname, thread, start: e.timeStamp, composing: !!e.isComposing };
+    }
+    if (!pending) requestAnimationFrame(function () {
+      const { target, pathname, thread, start, composing } = COMPOSER_INPUT_SAMPLE;
+      COMPOSER_INPUT_SAMPLE = null;
+      if (window.location.pathname !== pathname || S.thread !== thread) return;
+      if (!target.isConnected || document.getElementById('chat-input') !== target) return;
+      const name = 'clowder:composer:input-to-frame';
+      performance.clearMeasures(name);
+      performance.measure(name, { start, end: performance.now(), detail: { composing } });
+    });
+  }
+  if (TA_COMPLETE[t.id]) taGhost(t);
+}, true);
 document.addEventListener('selectionchange', function () { const t = document.activeElement; if (t && t.tagName === 'TEXTAREA' && TA_COMPLETE[t.id]) taGhost(t); });
 document.addEventListener('scroll', function (e) { const t = e.target; if (t && t.tagName === 'TEXTAREA') { const g = t.parentElement.querySelector(':scope > .ta-ghost'); if (g) g.scrollTop = t.scrollTop; } }, true);
 KEY_FNS.push(function (e) {

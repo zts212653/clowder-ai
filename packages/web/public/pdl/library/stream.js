@@ -12,13 +12,14 @@ KEY_FNS.push(function (e) {
 const TICK_VIS = new Set(), TICK_IO = { io: null, root: null, inter: new Set() };
 function tickVisMark(mid) {
   const on = Array.from(TICK_IO.inter).some(function (m) { return m.isConnected && m.dataset.mid === mid; });
+  if (TICK_VIS.has(mid) === on) return;
   if (on) TICK_VIS.add(mid); else TICK_VIS.delete(mid);
   document.querySelectorAll('.cafe-tick[data-mid="' + CSS.escape(mid) + '"]').forEach(function (t) { t.toggleAttribute('data-vis', on); });
 }
 function tickVisRoot(s) {
   if (!s || TICK_IO.root === s) return;
   if (TICK_IO.io) TICK_IO.io.disconnect();
-  TICK_IO.root = s; TICK_IO.inter.clear(); TICK_VIS.clear();
+  TICK_IO.root = s; TICK_IO.inter.clear(); TICK_VIS.forEach(tickVisMark);
   TICK_IO.io = new IntersectionObserver(function (es) {
     const mids = {};
     es.forEach(function (e) { if (e.isIntersecting && e.target.isConnected) TICK_IO.inter.add(e.target); else TICK_IO.inter.delete(e.target); mids[e.target.dataset.mid] = 1; });
@@ -39,7 +40,7 @@ treeMatch('#stream [data-stream] > .cafe-m[data-mid]', function (m) { const s = 
 const UNITS = {};
 /* 长列表一下子多出很多新的单元（第一次打开、换了对话）：先画最后（最新的）UNITS_FIRST 个，前面的先留着，原处是通用的读取中；
    之后每一帧补一批（一批比一批多），补的那一下只重画这个列表（它读过 UNITS_HELD 里自己那一项）；补上来的不算新到达。跳到一条还没画的消息时先全画上 */
-const UNITS_FIRST = 12, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
+const UNITS_FIRST = 12, UNITS_FILL_DEADLINE_MS = 100, UNITS_HELD = pdlTrack({}, 'UNITS');   /* 还没补上的：界面状态（读过它的列表在补上一批时重画） */
 let UNITS_FILLING = false;
 function unitsHeld(id, items, keyOf, was) {
   const held = UNITS_HELD[id], keys = items.map(keyOf);
@@ -53,17 +54,30 @@ function unitsHeld(id, items, keyOf, was) {
   let lead = 0; while (lead < keys.length && !was[keys[lead]]) lead++;
   const n = Math.min(lead, keys.length - UNITS_FIRST); if (n <= UNITS_FIRST) return null;
   UNITS_HELD[id] = { keys: new Set(keys.slice(0, n)), batch: UNITS_FIRST };
-  settleHold(new Promise(function (done) { unitsFill(id, done); }));
+  settleHold(new Promise(function (done) { unitsFill(id, done, ENGINE_PARTS.deferUnitsFill?.(id)); }));
   return UNITS_HELD[id].keys;
 }
-function unitsFill(id, done) {
-  requestAnimationFrame(function () {
-    const held = UNITS_HELD[id]; if (!held) { done(); return; }
+function unitsFill(id, done, deferred) {
+  const owner = UNITS_HELD[id];
+  const advance = function () {
+    const held = UNITS_HELD[id]; if (!held || held !== owner) { done(); return; }
     const keys = Array.from(held.keys); held.batch *= 2;
     keys.slice(Math.max(0, keys.length - held.batch)).forEach(function (k) { held.keys.delete(k); });   /* 先补挨着已画部分的那些 */
     if (!held.keys.size) delete UNITS_HELD[id]; else held.left = held.keys.size;   /* 还剩几个：读过它的列表重画 */
     UNITS_FILLING = true; try { render(true); } finally { UNITS_FILLING = false; }
-    if (UNITS_HELD[id]) unitsFill(id, done); else done();
+    if (UNITS_HELD[id]) unitsFill(id, done, deferred); else done();
+  };
+  /* 让切换后的每批旧消息都给绘制和交互让路，后台任务排不到时仍会继续装载。 */
+  requestAnimationFrame(function () {
+    if (!deferred) { advance(); return; }
+    if (!window.scheduler?.postTask) { setTimeout(advance, 0); return; }
+    const run = function () {
+      if (deadline === null) return;
+      clearTimeout(deadline); deadline = null;
+      advance();
+    };
+    let deadline = setTimeout(run, UNITS_FILL_DEADLINE_MS);
+    void window.scheduler.postTask(run, { priority: 'background' });
   });
 }
 ENGINE_PARTS.unitsAll = function () {

@@ -34,11 +34,14 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Operator CLI tests on Windows
+        run: pnpm --filter @cat-cafe/operator-cli test
       - name: Worktree quarantine, private archive and restore on Windows
         run: >-
           node --test --test-timeout=120000
           scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
           scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
+          scripts/worktree-finish-disposable.test.mjs
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
@@ -59,9 +62,11 @@ jobs:
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --test --test-timeout=120000
+          node --import tsx --test --test-timeout=120000
           test/agy-native-neon-xhigh.test.js
           test/native-agy-discovery.test.js
+          test/acp/agy-acp-profile-job.test.js
+          test/agy-account-list-acl.test.ts
       - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
         run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
       - name: Git marketplace pnpm isolation and diagnostic sanitization
@@ -227,6 +232,7 @@ jobs:
           desktop/configure-client-homes.test.js
           desktop/build-release-policy.test.js
           desktop/service-manager.test.js
+          desktop/desktop-log-writer.test.js
           desktop/windows-user-path.test.js
           desktop/post-install-profile.test.js
           desktop/frozen-runtime-export.test.mjs
@@ -281,11 +287,6 @@ jobs:
         run: |
           where.exe tar
           tar --version
-      - name: Frozen Dot archive offline installation
-        run: node --test packages/api/test/f202-dot-delivery-archive.test.js
-        env:
-          NODE_ENV: test
-          LOG_DIR: ${{ runner.temp }}/plugin-staging-logs
       - name: Real tar package authority and published Companion installation
         run: >-
           node --test

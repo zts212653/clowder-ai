@@ -178,6 +178,46 @@ test(
               'the passive reading bookmark must keep the explicit target',
             );
             t.diagnostic(`${position}: ${target}, ${historyReads.length} page reads, ${JSON.stringify(landed)}`);
+            if (position === 'latest') {
+              const stream = page.locator('#stream');
+              await stream.hover();
+              await page.mouse.wheel(0, -713);
+              await page.waitForFunction((target) => {
+                const bookmark = new URL(location.href).searchParams.get('message');
+                return bookmark && bookmark !== target;
+              }, target);
+              const before = await page.evaluate(() => {
+                const stream = document.getElementById('stream');
+                const top = stream.getBoundingClientRect().top;
+                const row = Array.from(stream.querySelectorAll('[data-stream] > [data-mid]')).find(
+                  (node) => node.getBoundingClientRect().top >= top,
+                );
+                return {
+                  mid: row.dataset.mid,
+                  offset: row.getBoundingClientRect().top - top,
+                  search: location.search,
+                  hash: location.hash,
+                };
+              });
+              await page.locator('button[data-entry="settings"]').filter({ visible: true }).first().click();
+              await page.waitForFunction((hash) => location.hash !== hash, before.hash);
+              await page.locator('button[data-entry="cafe"]').filter({ visible: true }).first().click();
+              await page.waitForFunction((hash) => location.hash === hash, before.hash);
+              await page.waitForTimeout(500); // Let any erroneously replayed smooth jump finish.
+              const restored = await page.evaluate((mid) => {
+                const stream = document.getElementById('stream');
+                const row = stream.querySelector(`[data-stream] > [data-mid="${CSS.escape(mid)}"]`);
+                return {
+                  offset: row.getBoundingClientRect().top - stream.getBoundingClientRect().top,
+                  search: location.search,
+                };
+              }, before.mid);
+              assert.equal(restored.search, before.search, 'Settings must keep the reading bookmark');
+              assert.ok(
+                Math.abs(restored.offset - before.offset) <= 2,
+                `Settings replayed the message address and shifted the reading row: ${JSON.stringify({ before, restored })}`,
+              );
+            }
           } finally {
             await context.close();
           }

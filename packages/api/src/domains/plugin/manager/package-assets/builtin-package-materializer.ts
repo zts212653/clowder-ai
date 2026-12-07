@@ -350,6 +350,7 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
       located = await stageVerifiedPackageArchive({
         artifactRoot: resolve(this.packagesRoot, packageDirectoryName(input.packageDigest)),
         packagesRoot: root,
+        ownsPackagesRoot: true,
         packageDigest: input.packageDigest,
         tarBin: this.tarBin,
         ...(this.options.validateManifest === undefined ? {} : { validateManifest: this.options.validateManifest }),
@@ -393,21 +394,12 @@ export class FilesystemBuiltinPluginPackageMaterializer implements BuiltinPlugin
         });
       }
       await located.verifyIntegrity();
-      let released = false;
       return {
         rootDir: located.rootDir,
         ...(dependencyCount === 0 ? {} : { dependencyRoot: shippedDependencyRoot ?? resolve(root, 'node_modules') }),
         manifest: located.manifest,
         verifyIntegrity: located.verifyIntegrity,
-        release: async () => {
-          if (released) return;
-          released = true;
-          try {
-            await located?.release();
-          } finally {
-            await rm(root, { recursive: true, force: true });
-          }
-        },
+        release: located.release,
       };
     } catch (error) {
       await located?.release().catch(() => undefined);

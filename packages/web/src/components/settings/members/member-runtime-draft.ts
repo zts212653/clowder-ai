@@ -11,6 +11,7 @@ export interface RuntimeChoice {
   label: string;
   clientId: HubCatEditorFormState['clientId'];
   installed: boolean;
+  memberCarrier?: 'sdk' | 'app_server' | 'cli';
   agyCarrier?: 'native' | 'acp';
   readiness?: NativeLoginState;
   discoveryStatus?: 'configured' | 'acp_profile_missing' | 'acp_profile_invalid' | 'adapter_missing' | 'not_installed';
@@ -68,7 +69,7 @@ function runtimeKey(form: RuntimeFields): string {
           form.acpTransport,
           Object.entries(form.env ?? {}).sort(([a], [b]) => a.localeCompare(b)),
         ]
-      : null,
+      : (form.acpAgentProvider ?? null),
   ]);
 }
 
@@ -124,10 +125,10 @@ export function runtimeDefaults(next: RuntimeChoice, accounts: ProfileItem[] = [
     commandArgs: '',
     codexSpeed: '',
     provider: '',
-    carrier: next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli',
+    carrier: next.memberCarrier ?? (next.acp ? 'acp' : next.clientId === 'openai' ? 'app_server' : 'cli'),
     acpCommand: next.acp?.command ?? '',
     env: next.env,
-    acpAgentProvider: next.acp?.agentProvider ?? null,
+    acpAgentProvider: next.memberCarrier ? next.id : (next.acp?.agentProvider ?? null),
     acpStartupArgs: next.acp ? serializeCommandArgs(next.acp.startupArgs) : '',
     acpTransport: next.acp?.transport ?? 'stdio',
     acpMaxLiveProcesses: '',
@@ -169,6 +170,8 @@ export function patchMemberRuntime(draft: MemberDraft, change: Partial<HubCatEdi
 
 /** Switching changes only the draft. Returning to a tool restores its exact binding and overrides. */
 export function switchMemberRuntime(draft: MemberDraft, next: RuntimeChoice): MemberDraft {
+  if (next.memberCarrier && draft.form.clientId === next.clientId && draft.form.carrier === next.memberCarrier)
+    return { ...draft, form: { ...draft.form, acpAgentProvider: next.id } };
   const defaults = runtimeDefaults(next);
   const nextKey = runtimeKey({ ...draft.form, ...defaults });
   const currentKey = runtimeKey(draft.form);
