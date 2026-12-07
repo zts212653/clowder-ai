@@ -6,6 +6,7 @@ doc_kind: spec
 created: 2026-05-13
 parent_feature: F190
 trigger: cvo-pushback-post-close
+tips_exempt: "2026-12-07 sync: D-3a contract note only clarifies the existing localhost capability write guard (per-request loopback proof vs bind-host gate on reads); no new user-facing capability or Console action is added."
 ---
 
 # F199: Console Parity Backfill — F190 Phase D
