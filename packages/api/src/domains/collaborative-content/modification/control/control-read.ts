@@ -1,8 +1,8 @@
 import type { ContentModificationRecord } from '@cat-cafe/shared';
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../../cats/services/stores/ports/TaskStore.js';
-import { MediaOwnerError } from '../../../video-studio/content-owner/media-errors.js';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
+import { MediaOwnerError } from '../../../content-owner/media-errors.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';
 import { ContentModificationJournalError } from '../journal-errors.js';
 import { assertModificationSourceAuthority } from '../request-authority.js';

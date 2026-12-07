@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { LiveRecoveryReader } from '../src/domains/concierge/live/recovery/LiveRecoveryReader.ts';
 import { readCompanionWork } from '../src/domains/concierge/live/work/companion-work-read.ts';
+import { GlobalArtifactWorkLineageResolver } from '../src/domains/content-owner/global-artifact-work-lineage.ts';
+import { PublishedMediaAccess } from '../src/domains/content-owner/published-media-access.ts';
+import { PublishedMediaService } from '../src/domains/content-owner/published-media-service.ts';
+import { PublishedMediaSource } from '../src/domains/content-owner/published-media-source.ts';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.ts';
 import { F232PreparedArtifactReader } from '../src/domains/growing/F232PreparedArtifactReader.ts';
-import { GlobalArtifactWorkLineageResolver } from '../src/domains/video-studio/content-owner/global-artifact-work-lineage.ts';
-import { PublishedMediaAccess } from '../src/domains/video-studio/content-owner/published-media-access.ts';
-import { PublishedMediaService } from '../src/domains/video-studio/content-owner/published-media-service.ts';
-import { PublishedMediaSource } from '../src/domains/video-studio/content-owner/published-media-source.ts';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.ts';
 import { automaticReturnFixture, eventually } from './helpers/f317-automatic-return-fixture.mjs';
 import { workFixture } from './helpers/f317-companion-work-fixture.mjs';
 

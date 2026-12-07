@@ -1,9 +1,9 @@
 import { gifAtlasLayout, type ImmutableMedia } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { MAX_GIF_DECODE_PIXELS, probeGifImage } from '../../../utils/gif-image.js';
+import { MAX_GIF_DECODE_PIXELS, probeGifImage } from '../../utils/gif-image.js';
 import { MediaOwnerError } from './media-errors.js';
 
-export { MAX_GIF_BYTES, MAX_GIF_DECODE_PIXELS, MAX_GIF_FRAMES } from '../../../utils/gif-image.js';
+export { MAX_GIF_BYTES, MAX_GIF_DECODE_PIXELS, MAX_GIF_FRAMES } from '../../utils/gif-image.js';
 
 /** A card may suppress motion without changing the original download or its format identity. */
 export async function gifFirstFrame(bytes: Buffer) {

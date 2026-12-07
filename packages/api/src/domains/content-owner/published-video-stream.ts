@@ -1,4 +1,4 @@
-import type { OpenWorkspaceMediaV1 } from '../../workspace/workspace-content-source.js';
+import type { OpenWorkspaceMediaV1 } from '../workspace/workspace-content-source.js';
 import { MediaOwnerError } from './media-errors.js';
 import { publishedMediaContentRef, samePublicationScope } from './publication.js';
 import type { MediaReviewPrincipal, PublishedMediaAccess } from './published-media-access.js';

@@ -1,7 +1,7 @@
 import type { IMessageStore } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../../cats/services/stores/ports/TaskStore.js';
 import type { IThreadStore } from '../../../cats/services/stores/ports/ThreadStore.js';
-import type { GlobalArtifactWorkLineageResolverPort } from '../../../video-studio/content-owner/global-artifact-work-lineage.js';
+import type { GlobalArtifactWorkLineageResolverPort } from '../../../content-owner/global-artifact-work-lineage.js';
 import { readCompanionProjectArtifacts } from './companion-project-artifacts.js';
 import { readCompanionProjectTasks } from './companion-project-tasks.js';
 import { currentCompanionPublications } from './companion-work-publications.js';

@@ -1,4 +1,4 @@
-import type { ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
+import type { ProjectContentOwnerService } from '../content-owner/service.js';
 import { DOCX_MEDIA_TYPE } from './editor-bridge/service.js';
 import {
   EditorSessionError,

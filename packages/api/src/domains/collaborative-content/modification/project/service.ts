@@ -3,7 +3,7 @@ import type {
   ContentModificationRequestView,
   ContentModificationTakeover,
 } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
 import { WorkspaceContentReviewError } from '../../workspace-review/errors.js';
 import type {
   ProjectMessageGrantWitness,

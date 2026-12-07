@@ -15,7 +15,7 @@ import {
 } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../../cats/services/stores/ports/TaskStore.js';
 import type { TurnExecutionSourceReadPort } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
-import type { PublishedMediaService } from '../../../video-studio/content-owner/published-media-service.js';
+import type { PublishedMediaService } from '../../../content-owner/published-media-service.js';
 import { currentReviewModification } from '../../artifact-review/modification-request-reference.js';
 import { reviewAuthorityState } from '../../artifact-review/review-authority.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';

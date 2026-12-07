@@ -1,5 +1,5 @@
 import { type CollectiveModificationRecord, collectiveArtifactControlSchema } from '@cat-cafe/shared';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';
 import { WorkspaceContentReviewError } from '../workspace-review/errors.js';
 import type { AdmittedCollectiveMarkdown } from './markdown-authority.js';

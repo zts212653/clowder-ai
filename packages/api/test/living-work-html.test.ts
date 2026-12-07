@@ -12,7 +12,7 @@ import {
 } from '@cat-cafe/shared';
 import { WorkCatalogue } from '../src/domains/collaborative-content/works/catalogue.js';
 import { LivingWorkService } from '../src/domains/collaborative-content/works/service.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { htmlCreate, htmlFixture } from './helpers/living-work-html-fixture.js';
 
 const next = (contentRef: string, operationId = 'html-v2', html = '<p>第二版</p>') => ({

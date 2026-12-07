@@ -17,8 +17,8 @@ import { MessageStore } from '../dist/domains/cats/services/stores/ports/Message
 import { TaskStore } from '../dist/domains/cats/services/stores/ports/TaskStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { createWorkAuthorizer } from '../dist/domains/collaborative-content/works/access.js';
+import { PublishedMediaAccess } from '../dist/domains/content-owner/published-media-access.js';
 import { applyMigrations } from '../dist/domains/memory/schema.js';
-import { PublishedMediaAccess } from '../dist/domains/video-studio/content-owner/published-media-access.js';
 import { DynamicTaskStore } from '../dist/infrastructure/scheduler/DynamicTaskStore.js';
 import { reminderTemplate } from '../dist/infrastructure/scheduler/templates/reminder.js';
 import { registerCallbackAuthHook } from '../dist/routes/callback-auth-prehandler.js';

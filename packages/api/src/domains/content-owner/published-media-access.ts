@@ -1,7 +1,7 @@
 import type { ArtifactReviewActor, TaskItem } from '@cat-cafe/shared';
-import { resolveThreadAccess } from '../../cats/services/session/thread-access-policy.js';
-import type { ITaskStore } from '../../cats/services/stores/ports/TaskStore.js';
-import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
+import { resolveThreadAccess } from '../cats/services/session/thread-access-policy.js';
+import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
+import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
 import { MediaOwnerError } from './media-errors.js';
 import { type ContentPublicationScopeV1, isTaskPublicationScope, type TaskContentPublicationScopeV1 } from './types.js';
 

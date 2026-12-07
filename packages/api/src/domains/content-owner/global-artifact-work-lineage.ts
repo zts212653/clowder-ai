@@ -1,5 +1,5 @@
 import type { GlobalArtifactDTO, GlobalArtifactWork, MessageMediaPublicationSource } from '@cat-cafe/shared';
-import type { IndependentWorkCataloguePort } from '../../collaborative-content/works/catalogue.js';
+import type { IndependentWorkCataloguePort } from '../collaborative-content/works/catalogue.js';
 import { MediaOwnerError } from './media-errors.js';
 import {
   type MessagePublicationLandingDeps,

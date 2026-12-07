@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { inspectContentModificationSchema } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
 import type { ContentModificationService } from './service.js';
 import type { ModificationSourceDiscussions } from './source-discussions.js';
 import type { ContentTextModificationService } from './text/text-service.js';

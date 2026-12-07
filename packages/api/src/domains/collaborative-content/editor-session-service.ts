@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { ContentOwnerConflictError, type ProjectContentOwnerService } from '../video-studio/content-owner/service.js';
+import { ContentOwnerConflictError, type ProjectContentOwnerService } from '../content-owner/service.js';
 import { authorityMatchesBinding, authorityMatchesSession, bindingMatchesSession } from './editor-session-authority.js';
 import {
   EditorSessionStateConflictError,

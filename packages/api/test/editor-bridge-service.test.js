@@ -7,7 +7,7 @@ import { EditorBridgeError, EditorBridgeService } from '../dist/domains/collabor
 import { EditorSessionService } from '../dist/domains/collaborative-content/editor-session-service.js';
 import { CollaborativePatchService } from '../dist/domains/collaborative-content/patch-service.js';
 import { OfficeProviderBindingStore } from '../dist/domains/collaborative-content/provider-binding-store.js';
-import { ProjectContentOwnerService } from '../dist/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../dist/domains/content-owner/service.js';
 
 const roots = new Set();
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';

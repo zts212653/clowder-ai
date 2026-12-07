@@ -1,8 +1,8 @@
 import { basename } from 'node:path';
 import type { ArtifactReviewAction, ContentModificationRequest, ReviewedMediaAsset } from '@cat-cafe/shared';
 import { artifactReviewActionSchema, contentModificationOutcome } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../../video-studio/content-owner/published-media-service.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../../content-owner/published-media-service.js';
 import { ArtifactReviewError } from '../../artifact-review/errors.js';
 import { commitReviewAction } from '../../artifact-review/linked-review-action.js';
 import { applyArtifactReviewAction } from '../../artifact-review/reducer.js';

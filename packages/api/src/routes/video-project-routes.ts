@@ -1,11 +1,11 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { probeImmutableMedia } from '../domains/video-studio/content-owner/published-media-probe.js';
+import { probeImmutableMedia } from '../domains/content-owner/published-media-probe.js';
 import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
-} from '../domains/video-studio/content-owner/service.js';
+} from '../domains/content-owner/service.js';
 import {
   VideoProjectScreeningError,
   type VideoProjectScreeningService,

@@ -29,7 +29,7 @@
       "ticket": "F290 W4 / cat-cafe#5670 / clowder-ai#1614"
     },
     {
-      "path": "packages/api/src/domains/video-studio/content-owner",
+      "path": "packages/api/src/domains/content-owner",
       "owner": "codex61-sol",
       "reason": "2026-12-03 UTC exact public-cut reassessment at next@86a4bef1: 36 direct TypeScript files. Since reviewed public merge b565043c: 0 added, 1 removed, 3 surviving files changed. Literal relative-import AST graph: 133 outside API-source callers and 11 referenced directory groups; computed imports and package aliases are excluded. Versioned media commits, publication and streaming share one owner ledger; the common errors move is already reflected in the actual file count. Bounded 7-day reassessment through 2026-12-10, using the independently approved 4-day/7-day controls alongside the actual projection regrouping and one-exception removal. Original public owner/ticket remain historical domain provenance; current baseline maintenance belongs to Task748. Structural debt remains open.",
       "expiresAt": "2026-12-10",

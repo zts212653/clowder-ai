@@ -9,7 +9,7 @@ function node(id, url, functionName = 'retainedMediaHeads') {
 
 test('CPU evidence preserves trusted code coordinates while dropping raw URLs and untrusted frames', () => {
   const nodes = [
-    node(1, `${root}domains/video-studio/content-owner/store.js`),
+    node(1, `${root}domains/content-owner/store.js`),
     node(2, 'file:///home/user/private-url-canary.js', 'private-name-canary'),
     node(3, `${root}infrastructure/example.js`, 'invalid\nprivate-name-canary'),
     node(4, `${root}../private-path-canary.js`),
@@ -28,7 +28,7 @@ test('CPU evidence preserves trusted code coordinates while dropping raw URLs an
   assert.equal(result.profileElapsedMs, 50);
   assert.deepEqual(result.categories, { api: 3, external: 2, node: 1, idle: 1, gc: 1, native: 0 });
   assert.deepEqual(result.topFrames[0], {
-    file: 'domains/video-studio/content-owner/store.js',
+    file: 'domains/content-owner/store.js',
     function: 'retainedMediaHeads',
     line: 42,
     selfSamples: 2,

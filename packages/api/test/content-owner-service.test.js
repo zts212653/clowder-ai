@@ -8,7 +8,7 @@ import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ProjectContentOwnerService,
-} from '../dist/domains/video-studio/content-owner/service.js';
+} from '../dist/domains/content-owner/service.js';
 
 const roots = new Set();
 

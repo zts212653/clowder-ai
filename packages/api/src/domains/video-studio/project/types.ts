@@ -1,5 +1,5 @@
 import type { VideoProjectDocumentV1 } from '@cat-cafe/shared';
-import type { ContentSettlementReceiptV1 } from '../content-owner/types.js';
+import type { ContentSettlementReceiptV1 } from '../../content-owner/types.js';
 import type { VideoProjectPrincipal } from './access.js';
 
 export interface VideoProjectSnapshot {

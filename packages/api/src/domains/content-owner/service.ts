@@ -1,6 +1,6 @@
-import { ContentOwnerConflictError, ContentOwnerNotFoundError } from '../../content-owner/errors.js';
 import { CollectiveContentCustody } from './collective-snapshot.js';
 import { type ContentCommitInput, commitContentRevision, resolveReplay } from './commit-revision.js';
+import { ContentOwnerConflictError, ContentOwnerNotFoundError } from './errors.js';
 import {
   type ImportContentStreamInput,
   persistContentStream,
@@ -11,7 +11,7 @@ export {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
-} from '../../content-owner/errors.js';
+} from './errors.js';
 
 import { join } from 'node:path';
 import {

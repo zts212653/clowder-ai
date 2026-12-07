@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
 import { LivingWorkService } from '../src/domains/collaborative-content/works/service.js';
-import { MediaOwnerError } from '../src/domains/video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../src/domains/content-owner/media-errors.js';
 import { htmlCreate, htmlFixture } from './helpers/living-work-html-fixture.js';
 
 const readBody = (reference: { contentRef: string; ownerRevision: number }) => ({ action: 'read-body', reference });

@@ -7,12 +7,12 @@ import {
   mediaPublicationSourceSchema,
   type ReviewedMediaType,
 } from '@cat-cafe/shared';
-import { detectImageMime } from '../../../utils/image-mime.js';
-import { aggregateThreadArtifacts } from '../../cats/services/agents/routing/thread-artifacts-aggregator.js';
-import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../../cats/services/stores/visibility.js';
-import type { EvolutionMediaReadPort } from '../../collaborative-content/workspace-review/evolution-review-source.js';
-import type { PreparedArtifactReader } from '../../growing/EntrustedWorkOwnerReadService.js';
+import { detectImageMime } from '../../utils/image-mime.js';
+import { aggregateThreadArtifacts } from '../cats/services/agents/routing/thread-artifacts-aggregator.js';
+import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
+import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../cats/services/stores/visibility.js';
+import type { EvolutionMediaReadPort } from '../collaborative-content/workspace-review/evolution-review-source.js';
+import type { PreparedArtifactReader } from '../growing/EntrustedWorkOwnerReadService.js';
 import { LocalMediaFileDigest } from './local-media-file-digest.js';
 import { MediaOwnerError } from './media-errors.js';
 import { publishedMediaContentRef, workPublicationContentRef, workspaceSnapshotSourceRef } from './publication.js';

@@ -4,8 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { ArtifactReviewStore } from '../../../api/src/domains/collaborative-content/artifact-review/storage/store.ts';
 import { CollectiveMarkdownOwner } from '../../../api/src/domains/collaborative-content/collective-artifact/markdown-owner.ts';
 import { WorkspaceContentReviewStore } from '../../../api/src/domains/collaborative-content/workspace-review/store.ts';
-import { collectiveContentScopeRef } from '../../../api/src/domains/video-studio/content-owner/collective-scope.ts';
-import { ProjectContentOwnerService } from '../../../api/src/domains/video-studio/content-owner/service.ts';
+import { collectiveContentScopeRef } from '../../../api/src/domains/content-owner/collective-scope.ts';
+import { ProjectContentOwnerService } from '../../../api/src/domains/content-owner/service.ts';
 import { expressionFixture } from './f290-expression.fixture.mjs';
 
 /** Real Service, Connector and F309 byte owner. Only Human authentication is a declared fixture provider. */

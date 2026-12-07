@@ -2,7 +2,7 @@ import type { WorkspaceMediaSnapshotSource } from '@cat-cafe/shared';
 import {
   WorkspaceContentSourceError,
   type WorkspaceContentSourceService,
-} from '../../workspace/workspace-content-source.js';
+} from '../workspace/workspace-content-source.js';
 import { MediaOwnerError } from './media-errors.js';
 import { workspaceSnapshotSourceRef } from './publication.js';
 import type { MediaReviewPrincipal } from './published-media-access.js';

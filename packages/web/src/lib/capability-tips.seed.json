@@ -3194,7 +3194,7 @@
       "anchor": "## User Journey"
     },
     "structureSource": {
-      "path": "packages/api/src/domains/video-studio/content-owner/service.ts",
+      "path": "packages/api/src/domains/content-owner/service.ts",
       "anchor": "ProjectContentOwnerService"
     },
     "bodySource": {

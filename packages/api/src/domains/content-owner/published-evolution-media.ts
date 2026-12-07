@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { EvolutionMediaSnapshotSource } from '@cat-cafe/shared';
-import { WorkspaceContentReviewError } from '../../collaborative-content/workspace-review/errors.js';
+import { WorkspaceContentReviewError } from '../collaborative-content/workspace-review/errors.js';
 import {
   type EvolutionMediaReadPort,
   evolutionContentRef,
-} from '../../collaborative-content/workspace-review/evolution-review-source.js';
+} from '../collaborative-content/workspace-review/evolution-review-source.js';
 import { normalizeEvolutionSnapshot } from './evolution-snapshot-media.js';
 import { MediaOwnerError } from './media-errors.js';
 import type { MediaReviewPrincipal } from './published-media-access.js';

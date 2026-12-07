@@ -2,7 +2,7 @@ import type { PreparedMediaReviewContext } from '@cat-cafe/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { ArtifactReviewService } from '../domains/collaborative-content/artifact-review/service.js';
-import type { MediaReviewPrincipal } from '../domains/video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../domains/content-owner/published-media-access.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
 import { replyArtifactReviewError } from './artifact-review-route-errors.js';
 import { registerMediaFileActions } from './media-file-actions.js';

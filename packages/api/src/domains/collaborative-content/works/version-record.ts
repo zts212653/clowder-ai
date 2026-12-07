@@ -1,5 +1,5 @@
 import type { CommitWork, WorkVersionRecord } from '@cat-cafe/shared';
-import type { ContentSettlementReceiptV1, WorkPublicationScopeV1 } from '../../video-studio/content-owner/types.js';
+import type { ContentSettlementReceiptV1, WorkPublicationScopeV1 } from '../../content-owner/types.js';
 import { isHtmlWorkSource } from './html-source.js';
 
 export function workVersionRecord(

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { videoProjectDocumentSchema } from '@cat-cafe/shared';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { VideoProjectAssetIndex } from '../src/domains/video-studio/project/asset-index.js';
 import {
   assertCheckResultsBoundToInput,

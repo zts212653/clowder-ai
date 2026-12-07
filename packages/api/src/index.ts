@@ -4036,7 +4036,7 @@ async function initializeApi(
       socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', { ownerUserId }),
   });
   let homeHub: import('./domains/concierge/live/host/home/home-hub-delivery.js').HomeHubDelivery | undefined;
-  const artifactWorkLineageHolder: import('./domains/video-studio/content-owner/global-artifact-work-lineage.js').GlobalArtifactWorkLineageResolverHolder =
+  const artifactWorkLineageHolder: import('./domains/content-owner/global-artifact-work-lineage.js').GlobalArtifactWorkLineageResolverHolder =
     {};
   const acceptedWorkspaceArtifactsHolder: import('./domains/collaborative-content/modification/accepted-workspace-artifacts.js').AcceptedWorkspaceArtifactReaderHolder =
     {};
@@ -5405,9 +5405,7 @@ async function initializeApi(
   const { createWorkResponseAuthority } = await import(
     './domains/collaborative-content/works/review-response-authority.js'
   );
-  const { withContentTask: withWorkResponseTask } = await import(
-    './domains/video-studio/content-owner/published-media-access.js'
-  );
+  const { withContentTask: withWorkResponseTask } = await import('./domains/content-owner/published-media-access.js');
   const workResponses = new WorkReviewResponseService({
     owner: collaborativeContent.owner,
     store: artifactReview.store,
@@ -5501,7 +5499,7 @@ async function initializeApi(
   const { VideoProjectAssetIndex } = await import('./domains/video-studio/project/asset-index.js');
   const { resolveWorkspaceContentRoot } = await import('./domains/workspace/workspace-content-source-factory.js');
   const canonAssetIndex = new VideoProjectAssetIndex({ resolveRoot: resolveWorkspaceContentRoot });
-  const { MediaOwnerError } = await import('./domains/video-studio/content-owner/media-errors.js');
+  const { MediaOwnerError } = await import('./domains/content-owner/media-errors.js');
   const { AssetCanonService } = await import('./domains/collaborative-content/asset-canon/service.js');
   const { MemberCanonService } = await import('./domains/collaborative-content/asset-canon/member-service.js');
   const { getResolvedCats } = await import('./config/resolved-cats.js');
@@ -5564,7 +5562,7 @@ async function initializeApi(
   memberCanonService = new MemberCanonService(assetCanonService, privateUserId);
   const { WorkCoverService } = await import('./domains/collaborative-content/works/cover/cover-service.js');
   const { locateUploadedFile } = await import('./domains/collaborative-content/works/cover/cover-upload-locator.js');
-  const { readPublishedMessageItem } = await import('./domains/video-studio/content-owner/published-message-media.js');
+  const { readPublishedMessageItem } = await import('./domains/content-owner/published-message-media.js');
   const { listWorktrees: listCoverRoots } = await import('./domains/workspace/workspace-security.js');
   // A person's card has no thread of its own; the owner checks the work's original thread instead.
   type CoverPrincipal = import('./domains/collaborative-content/works/types.js').WorkPrincipal;
