@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 import { resolveByAccountRef } from '../../dist/config/account-resolver.js';
 import { readCatalogAccounts, writeCatalogAccount } from '../../dist/config/catalog-accounts.js';
 import { resolveCodexAccountLaunch } from '../../dist/config/codex-account-launch.js';
@@ -165,7 +166,16 @@ export function assertIsolatedChild(env, appServer) {
   assert.equal(env.F320_MCP_TOKEN, undefined);
   assert.equal(env.CAT_CAFE_CALLBACK_TOKEN, undefined);
   assert.equal(env.CAT_CAFE_API_URL, undefined);
-  assert.ok(env.CODEX_HOME.startsWith(process.env.CAT_CAFE_DATA_DIR));
+  const fixtureRoot = realpathSync(process.env.CAT_CAFE_DATA_DIR);
+  const fromRoot = relative(fixtureRoot, env.CODEX_HOME);
+  assert.ok(
+    isAbsolute(env.CODEX_HOME) &&
+      fromRoot &&
+      !isAbsolute(fromRoot) &&
+      fromRoot !== '..' &&
+      !fromRoot.startsWith(`..${sep}`),
+    JSON.stringify({ launchedHome: env.CODEX_HOME, fixtureRoot }),
+  );
   assert.equal(env.CODEX_SQLITE_HOME, env.CODEX_HOME);
 }
 

@@ -345,6 +345,18 @@ test(
     assert.equal(records.filter((item) => item.method === 'turn/start').length, 2);
     assert.equal(threadRequests[1].params.threadId, nativeId);
     for (const { env } of launches) assertIsolatedChild(env, true);
+    const { env } = launches[0];
+    const fixtureRoot = process.env.CAT_CAFE_DATA_DIR;
+    for (const outsideHome of [fixtureRoot, `${fixtureRoot}-sibling`]) {
+      assert.throws(
+        () => assertIsolatedChild({ ...env, CODEX_HOME: outsideHome, CODEX_SQLITE_HOME: outsideHome }, true),
+        /launchedHome/,
+      );
+    }
+    if (process.platform === 'win32') {
+      const alternativeHome = env.CODEX_HOME.replaceAll('\\', '/');
+      assertIsolatedChild({ ...env, CODEX_HOME: alternativeHome, CODEX_SQLITE_HOME: alternativeHome }, true);
+    }
     for (const { env } of launches) assertSelectedProxy(env);
   },
 );
