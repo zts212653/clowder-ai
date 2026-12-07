@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const bytes = Buffer.from(Array.from({ length: 64 }, (_, index) => index));
 const largeSize = 12 * 1024 * 1024 + bytes.length;
@@ -40,7 +41,7 @@ describe('authorized workspace raw media byte ranges', () => {
     outside = await mkdtemp(join(tmpdir(), 'f322-raw-range-outside-'));
     await writeFile(join(outside, 'outside.mp4'), bytes);
     await symlink(join(outside, 'outside.mp4'), join(base, 'escape.mp4'));
-    app = Fastify();
+    app = asLocalOwner(Fastify());
     app.addHook('onSend', (request, _reply, payload, done) => {
       if (request.url.startsWith('/api/workspace/file/raw') && payload?.pipe) {
         streams.push({ url: request.url, start: payload.start, end: payload.end });

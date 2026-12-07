@@ -18,6 +18,16 @@ function createDesktopNextApp(next, options) {
   return next({ ...options, dev: false, httpServer: http.createServer() });
 }
 
+// The API takes a request with no forwarding headers for this machine's own owner. This gateway listens beyond
+// loopback by default, so it has to name the peer when it relays a request for another device.
+const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+function upstreamHeaders(request, apiPort) {
+  const headers = { ...request.headers, host: `localhost:${apiPort}` };
+  const peer = request.socket.remoteAddress;
+  if (!LOOPBACK_PEERS.has(peer)) headers['x-forwarded-for'] = peer || 'unknown';
+  return headers;
+}
+
 // A packaged Next build can contain build-time rewrite destinations. The isolated
 // desktop gateway owns these routes at runtime instead of reaching another instance.
 function createDesktopWebGateway(handler, apiPort, timeline) {
@@ -55,7 +65,7 @@ function createDesktopWebGateway(handler, apiPort, timeline) {
         port: apiPort,
         path: request.url,
         method: request.method,
-        headers: { ...request.headers, host: `localhost:${apiPort}` },
+        headers: upstreamHeaders(request, apiPort),
       },
       (result) => {
         response.writeHead(result.statusCode, result.headers);
@@ -73,8 +83,8 @@ function createDesktopWebGateway(handler, apiPort, timeline) {
     if (!proxy(request.url)) return socket.destroy();
     const upstream = net.connect(apiPort, '127.0.0.1', () => {
       upstream.write(`${request.method} ${request.url} HTTP/${request.httpVersion}\r\n`);
-      for (const [name, value] of Object.entries(request.headers))
-        upstream.write(`${name}: ${name === 'host' ? `localhost:${apiPort}` : value}\r\n`);
+      for (const [name, value] of Object.entries(upstreamHeaders(request, apiPort)))
+        upstream.write(`${name}: ${value}\r\n`);
       upstream.write('\r\n');
       if (head.length) upstream.write(head);
       upstream.pipe(socket);
