@@ -4,7 +4,7 @@ import { isMainThread } from 'node:worker_threads';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError, type ExternalPluginRuntimeErrorCode } from '../external-runtime/types.js';
 import { PluginExecutionWorkerError, type RemoteValue, RetainedRemoteValue, TeardownRemoteValue } from './protocol.js';
-import { ownResponseIterator, ResponseLifetime } from './response-lifetime.js';
+import { destroyResponseReadables, ownResponseIterator, ResponseLifetime } from './response-lifetime.js';
 
 type Callable = (...args: unknown[]) => unknown;
 interface FunctionEntry {
@@ -30,7 +30,7 @@ export class RemoteValues {
   readonly #remoteErrors = new WeakMap<Error, string>();
   readonly #signals = new Map<string, AbortController>();
   readonly #scopes = new Map<string, Scope>();
-  readonly #readables = new Set<Readable>();
+  readonly #readables = new Map<Readable, boolean>();
   readonly #iteratorReturns = new Set<Promise<unknown>>();
   #closing: Promise<readonly unknown[]> | undefined;
   readonly #finalizedErrors = new FinalizationRegistry<string>((id) => this.#errors.delete(id));
@@ -82,7 +82,7 @@ export class RemoteValues {
     if (this.#closing) return this.#closing;
     const closing = deferred<readonly unknown[]>();
     this.#closing = closing.promise;
-    for (const stream of this.#readables) stream.destroy();
+    const readables = destroyResponseReadables(this.#readables);
     this.#readables.clear();
     for (const id of [...this.#scopes.keys()]) this.end(id);
     this.#functions.clear();
@@ -91,7 +91,7 @@ export class RemoteValues {
       controller.abort(new DOMException('Execution lease ended', 'AbortError'));
     this.#signals.clear();
     this.#remoteFunctions.clear();
-    void Promise.allSettled([...this.#iteratorReturns]).then((results) => {
+    void Promise.allSettled([...readables, ...this.#iteratorReturns]).then((results) => {
       closing.resolve(results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : [])));
     });
     return closing.promise;
@@ -235,7 +235,7 @@ export class RemoteValues {
   #trackReadable(stream: Readable, scopeId?: string): void {
     if (stream.closed) return;
     if (!this.#readables.has(stream)) {
-      this.#readables.add(stream);
+      this.#readables.set(stream, scopeId !== undefined);
       // The consumer still receives errors; a transfer may fail before it attaches a reader.
       stream.on('error', () => {});
       stream.once('close', () => this.#readables.delete(stream));

@@ -1,5 +1,30 @@
 import { Readable } from 'node:stream';
 
+/** Shutdown owns the locally exported producers of transferred Readables. */
+export function destroyResponseReadables(readables: ReadonlyMap<Readable, boolean>) {
+  return [...readables].flatMap(([stream, owned]) => {
+    const previousError = stream.errored;
+    const closed =
+      owned && !stream.closed
+        ? new Promise<void>((resolve, reject) => {
+            let cleanupError: Error | undefined;
+            const onError = (error: Error) => {
+              if (error !== previousError) cleanupError = error;
+            };
+            stream.on('error', onError);
+            stream.once('close', () => {
+              stream.off('error', onError);
+              const error = cleanupError ?? stream.errored;
+              if (error && error !== previousError) reject(error);
+              else resolve();
+            });
+          })
+        : undefined;
+    stream.destroy();
+    return closed ? [closed] : [];
+  });
+}
+
 /** Retire only after the iterator actually transmitted by the codec is finished. */
 export function retainResponseIterator(
   iterator: AsyncIterator<unknown>,
