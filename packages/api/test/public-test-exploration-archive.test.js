@@ -16,11 +16,8 @@ const archiveConsumers = [
 test('public selection retains fixture-backed archive consumers and portable exploration behavior', async () => {
   const resolved = await resolvePublicTestFiles({ packageRoot });
   for (const file of [
-    'test/capability-evolution-exploration-projection-failure.test.js',
-    'test/capability-evolution-exploration-source-isolation.test.js',
+    'test/capability-evolution-exploration-routing.test.js',
     'test/capability-evolution-exploration-routes.test.js',
-    'test/capability-evolution-exploration-failure-routes.test.js',
-    'test/capability-evolution-exploration-message-routing.test.js',
   ]) {
     assert(resolved.selectedFiles.includes(file), `${file} must keep protecting the public product`);
     assert(!resolved.excludedFiles.includes(file), `${file} no longer needs the private archive`);
