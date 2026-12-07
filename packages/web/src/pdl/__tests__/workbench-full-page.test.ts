@@ -527,31 +527,6 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(reopenedBack?.style.getPropertyValue('--drag-y')).toBe('80px');
     });
 
-    it(`wires the packaged builtin.starry view to full-page floating .back-head drag (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
-      evalIn(`
-        VM.starryFrame = () => ({ src: '/frames/starry' });
-        navOpen({ f: 'node:builtin.starry', into: 'shell', push: true, backLabel: true });
-      `);
-
-      const cover = w.document.querySelector('.cover-in');
-      const vw = cover?.querySelector('.vw-page-full.page[data-view="builtin.starry"]');
-      expect(vw).not.toBeNull();
-      if (themeId === 'v2') {
-        expect(vw?.querySelector('.v2-starry-page > iframe.v2-frame')).not.toBeNull();
-      } else {
-        expect(vw?.querySelector('iframe.vw-widget')).not.toBeNull();
-      }
-      const backHead = cover?.querySelector(':scope > .back-head') as HTMLElement | null;
-      expect(backHead).not.toBeNull();
-      backHead?.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 25, clientY: 25 }));
-      w.document.dispatchEvent(new w.MouseEvent('mousemove', { bubbles: true, clientX: 95, clientY: 65 }));
-      w.document.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true, clientX: 95, clientY: 65 }));
-      expect(backHead?.hasAttribute('data-dragged')).toBe(true);
-      expect(backHead?.style.getPropertyValue('--drag-x')).toBe('70px');
-      expect(backHead?.style.getPropertyValue('--drag-y')).toBe('40px');
-    });
-
     it(`preserves stable per-toolbar persisted positions across conditional removal via clowderChat.update (${themeId})`, async () => {
       const { w, evalIn, port, data } = await bootTheme(themeId);
       const pushVote = async (active: boolean) => {

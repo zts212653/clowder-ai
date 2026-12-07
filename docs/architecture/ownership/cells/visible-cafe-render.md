@@ -1,24 +1,13 @@
 ---
 cell_id: visible-cafe-render
 title: Visible Café Render Layer
-summary: Frontend-only render surface for F258 "看得见的猫咖" — state bridge adapter consumes existing server truth (agent_message socket / queue API) and feeds CatPresenceSnapshot to pure-function render components on /starry page.
-description: Frontend render surface for F258 Visible Café — adapter + zustand store + pure-function render components on /starry page. Zero backend, self-owned assets.
+summary: 'Retired 2026-12-06 with F258; no code remains. Was: Frontend-only render surface for F258 "看得见的猫咖" — state bridge adapter consumes existing server truth (agent_message socket / queue API) and feeds CatPresenceSnapshot to pure-function render components on /starry page.'
+description: 'Retired 2026-12-06 with F258; was the frontend render surface for F258 Visible Café on the /starry page. Kept as a record; no code remains.'
 description_source: human
-description_author: opus
-description_updated_at: "2026-07-17T00:00:00Z"
+description_author: opus55
+description_updated_at: "2026-12-06T20:30:00Z"
 canonical_features: [F258]
-code_anchors:
-  - packages/web/src/lib/visible-cafe/asset-config.ts
-  - packages/web/src/lib/visible-cafe/presence-types.ts
-  - packages/web/src/lib/visible-cafe/event-mapping.ts
-  - packages/web/src/lib/visible-cafe/render-log.ts
-  - packages/web/src/stores/visible-cafe-presence.ts
-  - packages/web/src/hooks/useVisibleCafePresence.ts
-  - packages/web/src/components/visible-cafe/StarryRoom.tsx
-  - packages/web/src/components/visible-cafe/CatSprite.tsx
-  - packages/web/src/components/visible-cafe/StarWindow.tsx
-  - packages/web/src/app/starry/page.tsx
-  - packages/web/public/visible-cafe/
+code_anchors: []
 doc_anchors:
   - docs/features/F258-visible-cafe.md
   - feature-specs/2026-07-17-f258-phase-a-implementation.md
@@ -26,9 +15,12 @@ static_scan_hints: [visible-cafe, visible cafe, starry, CatPresenceSnapshot, pic
 cited_by:
   - {feature: F258, date: 2026-07-17, delta: new cell}
   - {feature: F255, date: 2026-07-20, delta: "Phase A.1 keeps render state display-only and mounts the separately owned cat-home product panel beside it"}
+  - {feature: F258, date: 2026-12-06, delta: "retired with /starry: page, components, store, adapter and assets deleted; the cell stays as a record"}
 ---
 
 # Visible Café Render Layer
+
+> **Retired 2026-12-06.** operator: 「是的，这个东西之前的这个也一直没考虑好，我感觉这个也可以删了。」The `/starry` page, its components, presence store, adapter and assets were deleted. The sections below describe the cell as it was. F255 cat-life configuration moved to the chat preview and confirmation (`cat-life-settings`).
 
 ## Canonical Owner
 

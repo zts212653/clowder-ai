@@ -621,11 +621,6 @@ export {
   isValidOwnerUserId,
   type StoredEventMemory,
 } from './event-memory.js';
-// External project types (F076 跨项目作战面板)
-export type {
-  CreateExternalProjectInput,
-  ExternalProject,
-} from './external-project.js';
 // F233 Phase C C2a: Feat Trajectory types (OQ-8 三源 source-contract: event-stream / historical-stitched / git-ref-snapshot)
 export type {
   BallShapedTrajectoryKind,
@@ -839,21 +834,6 @@ export type {
   ObservedSegment,
   StageDeliveryDecision,
 } from './injection-trace.js';
-// Intent Card + Need Audit types (F076 需求翻译官)
-export type {
-  CreateIntentCardInput,
-  CreateNeedAuditFrameInput,
-  IntentCard,
-  NeedAuditFrame,
-  ResolutionPath,
-  RiskDetectionResult,
-  RiskSignal,
-  SizeBand,
-  SourceTag,
-  TriageBucket,
-  TriageIntentCardInput,
-  TriageResult,
-} from './intent-card.js';
 // F299: invocation-first trajectory projection and typed source navigation.
 export type {
   InvocationPromptInputProjection,
@@ -1519,12 +1499,6 @@ export {
   parseFreshnessCarrierCapability,
   supportsActiveInvocationGuidance,
 } from './queue-receipt.js';
-// Reflux types (F076 Phase 2 — 回流)
-export type {
-  CreateRefluxPatternInput,
-  RefluxCategory,
-  RefluxPattern,
-} from './reflux.js';
 export type {
   RememberGroup,
   RememberGroupRow,
@@ -1536,13 +1510,6 @@ export type {
 export { REMEMBER_QUIET_TARGETS, REMEMBER_TARGETS, rememberInputSchema, rememberItemSchema } from './remember.js';
 // F299 Phase D: transcript-owned provider request generations.
 export * from './request-generation-envelope.js';
-// Resolution types (F076 Phase 2 — 风险消解)
-export type {
-  AnswerResolutionInput,
-  CreateResolutionInput,
-  ResolutionItem,
-  ResolutionStatus,
-} from './resolution.js';
 // Rich block types (F22 Rich Blocks 富消息系统)
 export type {
   InteractiveOption,
@@ -1646,14 +1613,6 @@ export type {
   SkillSecurityStatus,
 } from './skill-security.js';
 export { DEFAULT_INSTALL_POLICY } from './skill-security.js';
-// Slice types (F076 Phase 2 — 切片)
-export type {
-  CreateSliceInput,
-  Slice,
-  SliceStatus,
-  SliceType,
-  UpdateSliceInput,
-} from './slice.js';
 // Socket.IO room membership convergence contract shared by API and Web.
 export type { ResponseStreamReplay, RoomJoinAck } from './socket-room.js';
 // SOP definition generated truth source (#748)

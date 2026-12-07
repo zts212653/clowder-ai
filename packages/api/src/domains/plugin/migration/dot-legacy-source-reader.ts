@@ -3,16 +3,9 @@ import { open, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from '../host-inventory/plugin-host-layout.js';
-import {
-  type LegacyDotConnectionState,
-  type LegacyDotDispatchRecord,
-  legacyDotConnectionStateSchema,
-  legacyDotDispatchRecordSchema,
-} from './dot-legacy-schemas.js';
 
 const JSON_LIMIT_BYTES = 1024 * 1024;
 const PNG_LIMIT_BYTES = 10 * 1024 * 1024;
-const dispatchFile = /^(dot_evt_[a-f0-9]{64})\.json$/;
 const imageFile = /^(dot_img_[a-f0-9]{64})\.json$/;
 
 export const legacyDotImageMetadataSchema = z
@@ -34,8 +27,6 @@ export const legacyDotImageMetadataSchema = z
 export type LegacyDotImageMetadata = z.infer<typeof legacyDotImageMetadataSchema>;
 
 export interface DotLegacySourcePaths {
-  readonly connection: string;
-  readonly dispatches: string;
   readonly images: string;
   readonly imageFiles: string;
 }
@@ -44,32 +35,14 @@ export function dotLegacySourcePaths(projectRoot: string): DotLegacySourcePaths 
   const root = pluginHostRoot(projectRoot);
   const images = resolve(root, PLUGIN_HOST_ENTRIES.dotImages);
   return {
-    connection: resolve(root, PLUGIN_HOST_ENTRIES.dotConnection),
-    dispatches: resolve(root, PLUGIN_HOST_ENTRIES.dotDispatches),
     images,
     imageFiles: join(images, 'files'),
   };
 }
 
+/** Read-only source of images the built-in dot published before its retirement (2026-12-06). */
 export class DotLegacySourceReader {
   constructor(private readonly paths: DotLegacySourcePaths) {}
-
-  async connection(): Promise<LegacyDotConnectionState | null> {
-    const raw = await readOptionalStable(this.paths.connection, JSON_LIMIT_BYTES);
-    return raw ? legacyDotConnectionStateSchema.parse(JSON.parse(raw.toString('utf8'))) : null;
-  }
-
-  async dispatches(): Promise<readonly LegacyDotDispatchRecord[]> {
-    const ids = await matchingIds(this.paths.dispatches, dispatchFile);
-    const records: LegacyDotDispatchRecord[] = [];
-    for (const id of ids) {
-      const raw = await readStable(join(this.paths.dispatches, `${id}.json`), JSON_LIMIT_BYTES);
-      const record = legacyDotDispatchRecordSchema.parse(JSON.parse(raw.toString('utf8')));
-      if (record.eventId !== id) throw new Error('dot_legacy_dispatch_identity_mismatch');
-      records.push(record);
-    }
-    return records;
-  }
 
   async imageMetadata(): Promise<readonly LegacyDotImageMetadata[]> {
     const ids = await matchingIds(this.paths.images, imageFile);
@@ -98,15 +71,6 @@ async function matchingIds(directory: string, pattern: RegExp): Promise<readonly
       .sort();
   } catch (error) {
     if (isMissing(error)) return [];
-    throw error;
-  }
-}
-
-async function readOptionalStable(path: string, maxBytes: number): Promise<Buffer | null> {
-  try {
-    return await readStable(path, maxBytes);
-  } catch (error) {
-    if (isMissing(error)) return null;
     throw error;
   }
 }

@@ -1,9 +1,9 @@
 'use client';
 import type { AnnotationSet, BacklogItem, FeatureStoryRenderingDTO } from '@cat-cafe/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { extractFeatureId } from '@/components/mission-control/feature-id';
 import { getDemoDeliverableHtml } from '@/components/onboarding-demo/demo-deliverable';
 import { getDemoEvents, getDemoTeam } from '@/components/onboarding-demo/demo-story';
+import { extractFeatureId } from '@/lib/feature-id';
 import { adaptTranscriptEvents } from '@/lib/story-player/adapter';
 import { annotateAdaptivePacing } from '@/lib/story-player/adaptive-pacing';
 import { extractChapters } from '@/lib/story-player/chapters';

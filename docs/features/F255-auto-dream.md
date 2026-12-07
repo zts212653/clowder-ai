@@ -18,6 +18,15 @@ description_updated_at: 2026-07-18T22:37:00Z
 > **operator v3 重组令**: 2026-07-07（F258 立项 thread 原话）"现在的 f255 没人负责了，因为我们这几天在重构 proactive 的定义和思考……派出一个你去 own 新的 f255 这个 own 指的是设计的 own 不一定是写代码的 own"。
 > **判据上游**: [猫猫团伙宣言](../architecture/cat-pack-manifesto.md)（MF-1/2/3/4/6 直接约束本 spec；引用即继承其反面为反模式清单）。
 
+## 退役边界（2026-12-06）：星球入口撤下，配置改在聊天里预览确认
+
+F258 猫猫星球已退役，`/frames/starry` 和其中的「生活与作息」面板、日记架一起删除。F255 的配置、投影和日记本身不变，现行入口如下：
+
+- **配置**：在聊天里说想怎么安排一只猫的私人时间，猫用 `cat_cafe_preview_cat_life_settings` 预览「下次醒来 / 每周约几次 / 成本提示」，确认卡确认后经 `/api/auto-dream/life-settings/decision` 写入同一份 F255 配置。
+- **猫读日记**：照常用 `cat_cafe_list_diaries` / `cat_cafe_read_diary`。
+- **人读日记**：星球里的日记阅读面已删除；`/api/auto-dream/diaries` 保留，网页上暂时没有调用方。
+- 下文 §1c、配置旅程、Phase A.1 里关于 `/starry` 的入口描述是历史记录，现行入口以本节为准。
+
 ## ⚡ v3 重写说明（2026-07-07）：从"做梦引擎"到"猫的私人时间与梦"
 
 v2（2026-07-05 三器官拆解）之后 48 小时，三件事改变了地基，v3 据此重写；**v2 的 no-classifier 红线、OQ-3 memory 契约、双主体旅程、四要素映射、三器官边界全部保留**——v3 改的是引擎定义、接口面与 Phase 排布，不推翻地基：
@@ -91,7 +100,7 @@ run 状态集（实现真相源 `present-loop.ts`）：`scheduled → awakened �
 
 **配置语义（scope = `ownerUserId × catId`）**：私人时间开关；生活节奏（预设或自定义时窗，而非裸 cron）；时区/安静时段；下次预计醒来；每周预计唤醒次数与显著成本提示；暂停/恢复。星球级“全家默认安静时段/预算 + 单猫覆盖”作为 Phase A.1 Design Gate 候选（继承语义见 OQ-12）。底层 `deliveryThreadId` 由系统绑定为该猫稳定的“卧室/自留地”，普通界面不暴露 thread/task ID。
 
-**架构边界**：F255 持有生活配置真相与写 API；F139 Scheduler 只接收投影并执行；F258 `/starry` 承载入口与世界感，但既有 `visible-cafe-render` cell 仍 display-only，设置面必须是相邻独立写边界；F229 只能经预览/确认写回同一 F255 配置。任何 surface 私存节奏或直接让 render state 成为配置真相均违规。
+**架构边界**：F255 持有生活配置真相与写 API；F139 Scheduler 只接收投影并执行；配置入口是聊天里的预览确认（2026-12-06 前曾在 F258 `/starry`，已随 F258 退役）；F229 只能经预览/确认写回同一 F255 配置。任何 surface 私存节奏或直接让 render state 成为配置真相均违规。
 
 **配置→任务投影不变量**：逻辑投影身份稳定绑定 `(ownerUserId, catId, templateId='present-loop')`（具体 key/存储形态由实现决定）；每个身份至多一个 active F139 task。F255 配置与执行投影分离：暂停/停用只让 reconciler 按稳定身份更新或停用 task，不删除生活配置；恢复/改节奏仍对同一身份 upsert，禁止追加第二个 task。
 
@@ -189,7 +198,7 @@ interface StagedCandidate {
 
 > 两个旅程是对等的主体（v2 原文精神不变）：operator得到异步洞察 + 陪伴，猫得到表达 + 沉淀 + 失散的自己重逢。
 
-**配置旅程（scope = 每位operator × 每只猫）**：进入猫猫星球 → 点猫/小窝的“生活与作息” → 开启私人时间并选择生活节奏、时区与安静时段 → 预览“下次醒来 / 每周约几次 / 成本提示”后确认 → 星球以后展示这份真实生活状态。也可对猫猫球说同一句自然语言，经确认卡写入同一配置。
+**配置旅程（scope = 每位operator × 每只猫）**：在聊天里说想怎么安排一只猫的私人时间（开关、生活节奏、时区与安静时段） → 猫用 `cat_cafe_preview_cat_life_settings` 预览“下次醒来 / 每周约几次 / 成本提示” → 在确认卡上确认后写入同一份 F255 配置。2026-12-06 前另有猫猫星球“生活与作息”入口，已随 F258 退役。
 
 **operator（异步、零打扰）**：白天正常干活 → 星空次屏上看见Ragdoll趴在主星（off_duty）→ 某刻尾巴尖 1px 抬落（staged candidate 存在，F258 尾巴电报）→ **戳：猫醒来把那页讲给他听（delivered）；不戳：TTL 到，那句话安静退回日记（expired）**→ 晚上翻日记本/日记架，偶尔某条戳中"这角度我没想到" → 反馈喂 F231 闭环。
 
@@ -206,6 +215,8 @@ interface StagedCandidate {
 - [x] AC-A4（v3.1 增）：余温 bundle 落地——睡前写入（**猫亲笔，系统代写有 test 拦截**）、下次醒来随唤醒交还、消费后归档不删；四件概念位（lastRoom/curiosity/unfinishedThought/selfPromise）可空（**空睡姿合法**——"倒头就睡"也是猫；强制填写 = 新版打卡，违背 I1）。
 
 ### Phase A.1：猫猫星球“生活与作息”配置面（产品入口补齐，先于 Phase B）
+
+> 2026-12-06：AC-A1.1 与 AC-A1.5 依赖的 `/starry` 入口和日记阅读面已随 F258 退役；其余 AC 的配置语义仍有效，入口改为聊天里的预览确认（见「退役边界（2026-12-06）」）。
 
 > **交付顺序（operator 2026-07-20 定调"至少把猫怎么写日记、日记能给我看，完整做出来"）**：A.1 = 完整最小闭环（配置面 + 阅读面 + 回响），**写日记 → 看日记 → 回响全通才算 done**；然后低频开钟（首批入住）→ 第一条触角（插件线）→ 真漫游。胡须等漫步向新想法不挤进 A.1。
 - [x] AC-A1.1：`/starry` 点猫/小窝可打开 per-cat“生活与作息”；普通旅程零裸 cron、task ID、thread ID；仅在 F255 私人时间旅程中，SchedulePanel 是高级运维入口，不改变 F139 的通用任务管理职责。

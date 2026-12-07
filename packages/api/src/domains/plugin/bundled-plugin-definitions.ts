@@ -1,10 +1,12 @@
-import { CHATGPT_DOT_PLUGIN_MANIFEST } from './chatgpt-dot-manifest.js';
+import type { PluginManifest } from '@clowder-ai/plugin-contract';
 
-/** A distribution selects packages here; generic admission never selects client names. */
-export const BUNDLED_PLUGIN_DEFINITIONS = [
-  {
-    catalogId: 'chatgpt-dot',
-    manifest: CHATGPT_DOT_PLUGIN_MANIFEST,
-    prebuilt: { sha256: '4c31b455e4243bf93d7d8d6edddd28a68f62144fa6ecfae75870545847bef0c9' },
-  },
-];
+export interface BundledPluginDefinition {
+  readonly catalogId: string;
+  readonly manifest: PluginManifest;
+  readonly agentProvider?: unknown;
+  readonly files?: readonly string[];
+  readonly prebuilt?: { readonly sha256: string };
+}
+
+/** A distribution selects packages here; generic admission never selects client names. This Host ships none. */
+export const BUNDLED_PLUGIN_DEFINITIONS: readonly BundledPluginDefinition[] = [];
