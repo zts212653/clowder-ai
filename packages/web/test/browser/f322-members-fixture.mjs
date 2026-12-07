@@ -25,7 +25,6 @@ before(async () => {
     resolve: {
       alias: [
         { find: 'next/navigation', replacement: path.join(fixtureRoot, 'f322-shell-navigation.ts') },
-        { find: 'next/font/local', replacement: path.join(fixtureRoot, 'f322-members-font.ts') },
         { find: '@', replacement: path.join(webRoot, 'src') },
       ],
     },

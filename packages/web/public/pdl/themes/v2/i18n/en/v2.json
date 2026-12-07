@@ -10,7 +10,6 @@
   "v2a": {
     "rail": "Navigation",
     "cafe": "My Café",
-    "plusWorld": "Join or create a space",
     "concierge": "Concierge",
     "headerTitle": "New conversation",
     "headline": "What shall we ",
@@ -83,7 +82,6 @@
     "w2": "Connections & extensions",
     "w3": "System",
     "w4": "Theme",
-    "w5": "Cat planet",
     "w6": "Mission Hub",
     "w7": "Signals",
     "w8": "Back to conversation",
@@ -3675,7 +3673,6 @@
         "events": "Events"
       }
     },
-    "starry": "Cat planet",
     "system": {
       "pushLabel": {
         "error": "Error",

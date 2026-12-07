@@ -143,7 +143,8 @@ export function isF255ManagedTask(def: DynamicTaskDef): boolean {
 
 export function f255ManagedTask() {
   return {
-    error: 'This Present Loop projection is managed by F255 cat-life settings; change it from /starry',
+    error:
+      'This Present Loop projection is managed by F255 cat-life settings; change it through cat_cafe_preview_cat_life_settings, then confirm in chat',
     code: 'F255_MANAGED_TASK',
   };
 }
