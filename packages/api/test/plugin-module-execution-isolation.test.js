@@ -3,19 +3,29 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { BundledPluginRuntimeCarrier } from '../dist/domains/plugin/builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { ModulePluginRuntime } from '../dist/domains/plugin/builtin-runtime/carriers/module-plugin-runtime.js';
 import { PluginRuntimeCarrierRouter } from '../dist/domains/plugin/carrier/runtime-carrier.js';
 import { snapshotInventoryFixture } from './helpers/snapshot-inventory-fixture.js';
 
 const source = `
+import { Readable } from 'node:stream';
 import { isMainThread, threadId } from 'node:worker_threads';
-const execution = () => ({ isMainThread, threadId });
+const execution = () => ({ isMainThread, threadId, pid: process.pid });
 export default {
   create() {
     return {
-      async start() {
-        return { actions: { inspect: async () => execution() }, stop() {} };
+      async start(host) {
+        return { actions: {
+          inspect: async () => execution(),
+          chunks: async () => Readable.from([Buffer.from('native-process-bytes')], { objectMode: false }),
+          async waitForAbort(_input, { signal }) {
+            await host.log('info', 'IPC cancellation witness');
+            if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+            return signal.reason.message;
+          },
+        }, stop() {} };
       },
       async settings() {
         return { actions: { 'self.test': async () => execution() }, dispose() {} };
@@ -238,6 +248,56 @@ test('production module start and action execute outside the API thread', async 
   const { runtime, record } = await fixture(t);
   await runtime.start('instance', record);
   assertIsolated(await runtime.invoke('instance', 'inspect', {}), 'module action');
+});
+
+test('admitted Memory runs activation, dormant settings, and uninstall in different OS processes from the Host', async (t) => {
+  const { runtime, record, events } = await fixture(t);
+  record.pluginId = record.manifest.pluginId = 'official.memory';
+  record.provenance = { kind: 'catalog', catalogId: record.pluginId, packageName: '@clowder-ai/memory-plugin' };
+  record.manifest.contributions = [];
+
+  await runtime.start('instance', record);
+  const active = await runtime.invoke('instance', 'inspect', {});
+  assert.notEqual(active.pid, process.pid, 'the admitted Memory activation must use a separate OS process');
+  assert.equal(active.isMainThread, true);
+  const stream = await runtime.invoke('instance', 'chunks', {});
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString(), 'native-process-bytes');
+  const cancel = new AbortController();
+  const pending = runtime.invoke('instance', 'waitForAbort', {}, cancel.signal);
+  try {
+    for (let tick = 0; !events.some(({ message }) => message === 'IPC cancellation witness'); tick++) {
+      assert.ok(tick < 200, 'the Memory child must receive the AbortSignal argument');
+      await wait(10);
+    }
+  } finally {
+    cancel.abort(new Error('cancelled across fork IPC'));
+  }
+  assert.equal(await pending, 'cancelled across fork IPC');
+  events.length = 0;
+  await runtime.stop('instance', 'test-finished');
+  assert.throws(() => process.kill(active.pid, 0), { code: 'ESRCH' }, 'stop must reap the Memory child');
+
+  const probe = await runtime.invokeSettings({
+    pluginInstanceId: 'instance',
+    packageRecord: record,
+    method: 'self.test',
+    params: {},
+    assertCurrent: async () => {},
+  });
+  assert.equal(probe.handled, true);
+  assert.notEqual(probe.result.pid, process.pid);
+  assert.throws(() => process.kill(probe.result.pid, 0), { code: 'ESRCH' });
+
+  await runtime.uninstall('instance', record);
+  assert.deepEqual(
+    events.map(({ message }) => message),
+    ['preUninstall', 'uninstall'],
+  );
+  for (const { fields } of events) assert.notEqual(fields.pid, process.pid);
+  assert.equal(events[0].fields.pid, events[1].fields.pid);
+  assert.throws(() => process.kill(events[1].fields.pid, 0), { code: 'ESRCH' });
 });
 
 test('dormant module settings execute outside the API thread', async (t) => {
