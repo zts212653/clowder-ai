@@ -9,6 +9,7 @@ import {
 import type { WorkspaceLinkArtifactReader } from '../domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import type { IMessageStore, StoredMessage } from '../domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
+import type { RecentWorkHistoryReady } from '../domains/cats/services/stores/redis/redis-recent-work-candidates.js';
 import {
   type IndependentWorkCataloguePort,
   withIndependentWorksRead,
@@ -17,6 +18,52 @@ import { getWorktreeRoot, resolveWorkspaceFilesystemPath } from '../domains/work
 
 const RAW_WORKSPACE_URL = '/api/workspace/file/raw?';
 const HISTORY_LINK_CHECK_LIMIT = 32;
+const MISSING_WORKSPACE_LINK_TTL_MS = 30_000;
+const MISSING_WORKSPACE_LINK_LIMIT = 1_024;
+const missingWorkspaceLinks = new Map<string, number>();
+
+async function availableRecentWorks(ordered: GlobalArtifactDTO[], limit: number) {
+  const roots = new Map<string, Promise<string>>();
+  const artifacts: GlobalArtifactDTO[] = [];
+  let linkChecks = 0;
+  let linksComplete = true;
+  const available = async (url: string | undefined) => {
+    if (!url?.startsWith(RAW_WORKSPACE_URL)) return true;
+    const params = new URLSearchParams(url.slice(RAW_WORKSPACE_URL.length));
+    const worktreeId = params.get('worktreeId');
+    const path = params.get('path');
+    if (!worktreeId || !path) return false;
+    const key = JSON.stringify([worktreeId, path]);
+    if ((missingWorkspaceLinks.get(key) ?? 0) > Date.now()) return false;
+    missingWorkspaceLinks.delete(key);
+    if (linkChecks === HISTORY_LINK_CHECK_LIMIT) {
+      linksComplete = false;
+      return false;
+    }
+    linkChecks += 1;
+    const root = roots.get(worktreeId) ?? getWorktreeRoot(worktreeId);
+    roots.set(worktreeId, root);
+    const resolved = await root.then((value) => resolveWorkspaceFilesystemPath(value, path)).catch(() => undefined);
+    if (!resolved) return false;
+    return stat(resolved).then(
+      (file) => file.isFile(),
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') return false;
+        const oldest = missingWorkspaceLinks.keys().next();
+        if (missingWorkspaceLinks.size >= MISSING_WORKSPACE_LINK_LIMIT && !oldest.done)
+          missingWorkspaceLinks.delete(oldest.value);
+        missingWorkspaceLinks.set(key, Date.now() + MISSING_WORKSPACE_LINK_TTL_MS);
+        return false;
+      },
+    );
+  };
+  for (const artifact of ordered) {
+    if (!(await available(artifact.url))) continue;
+    artifacts.push(artifact);
+    if (artifacts.length === limit) break;
+  }
+  return { artifacts, linksComplete };
+}
 
 /** The homepage combines bounded sources; a per-thread traversal prefix proves no global latest frontier. */
 export async function readRecentWorksView(input: {
@@ -45,43 +92,25 @@ export async function readRecentWorksView(input: {
     threads.sort((a, b) => b.lastActiveAt - a.lastActiveAt || b.id.localeCompare(a.id));
   }
   const threadTitles = new Map(threads.map((thread) => [thread.id, thread.title ?? thread.id]));
-  const scan = await (async () => {
-    if (input.messageStore) {
-      try {
-        const scanInput = {
-          store: input.messageStore,
-          userId: input.userId,
-          threadTitles,
-          readLinked: input.readLinked,
-        };
-        const recent =
-          input.projectId === undefined
-            ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
-            : await collectRecentProjectWorkCandidates(scanInput);
-        if (recent.complete || recent.artifacts.length >= input.limit) return recent;
-        try {
-          const history = await input.messageStore.getRecentOwnerWorkCandidates?.(input.userId, input.onHistoryReady);
-          if (history === 'pending') return { ...recent, historyPending: true as const };
-          if (!history) return recent;
-          return {
-            ...(await mergeRecentWorkHistory({
-              recent,
-              history,
-              userId: input.userId,
-              threadTitles,
-              readLinked: input.readLinked,
-            })),
-            checkWorkspaceLinks: true,
-          };
-        } catch {
-          return recent;
-        }
-      } catch {
-        /* An unavailable source cannot certify empty history. Other original sources remain useful. */
-      }
-    }
-    return { artifacts: [], messages: [], complete: false };
-  })();
+  const readHistory = (ready?: RecentWorkHistoryReady) =>
+    Promise.resolve()
+      .then(async () => input.messageStore?.getRecentOwnerWorkCandidates?.(input.userId, ready))
+      .catch(() => undefined);
+  const scan = (await (async () => {
+    if (!input.messageStore) return;
+    const scanInput = { store: input.messageStore, userId: input.userId, threadTitles, readLinked: input.readLinked };
+    const recent =
+      input.projectId === undefined
+        ? await collectRecentGlobalWorkCandidates({ ...scanInput, limit: input.limit })
+        : await collectRecentProjectWorkCandidates(scanInput);
+    const unaffected = recent.artifacts.filter((artifact) => !artifact.url?.startsWith(RAW_WORKSPACE_URL));
+    if (recent.complete || unaffected.length >= input.limit) return recent;
+    const history = await readHistory(input.onHistoryReady);
+    if (history === 'pending') return { ...recent, historyPending: true as const };
+    if (!history) return recent;
+    const merged = await mergeRecentWorkHistory({ ...scanInput, recent, history }).catch(() => undefined);
+    return merged ? { ...merged, historyIncomplete: !history.complete } : recent;
+  })().catch(() => undefined)) ?? { artifacts: [], messages: [], complete: false };
   const accepted: GlobalArtifactDTO[] = [];
   let acceptedComplete = true;
   // Receipts come from the same bounded raw scan, never another complete thread walk.
@@ -104,46 +133,15 @@ export async function readRecentWorksView(input: {
     const candidates = [...scan.artifacts, ...accepted, ...owned];
     const bounded = projectRecentWorks(candidates, 'unavailable', 512);
     const projected = await input.resolveLineage(bounded);
-    const checkWorkspaceLinks = 'checkWorkspaceLinks' in scan;
-    const ordered = projectRecentWorks(
-      projected.artifacts,
-      projected.workLineage,
-      checkWorkspaceLinks ? 512 : input.limit,
-    );
-    const artifacts: GlobalArtifactDTO[] = [];
-    const roots = new Map<string, Promise<string>>();
-    let linkChecks = 0;
-    let linksComplete = true;
-    for (const artifact of ordered) {
-      if (checkWorkspaceLinks && artifact.url?.startsWith(RAW_WORKSPACE_URL)) {
-        if (linkChecks === HISTORY_LINK_CHECK_LIMIT) {
-          linksComplete = false;
-          break;
-        }
-        linkChecks += 1;
-        const params = new URLSearchParams(artifact.url.slice(RAW_WORKSPACE_URL.length));
-        const worktreeId = params.get('worktreeId');
-        const path = params.get('path');
-        if (!worktreeId || !path) continue;
-        const root = roots.get(worktreeId) ?? getWorktreeRoot(worktreeId);
-        roots.set(worktreeId, root);
-        const exists = await root
-          .then((value) => resolveWorkspaceFilesystemPath(value, path))
-          .then((resolved) => stat(resolved))
-          .then(
-            (file) => file.isFile(),
-            () => false,
-          );
-        if (!exists) continue;
-      }
-      artifacts.push(artifact);
-      if (artifacts.length === input.limit) break;
-    }
+    const ordered = projectRecentWorks(projected.artifacts, projected.workLineage, 512);
+    const { artifacts, linksComplete } = await availableRecentWorks(ordered, input.limit);
     return {
       artifacts,
       total: artifacts.length,
       workLineage: projected.workLineage,
-      ...('historyPending' in scan && artifacts.length < input.limit ? { historyPending: scan.historyPending } : {}),
+      ...('historyPending' in scan && scan.historyPending === true && artifacts.length < input.limit
+        ? { historyPending: true as const }
+        : {}),
       complete:
         scan.complete &&
         acceptedComplete &&
@@ -153,15 +151,16 @@ export async function readRecentWorksView(input: {
         (projected.artifacts.length === 0 || projected.workLineage === 'resolved'),
     };
   };
-  try {
-    // Includes lineage projection: final canonical manifest/authorization validation happens before HTTP return.
-    return await withIndependentWorksRead(input.independent, input.userId, async (reader) => {
-      if (!reader?.readRecent) return project([], false);
-      const owned = await reader.readRecent({ ownerUserId: input.userId, threadTitles, limit: input.limit });
-      return project(owned.artifacts, owned.complete);
-    });
-  } catch {
-    // Discard the failed owner snapshot, retaining only independently readable message/accepted cards.
-    return project([], false);
+  // Includes lineage projection: final canonical manifest/authorization validation happens before HTTP return.
+  const result = await withIndependentWorksRead(input.independent, input.userId, async (reader) => {
+    if (!reader?.readRecent) return project([], false);
+    const owned = await reader.readRecent({ ownerUserId: input.userId, threadTitles, limit: input.limit });
+    return project(owned.artifacts, owned.complete);
+  }).catch(() => project([], false));
+  if (result.artifacts.length < input.limit && 'historyIncomplete' in scan && scan.historyIncomplete) {
+    const ready: RecentWorkHistoryReady = Object.assign(() => input.onHistoryReady?.(), { resume: true as const });
+    const resumed = await readHistory(ready);
+    if (resumed === 'pending') return { ...result, historyPending: true };
   }
+  return result;
 }
