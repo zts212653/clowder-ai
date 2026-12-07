@@ -4547,7 +4547,7 @@ describe('unmodified runtime and project chat bindings', () => {
             expect(worktree()).toBeNull();
             expect(w.document.querySelector('iframe[data-frame-key="collective.home"]')).toBe(frame);
 
-            const preview = () => w.document.querySelector('.collective-v1-pdl-work');
+            const preview = (): Element | null => w.document.querySelector('.collective-v1-pdl-work');
             publish({
               type: 'collective:v1-work-open',
               attachment: {

@@ -155,7 +155,6 @@ function bindCollective() {
         },
       );
     }
-
     if (message.type === 'collective:pairing-intent' && indexedFrame === element) {
       window.pairCollectiveFrame(message, event.origin, state.index.humanId).then(
         function (paired) {
@@ -186,7 +185,6 @@ function bindCollective() {
           : '<pre>' + h(value.content) + '</pre>';
     return '<article class="collective-v1-pdl-work" aria-label="Collective 作品预览">' + content + '</article>';
   };
-
   function currentSource(work) {
     if (!work) return undefined;
     const source = detailsWork(work.id);
@@ -203,7 +201,6 @@ function bindCollective() {
     if (work.pr?.changes?.data?.diff)
       return { threadId, artifact: { format: 'pr_diff', title: work.title, content: work.pr.changes.data.diff } };
   }
-
   const workModel = VM.work;
   VM.work = function () {
     const work = workModel();
@@ -276,19 +273,21 @@ function bindCollective() {
   A.collectiveGrantSave = async function () {
     const grantForm = state.grantForm;
     if (!grantForm || grantForm.busy) return;
-    const scopeId =
-      val('collective-scope-id').trim() ||
-      (grantForm.scopeId ??= 'resource-' + crypto.getRandomValues(new Uint32Array(4)).join('-'));
+    grantForm.scopeId ??= 'resource-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+    const scopeId = val('collective-scope-id').trim() || grantForm.scopeId;
     const displayName = val('collective-scope-name').trim();
     const path = val('collective-scope-path');
     const worktreeId = val('collective-scope-worktree');
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scopeId) || !displayName || !/\.m(?:d|arkdown)$/i.test(path) || !worktreeId) {
+    const validScope = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(scopeId);
+    const isMarkdown = /\.m(?:d|arkdown)$/i.test(path);
+    if (!validScope || !displayName || !isMarkdown || !worktreeId) {
       toast('请选择工作区，并填写公开名称与 Markdown 相对路径。');
       return;
     }
     grantForm.busy = true;
     try {
-      await api.post(ownerPath + 'resource-grant', {}, Object.assign({ worktreeId, path, scopeId, displayName }, grantForm.binding));
+      const resource = { ...grantForm.binding, worktreeId, path, scopeId, displayName };
+      await api.post(ownerPath + 'resource-grant', {}, resource);
       A.collectiveGrantClose();
       toast('只读 Markdown 摘要已登记。');
     } catch (error) {
