@@ -9,6 +9,7 @@ import {
   planCodexV2OAuthSettings,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
 const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
 const { instance, packageRecord } = admission;
@@ -48,7 +49,7 @@ test('only the official Codex App Server registration may receive the scoped nat
   );
   await assert.rejects(
     selected('openSession', { sessionId: 'not-an-admitted-invocation' }, new AbortController().signal),
-    /Codex V2 canary/,
+    /Codex V2:/,
   );
 });
 
@@ -96,7 +97,7 @@ test('managed OAuth rejects MCP present in any configuration layer before App Se
 
 test('a Codex OAuth native ID needs a matching private Host receipt', async () => {
   if (process.platform !== 'win32') return;
-  const root = await mkdtemp(join(tmpdir(), 'codex-v2-oauth-receipt-'));
+  const root = makePrivateAgentTestDirectory('codex-v2-oauth-receipt-');
   const oldData = process.env.CAT_CAFE_DATA_DIR;
   try {
     process.env.CAT_CAFE_DATA_DIR = root;

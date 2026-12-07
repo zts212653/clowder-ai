@@ -1,14 +1,14 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { realpath } from 'node:fs/promises';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { lstat, realpath } from 'node:fs/promises';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
+import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
 
-// Additional binary admitted by this Windows migration's verified native profile and legacy discovery.
-// This is deliberately not an executable allowlist for normal external MCP configuration.
-const migrationBinary = 'bba3ffbf8710a91f6fef2d5c4be898326a856ecacb4025b6a2ae81e5e0c975ba';
 const keys = [
   'BROWSER_USE_AVAILABLE_BACKENDS',
   'BROWSER_USE_CODEX_APP_BUILD_FLAVOR',
@@ -56,11 +56,37 @@ const coreEnvironment = [
   'WINDIR',
 ];
 
-async function isApprovedProgram(command: string): Promise<boolean> {
-  if (!isAbsolute(command) || basename(command).toLowerCase() !== 'node_repl.exe') return false;
+async function approvedProgram(command: string) {
+  if (!isAbsolute(command) || basename(command).toLowerCase() !== 'node_repl.exe') return;
+  const executable = await realpath(command).catch(() => undefined);
+  if (!executable || !pathsEqual(executable, command) || !(await lstat(executable)).isFile()) return;
+  // Use the registered Store publisher and installation location to establish the source.
+  if (!/[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]+_2p2nqsd0c76g0[\\/]/i.test(executable)) return;
+  const result = await promisify(execFile)(
+    windowsPowerShellPath(),
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop | Where-Object { " +
+        "$_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' }).InstallLocation",
+    ],
+    { env: windowsPowerShellEnv(), encoding: 'utf8', timeout: 5_000, windowsHide: true },
+  ).catch(() => undefined);
+  if (
+    !result?.stdout
+      .trim()
+      .split(/\r?\n/)
+      .some(
+        (root) => isAbsolute(root) && pathsEqual(join(root, 'app/resources/cua_node/bin/node_repl.exe'), executable),
+      )
+  )
+    return;
+
+  // Tie consent to the current file. This digest is computed from the user's installed program.
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(command)) hash.update(chunk);
-  return hash.digest('hex') === migrationBinary;
+  for await (const chunk of createReadStream(executable)) hash.update(chunk);
+  return { command: executable, binaryDigest: hash.digest('hex') };
 }
 
 export async function projectLegacyCodexNodeRepl(
@@ -86,15 +112,20 @@ export async function projectLegacyCodexNodeRepl(
     server.args.length !== 0 ||
     server.workingDir !== undefined ||
     names.length !== keys.length ||
-    keys.some((key, index) => key !== names[index]) ||
-    !(await isApprovedProgram(server.command))
+    keys.some((key, index) => key !== names[index])
   )
-    throw new Error('Codex V2 canary: frozen legacy Node REPL launch is outside its exact grant');
-  const command = await realpath(server.command);
+    throw new Error('Codex V2: frozen legacy Node REPL launch is outside its exact grant');
+  const program = await approvedProgram(server.command);
+  if (!program)
+    throw new Error(
+      'Codex V2: legacy Node REPL executable is outside its approved source. Use the registered Codex Desktop installation.',
+    );
+  const { command, binaryDigest } = program;
   const prefix = launchPrefix + randomUUID().replaceAll('-', '') + '_';
   const aliases = {
     ...Object.fromEntries(keys.map((key) => [prefix + key, env[key]!])),
     [prefix + 'DIGEST']: frozenEnvironment,
+    [prefix + 'BINARY_DIGEST']: binaryDigest,
   };
   return {
     server: {
@@ -106,9 +137,9 @@ export async function projectLegacyCodexNodeRepl(
     },
     env: aliases,
     fingerprint: createHash('sha256')
-      .update(JSON.stringify([migrationBinary, command.toLowerCase(), cwd.toLowerCase(), frozenEnvironment]))
+      .update(JSON.stringify([binaryDigest, command.toLowerCase(), cwd.toLowerCase(), frozenEnvironment]))
       .digest('hex'),
-    binaryDigest: migrationBinary,
+    binaryDigest,
   };
 }
 
@@ -117,9 +148,11 @@ if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === launchFile.toL
   if (!command || !prefix || unexpected.length || !/^CLOWDER_CODEX_V2_NODE_REPL_[a-f0-9]{32}_$/u.test(prefix))
     throw new Error('Legacy Node REPL launch scope unavailable');
   const selected = keys.map((key) => [key, process.env[prefix + key]] as const);
+  const binaryDigest = process.env[prefix + 'BINARY_DIGEST'];
   if (
+    !binaryDigest ||
     createHash('sha256').update(JSON.stringify(selected)).digest('hex') !== process.env[prefix + 'DIGEST'] ||
-    !(await isApprovedProgram(command))
+    (await approvedProgram(command))?.binaryDigest !== binaryDigest
   )
     throw new Error('Legacy Node REPL launch authority changed');
   const core = Object.fromEntries(

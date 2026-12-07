@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { verifyDshDesktopStartupPatch } from '../../../../../../../routes/dsh-check-launch.js';
 import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
+import { dshDesktopL0Compatibility } from '../../../../../../../utils/dsh-desktop-launch.js';
 import { verifyDshSecretPatch } from '../../dsh-secret-patch.js';
 
 const DSH_HASHES = {
@@ -17,15 +18,11 @@ const DSH_HASHES = {
   '@deepseek-ai/dsh-acp': 'c08ed51ebe53b7b45ca8f475630afc0271bf4ccb8b53f13b456fe2b4568a61b3',
 } as const;
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
-const DESKTOP_RC5 = 'dsh-desktop-0.2.2-rc.5';
-const DESKTOP_RC5_FILES = {
-  'DeepSeek Harness.exe': '96062a66a78baa8a4e8ddbf16f21057f9719043c37c8de8c05d04fa062d3029a',
-  'resources/app.asar': '5ec8acd9e72b93b6680c953c1be44a729fd3a5170e472e8025690a1713d20f69',
-  'resources/app.asar.unpacked/dsh/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node':
-    '667813a5e3c534472102bd24fda05fce9416565eaf1c49d112b45a81ce76826b',
-  'resources/app.asar.unpacked/dsh/node_modules/node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node':
-    '4da538ba89f15c2a58b7337b32eb6b8252266624d3c1f51989b1d5e7bdaa4bf4',
-} as const;
+type DesktopIsolation = `dsh-desktop-${string}`;
+const desktopNativeFiles = [
+  'resources/app.asar.unpacked/dsh/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
+  'resources/app.asar.unpacked/dsh/node_modules/node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node',
+];
 // The native process loads the exact L0 module shipped by official.agent-dsh.
 const DSH_L0_SERIES_SHA256 = 'ef36907a01a7043354cdd016f7262b6a9c818ff4bb22747af7306944dfa2b656';
 const desktopL0Patch = z.tuple([
@@ -75,21 +72,6 @@ const desktopAcpProfile = z
       .strict(),
   })
   .strict();
-
-function desktopFileHash(path: string) {
-  if (!lstatSync(path).isFile() || realpathSync(path).toLowerCase() !== resolve(path).toLowerCase()) return undefined;
-  const digest = createHash('sha256');
-  const buffer = Buffer.alloc(1024 * 1024);
-  const fd = openSync(path, 'r');
-  try {
-    for (let count = readSync(fd, buffer); count > 0; count = readSync(fd, buffer)) {
-      digest.update(buffer.subarray(0, count));
-    }
-    return digest.digest('hex');
-  } finally {
-    closeSync(fd);
-  }
-}
 
 function noOpPatch(path: string): boolean {
   if (!existsSync(path)) return true;
@@ -142,9 +124,12 @@ function auditedDshDesktop(
   variable: (name: string) => string | undefined,
   env: NodeJS.ProcessEnv,
   explicitRoot: string,
-) {
+): DesktopIsolation | undefined {
   if (basename(command).toLowerCase() !== 'deepseek harness.exe' || !isAbsolute(command)) return undefined;
   const install = dirname(command);
+  const shim = join(install, 'resources/runtime/cli/bin/dsh.cmd');
+  const compatibility = dshDesktopL0Compatibility(shim, ['--profile', 'acp']);
+  if (!compatibility?.supported || !compatibility.desktopVersion) return undefined;
   const scope = join(install, 'resources/app.asar/dsh/node_modules/@deepseek-ai');
   const entry = join(scope, 'dsh-desktop-host/lib/cli.js');
   const [flag, script, profileFlag, profileName, ...overlays] = args;
@@ -198,10 +183,11 @@ function auditedDshDesktop(
     )
       return undefined;
   }
-  return Object.entries(DESKTOP_RC5_FILES).every(
-    ([path, expected]) => desktopFileHash(join(install, path)) === expected,
-  )
-    ? DESKTOP_RC5
+  return desktopNativeFiles.every((file) => {
+    const path = join(install, file);
+    return lstatSync(path).isFile() && realpathSync(path).toLowerCase() === path.toLowerCase();
+  })
+    ? `dsh-desktop-${compatibility.desktopVersion}`
     : undefined;
 }
 
@@ -211,7 +197,7 @@ export function auditedWindowsAcpStartup(
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
   explicitDshRoot?: string,
-): 'dsh-0.2.0-rc.2' | typeof DESKTOP_RC5 | undefined {
+): 'dsh-0.2.0-rc.2' | DesktopIsolation | undefined {
   if (process.platform !== 'win32') return undefined;
   try {
     const variable = (name: string): string | undefined => {

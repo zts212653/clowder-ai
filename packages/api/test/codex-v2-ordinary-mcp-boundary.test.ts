@@ -1,74 +1,30 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  approvedCodexNativeMcpInventory,
-  projectNodeReplMcp,
-} from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-approved-inventory.js';
+import { projectNodeReplMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-approved-inventory.js';
+import { projectLegacyCodexNodeRepl } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.js';
 import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-mcp.js';
 
-test('the measured replacement profile can retain only the separately verified project Node REPL', () => {
-  const reviewed = '93e2234a41e30298f0de2ec495124b2b2ba4ed7b68fd4bde0db7bb2247676314';
-  const replaced = 'b9f0f5a0cbc7b1f2310bde88bdc4431f62e7a9a1e13414038c45bb1593c2ecf5';
-  const node = {
-    name: 'node_repl',
-    digest: 'de6ed57e33adb097d382fee198577ec95e14d0547004d4f2b3e5163f4236d4b2',
-    commandAndArgsOnly: false,
-  };
-  const artifacts = { name: 'magpie-artifacts', digest: 'a'.repeat(64), commandAndArgsOnly: true };
-  const memory = { ...artifacts, name: 'magpie-memory' };
-  const allDisabled = ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'];
-  assert.equal(approvedCodexNativeMcpInventory(replaced), undefined);
-  assert.equal(projectNodeReplMcp(reviewed, true, [node, artifacts]), undefined);
-  for (const definitions of [
-    [node, artifacts],
-    [node, artifacts, memory],
-    [node, { ...memory, digest: 'b'.repeat(64) }],
-  ]) {
-    assert.deepEqual(projectNodeReplMcp(replaced, false, definitions), { inventory: [], disabled: allDisabled });
-    assert.deepEqual(projectNodeReplMcp(replaced, true, definitions), {
-      inventory: approvedCodexNativeMcpInventory(reviewed)?.filter(({ name }) => name === 'node_repl'),
-      disabled: allDisabled.filter((name) => name !== 'node_repl'),
-    });
-  }
-  for (const definitions of [
-    [{ ...node, digest: '0'.repeat(64) }],
-    [node, { ...memory, commandAndArgsOnly: false }],
-    [node, { ...artifacts, name: 'other-mcp' }],
-    [memory],
-  ]) {
-    assert.equal(projectNodeReplMcp(replaced, true, definitions), undefined);
-  }
-});
-
-test('the measured Desktop profile is suppressed and can retain only the verified project Node REPL', () => {
-  const profile = 'd56518d7dfd5d1fe4403059d37afe90ab8957ef03ed566c5a2b636cb90f58959';
-  const node = {
-    name: 'node_repl',
-    digest: 'b551b8a68f0f6abc97c22843328520b505e29fa72a6e6eb6a609df9e2db4e3b0',
-    commandAndArgsOnly: false,
-  };
-  const artifacts = { name: 'magpie-artifacts', digest: 'a'.repeat(64), commandAndArgsOnly: true };
-  const memory = { ...artifacts, name: 'magpie-memory' };
-  const definitions = [node, artifacts, memory];
+test('recognized ambient names stay suppressed, with only the four separately approved Node REPL tools', () => {
+  const node = { name: 'node_repl', commandAndArgsOnly: false, verifiedDesktopNodeRepl: true };
+  const memory = { name: 'magpie-memory', commandAndArgsOnly: true };
   const disabled = ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'];
-
-  assert.equal(approvedCodexNativeMcpInventory(profile), undefined);
-  assert.deepEqual(projectNodeReplMcp(profile, false, definitions), { inventory: [], disabled });
-  assert.deepEqual(projectNodeReplMcp(profile, true, definitions), {
-    inventory: [
-      {
-        name: 'node_repl',
-        toolInventorySha256: 'ccb215e2fc2eb09ea28b7c7d0f1919bbd20c085b1ffdaf30234d1c10ea0d65af',
-      },
-    ],
+  const definitions = [node, memory];
+  assert.deepEqual(projectNodeReplMcp(false, definitions), { inventory: [], disabled });
+  assert.deepEqual(projectNodeReplMcp(true, definitions), {
+    inventory: [{ name: 'node_repl', toolNames: ['js', 'js_add_node_module_dir', 'js_reset', 'turn_ended'] }],
     disabled: disabled.filter((name) => name !== 'node_repl'),
   });
-
-  assert.equal(projectNodeReplMcp('0'.repeat(64), true, definitions), undefined);
-  assert.equal(projectNodeReplMcp(profile, true, [{ ...node, digest: '0'.repeat(64) }]), undefined);
-  assert.equal(projectNodeReplMcp(profile, true, [{ ...node, name: 'codex/node_repl' }]), undefined);
-  assert.equal(projectNodeReplMcp(profile, true, [...definitions, { ...artifacts, name: 'other-mcp' }]), undefined);
-  assert.equal(projectNodeReplMcp(profile, true, [node, { ...memory, commandAndArgsOnly: false }]), undefined);
+  for (const invalid of [
+    [{ ...node, verifiedDesktopNodeRepl: false }],
+    [{ ...node, name: 'codex/node_repl' }],
+    [...definitions, { name: 'other-mcp', commandAndArgsOnly: true }],
+    [node, { ...memory, commandAndArgsOnly: false }],
+  ]) {
+    assert.equal(projectNodeReplMcp(true, invalid), undefined);
+  }
 });
 
 test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
@@ -132,7 +88,7 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
     for (const pipeId of ['840c51a8-2ebb-4b10-947e-6481771da786', '174a4696-4213-42e1-9f4a-62c026173a2d']) {
       writeFileSync(join(codexDir, 'config.toml'), desktopConfig.replace('PIPE_ID', pipeId), 'utf8');
       const projection = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-      const result = projectNodeReplMcp(projection.nativeMcpDefinitionDigest, false, projection.nativeMcpDefinitions);
+      const result = projectNodeReplMcp(false, projection.nativeMcpDefinitions);
       assert.deepEqual(result, {
         inventory: [],
         disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'],
@@ -145,7 +101,7 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
       'utf8',
     );
     const spoofed = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-    assert.equal(projectNodeReplMcp(spoofed.nativeMcpDefinitionDigest, false, spoofed.nativeMcpDefinitions), undefined);
+    assert.equal(projectNodeReplMcp(false, spoofed.nativeMcpDefinitions), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -162,3 +118,51 @@ test('refuses a materialization that needs to hand a private stdio environment o
     ),
   );
 });
+
+test(
+  'an ordinary Node REPL needs a verified executable source even with the exact legacy environment names',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'node-repl-source-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const command = join(root, 'node_repl.exe');
+    await writeFile(command, 'synthetic binary identity');
+    const env = Object.fromEntries(
+      [
+        'BROWSER_USE_AVAILABLE_BACKENDS',
+        'BROWSER_USE_CODEX_APP_BUILD_FLAVOR',
+        'BROWSER_USE_CODEX_APP_VERSION',
+        'BROWSER_USE_TINYSKY_ENABLED',
+        'CODEX_CLI_PATH',
+        'CODEX_HOME',
+        'NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER',
+        'NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME',
+        'NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE',
+        'NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS',
+        'NODE_REPL_NODE_MODULE_DIRS',
+        'NODE_REPL_NODE_PATH',
+        'NODE_REPL_TRUSTED_CODE_PATHS',
+        'NODE_REPL_TRUSTED_SERVICES',
+        'NODE_REPL_UNTRUSTED_ENV_ALLOWLIST',
+        'SKY_CUA_NATIVE_PIPE',
+        'SKY_CUA_NATIVE_PIPE_DIRECTORY',
+      ].map((name) => [name, 'fixture']),
+    );
+    await assert.rejects(
+      projectLegacyCodexNodeRepl(
+        {
+          name: 'node_repl',
+          capabilityId: 'node_repl',
+          source: 'external',
+          enabled: true,
+          legacyCodexDiscovery: true,
+          command,
+          args: [],
+          env,
+        },
+        root,
+      ),
+      /executable is outside its approved source/,
+    );
+  },
+);
