@@ -4,15 +4,15 @@ import { requiresAgyThreadWorkspace } from '../cats/services/agents/invocation/e
 import type { AgentRegistry } from '../cats/services/agents/registry/AgentRegistry.js';
 import { sessionImplementationKey } from '../cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';
-import type { AgentService } from '../cats/services/types.js';
 import { resolveRuntimeMemberSessionRef } from '../plugin/declared/agent-adapter-official-clients.js';
 
-function currentRegisteredContext(service: AgentService, config: CatConfig) {
-  if (!(service instanceof RegisteredSessionAgentService)) return;
-  const context = service.registeredContextIdentity();
-  if (!context || context.provider !== config.clientId) return;
+function currentRegisteredContext(service: RegisteredSessionAgentService, config: CatConfig) {
   const ref = resolveRuntimeMemberSessionRef(config);
-  if (ref && service.implementationKey === sessionImplementationKey(ref)) return context;
+  if (!ref || service.implementationKey !== sessionImplementationKey(ref)) return;
+  const capability = service.contextCapability?.();
+  if (capability) return capability;
+  const context = service.registeredContextIdentity();
+  if (context?.provider === config.clientId) return context;
 }
 
 /** Reads the registered implementation, not a cat-name/provider guess. Never starts a model. */
@@ -25,7 +25,10 @@ export function createMemoryClerkEligibility(deps: {
       const config = deps.getConfig(catId);
       if (!config || !deps.agentRegistry.has(catId)) return false;
       const service = deps.agentRegistry.get(catId);
-      const context = service.contextCapability?.() ?? currentRegisteredContext(service, config);
+      const context =
+        service instanceof RegisteredSessionAgentService
+          ? currentRegisteredContext(service, config)
+          : service.contextCapability?.();
       if (
         !context?.provider ||
         !context.carrier ||

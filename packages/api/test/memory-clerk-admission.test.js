@@ -34,13 +34,13 @@ function fixture() {
 }
 
 describe('memory clerk execution admission', () => {
-  for (const [pluginId, contributionId, carrier, expected] of [
-    ['official.agent-codex', 'codex', 'cli', true],
-    ['official.agent-codex', 'codex-app-server', 'app_server', true],
-    ['official.agent-claude-code', 'claude-code', 'cli', true],
-    ['official.agent-claude-code', 'claude-sdk', 'sdk', true],
-    ['official.agent-agy', 'agy', 'cli', false],
-    ['official.agent-agy', 'agy', 'acp', false],
+  for (const [pluginId, contributionId, carrier, replacementCarrier, expected] of [
+    ['official.agent-codex', 'codex', 'cli', 'app_server', true],
+    ['official.agent-codex', 'codex-app-server', 'app_server', 'cli', true],
+    ['official.agent-claude-code', 'claude-code', 'cli', 'sdk', true],
+    ['official.agent-claude-code', 'claude-sdk', 'sdk', 'cli', true],
+    ['official.agent-agy', 'agy', 'cli', 'acp', false],
+    ['official.agent-agy', 'agy', 'acp', 'cli', false],
   ]) {
     it(`qualifies the current official registration for ${contributionId}/${carrier} without launching it`, async () => {
       const { manifest, producer } = BUNDLED_AGENT_DEFINITIONS.find(({ manifest }) => manifest.pluginId === pluginId);
@@ -100,9 +100,16 @@ describe('memory clerk execution admission', () => {
       const config = { id: catId, clientId: declaration.clientId, carrier };
       f.configs.set(catId, config);
       f.registry.register(catId, service);
-      assert.equal(service.contextCapability?.(), undefined, 'do not infer context telemetry from a registration');
+      const context = service.contextCapability?.();
+      if (contributionId === 'codex' && carrier === 'cli') {
+        assert.equal(context?.provider, 'openai');
+        assert.equal(context?.carrier, 'exec_json');
+        assert.equal(context?.authoritativeUsage, true);
+      } else {
+        assert.equal(context, undefined, 'do not infer context telemetry from a registration');
+      }
       assert.equal(f.eligible(catId), expected);
-      f.configs.set(catId, { ...config, carrier: carrier === 'cli' ? 'sdk' : 'cli' });
+      f.configs.set(catId, { ...config, carrier: replacementCarrier });
       assert.equal(f.eligible(catId), false, 'do not act with a stale role binding');
       f.configs.set(catId, config);
       lifetime.abort();
