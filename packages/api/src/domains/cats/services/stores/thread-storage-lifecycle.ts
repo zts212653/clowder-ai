@@ -3,11 +3,6 @@ import { z } from 'zod';
 import type { ManagedTranscriptTrash } from './managed-transcript-trash.js';
 import { DEFAULT_THREAD_ID, type IThreadStore, type Thread } from './ports/ThreadStore.js';
 
-function isStorageSystemThread(thread: Thread) {
-  // New Hosts normalize v1 Hub records to systemKind. Older Runtime builds still return the field.
-  return Boolean(thread.systemKind || ('connectorHubState' in thread && thread.connectorHubState));
-}
-
 const threadId = z.string().min(1).max(200);
 const identity = z.string().uuid();
 const intent = z.enum(['archive', 'unarchive', 'trash', 'restore']);
@@ -91,7 +86,7 @@ export function createThreadStorageLifecycle(
     if (action.action === 'list-trash') {
       const retained = await threads.listDeleted(scope.owner);
       await scope.assertCurrent();
-      const owned = retained.filter((thread) => thread.createdBy === scope.owner && !isStorageSystemThread(thread));
+      const owned = retained.filter((thread) => thread.createdBy === scope.owner && !thread.systemKind);
       const offset = action.offset ?? 0;
       const end = offset + 50;
       return {
@@ -134,7 +129,7 @@ export function createThreadStorageLifecycle(
 
   async function prepare(action: Extract<Action, { action: 'plan' }>, scope: Scope) {
     const thread = await threads.get(action.threadId);
-    if (!thread || thread.id === DEFAULT_THREAD_ID || thread.createdBy !== scope.owner || isStorageSystemThread(thread))
+    if (!thread || thread.id === DEFAULT_THREAD_ID || thread.createdBy !== scope.owner || thread.systemKind)
       return { reason: 'thread-unavailable' };
     const moves = action.intent === 'trash' || action.intent === 'restore';
     if (moves && !recycle) return { reason: 'lifecycle-unavailable' };
@@ -234,7 +229,7 @@ export function createThreadStorageLifecycle(
         thread.id === DEFAULT_THREAD_ID ||
         thread.createdBy !== scope.owner ||
         (!moves && thread.deletedAt) ||
-        isStorageSystemThread(thread)
+        thread.systemKind
       )
         return { reason: 'thread-unavailable' };
       const old = thread.threadMetadata?.storageArchive;

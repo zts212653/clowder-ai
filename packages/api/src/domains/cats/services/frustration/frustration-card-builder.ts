@@ -5,7 +5,7 @@
  * following the F128 propose-thread pattern.
  */
 
-import type { FrustrationIssue, RichCardBlock, RichInteractiveBlock } from '@cat-cafe/shared';
+import type { FrustrationIssue, RichCardBlock } from '@cat-cafe/shared';
 
 // ── Field builders (extracted to reduce main function complexity) ──
 
@@ -110,46 +110,5 @@ export function buildFrustrationIssueCard(issue: FrustrationIssue): RichCardBloc
     fields: buildSignalFields(issue),
     // signalType 透传给前端选 icon：user_report → megaphone，其余 → search。
     meta: { kind: 'frustration_auto_issue', issueId: issue.issueId, signalType: issue.signalType },
-  };
-}
-
-/**
- * Build the interactive block for confirm/skip actions.
- * Uses OptionAction callbacks to directly call API endpoints.
- */
-export function buildFrustrationIssueInteractive(issue: FrustrationIssue): RichInteractiveBlock {
-  return {
-    id: `frustration-action-${issue.issueId}`,
-    kind: 'interactive',
-    v: 1,
-    interactiveType: 'confirm',
-    title: '要记录这个问题吗？',
-    description: '确认后会保存到本地反馈池，供猫猫优先处理。跳过则不会保存。',
-    options: [
-      {
-        id: 'confirm',
-        label: '确认记录',
-        icon: 'check',
-        description: '保存问题报告',
-        customInput: true,
-        customInputPlaceholder: '补充描述（可选）',
-        action: {
-          type: 'callback',
-          endpoint: `/api/frustration-issues/${issue.issueId}/confirm`,
-          payload: { issueId: issue.issueId },
-        },
-      },
-      {
-        id: 'skip',
-        label: '跳过',
-        icon: 'x',
-        description: '不需要报告',
-        action: {
-          type: 'callback',
-          endpoint: `/api/frustration-issues/${issue.issueId}/skip`,
-          payload: { issueId: issue.issueId },
-        },
-      },
-    ],
   };
 }
