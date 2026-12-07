@@ -197,4 +197,123 @@ describe('F308 public-test shard runner', () => {
     assert.equal(categorizePublicTestFailure({ exitCode: 1, output: 'heap out of memory' }), 'resource_exhaustion');
     assert.equal(categorizePublicTestFailure({ exitCode: 1, output: 'plain assertion' }), 'test_failure');
   });
+
+  it('runs distributable files concurrently while keeping report order deterministic', async () => {
+    const threeFilePlan = structuredClone(plan);
+    threeFilePlan.distributableShards[0].files = [
+      'test/pure-alpha.test.js',
+      'test/pure-beta.test.js',
+      'test/serial-redis.test.js',
+    ];
+    threeFilePlan.distributableShards[1].files = [];
+    threeFilePlan.distributableShards[2].files = [];
+    threeFilePlan.assignments['test/pure-beta.test.js'].lane = 'distributable-1';
+    threeFilePlan.assignments['test/serial-redis.test.js'].lane = 'distributable-1';
+    const unsigned = { ...threeFilePlan };
+    delete unsigned.planFingerprint;
+    threeFilePlan.planFingerprint = createHash('sha256')
+      .update(JSON.stringify(stable(unsigned)))
+      .digest('hex');
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const report = await runPublicTestLane({
+      plan: threeFilePlan,
+      lane: 'distributable-1',
+      packageRoot: process.cwd(),
+      manifest,
+      isolationProbe: verifiedBoundaryProbe,
+      resolveProvenance,
+      concurrency: 3,
+      executeFile: async ({ file }) => {
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, file.includes('alpha') ? 25 : 5));
+        inFlight -= 1;
+        return {
+          file,
+          status: 'passed',
+          exitCode: 0,
+          signal: null,
+          durationMs: 5,
+          startedAt: '2026-08-27T00:00:00.000Z',
+          finishedAt: '2026-08-27T00:00:00.005Z',
+          outputHash: 'a'.repeat(64),
+          failureCategory: 'passed',
+        };
+      },
+    });
+
+    assert.ok(peakInFlight > 1, `expected concurrent execution, observed peak=${peakInFlight}`);
+    assert.deepEqual(
+      report.files.map((entry) => entry.file),
+      ['test/pure-alpha.test.js', 'test/pure-beta.test.js', 'test/serial-redis.test.js'],
+    );
+    assert.equal(report.status, 'succeeded');
+  });
+
+  it('stops dispatching queued files after a hard failure under concurrency', async () => {
+    const threeFilePlan = structuredClone(plan);
+    threeFilePlan.distributableShards[0].files = [
+      'test/pure-alpha.test.js',
+      'test/pure-beta.test.js',
+      'test/serial-redis.test.js',
+    ];
+    threeFilePlan.distributableShards[1].files = [];
+    threeFilePlan.distributableShards[2].files = [];
+    threeFilePlan.assignments['test/pure-beta.test.js'].lane = 'distributable-1';
+    threeFilePlan.assignments['test/serial-redis.test.js'].lane = 'distributable-1';
+    const unsigned = { ...threeFilePlan };
+    delete unsigned.planFingerprint;
+    threeFilePlan.planFingerprint = createHash('sha256')
+      .update(JSON.stringify(stable(unsigned)))
+      .digest('hex');
+
+    const started = [];
+    const report = await runPublicTestLane({
+      plan: threeFilePlan,
+      lane: 'distributable-1',
+      packageRoot: process.cwd(),
+      manifest,
+      isolationProbe: verifiedBoundaryProbe,
+      resolveProvenance,
+      concurrency: 2,
+      executeFile: async ({ file }) => {
+        started.push(file);
+        const failed = file === 'test/pure-alpha.test.js';
+        if (!failed) await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+        return {
+          file,
+          status: failed ? 'failed' : 'passed',
+          exitCode: failed ? 1 : 0,
+          signal: null,
+          durationMs: 5,
+          startedAt: '2026-08-27T00:00:00.000Z',
+          finishedAt: '2026-08-27T00:00:00.005Z',
+          outputHash: 'c'.repeat(64),
+          failureCategory: failed ? 'test_failure' : 'passed',
+        };
+      },
+    });
+
+    assert.deepEqual(started, ['test/pure-alpha.test.js', 'test/pure-beta.test.js']);
+    assert.equal(report.status, 'failed');
+    assert.equal(report.firstHardFailure.code, 'test_failure');
+    assert.equal(report.firstHardFailure.message, 'test/pure-alpha.test.js failed');
+  });
+
+  it('rejects concurrency above 1 on the shared-resource lane', async () => {
+    await assert.rejects(
+      runPublicTestLane({
+        plan,
+        lane: 'serial-shared',
+        packageRoot: process.cwd(),
+        manifest,
+        isolationProbe: verifiedBoundaryProbe,
+        resolveProvenance,
+        concurrency: 2,
+      }),
+      /shared-resource lane must run serially/,
+    );
+  });
 });
