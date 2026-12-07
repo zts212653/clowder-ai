@@ -7,6 +7,7 @@ import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import './helpers/setup-cat-registry.js';
+import { RETIRED_HOST_MCP_SPLIT_ID } from '@cat-cafe/mcp-server/dist/mcp-launch-contract.js';
 import {
   bootstrapCapabilities,
   buildCatCafeMcpDescriptor,
@@ -798,8 +799,8 @@ describe('bootstrapCapabilities', () => {
     });
 
     assert.equal(config.version, 2);
-    // F193/F195/F207 split-only — 6 split servers (collab/memory/signals/limb/audio/finance) + filesystem.
-    assert.equal(config.capabilities.length, 7);
+    // F193/F195 split-only — 5 split servers (collab/memory/signals/limb/audio) + filesystem.
+    assert.equal(config.capabilities.length, 6);
 
     // F193 Phase C: NO all-in-one main server in fresh installs
     const catCafeMain = config.capabilities.find((c) => c.id === 'cat-cafe');
@@ -829,11 +830,6 @@ describe('bootstrapCapabilities', () => {
     assert.equal(catCafeAudio.source, 'cat-cafe');
     assert.equal(catCafeAudio.enabled, true);
 
-    const catCafeFinance = config.capabilities.find((c) => c.id === 'cat-cafe-finance');
-    assert.ok(catCafeFinance, 'F207 Phase B0: bootstrap must include cat-cafe-finance');
-    assert.equal(catCafeFinance.source, 'cat-cafe');
-    assert.equal(catCafeFinance.enabled, true);
-
     const fs = config.capabilities.find((c) => c.id === 'filesystem');
     assert.ok(fs);
     assert.equal(fs.source, 'external');
@@ -841,7 +837,7 @@ describe('bootstrapCapabilities', () => {
     // Also persisted to disk
     const persisted = await readCapabilitiesConfig(dir);
     assert.ok(persisted);
-    assert.equal(persisted.capabilities.length, 7);
+    assert.equal(persisted.capabilities.length, 6);
   });
 
   it('does not rediscover a retired GitHub MCP from existing harness config', async () => {
@@ -923,7 +919,6 @@ describe('bootstrapCapabilities', () => {
     assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-signals'));
     assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-limb'));
     assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-audio'));
-    assert.ok(config.capabilities.find((c) => c.id === 'cat-cafe-finance'));
   });
 
   it('uses catCafeRepoRoot for cat-cafe MCP descriptor when provided', async () => {
@@ -943,14 +938,7 @@ describe('bootstrapCapabilities', () => {
       );
 
       // F193 Phase C: split-only — no legacy 'cat-cafe' all-in-one
-      const allIds = [
-        'cat-cafe-collab',
-        'cat-cafe-memory',
-        'cat-cafe-signals',
-        'cat-cafe-limb',
-        'cat-cafe-audio',
-        'cat-cafe-finance',
-      ];
+      const allIds = ['cat-cafe-collab', 'cat-cafe-memory', 'cat-cafe-signals', 'cat-cafe-limb', 'cat-cafe-audio'];
       for (const id of allIds) {
         const cap = config.capabilities.find((c) => c.id === id);
         assert.ok(cap, `${id} should exist after bootstrap`);
@@ -1143,8 +1131,8 @@ describe('migrateResolverBackedCapabilities', () => {
 
 // ────────── ensureCatCafeMainServer (F193 Phase C — semantic flip from F145) ──────────
 // Old (F145): when splits present but main absent → add main (limb tools were piggybacked).
-// New (F193/F207): split-only — when splits present, REMOVE legacy main if any AND
-// ensure supplemental splits are present (limb + finance).
+// New (F193/F195): split-only — when splits present, REMOVE legacy main if any AND
+// ensure supplemental splits are present (limb + audio).
 
 describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
   it('removes legacy all-in-one cat-cafe + adds supplemental splits when 3-split install', () => {
@@ -1196,12 +1184,6 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
     assert.equal(audio.type, 'mcp');
     assert.equal(audio.source, 'cat-cafe');
     assert.ok(audio.mcpServer?.args[0].includes('audio.js'));
-
-    const finance = result.config.capabilities.find((c) => c.id === 'cat-cafe-finance');
-    assert.ok(finance, 'F207 Phase B0: cat-cafe-finance must be added');
-    assert.equal(finance.type, 'mcp');
-    assert.equal(finance.source, 'cat-cafe');
-    assert.ok(finance.mcpServer?.args[0].includes('finance.js'));
   });
 
   it('adds supplemental splits when no all-in-one is present (3-split install without main)', () => {
@@ -1236,12 +1218,9 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
 
     const audio = result.config.capabilities.find((c) => c.id === 'cat-cafe-audio');
     assert.ok(audio, 'F195: cat-cafe-audio must be added to 3-split install');
-
-    const finance = result.config.capabilities.find((c) => c.id === 'cat-cafe-finance');
-    assert.ok(finance, 'F207 Phase B0: cat-cafe-finance must be added to 3-split install');
   });
 
-  it('removes legacy main and adds finance when pre-F207 4-split is present', () => {
+  it('removes legacy main and adds audio when 4-split is present', () => {
     const config = makeConfig([
       {
         id: 'cat-cafe',
@@ -1288,7 +1267,6 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
     );
     assert.ok(result.config.capabilities.find((c) => c.id === 'cat-cafe-limb'));
     assert.ok(result.config.capabilities.find((c) => c.id === 'cat-cafe-audio'));
-    assert.ok(result.config.capabilities.find((c) => c.id === 'cat-cafe-finance'));
   });
 
   // Cloud review P2 (PR #1605): partial split set must NOT trigger migration
@@ -1388,17 +1366,9 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
     assert.equal(audio.blockedCats, undefined, 'no cats blocked');
     assert.deepEqual(audio.mcpServer?.env, { CAT_CAFE_LIMB_TOKEN: 'legacy-token' });
     assert.equal(audio.mcpServer?.workingDir, '/legacy-dir');
-
-    const finance = result.config.capabilities.find((c) => c.id === 'cat-cafe-finance');
-    assert.ok(finance, 'finance must be added');
-    assert.equal(finance.enabled, false, 'finance must inherit DISABLED from legacy cat-cafe');
-    assert.equal(finance.overrides, undefined, 'overrides converted during migration');
-    assert.equal(finance.blockedCats, undefined, 'no cats blocked');
-    assert.deepEqual(finance.mcpServer?.env, { CAT_CAFE_LIMB_TOKEN: 'legacy-token' });
-    assert.equal(finance.mcpServer?.workingDir, '/legacy-dir');
   });
 
-  it('no-op when 6-split is already canonical (no main, all 6 splits present)', () => {
+  it('no-op when 5-split is already canonical (no main, all 5 splits present)', () => {
     // R5 P3: ensure fixture actually exercises canonical split path,
     // not the partial-split early return.
     const config = makeConfig([
@@ -1437,19 +1407,12 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
         source: 'cat-cafe',
         mcpServer: { command: 'node', args: ['audio.js'] },
       },
-      {
-        id: 'cat-cafe-finance',
-        type: 'mcp',
-        enabled: true,
-        source: 'cat-cafe',
-        mcpServer: { command: 'node', args: ['finance.js'] },
-      },
     ]);
 
     const result = ensureCatCafeMainServer(config, { projectRoot: '/repo' });
     assert.equal(result.migrated, false);
     // Sanity check: no entries removed/added in canonical state
-    assert.equal(result.config.capabilities.length, 6);
+    assert.equal(result.config.capabilities.length, 5);
   });
 
   // Cloud round 4 P1 (PR #1605): if external cat-cafe-limb blocks managed
@@ -1552,7 +1515,7 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
   // Cloud round 3 P2 (PR #1605): never create duplicate `cat-cafe-limb` ID,
   // even if existing one is external. ID-collision in capabilities.json breaks
   // downstream resolvers that key by id alone.
-  it('does not duplicate cat-cafe-limb when that id exists, while still adding missing finance', () => {
+  it('does not duplicate cat-cafe-limb when that id exists, while still adding missing audio', () => {
     const config = makeConfig([
       {
         id: 'cat-cafe-collab',
@@ -1590,10 +1553,10 @@ describe('ensureCatCafeMainServer (F193 Phase C semantics)', () => {
     const limbEntries = result.config.capabilities.filter((c) => c.id === 'cat-cafe-limb');
     assert.equal(limbEntries.length, 1, 'must not duplicate cat-cafe-limb id');
     assert.equal(limbEntries[0].source, 'external', 'existing external entry preserved as-is');
-    const financeEntries = result.config.capabilities.filter((c) => c.id === 'cat-cafe-finance');
-    assert.equal(financeEntries.length, 1, 'must add missing cat-cafe-finance split');
-    assert.equal(financeEntries[0].source, 'cat-cafe');
-    assert.equal(result.migrated, true, 'migration should still add finance when limb id is already taken');
+    const audioEntries = result.config.capabilities.filter((c) => c.id === 'cat-cafe-audio');
+    assert.equal(audioEntries.length, 1, 'must add missing cat-cafe-audio split');
+    assert.equal(audioEntries[0].source, 'cat-cafe');
+    assert.equal(result.migrated, true, 'migration should still add audio when limb id is already taken');
   });
 
   // Cloud round 2 P2 (PR #1605): only managed cat-cafe servers count as splits
@@ -2658,6 +2621,26 @@ describe('reconcileMcpRuntimeConfig', () => {
 // ────────── healCatCafeMcpTopology shared chain (cloud round 7 P1) ──────────
 
 describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
+  it('suppresses a former external Host entry at invocation while preserving a fork with the retired id', async () => {
+    const { resolveRuntimeAssetRoot } = await import('../dist/utils/monorepo-root.js');
+    const entrypoint = join('packages/mcp-server/dist', RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length) + '.js');
+    const external = {
+      id: RETIRED_HOST_MCP_SPLIT_ID,
+      type: 'mcp',
+      source: 'external',
+      enabled: true,
+      mcpServer: { command: 'node', args: [join(resolveRuntimeAssetRoot(), entrypoint)] },
+    };
+    const config = makeConfig([external]);
+    assert.deepEqual(resolveServersForCat(config, 'codex'), []);
+    assert.deepEqual(config.capabilities, [external]);
+    const fork = { ...external, mcpServer: { command: 'node', args: [join(tmpdir(), 'fork', entrypoint)] } };
+    assert.deepEqual(
+      resolveServersForCat(makeConfig([fork]), 'codex').map((server) => server.args),
+      [fork.mcpServer.args],
+    );
+  });
+
   it('removes retired GitHub MCP capabilities from persisted topology', () => {
     const config = makeConfig([
       {
@@ -2711,7 +2694,7 @@ describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
       'cat-cafe-memory',
       'cat-cafe-signals',
       'cat-cafe-limb',
-      'cat-cafe-finance',
+      'cat-cafe-audio',
     ];
     for (const splitId of expectedSplits) {
       const split = result.config.capabilities.find((c) => c.id === splitId && c.source === 'cat-cafe');
@@ -2723,7 +2706,42 @@ describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
     }
   });
 
-  it('canonical 6-split + no main is a no-op', () => {
+  it('drops a retired Host split before healing or resolving while preserving external and plugin entries', () => {
+    const staleSplit = {
+      id: RETIRED_HOST_MCP_SPLIT_ID,
+      type: 'mcp',
+      enabled: false,
+      source: 'cat-cafe',
+      mcpServer: {
+        command: 'node',
+        args: [`/old/packages/mcp-server/dist/${RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length)}.js`],
+      },
+    };
+    const external = {
+      ...staleSplit,
+      id: 'cat-cafe-custom-fixture',
+      source: 'external',
+      mcpServer: { command: 'node', args: ['/fork/packages/mcp-server/dist/custom-fixture.js'] },
+    };
+    const plugin = {
+      ...staleSplit,
+      id: 'cat-cafe-plugin-fixture',
+      pluginId: 'fixture',
+      mcpServer: { command: 'node', args: ['/plugin/packages/mcp-server/dist/plugin-fixture.js'] },
+    };
+    const config = makeConfig([staleSplit, external, plugin]);
+    assert.ok(!resolveServersForCat(config, 'codex').some((server) => server.name === staleSplit.id));
+    const result = healCatCafeMcpTopology(config, { catCafeRepoRoot: '/healed-root' });
+    assert.equal(result.migrated, true);
+    assert.ok(!result.config.capabilities.some((entry) => entry.id === staleSplit.id));
+    assert.deepEqual(
+      result.config.capabilities.filter((entry) => [external.id, plugin.id].includes(entry.id)),
+      [external, plugin],
+    );
+    assert.ok(resolveServersForCat(result.config, 'codex').some((server) => server.name === 'cat-cafe-collab'));
+  });
+
+  it('canonical 5-split + no main is a no-op', () => {
     const config = makeConfig([
       {
         id: 'cat-cafe-collab',
@@ -2760,18 +2778,11 @@ describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
         source: 'cat-cafe',
         mcpServer: { command: 'node', args: ['/root/packages/mcp-server/dist/audio.js'] },
       },
-      {
-        id: 'cat-cafe-finance',
-        type: 'mcp',
-        enabled: true,
-        source: 'cat-cafe',
-        mcpServer: { command: 'node', args: ['/root/packages/mcp-server/dist/finance.js'] },
-      },
     ]);
 
     const result = healCatCafeMcpTopology(config, { catCafeRepoRoot: '/root' });
-    assert.equal(result.migrated, false, 'canonical 6-split must be no-op');
-    assert.equal(result.config.capabilities.length, 6);
+    assert.equal(result.migrated, false, 'canonical 5-split must be no-op');
+    assert.equal(result.config.capabilities.length, 5);
   });
 
   it('realigns legacy process.execPath commands to portable node', () => {
@@ -2810,13 +2821,6 @@ describe('healCatCafeMcpTopology (F193 Phase C shared migration chain)', () => {
         enabled: true,
         source: 'cat-cafe',
         mcpServer: { command: process.execPath, args: ['/root/packages/mcp-server/dist/audio.js'] },
-      },
-      {
-        id: 'cat-cafe-finance',
-        type: 'mcp',
-        enabled: true,
-        source: 'cat-cafe',
-        mcpServer: { command: process.execPath, args: ['/root/packages/mcp-server/dist/finance.js'] },
       },
     ]);
 
@@ -2981,13 +2985,19 @@ describe('orchestrate', () => {
 
     // Should use pre-seeded config, not bootstrap fresh.
     // #1049: healCatCafeMcpTopology now restores missing managed MCPs,
-    // so the config will contain the original custom entry PLUS 6 managed splits.
+    // so the config will contain the original custom entry and the five managed splits.
     const customEntry = config.capabilities.find((c) => c.id === 'custom');
     assert.ok(customEntry, 'pre-seeded custom entry should be preserved');
     assert.equal(customEntry.source, 'external');
     // Managed splits are self-healed into the config
     const managedIds = config.capabilities.filter((c) => c.source === 'cat-cafe').map((c) => c.id);
-    assert.ok(managedIds.length >= 6, 'managed splits should be restored');
+    assert.deepEqual(managedIds.sort(), [
+      'cat-cafe-audio',
+      'cat-cafe-collab',
+      'cat-cafe-limb',
+      'cat-cafe-memory',
+      'cat-cafe-signals',
+    ]);
   });
 
   it('migrates existing pencil paths to resolver-backed capabilities on subsequent runs', async () => {

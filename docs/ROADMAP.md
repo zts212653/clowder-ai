@@ -28,7 +28,6 @@ created: 2026-02-26
 | F088 | Multi-Platform Chat Gateway — Telegram reliability follow-up | in-progress | Ragdoll | community [#524](https://github.com/zts212653/clowder-ai/issues/524) [#641](https://github.com/zts212653/clowder-ai/pull/641) [#642](https://github.com/zts212653/clowder-ai/pull/642) | [F088](features/F088-multi-platform-chat-gateway.md) |
 | F089 | Hub Terminal & tmux Integration — 浏览器终端 + 猫猫可观测性 | in-progress | Ragdoll | internal | [F089](features/F089-hub-terminal-tmux.md) |
 | F090 | Pixel Cat Brawl — 旧主仓实现已退役（PR #5731）；玩法愿望保留，未来按 F202 插件重设计 | legacy-implementation-retired | Ragdoll | internal | [F090](features/F090-pixel-cat-brawl.md) |
-| F093 | Cats & U 陪伴式共创世界引擎 — 万物有灵 | spec | Ragdoll | internal | [F093](features/F093-cats-and-u-world-engine.md) |
 | F100 | Self-Evolution — 猫猫自我进化机制（行为层 + 知识对象化） | in-progress | Ragdoll | internal | [F100](features/F100-self-evolution.md) · Development Episode Harness 收敛 (internal) |
 | F101 | Mode v2 — 旧引擎/狼人杀主仓实现已退役（PR #5731）；历史与隐私保留，玩法愿望转 F202 插件方向 | legacy-implementation-retired | Ragdoll | internal | [F101](features/F101-mode-v2-game-engine.md) |
 | F104 | 本地全感知升级 — Qwen Omni + VL MoE 替换管道 | spec | Ragdoll | internal | [F104](features/F104-local-omni-perception.md) |
@@ -39,7 +38,6 @@ created: 2026-02-26
 | F124 | Apple Ecosystem × Clowder AI 语音交互系统 — iOS/watchOS/AirPods | spec | Ragdoll | internal | [F124](features/F124-apple-ecosystem-voice-interaction.md) |
 | F126 | 四肢控制面 — Clowder AI Limb Control Plane | in-progress | Ragdoll | internal | [F126](features/F126-limb-control-plane.md) |
 | F128 | Cat-Proposed Thread Creation — 猫猫提议创建 Thread | in-progress | 三猫 | community [#82](https://github.com/zts212653/clowder-ai/issues/82) [#85](https://github.com/zts212653/clowder-ai/pull/85) | [F128](features/F128-cat-create-thread.md) |
-| F129 | Pack System — Multi-Agent 共创世界的 Mod 生态 | in-progress | Ragdoll | internal | [F129](features/F129-pack-system-multi-agent-mod.md) |
 | F138 | Clowder AI Video Studio — AI 视频制作管线 | spec | 金渐层 | internal | [F138](features/F138-video-studio.md) |
 | F143 | Hostable Agent Runtime — 统一宿主抽象 | spec | Ragdoll | internal | [F143](features/F143-hostable-agent-runtime.md) |
 | F147 | i18n — Hub 界面中英文切换 | idea | 待定 | internal | — |
@@ -128,3 +126,9 @@ created: 2026-02-26
 | F335 | 守望猫｜一只猫值岗，每条被守望的线每轮结束后替大家想到没想到的事：一句给猫、一键提议给人、可逆小事先做好由桌面猫带来；不拦主工作、不设每天上限、默认全开 | spec / 2026-11-02 立项（You 653）；判断稿 v4.4 + 架构稿 v1.1 + 30 天负荷实测已出；下一步 Design Gate：Ragdoll Opus 北极星稿（旅程 + 调节器 UI）、小星星架构稿、You 拍 GT 两句；Blocked by F332「按事情回看」 | Ragdoll (@fable-5) 判断席 · 架构 小星星 (@codex-astra) · 北极星 Ragdoll (@opus55) | internal（You 2026-11-02 `private-source-id`） | [F335](features/F335-watcher-cat.md) · 判断稿 (internal) · 架构稿 (internal) |
 | F337 | 停止原因感知：根据电源日志识别睡眠中断，保持人工取消边界与受限接续 | in-progress | Maintainers | internal | [F337](features/F337-stop-reason-awareness.md) |
 | F338 | 会话缓存冷热与可选延长保留：派活前查看目标会话的缓存观测与未知原因 | in-progress / 已交付会话冷热观测；延长保留开关、续约及节省效果仍待验证，尚未启用 | Maintainers | community [#2015](https://github.com/zts212653/clowder-ai/issues/2015) | [F338](features/F338-session-cache-warmth.md) |
+
+## 已退役的 Host 功能
+
+- [F075 猫猫排行榜](features/F075-cat-leaderboard.md)
+- [F093 共创世界引擎](features/F093-cats-and-u-world-engine.md)
+- [F129 Cat Pack 系统](features/F129-pack-system-multi-agent-mod.md)

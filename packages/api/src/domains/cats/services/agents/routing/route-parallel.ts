@@ -56,7 +56,6 @@ import { assembleContext } from '../../context/ContextAssembler.js';
 import {
   buildInvocationContext,
   buildStaticIdentity,
-  buildStaticIdentityPackOnly,
   type InvocationContext,
 } from '../../context/SystemPromptBuilder.js';
 import { mayDeleteDraft } from '../../freshness/FreshnessDraftCustody.js';
@@ -621,12 +620,6 @@ async function* routeParallelPrepared(
       // lose identity/家规 entirely (云端 Codex P1-cloud-1, 2026-05-16).
       // mcpAvailable still gates the per-message HTTP callback fallback.
       const mcpAvailable = (catConfig?.mcpSupport ?? false) && !!mcpServerPath;
-      // F129: Load active pack blocks (best-effort)
-      let packBlocks: import('@cat-cafe/shared').CompiledPackBlocks | null = null;
-      if (deps.packStore) {
-        const { getActivePackBlocks } = await import('../../../../packs/getActivePackBlocks.js');
-        packBlocks = await getActivePackBlocks(deps.packStore);
-      }
       let service: AgentService;
       try {
         if (servicePreparationErrors.has(catId)) throw servicePreparationErrors.get(catId);
@@ -679,9 +672,7 @@ async function* routeParallelPrepared(
       const hasNativeL0 = service.injectsL0Natively?.() ?? false;
       // Staging is injected in invoke-single-cat independently of staticIdentity
       // (Cloud R2 P1 #2237 L1099). See route-serial.ts for the architecture rationale.
-      const staticIdentity = hasNativeL0
-        ? buildStaticIdentityPackOnly(catId, { packBlocks })
-        : buildStaticIdentity(catId, { mcpAvailable, packBlocks });
+      const staticIdentity = hasNativeL0 ? '' : buildStaticIdentity(catId, { mcpAvailable });
       // F041: inject HTTP callback only when MCP is NOT actually available (fallback)
       const mcpInstructions = needsMcpInjection(mcpAvailable, catConfig?.clientId)
         ? buildMcpCallbackInstructions({

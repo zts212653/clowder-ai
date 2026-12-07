@@ -23,7 +23,6 @@ afterEach(cleanup);
 const ui = () => ({
   opsView: 'brake',
   obsV: 'overview',
-  lbRange: 'all',
   toolCat: '',
   toolType: '',
   toolRange: 7,

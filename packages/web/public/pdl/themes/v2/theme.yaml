@@ -1399,44 +1399,6 @@ pdl:
                 num: true
             sep: ""
         - control: []
-    ops.rank:
-      layout: two
-      lead:
-        - text: "@rank"
-          variant: meta
-          num: true
-        - who: "@catId"
-          form: avatar
-          size: m
-      title:
-        - who: "@catId"
-          form: title
-      cols:
-        - w: auto
-          v:
-            parts:
-              - text:
-                  of: "@kind"
-                  map:
-                    mentions:
-                      t: workbench.quota.invocationCount
-                      args:
-                        - "@count"
-                        - "@maxStreak"
-                    chatty:
-                      t: workbench.leaderboardCount.chatty
-                      args:
-                        - "@count"
-                        - "@maxStreak"
-                    streak:
-                      t: workbench.leaderboardCount.streak
-                      args:
-                        - "@count"
-                        - "@maxStreak"
-                    _: "@kind"
-                variant: meta
-            sep: ""
-        - control: []
     ops.authCount:
       layout: two
       title:
@@ -10835,8 +10797,6 @@ pdl:
         tabs:
           - v: quota
             label: t:v2f.copy.w849
-          - v: lb
-            label: t:v2f.copy.w850
           - v: obs
             label: t:v2f.copy.w851
           - v: daemon
@@ -11549,11 +11509,6 @@ pdl:
                 - keys: ⌘1 / ⌘2 / ⌘3 / ⌘4
                   description: t:v2f.copy.w901
                   context: t:v2f.copy.w902
-          - type: component
-            use: v2OpsLeaderboard
-            when: $.lb
-            props:
-              data: $.lb
           - type: component
             use: v2OpsRuntime
             when: $.rt.filter

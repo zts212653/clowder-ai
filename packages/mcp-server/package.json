@@ -15,7 +15,6 @@
     "test": "pnpm run build && node --import ./test/helpers/isolate-callback-outbox.mjs --import tsx --test test/*.test.js test/*.test.ts"
   },
   "dependencies": {
-    "@cat-cafe/finance": "workspace:*",
     "@cat-cafe/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "yaml": "^2.8.1",

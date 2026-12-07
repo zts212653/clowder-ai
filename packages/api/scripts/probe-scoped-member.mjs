@@ -294,7 +294,7 @@ try {
   assert.equal(response.status, 200);
   const credentials = await response.json();
   const client = new PlaygroundClient({ base: worldBase, token: credentials.token, binding });
-  for (const path of ['/api/world', '/api/events', '/api/playground/admissions'])
+  for (const path of ['/api/events', '/api/playground/admissions'])
     assert.equal(
       (await fetch(worldBase + path, { headers: { authorization: `Bearer ${credentials.token}` } })).status,
       403,

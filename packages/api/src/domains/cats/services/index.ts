@@ -22,7 +22,6 @@ export type { InvocationContext } from './context/SystemPromptBuilder.js';
 export {
   buildInvocationContext,
   buildStaticIdentity,
-  buildStaticIdentityPackOnly,
   buildSystemPrompt,
 } from './context/SystemPromptBuilder.js';
 export type { AuditEvent, AuditEventInput } from './orchestration/EventAuditLog.js';

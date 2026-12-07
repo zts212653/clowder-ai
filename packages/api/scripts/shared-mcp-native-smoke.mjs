@@ -163,7 +163,7 @@ const report = {
     'bundled official Agent -> registered session -> invokeSingleCat -> native HTTP/explicit stdio -> member MCP -> fixture file',
   results: [],
 };
-const families = ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'];
+const families = ['collab', 'memory', 'signals', 'limb', 'audio'];
 const capabilities = {
   version: 1,
   capabilities: families.map((family) => ({

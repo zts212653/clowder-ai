@@ -22,7 +22,6 @@ export type LegacyServerToolsets = {
   buildSignalTools: LegacyBuilder;
   buildLimbTools: LegacyBuilder;
   buildAudioTools: LegacyBuilder;
-  buildFinanceTools: LegacyBuilder;
   AGENT_KEY_TOOLS: ReadonlySet<string>;
   EXPLICIT_TOOL_ANNOTATIONS: Readonly<
     Record<string, { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean }>
@@ -45,7 +44,6 @@ const FAMILIES = [
   ['signals', 'buildSignalTools'],
   ['limb', 'buildLimbTools'],
   ['audio', 'buildAudioTools'],
-  ['finance', 'buildFinanceTools'],
 ] as const;
 
 function toolsFor(legacy: LegacyServerToolsets, env?: LegacyEnv): readonly LegacyTool[] {

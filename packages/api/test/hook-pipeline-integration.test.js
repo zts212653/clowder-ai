@@ -44,11 +44,6 @@ function makeRichInput(overrides = {}) {
     coCreatorHandles: '`@lang` / `@co-creator`',
     governanceDigest: '## 治理摘要\n- 规则1\n- 规则2',
     mcpToolsSection: '## MCP Tools\n- tool1',
-    packMasksBlock: null,
-    packWorkflowsBlock: null,
-    packGuardrailBlock: null,
-    packDefaultsBlock: null,
-    packWorldDriverSummary: null,
     mode: 'serial',
     chainIndex: 1,
     chainTotal: 2,
@@ -78,7 +73,6 @@ function makeRichInput(overrides = {}) {
     bootcampMemberCount: null,
     guidePromptLines: null,
     conciergeLines: null,
-    worldContext: null,
     alwaysOnDocsBlock: null,
     a2aBallCheckContent: '## A2A Ball Check\nBall ownership rules...',
     handoffDecisionTreeContent: null,
@@ -113,7 +107,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const templatesDir = join(root, 'assets', 'prompt-templates');
     registry = new registryMod.HookRegistry(hooksDir, templatesDir);
     const manifests = registry.scan();
-    assert.equal(manifests.length, 44, `Expected 44 hooks, got ${manifests.length}`);
+    assert.equal(manifests.length, 38, `Expected 38 hooks, got ${manifests.length}`);
   });
 
   it('retired recent-speaker injection has no hook, resolver or fallback output', () => {
@@ -139,8 +133,8 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const input = makeRichInput();
     const result = pipeline.executeStage('session-init', input);
 
-    // All 22 session-init hooks should produce trace events
-    assert.equal(result.events.length, 22, `Expected 22 events, got ${result.events.length}`);
+    // All 17 session-init hooks should produce trace events
+    assert.equal(result.events.length, 17, `Expected 17 events, got ${result.events.length}`);
 
     // Always-fire hooks should all be fired
     const firedIds = result.events.filter((e) => e.status === 'fired').map((e) => e.hookId);
@@ -154,11 +148,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     assert.ok(firedIds.includes('S6'), 'S6 should fire (workflowTriggerContent present)');
     assert.ok(firedIds.includes('S13'), 'S13 should fire (mcpAvailable=true)');
 
-    // S2, S3, S7, S10-S12 should skip (no restrictions, no pack blocks)
-    const skippedIds = result.events.filter((e) => e.status === 'skipped').map((e) => e.hookId);
-    for (const id of ['S2', 'S3', 'S7', 'S10', 'S11', 'S12']) {
-      assert.ok(skippedIds.includes(id), `${id} should skip but didn't`);
-    }
+    assert.equal(result.events.find((event) => event.hookId === 'S2')?.status, 'skipped');
 
     // Fired patches contain expected content
     const patchMap = Object.fromEntries(result.patches.map((p) => [p.hookId, p.content]));
@@ -174,8 +164,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const input = makeRichInput();
     const result = pipeline.executeStage('per-turn', input);
 
-    // D12 and D20 are retired; the 22 remaining hooks produce trace events.
-    assert.equal(result.events.length, 22, `Expected 22 events, got ${result.events.length}`);
+    assert.equal(result.events.length, 21, `Expected 21 events, got ${result.events.length}`);
 
     const firedIds = result.events.filter((e) => e.status === 'fired').map((e) => e.hookId);
 
@@ -256,7 +245,7 @@ describe('Pipeline Integration (real registry + resolvers + templates)', () => {
     const pipeline = new pipelineMod.HookPipeline(registry, resolversMod.RESOLVER_MAP, templateMod.renderSegment);
     // Call without overrides — should work exactly as before
     const result = pipeline.executeStage('session-init', makeRichInput());
-    assert.equal(result.events.length, 22, 'Same 22 session-init events');
+    assert.equal(result.events.length, 17, 'Expected 17 session-init events');
     const firedIds = result.events.filter((e) => e.status === 'fired').map((e) => e.hookId);
     assert.ok(firedIds.includes('S1'), 'S1 fires from baseline');
   });

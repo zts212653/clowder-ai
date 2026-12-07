@@ -149,6 +149,8 @@ export function createOwnerConsole(options: ProjectionOptions = {}) {
     tc: (key: string) => key,
     onStart: () => {},
     render: () => {},
+    setTimeout,
+    clearTimeout,
     requestAnimationFrame: (fn: () => void) => {
       fn();
       return 1;

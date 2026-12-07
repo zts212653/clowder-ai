@@ -42,7 +42,7 @@ export function loadManagedMcpPackages(rows) {
 
 export function classifyMcpProcess(command, managedPackages) {
   const builtin =
-    /([^\s]+)\/packages\/mcp-server\/(?:dist|src)\/(secret-mcp-proxy|index|collab|memory|signals|limb|audio|finance|remote-spike|dot-remote-proxy)\.[cm]?[jt]s(?: |$)/.exec(
+    /([^\s]+)\/packages\/mcp-server\/(?:dist|src)\/(secret-mcp-proxy|index|collab|memory|signals|limb|audio|remote-spike|dot-remote-proxy)\.[cm]?[jt]s(?: |$)/.exec(
       command,
     );
   if (builtin)

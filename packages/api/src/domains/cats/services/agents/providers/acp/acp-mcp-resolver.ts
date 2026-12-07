@@ -35,6 +35,11 @@ import {
 import { readInvocationMcpFile } from '../../../../../../config/capabilities/invoke-mcp-config.js';
 import { resolveManagedMcpEntrypoint } from '../../../../../../config/capabilities/managed-mcp-config.js';
 import {
+  isRetiredHostMcpDescriptor,
+  isRetiredManagedCatCafeSplit,
+  RETIRED_HOST_MCP_SPLIT_ID,
+} from '../../../../../../config/capabilities/mcp-constants.js';
+import {
   isRetiredGithubMcpCapability,
   isRetiredGithubMcpConfigEntry,
 } from '../../../../../../config/capabilities/retired-github-mcp.js';
@@ -285,10 +290,26 @@ export async function resolveAcpMcpServers(
     loadedConfig && memberCatId
       ? invocationPluginMcpConfig(loadedConfig, memberCatId, (cap) => isMcpEnabledForCat(cap, memberCatId, opts))
       : loadedConfig;
-  assertMappedCapabilitySource(capConfig !== null, resolveBinaryRoot(projectRoot), configSourceRoot);
+  const binaryRoot = resolveBinaryRoot(projectRoot);
+  assertMappedCapabilitySource(capConfig !== null, binaryRoot, configSourceRoot);
   const retiredCapabilityIds = new Set(
     capConfig?.capabilities.filter(isRetiredGithubMcpCapability).map((capability) => capability.id) ?? [],
   );
+  const configuredRetiredSplit = capConfig?.capabilities.find(
+    (capability) => capability.type === 'mcp' && capability.id === RETIRED_HOST_MCP_SPLIT_ID,
+  );
+  const retiredManagedId =
+    !configuredRetiredSplit ||
+    isRetiredManagedCatCafeSplit(configuredRetiredSplit) ||
+    (configuredRetiredSplit.source === 'external' &&
+      !configuredRetiredSplit.pluginId &&
+      isRetiredHostMcpDescriptor(
+        configuredRetiredSplit.id,
+        configuredRetiredSplit.mcpServerOverride ?? configuredRetiredSplit.mcpServer ?? {},
+        binaryRoot,
+      ))
+      ? RETIRED_HOST_MCP_SPLIT_ID
+      : undefined;
   // F286/F333: servers discovered from another carrier's config are not started
   // here. This is a resolution-time decision, deliberately kept out of
   // `resolveDisabledServerIds` (which means "the user switched it off") so an
@@ -317,7 +338,10 @@ export async function resolveAcpMcpServers(
   } else if (opts?.mcpSupport === true) {
     const allEnabledIds = capConfig
       ? capConfig.capabilities
-          .filter((c) => c.type === 'mcp' && !disabled?.has(c.id) && !retiredCapabilityIds.has(c.id))
+          .filter(
+            (c) =>
+              c.type === 'mcp' && !disabled?.has(c.id) && !retiredCapabilityIds.has(c.id) && c.id !== retiredManagedId,
+          )
           .map((c) => c.id)
       : [];
     effectiveWhitelist = capConfig ? allEnabledIds : ['cat-cafe'];
@@ -343,6 +367,7 @@ export async function resolveAcpMcpServers(
       log.info({ name }, 'Skipping retired GitHub MCP server (capabilities.json)');
       continue;
     }
+    if (name === retiredManagedId) continue;
     if (disabled?.has(name)) {
       log.info({ name }, 'Skipping disabled server (capabilities.json)');
       continue;
@@ -454,6 +479,7 @@ export async function resolveAcpMcpServers(
     (name) =>
       disabled?.has(name) ||
       retiredCapabilityIds.has(name) ||
+      name === retiredManagedId ||
       unavailableLocal.has(name) ||
       carrierBlockedIds.has(name) ||
       sourceDisabledIds.has(name),
@@ -470,7 +496,9 @@ export async function resolveAcpMcpServers(
   if (userProjectRoot) {
     // A carrier-blocked whitelist name must not shadow an explicit project
     // `.mcp.json` entry: the project file is the user's own authorization.
-    const projectMergeWhitelist = effectiveWhitelist.filter((name) => !carrierBlockedIds.has(name));
+    const projectMergeWhitelist = effectiveWhitelist.filter(
+      (name) => !carrierBlockedIds.has(name) && name !== retiredManagedId,
+    );
     const resolvedNames = resolveAcpUserProjectExcludeNames(projectMergeWhitelist, disabled);
     for (const server of servers) resolvedNames.add(server.name);
     const userMcpJsonPath = join(userProjectRoot, '.mcp.json');
@@ -483,7 +511,9 @@ export async function resolveAcpMcpServers(
         continue;
       }
       const server = toAcpMcpServer(name, entry);
-      if (server) servers.push(server);
+      if (server && !('command' in server && isRetiredHostMcpDescriptor(name, server, binaryRoot))) {
+        servers.push(server);
+      }
     }
   }
 

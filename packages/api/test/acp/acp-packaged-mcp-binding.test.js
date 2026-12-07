@@ -24,7 +24,7 @@ test('packaged first-party entrypoints retain callback binding across two ACP se
   const copy = join(root, 'packages/mcp-server/dist');
   mkdirSync(copy, { recursive: true });
   mkdirSync(join(root, '.cat-cafe'));
-  const names = ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'];
+  const names = ['collab', 'memory', 'signals', 'limb', 'audio'];
   for (const name of names)
     copyFileSync(
       fileURLToPath(new URL(`../../../mcp-server/dist/${name}.js`, import.meta.url)),

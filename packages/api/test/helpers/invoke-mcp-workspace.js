@@ -41,7 +41,7 @@ export function fixture(t) {
   }
   const dist = join(runtime, 'packages/mcp-server/dist');
   mkdirSync(dist, { recursive: true });
-  for (const entry of ['index', 'collab', 'memory', 'signals', 'limb', 'audio', 'finance'])
+  for (const entry of ['index', 'collab', 'memory', 'signals', 'limb', 'audio'])
     writeFileSync(join(dist, `${entry}.js`), '// Never executed\n');
   putConfig(main, [managed()]);
   putConfig(runtime, [{ id: 'plugin:github:cicd-check', type: 'schedule', enabled: true, source: 'cat-cafe' }]);

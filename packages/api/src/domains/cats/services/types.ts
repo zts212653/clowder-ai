@@ -1567,9 +1567,8 @@ export interface AgentService {
   /**
    * F203 Phase C — whether this provider injects the L0 static identity into
    * its native system role (e.g. Claude `--system-prompt-file`, Codex
-   * `-c developer_instructions`). When true, the routing layer passes a
-   * pack-only `systemPrompt` (non-pack identity travels the native channel,
-   * compression-immune); when false/undefined the routing layer keeps the
+   * `-c developer_instructions`). When true, identity travels through the native channel.
+   * Otherwise the routing layer keeps the
    * full static identity in `params.systemPrompt` so cats with no native
    * channel still receive identity/家规 via user-message prepend.
    *

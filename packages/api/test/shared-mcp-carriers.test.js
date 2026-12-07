@@ -17,7 +17,7 @@ import { resolveCatCafeDataRoot } from '../dist/utils/cli-process-ownership.js';
 import { buildChildEnv } from '../dist/utils/cli-spawn.js';
 import './helpers/setup-cat-registry.js';
 
-const families = ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'];
+const families = ['collab', 'memory', 'signals', 'limb', 'audio'];
 
 test('a failed ACP turn close preserves the completed turn and releases its lease and capacity listener', async () => {
   let released = 0;

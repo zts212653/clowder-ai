@@ -4,11 +4,12 @@ related_features: [F044, F021, F087]
 topics: [leaderboard, statistics, gamification, sentiment]
 doc_kind: spec
 created: 2026-03-07
+tips_exempt: "排行榜入口已退役，此文档保留历史记录。"
 ---
 
 # F075 — 猫猫排行榜 (Cat Leaderboard)
 
-> **Status**: done | **Owner**: Ragdoll | **Completed**: 2026-03-12
+> **Status**: closed (retired) | **Owner**: Ragdoll | **Completed**: 2026-03-12
 > **Priority**: —（已完成）
 > **Phase**: A ✅ / B ✅ / C ✅
 

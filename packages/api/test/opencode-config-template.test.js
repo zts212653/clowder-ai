@@ -888,7 +888,7 @@ describe('writeOpenCodeRuntimeConfig', () => {
     const mcpDistDir = join(runtimeRoot, 'packages', 'mcp-server', 'dist');
     try {
       mkdirSync(mcpDistDir, { recursive: true });
-      for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+      for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js']) {
         writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
       }
       writeCapabilitiesConfig(runtimeRoot, [
@@ -1040,7 +1040,7 @@ describe('writeOpenCodeRuntimeConfig', () => {
     const mcpDistDir = join(runtimeRoot, 'packages', 'mcp-server', 'dist');
     try {
       mkdirSync(mcpDistDir, { recursive: true });
-      for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+      for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js']) {
         writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
       }
       writeCapabilitiesConfig(runtimeRoot, [
@@ -1086,7 +1086,7 @@ describe('writeOpenCodeRuntimeConfig', () => {
     const mcpDistDir = join(runtimeRoot, 'packages', 'mcp-server', 'dist');
     try {
       mkdirSync(mcpDistDir, { recursive: true });
-      for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'finance.js']) {
+      for (const entry of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js']) {
         writeFileSync(join(mcpDistDir, entry), '// stub', 'utf8');
       }
       writeCapabilitiesConfig(runtimeRoot, [

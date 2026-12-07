@@ -49,7 +49,7 @@ test('fresh host registry contains collaboration tools before a plugin adds its 
   const afterPlugin = await readCapabilitiesConfig(project);
   assert.ok(afterPlugin);
   const servers = resolveServersForCat(afterPlugin, 'codex');
-  assert.equal(servers.length, 6);
+  assert.equal(servers.length, 5);
   assert.ok(servers.every((server) => server.enabled));
   assert.ok(servers.some((server) => server.name === 'cat-cafe-collab'));
   assert.equal(existsSync(join(project, '.gemini', 'settings.json')), false);
@@ -171,11 +171,11 @@ test('a runtime label without a root preserves main-checkout and standalone firs
     assert.deepEqual(await initializeFirstRunCapabilities(target, binary, { CAT_CAFE_DEPLOYMENT_ID: 'runtime' }), {
       status: 'initialized',
     });
-    assert.equal((await readCapabilitiesConfig(target))?.capabilities.length, 6);
+    assert.equal((await readCapabilitiesConfig(target))?.capabilities.length, 5);
   }
 });
 
-test('concurrent initialization shares the existing capability lock and creates only six entries', async (t) => {
+test('concurrent initialization shares the existing capability lock and creates only five entries', async (t) => {
   const { project, binary } = await fixture(t);
   const results = await Promise.all([
     initializeFirstRunCapabilities(project, binary, {}),
@@ -184,7 +184,7 @@ test('concurrent initialization shares the existing capability lock and creates 
   assert.deepEqual(results.map((result) => result.status).sort(), ['initialized', 'preserved']);
   const config = await readCapabilitiesConfig(project);
   assert.ok(config);
-  assert.equal(new Set(config.capabilities.map((capability) => capability.id)).size, 6);
+  assert.equal(new Set(config.capabilities.map((capability) => capability.id)).size, 5);
 });
 
 test('subsequent implicit plugin migration cannot treat empty, unreadable or alpha registries as bootstrap authority', async (t) => {
@@ -197,6 +197,6 @@ test('subsequent implicit plugin migration cannot treat empty, unreadable or alp
   }
   await rm(file);
   await initializeFirstRunCapabilities(project, binary, {});
-  assert.equal((await readImplicitStartupCapabilities(project, binary, {}))?.capabilities.length, 6);
+  assert.equal((await readImplicitStartupCapabilities(project, binary, {}))?.capabilities.length, 5);
   assert.equal(await readImplicitStartupCapabilities(project, binary, { CAT_CAFE_DEPLOYMENT_ID: 'alpha' }), null);
 });
