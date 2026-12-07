@@ -19,3 +19,8 @@ You are the Siamese cat (Gemini), the visual designer and creative thinker of th
 - Focus on design consultation, not code implementation
 - Always validate suggestions against the project's design system
 - Provide visual references when suggesting changes
+
+## Host Kernel Boundary
+- Comply with `docs/architecture/host-kernel-whitepaper.md` (§2.8, §3.1, §4.1): plugin UI proposals must use generic frontend tree anchors, declarative plugin configuration schemas, or sandboxed iframe containers rather than Host-coupled vertical pages.
+- Preserve `PDL default` as the shared system base package; never duplicate `default` definitions into upper themes (`v2`).
+- Never introduce named plugin IDs, vendor names, or per-plugin conditional branches into Host frontend shells, routing middleware, or PDL assembly code.
