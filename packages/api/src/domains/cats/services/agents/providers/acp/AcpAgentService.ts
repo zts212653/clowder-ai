@@ -72,6 +72,7 @@ import {
   callbackEnvDiagnostic,
   materializeIcodeSessionMcpServers,
   materializeSessionMcpServers,
+  supportsHttpMcpTransport,
 } from './acp-session-env.js';
 import { settlePendingAcpRecalls } from './acp-tool-events.js';
 import { AcpSessionBindingError } from './active-session-cache.js';
@@ -873,6 +874,10 @@ export class AcpAgentService implements AgentService {
       // its own file, which stops updating — its late callbacks fail registry.isLatest().
       const unavailableBeforeSetup = removeUnavailablePluginMcp();
       if (unavailableBeforeSetup) yield unavailableBeforeSetup;
+      // ACP clients that explicitly advertise no HTTP MCP transport (the Pi
+      // bridge declares http:false) cannot accept the shared member gateway.
+      // Keep managed cat-cafe servers on stdio for them.
+      const supportsHttpMcp = supportsHttpMcpTransport(client.agentCapabilities?.mcpCapabilities);
       const buildSessionConfig = async (preparedCreds: PreparedCredentialEnv | null) => {
         options?.signal?.throwIfAborted();
         const invocationBound = isInvocationBoundMcpLaunch(options?.callbackEnv);
@@ -905,7 +910,12 @@ export class AcpAgentService implements AgentService {
             envDiag: callbackEnvDiagnostic(sessionCallbackEnv),
           };
         }
-        const mcpServers = await materializeSessionMcpServers(invokeServers, sessionCallbackEnv, Boolean(agy));
+        const mcpServers = await materializeSessionMcpServers(
+          invokeServers,
+          sessionCallbackEnv,
+          Boolean(agy),
+          supportsHttpMcp,
+        );
         options?.signal?.throwIfAborted();
         return { mcpServers, envDiag: callbackEnvDiagnostic(sessionCallbackEnv) };
       };
