@@ -19,7 +19,7 @@ export function registerCodexStartupJourney({ preview, browser }) {
               worktree: new URL('../../../../', import.meta.url).pathname,
               webUrl: p.url,
               apiUrl: p.apiUrl,
-              route: `/thread/${p.threadId}?shell=v2`,
+              route: `/thread/${p.threadId}`,
               nativePeer: 'isolated fake wire; real service, routes, original response writer and Chat',
               realOAuth: false,
             },
@@ -41,7 +41,7 @@ export function registerCodexStartupJourney({ preview, browser }) {
       };
       const read = async (id) => (await page.request.get(`${p.apiUrl}/api/fixture/startup/${id}`)).json();
       try {
-        await page.goto(`${p.url}/thread/${p.threadId}?shell=v2`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${p.url}/thread/${p.threadId}`, { waitUntil: 'domcontentloaded' });
         await page.getByTestId('chat-input-composer-row').waitFor();
         const started = await (
           await page.request.post(`${p.apiUrl}/api/fixture/startup`, { data: { origin: 'user', scenario: 'recover' } })
@@ -78,7 +78,7 @@ export function registerCodexStartupJourney({ preview, browser }) {
           })
         ).json();
         await page.getByTestId('codex-startup-recovery').filter({ hasText: '正在自动重试' }).waitFor();
-        await page.goto(`${p.url}/settings?s=accounts&shell=v2`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${p.url}/settings?s=accounts`, { waitUntil: 'domcontentloaded' });
         const deadline = Date.now() + 20_000;
         let final;
         do {
@@ -89,7 +89,7 @@ export function registerCodexStartupJourney({ preview, browser }) {
         assert.equal(final.response?.lifecycle.status, 'failed', JSON.stringify(final));
         assert.equal(final.wireCount, 6);
         assert.equal(final.turnStarts, 0);
-        await page.goto(`${p.url}/thread/${p.threadId}?shell=v2`, { waitUntil: 'domcontentloaded' });
+        await page.goto(`${p.url}/thread/${p.threadId}`, { waitUntil: 'domcontentloaded' });
         const failure = page.locator(`[data-message-id="${final.response.id}"]`);
         await failure.getByText(/已尝试 6 次.*本次任务尚未开始/).waitFor();
         assert.equal(await failure.getByText('workspace routing discovery timed out', { exact: true }).count(), 0);

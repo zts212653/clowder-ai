@@ -2,7 +2,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Lightbox } from '@/components/Lightbox';
-import { writeShellPresentation } from '@/components/shell/shell-presentation';
 
 const transport = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('@/utils/api-client', () => ({ API_URL: 'http://api.test', apiFetch: transport.fetch }));
@@ -10,7 +9,6 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
-  writeShellPresentation('classic');
   transport.fetch.mockImplementation(async () =>
     Response.json({
       local: true,

@@ -72,10 +72,9 @@ test(
         responses.push({ url: new URL(response.url()).pathname, status: response.status() });
     });
     await page.addInitScript(() => {
-      localStorage.setItem('cat-cafe:shell-presentation', 'v2');
       localStorage.setItem('cat-cafe:shell-language', 'zh');
     });
-    await page.goto(`${base}/thread/${original.thread.id}?shell=v2`);
+    await page.goto(`${base}/thread/${original.thread.id}`);
     const chat = page.locator(`[data-rich-block-id="${original.block.id}"]`);
     await chat.getByTestId('schedule-approve').waitFor();
     await chat.getByTestId('schedule-approve').click();

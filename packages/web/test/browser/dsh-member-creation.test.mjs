@@ -5,7 +5,7 @@ import { scene, screenshots } from './f322-members-fixture.mjs';
 
 for (const width of [1920, 1024, 390])
   test(`DSH has one entry and adds with automatic preparation without a model probe (${width}px)`, async () => {
-    const { context, page, state } = await scene(width, false, false, false, { deviceScaleFactor: 2 });
+    const { context, page, state } = await scene(width, false, false, { deviceScaleFactor: 2 });
     const alternateLabel = 'Other model with a long provider-specific name and a retained explicit route';
     const expectedModel = width === 1920 ? 'other' : 'chosen';
     const order = [];

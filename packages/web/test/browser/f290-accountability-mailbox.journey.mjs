@@ -44,7 +44,6 @@ export function registerAccountabilityMailboxJourney() {
           { origin: server.url, token: seeded.member.sessionToken },
         );
         await context.addInitScript(() => {
-          localStorage.setItem('cat-cafe:shell-presentation', 'v2');
           localStorage.setItem('cat-cafe:shell-language', 'zh');
         });
         nativeOwner = await startNativeOwner({
@@ -92,7 +91,7 @@ export function registerAccountabilityMailboxJourney() {
         const host = await context.newPage();
         const pageErrors = [];
         host.on('pageerror', (error) => pageErrors.push(error.message));
-        await host.goto(`${nativeOwner.hostUrl}/?shell=v2`, { waitUntil: 'domcontentloaded' });
+        await host.goto(`${nativeOwner.hostUrl}/`, { waitUntil: 'domcontentloaded' });
         const directRead = await host.evaluate(async (apiUrl) => {
           try {
             const response = await fetch(

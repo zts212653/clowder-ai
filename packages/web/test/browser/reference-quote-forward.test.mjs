@@ -197,7 +197,6 @@ test(
       // Keep the file-operation seam inside this isolated browser, away from the OS clipboard.
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } });
       localStorage.setItem('cat-cafe:shell-language', 'zh');
-      localStorage.setItem('cat-cafe:shell-presentation', 'v2');
     });
     await page.goto(origin);
     const evidence = process.env.REFERENCE_QUOTE_EVIDENCE_DIR;

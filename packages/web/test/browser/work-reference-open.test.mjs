@@ -142,9 +142,6 @@ test(
             const page = await context.newPage();
             const errors = [];
             page.on('pageerror', (error) => errors.push(error.message));
-            await page.addInitScript(() => {
-              if (window === window.top) localStorage.setItem('cat-cafe:shell-presentation', 'v2');
-            });
             await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
             const button = page.locator('[data-act="workOpen"][data-rev="1"]');
             await button.waitFor({ timeout: 90_000 });

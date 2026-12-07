@@ -1,7 +1,7 @@
-import type { ShellPresentation } from '@/components/shell/shell-presentation';
 import { resolveArtifactReviewTarget } from './artifact-review-surface';
 import {
   type ArtifactWorkPresentationState,
+  isArtifactWorkSurface,
   isWorkspaceArtworkFile,
   isWorkspaceFullWindowSurface,
 } from './artifact-work-presentation';
@@ -24,7 +24,6 @@ interface WorkspaceWorkHostInput {
   isDesktop: boolean;
   statusPanelOpen: boolean;
   rightPanelMode: 'status' | 'workspace' | 'transcript';
-  shellPresentation: ShellPresentation;
   currentThreadId?: string | null;
   mediaComposerSurfaceId?: string | null;
   workModeRequested?: boolean;
@@ -45,7 +44,7 @@ export function projectWorkspaceWorkHost(
   attention?: { surfaceId: string | null; presentation: MainAreaAttentionPresentation },
 ) {
   const activeSurface = layout.surfaces.find((surface) => surface.id === layout.activeSurfaceId) ?? null;
-  const surfaceActive = isWorkspaceFullWindowSurface(activeSurface, input.shellPresentation);
+  const surfaceActive = isWorkspaceFullWindowSurface(activeSurface);
   const hostEligible =
     input.viewMode === 'single' &&
     input.isDesktop &&
@@ -71,7 +70,6 @@ export function projectWorkspaceWorkHost(
     Boolean(file || publication || (review && review.threadId === input.threadId));
   const readableDocument = Boolean(file && /\.(?:mdx?|txt)$/i.test(file.path));
   const narrowWorkComposerActive =
-    input.shellPresentation === 'v2' &&
     !input.isDesktop &&
     input.viewMode === 'single' &&
     input.statusPanelOpen &&
@@ -83,8 +81,7 @@ export function projectWorkspaceWorkHost(
   // this same-thread owner loads; desktop fullscreen eligibility is a separate capability.
   const workModeHostEligible =
     hostEligible ||
-    (input.shellPresentation === 'v2' &&
-      !input.isDesktop &&
+    (!input.isDesktop &&
       input.viewMode === 'single' &&
       input.statusPanelOpen &&
       input.rightPanelMode === 'workspace' &&
@@ -92,7 +89,6 @@ export function projectWorkspaceWorkHost(
       sameThread &&
       surfaceActive);
   const workModeActive =
-    input.shellPresentation === 'v2' &&
     !!input.threadId &&
     workModeHostEligible &&
     ((sessionMatchesHost && presentation.session?.workMode === true) || input.workModeRequested === true);
@@ -129,12 +125,8 @@ export function projectWorkspaceWorkHost(
     // v2 file artwork shares the Artifact ratio; browser previews keep the Chat owner's ratio.
     splitPreferenceActive:
       (input.isDesktop && workModeActive) ||
-      (hostEligible &&
-        (isWorkspaceFullWindowSurface(activeSurface, 'classic') || isWorkspaceArtworkFile(activeSurface))),
+      (hostEligible && (isArtifactWorkSurface(activeSurface) || isWorkspaceArtworkFile(activeSurface))),
     suppressCafeSidebar:
-      (input.shellPresentation === 'v2' && fullWindowActive) ||
-      workspaceWideActive ||
-      workspaceAttentionFullWindowActive ||
-      workModeActive,
+      fullWindowActive || workspaceWideActive || workspaceAttentionFullWindowActive || workModeActive,
   };
 }
