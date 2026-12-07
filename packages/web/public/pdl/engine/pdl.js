@@ -977,7 +977,10 @@ function pdlThemeLoad(pdl, manifest) {
   Object.keys(pdl.frags || {}).forEach(function (n) { PDL_FRAGS[n] = expand({ $frag: n }); });
   Object.assign(PDL_VIEWS, expand(pdl.views || {})); Object.assign(PDL_ROWS, expand(pdl.rows || {})); Object.assign(PDL_NODES, expand(pdl.nodes || {}));
   Object.assign(PANEL_VIEWS, text(pdl.panels || {})); Object.assign(TITLES, text(pdl.titles || {}));
-  WS_GROUPS.push.apply(WS_GROUPS, text(pdl.panelGroups || [])); BUILTIN_THEMES.push.apply(BUILTIN_THEMES, text(pdl.palettes || [])); PDL_SYS_THEMES.push.apply(PDL_SYS_THEMES, pdl.sysThemes || []);
+  text(pdl.panelGroups || []).forEach(function (group) {
+    const at = WS_GROUPS.findIndex(function (current) { return current[0] === group[0]; });
+    if (at < 0) WS_GROUPS.push(group); else WS_GROUPS[at] = group;
+  }); BUILTIN_THEMES.push.apply(BUILTIN_THEMES, text(pdl.palettes || [])); PDL_SYS_THEMES.push.apply(PDL_SYS_THEMES, pdl.sysThemes || []);
   Object.assign(PDL_POPUPS, expand(pdl.popups || {})); Object.assign(PDL_WHO, pdl.who || {});
   const slots = text(expand(pdl.slots || {})), entries = {};
   Object.keys(slots).forEach(function (s) { (Array.isArray(slots[s].kids) ? slots[s].kids : []).forEach(function (e) { if (e && e.id) entries[e.id] = e; }); });

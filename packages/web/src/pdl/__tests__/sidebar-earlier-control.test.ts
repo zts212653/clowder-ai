@@ -10,7 +10,7 @@ describe('sidebar history control', () => {
   it.each([
     ['default/i18n/zh/library.json', '还有 175 条更早会话未展开', '展开全部历史', '正在加载…', '展开更早会话'],
     [
-      'v2/i18n/en/v2.json',
+      'default/i18n/en/library.json',
       '175 earlier conversations are hidden',
       'Expand all history',
       'Loading…',

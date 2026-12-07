@@ -3,14 +3,9 @@ import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
 import { expect, it } from 'vitest';
 
-const sources = [
-  'library/feedback.js',
-  'library/tabs.js',
-  'themes/v2/components/v2/v2.js',
-  'themes/v2/components/v2/v2c.js',
-];
+const sources = ['library/feedback.js', 'library/tabs.js'];
 
-it.each(['default', 'v2'])('renders plugin activity and legacy badges in %s navigation', (theme) => {
+it.each(['default'])('renders plugin activity and legacy badges in %s navigation', () => {
   const values = {
     unread: { kind: 'unread', label: 'Scan complete' },
     busy: { kind: 'busy', label: 'Scanning' },
@@ -50,7 +45,7 @@ it.each(['default', 'v2'])('renders plugin activity and legacy badges in %s navi
     onRender() {},
     onStart() {},
   });
-  for (const file of theme === 'v2' ? sources : sources.slice(0, 2)) {
+  for (const file of sources) {
     const filename = 'public/pdl/' + file;
     runInContext(readFileSync(filename, 'utf8'), context, { filename });
   }

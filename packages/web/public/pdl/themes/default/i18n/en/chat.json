@@ -1,14 +1,989 @@
 {
-  "home": {
-    "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."
+  "works": {
+    "load": {
+      "loading": "Loading works…"
+    },
+    "item": {
+      "staleTip": "Older version: v{0}; v{1} is available"
+    },
+    "pr": {
+      "changes": "View changes",
+      "loading": "Loading PR changes…",
+      "error": "PR changes temporarily unavailable.",
+      "base": "Base revision",
+      "head": "Target version",
+      "session": "Source session",
+      "partial": "Only loaded file changes are shown."
+    },
+    "cover": {
+      "title": "Choose cover",
+      "source": {
+        "work-asset": "Work asset",
+        "thread-image": "Conversation image",
+        "upload": "Uploaded original"
+      },
+      "empty": "No images available.",
+      "upload": "Upload cover image",
+      "frame": "Restore video frame",
+      "readError": "Cover temporarily unavailable.",
+      "failed": "Could not change cover: {0}",
+      "reason": {
+        "conflict": "Someone changed this version's cover. It has been refreshed; choose again.",
+        "forbidden": "You do not currently have permission to change this work",
+        "unreadable": "This image is no longer available",
+        "other": "Save failed"
+      }
+    }
+  },
+  "chat": {
+    "sidebar": {
+      "menu": {
+        "label": "Let cats classify ({0} unclassified)",
+        "classifyManually": "Classify manually in bulk…",
+        "markAllRead": "Mark all as read ({0})",
+        "collapseSidebar": "Collapse sidebar"
+      }
+    },
+    "thread": {
+      "menu": {
+        "organize": "Organize into a group…",
+        "removeFromGroup": "Remove from group",
+        "exportPng": "Export image (PNG)",
+        "downloadMarkdown": "Download chat history (Markdown)",
+        "downloadText": "Download chat history (plain text)",
+        "moveToTrash": "Move to trash…",
+        "settings": "Conversation settings"
+      },
+      "branch": {
+        "title": "Branch from here",
+        "desc": "Create a conversation with context up to this message. You can edit the first message.",
+        "foot": "Create branch"
+      },
+      "pinLabel": {
+        "true": "Unpin"
+      }
+    },
+    "project": {
+      "rename": {
+        "title": "Change display name"
+      }
+    },
+    "group": {
+      "rename": {
+        "title": "Rename group"
+      }
+    },
+    "notifications": {
+      "submission": {
+        "title": "Branch {0}",
+        "note": "Branched from “{0}”",
+        "importFailed": "Could not attach the original session: its file could not be read. Try again later or choose another session.",
+        "importedThreadTitle": "Attached session",
+        "sessionAttached": "Attached {0}"
+      }
+    },
+    "commands": {
+      "group": {
+        "signals": "Signals"
+      },
+      "description": {
+        "/help": "List available commands",
+        "/config": "View conversation configuration",
+        "/config set": "Change a setting, for example /config set thinking high",
+        "/remember": "Ask a cat to remember something",
+        "/recall": "Recall memory by keyword",
+        "/approve": "Confirm a pending memory",
+        "/archive": "Archive a memory",
+        "/evidence": "Search evidence",
+        "/reflect": "Ask a cat to reflect",
+        "/tasks extract": "Extract tasks from the conversation",
+        "/vote": "Start a vote; /vote status · cast · end",
+        "/thread": "Reference a conversation",
+        "/file": "Reference a workspace file"
+      },
+      "title": {
+        "help": "Command /help",
+        "vote": "Start a vote",
+        "voteStatus": "{0}: {1} votes",
+        "noVote": "No vote in progress",
+        "remember": "Remembered: {0}",
+        "recall": "Recall {0}",
+        "configSet": "Set: {0}",
+        "config": "Conversation configuration",
+        "tasks": "Extracted 2 tasks from the conversation",
+        "evidence": "Evidence: {0}",
+        "reflect": "Sol started reflecting; results will be recorded in memory",
+        "approve": "Memory confirmed",
+        "archive": "Memory archived",
+        "unknown": "Unknown command. Type / to see available commands",
+        "game": "Start Werewolf",
+        "undefined": "{2}"
+      },
+      "body": {
+        "recall": "Found {1} memories.",
+        "config": "- Default cat: Sol @sol\n- Send mode: {2}\n- Reasoning effort: default",
+        "evidence": "3 evidence items; highest match 0.82.",
+        "game": "{3} · {4}{5}, {1} cats participate. Opus @opus is the judge."
+      },
+      "query": {
+        "help": "{0}",
+        "vote": "{0}",
+        "voteStatus": "{0}",
+        "noVote": "{0}",
+        "remember": "{2}",
+        "recall": "{1}",
+        "configSet": "{0}",
+        "config": "{0}",
+        "tasks": "{0}",
+        "evidence": "{0}",
+        "reflect": "{0}",
+        "approve": "{0}",
+        "archive": "{0}",
+        "unknown": "{0}",
+        "game": "{0}",
+        "undefined": "{0}"
+      },
+      "emptyQuery": {
+        "": "All",
+        "undefined": "All"
+      },
+      "emptyMemory": {
+        "": "Empty",
+        "undefined": "Empty"
+      }
+    },
+    "forward": {
+      "multi": "Forward {0} selected messages",
+      "msg": "Forward this message",
+      "sel": "Forward selected text",
+      "block": "Forward this block"
+    },
+    "scanLabel": {
+      "false": "Preview scan"
+    },
+    "rebuildTarget": {
+      "true": "all indexes",
+      "false": "the index for “{0}”"
+    },
+    "forgetTitle": {
+      "false": "Forget…"
+    },
+    "featureName": "{0} {1}",
+    "verifyFailure": {
+      "running": "This session is running in {0}",
+      "bound": "This session is already attached to a conversation.",
+      "missing": "Only the configured owner can attach this session."
+    },
+    "indexStatus": {
+      "indexing": "Index status · Indexing",
+      "ready": "Index status · Ready"
+    },
+    "deliveryState": {
+      "failed": "Failed"
+    },
+    "projectEmpty": {
+      "true": "Lobby (no project)"
+    },
+    "projectPath": {
+      "": "No project"
+    },
+    "memberName": "{0} {1}",
+    "inboxMeta": {
+      "write": "Write permission · {0}",
+      "thread": "New conversation · {0}",
+      "command": "Run command · {0}",
+      "ask": "Answer needed · {0}",
+      "proposal": "Proposal · {0}",
+      "memory": "Memory proposal · {0}"
+    },
+    "inboxCard": "{0} · {1} · {2}",
+    "cardTitle": {
+      "undefined": "{0}",
+      "": "{0}",
+      "cbauth": "Callback authorization failed",
+      "cloudRecovery": "Restore cloud connection"
+    },
+    "cardLabel": {
+      "undefined": "{0}",
+      "": "{0}",
+      "workref": "Version {1}"
+    },
+    "freePlaceholder": {
+      "true": "Sent only to this cat; not retained"
+    },
+    "freePlain": {
+      "true": "Other answer",
+      "false": "Write your answer"
+    },
+    "cloudState": {
+      "failed": "Delivery failed",
+      "unknown": "Delivery unconfirmed"
+    },
+    "workType": {
+      "true": "Page"
+    },
+    "workFrom": {
+      "true": " · From “{0}”"
+    },
+    "modificationState": {
+      "failed": "The update failed.",
+      "interrupted": "Interrupted",
+      "unknown": "Result unconfirmed",
+      "withdrawn_running": "Still running after withdrawal"
+    },
+    "openingLabel": {
+      "true": "Companionship and relationships",
+      "false": "Historical capability assessment · {0}"
+    },
+    "rawTitle": {
+      "": "{0}",
+      "undefined": "{0}"
+    },
+    "richTitle": {
+      "audio": "Voice · {1}",
+      "diff": "Changes · {2}"
+    },
+    "richDefaultTitle": {
+      "checklist": "Checklist · {0}/{1} complete",
+      "html_widget": "Page widget"
+    },
+    "bundleTitle": "{0} · {1}",
+    "proposalFirst": {
+      "": "First message to this conversation"
+    },
+    "resultState": {
+      "superseded": "Superseded",
+      "unknown": "Result not yet confirmed",
+      "ok": "Approved",
+      "not_now": "Defer recording",
+      "partially_materialized": "Partially recorded",
+      "materialized": "Recorded",
+      "confirmed": "Recorded",
+      "accepted": "Accepted",
+      "declined": "Rejected"
+    },
+    "executionProgress": {
+      "true": "Reading conversation context"
+    },
+    "cardNotice": {
+      "approval": "Awaiting your approval · Handle in Inbox"
+    },
+    "inboxTitle": {
+      "undefined": "{0}",
+      "decision": "{1} · {0}",
+      "message": "{1}：{0}"
+    },
+    "executionGroup": {
+      "thinking": "Thinking",
+      "subagents": "Agents",
+      "tools": "Tool calls"
+    },
+    "revealed": {
+      "true": " · Revealed"
+    },
+    "contextKind": {
+      "quote": "Quote",
+      "review": "Content review"
+    },
+    "workContext": "{0} · Version {1}",
+    "answer": {
+      "undefined": "{0}",
+      "picked": "{0}",
+      "answered": "Answered",
+      "unanswered": "Unanswered"
+    },
+    "fieldValue": {
+      "undefined": "{0}",
+      "reason": "{1}",
+      "cat": "{2}",
+      "time": "{0}",
+      "fallback": "Fallback succeeded"
+    },
+    "helpLine": "- `{0}` {1}",
+    "gameVoice": {
+      "true": "Voice"
+    },
+    "removeGroup": {
+      "false": "Delete group"
+    },
+    "externalSub": "{0} · {1}",
+    "threadNote": {
+      "true": "Recovered"
+    },
+    "selectionLabel": {
+      "true": "{0} · {1}",
+      "false": "Message excerpt · {1}"
+    },
+    "emptyValue": {
+      "undefined": "—",
+      "null": "—",
+      "": "—"
+    },
+    "memberLabel": "{0} @{1}",
+    "threadStorageTrash": {
+      "title": "Move to Trash",
+      "recovery": "You can restore the conversation and its messages from Trash.",
+      "transcript": "Host-managed execution records move with the conversation and can be restored with it.",
+      "worktrees": "Linked worktrees are handled separately in Worktree Management."
+    },
+    "legacyDraftRestore": {
+      "title": "Restore a local draft",
+      "text": "Your account owns this conversation. Restore the draft only if you wrote it. The original copy stays on this device.",
+      "ok": "This is my draft. Restore it"
+    },
+    "queueRecallAppend": {
+      "title": "Recall and edit",
+      "text": "Append the recalled content to the current draft?"
+    },
+    "routingRedirect": {
+      "title": "Confirm redirection",
+      "unavailable": "Unavailable: {0}.",
+      "targets": "Redirect to: {0}.",
+      "confirm": "Confirm redirection"
+    },
+    "routingRecipient": {
+      "loading": "Pending",
+      "confirmation": "Confirm",
+      "error": "Read failed",
+      "empty": "Unassigned"
+    },
+    "projectGit": {
+      "true": "Git not initialized",
+      "false": "Git unavailable"
+    },
+    "projectIndex": {
+      "missing": "Not prepared",
+      "building": "Preparing",
+      "failed": "Preparation failed"
+    }
+  },
+  "memoryOwners": {
+    "health": {
+      "distributionShare": "{0} {1}%",
+      "brokenLinks": "{0} broken links",
+      "libraryHealth": "Library health",
+      "librarySummary": "{0} collections, {1} archived",
+      "searchQuality": "Search quality",
+      "hitRateWindow": "Hit rate {0} · {1} days",
+      "replayDrift": "Replay drift",
+      "label": "Broken links",
+      "value": "{0} searches · {1} reflections / {2} days",
+      "knowledgeDistribution": "Knowledge distribution"
+    },
+    "forgetDialog": {
+      "consequences": "After forgetting, cats will no longer recall this item, and it will be removed from recall history.",
+      "check": "I understand this cannot be undone"
+    },
+    "candidate": {
+      "title": "Expand visibility?",
+      "ok": "Include and expand visibility"
+    },
+    "rebuild": {
+      "title": "Rebuild {0}?",
+      "text": "Recall will be slower during rebuilding, which takes about {0} minutes.",
+      "ok": "Rebuild index"
+    },
+    "categories": {
+      "meeting": "Meetings"
+    },
+    "search": {
+      "rank": "Rank {0}",
+      "relevance": {
+        "exact_anchor": "Exact anchor match",
+        "exact_title": "Exact title match",
+        "phrase": "Source phrase match",
+        "unknown": "Relevance not yet determined"
+      }
+    },
+    "category": {
+      "taste": "Preferences",
+      "person": "People",
+      "entity": "Entities",
+      "meeting": "Meetings · not connected yet"
+    },
+    "service": {
+      "state": {
+        "starting": "starting"
+      }
+    },
+    "stateNote": {
+      "unavailable": "Temporarily unavailable",
+      "pending_approval": "Awaiting decision",
+      "not_now": "Deferred",
+      "partially_materialized": "Partially accepted",
+      "materialized": "Accepted",
+      "withdrawn": "Retracted",
+      "active": "",
+      "current": "",
+      "retired": "Retired",
+      "pending": "Awaiting decision",
+      "approving": "Working",
+      "approved": "Approved",
+      "rejected": "Denied",
+      "applied": "Applied",
+      "replayed": "Confirmed",
+      "undefined": ""
+    },
+    "field": {
+      "occurredAt": "Occurred at",
+      "duration": "Duration",
+      "asOf": "Reference as of",
+      "brakeAction": "Next similar task",
+      "brakeRule": "Recorded rule",
+      "why": "Why",
+      "advice": "Suggestion",
+      "goal": "Goal"
+    },
+    "metric": {
+      "passages": "Passages",
+      "relations": "Edges",
+      "totalDocs": "Total documents",
+      "contradictions": "Contradictions",
+      "stale": "Stale · Unverified",
+      "currentOpening": "Current version included",
+      "currentRead": "Current version read",
+      "allOpening": "All versions included",
+      "allRead": "All versions read",
+      "backend": "Backend",
+      "threads": "Threads",
+      "vectors": "Embedded passages",
+      "rebuilt": "Last rebuild"
+    },
+    "fieldValue": {
+      "brakeAction": "Not connected"
+    },
+    "metricValue": {
+      "rebuilt": "{0} ago"
+    },
+    "state": {
+      "active": "Current record",
+      "current": "Current assessment"
+    },
+    "layer": {
+      "primer": "Profiles",
+      "corpus": "Shared facts",
+      "capsule": "Opening summary"
+    },
+    "forget": "Permanently forget person",
+    "retireClaim": "No longer valid",
+    "redacted": "This content was forgotten",
+    "sourceMissing": "Original source not recorded",
+    "claims": "Facts and assessments",
+    "interactions": "Shared experiences",
+    "topic": "Topic and significance",
+    "curatedBy": "Curated by {0}",
+    "aliases": "Aliases",
+    "predicate": "Fact name",
+    "value": "Fact value",
+    "statement": "Assessment",
+    "stance": "Stance",
+    "headline": "Experience",
+    "takeaway": "Takeaway",
+    "scene": "Scene at the time",
+    "quotes": "Original words",
+    "endorsed": "Endorsed",
+    "rejected": "Not endorsed",
+    "uncertain": "Uncertain",
+    "proposal": "Revision proposal",
+    "proposals": "Profile proposals",
+    "corrections": "Correction proposals",
+    "noProposals": "No proposals",
+    "usage": "Context inclusion and read history",
+    "usageKind": {
+      "opening": "Included at opening",
+      "read": "Read"
+    },
+    "openingMode": "Opening reference",
+    "mode": {
+      "onDemand": "Revisit on demand"
+    },
+    "widen": "Visibility expands: {0} → {1}",
+    "curation": "Memory curation",
+    "matter": {
+      "search": "Find a matter",
+      "readError": "This matter is temporarily unavailable.",
+      "empty": "No matters recorded yet.",
+      "stale": "Content changed. Read again.",
+      "unavailable": "Source unavailable. Read again.",
+      "edit": "Edit description",
+      "addSource": "Add source",
+      "description": "Cat's description",
+      "sourcesChanged": "The source was corrected; the summary has not been reviewed. Check the original words and update the description.",
+      "sourceChanged": "The original message was corrected. Select the source again.",
+      "quoted": "Referenced material",
+      "superseded": "Replaced",
+      "retiredEntry": "No longer applicable",
+      "replace": "Replace source",
+      "retireEntry": "Mark no longer applicable",
+      "retire": "Retired",
+      "forget": "Forget this matter",
+      "messageLink": "Message link",
+      "quote": "Quoted text",
+      "confirmTitle": {
+        "forget": "Forget “{0}”?",
+        "retire": "Stop using “{0}”?"
+      },
+      "confirmText": {
+        "forget": "Delete this page and its source links. Original messages are preserved. This cannot be undone.",
+        "retire": "Stop using it in future reviews; preserve the record and sources."
+      }
+    },
+    "deferred": {
+      "title": "Deferred person notes",
+      "error": "Deferred notes unavailable",
+      "empty": "No deferred person notes",
+      "awaiting": "Awaiting confirmation",
+      "deferred": "Deferred",
+      "claimed": "Being organized",
+      "withdrawn": "Withdrawn; content cleared",
+      "notActionable": "Not adopted; content cleared",
+      "proposed": "Converted to a person proposal",
+      "unknown": "Status unknown",
+      "pendingForget": "Permanent forgetting is incomplete",
+      "withdraw": "Withdraw",
+      "forget": "Forget permanently",
+      "proposal": "Open original proposal"
+    },
+    "personMaintenance": {
+      "unknown": "Result unconfirmed; retry continues the same operation.",
+      "retry": "Retry this operation",
+      "usageError": "Read usage unavailable",
+      "directRead": "Direct reads",
+      "cueDrill": "Memory cue opens",
+      "forgetItem": "Forget this content",
+      "confirmTitle": "Confirm person memory action",
+      "withdrawConfirm": "Stop processing and clear this deferred note. The original conversation is retained.",
+      "forgetConfirm": "Permanently forget this content. This cannot be undone. The original conversation is retained."
+    }
+  },
+  "chatMessage": {
+    "process": {
+      "processCount": "{0} process segments",
+      "sum": "Tool calls: {0} succeeded · ",
+      "text": "{0} failed",
+      "subagentCountSuffix": "Subagents {0}"
+    },
+    "execution": {
+      "sub": "Latest progress: {0}",
+      "detailLabel": "Final report"
+    },
+    "runtimeSlot": {
+      "now": "Stopping…",
+      "b": "{0} tools · {1} subagents",
+      "hint": "Tip"
+    },
+    "supplement": {
+      "title": "Additional messages · {0}",
+      "status": "All read"
+    },
+    "delivery": {
+      "text": "Whisper → {0}{1}"
+    },
+    "menu": {
+      "label": "Copy message ID",
+      "viewExecution": "View this turn in execution",
+      "revealWhisper": "Reveal this whisper",
+      "branchHere": "Branch from here",
+      "deleteMenu": "Delete"
+    },
+    "deleted": "This message was deleted.",
+    "deleteAnno": "Delete annotation",
+    "watcher": {
+      "title": "Watcher cat",
+      "thread": "Watch this conversation",
+      "paused": "Paused until",
+      "enabled": "Enable watcher cat",
+      "scope": "Conversations to watch",
+      "selected": "Only my selections",
+      "globalOff": "Master switch is off",
+      "dismiss": "Ignore",
+      "dismissed": "Ignored",
+      "undone": "Undone",
+      "target": "→ {0}",
+      "original": "Original message",
+      "panel": "Watcher panel",
+      "panelLimit": "Watching at once",
+      "ownAccount": "Member's own account",
+      "who": "Who said it",
+      "roundMember": {
+        "pending": "{0} (not started)",
+        "running": "{0} (watching)",
+        "spoke": "{0} (spoke)",
+        "quiet": "{0} (quiet)",
+        "failed": "{0} (failed)",
+        "interrupted": "{0} (interrupted)"
+      }
+    },
+    "routing": {
+      "mention": "@{0}",
+      "handoff": "The reply was not handed off to {0}. Quote it and mention them when needed.",
+      "disabled": "@{0} is disabled and was skipped. Alternatives: {1}",
+      "outside": "@{0} is not a participant in this conversation and was skipped.",
+      "ack": "{0} already has a terminal ACK; no new reply was triggered.",
+      "missing": "{0} does not exist and was skipped."
+    },
+    "executionUnavailable": "This execution can no longer be located"
+  },
+  "classify": {
+    "dialog": {
+      "title": "Organize unclassified conversations",
+      "desc": "{0} conversations have no tags. Click a tag to add or remove it."
+    },
+    "suggest": "Generate suggestions",
+    "review": "Review",
+    "acceptAll": "Apply all suggestions",
+    "searchPlaceholder": "Search conversations, projects or ID…",
+    "noMatch": "No matching conversations",
+    "deleteTag": "Delete tag"
+  },
+  "tagManager": {
+    "delete": {
+      "title": "Delete tag “{0}”?",
+      "text": "Remove this tag from all conversations; the conversations are preserved."
+    },
+    "dialog": {
+      "title": "Manage tags",
+      "desc": "Tags organize and filter conversations."
+    },
+    "empty": "No tags yet."
+  },
+  "organize": {
+    "dialog": {
+      "title": "Organize into a group",
+      "inGroup": "In “{0}”"
+    },
+    "submitLabel": {
+      "true": "Create group · {0} conversations",
+      "false": "Join group · {0} conversations"
+    },
+    "organizeInto": "Organize into",
+    "groupName": "Conversation group name",
+    "newGroup": "New group",
+    "searchPlaceholder": "Search conversations to add",
+    "pickUngrouped": "Select ungrouped",
+    "clearSelection": "Clear selection",
+    "pickTwo": "Select at least 2 conversations"
   },
   "threadSettings": {
+    "dialog": {
+      "text": "No linked Feature",
+      "title": "Conversation settings",
+      "path": "No project (lobby)"
+    },
+    "featureDialog": {
+      "desc": "Linking makes this conversation appear under the corresponding feature board entry."
+    },
+    "synced": "Synced",
+    "runtimeTitle": "{0} runtime status",
+    "account": "Execution account",
+    "project": "Project",
+    "pinThread": "Pin this conversation",
+    "feature": "Linked Feature",
+    "goal": "Conversation goal",
+    "goalPlaceholder": "What should this conversation achieve?",
+    "restoreSaved": "Restore last saved",
+    "saveAndSync": "Save and sync to cats",
+    "liveAbility": "Live capabilities",
+    "permission": "Permission",
+    "quotaSource": "Quota source",
+    "defaultCat": "Default cats",
+    "thinking": "Reasoning effort",
+    "followDefault": "Use default",
+    "speed": "Service tier",
+    "noTags": "No tags yet",
+    "saveTags": "Save tags",
     "reveal": {
       "title": "Reveal private messages"
     }
   },
+  "chatRich": {
+    "profile": {
+      "before": "Current",
+      "after": "Proposed",
+      "full": "Full content"
+    },
+    "selection": {
+      "fileSub": "{0} · Document",
+      "picked": "I chose: {0}"
+    },
+    "openWork": "Open work",
+    "confirmPick": "Confirm selection",
+    "randomPick": "Pick randomly",
+    "saveFailed": "Submitted, but the selection could not be saved. Do not submit it again."
+  },
+  "chatHeader": {
+    "findMessages": "Find messages"
+  },
+  "chatPage": {
+    "loadEarlier": "Load earlier messages"
+  },
+  "mediaReview": {
+    "annotation": {
+      "placeholder": "Comment",
+      "foot": "Save annotation"
+    },
+    "lightbox": {
+      "sub": "{0} · Version {1} · {2}{3}",
+      "previousImage": "Previous image",
+      "nextImage": "Next image"
+    },
+    "screeningContext": "{0} · {1}",
+    "locate": "Locate frame",
+    "choose": "Choose review task",
+    "empty": "No review tasks available",
+    "body": "Write an annotation",
+    "conflict": "The version changed. Review it before submitting again.",
+    "from": "Start (seconds)",
+    "to": "End (seconds)",
+    "annotations": "Annotations",
+    "markHelp": "Click to mark a point or drag to select an area; video pauses at the selected frame."
+  },
+  "historyPicker": {
+    "dialog": {
+      "title": "Search message history"
+    },
+    "placeholder": "Search your sent messages",
+    "empty": "No matching message history."
+  },
+  "gameLobby": {
+    "dialog": {
+      "board": "{0}-player game",
+      "title": "Werewolf · {0}",
+      "foot": "Start game · {0} cats"
+    },
+    "mode": {
+      "player": "Player mode"
+    },
+    "board": "Game setup",
+    "players": "Participating cats",
+    "voiceMode": "Voice mode"
+  },
+  "composerPop": {
+    "folderCreation": {
+      "text": "Create under {0}."
+    },
+    "heading": {
+      "browse": "Browse folders"
+    },
+    "copyPath": "Copy path",
+    "newFolder": "Create folder",
+    "forwardMore": "Forward"
+  },
+  "importSession": {
+    "notifications": {
+      "title": "Connect an existing session",
+      "bound": "Bound",
+      "boundSub": "Attached to “{0}”",
+      "foot": "Connect and open"
+    },
+    "sessionFrom": "Session source",
+    "assignTo": "Which cat takes over",
+    "noMembersForTool": "No member uses this tool yet",
+    "addCat": "Add a cat",
+    "recentSessions": "Recent sessions",
+    "refreshList": "Refresh list",
+    "sessionsError": "Recent sessions temporarily unavailable.",
+    "sessionsEmpty": "No recent sessions found",
+    "verify": "Check session",
+    "pinAfter": "Pin after creating",
+    "noMatch": "No matching recent sessions; verify by ID",
+    "pastePlaceholder": "Session ID"
+  },
+  "work": {
+    "view": {
+      "copyLink": "Copy link",
+      "meta": "{0} · By {1} · Version {2} · {3}{4}",
+      "rendered": "Rendered",
+      "source": "Source",
+      "previewExample": "Page preview (demo)"
+    },
+    "widgetGone": "This widget is no longer available",
+    "widgetFailed": "Could not load widget",
+    "openInChat": "Open in conversation",
+    "restoring": "Restoring work from the original conversation…",
+    "copyContent": "Copy contents",
+    "annotate": "Write annotation",
+    "openGithub": "Open on GitHub",
+    "noPreview": "This file type cannot be previewed here.",
+    "openNewTab": "Open in new tab",
+    "noSource": "This work has no content source.",
+    "sourceState": {
+      "preview-fallback": "Read-only preview (annotations unavailable) · {0}",
+      "blocked": "{0}",
+      "ready": "{0}"
+    },
+    "sourceDenied": "Access to the original file is denied; cached preview hidden",
+    "sourceIdentityChanged": "The login identity changed; original access cannot be reused",
+    "sourceNotFound": "Original file or directory unavailable",
+    "sourceTooLarge": "Original file exceeds the collaboration size limit",
+    "sourceInventory": "Registered directories cannot be verified",
+    "sourceConnection": "Original directory is not connected",
+    "sourceChecking": "Verifying the original file location",
+    "htmlPreviewFailed": "Page preview is unavailable. You can view the source or download the file.",
+    "sourceUnknown": "Original file location could not be verified"
+  },
+  "chatCards": {
+    "field": {
+      "attempt": "Attempt",
+      "nextRetry": "Next retry",
+      "target": "Delivery target",
+      "conversation": "Cloud conversation",
+      "repo": "Repo",
+      "reason": "Reason",
+      "cat": "Cat",
+      "time": "Time",
+      "fallback": "Fallback",
+      "incoming": "Incoming",
+      "candidate": "Candidate",
+      "issueId": "draftId",
+      "undefined": "{0}"
+    },
+    "edit": "Modified",
+    "skip": "Skip",
+    "proposal": {
+      "toNewer": "View newer proposal",
+      "requestChange": "Request member revision",
+      "askPh": "Revision feedback",
+      "askSend": "Send to this cat"
+    },
+    "work": {
+      "view": "View this version",
+      "latest": "View latest (version {0})"
+    },
+    "conclusions": "Verdict",
+    "openQuestions": "To discuss",
+    "ask": {
+      "selected": "Chose “{0}”",
+      "ended": {
+        "superseded": "Question replaced",
+        "defaulted": "Continued with the default",
+        "confirmation_unavailable": "Cannot confirm",
+        "host_restarted": "Host restarted",
+        "transport_lost": "Connection lost",
+        "provider_cancelled": "Cancelled by runtime",
+        "surface_publication_failed": "Original card publication failed"
+      }
+    },
+    "entity": {
+      "actions": {
+        "merge-aliases": "Merge aliases",
+        "replace": "Explicitly replace",
+        "correct": "Correct canonical name",
+        "transfer": "Transfer ownership",
+        "polysemy": "Keep distinct meanings"
+      }
+    },
+    "schedule": {
+      "before": "Before change",
+      "after": "After change",
+      "approve": {
+        "create": "Approve creation",
+        "update": "Approve update",
+        "delete": "Approve deletion"
+      },
+      "applied": "Schedule updated",
+      "effectUnknown": "Approved; effect not yet confirmed",
+      "applying": "Applying schedule changes…"
+    },
+    "originalQuotes": "Original text"
+  },
+  "trash": {
+    "deleteForever": "Delete permanently"
+  },
+  "placement": {
+    "question": "Issues",
+    "options": "Options",
+    "anonymous": "Anonymous",
+    "timeout": "Timeout (seconds)",
+    "audit": "Change log",
+    "hideSimilar": "Hide similar",
+    "frustrationConfirm": "Confirm submission",
+    "falsePositive": "False positive",
+    "messageBundle": "Message bundle",
+    "sources": "Marketplace sources",
+    "branch": "Branch",
+    "strategy": "Context policy",
+    "resume": "Resume session",
+    "reborn": "New session",
+    "relatedDisposition": "Related action",
+    "disconnect": "Disconnect",
+    "previewCount": "Process {0} items",
+    "excludedCount": "Exclude {0} items"
+  },
+  "cafeRows": {
+    "bringToChat": "Bring to conversation"
+  },
+  "memberCard": {
+    "at": "@ Mention"
+  },
+  "chatWelcome": {
+    "title": "Welcome to Clowder AI",
+    "describe": "Describe what you want to do",
+    "mentionCat": "@ a cat",
+    "quoteContext": "Reference context"
+  },
+  "home": {
+    "reconnect": "Reconnect",
+    "importSession": "Attach an existing Claude Code or Codex session",
+    "guide": "Collaboration guide",
+    "recentWorksPartial": "Recent works could not be confirmed. Browse All Works for more entries."
+  },
+  "newLibrary": {
+    "displayName": "Display name",
+    "rootPath": "Root path",
+    "visibility": "Visibility",
+    "private": "Private",
+    "internal": "Internal",
+    "public": "Public"
+  },
+  "guide": {
+    "replay": "Watch again",
+    "preview": "Work preview",
+    "next": "Next step",
+    "demoStep": "Collaboration demo",
+    "memberStep": "Create member"
+  },
+  "app": {
+    "purge": {
+      "title": "Permanently delete “{0}”?",
+      "text": "Cannot be restored after deletion."
+    },
+    "emptyTrash": {
+      "title": "Empty trash?",
+      "text": "{0} conversations will be permanently deleted and cannot be restored."
+    }
+  },
   "runtime": {
-    "dismissUpdateNotice": "Dismiss the update notice",
+    "sourceUnavailable": "Original message unavailable",
+    "noConversationSource": "No cloud conversation source available",
+    "sourceReplied": "The original message has a reply; this delivery is still unconfirmed",
+    "replied": "Reply received",
+    "viewReply": "View reply",
+    "installTitle": "Install desktop update",
+    "installConfirm": "Install {0}",
+    "model": "Model",
+    "sessionState": {
+      "runtime_seal_pending": "Awaiting archive",
+      "runtime_conflict_pending": "Session conflict"
+    },
+    "companionLost": "Desktop companion connection lost",
+    "accountSwitch": "Switch to “{0}”",
+    "readError": "Read failed. Refresh and review.",
+    "openAuthorization": "Open authorization page",
+    "answerInChat": "Answer in composer",
+    "customInput": "Additional content",
+    "affected": "Members to switch",
+    "exceptions": "Members keeping their original accounts",
+    "includeOverrides": "Include members with dedicated accounts",
+    "dshProvider": "DSH model provider",
+    "sourceProfile": "Configuration source",
+    "provider": "Provider",
+    "tested": "Check passed",
+    "inspect": "Read configuration",
+    "prepare": "Generate member configuration",
+    "test": "Check connection",
+    "companionRestore": "Reopen desktop companion",
+    "externalSessions": "External runtime sessions",
     "hooks": {
       "label": "Agent hooks",
       "sync": "Sync Agent hooks",
@@ -16,7 +991,7 @@
       "stale": "Changed"
     },
     "connectionFailed": "Connection failed",
-    "noConversationSource": "No cloud conversation source available",
+    "dismissUpdateNotice": "Dismiss the update notice",
     "dshSetupError": {
       "dsh_config_complex_patch": "Unable to read the Desktop configuration patch safely. Check its target and structure in DSH Desktop, then retry. The current configuration is preserved.",
       "dsh_config_expression": "The Desktop model or authentication configuration contains an unsupported expression. Check it in DSH Desktop, then retry. The current configuration is preserved.",
@@ -56,57 +1031,9 @@
       "invalidTool": "Invalid tool definition"
     }
   },
-  "chat": {
-    "routingRecipient": {
-      "loading": "Pending",
-      "confirmation": "Confirm",
-      "error": "Read failed",
-      "empty": "Unassigned"
-    },
-    "threadStorageTrash": {
-      "title": "Move to Trash",
-      "recovery": "You can restore the conversation and its messages from Trash.",
-      "transcript": "Host-managed execution records move with the conversation and can be restored with it.",
-      "worktrees": "Linked worktrees are handled separately in Worktree Management."
-    },
-    "legacyDraftRestore": {
-      "title": "Restore a local draft",
-      "text": "Your account owns this conversation. Restore the draft only if you wrote it. The original copy stays on this device.",
-      "ok": "This is my draft. Restore it"
-    },
-    "projectGit": {
-      "true": "Git not initialized",
-      "false": "Git unavailable"
-    },
-    "projectIndex": {
-      "missing": "Not prepared",
-      "building": "Preparing",
-      "failed": "Preparation failed"
-    }
-  },
-  "chatMessage": {
-    "watcher": {
-      "target": "→ {0}",
-      "original": "Original message",
-      "panel": "Watcher panel",
-      "panelLimit": "Watching at once",
-      "ownAccount": "Member's own account",
-      "who": "Who said it",
-      "roundMember": {"pending": "{0} (not started)", "running": "{0} (watching)", "spoke": "{0} (spoke)", "quiet": "{0} (quiet)", "failed": "{0} (failed)", "interrupted": "{0} (interrupted)"}
-    },
-    "routing": {
-      "mention": "@{0}",
-      "handoff": "The reply was not handed off to {0}. Quote it and mention them when needed.",
-      "disabled": "@{0} is disabled and was skipped. Alternatives: {1}",
-      "outside": "@{0} is not a participant in this conversation and was skipped.",
-      "ack": "{0} already has a terminal ACK; no new reply was triggered.",
-      "missing": "{0} does not exist and was skipped."
-    },
-    "executionUnavailable": "This execution can no longer be located"
-  },
-  "chatRich": {
-    "profile": {"full": "Full content", "before": "Current", "after": "Proposed"},
-    "saveFailed": "Submitted, but the selection could not be saved. Do not submit it again."
+  "theater": {
+    "label": "Replay theater",
+    "empty": "No replay records yet"
   },
   "memoryGroup": {
     "unreadable": "The original record cannot be read",
@@ -128,54 +1055,6 @@
     "change": "Suggest changes",
     "changePrompt": "Please revise and resubmit this memory proposal:",
     "changeBlocked": "The original conversation draft is not ready. Please try again."
-  },
-  "chatCards": {
-    "originalQuotes": "Original text"
-  },
-  "memoryOwners": {
-    "deferred": {
-      "title": "Deferred person notes",
-      "error": "Deferred notes unavailable",
-      "empty": "No deferred person notes",
-      "awaiting": "Awaiting confirmation",
-      "deferred": "Deferred",
-      "claimed": "Being organized",
-      "withdrawn": "Withdrawn; content cleared",
-      "notActionable": "Not adopted; content cleared",
-      "proposed": "Converted to a person proposal",
-      "unknown": "Status unknown",
-      "pendingForget": "Permanent forgetting is incomplete",
-      "withdraw": "Withdraw",
-      "forget": "Forget permanently",
-      "proposal": "Open original proposal"
-    },
-    "personMaintenance": {
-      "unknown": "Result unconfirmed; retry continues the same operation.",
-      "retry": "Retry this operation",
-      "usageError": "Read usage unavailable",
-      "directRead": "Direct reads",
-      "cueDrill": "Memory cue opens",
-      "forgetItem": "Forget this content",
-      "confirmTitle": "Confirm person memory action",
-      "withdrawConfirm": "Stop processing and clear this deferred note. The original conversation is retained.",
-      "forgetConfirm": "Permanently forget this content. This cannot be undone. The original conversation is retained."
-    }
-  },
-  "work": {
-    "sourceState": {
-      "preview-fallback": "Read-only preview (annotations unavailable) · {0}",
-      "blocked": "{0}",
-      "ready": "{0}"
-    },
-    "sourceDenied": "Access to the original file is denied; cached preview hidden",
-    "sourceIdentityChanged": "The login identity changed; original access cannot be reused",
-    "sourceNotFound": "Original file or directory unavailable",
-    "sourceTooLarge": "Original file exceeds the collaboration size limit",
-    "sourceInventory": "Registered directories cannot be verified",
-    "sourceConnection": "Original directory is not connected",
-    "sourceChecking": "Verifying the original file location",
-    "htmlPreviewFailed": "Page preview is unavailable. You can view the source or download the file.",
-    "sourceUnknown": "Original file location could not be verified"
   },
   "proposalRecovery": {
     "uncertain": "Approval outcome is unconfirmed",
