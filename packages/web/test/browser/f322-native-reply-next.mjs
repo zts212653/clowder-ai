@@ -166,8 +166,8 @@ async function verifyRecordSummaryRecovery(page, row, out, name, width, language
   await toggle.evaluate((node) => node.blur());
 }
 
-async function visitNativeScenario(browser, host, trace, out, measurements, shell, theme, language, touch = false) {
-  const scenario = `${shell}-${theme}-${language}${touch ? '-coarse' : ''}`;
+async function visitNativeScenario(browser, host, trace, out, measurements, theme, language, touch = false) {
+  const scenario = `${theme}-${language}${touch ? '-coarse' : ''}`;
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
     permissions: ['clipboard-read', 'clipboard-write'],
@@ -176,12 +176,11 @@ async function visitNativeScenario(browser, host, trace, out, measurements, shel
   let page;
   try {
     await context.addInitScript(
-      ({ shell, theme, language }) => {
-        localStorage.setItem('cat-cafe:shell-presentation', shell);
+      ({ theme, language }) => {
         localStorage.setItem('cat-cafe:shell-language', language);
         localStorage.setItem('theme', theme);
       },
-      { shell, theme, language },
+      { theme, language },
     );
     page = await context.newPage();
     const errors = [];
@@ -195,15 +194,9 @@ async function visitNativeScenario(browser, host, trace, out, measurements, shel
         body: JSON.stringify(response.body),
       });
     });
-    await page.goto(`${host.url}/thread/${trace.threadId}?shell=${shell}`, { waitUntil: 'networkidle' });
+    await page.goto(`${host.url}/thread/${trace.threadId}`, { waitUntil: 'networkidle' });
     await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
     let row = page.locator(`[data-message-id="${message.id}"]`).last();
-    if (shell === 'classic') {
-      assert.equal(await row.locator('[data-testid="native-reply-answer"]').count(), 0);
-      assert.match(await row.innerText(), /检查|日志/);
-      await observeNativeReading(page, row, out, `${scenario}-desktop`, measurements);
-      return;
-    }
     await row.getByTestId('native-reply-answer').waitFor();
     // Use the ordinary reading state before resizing: a desktop-open sidebar
     // otherwise becomes a mobile drawer that obscures the conversation.
@@ -303,14 +296,12 @@ export async function runNativeReplyNextJourney(browser, evidenceDir) {
   const measurements = [];
   try {
     await host.ready();
-    for (const shell of ['v2', 'classic']) {
-      for (const theme of ['light', 'dark']) {
-        for (const language of ['zh', 'en']) {
-          await visitNativeScenario(browser, host, trace, out, measurements, shell, theme, language);
-        }
+    for (const theme of ['light', 'dark']) {
+      for (const language of ['zh', 'en']) {
+        await visitNativeScenario(browser, host, trace, out, measurements, theme, language);
       }
     }
-    await visitNativeScenario(browser, host, trace, out, measurements, 'v2', 'light', 'zh', true);
+    await visitNativeScenario(browser, host, trace, out, measurements, 'light', 'zh', true);
   } finally {
     await host.close();
     if (out)

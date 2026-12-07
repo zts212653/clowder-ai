@@ -46,7 +46,7 @@ for (const [width, theme] of [
     );
     try {
       const tasteRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/memory/taste');
-      await page.goto(`${ORIGIN}/memory?tab=all&shell=v2`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${ORIGIN}/memory?tab=all`, { waitUntil: 'domcontentloaded' });
       assert.equal((await tasteRead).status(), 200, 'the real taste endpoint must remain readable');
       const study = page.getByRole('region', { name: '主星书房', exact: true });
       await study.waitFor();

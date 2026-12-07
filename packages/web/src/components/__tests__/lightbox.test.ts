@@ -14,7 +14,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CopyButton, Lightbox } from '@/components/Lightbox';
 import { writeShellLanguage } from '@/components/shell/shell-language';
-import { writeShellPresentation } from '@/components/shell/shell-presentation';
 
 const copy = vi.hoisted(() => ({ pixels: vi.fn() }));
 // OS clipboard/canvas I/O stops here; the shared FileActions controller and its live copy are real.
@@ -37,7 +36,6 @@ afterAll(() => {
 
 beforeEach(() => {
   localStorage.clear();
-  writeShellPresentation('classic');
   writeShellLanguage('zh');
   copy.pixels.mockReset().mockResolvedValue(undefined);
   container = document.createElement('div');
@@ -67,13 +65,11 @@ function renderLightbox(props: Partial<React.ComponentProps<typeof Lightbox>> = 
 }
 
 it.each([
-  ['v2', 'zh', '复制图片', '已复制图片'],
-  ['v2', 'en', 'Copy image', 'Image copied'],
-  ['classic', 'zh', '复制图片', '已复制图片'],
-] as const)('uses %s/%s for the shared image copy action and successful feedback', async (presentation, language, label, copied) => {
-  writeShellPresentation(presentation);
+  ['zh', '复制图片', '已复制图片'],
+  ['en', 'Copy image', 'Image copied'],
+] as const)('uses %s for the shared image copy action and successful feedback', async (language, label, copied) => {
   writeShellLanguage(language);
-  await act(async () => root.render(React.createElement(CopyButton, { url: '/test-image.png', placement: 'below' })));
+  await act(async () => root.render(React.createElement(CopyButton, { url: '/test-image.png' })));
   expect(container.textContent).toBe(label);
   expect(container.querySelector('button')?.title).toBe(label);
   await act(async () => container.querySelector('button')?.click());
@@ -168,8 +164,8 @@ describe('Lightbox', () => {
 
   it('has close button that calls onClose', () => {
     const { onClose } = renderLightbox();
-    const closeBtn = document.body.querySelector('button[title="Close"]');
-    expect(closeBtn).toBeDefined();
+    const closeBtn = document.body.querySelector('button[title="关闭"]');
+    expect(closeBtn).not.toBeNull();
     act(() => {
       closeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });

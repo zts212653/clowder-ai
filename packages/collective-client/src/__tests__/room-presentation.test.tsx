@@ -10,7 +10,7 @@ import { resolveRoomPresentation } from '../use-room-presentation.js';
 /**
  * F322 B — which presentation the room draws, now that a host can say. Precedence: an explicit prop (tests, previews) beats
  * a valid host, which beats the frame URL (`?presentation=v2|classic`, a link and acceptance entry), which beats the default,
- * classic. The host is the Café that opened the room; the room has no switch of its own.
+ * v2. The host is the Café that opened the room; the room has no switch of its own.
  */
 const HOST = 'https://cafe.example.test';
 const ME = 'human_12345678';
@@ -36,10 +36,11 @@ describe('resolving the presentation', () => {
     );
     expect(resolveRoomPresentation({ explicit: undefined, host: 'v2', search: '?presentation=classic' })).toBe('v2');
     expect(resolveRoomPresentation({ explicit: undefined, host: undefined, search: '?presentation=v2' })).toBe('v2');
-    expect(resolveRoomPresentation({ explicit: undefined, host: undefined, search: '' })).toBe('classic');
-    expect(resolveRoomPresentation({ explicit: undefined, host: undefined, search: '?presentation=auto' })).toBe(
+    expect(resolveRoomPresentation({ explicit: undefined, host: undefined, search: '?presentation=classic' })).toBe(
       'classic',
     );
+    expect(resolveRoomPresentation({ explicit: undefined, host: undefined, search: '' })).toBe('v2');
+    expect(resolveRoomPresentation({ explicit: undefined, host: undefined, search: '?presentation=auto' })).toBe('v2');
   });
 });
 
@@ -99,9 +100,9 @@ describe('the room follows the host that opened it', () => {
   });
   afterEach(() => hostAppearance().dispose());
 
-  it('draws the old layout while the host has said nothing', () => {
-    expect(channel()).not.toContain('data-author');
-    expect(topic()).not.toContain('data-author');
+  it('draws the v2 layout while the host has said nothing, like the Café it follows', () => {
+    expect(channel()).toContain('data-author="self"');
+    expect(topic()).toContain('data-author="self"');
   });
 
   it('draws the new presentation when the host says v2, and the old one when it says classic', () => {

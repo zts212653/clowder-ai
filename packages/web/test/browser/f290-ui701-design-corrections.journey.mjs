@@ -37,12 +37,6 @@ test(
     try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
       await context.addInitScript(
-        ({ origin }) => {
-          if (location.origin === origin) localStorage.setItem('cat-cafe:shell-presentation', 'v2');
-        },
-        { origin: `http://localhost:${ports.hostPort}` },
-      );
-      await context.addInitScript(
         ({ origin, token }) => {
           if (location.origin === origin) sessionStorage.setItem(`collective-session:${origin}`, token);
         },

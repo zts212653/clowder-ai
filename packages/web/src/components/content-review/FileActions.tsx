@@ -19,7 +19,6 @@ export function FileActions(props: FileActionsProps) {
     height,
     target,
     visible: requestedVisible = true,
-    text,
     copyName = false,
     showDownload = false,
     hideTrigger = false,
@@ -78,44 +77,7 @@ export function FileActions(props: FileActionsProps) {
   const canOpen = info?.local && (info.noDefaultApplication ? info.canOpenWith : info.canOpen);
   const actions = (
     <>
-      {appearance === 'classic' ? (
-        <>
-          {text !== undefined && (
-            <button
-              type="button"
-              onClick={() => void perform(() => navigator.clipboard.writeText(text), 'copiedContent')}
-            >
-              {t.copyContent}
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={!info}
-            onClick={() => void copyLocation()}
-            title={info?.local ? t.copyPath : t.copyLink}
-          >
-            {info?.local ? t.copyPath : t.copyLink}
-          </button>
-          {infoError ? (
-            <>
-              <span role="alert">{t.fileInfoFailed}</span>
-              <button type="button" onClick={() => void refreshInfo()}>
-                {t.retry}
-              </button>
-            </>
-          ) : null}
-          {info?.local && info.canReveal !== false && (
-            <button
-              type="button"
-              onClick={() => fileAction('reveal')}
-              title={info.desktopPlatform === 'win32' ? t.revealWindows : t.reveal}
-            >
-              {info.desktopPlatform === 'win32' ? t.revealWindows : t.reveal}
-            </button>
-          )}
-        </>
-      ) : null}
-      {info && ((appearance === 'classic' && info.local && info.canOpenWith) || (previewFallback && canOpen)) ? (
+      {info && previewFallback && canOpen ? (
         <>
           {info.noDefaultApplication && notice !== 'noDefaultApplication' && <output>{t.noDefaultApplication}</output>}
           <button
@@ -185,6 +147,7 @@ export function FileActions(props: FileActionsProps) {
           copyLocation={copyLocation}
           copyPixels={copyPixels}
           fileAction={fileAction}
+          busy={busy}
           canCopyContent={canCopyContent}
           copyContent={copyContent}
           copyName={

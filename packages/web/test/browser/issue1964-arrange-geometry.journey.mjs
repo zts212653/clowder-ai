@@ -117,7 +117,6 @@ export async function verifyArrangeGeometry(browser, fixture, evidence, errors, 
         });
         await page.addInitScript(
           ({ draftIds }) => {
-            localStorage.setItem('cat-cafe:shell-presentation', 'v2');
             localStorage.setItem('cat-cafe:shell-language', 'zh');
             localStorage.setItem('cat-cafe:sidebar:active-tab', 'recent');
             sessionStorage.setItem(

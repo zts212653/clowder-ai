@@ -168,7 +168,6 @@ test(
           },
         ],
       };
-      await context.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
       await page.goto(`${web}/thread/${thread.id}`, { waitUntil: 'domcontentloaded' });
       await ensureWorkspaceOpen(page, { readinessTimeoutMs: 90000 });
       cleanOwnDraft = () => cleanAuthorDraft(cleanOptions);
