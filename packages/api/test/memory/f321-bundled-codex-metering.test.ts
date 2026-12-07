@@ -26,7 +26,8 @@ async function verifyMeteredTurn(t: TestContext, unexpectedMcp: boolean) {
     .digest('base64');
   assert.equal(`sha512-${digest}`, admission.instance.packageDigest);
   await promisify(execFile)('tar', ['-xf', archive, '-C', f.root, '--strip-components', '1'], { windowsHide: true });
-  await f.runtime.start('instance', f.record);
+  const { packageDigest, provenance } = admission.packageRecord;
+  await f.runtime.start('instance', { ...f.record, packageDigest, provenance });
 
   const cwd = f.root;
   const sessionId = 'luna-request';
@@ -158,7 +159,13 @@ async function verifyMeteredTurn(t: TestContext, unexpectedMcp: boolean) {
   assert.deepEqual(events.at(-1), {
     type: 'done',
     outcome: 'completed',
-    messageUsage: { inputTokens: 12, outputTokens: 5, cacheReadTokens: 3 },
+    messageUsage: {
+      inputTokens: 12,
+      outputTokens: 5,
+      cacheReadTokens: 3,
+      lastTurnInputTokens: 5,
+      contextUsedTokens: 5,
+    },
   });
 }
 

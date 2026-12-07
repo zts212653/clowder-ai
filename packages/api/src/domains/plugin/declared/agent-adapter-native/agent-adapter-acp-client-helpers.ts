@@ -25,22 +25,26 @@ export interface AcpPermissionTurnState {
 export function bindActiveAcpFork(
   activation: AbortSignal,
   source: ProviderNativeThreadFork['source'],
-  readLaunch: (durableId: string, boundary: NonNullable<SessionRecord['hostExecutionBoundary']>) => {
-    readonly owner: string;
-    readonly thread: string;
-    readonly accountRef: string | null;
-    readonly id?: string;
-    readonly workspace: string;
-    fork?(signal: AbortSignal): Promise<string>;
-  } | undefined,
+  readLaunch: (
+    durableId: string,
+    boundary: NonNullable<SessionRecord['hostExecutionBoundary']>,
+  ) =>
+    | {
+        readonly owner: string;
+        readonly thread: string;
+        readonly accountRef: string | null;
+        readonly id?: string;
+        readonly workspace: string;
+        fork?(signal: AbortSignal): Promise<string>;
+      }
+    | undefined,
   acceptsNativeId: (id: string) => boolean,
 ): NonNullable<AgentService['requestNativeFork']> {
   return async ({ sessionId, timeoutMs, scope }) => {
     const boundary = scope?.source.hostExecutionBoundary;
     const sourceCwd = scope?.source.workingDirectory;
     const targetCwd = scope?.target.workingDirectory;
-    if (!scope || !boundary || !sourceCwd || !targetCwd)
-      throw new Error('ACP fork is outside its admitted workspace');
+    if (!scope || !boundary || !sourceCwd || !targetCwd) throw new Error('ACP fork is outside its admitted workspace');
     const active = () => readLaunch(scope.source.durableSessionId, boundary);
     const launch = active();
     if (

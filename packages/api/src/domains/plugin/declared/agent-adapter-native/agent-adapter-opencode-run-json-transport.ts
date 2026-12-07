@@ -7,7 +7,10 @@ import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
-import { launchWithVerifiedMessageImages, type StageMessageImages } from '../../../../utils/verified-message-image-input.js';
+import {
+  launchWithVerifiedMessageImages,
+  type StageMessageImages,
+} from '../../../../utils/verified-message-image-input.js';
 import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import {
   OPENCODE_AUTO_APPROVE_FLAG,
@@ -182,7 +185,9 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
     ) => {
       if (action === 'catalog' && context?.action === 'catalog' && catalogProbe) {
         const { command, cwd } = context;
-        return invokeModule(action, params, signal, { readCatalog: createDeclaredCatalogReader(catalogProbe, { command, cwd }, signal) });
+        return invokeModule(action, params, signal, {
+          readCatalog: createDeclaredCatalogReader(catalogProbe, { command, cwd }, signal),
+        });
       }
       if (action === 'detect')
         return invokeModule(action, params, signal, {
@@ -299,8 +304,7 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
         )
           rejected('native capability does not match the adapter');
         const attachments = continuation ? undefined : await stageImages?.();
-        if (attachments)
-          args.splice(-2, 0, ...attachments.paths.flatMap((path) => ['--file', path]));
+        if (attachments) args.splice(-2, 0, ...attachments.paths.flatMap((path) => ['--file', path]));
         await context.nativeLaunch?.beforeProviderLaunch?.({
           v: 1,
           ...(continuation ? { boundaryReason: 'provider_continuation' as const } : {}),
@@ -364,7 +368,8 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
         async (stage) => {
           stageImages = stage;
           const result = (await launch()) as AsyncIterable<unknown> | undefined;
-          if (typeof result?.[Symbol.asyncIterator] !== 'function') rejected('native image turn did not return a stream');
+          if (typeof result?.[Symbol.asyncIterator] !== 'function')
+            rejected('native image turn did not return a stream');
           return result;
         },
       );

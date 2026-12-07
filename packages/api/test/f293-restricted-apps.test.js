@@ -128,7 +128,8 @@ test('Live thread cannot revive Apps through its configure result', async (t) =>
   await promisify(execFile)('tar', ['-xf', fileURLToPath(archive), '-C', f.root, '--strip-components', '1'], {
     windowsHide: true,
   });
-  await f.runtime.start('instance', f.record);
+  const { packageDigest, provenance } = admission.packageRecord;
+  await f.runtime.start('instance', { ...f.record, packageDigest, provenance });
 
   const cwd = join(f.root, 'workspace');
   const credentialHome = join(f.root, 'native-home');

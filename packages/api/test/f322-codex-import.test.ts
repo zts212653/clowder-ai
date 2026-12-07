@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inspectCodexImportSession } from '../src/domains/cats/services/agents/providers/CodexLocalSessionSource.js';
+import { inspectCodexImportSession } from '../src/domains/cats/services/session/import/CodexLocalSessionSource.js';
 
 test('import requires the exact native resume and never requests history or starts a thread', async () => {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];

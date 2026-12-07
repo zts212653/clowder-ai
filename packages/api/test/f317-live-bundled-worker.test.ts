@@ -33,7 +33,8 @@ async function verifyBundledLiveStop(t: TestContext, scenario: (typeof stopScena
     .digest('base64');
   assert.equal('sha512-' + contentDigest, admission.instance.packageDigest);
   await promisify(execFile)('tar', ['-xf', archive, '-C', f.root, '--strip-components', '1'], { windowsHide: true });
-  await f.runtime.start('instance', f.record);
+  const { packageDigest, provenance } = admission.packageRecord;
+  await f.runtime.start('instance', { ...f.record, packageDigest, provenance });
 
   const cwd = join(f.root, 'workspace');
   const sessionId = 'live-host';

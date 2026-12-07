@@ -13,7 +13,11 @@ import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/pro
 import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider, openCodeAdapterRef } from '../agent-adapter-official-clients.js';
-import { bindActiveAcpFork, createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
+import {
+  bindActiveAcpFork,
+  createTappedAcpClient,
+  handleStandardAcpPermission,
+} from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { openCodeNativeId } from './opencode-run-json-execution.js';
 
@@ -179,15 +183,29 @@ export function grantOpenCodeNativeControl(catId: string, pluginInstanceId: stri
   const lookup = (sessionId: string) =>
     activations.get(activation)?.launches.get(JSON.stringify([pluginInstanceId, catId, sessionId]));
   return {
-    requestNativeFork: bindActiveAcpFork(activation, 'opencode_acp', (sessionId, boundary) => {
-      if (boundary.clientId !== 'opencode' || !['acp', 'undeclared'].includes(boundary.carrier) ||
-          !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, openCodeAdapterRef))
-        return;
-      const launch = lookup(sessionId);
-      const role = catRegistry.tryGet(catId)?.config;
-      if (launch && !launch.turn && role?.clientId === 'opencode' && role.carrier === 'acp' &&
-          (role.accountRef === undefined || role.accountRef === launch.accountRef)) return launch;
-    }, (id) => openCodeNativeId.test(id)),
+    requestNativeFork: bindActiveAcpFork(
+      activation,
+      'opencode_acp',
+      (sessionId, boundary) => {
+        if (
+          boundary.clientId !== 'opencode' ||
+          !['acp', 'undeclared'].includes(boundary.carrier) ||
+          !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, openCodeAdapterRef)
+        )
+          return;
+        const launch = lookup(sessionId);
+        const role = catRegistry.tryGet(catId)?.config;
+        if (
+          launch &&
+          !launch.turn &&
+          role?.clientId === 'opencode' &&
+          role.carrier === 'acp' &&
+          (role.accountRef === undefined || role.accountRef === launch.accountRef)
+        )
+          return launch;
+      },
+      (id) => openCodeNativeId.test(id),
+    ),
   };
 }
 

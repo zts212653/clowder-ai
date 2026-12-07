@@ -128,7 +128,9 @@ test(
         release(input) { active.delete(input.sessionId); return { ok: true }; },
       }, stop() { for (const end of turns.values()) end(); turns.clear(); active.clear(); } };
       function requireFields(input, context, allowed) {
-        if (context.hostContext || context.nativeRuntime || context.nativeLaunch || Object.keys(input).some((key) => !allowed.includes(key))) {
+        if (context.hostContext || context.nativeRuntime || context.nativeLaunch ||
+            context.recordNativeGeneratedImage || context.generatedImageUploadDir ||
+            Object.keys(input).some((key) => !allowed.includes(key))) {
           throw Error('private Host data leaked');
         }
       }
@@ -220,6 +222,7 @@ test(
     const accountEnv = { FIXTURE_ACCOUNT_SECRET: 'synthetic-account-secret' };
     const policy = { mode: 'read_only', replayDeniedToolNames: ['fixture-denied-tool'] };
     const descriptor = { authMode: 'api_key', accountRef: account.accountRef, managed: false };
+    const uploadDir = join(projectRoot, 'uploads');
     const first = await Array.fromAsync(
       invoke('first', {
         executionAccount: account,
@@ -229,6 +232,7 @@ test(
         executionAccountProjectRoot: projectRoot,
         codexGatewayCredentialVersion: 'fixture-gateway-version',
         callbackEnv: { FIXTURE_CALLBACK_SECRET: 'synthetic-callback-secret' },
+        uploadDir,
       }),
     );
     assert.equal(first.find(({ type }) => type === 'text')?.content, 'older-id:saved-model:high:first');
@@ -246,8 +250,10 @@ test(
       toolExecutionPolicy: policy,
     };
     const recordNativeExitDetail = transportCalls[3]?.hostContext?.recordNativeExitDetail;
+    const recordNativeGeneratedImage = transportCalls[3]?.hostContext?.recordNativeGeneratedImage;
     const recordNativeServedModel = transportCalls[3]?.hostContext?.recordNativeServedModel;
     assert.equal(typeof recordNativeExitDetail, 'function');
+    assert.equal(typeof recordNativeGeneratedImage, 'function');
     assert.equal(typeof recordNativeServedModel, 'function');
     assert.deepEqual(transportCalls, [
       { action: 'detect', hostContext: undefined },
@@ -259,7 +265,9 @@ test(
           action: 'startTurn',
           ...expectedPrivateContext,
           recordNativeExitDetail,
+          recordNativeGeneratedImage,
           recordNativeServedModel,
+          generatedImageUploadDir: uploadDir,
         },
       },
     ]);
@@ -273,13 +281,16 @@ test(
     assert.equal(liveModel.find(({ type }) => type === 'text')?.content, 'older-id:new-model:high:preferences-model:1');
     const liveModelContext = transportCalls.at(-1)?.hostContext;
     assert.equal(typeof liveModelContext?.recordNativeExitDetail, 'function');
+    assert.equal(typeof liveModelContext?.recordNativeGeneratedImage, 'function');
     assert.equal(typeof liveModelContext?.recordNativeServedModel, 'function');
     assert.deepEqual(liveModelContext, {
       action: 'startTurn',
       cwd: nextCwd,
       invocationId: 'turn-preferences-model',
       recordNativeExitDetail: liveModelContext?.recordNativeExitDetail,
+      recordNativeGeneratedImage: liveModelContext?.recordNativeGeneratedImage,
       recordNativeServedModel: liveModelContext?.recordNativeServedModel,
+      generatedImageUploadDir: undefined,
       executionAccount: undefined,
       accountEnv: undefined,
       toolExecutionPolicy: undefined,

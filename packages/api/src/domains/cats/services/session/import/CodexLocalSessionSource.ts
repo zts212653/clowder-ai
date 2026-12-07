@@ -1,10 +1,10 @@
 import { isAbsolute } from 'node:path';
 import { humanSessionFirstLine, isCatCafeSessionInput, LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
+import { asCodexAppServerRecord } from '../../agents/providers/CodexAppServerEventMapper.js';
+import type { CodexAppServerNativeRpcClient } from '../../agents/providers/CodexAppServerNativeRpc.js';
+import { resolveCodexAppServerThread } from '../../agents/providers/CodexAppServerThreadResolver.js';
 import { CodexActiveWriterRecoveryError } from '../../runtime-session/CodexSessionReplacementProvenance.js';
 import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
-import { asCodexAppServerRecord } from './CodexAppServerEventMapper.js';
-import type { CodexAppServerNativeRpcClient } from './CodexAppServerNativeRpc.js';
-import { resolveCodexAppServerThread } from './CodexAppServerThreadResolver.js';
 
 const INDEX_PAGE_SIZE = 50;
 const MAX_INDEX_PAGES = 4;

@@ -3,8 +3,8 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCodexAppServerInitializedRpc } from '../src/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
-import { inspectCodexImportSession } from '../src/domains/cats/services/agents/providers/CodexLocalSessionSource.js';
 import { createDirectAgentCarrierSession } from '../src/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { inspectCodexImportSession } from '../src/domains/cats/services/session/import/CodexLocalSessionSource.js';
 
 const cwd = await mkdtemp(join(tmpdir(), 'f322-native-import-'));
 const options = {

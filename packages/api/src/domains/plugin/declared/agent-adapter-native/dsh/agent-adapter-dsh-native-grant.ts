@@ -92,7 +92,9 @@ export function buildDshDesktopStartupPatch(input: {
     ...(input.turnBridge
       ? [
           {
-            insert: [{ id: 'cat-cafe-secret-content', name: pathToFileURL(secretRuntimeScript('secret-dsh-plugin.mjs')).href }],
+            insert: [
+              { id: 'cat-cafe-secret-content', name: pathToFileURL(secretRuntimeScript('secret-dsh-plugin.mjs')).href },
+            ],
           },
           { id: 'acp', disabled: true },
           {
@@ -206,7 +208,9 @@ export async function prepareDshDesktop(launch: SessionLaunch) {
     asset: privateAsset ?? asset,
     marker,
     body: launch.instructions,
-    ...(turnBridge ? { turnBridge: { nativeScope: dirname(dirname(dirname(desktop.args[1]))), ...binding.route } } : {}),
+    ...(turnBridge
+      ? { turnBridge: { nativeScope: dirname(dirname(dirname(desktop.args[1]))), ...binding.route } }
+      : {}),
   });
   const command = desktop.command;
   const startupArgs = [

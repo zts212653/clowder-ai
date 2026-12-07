@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import {
   assertIsolatedChild,
@@ -55,6 +54,10 @@ const { createCodexAppServerTransport } = await import(
   '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'
 );
 hook.deregister();
+// The native grant imports App Server through the F322 reader.
+const { grantAgentAdapterNativeRuntime } = await import(
+  '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js'
+);
 
 function cliAccountGrant(f, account, activationSignal, invocationId, resume, hostOverrides) {
   const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex');
@@ -233,7 +236,8 @@ test(
     await promisify(execFile)('tar', ['-xf', archive, '-C', bundled.root, '--strip-components', '1'], {
       windowsHide: true,
     });
-    await bundled.runtime.start('instance', bundled.record);
+    const { packageDigest, provenance } = admission.packageRecord;
+    await bundled.runtime.start('instance', { ...bundled.record, packageDigest, provenance });
     let launchError;
     const transport = createCodexAppServerTransport()(admission, declaration, (action, params, signal, native) => {
       const ports = projectAgentAdapterPorts(declaration, action, signal, native);

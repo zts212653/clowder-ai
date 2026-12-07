@@ -11,7 +11,7 @@ import { resolveDshDesktopLaunch } from '../../../../../../../utils/dsh-desktop-
 
 const BRIDGE = secretRuntimeScript('dsh-turn-bridge.mjs');
 // Startup admission pins the reviewed bridge bytes shipped by the existing runtime closure.
-const BRIDGE_HASH = 'd13376ce64297de56d98e83cf6e8c4947c197cbe532cb0ea0826f85a9c381fb1';
+const BRIDGE_HASH = '2c085bbef9e3ccc79cdfd55a05137e38b174890045c95a988cee514a92a83ff3';
 const PREFIX = '# clowder-dsh-turn: ';
 const selectionSchema = z.tuple([z.string().trim().min(1), z.string().trim().min(1)]);
 const configSchema = z.object({

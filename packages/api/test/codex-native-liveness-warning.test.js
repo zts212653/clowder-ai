@@ -51,7 +51,8 @@ for (const ending of ['completion', 'iterator return', 'caller abort'])
       admission.instance.packageDigest,
     );
     await promisify(execFile)('tar', ['-xf', archive, '-C', f.root, '--strip-components', '1'], { windowsHide: true });
-    await f.runtime.start('instance', f.record);
+    const { packageDigest, provenance } = admission.packageRecord;
+    await f.runtime.start('instance', { ...f.record, packageDigest, provenance });
 
     const windows = process.platform === 'win32';
     const cwd = await realpath(f.root);

@@ -42,7 +42,8 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
           ? {
               async input(input: Parameters<Acp['input']>[0], signal: AbortSignal) {
                 const turn = current.turn;
-                if (!turn || input.hostSessionId !== scope.sessionId) return { accepted: false as const, reason: 'no_active_turn' as const };
+                if (!turn || input.hostSessionId !== scope.sessionId)
+                  return { accepted: false as const, reason: 'no_active_turn' as const };
                 return acp.input({ ...input, hostSessionId: key }, AbortSignal.any([signal, turn.signal]));
               },
             }

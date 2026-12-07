@@ -78,7 +78,8 @@ test(
     await promisify(execFile)('tar', ['-xf', archive, '-C', bundled.root, '--strip-components', '1'], {
       windowsHide: true,
     });
-    await bundled.runtime.start('instance', bundled.record);
+    const { packageDigest, provenance } = admission.packageRecord;
+    await bundled.runtime.start('instance', { ...bundled.record, packageDigest, provenance });
 
     let launchError;
     const transport = createCodexAppServerTransport()(admission, declaration, (action, params, signal, native) => {

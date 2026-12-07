@@ -13,7 +13,7 @@ import { pathsEqual } from '../../../../../utils/project-path.js';
 import {
   inspectCodexImportSession,
   listCodexImportSessions,
-} from '../../../../cats/services/agents/providers/CodexLocalSessionSource.js';
+} from '../../../../cats/services/session/import/CodexLocalSessionSource.js';
 import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
 import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';

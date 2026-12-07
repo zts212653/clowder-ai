@@ -7737,7 +7737,7 @@ async function initializeApi(
     if (!service || !scope) throw new Error('Session tool unavailable');
     const [{ readCodexLocalHistory }, { inspectCodexImportSession }] = await Promise.all([
       resolveCodexHistoryFallback(catConfig),
-      import('./domains/cats/services/agents/providers/CodexLocalSessionSource.js'),
+      import('./domains/cats/services/session/import/CodexLocalSessionSource.js'),
     ]);
     const metadata = await readCodexLocalHistory(catConfig, scope, (client) =>
       inspectCodexImportSession(client, sessionId),
@@ -7780,7 +7780,7 @@ async function initializeApi(
     if (list) return list({ ...scope, limit });
     const [{ readCodexLocalHistory }, { listCodexImportSessions }] = await Promise.all([
       resolveCodexHistoryFallback(catConfig),
-      import('./domains/cats/services/agents/providers/CodexLocalSessionSource.js'),
+      import('./domains/cats/services/session/import/CodexLocalSessionSource.js'),
     ]);
     return readCodexLocalHistory(catConfig, scope, (client) => listCodexImportSessions(client, limit));
   };

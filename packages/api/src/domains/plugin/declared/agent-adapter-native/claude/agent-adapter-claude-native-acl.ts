@@ -293,7 +293,8 @@ export async function claudeNativeWorkspaceSettings(
   signal?.throwIfAborted();
   if (policy === 'workspace_unsafe' || policy === 'profile_not_private' || policy === 'profile_acl_probe_timeout')
     return policy;
-  if (policy !== 'user' && policy !== 'user_locked' && policy !== 'user,project,local') return 'profile_acl_probe_failed';
+  if (policy !== 'user' && policy !== 'user_locked' && policy !== 'user,project,local')
+    return 'profile_acl_probe_failed';
   try {
     const files = await Promise.all(
       profileFiles.map((file) =>

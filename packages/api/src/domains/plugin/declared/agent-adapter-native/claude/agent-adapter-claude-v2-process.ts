@@ -25,11 +25,11 @@ import {
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import {
   matchesRuntimeOfficialAgentProvider,
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
-import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import {
   createUnixProviderHost,
   hardenPrivateDirectory,

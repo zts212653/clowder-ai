@@ -25,7 +25,9 @@ export async function readOpenCodeImport(input: OpenCodeLocalSelection): Promise
 }
 
 /** Bind the read-only reader to one admitted query. */
-export function scopeOpenCodeHistory(scope: { limit: number } | { sessionId: string }): AgentAdapterNativeRuntime['localSessions'] {
+export function scopeOpenCodeHistory(
+  scope: { limit: number } | { sessionId: string },
+): AgentAdapterNativeRuntime['localSessions'] {
   if ('limit' in scope)
     return {
       async list(limit, signal) {
