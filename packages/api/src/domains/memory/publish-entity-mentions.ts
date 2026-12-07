@@ -15,6 +15,17 @@ import { type ProjectionCheckpoints, withProjectionCheckpoints } from './project
 const columns = 'entity_id, doc_anchor, passage_id, surface, surface_norm, source, provenance_json, created_at';
 const BATCH_SIZE = 256;
 
+class EntityMentionSourceRevisionChangedError extends EntityMentionProjectionConflictError {
+  constructor(
+    readonly expectedRevision: number,
+    readonly actualRevision: number,
+  ) {
+    super(
+      `Entity mention source revision changed during projection; retry against current truth (expectedRevision=${expectedRevision}, actualRevision=${actualRevision})`,
+    );
+  }
+}
+
 /** Caller holds the evidence writer queue. Staging yields between bounded writes;
  * a single short transaction publishes source mutation, revision and heads. */
 export async function publishEntityMentions(
@@ -33,8 +44,8 @@ export async function publishEntityMentions(
     );
   if (input.operation !== 'mentions') return publish();
   return publish().catch((error: unknown) => {
-    // A derived projection can retry once from the new committed source snapshot.
-    if (!(error instanceof EntityMentionProjectionConflictError)) throw error;
+    // Only a changed source snapshot calls for rebuilding the derived projection.
+    if (!(error instanceof EntityMentionSourceRevisionChangedError)) throw error;
     return publish();
   });
 }
@@ -66,13 +77,9 @@ async function publishWithCheckpoints(
         .get() as {
         revision: number;
       };
-      if (actualRevision !== expectedRevision)
-        throw Object.assign(
-          new EntityMentionProjectionConflictError(
-            `Entity mention source revision changed during projection; retry against current truth (expectedRevision=${expectedRevision}, actualRevision=${actualRevision})`,
-          ),
-          { expectedRevision, actualRevision },
-        );
+      if (actualRevision !== expectedRevision) {
+        throw new EntityMentionSourceRevisionChangedError(expectedRevision, actualRevision);
+      }
     };
     assertCurrent();
     generation = Number(
