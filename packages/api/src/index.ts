@@ -6200,6 +6200,7 @@ async function initializeApi(
     packages: pluginRuntime.packages,
     registry: sessionImplementations,
     configuration: pluginRuntime.configuration,
+    agentAdaptersV2: pluginRuntime.agentAdaptersV2,
     probe: readAcpModelCatalog,
   });
   registerPluginMarketplaceRoutes(app, marketplaceSources);
