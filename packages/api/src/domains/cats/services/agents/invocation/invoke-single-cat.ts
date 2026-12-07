@@ -1793,14 +1793,20 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   };
   let invocationCapacitySnapshot = params.capacitySnapshot;
   const isAgyAcp = freshnessCarrierCapability.carrier === 'agy_acp';
+  const isRegisteredKimi = matchesRuntimeOfficialAgentProvider(
+    frozenExecutionBinding.implementation?.key,
+    kimiAdapterRef,
+  );
+  const selectsAcp = frozenExecutionBinding.executionPreferences?.carrier === 'acp';
   const isRegisteredKimiPrint =
     freshnessCarrierCapability.carrier === 'kimi_stream_json' &&
-    frozenExecutionBinding.implementation?.key === kimiAdapterRef &&
+    isRegisteredKimi &&
+    !selectsAcp &&
     !frozenExecutionBinding.registeredAcpLaunch;
   const restoresRegisteredIdentityHistory =
     !isScopedMember &&
     !frozenExecutionBinding.registeredAcpLaunch &&
-    frozenExecutionBinding.executionPreferences?.carrier !== 'acp' &&
+    (!selectsAcp || isRegisteredKimi) &&
     (isRegisteredKimiPrint || service.restoresHistoryOnIdentityChange === true);
   const deferKimiPromptCoverage = isRegisteredKimiPrint && Boolean(params.contextPromptFactory);
 

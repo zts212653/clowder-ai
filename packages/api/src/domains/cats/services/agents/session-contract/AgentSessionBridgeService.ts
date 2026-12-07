@@ -108,6 +108,10 @@ export class AgentSessionBridgeService implements Service.AgentService {
       (savedBinding.binding.state !== 'bound' || savedBinding.binding.nativeSessionId !== savedResume);
     const preferencesChanged =
       cached && provider.requiresReopenForExecutionPreferences?.(cached.preferences, preferences);
+    const carrierChanged =
+      preferencesChanged &&
+      provider.restoresHistoryOnIdentityChange &&
+      cached?.preferences?.carrier !== preferences?.carrier;
     if (
       cached &&
       cached.availability === 'current' &&
@@ -132,7 +136,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
         }
         if (this.active.has(host.sessionId)) throw new SessionFailure('session_busy');
         if (previous.ok) {
-          if (preferencesChanged && previous.binding.state !== 'bound') {
+          if (preferencesChanged && !carrierChanged && previous.binding.state !== 'bound') {
             restorePrevious = true;
             throw new SessionFailure('resume_unavailable');
           }
@@ -158,6 +162,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
         }
       }
       if (signal.aborted) throw new SessionFailure('cancelled');
+      if (carrierChanged && nativeSessionId) {
+        restorePrevious = false;
+        // The old native ID belongs to the released carrier. Let the caller rebuild from Host history.
+        throw new SessionFailure(requireExactResume ? 'resume_unavailable' : 'resume_requires_history');
+      }
       return provider.openSession(
         {
           sessionId: host.sessionId,

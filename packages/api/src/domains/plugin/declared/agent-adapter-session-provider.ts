@@ -60,6 +60,7 @@ export function createAgentAdapterSessionProvider(
   options: {
     readonly requireExactSavedResume?: 'registered-acp' | 'always';
     readonly restoreHistoryOnIdentityChange?: boolean;
+    readonly requiresReopenForExecutionPreferences?: AgentSessionProvider['requiresReopenForExecutionPreferences'];
     readonly declaresProviderSummary?: boolean;
     readonly nativeLivenessWarnings?: boolean;
     readonly nativeContextUsage?: boolean;
@@ -201,6 +202,7 @@ export function createAgentAdapterSessionProvider(
   return {
     revalidateInstructions: true,
     restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
+    requiresReopenForExecutionPreferences: options.requiresReopenForExecutionPreferences,
     usesSessionInstructions: true,
     requiresExactSavedResume,
     async openSession(input, signal) {

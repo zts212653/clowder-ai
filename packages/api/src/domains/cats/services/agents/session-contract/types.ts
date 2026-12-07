@@ -13,7 +13,7 @@ export type HostSessionId = string;
 export type HostInvocationId = string;
 type ExecutionPreferences = Pick<
   NonNullable<Service.AgentServiceOptions['executionPreferences']>,
-  'model' | 'effort' | 'workspaceWriteApproval'
+  'model' | 'effort' | 'carrier' | 'workspaceWriteApproval'
 >;
 
 export interface AgentSessionCapabilities {

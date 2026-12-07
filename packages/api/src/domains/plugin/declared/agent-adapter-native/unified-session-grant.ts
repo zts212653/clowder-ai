@@ -34,6 +34,7 @@ type SessionPolicy = {
   contextCapability?: HostSessionImplementation['contextCapability'];
   requireExactSavedResume?: 'registered-acp' | 'always';
   restoreHistoryOnIdentityChange?: boolean;
+  requiresReopenForExecutionPreferences?: HostSessionImplementation['requiresReopenForExecutionPreferences'];
   sessionLifetime?: 'turn';
   windowsProviderHosts?: true;
   windowsProviderHostForTurn?: HostSessionImplementation['windowsProviderHostForTurn'];
@@ -136,6 +137,9 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
   },
   kimi: {
     restoreHistoryOnIdentityChange: true,
+    requiresReopenForExecutionPreferences(previous, next) {
+      return previous?.carrier !== next?.carrier;
+    },
     windowsProviderHostForTurn(options) {
       return (
         process.platform === 'win32' &&

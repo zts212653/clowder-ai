@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
+import { AgentSessionBridgeService } from '../src/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { HostProviderLaunchRejected } from '../src/domains/cats/services/agents/session-contract/types.js';
@@ -154,6 +155,54 @@ test('the official Kimi bridge selects a per-invocation Windows Job only for ord
     process.platform === 'win32',
   );
   assert.equal(needsJob({ executionPreferences: { ...preferences, carrier: 'acp' } }), false);
+});
+
+test('a Kimi carrier change releases the old session before reclaiming history for the new carrier', async () => {
+  const { admission, entry } = fixture('official.agent-kimi', 'kimi');
+  const unified = createUnifiedSessionGrant({ admission, entry });
+  assert.ok(unified);
+  for (const [before, after] of [['cli', 'acp'], ['acp', 'cli']] as const) {
+    const lifetime = new AbortController();
+    const catId = createCatId('kimi-fixture');
+    const calls: string[] = [];
+    const provider = unified.createProvider(catId, lifetime.signal, async (action, _, __, scope) => {
+      if (action === 'release') {
+        calls.push(`release:${scope?.sessionId}`);
+        return { ok: true };
+      }
+      const carrier = scope?.hostOptions?.executionPreferences?.carrier;
+      calls.push(`${action}:${carrier}`);
+      if (action === 'openSession') {
+        assert.equal(scope?.resumeNativeSessionId, undefined);
+        return { ok: true, binding: { state: 'bound', nativeSessionId: `native-${carrier}` } };
+      }
+      assert.equal(action, 'startTurn');
+      assert.equal(scope?.nativeSessionId, `native-${carrier}`);
+      return (async function* () {
+        yield { type: 'done', outcome: 'completed' };
+      })();
+    });
+    const bridge = new AgentSessionBridgeService({
+      catId, provider, passHostOptions: true,
+      resolveHostSession: (opts) => ({ sessionId: opts?.hostSessionId ?? '', resumeNativeSessionId: opts?.sessionId }),
+    });
+    const run = (carrier: typeof before, hostSessionId: string, nativeSessionId?: string) =>
+      Array.fromAsync(bridge.invoke('Fixture prompt', {
+        invocationId: `${hostSessionId}-${carrier}`, hostSessionId, sessionId: nativeSessionId,
+        executionPreferences: {
+          clientId: 'kimi', carrier, model: 'fixture-model', effort: '',
+          configurationSource: 'native_tool', nativeAuthentication: true,
+        },
+      }));
+    assert.equal((await run(before, 'original')).at(-1)?.errorCode, undefined);
+    const switched = await run(after, 'original', `native-${before}`);
+    assert.equal(switched.at(-1)?.errorCode, 'resume_requires_history');
+    assert.equal((await run(after, 'replacement')).at(-1)?.errorCode, undefined);
+    assert.deepEqual(calls, [
+      `openSession:${before}`, `startTurn:${before}`, 'release:original', `openSession:${after}`, `startTurn:${after}`,
+    ]);
+    await bridge.releaseAll('fixture_complete');
+  }
 });
 
 test('official Claude Print pins its history restore policy and distinguishes strict identity drift', async () => {
