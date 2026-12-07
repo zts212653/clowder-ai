@@ -597,6 +597,22 @@ jobs:
           "$bin_dir/redis-server" --version
           "$bin_dir/redis-cli" --version
           echo "$bin_dir" >> "$GITHUB_PATH"
+      - name: Ensure ffmpeg and ffprobe for media TS tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            media_dir="$RUNNER_TEMP/media-tools"
+            bin_dir="$RUNNER_TEMP/media-bin"
+            mkdir -p "$media_dir" "$bin_dir"
+            npm install --prefix "$media_dir" --no-audit --no-fund ffmpeg-static@5.2.0 ffprobe-static@3.1.0
+            ln -sf "$(node -p "require('$media_dir/node_modules/ffmpeg-static')")" "$bin_dir/ffmpeg"
+            ln -sf "$(node -p "require('$media_dir/node_modules/ffprobe-static').path")" "$bin_dir/ffprobe"
+            chmod +x "$bin_dir/ffmpeg" "$bin_dir/ffprobe"
+            "$bin_dir/ffmpeg" -version | head -n 1
+            "$bin_dir/ffprobe" -version | head -n 1
+            echo "$bin_dir" >> "$GITHUB_PATH"
+          fi
       - name: API relocated concierge live and action suites
         run: pnpm --filter @cat-cafe/api run test:concierge-live
         env:
