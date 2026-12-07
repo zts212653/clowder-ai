@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 
-const { threadsRoutes } = await import('../dist/routes/threads.js');
+const { threadsRoutes } = await import('../../dist/routes/threads.js');
 
 const AUTH_OWNER = { 'x-cat-cafe-user': 'alice' };
 const AUTH_STRANGER = { 'x-cat-cafe-user': 'mallory' };
@@ -26,7 +26,7 @@ function makeThread(overrides = {}) {
 
 function makeFakeStore(initialThread) {
   const current = initialThread ? { ...initialThread } : null;
-  const calls = { updateTitle: [], updateProjectPath: [], markThreadDirty: [] };
+  const calls = { updateTitle: [], updateProjectPath: [], updateLabels: [], markThreadDirty: [] };
   const threadStore = {
     get: async (id) => (current && id === current.id ? { ...current } : null),
     updateTitle: async (id, title) => {
@@ -36,6 +36,10 @@ function makeFakeStore(initialThread) {
     updateProjectPath: async (id, projectPath) => {
       calls.updateProjectPath.push({ id, projectPath });
       if (current && id === current.id) current.projectPath = projectPath;
+    },
+    updateLabels: async (id, labels) => {
+      calls.updateLabels.push({ id, labels });
+      if (current && id === current.id) current.labels = labels;
     },
     list: async () => (current ? [current] : []),
     listByProject: async () => (current ? [current] : []),
@@ -83,7 +87,7 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
     prevAllowedRoots = process.env.PROJECT_ALLOWED_ROOTS;
     prevRuntimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT;
     prevWorkspaceRoot = process.env.CAT_CAFE_WORKSPACE_ROOT;
-    tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'patch-project-path-')));
+    tempRoot = realpathSync(mkdtempSync(join(tmpdir(), 'thread-project-path-route-')));
     const allowedRoot = join(tempRoot, 'allowed');
     const targetDir = join(allowedRoot, 'repo-a');
     const outsideDir = join(tempRoot, 'outside');
@@ -97,14 +101,21 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
     return { allowedRoot, targetDir, outsideDir, runtimeDir };
   }
 
-  async function buildApp(thread) {
+  async function buildApp(thread, extraOpts = {}) {
     const fake = makeFakeStore(thread);
-    app = Fastify();
+    app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request) => {
+      const uid = request.headers['x-cat-cafe-user'];
+      if (typeof uid === 'string') {
+        request.sessionUserId = uid;
+      }
+    });
     await app.register(threadsRoutes, {
       threadStore: fake.threadStore,
       messageStore: { getByThread: async () => [], getByThreadBefore: async () => [] },
       taskStore: { listByThread: async () => [] },
       indexBuilder: fake.indexBuilder,
+      ...extraOpts,
     });
     return fake;
   }
@@ -168,6 +179,34 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
     assert.equal(fake.calls.updateProjectPath.length, 0);
   });
 
+  it('rejects combined PATCH with valid projectPath and foreign label IDs without mutating workspace or index', async () => {
+    const { targetDir } = setupTempDirs();
+    const fake = await buildApp(makeThread(), {
+      labelStore: {
+        list: async () => [{ id: 'label-owned-by-alice', name: 'Owned' }],
+      },
+    });
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: '/api/threads/T1',
+      headers: AUTH_OWNER,
+      payload: {
+        title: 'Should Not Apply',
+        projectPath: targetDir,
+        labels: ['label-owned-by-someone-else'],
+      },
+    });
+
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.json().invalidIds, ['label-owned-by-someone-else']);
+    assert.equal(fake.calls.updateTitle.length, 0);
+    assert.equal(fake.calls.updateProjectPath.length, 0);
+    assert.equal(fake.calls.updateLabels.length, 0);
+    assert.equal(fake.calls.markThreadDirty.length, 0);
+    assert.equal(fake.getCurrent().projectPath, '/removed/worktree/path');
+  });
+
   it('rejects runtime checkout root with 403 and no mutation', async () => {
     const { runtimeDir } = setupTempDirs();
     const fake = await buildApp(makeThread());
@@ -198,30 +237,26 @@ describe('PATCH /api/threads/:id projectPath rebinding (clowder-ai#101)', () => 
     assert.equal(fake.calls.updateProjectPath.length, 0);
   });
 
-  it('rejects projectPath changes on concierge and games/* virtual threads', async () => {
+  it('rejects projectPath changes on system-managed threads and virtual namespace bindings neutrally', async () => {
     const { targetDir } = setupTempDirs();
-    const fakeGame = await buildApp(makeThread({ projectPath: 'games/werewolf' }));
-    const gameRes = await app.inject({
-      method: 'PATCH',
-      url: '/api/threads/T1',
-      headers: AUTH_OWNER,
-      payload: { projectPath: targetDir },
-    });
-    assert.equal(gameRes.statusCode, 400);
-    assert.equal(fakeGame.calls.updateProjectPath.length, 0);
-
-    await app.close();
-    app = null;
-
-    const fakeConcierge = await buildApp(makeThread({ threadKind: 'concierge', projectPath: 'default' }));
-    const conciergeRes = await app.inject({
-      method: 'PATCH',
-      url: '/api/threads/T1',
-      headers: AUTH_OWNER,
-      payload: { projectPath: targetDir },
-    });
-    assert.equal(conciergeRes.statusCode, 400);
-    assert.equal(fakeConcierge.calls.updateProjectPath.length, 0);
+    for (const overrides of [
+      { projectPath: 'games/werewolf' },
+      { projectPath: 'virtual/room-42' },
+      { threadKind: 'concierge', projectPath: 'default' },
+      { threadKind: 'gate-keeping', projectPath: 'default' },
+    ]) {
+      const fake = await buildApp(makeThread(overrides));
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/threads/T1',
+        headers: AUTH_OWNER,
+        payload: { projectPath: targetDir },
+      });
+      assert.equal(res.statusCode, 400, `expected 400 for ${JSON.stringify(overrides)}`);
+      assert.equal(fake.calls.updateProjectPath.length, 0);
+      await app.close();
+      app = null;
+    }
   });
 
   it('rejects empty or whitespace-only projectPath at schema layer', async () => {

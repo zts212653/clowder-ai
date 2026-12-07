@@ -1,3 +1,4 @@
+import { posix as posixPath, win32 as win32Path } from 'node:path';
 import { type CloudBindingRefusal, catRegistry } from '@cat-cafe/shared';
 import {
   type CloudConversationProvider,
@@ -828,6 +829,18 @@ async function migrateRuntimeProjectPath(
   return { ...thread, projectPath };
 }
 
+function isFilesystemWorkspaceBinding(projectPath: string | undefined): boolean {
+  if (!projectPath || projectPath === 'default') return true;
+  return posixPath.isAbsolute(projectPath) || win32Path.isAbsolute(projectPath);
+}
+
+function canRebindThreadProjectPath(thread: Pick<Thread, 'threadKind' | 'projectPath'>): boolean {
+  // System-managed threads (any explicit threadKind) and virtual namespace bindings
+  // (non-default, non-filesystem identifiers) cannot be rebound through directory PATCH.
+  if (thread.threadKind !== undefined) return false;
+  return isFilesystemWorkspaceBinding(thread.projectPath);
+}
+
 function isConciergeThread(thread: Thread): boolean {
   return thread.threadKind === 'concierge';
 }
@@ -1461,14 +1474,14 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       }
     }
     // projectPath rebinding is owner-only and validated before ANY mutation so a
-    // combined PATCH cannot partially apply title/pin when projectPath is invalid.
+    // combined PATCH cannot partially apply title/pin/workspace when another field fails.
     let resolvedProjectPath: string | undefined;
     if (projectPath !== undefined) {
       if (thread.createdBy !== patchUserId) {
         reply.status(404);
         return { error: 'Thread not found' };
       }
-      if (isConciergeThread(thread) || thread.projectPath?.startsWith('games/')) {
+      if (!canRebindThreadProjectPath(thread)) {
         reply.status(400);
         return { error: 'Cannot change projectPath for this thread' };
       }
@@ -1483,6 +1496,17 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           return { error: resolved.error };
         }
         resolvedProjectPath = resolved.path;
+      }
+    }
+    // Validate label ownership before ANY mutation so combined PATCH rejects atomically.
+    if (labels !== undefined && labels.length > 0 && opts.labelStore) {
+      const userId = resolveUserId(request) ?? 'default-user';
+      const userLabels = await opts.labelStore.list(userId);
+      const validIds = new Set(userLabels.map((l) => l.id));
+      const invalid = labels.filter((lid) => !validIds.has(lid));
+      if (invalid.length > 0) {
+        reply.status(400);
+        return { error: 'Invalid label IDs', invalidIds: invalid };
       }
     }
     if (title !== undefined) {
@@ -1527,16 +1551,6 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       await threadStore.updatePreferredWorkspaceMode(id, preferredWorkspaceMode);
     }
     if (labels !== undefined) {
-      if (labels.length > 0 && opts.labelStore) {
-        const userId = resolveUserId(request) ?? 'default-user';
-        const userLabels = await opts.labelStore.list(userId);
-        const validIds = new Set(userLabels.map((l) => l.id));
-        const invalid = labels.filter((lid) => !validIds.has(lid));
-        if (invalid.length > 0) {
-          reply.status(400);
-          return { error: 'Invalid label IDs', invalidIds: invalid };
-        }
-      }
       await threadStore.updateLabels(id, labels);
     }
 
