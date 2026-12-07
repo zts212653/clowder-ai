@@ -212,11 +212,11 @@ test('the Manager updates a memory worker and restores the previous worker with 
   const beforeOffer = await runtime.inventoryStore.snapshot();
   const wrongVersion = await install({ source: { kind: 'local-archive', path: incompatiblePath } });
   assert.equal(wrongVersion.statusCode, 422, wrongVersion.body);
-  assert.equal(wrongVersion.json().code, 'UNVERIFIED_MEMORY_PREDECESSOR');
+  assert.equal(wrongVersion.json().code, 'UNVERIFIED_OFFICIAL_PREDECESSOR');
   assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
   const refused = await install({ source: { kind: 'local-archive', path: modifiedPath } });
   assert.equal(refused.statusCode, 422, refused.body);
-  assert.equal(refused.json().code, 'UNVERIFIED_MEMORY_PREDECESSOR');
+  assert.equal(refused.json().code, 'UNVERIFIED_OFFICIAL_PREDECESSOR');
   assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
 
   const source = { kind: 'local-archive', path };
@@ -235,7 +235,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
     },
   });
   assert.equal(fabricated.statusCode, 422, fabricated.body);
-  assert.equal(fabricated.json().code, 'UNVERIFIED_MEMORY_PREDECESSOR');
+  assert.equal(fabricated.json().code, 'UNVERIFIED_OFFICIAL_PREDECESSOR');
   assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
   const stale = await install({
     source,

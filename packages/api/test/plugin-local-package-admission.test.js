@@ -612,7 +612,7 @@ test('rejects unknown official Memory archives and directories before inventory 
     { kind: 'local-archive', path: archivePath },
     { kind: 'local-directory', path: directory },
   ]) {
-    await assert.rejects(admission.install(source), { code: 'UNVERIFIED_MEMORY_PREDECESSOR' });
+    await assert.rejects(admission.install(source), { code: 'UNVERIFIED_OFFICIAL_PREDECESSOR' });
     assert.deepEqual(await h.store.snapshot(), before);
   }
   await assert.rejects(access(join(h.packagesRoot, packageDirectoryName(prior.fence.packageDigest))), {

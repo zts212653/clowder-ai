@@ -89,7 +89,7 @@ export type LocalPluginPackageAdmissionErrorCode =
   | 'INVALID_PACKAGE_SCHEMA'
   | 'INVENTORY_REJECTED'
   | 'DATA_DIRECTORY_IN_USE'
-  | 'UNVERIFIED_MEMORY_PREDECESSOR'
+  | 'UNVERIFIED_OFFICIAL_PREDECESSOR'
   | 'QUARANTINE_UNAVAILABLE';
 
 const retainedMemoryPredecessors = new Map([
@@ -115,7 +115,6 @@ const retainedMemoryPredecessors = new Map([
 const publishedMemoryPredecessor = {
   version: '0.1.0-candidate.43',
   integrity: 'sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==',
-  sha256: '221e78b962d4ab6f7aa0b94053639e6958431f20bc15401b42799e2ad07bd3c7',
 };
 
 export class LocalPluginPackageAdmissionError extends Error {
@@ -129,10 +128,10 @@ export class LocalPluginPackageAdmissionError extends Error {
   }
 }
 
-function unverifiedMemoryPredecessor(): LocalPluginPackageAdmissionError {
+function unverifiedOfficialPredecessor(): LocalPluginPackageAdmissionError {
   return new LocalPluginPackageAdmissionError(
-    'UNVERIFIED_MEMORY_PREDECESSOR',
-    'Local Memory installation requires an official predecessor archive for the current installation',
+    'UNVERIFIED_OFFICIAL_PREDECESSOR',
+    'Local archive replacement requires an official predecessor archive for the current installation',
   );
 }
 
@@ -530,17 +529,17 @@ export class LocalPluginPackageAdmission {
   ) {
     const memoryRollback =
       candidate.packagePluginId === MEMORY_PLUGIN_ID
-        ? await this.verifyLocalMemoryArchive(source, candidate, packageVersion, bytes)
+        ? await this.verifyLocalMemoryArchive(source, candidate, packageVersion)
         : undefined;
     const confirm = () =>
       confirmArchiveReplacement(source.kind, snapshot, candidate, replacement, this.options.inventory.options.contract);
     // Authenticate bytes first. A previously valid offer can then fail as stale before checking the new successor.
     const suppliedConfirmation = replacement === undefined ? undefined : confirm();
     if (memoryRollback && this.installedMemorySuccessor(snapshot)?.previousVersion !== candidate.manifest.version) {
-      throw unverifiedMemoryPredecessor();
+      throw unverifiedOfficialPredecessor();
     }
     const confirmedReplacement = suppliedConfirmation ?? confirm();
-    if (memoryRollback && !confirmedReplacement) throw unverifiedMemoryPredecessor();
+    if (memoryRollback && !confirmedReplacement) throw unverifiedOfficialPredecessor();
     const install = async () => {
       await publishPluginPackageArchive(this.packagesRoot, candidate.computedPackageDigest, bytes);
       return memoryRollback
@@ -554,7 +553,6 @@ export class LocalPluginPackageAdmission {
     source: LocalPluginPackageSource,
     candidate: PackageAdmissionCandidate & { readonly manifest: PluginManifest },
     packageVersion: string | undefined,
-    bytes: Buffer,
   ) {
     const provider = this.options.memoryProvider;
     const { manifest, computedPackageDigest, provenance } = candidate;
@@ -565,7 +563,7 @@ export class LocalPluginPackageAdmission {
       provenance.packageName !== MEMORY_PACKAGE_NAME ||
       packageVersion !== manifest.version
     ) {
-      throw unverifiedMemoryPredecessor();
+      throw unverifiedOfficialPredecessor();
     }
 
     const retained = await this.options.inventory.store.read.packages.get(computedPackageDigest);
@@ -581,8 +579,7 @@ export class LocalPluginPackageAdmission {
 
     if (
       manifest.version === publishedMemoryPredecessor.version &&
-      computedPackageDigest === publishedMemoryPredecessor.integrity &&
-      createHash('sha256').update(bytes).digest('hex') === publishedMemoryPredecessor.sha256
+      computedPackageDigest === publishedMemoryPredecessor.integrity
     ) {
       return {
         provider,
@@ -590,7 +587,7 @@ export class LocalPluginPackageAdmission {
       };
     }
 
-    throw unverifiedMemoryPredecessor();
+    throw unverifiedOfficialPredecessor();
   }
 
   private installedMemorySuccessor(snapshot: PluginInventorySnapshot) {
