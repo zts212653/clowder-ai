@@ -3,6 +3,7 @@ feature_ids: [F226]
 related_features: [F063, F190, F195, F102, F139, F160]
 topics: [presentation, demo, workspace, floating-surface, ux]
 doc_kind: spec
+tips_exempt: "2026-12-06 retirement: the floating presentation surface and its entry points are removed; no user-invokable capability remains to surface as a tip."
 created: 2026-06-06
 updated: 2026-12-06
 ---
