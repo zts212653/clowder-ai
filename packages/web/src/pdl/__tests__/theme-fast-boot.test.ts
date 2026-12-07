@@ -131,7 +131,7 @@ it('aborts the background catalog when the owner changes after the selected pack
     },
   };
   const late = Promise.withResolvers<unknown[]>();
-  const list = vi.fn((_options: { signal: AbortSignal }) => late.promise);
+  const list = vi.fn<(options: { signal: AbortSignal }) => Promise<unknown[]>>(() => late.promise);
   const theme = bootTheme(selected, list, undefined, scope);
   await theme.boot();
   const [options] = list.mock.calls[0];
