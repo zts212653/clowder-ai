@@ -113,19 +113,6 @@ export function collectTrace(
         },
       ];
     }
-  } else if (hasNativeL0 && sessionContent.length > 0) {
-    // Native L0 with pack-only content: record aggregate segment so that
-    // segments array is consistent with sessionCharCount/sessionTokenEstimate.
-    sessionSegments = [
-      {
-        segmentId: 'session-init-pack-only',
-        stage: 'session-init',
-        status: 'observed',
-        contentHash: hashContent(sessionContent),
-        charCount: sessionContent.length,
-        tokenEstimate: estimateTokens(sessionContent),
-      },
-    ];
   }
 
   // Per-turn: stage-level observation only (no annotateSegments for invocation context)
@@ -151,9 +138,9 @@ export function collectTrace(
     {
       stage: 'session-init',
       contentAssembled: sessionContent.length > 0,
-      channel: hasNativeL0 ? 'pack-only' : 'message-prepend',
+      channel: hasNativeL0 ? 'native-l0' : 'message-prepend',
       reason: hasNativeL0
-        ? 'Route-level: pack-only content assembled via message-prepend for native L0 cat; non-pack identity handled natively by provider'
+        ? 'Route-level: static identity is handled natively by the provider'
         : 'Route-level: content assembled for message-prepend; actual delivery depends on session-chain resume state',
     },
     {

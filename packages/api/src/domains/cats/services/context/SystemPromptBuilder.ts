@@ -5,13 +5,7 @@
  * 纯函数，无副作用。读取 catRegistry 生成身份上下文。
  */
 
-import type {
-  CatConfig,
-  CatId,
-  CompiledPackBlocks,
-  CrossThreadCoordination,
-  WorldContextEnvelope,
-} from '@cat-cafe/shared';
+import type { CatConfig, CatId, CrossThreadCoordination } from '@cat-cafe/shared';
 import { catRegistry, collectRosterFamilyLabels, formatRosterLabel, resolveMemberIdentity } from '@cat-cafe/shared';
 import { getDossierL0Pronouns, loadDossierProfiles } from '@cat-cafe/shared/dossier';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
@@ -159,20 +153,10 @@ export interface InvocationContext {
    */
   bootcampMemberCount?: number;
   /**
-   * F129: Compiled pack blocks from active packs.
-   * Injected into static identity via buildStaticIdentity → packBlocks.
-   */
-  packBlocks?: CompiledPackBlocks | null;
-  /**
    * F163 AC-A3: Pre-fetched always_on + constitutional docs for physical injection.
    * Populated from SqliteEvidenceStore.queryAlwaysOn() at bootstrap time.
    */
   alwaysOnDocs?: readonly { anchor: string; title: string; summary: string }[];
-  /**
-   * F093: World context envelope for world-building mode.
-   * When present, injects world state (characters, scene, canon) into the prompt.
-   */
-  worldContext?: WorldContextEnvelope;
   /**
    * F229: Concierge thread marker.
    * When 'concierge', ConciergePromptSection is injected into the invocation context.
@@ -431,12 +415,6 @@ export interface StaticIdentityOptions {
    */
   mcpAvailable?: boolean;
   /**
-   * F129: Compiled pack blocks to inject.
-   * Dual-track priority (ADR-021):
-   *   Identity (core) > Pack Masks > Governance L0 > Pack Guardrails > Pack Defaults > Workflows
-   */
-  packBlocks?: CompiledPackBlocks | null;
-  /**
    * F237: When true, insert `── [SN] Name ──` markers before each segment.
    * Used by compiled-preview to show which segment generated which content.
    */
@@ -453,35 +431,6 @@ export function buildStaticIdentity(catId: CatId, options?: StaticIdentityOption
   const config = getConfig(catId as string);
   if (!config) return '';
   return buildStaticIdentityViaHookPipeline(catId, options);
-}
-
-/**
- * F203 Phase C (Task 2): the pack-only slice of the static identity.
- *
- * After L0 (non-pack identity / A2A / roster / workflow triggers / operator ref /
- * governance digest / MCP) moves to the compression-immune native system role
- * (`--system-prompt-file` for Claude, `-c developer_instructions` for Codex —
- * Task 3/4), the user-message `systemPrompt` must carry ONLY the F129 pack
- * blocks: per-invocation dynamic + external-project-specific, so they must
- * never be baked into the cached native prompt nor duplicated there.
- *
- * Returns '' for an unknown cat or when there are no pack blocks — the route
- * layer's `...(x ? { systemPrompt: x } : {})` then omits the prepend entirely.
- *
- * Block order mirrors buildStaticIdentity's dual-track priority (ADR-021):
- * masks → workflows → guardrails → defaults → worldDriver. buildStaticIdentity
- * keeps its own interleaved push sites unchanged (guard tests must not
- * regress); both paths consume the same `CompiledPackBlocks` contract.
- */
-export function buildStaticIdentityPackOnly(catId: CatId, options?: StaticIdentityOptions): string {
-  const config = getConfig(catId as string);
-  if (!config) return '';
-  const pb = options?.packBlocks;
-  if (!pb) return '';
-  const blocks = [pb.masksBlock, pb.workflowsBlock, pb.guardrailBlock, pb.defaultsBlock, pb.worldDriverSummary].filter(
-    (b): b is string => typeof b === 'string' && b.trim().length > 0,
-  );
-  return blocks.join('\n\n');
 }
 
 /**
@@ -506,7 +455,6 @@ export function buildInvocationContext(context: InvocationContext): string {
 export function buildSystemPrompt(context: InvocationContext): string {
   const staticPart = buildStaticIdentity(context.catId, {
     mcpAvailable: context.mcpAvailable,
-    packBlocks: context.packBlocks,
   });
   if (!staticPart) return '';
 

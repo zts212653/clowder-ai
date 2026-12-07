@@ -28,9 +28,6 @@ export function ListenModePlayer() {
 export function TheaterReplayHost() {
   return null;
 }
-export function FloatingPresentationSurfaceHost() {
-  return null;
-}
 export function ResizeHandle() {
   return null;
 }

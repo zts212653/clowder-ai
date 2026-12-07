@@ -225,8 +225,6 @@ test('independent runtime fixtures stay in the native public selection', async (
     'test/capability-evolution-exploration-integrity.test.js',
     'test/capability-evolution-exploration-record-failures.test.js',
     'test/harness-eval/capability-evolution-measurement-binding-resolver.test.js',
-    'test/pack-demo-integration.test.js',
-    'test/pack-integration.test.js',
   ]) {
     assert.ok(resolved.selectedFiles.includes(file), `${file} must stay selected`);
     assert.ok(!resolved.excludedFiles.includes(file), `${file} must not retain a private-fixture exclusion`);

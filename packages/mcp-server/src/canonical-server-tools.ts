@@ -20,7 +20,6 @@ import {
   externalRuntimeSessionCallbackTools,
   externalRuntimeSessionReadTools,
   fileSliceTools,
-  financeTools,
   harnessHistoryTools,
   homeStateTools,
   hubActionTools,
@@ -102,7 +101,6 @@ export const CANONICAL_TOOL_SOURCES = {
   signals: [...signalsTools, ...signalStudyTools],
   limb: [...limbTools],
   audio: [...audioTools, ...realtimeCompanionTools],
-  finance: [...financeTools],
 } as const satisfies CanonicalToolSources;
 
 /** The only executable catalog. Every other server/profile view is derived from this registry. */

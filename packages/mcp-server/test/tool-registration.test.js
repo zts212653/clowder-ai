@@ -26,7 +26,6 @@ const EXPECTED_MEMORY_TOOLS = expectedNames('memory');
 const EXPECTED_SIGNAL_TOOLS = expectedNames('signals');
 const EXPECTED_LIMB_TOOLS = expectedNames('limb');
 const EXPECTED_AUDIO_TOOLS = expectedNames('audio');
-const EXPECTED_FINANCE_TOOLS = expectedNames('finance');
 
 function assertUnique(values, label) {
   assert.equal(new Set(values).size, values.length, `${label} must not contain duplicate tool names`);
@@ -40,7 +39,6 @@ describe('MCP Server Tool Registration', () => {
     assertUnique(EXPECTED_SIGNAL_TOOLS, 'EXPECTED_SIGNAL_TOOLS');
     assertUnique(EXPECTED_LIMB_TOOLS, 'EXPECTED_LIMB_TOOLS');
     assertUnique(EXPECTED_AUDIO_TOOLS, 'EXPECTED_AUDIO_TOOLS');
-    assertUnique(EXPECTED_FINANCE_TOOLS, 'EXPECTED_FINANCE_TOOLS');
   });
 
   test('all expected tools are registered via createServer()', async () => {
@@ -71,26 +69,21 @@ describe('MCP Server Tool Registration', () => {
 
   test('omitting one family registration breaks canonical registry parity', async () => {
     const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
-    const {
-      registerAudioToolset,
-      registerCollabToolset,
-      registerLimbToolset,
-      registerMemoryToolset,
-      registerSignalToolset,
-    } = await import('../dist/server-toolsets.js');
+    const { registerCollabToolset, registerLimbToolset, registerMemoryToolset, registerSignalToolset } = await import(
+      '../dist/server-toolsets.js'
+    );
     const server = new McpServer({ name: 'f286-registration-mutation', version: '0.1.0' });
     registerCollabToolset(server);
     registerMemoryToolset(server);
     registerSignalToolset(server);
     registerLimbToolset(server);
-    registerAudioToolset(server);
 
     const registeredNames = Object.keys(server._registeredTools).sort();
     assert.notDeepEqual(registeredNames, [...EXPECTED_TOOLS].sort());
     assert.deepEqual(
-      EXPECTED_FINANCE_TOOLS.filter((name) => registeredNames.includes(name)),
+      EXPECTED_AUDIO_TOOLS.filter((name) => registeredNames.includes(name)),
       [],
-      'the omitted finance family must remain absent from actual SDK registration',
+      'the omitted audio family must remain absent from actual SDK registration',
     );
   });
 
@@ -489,14 +482,6 @@ describe('MCP Server Tool Registration', () => {
     const registered = Object.keys(server._registeredTools);
 
     assert.deepEqual([...registered].sort(), [...EXPECTED_AUDIO_TOOLS].sort());
-  });
-
-  test('F207 AC-B5: createFinanceServer registers only finance fact tool surface', async () => {
-    const { createFinanceServer } = await import('../dist/finance.js');
-    const server = createFinanceServer();
-    const registered = Object.keys(server._registeredTools);
-
-    assert.deepEqual([...registered].sort(), [...EXPECTED_FINANCE_TOOLS].sort());
   });
 });
 

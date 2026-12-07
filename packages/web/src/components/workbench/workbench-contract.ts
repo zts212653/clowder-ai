@@ -88,7 +88,6 @@ export interface WorkspaceSurfaceDescriptor {
   returnTargetRef?: { owner: string; key: string };
   capabilities: {
     split: boolean;
-    sidecar: boolean;
     pin: boolean;
     /** Legacy schema-v2 hint. F307 now gives every mounted Workspace tab the same host-owned attention action. */
     mainAreaAttention?: true;
@@ -118,7 +117,6 @@ export interface WorkbenchLayoutState {
     primarySurfaceId: string;
     secondarySurfaceId: string;
   } | null;
-  sidecar: WorkspaceSurfaceDescriptor | null;
   recentlyClosed: WorkspaceSurfaceDescriptor[];
   /** Canonical visit index, newest first per input host thread. Absent in older schema-v2 storage. */
   recentSurfaceIdsByThread?: Record<string, string[]>;
@@ -158,16 +156,12 @@ export type WorkbenchAction =
   | ({ type: 'reorder-surface'; surfaceId: string; toIndex: number } & EntitledAction)
   | ({ type: 'pin-surface'; surfaceId: string; pinned: boolean } & EntitledAction)
   | ({ type: 'split-with'; surfaceId: string } & EntitledAction)
-  | ({ type: 'open-sidecar'; surface: WorkspaceSurfaceDescriptor } & EntitledAction)
   | ({
       type: 'open-artifact-with-return';
       artifact: WorkspaceSurfaceDescriptor;
       returnSurface: WorkspaceSurfaceDescriptor;
-      presentation: 'desktop' | 'mobile';
     } & EntitledAction)
   | ({ type: 'close-artifact-to-return'; artifactSurfaceId: string } & EntitledAction)
-  | ({ type: 'close-sidecar' } & EntitledAction)
-  | ({ type: 'promote-sidecar'; destination: 'tab' | 'split' } & EntitledAction)
   | ({ type: 'close-surface'; surfaceId: string } & EntitledAction)
   | ({ type: 'close-other-surfaces'; preserveSurfaceId: string } & EntitledAction)
   | ({ type: 'close-all-unpinned' } & EntitledAction)
@@ -178,7 +172,6 @@ export type WorkbenchAction =
 export interface WorkbenchProjection {
   kind: 'split' | 'stack';
   visibleSurfaceIds: string[];
-  sidecarSurfaceId: string | null;
 }
 
 export interface RestoreWorkbenchOptions {

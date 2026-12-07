@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { RETIRED_HOST_MCP_SPLIT_ID } from '@cat-cafe/mcp-server/dist/mcp-launch-contract.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { authRecordFromRedisHash } from '../dist/domains/cats/services/agents/invocation/RedisAuthInvocationRecord.js';
 import { clearAuthTestNamespace, createAuthTestNamespace } from './helpers/redis-auth-namespace.js';
@@ -48,7 +49,7 @@ test('original invocation owns the immutable shared MCP projection and revocatio
   });
 });
 
-test('Redis decoding preserves a valid Host projection and fails closed on corrupt roots', () => {
+test('Redis decoding preserves the Host projection, drops retired grants, and rejects malformed records', () => {
   const fields = {
     recordSchemaVersion: '1',
     principalKind: 'ordinary',
@@ -61,6 +62,15 @@ test('Redis decoding preserves a valid Host projection and fails closed on corru
   };
   const record = authRecordFromRedisHash(fields, new Set());
   assert.deepEqual(record.sharedMcpContext, context);
+  fields.sharedMcpContext = JSON.stringify({
+    ...context,
+    families: ['memory', RETIRED_HOST_MCP_SPLIT_ID.slice('cat-cafe-'.length)],
+  });
+  assert.deepEqual(authRecordFromRedisHash(fields, new Set()).sharedMcpContext, context);
+  fields.sharedMcpContext = JSON.stringify({ ...context, families: ['memory', 'unknown-fixture-family'] });
+  assert.equal(authRecordFromRedisHash(fields, new Set()), null);
+  fields.sharedMcpContext = JSON.stringify({ ...context, families: ['memory', {}] });
+  assert.equal(authRecordFromRedisHash(fields, new Set()), null);
   fields.sharedMcpContext = JSON.stringify({ ...context, allowedWorkspaceDirs: [] });
   assert.equal(authRecordFromRedisHash(fields, new Set()), null);
 });

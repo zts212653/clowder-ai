@@ -51,14 +51,7 @@ async function tempRoot(t) {
   return root;
 }
 
-const managedSplitIds = [
-  'cat-cafe-collab',
-  'cat-cafe-memory',
-  'cat-cafe-signals',
-  'cat-cafe-limb',
-  'cat-cafe-audio',
-  'cat-cafe-finance',
-];
+const managedSplitIds = ['cat-cafe-collab', 'cat-cafe-memory', 'cat-cafe-signals', 'cat-cafe-limb', 'cat-cafe-audio'];
 
 test('healing an empty config preserves the public managed-server defaults', () => {
   const result = ensureCoreManagedMcps(configOf([]), { catCafeRepoRoot: '/fake/root' });
@@ -85,7 +78,7 @@ test('healing preserves an explicitly disabled server and enables missing server
     false,
     'an owner-disabled server stays disabled',
   );
-  for (const id of ['cat-cafe-limb', 'cat-cafe-audio', 'cat-cafe-finance']) {
+  for (const id of ['cat-cafe-limb', 'cat-cafe-audio']) {
     assert.equal(result.config.capabilities.find((candidate) => candidate.id === id)?.enabled, true);
   }
 });

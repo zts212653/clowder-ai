@@ -3,6 +3,7 @@ import type { BootstrapProgress, ExpeditionBootstrapService } from '../domains/m
 import type { IndexStateManager } from '../domains/memory/IndexStateManager.js';
 import { resolvePersistentProjectPath } from '../utils/persistent-project-path.js';
 import { resolveDirectLocalAuthorizationUserId, resolveHeaderUserId } from '../utils/request-identity.js';
+import { addLocalOwnerGate } from './local-owner-gate.js';
 
 interface SocketManagerLike {
   emitToUser(userId: string, event: string, data: unknown): void;
@@ -16,6 +17,7 @@ export interface BootstrapRoutesOptions {
 }
 
 export const projectsBootstrapRoutes: FastifyPluginAsync<BootstrapRoutesOptions> = async (app, opts) => {
+  addLocalOwnerGate(app, 'Identity required');
   const { stateManager, bootstrapService, socketManager } = opts;
 
   app.get<{ Querystring: { projectPath?: string; fingerprint?: string } }>(

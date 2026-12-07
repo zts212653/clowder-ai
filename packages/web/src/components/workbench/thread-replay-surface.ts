@@ -22,7 +22,7 @@ export function createThreadReplaySurface(
     objectRef: { kind: 'thread-replay', id: threadId },
     ownerStateRef: { owner: THREAD_REPLAY_OWNER, key: threadId },
     resultTargetRef: { owner: THREAD_REPLAY_OWNER, key: threadId },
-    capabilities: { split: true, sidecar: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
+    capabilities: { split: true, pin: true, closePolicy: 'detach-host', restorePolicy: 'descriptor' },
   };
 }
 

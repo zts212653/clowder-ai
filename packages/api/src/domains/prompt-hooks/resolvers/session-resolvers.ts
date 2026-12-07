@@ -53,19 +53,6 @@ export class S2Resolver implements HookResolver {
 }
 
 // ---------------------------------------------------------------------------
-// S3 — Pack Masks (能力覆盖)
-// ---------------------------------------------------------------------------
-
-export class S3Resolver implements HookResolver {
-  resolve(input: AssemblerInput): ResolveResult {
-    if (!input.packMasksBlock) {
-      return skip('no_pack_masks', 'No pack masks block available');
-    }
-    return { status: 'fired', vars: { PACK_MASKS_BLOCK: input.packMasksBlock } };
-  }
-}
-
-// ---------------------------------------------------------------------------
 // S4 — 协作格式 (Collaboration Format)
 // ---------------------------------------------------------------------------
 
@@ -124,19 +111,6 @@ export class S6Resolver implements HookResolver {
 }
 
 // ---------------------------------------------------------------------------
-// S7 — Pack Workflows
-// ---------------------------------------------------------------------------
-
-export class S7Resolver implements HookResolver {
-  resolve(input: AssemblerInput): ResolveResult {
-    if (!input.packWorkflowsBlock) {
-      return skip('no_pack_workflows', 'No pack workflows block');
-    }
-    return { status: 'fired', vars: { PACK_WORKFLOWS_BLOCK: input.packWorkflowsBlock } };
-  }
-}
-
-// ---------------------------------------------------------------------------
 // S8 — co-creator 引用 (Co-Creator Reference) — always fires
 // ---------------------------------------------------------------------------
 
@@ -156,45 +130,6 @@ export class S8Resolver implements HookResolver {
 export class S9Resolver implements HookResolver {
   resolve(input: AssemblerInput): ResolveResult {
     return { status: 'fired', vars: { GOVERNANCE_DIGEST: input.governanceDigest } };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// S10 — Pack Guardrails (护栏)
-// ---------------------------------------------------------------------------
-
-export class S10Resolver implements HookResolver {
-  resolve(input: AssemblerInput): ResolveResult {
-    if (!input.packGuardrailBlock) {
-      return skip('no_pack_guardrails', 'No pack guardrails block');
-    }
-    return { status: 'fired', vars: { PACK_GUARDRAILS_BLOCK: input.packGuardrailBlock } };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// S11 — Pack Defaults (默认行为)
-// ---------------------------------------------------------------------------
-
-export class S11Resolver implements HookResolver {
-  resolve(input: AssemblerInput): ResolveResult {
-    if (!input.packDefaultsBlock) {
-      return skip('no_pack_defaults', 'No pack defaults block');
-    }
-    return { status: 'fired', vars: { PACK_DEFAULTS_BLOCK: input.packDefaultsBlock } };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// S12 — World Driver (世界驱动)
-// ---------------------------------------------------------------------------
-
-export class S12Resolver implements HookResolver {
-  resolve(input: AssemblerInput): ResolveResult {
-    if (!input.packWorldDriverSummary) {
-      return skip('no_world_driver', 'No world driver summary');
-    }
-    return { status: 'fired', vars: { WORLD_DRIVER_SUMMARY: input.packWorldDriverSummary } };
   }
 }
 

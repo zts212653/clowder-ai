@@ -629,8 +629,7 @@
       "internalState": "内部状态",
       "ownership": "归属",
       "dependencies": "内部依赖",
-      "versionSource": "版本来源",
-      "goal": "目标"
+      "versionSource": "版本来源"
     },
     "menu": {
       "label": "退出整窗阅读",
@@ -661,13 +660,9 @@
     "automaticRetired": "自动评估已停用；可按需发起"
   },
   "wsCommunity": {
-    "priority": {
-      "high": "高"
-    },
     "openThread": "打开对话",
     "closed": "已关闭",
     "sync": "同步",
-    "evidence": "证据",
     "resolved": "已解决"
   },
   "wsSignals": {
@@ -1315,6 +1310,7 @@
     }
   },
   "wsReplay": {
+    "partial": "部分补充记录未能载入，当前回放可能不完整。",
     "load": {
       "loading": "正在读取回放…",
       "error": "回放暂不可用。"
@@ -1394,54 +1390,9 @@
     "configure": "重新配置",
     "port": "端口",
     "originalCard": "去原卡",
-    "actor": "使用者",
-    "contextTrigger": "场景与触发",
-    "objectState": "对象与状态",
-    "successSignal": "成功信号",
-    "sourceDetail": "来源详情",
-    "decisionOwner": "决策人",
-    "confidence": "置信度",
-    "originalText": "原始需求",
-    "clarity": "清晰度",
-    "necessity": "必要性",
-    "coupling": "耦合度",
-    "sizeBand": "规模",
-    "triage": "分诊",
-    "category": "类别",
-    "insight": "经验",
-    "methodology": "方法",
-    "risk_pattern": "风险模式",
-    "resolution_strategy": "解决策略",
-    "answer": "回答",
-    "escalate": "升级",
-    "clarification": "澄清",
-    "newSlice": "新建切片",
-    "editSlice": "更新切片",
-    "detectRisks": "检测风险",
-    "sliceType": "切片类型",
-    "cardIds": "需求卡",
-    "workflow": "流程",
-    "verifiableOutcome": "可验证结果",
-    "learning": "探索",
-    "value": "价值",
-    "hardening": "加固",
-    "delivered": "已交付",
     "limitError": "条数须为 1–20",
-    "open": "待回答",
-    "escalated": "已升级",
-    "risk": {
-      "hollow_verbs": "目标空泛",
-      "missing_actors": "缺少使用者",
-      "unknown_data_source": "数据源未知",
-      "missing_success_signal": "缺少成功信号",
-      "missing_edge_cases": "缺少边界情况",
-      "hidden_dependencies": "隐含依赖",
-      "ai_fake_specificity": "未经核实的细节",
-      "scope_creep": "范围扩大"
-    },
     "severity": {
-      "critical": "严重",
-      "medium": "中"
+      "critical": "严重"
     },
     "projectSetup": {
       "initialize": "初始化 Git",
@@ -1455,8 +1406,7 @@
     "notifications": {
       "phase": "编码",
       "unmarked": "未标记",
-      "importCompleted": "导入完成：新增 {0}，跳过 {1}",
-      "wsImportProject": "项目名称和路径不能为空"
+      "importCompleted": "导入完成：新增 {0}，跳过 {1}"
     }
   },
   "wsTasks": {
@@ -1558,24 +1508,6 @@
       "active": "活跃",
       "summary": "{0} 个 Feature · {1} 条依赖"
     },
-    "external": {
-      "intentTitle": "需求卡：{0}",
-      "blocked": "受阻",
-      "label": "已澄清",
-      "msg": "已标记澄清",
-      "governanceHealth": "治理健康度",
-      "dispatchProgress": "派遣进展",
-      "riskAlerts": "风险预警",
-      "clarifications": "澄清队列",
-      "slicePlan": "切片计划",
-      "feedback": "经验回流",
-      "notice": "第 0 步“定位”未完成",
-      "documentCoverage": "文档覆盖",
-      "expiredRequirements": "过期需求",
-      "empty": "暂无功能。",
-      "triage": "清晰度 {0} · 依据 {1} · 必要性 {2} · 耦合度 {3} · 规模 {4}",
-      "requirementTracking": "需求追踪"
-    },
     "summary": {
       "policy": "自领被拦下：这只猫已经有一个进行中的认领，请先释放或回收。",
       "name": "已完成",
@@ -1597,8 +1529,7 @@
       "empty": "当前筛选下没有有依赖关系的 Feature。"
     },
     "menu": {
-      "label": "导入 Backlog…",
-      "importProject": "导入项目…"
+      "label": "导入 Backlog…"
     },
     "create": {
       "title": "新建 Backlog 事项",
@@ -1611,20 +1542,7 @@
       "text": "会读取  docs/ROADMAP.md  和  docs/features/ ，把还没登记的活跃 Feature 加到 Backlog。已有的不会重复。"
     },
     "importProject": {
-      "placeholder": "项目名称",
-      "projectPath": "项目路径",
-      "backlogPath": "Backlog 路径",
-      "description": "描述",
-      "descriptionPlaceholder": "简要描述"
-    },
-    "requirement": {
-      "title": "需求审计 · 六个定位问题",
-      "problem": "解决什么问题",
-      "currentApproach": "现在怎么做",
-      "urgency": "为什么现在做",
-      "successCriteria": "怎么算做成",
-      "exclusions": "不做什么",
-      "audience": "给谁用"
+      "description": "描述"
     },
     "add": "新建",
     "zoomOut": "缩小",
@@ -1634,11 +1552,6 @@
     "blocked": "被阻塞",
     "related": "关联",
     "openFeature": "打开这个 Feature",
-    "importBacklog": "导入项目 Backlog",
-    "sections": "分区",
-    "editAudit": "编辑需求审计",
-    "newIntent": "新建需求卡",
-    "recordLesson": "记录一条经验",
     "suggestClaim": "建议领取…",
     "approveDispatch": "批准并分配",
     "retryDispatch": "重试分配",
@@ -1673,11 +1586,14 @@
     "readOnlyHelp": "只读：这里不做提交、推送或开 PR",
     "clean": "工作区干净",
     "behindMain": "落后 main 的提交",
+    "behindBase": "落后 {0} 的提交",
+    "showDiff": "查看差异",
     "mergedBranches": "已合入的分支",
     "worktrees": "工作区",
     "orphan": "孤立：目录还在，已没有分支在用",
     "worktreeRequired": "这是裸 Git 仓库；此视图需要工作树",
     "unavailable": "Git 仓库不可用",
+    "baseUnavailable": "无法确定仓库基准分支；请检查默认分支引用。",
     "readFailed": "Git 读取失败"
   },
   "wsCode": {
@@ -1705,8 +1621,8 @@
       "label": "改动",
       "health": "健康",
       "driftHint": {
-        "true": "runtime 领先 main {0} · 落后 {1}\nruntime {2} · main {3}",
-        "false": "与 main 的偏离未知"
+        "true": "runtime 领先基准 {0} · 落后 {1}\nruntime {2} · 基准 {3}",
+        "false": "与基准分支的偏离未知"
       },
       "group": {
         "staged": "已暂存",

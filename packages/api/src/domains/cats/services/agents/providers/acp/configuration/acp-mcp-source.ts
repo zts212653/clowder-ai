@@ -4,6 +4,7 @@ import {
   resolveInvokeCapabilityRoot,
 } from '../../../../../../../config/capabilities/invoke-capability-root.js';
 import { readInvocationMcpConfig } from '../../../../../../../config/capabilities/invoke-mcp-config.js';
+import { isRetiredHostMcpDescriptor } from '../../../../../../../config/capabilities/mcp-constants.js';
 import { resolveAcpMcpServers, resolveDisabledServerIds, resolveUserProjectMcpServers } from '../acp-mcp-resolver.js';
 import { captureSessionMcpServers } from '../acp-session-env.js';
 import type { AcpMcpServer } from '../types.js';
@@ -18,10 +19,10 @@ export async function captureAcpMcpSources(input: {
   legacyServers?: AcpMcpServer[];
 }) {
   const { projectRoot, catId, mcpSupport, mcpWhitelist, userProjectRoot } = input;
+  const binaryRoot = resolveBinaryRoot(projectRoot);
   let servers: AcpMcpServer[];
   if (!mcpSupport) servers = [];
   else if (mcpWhitelist !== null) {
-    const binaryRoot = resolveBinaryRoot(projectRoot);
     const capabilitiesRoot = await resolveInvokeCapabilityRoot(binaryRoot);
     const { config, configSourceRoot, accessScope } = readInvocationMcpConfig(capabilitiesRoot, userProjectRoot);
     assertMappedCapabilitySource(config !== null, binaryRoot, capabilitiesRoot);
@@ -39,5 +40,7 @@ export async function captureAcpMcpSources(input: {
     const names = new Set(servers.map((server) => server.name));
     servers = [...servers, ...resolveUserProjectMcpServers(userProjectRoot, names)];
   }
-  return captureSessionMcpServers(servers);
+  return captureSessionMcpServers(
+    servers.filter((server) => !('command' in server && isRetiredHostMcpDescriptor(server.name, server, binaryRoot))),
+  );
 }

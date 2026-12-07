@@ -2000,7 +2000,7 @@ describe('AgentRouter', () => {
     assert.ok(opusReceivedPrompt.includes('hello'), 'original message');
   });
 
-  test('F203 Phase C: provider WITH injectsL0Natively=true gets pack-only (non-pack via native channel)', async () => {
+  test('F203 Phase C: native-L0 providers omit the static identity prepend', async () => {
     // The intended behavior for ClaudeAgentService, ClaudeBgCarrierService,
     // and CodexAgent: static identity travels via --system-prompt-file / -c
     // developer_instructions, not via user message. Route layer detects via

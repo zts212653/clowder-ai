@@ -166,7 +166,6 @@ it('uses health for telemetry visibility and owner config for exact hot-update w
   const ui = {
     opsView: 'obs',
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,
@@ -216,7 +215,6 @@ it('projects external runtime owner records and attention state without a sample
   const ui = {
     opsView: 'rt',
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,

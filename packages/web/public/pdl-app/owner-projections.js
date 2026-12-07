@@ -930,7 +930,7 @@
       };
     return { raw: JSON.stringify(page.events, null, 2), rows: [] };
   }
-  var sections = ['quota', 'lb', 'obs', 'daemon', 'rt', 'gov', 'brake', 'cmd', 'rescue'];
+  var sections = ['quota', 'obs', 'daemon', 'rt', 'gov', 'brake', 'cmd', 'rescue'];
 
   // pure:packages/web/src/components/shell/shell-copy.ts
   function deepFreeze(value) {
@@ -1926,19 +1926,8 @@
     const read = raw.read,
       data = { ...chatDataSnapshot.chat, threads: sidebarSnapshot.threads },
       ui = S.ws,
-      { opsView, obsV, lbRange, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
-      key = JSON.stringify([
-        opsView,
-        obsV,
-        lbRange,
-        toolCat,
-        toolType,
-        toolRange,
-        data.threadId,
-        rtView,
-        rtTab,
-        rtPage,
-      ]),
+      { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
+      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, data.threadId, rtView, rtTab, rtPage]),
       source = read.key === key ? read.value : undefined,
       common = { cur: opsView, sections: sections, load: read.key === key ? read.load : 'loading' };
     if (!source) return { cafeWsOps: common };
@@ -2208,56 +2197,6 @@
               count: x.native + x.mcp + x.skill,
               percent: ((x.native + x.mcp + x.skill) / max) * 100,
             })),
-          },
-        },
-      };
-    }
-    if (source.lb) {
-      const lb = source.lb,
-        rows = (arr, kind) =>
-          arr.map((x, i) => ({ ...x, rank: i + 1, kind, count: kind === 'streak' ? x.currentStreak : x.count })),
-        sum = (arr) => arr.reduce((n, x) => n + x.count, 0);
-      return {
-        cafeWsOps: {
-          ...common,
-          facts: { refreshedAt: lb.fetchedAt },
-          lb: {
-            workLeaders: {
-              commits: lb.work.commits[0] || null,
-              reviews: lb.work.reviews[0] || null,
-              bugFixes: lb.work.bugFixes[0] || null,
-            },
-            ...(lb.silly ? { silly: lb.silly.entries } : {}),
-            ...(lb.achievements ? { achievements: lb.achievements } : {}),
-            range: lbRange,
-            hasRange: !!lbRange,
-            favorite: rows(lb.mentions.favoriteCat, 'mentions'),
-            night: rows(lb.mentions.nightOwl, 'mentions'),
-            chatty: rows(lb.mentions.chatty, 'chatty'),
-            streak: rows(lb.mentions.streak, 'streak'),
-            cvo: lb.cvoLevel
-              ? [
-                  {
-                    ...lb.cvoLevel,
-                    next: lb.cvoLevel.nextTitle
-                      ? { title: lb.cvoLevel.nextTitle, achievementsNeeded: lb.cvoLevel.needed }
-                      : null,
-                  },
-                ]
-              : [],
-            workStats: {
-              commits: sum(lb.work.commits),
-              reviews: sum(lb.work.reviews),
-              bugFixes: sum(lb.work.bugFixes),
-            },
-            gameStats: lb.games
-              ? {
-                  wins: lb.games.catKill.wins,
-                  winner: member(lb.games.catKill.top),
-                  shameCount: lb.games.whoSpy.shameCount,
-                  spy: member(lb.games.whoSpy.top),
-                }
-              : null,
           },
         },
       };
@@ -2638,17 +2577,28 @@
     };
   }
   globalThis.projectGeneral = projectGeneral;
-  function projectMemory(raw = chatDataSnapshot.project.memory) {
+  function memorySelectionMatches(raw, selected) {
+    if (!raw || !selected) return false;
+    return selected.family === 'document'
+      ? raw.document &&
+          raw.document.anchor === selected.id &&
+          (!selected.collection || raw.document.collection === selected.collection)
+      : raw.detail && raw.detail.family === selected.family && raw.detail.id === selected.id;
+  }
+  globalThis.memorySelectionMatches = memorySelectionMatches;
+  function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false, selected) {
     const m = CS.m,
       // 会议 has no reader yet (the theme shows it as not connected): it reads as an empty category, not a failure.
-      cat = raw.detail ? raw.detail.family : m.cat,
+      cat = !browsing && raw.detail ? raw.detail.family : m.cat,
       read = raw.reads[cat] ?? {},
       page = read.data,
       entries = page?.entries ?? page?.events ?? [],
-      d = raw.detail,
+      matches = !selected || memorySelectionMatches(raw, selected),
+      d = browsing || !matches || (selected && selected.family === 'document') ? null : raw.detail,
       e = d?.entry,
-      doc = raw.document,
-      exploration = projectMemoryExplore(raw.explore);
+      doc = browsing || !matches || (selected && selected.family !== 'document') ? null : raw.document,
+      view = selected && !browsing ? 'all' : m.view,
+      exploration = projectMemoryExplore(raw.explore, Object.assign({}, m, { view: view }));
     const sources = (s) =>
       (s?.sources ?? []).map((r) => ({
         ...r,
@@ -2805,13 +2755,14 @@
       cat: cat,
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
-      load: read.loading ? 'loading' : read.error ? 'error' : '',
+      load:
+        selected && !matches ? (raw.error ? 'error' : 'loading') : read.loading ? 'loading' : read.error ? 'error' : '',
       cats: Object.keys(paths).map((v) => ({
         v,
         active: cat === v,
         count: (raw.reads[v]?.data?.entries ?? raw.reads[v]?.data?.events ?? []).length,
       })),
-      items: entries
+      items: (selected && !matches ? [] : entries)
         .filter((r) => !m.q || JSON.stringify(r).toLowerCase().includes(m.q.toLowerCase()))
         .sort((a, b) =>
           cat === 'taste' && m.sort === 'hits' ? (b.recall?.search?.hits ?? 0) - (a.recall?.search?.hits ?? 0) : 0,
@@ -2845,7 +2796,7 @@
         navHidden: !!CS.navHidden,
         q: m.q,
         hubTab: m.hubTab,
-        deferred: m.view === 'all' && m.cat === 'person' ? raw.deferred : null,
+        deferred: !selected && view === 'all' && m.cat === 'person' ? raw.deferred : null,
         personMaintenance: raw.personMaintenance,
         people: pages.person,
         profiles: { ...pages.profile, selected: d?.family === 'profile' ? d.id : null },
@@ -2855,11 +2806,11 @@
           evidence: raw.explore.reads.index.data ?? {},
           maintenance: raw.explore.reads.maintenance.data?.health ?? {},
         },
-        view: doc ? 'source' : m.view,
+        view: doc ? 'source' : view,
         ...exploration,
-        all: m.view === 'all' && !d ? browse : null,
+        all: view === 'all' && !d && !doc ? browse : null,
         sdoc: doc ? { title: doc.title, project: doc.collection, paras: [doc.content] } : null,
-        detail: m.view === 'all' && !doc ? detail : null,
+        detail: view === 'all' && !doc ? detail : null,
       },
     };
   }

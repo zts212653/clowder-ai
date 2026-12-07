@@ -1,10 +1,11 @@
-import type { CollectionEmbedDeps } from './CollectionIndexBuilder.js';
+import type { CollectionEmbedDeps, CollectionRebuildResult } from './CollectionIndexBuilder.js';
+import type { CollectionStatus } from './collection-types.js';
 import { requiresCohortCoverage, resetLegacyCohort } from './embedding-cohort-recovery.js';
 import type { IEmbeddingService } from './interfaces.js';
 import { openVectorGeneration } from './open-vector-generation.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import { generationIdentity } from './vector-generation-identity.js';
-import { inspectVectorGeneration } from './vector-generation-readiness.js';
+import { hasVectorGeneration, inspectVectorGeneration } from './vector-generation-readiness.js';
 
 /** A newly indexed collection borrows the current recipe; it cannot choose another active generation. */
 export async function prepareCollectionVectorBinding(
@@ -57,5 +58,32 @@ export async function prepareCollectionVectorBinding(
         return true;
       })();
     },
+  };
+}
+
+export function captureCollectionRebuildStatus(
+  store: SqliteEvidenceStore | undefined,
+  previousStatus: CollectionStatus | undefined,
+) {
+  const db = store?.getDb();
+  const countVectorDocuments =
+    db && hasVectorGeneration(db) ? db.prepare<[], number>('SELECT count(*) FROM evidence_docs').pluck() : undefined;
+  const docsBefore = countVectorDocuments?.get();
+
+  return (
+    result: CollectionRebuildResult,
+    vectors: { attempted: boolean; published: boolean },
+  ): 'active' | 'blocked' | 'stale' => {
+    if (result.blocked) return 'blocked';
+    if (vectors.published) return 'active';
+    // A collection with existing vectors must remain isolated if its sources changed
+    // or it was already stale, even when no embedding provider could be attempted.
+    if (
+      vectors.attempted ||
+      (countVectorDocuments &&
+        (previousStatus === 'stale' || result.indexed > 0 || countVectorDocuments.get() !== docsBefore))
+    )
+      return 'stale';
+    return 'active';
   };
 }

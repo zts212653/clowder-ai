@@ -958,7 +958,6 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     expect(v2bCss).toContain(
       '.v2-frame[src].tall { min-height:round(down, 100vh - 5 * var(--row-h-1), var(--row-h-1)); }',
     );
-    expect(v2bCss).toContain('.v2-starry-page > .v2-frame { height:100%; min-height:0; }');
     expect(v2bCss).not.toContain('.space-y-4');
     expect(v2bCss).not.toContain('.split.wide .panel-body > :has(.v2-frame[src].tall)');
   });

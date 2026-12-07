@@ -146,8 +146,6 @@ export interface RouteStrategyDeps {
   draftStore?: IDraftStore;
   /** F079 Bug 2: Optional broadcaster for real-time vote result delivery */
   socketManager?: RouteBroadcaster;
-  /** F129: Pack store for loading active packs at invocation time */
-  packStore?: import('../../../../packs/PackStore.js').PackStore;
   /** F148: Evidence store for context recall (optional, fail-open) */
   evidenceStore?: import('../../../../memory/interfaces.js').IEvidenceStore;
   /** F282 Phase A: lane-neutral proactive memory prompt carrier. */
@@ -167,10 +165,6 @@ export interface RouteStrategyDeps {
   threadExecutionSituationSource?: import('../invocation/thread-execution-situation.js').ThreadExecutionSituationSource;
   /** F222: Frustration auto-issue store (optional, fail-open) */
   frustrationIssueStore?: import('../../stores/ports/FrustrationIssueStore.js').IFrustrationIssueStore;
-  /** F093: World context provider for world-building mode (optional, fail-open) */
-  worldContextProvider?: import('../../../../world/WorldContextProvider.js').WorldContextProvider;
-  /** F093: World store for thread→world lookup (optional, fail-open) */
-  worldStore?: import('../../../../world/interfaces.js').IWorldStore;
   /** F233 Phase B (B2): Ball-custody ingest — fire-and-forget 旁路写球权事件（append + appended-guard apply）。optional, fail-open */
   ballCustody?: import('../../../../ball-custody/BallCustodyIngest.js').IBallCustodyIngest;
   /** F167 Phase T: read-only turn-scoped stop-gate projection. */

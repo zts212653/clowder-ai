@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { after, afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { _resetCachedConfig } from '../dist/config/cat-config-loader.js';
-import { AchievementStore } from '../dist/domains/leaderboard/achievement-store.js';
 import { configRoutes } from '../dist/routes/config.js';
 
 const tempDirs = [];
@@ -85,7 +84,7 @@ describe('PATCH /api/config/co-creator', () => {
     if (app) await app.close();
   });
 
-  it('refreshes an unlocked address after a same-process catalog settings save', async () => {
+  it('preserves the latest familiar address during a catalog settings save', async () => {
     const projectRoot = createProjectRoot();
     savedTemplatePath = process.env.CAT_TEMPLATE_PATH;
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
@@ -97,9 +96,6 @@ describe('PATCH /api/config/co-creator', () => {
     app = Fastify();
     await app.register(configRoutes, { projectRoot });
     await app.ready();
-    const store = new AchievementStore();
-    const first = store.unlock('user1', 'bootcamp-first-decision');
-    assert.match(first.description, /First/);
     // Familiar address already lives in the catalog; the existing editor preserves it on save.
     catalog.coCreator.nickname = 'Second';
     writeFileSync(catalogPath, JSON.stringify(catalog));
@@ -111,9 +107,6 @@ describe('PATCH /api/config/co-creator', () => {
     });
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().config.coCreator.nickname, 'Second');
-    const current = store.getUnlocked('user1')[0];
-    assert.match(current.description, /Second/);
-    assert.equal(current.unlockedAt, first.unlockedAt);
   });
 
   after(() => {

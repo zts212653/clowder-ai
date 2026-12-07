@@ -163,6 +163,16 @@ export const ENV_DEFINITIONS_2: readonly EnvDefinition[] = [
     allowedValues: ['1'],
   },
   {
+    name: 'CAT_CAFE_WEB_BIND_HOST',
+    defaultValue: '0.0.0.0',
+    description: '网页服务监听地址；设为 127.0.0.1 时 Hub 只能在本机访问，局域网设备打不开（改后重启生效）',
+    category: 'server',
+    sensitive: false,
+    hubVisible: false,
+    runtimeEditable: false,
+    allowedValues: ['0.0.0.0', '127.0.0.1'],
+  },
+  {
     name: 'CAT_CAFE_F317_LOCAL_NOTE_LAB',
     defaultValue: '(未设置)',
     description: '仅在隔离内存 worktree 的 loopback 开发服务中启用 F317 具名本地便签试验',

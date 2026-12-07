@@ -112,6 +112,8 @@ pnpm start        # opens http://localhost:3003
 
 Requires Node.js 20+, pnpm 9+. Redis 7+ optional (`--memory` to skip).
 
+To send messages from a terminal or script, see the [operator CLI quickstart](docs/guides/operator-cli.en.md). It requires Node.js 24+ and a source version that includes `packages/operator-cli`.
+
 > **Tips:** `pnpm start --quick` skips rebuild · `pnpm start --daemon` runs in background · [Full docs →](https://zts212653.github.io/clowder-ai/docs.html)
 
 ## What It Does

@@ -250,17 +250,8 @@ const CAT_CAFE_SPLIT_SERVER_IDS = [
   'cat-cafe-signals',
   'cat-cafe-limb',
   'cat-cafe-audio',
-  'cat-cafe-finance',
 ];
-const CAT_CAFE_SPLIT_ENTRYPOINTS = [
-  'index.js',
-  'collab.js',
-  'memory.js',
-  'signals.js',
-  'limb.js',
-  'audio.js',
-  'finance.js',
-];
+const CAT_CAFE_SPLIT_ENTRYPOINTS = ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js'];
 // F213 (2026-05-26): Legacy `cat-cafe` no longer auto-provisioned nor env-overlayed.
 // L5 startup cleanup (writeCodexMcpConfig + deprecated-managed-servers registry)
 // removes user-config legacy entries; L4 per-invocation only writes split servers.
@@ -515,15 +506,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const previousRuntimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT;
     const mcpDistDir = join(runtimeRoot, 'packages', 'mcp-server', 'dist');
     mkdirSync(mcpDistDir, { recursive: true });
-    for (const entrypoint of [
-      'index.js',
-      'collab.js',
-      'memory.js',
-      'signals.js',
-      'limb.js',
-      'audio.js',
-      'finance.js',
-    ]) {
+    for (const entrypoint of ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']) {
       writeFileSync(join(mcpDistDir, entrypoint), '// stub');
     }
 
@@ -563,7 +546,6 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
         ['cat-cafe-signals', 'signals.js'],
         ['cat-cafe-limb', 'limb.js'],
         ['cat-cafe-audio', 'audio.js'],
-        ['cat-cafe-finance', 'finance.js'],
       ];
       const servers = upstreamMcpServersFromArgs(args);
       for (const [serverId, entrypoint] of splitServers) {
@@ -730,15 +712,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'cat-cafe-limb',
@@ -806,15 +780,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       // Same-repo external shape: source='external', args[0] ends with
       // packages/mcp-server/dist/limb.js but uses a STALE worktree path
       // (different from current runtimeRoot). The code must resolve from
@@ -894,15 +860,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'remote-mcp',
@@ -983,15 +941,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'authed-remote',
@@ -1079,15 +1029,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'foo-bar',
@@ -1186,15 +1128,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       // Use AUTHORIZATION (all-caps) — must still be recognized
       writeCapabilitiesConfig(runtimeRoot, [
         {
@@ -1285,15 +1219,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     process.env[envKey] = 'resolved-secret-token-456';
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'env-backed-remote',
@@ -1368,15 +1294,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
     const service = new CodexAgentService({ l0CompilerFn: fakeL0Compiler, spawnFn, model: 'gpt-5.3-codex' });
 
     try {
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       // Disabled streamableHttp entry — globalEnabled=false with a URL
       writeCapabilitiesConfig(runtimeRoot, [
         {
@@ -1455,15 +1373,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
       process.env.PENCIL_MCP_BIN = pencilBin;
       process.env.PENCIL_MCP_APP = 'vscode';
 
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'pencil',
@@ -1534,15 +1444,7 @@ describe('CodexAgentService Tests (CLI mode)', { concurrency: false }, () => {
       // Point PENCIL_MCP_BIN at a non-existent path so resolution returns null
       process.env.PENCIL_MCP_BIN = '/nonexistent/path/pencil-mcp-server';
 
-      writeMcpDistStubs(runtimeRoot, [
-        'index.js',
-        'collab.js',
-        'memory.js',
-        'signals.js',
-        'limb.js',
-        'audio.js',
-        'finance.js',
-      ]);
+      writeMcpDistStubs(runtimeRoot, ['index.js', 'collab.js', 'memory.js', 'signals.js', 'limb.js', 'audio.js']);
       writeCapabilitiesConfig(runtimeRoot, [
         {
           id: 'pencil',

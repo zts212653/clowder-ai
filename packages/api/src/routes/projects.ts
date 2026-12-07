@@ -18,6 +18,7 @@ import {
 } from '../utils/persistent-project-path.js';
 import { getAllowedRoots, isDenylistMode, isUnderAllowedRoot, validateProjectPath } from '../utils/project-path.js';
 import { resolveHeaderUserId } from '../utils/request-identity.js';
+import { addLocalOwnerGate } from './local-owner-gate.js';
 import { resolveRecommendedProjectPath } from './project-workspace-recommendation.js';
 
 const execFileAsync = promisify(execFile);
@@ -179,6 +180,7 @@ function requireTrustedProjectIdentity(request: FastifyRequest, reply: FastifyRe
 }
 
 export const projectsRoutes: FastifyPluginAsync = async (app) => {
+  addLocalOwnerGate(app, 'Identity required (X-Cat-Cafe-User header)');
   // Retain the legacy endpoint name, but recommend workspace truth rather than API process.cwd().
   app.get('/api/projects/cwd', async (_request, reply) => {
     const path = await resolveRecommendedProjectPath(reply);

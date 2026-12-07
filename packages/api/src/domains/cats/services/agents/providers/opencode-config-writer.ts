@@ -24,6 +24,7 @@ import {
   readInvocationMcpFile,
 } from '../../../../../config/capabilities/invoke-mcp-config.js';
 import { toOpenCodeMcpEntry } from '../../../../../config/capabilities/mcp-config-adapters.js';
+import { isRetiredHostMcpDescriptor } from '../../../../../config/capabilities/mcp-constants.js';
 import { captureMcpEnvironment } from '../../../../../config/capabilities/mcp-environment-capture.js';
 import { isRetiredGithubMcpConfigEntry } from '../../../../../config/capabilities/retired-github-mcp.js';
 import {
@@ -174,10 +175,18 @@ export async function captureOpenCodeMcpConfig(
         const userConfig = JSON.parse(readInvocationMcpFile(userConfigPath)) as { mcp?: Record<string, unknown> };
         if (userConfig.mcp && typeof userConfig.mcp === 'object') {
           const userMcp = { ...userConfig.mcp };
+          const binaryRoot = options.mcpServerPath ? resolve(dirname(options.mcpServerPath), '../../..') : undefined;
           for (const [name, entry] of Object.entries(userMcp)) {
             if (isRetiredGithubMcpConfigEntry(name, entry)) delete userMcp[name];
-            else if (entry && typeof entry === 'object' && !Array.isArray(entry))
-              userMcp[name] = captureMcpEnvironment(entry as Record<string, unknown>);
+            else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+              const server = entry as Record<string, unknown>;
+              const [command, ...args] = Array.isArray(server.command) ? server.command : [];
+              if (server.type === 'local' && isRetiredHostMcpDescriptor(name, { command, args }, binaryRoot)) {
+                delete userMcp[name];
+              } else {
+                userMcp[name] = captureMcpEnvironment(server);
+              }
+            }
           }
           const managedMcpNames = expandManagedMcpNamesForUserMerge([
             ...resolveCapabilityMcpNamesSync(capabilitiesProjectRoot, options.catId ?? catId),

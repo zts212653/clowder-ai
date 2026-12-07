@@ -6,7 +6,7 @@ import { createPublicationSurface } from '../publication-surface';
 import {
   createFilePreviewSurface,
   createFileSurface,
-  createNeedsMeReturnSurface,
+  createProductScheduleReturnSurface,
   createWorkspaceModeSurface,
   isRealSurfaceOwnerAvailable,
 } from '../real-surface-adapters';
@@ -127,9 +127,12 @@ it('resolves a file artifact into the existing F063 host and preserves its actua
   const late = resolveContentSurfaceIdentity({ ...state, activeSurfaceId: file.id }, origin.id, changedFile);
   expect(late.surfaces).toEqual([file]);
 });
-it('restores the selected file entrance and original Needs Me return after reload', () => {
-  const needsMe = createNeedsMeReturnSurface(createWorkspaceModeSurface('needs-me', 'task-thread'), 'actual-item')!;
-  const source = { ...weak, returnTargetRef: needsMe.resultTargetRef };
+it('restores the selected file entrance and original Schedule return after reload', () => {
+  const schedule = createProductScheduleReturnSurface(
+    createWorkspaceModeSurface('product-schedule', 'task-thread'),
+    'actual-item',
+  )!;
+  const source = { ...weak, returnTargetRef: schedule.resultTargetRef };
   const file = {
     ...createFileSurface({ worktreeId: 'chosen-root', path: 'notes.md' }),
     artifactFileSource: {
@@ -143,13 +146,13 @@ it('restores the selected file entrance and original Needs Me return after reloa
   const resolved = resolveContentSurfaceIdentity(createInitialWorkbenchState([source]), source.id, file);
   const restored = restoreWorkbenchState(resolved, { isOwnerRefAvailable: isRealSurfaceOwnerAvailable });
   expect(restored.surfaces[0]?.artifactFileSource).toEqual(file.artifactFileSource);
-  expect(restored.surfaces[0]?.returnTargetRef).toEqual(needsMe.resultTargetRef);
+  expect(restored.surfaces[0]?.returnTargetRef).toEqual(schedule.resultTargetRef);
   const returned = reduceWorkbench(restored, {
     type: 'close-artifact-to-return',
     artifactSurfaceId: file.id,
     entitlement: { kind: 'user', reason: 'close-button' },
   });
-  expect(returned.surfaces.at(-1)?.resultTargetRef).toEqual(needsMe.resultTargetRef);
+  expect(returned.surfaces.at(-1)?.resultTargetRef).toEqual(schedule.resultTargetRef);
 });
 it('restores an artifact-list return through file resolution with exact scope and query', () => {
   const navigationOrigin = {

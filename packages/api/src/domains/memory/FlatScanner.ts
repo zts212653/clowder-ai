@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { matchGlob } from './CatCafeScanner.js';
 import type { RepoScanner, ScannedEvidence } from './interfaces.js';
+import { isMarkdownSeparator, stripYamlFrontmatter } from './MarkdownPassageIndexer.js';
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -46,27 +47,41 @@ export class FlatScanner implements RepoScanner {
 
   discover(root: string): ScannedEvidence[] {
     const results: ScannedEvidence[] = [];
-    this.walkDir(root, root, results, 0);
+    const boundRoot = resolve(root);
+    this.walkDir(boundRoot, boundRoot, results, 0);
     return results;
   }
 
   parseSingle(filePath: string, root: string): ScannedEvidence | null {
     const boundRoot = resolve(root);
     const file = resolve(filePath);
-    const rel = relative(boundRoot, file);
-    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+    const rel = relativeWithinRoot(boundRoot, file);
+    if (!rel || !file.endsWith('.md') || this.isExcluded(rel)) return null;
+    if (!this.hasScannableAncestors(file, boundRoot)) return null;
+    return this.parseFile(file, boundRoot);
+  }
+
+  private hasScannableAncestors(file: string, boundRoot: string): boolean {
     try {
-      // Match walkDir: neither a linked file nor a linked ancestor belongs to this scan.
-      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+      // Match walkDir: neither a linked file nor a linked/skipped/excluded/nested-git ancestor belongs to this scan.
+      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+      let depth = 0;
       for (let dir = dirname(file); relative(boundRoot, dir) !== ''; dir = dirname(dir)) {
-        if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
-        if (isGitRepositoryRoot(dir)) return null;
+        depth++;
+        if (depth > MAX_DEPTH || !this.isScannableAncestorDir(dir, boundRoot)) return false;
       }
+      return true;
     } catch {
       // Stale or unreadable paths must not abort the remaining incremental batch.
-      return null;
+      return false;
     }
-    return this.parseFile(filePath, root);
+  }
+
+  private isScannableAncestorDir(dir: string, boundRoot: string): boolean {
+    if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (SKIP_DIRS.has(basename(dir))) return false;
+    if (this.isExcluded(relative(boundRoot, dir))) return false;
+    return !isGitRepositoryRoot(dir);
   }
 
   protected walkDir(dir: string, root: string, results: ScannedEvidence[], depth: number): void {
@@ -134,7 +149,8 @@ export class FlatScanner implements RepoScanner {
 
   private isExcluded(relPath: string): boolean {
     if (!this.exclude?.length) return false;
-    return this.exclude.some((pattern) => matchGlob(pattern, relPath));
+    const globPath = relPath.replaceAll(sep, '/');
+    return this.exclude.some((pattern) => matchGlob(pattern, globPath));
   }
 }
 
@@ -148,17 +164,93 @@ function isGitRepositoryRoot(dir: string): boolean {
   return Boolean(marker?.[1].trim());
 }
 
+function relativeWithinRoot(boundRoot: string, file: string): string | null {
+  const rel = relative(boundRoot, file);
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+  return rel;
+}
+
+function normalizeLineEndings(content: string): string {
+  return content.replace(/\r\n?/g, '\n');
+}
+
 function extractTitle(content: string): string | null {
-  return content.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? null;
+  const body = stripYamlFrontmatter(normalizeLineEndings(content));
+  return body.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? null;
+}
+
+function isPureWikiLinkNavigation(text: string): boolean {
+  if (!text.includes('[[')) return false;
+  const remainder = text.replace(/\[\[[^\]\n]+\]\]/g, '').replace(/[\s·|•/\\,、\-–—]+/g, '');
+  return remainder.length === 0;
+}
+
+type SummaryFence = { char: '`' | '~'; length: number } | null;
+
+function advanceSummaryFence(
+  rawLine: string,
+  activeFence: SummaryFence,
+): { fence: SummaryFence; isFenceLine: boolean } {
+  const fenceMatch = rawLine.match(/^\s{0,3}([`~]{3,})(.*)$/);
+  const marker = fenceMatch?.[1];
+  if (!marker) return { fence: activeFence, isFenceLine: false };
+  const char = marker[0] as '`' | '~';
+  const suffix = fenceMatch[2] ?? '';
+  if (activeFence == null) return { fence: { char, length: marker.length }, isFenceLine: true };
+  if (activeFence.char === char && marker.length >= activeFence.length && suffix.trim() === '') {
+    return { fence: null, isFenceLine: true };
+  }
+  return { fence: activeFence, isFenceLine: false };
+}
+
+function isSummaryBoundaryLine(trimmed: string): boolean {
+  return !trimmed || isMarkdownSeparator(trimmed) || isPureWikiLinkNavigation(trimmed) || trimmed.startsWith('#');
+}
+
+function isSkippedSummaryBlockStart(trimmed: string): boolean {
+  return trimmed.startsWith('>') || trimmed.startsWith('|');
 }
 
 function extractSummary(content: string): string | null {
-  const afterTitle = content.replace(/^---[\s\S]*?---\s*/, '').replace(/^#.*$/m, '');
-  const paragraphs = afterTitle.split(/\n\n+/).filter((p) => {
-    const t = p.trim();
-    return t && !t.startsWith('#') && !t.startsWith('>') && !t.startsWith('|') && !t.startsWith('```');
-  });
-  const first = paragraphs[0]?.trim().replace(/\n/g, ' ');
+  const afterTitle = stripYamlFrontmatter(normalizeLineEndings(content)).replace(/^#.*$/m, '');
+  const paragraphs: string[] = [];
+  let buffer: string[] = [];
+  let activeFence: SummaryFence = null;
+  let inSkippedBlock = false;
+
+  const flush = () => {
+    if (buffer.length === 0) return;
+    const joined = buffer.join(' ').replace(/\s+/g, ' ').trim();
+    buffer = [];
+    if (joined) paragraphs.push(joined);
+  };
+
+  for (const rawLine of afterTitle.split('\n')) {
+    const fenceStep = advanceSummaryFence(rawLine, activeFence);
+    if (fenceStep.isFenceLine) {
+      flush();
+      inSkippedBlock = false;
+      activeFence = fenceStep.fence;
+      continue;
+    }
+    if (activeFence != null) continue;
+
+    const trimmed = rawLine.trim();
+    if (isSummaryBoundaryLine(trimmed)) {
+      flush();
+      inSkippedBlock = false;
+      continue;
+    }
+    if (isSkippedSummaryBlockStart(trimmed)) {
+      flush();
+      inSkippedBlock = true;
+      continue;
+    }
+    if (!inSkippedBlock) buffer.push(trimmed);
+  }
+  flush();
+
+  const first = paragraphs[0];
   if (!first) return null;
   return first.length > 300 ? `${first.slice(0, 297)}...` : first;
 }

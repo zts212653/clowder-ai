@@ -44,7 +44,12 @@ export function piMcpExtension(id: string, servers: unknown): { directory?: stri
       command: server.command,
       args: server.args,
       env: Object.fromEntries(server.env.map(({ name, value }) => [name, value])),
-      exposure: 'direct',
+      // Direct exposure declares every MCP tool to the model: cat-cafe-collab
+      // alone is ~149 tools / ~128K input tokens, which exhausts a 128K window
+      // before the prompt is read. `codemode` is Pi's own default exposure and
+      // keeps only a server summary in context (KB, not 100K+); Pi auto-enables
+      // its codemode tool for codemode-exposed servers unless explicitly disabled.
+      exposure: 'codemode',
     },
   ]);
   if (!registrations.length) return { args: [] };

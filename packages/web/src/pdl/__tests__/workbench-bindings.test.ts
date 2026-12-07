@@ -150,7 +150,7 @@ async function ready() {
       }),
     ),
   );
-  await waitFor(() => expect(hook.result.current.project().git.load).toBe(''));
+  await waitFor(() => expect(hook.result.current.project().git.gitLoading).toBe(false));
   return hook;
 }
 it('pulls an opened file only when projected and holds its full base while a reappearance pull is pending', async () => {
@@ -192,8 +192,10 @@ it('pulls an opened file only when projected and holds its full base while a rea
   expect(hook.result.current.data.opened?.file.content).toBe('updated after reappear');
 });
 it('projects Git patches and drift from real response fields instead of prototype status fixtures', async () => {
-  const hook = await ready(),
-    git = hook.result.current.project().git;
+  const hook = await ready();
+  expect(vi.mocked(apiFetch).mock.calls.some(([url]) => String(url).includes('/workspace/diff?'))).toBe(false);
+  await act(() => hook.result.current.action('gitDiff', { path: 'note.md' }));
+  const git = hook.result.current.project().git;
   expect(git.branch).toBe('topic');
   expect(git.drift).toMatchObject({ available: true, ahead: 2, behind: 3 });
   expect(git.groups[1].items[0].diff.hunks).toEqual([
@@ -339,7 +341,7 @@ it('keeps the Git VM usable when the owner has no runtime path and returns runti
   const hook = await ready();
   expect(hook.result.current.project().git).toMatchObject({ load: '', drift: null, behind: [] });
 });
-it('keeps an HTTP error envelope out of the Git VM and marks the owner unavailable', async () => {
+it('keeps status readable when health fails and reports the error only on health', async () => {
   gitFailure = true;
   const hook = renderHook(() =>
     useOwnerProjection(
@@ -354,8 +356,71 @@ it('keeps an HTTP error envelope out of the Git VM and marks the owner unavailab
       }),
     ),
   );
-  await waitFor(() => expect(hook.result.current.project().git.load).toBe('error'));
+  await waitFor(() => expect(hook.result.current.data.git.errors?.health).toBe('error'));
+  expect(hook.result.current.project().git.load).toBe('');
+  expect(hook.result.current.project().git.groups[1].items[0].path).toBe('note.md');
+  hook.result.current.state.gitView = 'health';
+  expect(hook.result.current.project().git.load).toBe('');
+  expect(hook.result.current.project().git.gitError).toBe('error');
   expect(hook.result.current.project().git.behind).toEqual([]);
+});
+it('publishes status before a pending health read, and ignores its late result after changing worktrees', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  let release!: (response: Response) => void;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) => {
+    const url = new URL(String(path), 'https://api.test');
+    if (url.pathname.endsWith('/git-health') && url.searchParams.get('worktreeId') === 'wt')
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    return original(path, init, options);
+  });
+  let currentWorkspace = workspace;
+  const hook = renderHook(() =>
+    useOwnerProjection(
+      'workbench',
+      useWorkbenchBindings(fixtureData(), currentWorkspace, {
+        git: true,
+        native: false,
+        execution: false,
+        recall: false,
+      }),
+    ),
+  );
+  await waitFor(() => expect(hook.result.current.project().git.groups[1].items[0].path).toBe('note.md'));
+  expect(hook.result.current.project().git.load).toBe('');
+  hook.result.current.state.gitView = 'health';
+  expect(hook.result.current.project().git.gitLoading).toBe(true);
+  currentWorkspace = { ...workspace, worktreeId: 'next-wt', worktrees: [{ ...workspace.worktrees[0], id: 'next-wt' }] };
+  await act(hook.rerender);
+  await waitFor(() => expect(hook.result.current.project().git.gitLoading).toBe(false));
+  await act(() => release(response({ error: 'old health failure' }, 500)));
+  expect(hook.result.current.project().git.gitError).toBe('');
+});
+it('isolates a failed single-file patch and retries just that path, including refresh', async () => {
+  const original = vi.mocked(apiFetch).getMockImplementation()!;
+  const firstCall = vi.mocked(apiFetch).mock.calls.length;
+  let failed = true;
+  vi.mocked(apiFetch).mockImplementation((path, init, options) => {
+    if (String(path).includes('/workspace/diff?') && failed) return Promise.resolve(response({ error: 'failed' }, 500));
+    return original(path, init, options);
+  });
+  const hook = await ready();
+  await act(() => hook.result.current.action('gitDiff', { path: 'note.md' }));
+  await waitFor(() => expect(hook.result.current.project().git.groups[1].items[0].diff.load).toBe('error'));
+  expect(hook.result.current.project().git.load).toBe('');
+  failed = false;
+  await act(() => hook.result.current.action('gitDiff', { path: 'note.md', op: 'retry' }));
+  await waitFor(() => expect(hook.result.current.project().git.groups[1].items[0].diff.hunks).toHaveLength(1));
+  await act(() => hook.result.current.action('refresh', { k: 'git' }));
+  await waitFor(() => expect(hook.result.current.project().git.groups[1].items[0].diff.load).toBe(''));
+  const calls = vi
+    .mocked(apiFetch)
+    .mock.calls.slice(firstCall)
+    .map(([raw]) => new URL(String(raw), 'https://api.test'))
+    .filter((url) => url.pathname.endsWith('/diff'));
+  expect(calls).toHaveLength(3);
+  expect(calls.every((url) => url.searchParams.get('path') === 'note.md')).toBe(true);
 });
 it('keeps task status unchanged on stale revisions, then applies the actual guarded receipt', async () => {
   const hook = await ready();

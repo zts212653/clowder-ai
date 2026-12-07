@@ -168,7 +168,6 @@ test('ordinary API child preserves explicit client homes instead of guessing the
 
 for (const contamination of [
   {
-    WORLD_DB: '/sentinel/world.sqlite',
     TASK_OUTCOME_DB: '/sentinel/tasks.sqlite',
     GLOBAL_KNOWLEDGE_DB: '/sentinel/knowledge.sqlite',
     CODEX_HOME: '/sentinel/codex',
@@ -196,7 +195,7 @@ for (const contamination of [
         process.execPath,
         [
           '-e',
-          `require('node:fs').writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify(Object.fromEntries(${JSON.stringify(['WORLD_DB', 'TASK_OUTCOME_DB', 'GLOBAL_KNOWLEDGE_DB', 'MEMORY_STORE', 'OPENAI_API_KEY', 'CODEX_HOME', 'REDIS_URL', 'CAT_CAFE_RUNTIME_ROOT', 'CAT_CAFE_WORKSPACE_ROOT', 'ALLOWED_WORKSPACE_DIRS', 'PREVIEW_GATEWAY_PORT'])}.map(k=>[k,process.env[k]]))))`,
+          `require('node:fs').writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify(Object.fromEntries(${JSON.stringify(['TASK_OUTCOME_DB', 'GLOBAL_KNOWLEDGE_DB', 'MEMORY_STORE', 'OPENAI_API_KEY', 'CODEX_HOME', 'REDIS_URL', 'CAT_CAFE_RUNTIME_ROOT', 'CAT_CAFE_WORKSPACE_ROOT', 'ALLOWED_WORKSPACE_DIRS', 'PREVIEW_GATEWAY_PORT'])}.map(k=>[k,process.env[k]]))))`,
         ],
         { envOverrides: manager._buildApiEnv(base) },
       );

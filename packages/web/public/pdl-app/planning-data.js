@@ -22,7 +22,7 @@ function boardModels() {
   const source = projectData('board'),
     data = projectChatData(),
     ui = S.ws,
-    { items, read, projects, projectsLoad, external, riskResults, sop, browsing } = source;
+    { items, read, sop } = source;
   const ids = new Map(
       source.featureIds.map(function (r) {
         return [r.id, r.featureId];
@@ -285,164 +285,16 @@ function boardModels() {
     node = groups.find(function (f) {
       return f.id === ui.node;
     });
-  const project = projects.find(function (p) {
-      return ui.boardV === 'x:' + p.id;
-    }),
-    detail = project && external.id === project.id ? external.detail : null,
-    section = ui.extSec || 'intent';
-  let ext = null;
-  if (detail) {
-    const rows = {
-      intent: detail.cards.map(function (c) {
-        return {
-          id: c.id,
-          cardId: c.id,
-          projectId: project.id,
-          canTriage: true,
-          title: c.goal,
-          actor: c.actor,
-          originalText: c.originalText,
-          sourceTag: c.sourceTag,
-          sourceDetail: c.sourceDetail,
-          triage: c.triage,
-        };
-      }),
-      features: detail.items.map(function (i) {
-        return { id: i.id, title: i.title, sub: i.summary };
-      }),
-      dispatch: detail.digests.map(function (d) {
-        return { id: d.id, title: d.summary, blocked: d.status === 'blocked' };
-      }),
-      risk: detail.riskSummary
-        ? Object.entries(detail.riskSummary.signals)
-            .map(function (s) {
-              return { id: s[0], risk: s[0], count: s[1] };
-            })
-            .concat(
-              riskResults && riskResults.projectId === project.id
-                ? riskResults.risks.map(function (r) {
-                    return {
-                      id: riskResults.cardId + ':' + r.signal,
-                      risk: r.signal,
-                      sub: r.evidence,
-                      severity: r.severity,
-                    };
-                  })
-                : [],
-            )
-        : [],
-      clarify: detail.resolutions.map(function (r) {
-        return {
-          id: r.id,
-          title: r.question,
-          sub: r.answer,
-          canAnswer: r.status === 'open',
-          projectId: project.id,
-          questionState: r.status,
-        };
-      }),
-      slice: detail.slices
-        .slice()
-        .sort(function (a, b) {
-          return a.order - b.order;
-        })
-        .map(function (r) {
-          return {
-            id: r.id,
-            title: r.name,
-            description: r.description,
-            verifiableOutcome: r.verifiableOutcome,
-            projectId: project.id,
-            canEditSlice: true,
-            sliceState: r.status,
-          };
-        }),
-      reflux: detail.patterns.map(function (r) {
-        return {
-          id: r.id,
-          projectId: project.id,
-          canDeleteReflux: true,
-          title: r.title,
-          insight: r.insight,
-          evidence: r.evidence,
-          category: r.category,
-        };
-      }),
-    };
-    ext = {
-      projectId: project.id,
-      intentDetail:
-        detail.cards.find(function (c) {
-          return c.id === ui.extCard;
-        }) || null,
-      governance: {
-        total: detail.cards.length,
-        buildNow: detail.cards.filter(function (c) {
-          return c.triage && c.triage.bucket === 'build_now';
-        }).length,
-        unresolved: detail.cards.filter(function (c) {
-          return c.triage && ['clarify_first', 'validate_first'].includes(c.triage.bucket);
-        }).length,
-        triaged: detail.cards.filter(function (c) {
-          return c.triage;
-        }).length,
-        buckets: ['build_now', 'clarify_first', 'validate_first', 'challenge', 'later'].map(function (b) {
-          return {
-            label: b,
-            count: detail.cards.filter(function (c) {
-              return c.triage && c.triage.bucket === b;
-            }).length,
-          };
-        }),
-        sources: ['Q', 'O', 'D', 'R', 'A'].map(function (tag) {
-          return {
-            label: tag,
-            count: detail.cards.filter(function (c) {
-              return c.sourceTag === tag;
-            }).length,
-          };
-        }),
-      },
-      canSlice: section === 'slice',
-      canIntent: section === 'intent',
-      canReflux: section === 'reflux',
-      name: project.id,
-      path: project.sourcePath,
-      backlog: project.backlogPath,
-      cur: section,
-      intent: section === 'intent',
-      health: section === 'health',
-      cards: detail.riskSummary ? detail.riskSummary.totalCards : detail.cards.length,
-      risks: detail.riskSummary && detail.riskSummary.cardsWithRisks,
-      untriaged: detail.cards.filter(function (c) {
-        return !c.triage;
-      }).length,
-      hasRows: section !== 'health',
-      rows: rows[section] || [],
-    };
-  }
   return {
     replaySources: boardReplaySources(),
     boardDialog: boardDialogDefinition(),
-    boardBrowsing: browsing,
     boardItems: items,
     boardCats: data.cats.map(function (c) {
       return identity(c.id);
     }),
-    boardFrame: detail ? detail.frame : null,
-    boardFrameId: project && project.id,
     hubPanel: {
-      load:
-        projectsLoad ||
-        (project
-          ? external.id === project.id
-            ? external.load
-            : 'loading'
-          : read.load || (ui.hbView === 'sop' && ui.hbItem ? (sop.id === ui.hbItem ? sop.load : 'loading') : '')),
+      load: read.load || (ui.hbView === 'sop' && ui.hbItem ? (sop.id === ui.hbItem ? sop.load : 'loading') : ''),
       view: ui.boardV,
-      projects: projects.map(function (p) {
-        return { target: 'x:' + p.id, name: p.name };
-      }),
       counts: Object.fromEntries(
         ['suggested', 'dispatched', 'done'].map(function (st) {
           return [
@@ -461,7 +313,6 @@ function boardModels() {
         .map(function (f) {
           return { id: f.id, name: f.name, n: f.entries.length };
         }),
-      ext: ext,
       deps:
         ui.boardV === 'deps'
           ? {
@@ -705,6 +556,7 @@ function replayModels() {
             : null,
       },
       load: read.load,
+      partial: read.partial === true,
       items: nodes,
       empty: !read.load && !events.length,
       player: !events.length

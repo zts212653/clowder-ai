@@ -10,16 +10,13 @@ export const workspaceChromeCopy = defineShellCopy(
       modeTabs: {
         dev: '开发',
         recall: '记忆',
-        'needs-me': '待办',
         'product-schedule': '日程',
         schedule: '调度',
         tasks: '毛线球',
         team: '猫猫团队',
-        community: '社区',
         artifacts: '作品',
         approval: '审批',
         trajectory: '轨迹',
-        eval: '评估',
       },
       // Words for the voice destination surface (host:voice) — audit row44: the tab and the surface chrome
       // follow the shell language at display time. Mirrors homeCopy.rows.voice (same surface, same words).
@@ -78,16 +75,13 @@ export const workspaceChromeCopy = defineShellCopy(
       modeTabs: {
         dev: 'Development',
         recall: 'Memory',
-        'needs-me': 'To-do',
         'product-schedule': 'Schedule',
         schedule: 'Scheduling',
         tasks: 'Tasks',
         team: 'Team',
-        community: 'Community',
         artifacts: 'Works',
         approval: 'Approvals',
         trajectory: 'Trajectory',
-        eval: 'Evaluations',
       },
       voiceSurface: {
         label: 'Voice & meetings',

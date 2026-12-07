@@ -3,35 +3,6 @@
  * 导出所有类型定义
  */
 
-// F093 World Engine types (re-exported from schemas for convenience)
-export type {
-  CanonPromotionRecord,
-  CanonStatus,
-  CanonSummaryEntry,
-  CareLoopHint,
-  CharacterCoreIdentity,
-  CharacterGrowthState,
-  CharacterInnerDrive,
-  CharacterMaskOverlay,
-  CharacterRecord,
-  CharacterRelationshipTension,
-  CharacterVoiceAndImage,
-  JsonPatchOperation,
-  RelationshipBond,
-  SceneRecord,
-  SceneStatus,
-  WorldAction,
-  WorldActionEnvelope,
-  WorldActorKind,
-  WorldActorRef,
-  WorldContextEnvelope,
-  WorldEventEntry,
-  WorldEventType,
-  WorldMode,
-  WorldRecallResult,
-  WorldRecord,
-  WorldStatus,
-} from '../schemas/world.js';
 // A2A Protocol types (F050 Phase 3)
 export type {
   A2AAgentCard,
@@ -621,11 +592,6 @@ export {
   isValidOwnerUserId,
   type StoredEventMemory,
 } from './event-memory.js';
-// External project types (F076 跨项目作战面板)
-export type {
-  CreateExternalProjectInput,
-  ExternalProject,
-} from './external-project.js';
 // F233 Phase C C2a: Feat Trajectory types (OQ-8 三源 source-contract: event-stream / historical-stitched / git-ref-snapshot)
 export type {
   BallShapedTrajectoryKind,
@@ -839,21 +805,6 @@ export type {
   ObservedSegment,
   StageDeliveryDecision,
 } from './injection-trace.js';
-// Intent Card + Need Audit types (F076 需求翻译官)
-export type {
-  CreateIntentCardInput,
-  CreateNeedAuditFrameInput,
-  IntentCard,
-  NeedAuditFrame,
-  ResolutionPath,
-  RiskDetectionResult,
-  RiskSignal,
-  SizeBand,
-  SourceTag,
-  TriageBucket,
-  TriageIntentCardInput,
-  TriageResult,
-} from './intent-card.js';
 // F299: invocation-first trajectory projection and typed source navigation.
 export type {
   InvocationPromptInputProjection,
@@ -864,23 +815,6 @@ export type {
   InvocationTrajectoryTokens,
   TrajectoryOriginRef,
 } from './invocation-trajectory.js';
-// Leaderboard types (F075 排行榜)
-export type {
-  Achievement,
-  CvoLevel,
-  GameRecord,
-  GameRecordInput,
-  GameStats,
-  LeaderboardEvent,
-  LeaderboardRange,
-  LeaderboardStatsResponse,
-  MentionStats,
-  RankedCat,
-  SillyCatEntry,
-  SillyStats,
-  StreakCat,
-  WorkStats,
-} from './leaderboard.js';
 export {
   type LessonConsumptionReplayV1,
   type LessonPromotionContractV1,
@@ -1137,27 +1071,6 @@ export {
   MIN_TIMEOUT_MINUTES,
   MULTI_MENTION_TERMINAL_STATES,
 } from './multi-mention.js';
-// Pack System types (F129 Multi-Agent Mod)
-export type {
-  CompiledPackBlocks,
-  ConstraintSeverity,
-  MaskActivation,
-  PackBehavior,
-  PackCompatibility,
-  PackConstraint,
-  PackDefaults,
-  PackGuardrails,
-  PackManifest,
-  PackMask,
-  PackOnDisk,
-  PackScope,
-  PackType,
-  PackWorkflow,
-  PackWorkflowStep,
-  PackWorldDriver,
-  ResolverType,
-  WorkflowAction,
-} from './pack.js';
 export {
   PAW_FEEL_CONTINUATION_KINDS,
   PAW_FEEL_ISSUE_RESOLUTIONS,
@@ -1450,7 +1363,6 @@ export type {
   TraceEventSkipped,
   TraceEventSummary,
   TransparencyTier,
-  WorldContextInput,
 } from './prompt-hook.js';
 // Proposal types (F128 Cat Thread Proposal)
 export type {
@@ -1519,12 +1431,6 @@ export {
   parseFreshnessCarrierCapability,
   supportsActiveInvocationGuidance,
 } from './queue-receipt.js';
-// Reflux types (F076 Phase 2 — 回流)
-export type {
-  CreateRefluxPatternInput,
-  RefluxCategory,
-  RefluxPattern,
-} from './reflux.js';
 export type {
   RememberGroup,
   RememberGroupRow,
@@ -1536,13 +1442,6 @@ export type {
 export { REMEMBER_QUIET_TARGETS, REMEMBER_TARGETS, rememberInputSchema, rememberItemSchema } from './remember.js';
 // F299 Phase D: transcript-owned provider request generations.
 export * from './request-generation-envelope.js';
-// Resolution types (F076 Phase 2 — 风险消解)
-export type {
-  AnswerResolutionInput,
-  CreateResolutionInput,
-  ResolutionItem,
-  ResolutionStatus,
-} from './resolution.js';
 // Rich block types (F22 Rich Blocks 富消息系统)
 export type {
   InteractiveOption,
@@ -1646,14 +1545,6 @@ export type {
   SkillSecurityStatus,
 } from './skill-security.js';
 export { DEFAULT_INSTALL_POLICY } from './skill-security.js';
-// Slice types (F076 Phase 2 — 切片)
-export type {
-  CreateSliceInput,
-  Slice,
-  SliceStatus,
-  SliceType,
-  UpdateSliceInput,
-} from './slice.js';
 // Socket.IO room membership convergence contract shared by API and Web.
 export type { ResponseStreamReplay, RoomJoinAck } from './socket-room.js';
 // SOP definition generated truth source (#748)

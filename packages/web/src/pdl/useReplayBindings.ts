@@ -1,9 +1,9 @@
 'use client';
 import type { AnnotationSet, BacklogItem, FeatureStoryRenderingDTO } from '@cat-cafe/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { extractFeatureId } from '@/components/mission-control/feature-id';
 import { getDemoDeliverableHtml } from '@/components/onboarding-demo/demo-deliverable';
 import { getDemoEvents, getDemoTeam } from '@/components/onboarding-demo/demo-story';
+import { extractFeatureId } from '@/lib/feature-id';
 import { adaptTranscriptEvents } from '@/lib/story-player/adapter';
 import { annotateAdaptivePacing } from '@/lib/story-player/adaptive-pacing';
 import { extractChapters } from '@/lib/story-player/chapters';
@@ -62,21 +62,34 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
   const [read, setRead] = useState<{
     thread: string | null;
     load: string;
+    partial: boolean;
     events: ReplayEvent[];
     eventTimes: number[];
     engine: ReplayEngineState;
     typingMs: number | null;
-  }>({ thread: null, load: 'loading', events: [], eventTimes: [], engine: createReplayEngine([]), typingMs: null });
+  }>({
+    thread: null,
+    load: 'loading',
+    partial: false,
+    events: [],
+    eventTimes: [],
+    engine: createReplayEngine([]),
+    typingMs: null,
+  });
   const typing = read.typingMs !== null;
   const request = useRef(0);
   useEffect(() => {
     if (!needed || !thread) return;
     const generation = ++request.current;
-    setRead((s) =>
-      s.thread === thread
-        ? s
-        : { ...s, thread, load: 'loading', events: [], engine: createReplayEngine([]), typingMs: null },
-    );
+    setRead({
+      thread,
+      load: 'loading',
+      partial: false,
+      events: [],
+      eventTimes: [],
+      engine: createReplayEngine([]),
+      typingMs: null,
+    });
     const fetchEvents = async () => {
       if (source === 'thread') return fetchThreadReplayEvents(thread);
       const rendering = await ownerRead<FeatureStoryRenderingDTO>(
@@ -85,16 +98,20 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       const sets = await Promise.all(
         rendering.lanes.map(async (lane) => [lane.threadId, await fetchThreadReplayEvents(lane.threadId)] as const),
       );
-      return mergeFeatureEvents(new Map(sets));
+      return {
+        events: mergeFeatureEvents(new Map(sets.map(([id, result]) => [id, result.events]))),
+        partial: sets.some(([, result]) => result.partial),
+      };
     };
     void fetchEvents()
-      .then((raw) => {
+      .then(({ events: raw, partial }) => {
         if (generation !== request.current) return;
         const sourceEvents = adaptTranscriptEvents(raw);
         const events = compressEventTimestamps(annotateAdaptivePacing(sourceEvents));
         setRead({
           thread,
           load: '',
+          partial,
           events,
           eventTimes: sourceEvents.map((event) => event.timestamp),
           engine: createReplayEngine(events),
@@ -164,6 +181,7 @@ export function useReplayBindings(featureItems: readonly BacklogItem[] = [], nee
       setRead({
         thread: null,
         load: '',
+        partial: false,
         events,
         eventTimes: events.map((event) => event.timestamp),
         engine: play(setSpeed(createReplayEngine(events), 1)),
