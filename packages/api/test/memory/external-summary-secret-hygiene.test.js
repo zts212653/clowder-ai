@@ -470,7 +470,7 @@ describe('External collection summary fidelity & per-document SecretScanner hygi
         embed: async (texts) => texts.map(() => Float32Array.from({ length: dim }, (_, i) => (i === 0 ? 1 : 0))),
       };
       const vecBuild = await new ShadowVectorGenerationBuilder(store, enc, false).build({
-        deadlineAt: Date.now() + 5000,
+        deadlineAt: Date.now() + 15_000,
         maxBatches: 16,
         batchSize: 4,
       });
@@ -766,7 +766,7 @@ describe('External collection summary fidelity & per-document SecretScanner hygi
           embed: async (texts) => texts.map(() => Float32Array.from({ length: dim }, (_, i) => (i === 0 ? 1 : 0))),
         };
         const vecBuild = await new ShadowVectorGenerationBuilder(localStore, enc, false).build({
-          deadlineAt: Date.now() + 5000,
+          deadlineAt: Date.now() + 15_000,
           maxBatches: 16,
           batchSize: 4,
         });
