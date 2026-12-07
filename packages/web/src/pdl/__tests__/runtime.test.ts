@@ -578,14 +578,14 @@ it.each([
 });
 
 it.each([
-  { label: 'missing from the catalog', status: null, missing: true },
-  { label: 'removed between listing and loading', status: 404, missing: true },
-  { label: 'temporarily unreadable', status: 503, missing: false },
-])('starts with the built-in theme when the active package is $label', async ({ status, missing }) => {
+  { label: 'missing from the catalog', status: 404, catalogMissing: true, missing: true },
+  { label: 'removed between listing and loading', status: 404, catalogMissing: false, missing: true },
+  { label: 'temporarily unreadable', status: 503, catalogMissing: false, missing: false },
+])('starts with the built-in theme when the active package is $label', async ({ status, catalogMissing, missing }) => {
   const preferencesPath = '/api/config/console-themes';
   const packagesPath = '/api/console-themes/packages';
   const id = 'v2';
-  let readStatus = status;
+  let readStatus: number | null = status;
   const selected = 'pkg:' + id;
   const customs = [{ id: 'saved-custom', name: 'Saved custom', full: {}, base: { v: 4, views: {}, slots: {} } }];
   let saved = { active: selected, customs };
@@ -594,7 +594,7 @@ it.each([
     const { get, post } = port;
     port.get = async (pathname, params) => {
       if (pathname === preferencesPath) return { themes: saved };
-      if (pathname === packagesPath && status === null) {
+      if (pathname === packagesPath && catalogMissing) {
         return { packages: (await builtinThemes.list()).filter((pkg) => pkg.id !== id) };
       }
       if (pathname === packagesPath + '/' + id && readStatus !== null) {
@@ -2286,10 +2286,11 @@ describe('unmodified runtime and project chat bindings', () => {
       };
     });
     try {
+      const delivery: { load: string; value: Record<string, unknown> } = { load: '', value: { status: 'failed' } };
       port.data.project = {
         chatOwners: {
           ...chatPlacementData(),
-          delivery: { '["pdl-test","user-1"]': { codex: { load: '', value: { status: 'failed' } } } },
+          delivery: { '["pdl-test","user-1"]': { codex: delivery } },
         },
       };
       w.clowderChat.update(port);
@@ -2310,7 +2311,7 @@ describe('unmodified runtime and project chat bindings', () => {
         { threadId: 'pdl-test', sourceMessageId: 'user-1', targets: '["codex"]' },
         undefined,
       );
-      port.data.project.chatOwners.delivery['["pdl-test","user-1"]'].codex.value = {
+      delivery.value = {
         status: 'unavailable',
         remediation: { kind: 'check_session_plugin', pluginId: 'official.agent-kimi', pluginDisabled: true },
       };
