@@ -3708,31 +3708,6 @@
     "owner": "codex61-sol"
   },
   {
-    "id": "feature-f247-dot-plugin-entry",
-    "kind": "feature",
-    "sourceRef": {
-      "path": "docs/features/F247-cloud-cat-family.md",
-      "anchor": "### Phase G — dot 独立接入、猫咖内召唤与协作"
-    },
-    "structureSource": {
-      "path": "packages/web/src/components/settings/PluginsContent.tsx",
-      "anchor": "PluginManagerLiveContent"
-    },
-    "bodySource": {
-      "path": "packages/api/src/domains/plugin/chatgpt-dot-manifest.ts",
-      "anchor": "CHATGPT_DOT_PLUGIN_MANIFEST"
-    },
-    "contexts": ["concierge_open", "feature_dev"],
-    "audience": ["cvo"],
-    "body": "想在原对话召唤同一只 dot？从头像 → 设置与管理 → 连接与扩展 → 插件集成安装 ChatGPT Dot。先启用插件，再点“准备连接”，按配对说明在目标云端对话订阅；随后用“发起往返测试”核对读取与回复。",
-    "action": {
-      "type": "open_capability_surface",
-      "label": "连接 ChatGPT Dot",
-      "surfaceId": "settings.plugins"
-    },
-    "owner": "codex61-sol"
-  },
-  {
     "id": "capability-learning-companion",
     "kind": "capability",
     "sourceRef": {
