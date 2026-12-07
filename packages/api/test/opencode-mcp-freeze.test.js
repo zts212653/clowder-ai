@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import { getRegisteredAcpConfig } from '../dist/config/cat-config-loader.js';
 import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import {
+  grantAgentAdapterOpenCodeAcp,
+  grantOpenCodeNativeControl,
+} from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-acp-grant.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-async function setupOpenCodeAcpFixture(t) {
+async function setupOpenCodeAcpFixture(t, compaction) {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
   const ref = { pluginId: 'official.agent-opencode', contributionId: 'opencode' };
   const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
@@ -16,7 +21,7 @@ async function setupOpenCodeAcpFixture(t) {
   const shim = join(projectRoot, process.platform === 'win32' ? 'opencode.cmd' : 'opencode');
   const script = join(projectRoot, 'fixture.js');
   const callsFile = join(projectRoot, 'acp.ndjson');
-  const nativeId = 'fixture-native-session';
+  const nativeId = compaction ? 'ses_fixture_f306' : 'fixture-native-session';
   await writeFile(callsFile, '');
   await writeFile(
     script,
@@ -24,17 +29,32 @@ async function setupOpenCodeAcpFixture(t) {
       'const { appendFileSync } = require("node:fs");',
       'const { createInterface } = require("node:readline");',
       `const nativeId = ${JSON.stringify(nativeId)};`,
+      `const compaction = ${JSON.stringify(compaction ?? null)};`,
       `const log = ${JSON.stringify(callsFile)};`,
       'appendFileSync(log, JSON.stringify({ method: "fixture/spawn" }) + "\\n");',
       'const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));',
+      'const update = (sessionId, update) => send({ method: "session/update", params: { sessionId, update } });',
       'createInterface({ input: process.stdin }).on("line", (line) => {',
       '  const { method, id, params } = JSON.parse(line);',
       '  appendFileSync(log, JSON.stringify({ method, params }) + "\\n");',
       '  let result = {};',
       '  if (method === "initialize") result = { protocolVersion: 1, authMethods: [], agentCapabilities: { loadSession: true, mcpCapabilities: { http: true }, sessionCapabilities: { close: true } } };',
       '  if (method === "session/new" || method === "session/load") result = { sessionId: nativeId, configOptions: [{ id: "model", category: "model" }] };',
+      '  if (method === "session/new" && compaction) {',
+      '    update(nativeId, { sessionUpdate: "session_info_update", _meta: { "opencode/compaction": { reason: "manual", status: "completed", messageId: "msg_replayed" } } });',
+      '    update(nativeId, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact" }] });',
+      '  }',
       '  if (method === "session/prompt") {',
-      '    send({ method: "session/update", params: { sessionId: nativeId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fixture answer" } } } });',
+      '    if (params.prompt[0]?.text === "/compact") {',
+      '      const mark = (sessionId, status, messageId, extra) => update(sessionId, { sessionUpdate: "session_info_update", _meta: { ...extra, "opencode/compaction": { reason: "manual", status, messageId } } });',
+      '      const child = { "opencode/child-session": { sessionId: "ses_child" } };',
+      '      mark(nativeId, "started", "msg_child", child);',
+      '      mark(nativeId, "completed", "msg_child", child);',
+      '      mark(nativeId, "started", "msg_f306");',
+      '      mark("ses_foreign", "completed", "msg_f306");',
+      '      mark(nativeId, "completed", "msg_replayed");',
+      '      mark(nativeId, compaction, "msg_f306");',
+      '    } else update(nativeId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fixture answer" } });',
       '    result = { stopReason: "end_turn" };',
       '  }',
       '  if (id !== undefined) send({ id, result });',
@@ -127,6 +147,85 @@ test('the bundled OpenCode ACP reloads the same native session for changed froze
     rpc.some(({ method, params }) => method === 'session/set_config_option' && params.value === 'fixture/model'),
   );
 });
+
+for (const status of ['completed', 'failed']) {
+  test(`the OpenCode ACP native compaction honors its scoped ${status} marker`, async (t) => {
+    const { projectRoot, catId, options, callsFile, nativeId } = await setupOpenCodeAcpFixture(t, status);
+    const prior = catRegistry.getAllConfigs();
+    catRegistry.register(catId, { id: catId, clientId: 'opencode', carrier: 'acp', mcpSupport: false });
+    t.after(() => {
+      catRegistry.reset();
+      for (const [id, config] of Object.entries(prior)) catRegistry.register(id, config);
+    });
+    const activation = new AbortController();
+    const pluginInstanceId = 'fixture-opencode-instance';
+    const durableSessionId = 'fixture-host-session';
+    const req = {
+      pluginInstanceId,
+      catId,
+      activationSignal: activation.signal,
+      hostSession: {
+        sessionId: durableSessionId,
+        cwd: projectRoot,
+        instructions: '',
+        hostOptions: { ...options, frozenAcpMcpServers: [] },
+      },
+    };
+    try {
+      const { acp } = grantAgentAdapterOpenCodeAcp({ ...req, action: 'openSession' });
+      assert.equal((await acp.open({ hostSessionId: durableSessionId }, t.signal)).ok, true);
+      const scope = {
+        userId: options.auditContext.userId,
+        source: {
+          durableSessionId,
+          threadId: options.auditContext.threadId,
+          workingDirectory: projectRoot,
+          hostExecutionBoundary: {
+            v: 1,
+            clientId: 'opencode',
+            carrier: 'acp',
+            implementationKey: 'plugin:official.agent-opencode/opencode',
+            implementationGeneration: 'fixture',
+            accountRef: null,
+            workspaceRoot: projectRoot,
+            projectRoot,
+          },
+        },
+      };
+      const observed = [];
+      const request = {
+        sessionId: nativeId,
+        invocationId: 'fixture-f306',
+        timeoutMs: 3_000,
+        scope,
+        onObserved: async (event) => {
+          observed.push(event);
+        },
+      };
+      const compact = grantOpenCodeNativeControl(catId, pluginInstanceId, activation.signal).requestNativeCompaction;
+      assert.equal(typeof compact, 'function');
+      await assert.rejects(compact({ ...request, scope: { ...scope, userId: 'other' } }), /unavailable/);
+      if (status === 'completed') {
+        const event = await compact(request);
+        assert.equal(event.runtimeSessionId, nativeId);
+        assert.match(event.evidenceRef, /msg_f306$/);
+        assert.deepEqual(observed, [event]);
+      } else {
+        await assert.rejects(compact(request), /did not complete/);
+        assert.deepEqual(observed, []);
+      }
+      const calls = (await readFile(callsFile, 'utf8')).trim().split('\n').map(JSON.parse);
+      const prompts = calls.filter(({ method }) => method === 'session/prompt');
+      assert.deepEqual(
+        prompts.map(({ params }) => [params.sessionId, params.prompt[0].text]),
+        [[nativeId, '/compact']],
+      );
+    } finally {
+      await grantAgentAdapterOpenCodeAcp({ ...req, action: 'release' }).acp.release(durableSessionId);
+      activation.abort();
+    }
+  });
+}
 
 test('the bundled OpenCode ACP refuses saved experimental HTTP transport before starting stdio', async (t) => {
   const { provider, projectRoot, catId, options, callsFile } = await setupOpenCodeAcpFixture(t);

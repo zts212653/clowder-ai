@@ -39,6 +39,67 @@ const signal = new AbortController().signal;
 const executable = process.env.CLOWDER_FIXTURE_PINNED_CLAUDE;
 const bundle = process.env.CLOWDER_FIXTURE_PLUGIN_ENTRY;
 const protocol = process.env.CLOWDER_FIXTURE_ALPHA7_STDIO;
+
+test('manual compact preserves the original native ID and requires a matching boundary before returning success', async () => {
+  const input = {
+    sessionId: nativeUuid,
+    invocationId: 'compact-turn',
+    cwd: process.cwd(),
+    model: 'opus',
+    instructions: 'Role',
+  };
+  const boundary = {
+    eventId: foreignUuid,
+    runtimeSessionId: nativeUuid,
+    evidenceRef: 'claude-compact-boundary:' + foreignUuid,
+  };
+  const lease = {
+    async assertIdle() {},
+    workerLaunch: {
+      profileProof: 'a'.repeat(64),
+      permissionMode: 'plan' as const,
+      mcpEnabled: false,
+      mcpServerNames: [],
+    },
+    openProcess: async () => assert.fail('The replay uses an already observed stream'),
+    setOnFailure() {},
+    forkNative: async () => assert.fail('Compact never forks a session'),
+    ok: true as const,
+  };
+  for (const includeOwned of [false, true]) {
+    const actions: string[] = [];
+    const seen: (typeof boundary)[] = [];
+    const running = nativeProfileTransport.runClaudeNativeCompaction(
+      async (action, payload) => {
+        actions.push(action);
+        assert.equal(payload.sessionId, input.invocationId);
+        if (action === 'openSession') {
+          assert.deepEqual(payload.resume, { nativeSessionId: nativeUuid, onUnavailable: 'fail' });
+          return { ok: true, binding: { state: 'bound', nativeSessionId: nativeUuid } };
+        }
+        if (action !== 'startTurn') return { ok: true };
+        assert.equal(payload.prompt, '/compact');
+        assert.equal(payload.manualCompactionOnly, true);
+        return (async function* () {
+          yield { type: 'compaction_observed', observation: { ...boundary, runtimeSessionId: foreignUuid } };
+          if (includeOwned) yield { type: 'compaction_observed', observation: boundary };
+          yield { type: 'done', outcome: 'completed' };
+        })();
+      },
+      lease,
+      input,
+      signal,
+      async (event) => {
+        seen.push(event);
+      },
+    );
+    if (includeOwned) assert.deepEqual(await running, boundary);
+    else await assert.rejects(running, /no manual compaction boundary/);
+    assert.deepEqual(seen, includeOwned ? [boundary] : []);
+    assert.deepEqual(actions, ['openSession', 'startTurn', 'release']);
+  }
+});
+
 const execution = {
   invocationId: 'fixed-private-invocation',
   executionId: 'fixed-private-execution',

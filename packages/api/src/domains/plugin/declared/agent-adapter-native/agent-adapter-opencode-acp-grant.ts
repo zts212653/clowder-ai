@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
-import { catRegistry } from '@cat-cafe/shared';
+import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
@@ -10,7 +10,9 @@ import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/providers/opencode-acp-spawn-config.js';
+import { ExecutionAdmissionConflict } from '../../../cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
+import type { AgentService, ProviderCompactionObservation } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider, openCodeAdapterRef } from '../agent-adapter-official-clients.js';
 import {
@@ -24,6 +26,7 @@ import { openCodeNativeId } from './opencode-run-json-execution.js';
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
 type Options = NonNullable<Scope['hostOptions']>;
+type Compact = NonNullable<AgentService['requestNativeCompaction']>;
 
 interface OpenCodeAcpLaunch {
   projectRoot: string;
@@ -36,6 +39,11 @@ interface OpenCodeAcpLaunch {
   accountRef: string | null;
   id?: string;
   fork?: (signal: AbortSignal) => Promise<string>;
+  compact?: (
+    signal: AbortSignal,
+    onObserved?: Parameters<Compact>[0]['onObserved'],
+  ) => Promise<ProviderCompactionObservation>;
+  compacting?: boolean;
   sentIdentity: boolean;
   onFailure?: (detail: { code?: string; message: string }) => void;
   turn?: { options: Options; signal: AbortSignal; cancelTurn(): void };
@@ -95,12 +103,16 @@ function openCodeAcpState(activation: AbortSignal) {
       ...(turnOptions?.accountEnv ?? {}),
     };
 
+    let advertisedCompactId: string | undefined;
     const client = createTappedAcpClient(
       {
         command,
         args: ['acp'],
         cwd: launch.workspace,
         preparedEnv,
+        onSessionCommands(id, commands) {
+          if (!launch.id || launch.id === id) advertisedCompactId = commands.includes('compact') ? id : undefined;
+        },
         permissionHandler(request, respond) {
           void handleStandardAcpPermission(
             request.params,
@@ -162,6 +174,41 @@ function openCodeAcpState(activation: AbortSignal) {
               return client.forkNativeSession({ sessionId: id, cwd: launch.workspace, mcpServers: [] }, signal);
             }
           : undefined;
+        launch.compact = async (active, onObserved) => {
+          if (advertisedCompactId !== id || launch.turn || launch.compacting || !client.isSafeForSingleFlightReuse)
+            throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
+          active.throwIfAborted();
+          const cancel = () => client.cancelSession(id, true);
+          launch.compacting = true;
+          active.addEventListener('abort', cancel, { once: true });
+          try {
+            let started: string | undefined;
+            let observed: ProviderCompactionObservation | undefined;
+            for await (const { update } of promptStream(id, '/compact')) {
+              active.throwIfAborted();
+              if (observed || update?.sessionUpdate !== 'session_info_update') continue;
+              const meta = update._meta as Record<string, unknown> | undefined;
+              if (meta?.['opencode/child-session']) continue;
+              const marker = meta?.['opencode/compaction'] as Record<string, unknown> | undefined;
+              const messageId = marker?.messageId;
+              if (marker?.reason !== 'manual' || typeof messageId !== 'string' || !/^[\w-]{1,128}$/.test(messageId))
+                continue;
+              if (marker.status === 'started') started = messageId;
+              if (messageId !== started) continue;
+              if (marker.status === 'failed') started = undefined;
+              if (marker.status !== 'completed') continue;
+              const eventId = `opencode_acp:${id}:${messageId}`;
+              observed = { eventId, runtimeSessionId: id, evidenceRef: `opencode/acp/${id}/${messageId}` };
+              await onObserved?.(observed);
+            }
+            active.throwIfAborted();
+            if (!observed) throw new Error('OpenCode ACP compaction did not complete');
+            return observed;
+          } finally {
+            active.removeEventListener('abort', cancel);
+            launch.compacting = false;
+          }
+        };
         return { sessionId: id };
       },
     };
@@ -182,30 +229,48 @@ function openCodeAcpState(activation: AbortSignal) {
 export function grantOpenCodeNativeControl(catId: string, pluginInstanceId: string, activation: AbortSignal) {
   const lookup = (sessionId: string) =>
     activations.get(activation)?.launches.get(JSON.stringify([pluginInstanceId, catId, sessionId]));
+  const readLaunch = (sessionId: string, boundary: NonNullable<SessionRecord['hostExecutionBoundary']>) => {
+    if (
+      boundary.clientId !== 'opencode' ||
+      !['acp', 'undeclared'].includes(boundary.carrier) ||
+      !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, openCodeAdapterRef)
+    )
+      return;
+    const launch = lookup(sessionId);
+    const role = catRegistry.tryGet(catId)?.config;
+    if (
+      launch &&
+      !launch.turn &&
+      !launch.compacting &&
+      role?.clientId === 'opencode' &&
+      role.carrier === 'acp' &&
+      (role.accountRef === undefined || role.accountRef === launch.accountRef)
+    )
+      return launch;
+  };
+  const requestNativeCompaction: Compact = async ({ sessionId, timeoutMs, onObserved, scope }) => {
+    const boundary = scope?.source.hostExecutionBoundary;
+    const cwd = scope?.source.workingDirectory;
+    if (!scope || !boundary || !cwd) throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
+    const active = () => readLaunch(scope.source.durableSessionId, boundary);
+    const launch = active();
+    if (
+      !launch?.compact ||
+      launch.id !== sessionId ||
+      launch.owner !== scope.userId ||
+      launch.thread !== scope.source.threadId ||
+      launch.accountRef !== boundary.accountRef ||
+      !pathsEqual(launch.projectRoot, boundary.projectRoot)
+    )
+      throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
+    const workspaces = await Promise.all([cwd, boundary.workspaceRoot].map((path) => realpath(path)));
+    if (active() !== launch || !workspaces.every((workspace) => pathsEqual(workspace, launch.workspace)))
+      throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
+    return launch.compact(AbortSignal.any([activation, AbortSignal.timeout(timeoutMs)]), onObserved);
+  };
   return {
-    requestNativeFork: bindActiveAcpFork(
-      activation,
-      'opencode_acp',
-      (sessionId, boundary) => {
-        if (
-          boundary.clientId !== 'opencode' ||
-          !['acp', 'undeclared'].includes(boundary.carrier) ||
-          !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, openCodeAdapterRef)
-        )
-          return;
-        const launch = lookup(sessionId);
-        const role = catRegistry.tryGet(catId)?.config;
-        if (
-          launch &&
-          !launch.turn &&
-          role?.clientId === 'opencode' &&
-          role.carrier === 'acp' &&
-          (role.accountRef === undefined || role.accountRef === launch.accountRef)
-        )
-          return launch;
-      },
-      (id) => openCodeNativeId.test(id),
-    ),
+    requestNativeCompaction,
+    requestNativeFork: bindActiveAcpFork(activation, 'opencode_acp', readLaunch, (id) => openCodeNativeId.test(id)),
   };
 }
 
@@ -339,6 +404,7 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
         const mcpServers = currentAcpMcpServers(options);
         const refresh = mcpServers ? { nativeSessionId: launch.id, mcpServers } : undefined;
         return (async function* () {
+          if (launch.compacting) throw new ExecutionAdmissionConflict('OpenCode ACP session is compacting');
           launch.turn = {
             options: { ...options, executionAccount: scope.executionAccount },
             signal: active,

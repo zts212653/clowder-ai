@@ -128,6 +128,7 @@ export interface AcpClientConfig {
   antigravityDiagnostics?: boolean;
   /** The carrier sends the final usage notification after its successful prompt response. */
   waitForFinalUsage?: boolean;
+  onSessionCommands?: (sessionId: string, commands: readonly string[]) => void;
   /** Optional profile ownership held from before spawn until the process is known to have stopped. */
   acquireCarrierLease?: () => Promise<AcpCarrierLease>;
   /** Windows providers whose profile ownership must outlive the direct child. */
@@ -1566,6 +1567,21 @@ export class AcpClient {
             const params = this.wireRedactor.redact(notification.params);
             if (!params) return;
             notification.params = { ...params, sessionId: notification.params.sessionId };
+            const sessionId = notification.params.sessionId;
+            const update = params.update as Record<string, unknown> | undefined;
+            if (
+              this.config.onSessionCommands &&
+              typeof sessionId === 'string' &&
+              update?.sessionUpdate === 'available_commands_update' &&
+              Array.isArray(update.availableCommands)
+            ) {
+              this.config.onSessionCommands(
+                sessionId,
+                update.availableCommands.flatMap((command: { name?: unknown } | null) =>
+                  typeof command?.name === 'string' ? [command.name] : [],
+                ),
+              );
+            }
           }
           this.liveSessions.notify(notification.params);
           for (const listener of this.notificationListeners) {

@@ -392,6 +392,15 @@ export async function prepareClaudeNativeProfileLease(
     lifetime.throwIfAborted();
     return launchPlatformAgentAdapterProcess(host, launch, { onFailure });
   };
+  const assertIdle = async () => {
+    if (!resumeNativeSessionId) rejected('native control has no verified source');
+    const source = claudeSessionTranscriptPath(profile, working, resumeNativeSessionId);
+    if (
+      (await hasClaudeRegisteredSessionWriter(profile, resumeNativeSessionId)) ||
+      (await hasClaudeSessionWriter(source))
+    )
+      rejected('native session already has an active host lease');
+  };
   return {
     ok: true as const,
     setOnFailure(cb?: (detail: { code?: string; message: string }) => void) {
@@ -406,14 +415,10 @@ export async function prepareClaudeNativeProfileLease(
       ...(request.settingsPath ? { settingsPath: request.settingsPath } : {}),
     },
     openProcess,
+    assertIdle,
     async forkNative(target: { threadId: string; durableSessionId: string }) {
       if (!resumeNativeSessionId) rejected('native fork has no verified source');
-      const source = claudeSessionTranscriptPath(profile, working, resumeNativeSessionId);
-      if (
-        (await hasClaudeRegisteredSessionWriter(profile, resumeNativeSessionId)) ||
-        (await hasClaudeSessionWriter(source))
-      )
-        rejected('native fork source is still running');
+      await assertIdle();
       await assertSettingsSources(signal);
       await request.assertCurrent();
       if ((await readGeneration()) !== generation) rejected('native profile login changed');

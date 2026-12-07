@@ -1,15 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { resolveCliEffortOverride } from '@cat-cafe/shared';
+import { createWindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
+import { compileL0ViaSubprocess } from '../../../../cats/services/agents/providers/l0-compiler.js';
+import { captureInvocationL0Input } from '../../../../cats/services/agents/providers/l0-input-capture.js';
+import { ExecutionAdmissionConflict } from '../../../../cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import type { AgentService } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
 import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';
-import { createClaudeNativeProfileTurnTransport } from './agent-adapter-claude-native-profile-transport.js';
-import { claudeNativeForkFor, grantClaudeLocalSessions } from './agent-adapter-claude-v2-import.js';
+import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
+import {
+  createClaudeNativeProfileTurnTransport,
+  runClaudeNativeCompaction,
+} from './agent-adapter-claude-native-profile-transport.js';
+import {
+  claudeNativeForkFor,
+  grantClaudeLocalSessions,
+  selectClaudeNativeControlSource,
+} from './agent-adapter-claude-v2-import.js';
 import {
   allowsClaudeV2NativeRead,
   type ClaudeV2ProcessScope,
@@ -169,6 +182,69 @@ async function startTurn(
   );
 }
 
+function claudeNativeCompactFor(
+  catId: string,
+  owner: string,
+  invoke: ModuleInvoke,
+): AgentService['requestNativeCompaction'] {
+  if (process.platform !== 'win32') return;
+  return async ({ sessionId, invocationId, timeoutMs, scope, frozenL0Input, onObserved }) => {
+    const selected = selectClaudeNativeControlSource(catId, owner, sessionId, scope);
+    if (!scope || !selected || selected.role.accountRef?.trim())
+      throw new ExecutionAdmissionConflict('Claude native compaction source is unavailable');
+    const { role, projectRoot, cwd, configRoot, assertCurrent } = selected;
+    const signal = AbortSignal.timeout(timeoutMs);
+    const { threadId, durableSessionId } = scope.source;
+    const model = role.defaultModel;
+    const instructions = await compileL0ViaSubprocess({
+      frozenInput:
+        frozenL0Input ?? captureInvocationL0Input({ catId, userId: owner, catConfig: role, readOnlyCatalog: true }),
+      requireFrozenInput: true,
+      catId: role.id,
+      userId: owner,
+    });
+    if (!instructions) rejected('compaction instructions are unavailable');
+    signal.throwIfAborted();
+    const job = await createWindowsProviderHostScope({
+      execution: { executionId: invocationId, invocationId, threadId, catId, userId: owner },
+    });
+    try {
+      const lease = await prepareClaudeNativeProfileLease(
+        {
+          invocationId,
+          durableSessionId,
+          owner,
+          projectRoot,
+          cwd,
+          model,
+          command: role.cli?.command,
+          configRoot,
+          permissionMode: 'plan',
+          mcpServerNames: [],
+          resumeNativeSessionId: sessionId,
+          assertCurrent,
+        },
+        job,
+        signal,
+      ).catch((error: unknown) => {
+        if (error instanceof HostProviderLaunchRejected) throw new ExecutionAdmissionConflict(error.message);
+        throw error;
+      });
+      if (!lease.ok) throw new ExecutionAdmissionConflict('Claude native compaction source is unavailable');
+      return await runClaudeNativeCompaction(
+        invoke,
+        lease,
+        { sessionId, invocationId, cwd, model, instructions },
+        signal,
+        onObserved,
+      );
+    } finally {
+      if (!(await job.close())) rejected('native compaction Job exit is unconfirmed');
+      job.clearEvidence();
+    }
+  };
+}
+
 /** The package owns the SDK; the Host only vets the configured role and one native spawn. */
 export function createClaudeSdkTransport(
   protectedHostPaths: readonly string[] = [],
@@ -245,6 +321,9 @@ export function createClaudeSdkTransport(
       negotiatesInitialReadReceipt: true as const,
       nativeControlFor: (catId: string) => ({
         requestNativeFork: nativeProfile ? claudeNativeForkFor(catId, nativeProfile.owner) : undefined,
+        requestNativeCompaction: nativeProfile
+          ? claudeNativeCompactFor(catId, nativeProfile.owner, invokeModule)
+          : undefined,
       }),
       usesSessionInstructions: true as const,
     });

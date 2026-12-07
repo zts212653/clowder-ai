@@ -35,6 +35,7 @@ import type {
   LocalSessionList,
   LocalSessionMetadata,
   LocalSessionReadInput,
+  ProviderNativeControlScope,
 } from '../../../../cats/services/types.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
@@ -255,45 +256,52 @@ export function grantClaudeLocalSessions(catId: string, scope: LocalSessionReadI
   };
 }
 
+export function selectClaudeNativeControlSource(
+  catId: string,
+  owner: string,
+  sessionId: string,
+  scope?: ProviderNativeControlScope,
+) {
+  const role = catRegistry.tryGet(catId)?.config;
+  const boundary = scope?.source.hostExecutionBoundary;
+  const cwd = scope?.source.workingDirectory;
+  if (
+    !role ||
+    !hasClaudeSdkBinding(role) ||
+    !usesNativeToolConfiguration(role) ||
+    !isCatAvailable(role.id) ||
+    role.executionApproval === 'ask_user' ||
+    scope?.userId !== owner ||
+    boundary?.clientId !== 'anthropic' ||
+    boundary.accountRef !== null ||
+    !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, claudeV2CanaryRoleRef) ||
+    !cwd ||
+    !isAbsolute(cwd) ||
+    !pathsEqual(cwd, boundary.workspaceRoot) ||
+    !isLocalSessionId('anthropic', sessionId)
+  )
+    return;
+  const projectRoot = resolveActiveProjectRoot();
+  const configRoot = resolveClaudeLocalHistoryRoot({ ...role, carrier: 'cli' }, undefined);
+  const assertCurrent = () => {
+    if (
+      !pathsEqual(resolveActiveProjectRoot(), projectRoot) ||
+      !isCatAvailable(role.id) ||
+      !isDeepStrictEqual(catRegistry.tryGet(catId)?.config, role) ||
+      configRoot !== resolveClaudeLocalHistoryRoot({ ...role, carrier: 'cli' }, undefined)
+    )
+      throw new Error('Claude native control member changed');
+  };
+  return { role, cwd, projectRoot, configRoot, assertCurrent };
+}
 export function claudeNativeForkFor(catId: string, owner: string): AgentService['requestNativeFork'] {
   if (process.platform !== 'win32') return;
   return async ({ sessionId, invocationId, timeoutMs, scope }) => {
-    const role = catRegistry.tryGet(catId)?.config;
-    const boundary = scope?.source.hostExecutionBoundary;
-    const cwd = scope?.source.workingDirectory;
+    const selected = selectClaudeNativeControlSource(catId, owner, sessionId, scope);
     const targetCwd = scope?.target.workingDirectory;
-    if (
-      !role ||
-      !hasClaudeSdkBinding(role) ||
-      !usesNativeToolConfiguration(role) ||
-      !isCatAvailable(role.id) ||
-      role.executionApproval === 'ask_user' ||
-      !scope ||
-      scope.userId !== owner ||
-      boundary?.clientId !== 'anthropic' ||
-      boundary.accountRef !== null ||
-      !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, claudeV2CanaryRoleRef) ||
-      !cwd ||
-      !targetCwd ||
-      !isAbsolute(cwd) ||
-      !isAbsolute(targetCwd) ||
-      !pathsEqual(cwd, boundary.workspaceRoot) ||
-      !pathsEqual(cwd, targetCwd) ||
-      !isLocalSessionId('anthropic', sessionId)
-    )
+    if (!scope || !selected || !targetCwd || !isAbsolute(targetCwd) || !pathsEqual(selected.cwd, targetCwd))
       throw new Error('Claude native fork is unavailable for the selected session');
-
-    const projectRoot = resolveActiveProjectRoot();
-    const configRoot = resolveClaudeLocalHistoryRoot({ ...role, carrier: 'cli' }, undefined);
-    const assertCurrent = () => {
-      if (
-        !pathsEqual(resolveActiveProjectRoot(), projectRoot) ||
-        !isCatAvailable(role.id) ||
-        !isDeepStrictEqual(catRegistry.tryGet(catId)?.config, role) ||
-        configRoot !== resolveClaudeLocalHistoryRoot({ ...role, carrier: 'cli' }, undefined)
-      )
-        throw new Error('Claude native fork member changed');
-    };
+    const { role, cwd, projectRoot, configRoot, assertCurrent } = selected;
     const signal = AbortSignal.timeout(timeoutMs);
     const job = await createWindowsProviderHostScope({
       execution: {
