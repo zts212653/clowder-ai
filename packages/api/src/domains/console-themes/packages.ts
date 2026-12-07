@@ -220,10 +220,16 @@ async function manifestCache(roots: ThemeRoots, dir: string): Promise<ManifestCa
   return entry;
 }
 
+const INLINE_MANIFEST_LIMIT_BYTES = 16 * 1024;
+
 function readManifest(dir: string, cache: ManifestCache, builtin: boolean, source?: string): Promise<Theme> {
   if (cache.parsed) return cache.parsed;
   const parsed = (source === undefined ? readFile(join(dir, 'theme.yaml'), 'utf8') : Promise.resolve(source)).then(
     async (text) => {
+      // Starting a worker costs more than parsing a small manifest once per file version.
+      if (cache.size < INLINE_MANIFEST_LIMIT_BYTES && Buffer.byteLength(text, 'utf8') < INLINE_MANIFEST_LIMIT_BYTES) {
+        return parseThemeManifest(text);
+      }
       const { runModuleWorker } = await import('../../utils/run-module-worker.js');
       return runModuleWorker<Theme>({
         moduleUrl: new URL(import.meta.url),
