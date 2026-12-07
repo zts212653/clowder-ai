@@ -1,4 +1,4 @@
-import type { PluginPdlFragment } from '@cat-cafe/shared';
+import type { PluginManagerListItem, PluginPdlFragment } from '@cat-cafe/shared';
 import { type PackageLoadStage, type RequestStageTracker, trackStage } from '../../../utils/request-stage-progress.js';
 import { fetchOfficialPackageArchive } from '../bundled-package-source.js';
 import { FilesystemVerifiedPluginPackageLocator } from '../external-runtime/filesystem-package-locator.js';
@@ -9,6 +9,7 @@ import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginPackageRecord } from '../host-inventory/types.js';
 import { type OfficialPluginCatalogEntry, officialPluginPresentationMatches } from '../official-catalog.js';
 import type { OfficialPluginCatalogProvider } from './official-catalog-provider.js';
+import { PackageConsoleDiskCache } from './package-assets/console-disk-cache.js';
 import {
   type PluginManagerPackageAsset,
   PluginManagerPackageAssetError,
@@ -74,6 +75,7 @@ export class PluginManagerPackageAssetService
   private readonly fetchArchive: (entry: OfficialPluginCatalogEntry) => Promise<Uint8Array>;
   private readonly catalogPackages: FilesystemVerifiedPluginPackageLocator;
   private readonly readmeCache = new Map<string, Promise<string | undefined>>();
+  private readonly consoleDiskCache: PackageConsoleDiskCache;
   private readonly consoleCache = new Map<
     string,
     { result: Promise<PluginConsoleFiles>; progress: ConsoleLoadProgress }
@@ -84,6 +86,7 @@ export class PluginManagerPackageAssetService
 
   constructor(private readonly options: PluginManagerPackageAssetServiceOptions) {
     this.fetchArchive = options.fetchArchive ?? fetchOfficialPackageArchive;
+    this.consoleDiskCache = new PackageConsoleDiskCache(options.packagesRoot);
     this.catalogPackages = new FilesystemVerifiedPluginPackageLocator(options.packagesRoot, {
       ...(options.validateManifest === undefined ? {} : { validateManifest: options.validateManifest }),
     });
@@ -189,6 +192,11 @@ export class PluginManagerPackageAssetService
     }
   }
 
+  async readConsolePdl(packageDigest: string): Promise<NonNullable<PluginManagerListItem['consolePdl']>> {
+    const receipt = (await this.consoleDiskCache.read(packageDigest, true))?.receipt;
+    return receipt ? (receipt.hasConsole ? 'present' : 'none') : 'unknown';
+  }
+
   /** The installed package's console files (app.js, i18n), read beside its manifest's pdl section. */
   async readConsole(pluginId: string, stage?: RequestStageTracker): Promise<PluginConsoleFiles> {
     const snapshot = await trackStage(stage, 'console_inventory', () => this.options.inventory.snapshot({ pluginId }));
@@ -222,8 +230,14 @@ export class PluginManagerPackageAssetService
       const result = this.withConsoleLoadSlot(async () => {
         if (this.options.packages.readInstalledConsoleFiles) {
           advance('read');
+          const cached = await this.consoleDiskCache.read(packageDigest);
+          if (cached?.files) return cached.files;
           const files = await this.options.packages.readInstalledConsoleFiles(packageDigest);
-          return readStaticPackageConsole(files, inventoryIdentity(installed));
+          const projection = readStaticPackageConsole(files, inventoryIdentity(installed));
+          if (files.archiveIdentity) {
+            await this.consoleDiskCache.write(packageDigest, files.archiveIdentity, projection).catch(() => undefined);
+          }
+          return projection;
         }
         advance('locate');
         const located = await this.options.packages.resolveInstalledPackage(packageDigest, advanceLocate, (tree) => {
@@ -238,6 +252,7 @@ export class PluginManagerPackageAssetService
       }).then(
         (files) => {
           progress.active = undefined;
+          if (this.options.packages.readInstalledConsoleFiles) this.consoleCache.delete(packageDigest);
           return files;
         },
         (error: unknown) => {

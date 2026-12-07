@@ -64,6 +64,7 @@ function bindPluginSpaces() {
   // A detail that can't be read is just missing; its place says so (detailLoad) instead of loading forever.
   const detailFailed = {};
   async function readDetail(id) {
+    if (queueIndex(pluginRows().find((plugin) => plugin.pluginId === id))) readIndexes();
     try {
       await chatPort.action('settingsPluginDetailRead', { id: id });
       delete detailFailed[id];
@@ -194,10 +195,19 @@ function bindPluginSpaces() {
       return undefined;
     return attempt === 0 ? 0 : 30_000;
   }
+  function queueIndex(plugin, startupAttempt) {
+    if (plugin?.artifact !== 'installed' || plugin.consolePdl === 'none' || indexes.has(plugin.pluginId)) return false;
+    indexes.set(plugin.pluginId, {
+      digest: plugin.packageDigest,
+      intent: plugin.intent,
+      state: 'queued',
+      startupAttempt,
+    });
+    return true;
+  }
   function readIndexes() {
-    // Two slow packages can occupy slots while the third keeps serving the rest of the list.
     for (const [id, entry] of indexes) {
-      if (inflightIndexes.size >= 3) break;
+      if (inflightIndexes.size >= 2) break;
       if (entry.state !== 'queued' || inflightIndexes.has(id)) continue;
       inflightIndexes.add(id);
       entry.state = 'loading';
@@ -335,22 +345,21 @@ function bindPluginSpaces() {
     );
     for (const [id, entry] of indexes) {
       const plugin = installed.get(id);
-      if (plugin && plugin.packageDigest === entry.digest && plugin.intent === entry.intent) continue;
+      if (
+        plugin &&
+        plugin.consolePdl !== 'none' &&
+        plugin.packageDigest === entry.digest &&
+        plugin.intent === entry.intent
+      )
+        continue;
       clearTimeout(entry.retryTimer);
       indexes.delete(id);
       changed = true;
       delete fragments[id];
     }
-    for (const [id, plugin] of installed) {
-      if (!indexes.has(id)) {
+    for (const plugin of installed.values()) {
+      if (plugin.intent === 'enabled' && queueIndex(plugin, startupAttempt === undefined ? undefined : 0))
         changed = true;
-        indexes.set(id, {
-          digest: plugin.packageDigest,
-          intent: plugin.intent,
-          state: 'queued',
-          startupAttempt: startupAttempt !== undefined && plugin.intent === 'enabled' ? 0 : undefined,
-        });
-      }
     }
     loaded = true;
     load = '';

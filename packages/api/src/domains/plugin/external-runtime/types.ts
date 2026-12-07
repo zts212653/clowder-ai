@@ -67,6 +67,8 @@ export interface VerifiedPluginStaticFile {
 }
 
 export interface VerifiedPluginConsoleFiles {
+  /** Identity of the archive file descriptor that produced this verified projection. */
+  readonly archiveIdentity?: string;
   readonly manifest: PluginManifest;
   readonly directories: ReadonlySet<'components' | 'i18n'>;
   readonly files: ReadonlyMap<string, Buffer>;
