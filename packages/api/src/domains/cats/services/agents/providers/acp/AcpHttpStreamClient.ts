@@ -43,6 +43,7 @@ import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
+import { AcpToolWaitTracker, isVendorInternalNotification } from './lifecycle/acp-tool-wait-tracker.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -326,7 +327,7 @@ export class AcpHttpStreamClient {
     let idleWarningFired = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
     let budgetTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingTool = false;
+    const toolWait = new AcpToolWaitTracker();
     let stopReason: AcpStopReason = 'end_turn';
     let promptError: Error | null = null;
     let done = false;
@@ -378,7 +379,7 @@ export class AcpHttpStreamClient {
       controller.abort();
     };
 
-    const enqueueSessionUpdate = (params: AcpSessionUpdate | Record<string, unknown>) => {
+    const enqueueSessionUpdate = (params: AcpSessionUpdate | Record<string, unknown>, method?: string) => {
       this.liveSessions.notify(params);
       if (params.sessionId !== sessionId) return;
 
@@ -388,11 +389,12 @@ export class AcpHttpStreamClient {
       idleWarningFired = false;
 
       const inner = (params.update ?? params) as Record<string, unknown>;
-      const updateType = inner.sessionUpdate as string | undefined;
-      if (updateType === 'tool_call' || updateType === 'permission_pending') {
-        pendingTool = true;
-      } else if (pendingTool && updateType !== 'tool_call_update' && updateType !== 'agent_thought_chunk') {
-        pendingTool = false;
+      toolWait.observe(inner, method);
+      if (!inner.sessionUpdate && isVendorInternalNotification(method)) {
+        log.debug(
+          { sessionId, eventCount, method, rawKeys: Object.keys(params), pendingTool: toolWait.isWaiting() },
+          'ACP HTTP listener: vendor internal notification received',
+        );
       }
       scheduleIdleCheck();
       resetBudget();
@@ -402,14 +404,31 @@ export class AcpHttpStreamClient {
     const handleAgentRequestFromStream = async (msg: Record<string, unknown>, msgId: string | undefined) => {
       const requestId = msgId ?? `synth-perm-${Date.now()}`;
       const req = { ...msg, id: requestId } as unknown as AcpAgentRequest;
-      if (req.method === ACP_METHODS.requestPermission) {
-        const params = req.params as Record<string, unknown>;
-        enqueueSessionUpdate({ sessionId: params.sessionId, sessionUpdate: 'permission_pending' });
+      const isPermissionRequest = req.method === ACP_METHODS.requestPermission;
+      const permSessionId = isPermissionRequest ? (req.params as Record<string, unknown>)?.sessionId : undefined;
+      if (isPermissionRequest) {
+        enqueueSessionUpdate({
+          sessionId: permSessionId,
+          sessionUpdate: 'permission_pending',
+          requestId,
+          update: { sessionUpdate: 'permission_pending', requestId },
+        });
       }
-      await this.handleAgentRequest(req, {
-        responseTimeoutMs: timeoutMs > 0 ? timeoutMs : undefined,
-        signal: controller.signal,
-      });
+      try {
+        await this.handleAgentRequest(req, {
+          responseTimeoutMs: timeoutMs > 0 ? timeoutMs : undefined,
+          signal: controller.signal,
+        });
+      } finally {
+        if (isPermissionRequest) {
+          enqueueSessionUpdate({
+            sessionId: permSessionId,
+            sessionUpdate: 'permission_resolved',
+            requestId,
+            update: { sessionUpdate: 'permission_resolved', requestId },
+          });
+        }
+      }
     };
 
     const isAgentRequest = (method: string | undefined, msgId: string | undefined) =>
@@ -425,16 +444,17 @@ export class AcpHttpStreamClient {
         if (done) return;
         const rawIdle = Date.now() - lastEventAt;
         const idleSinceMs = Math.max(rawIdle, idleWarningFired ? idleStallMs : idleWarningMs);
+        const waitingForTool = toolWait.isWaiting();
         if (!idleWarningFired) {
           idleWarningFired = true;
-          const updateType = pendingTool ? 'stream_tool_wait_warning' : 'stream_idle_warning';
+          const updateType = waitingForTool ? 'stream_tool_wait_warning' : 'stream_idle_warning';
           injectSynthetic({ sessionUpdate: updateType, idleSinceMs, eventCount, timestamp: Date.now() });
           scheduleIdleCheck();
-        } else if (!pendingTool) {
+        } else if (!waitingForTool) {
           log.error({ sessionId, idleSinceMs, eventCount }, 'HTTP stream idle stall — terminating');
           this.cancelSession(sessionId);
           controller.abort();
-          promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs);
+          promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs, 'idle');
           done = true;
           wakeConsumer();
         } else {
@@ -443,12 +463,19 @@ export class AcpHttpStreamClient {
           // indefinitely, causing sessions to block until the turn budget fired.
           if (idleSinceMs >= idleStallMs) {
             log.error(
-              { sessionId, idleSinceMs, eventCount, pendingTool: true, idleStallMs },
+              {
+                sessionId,
+                idleSinceMs,
+                eventCount,
+                pendingTool: true,
+                activeToolCount: toolWait.activeToolCount(),
+                idleStallMs,
+              },
               'HTTP stream idle watchdog: tool execution exceeded configured idle TTL — terminating',
             );
             this.cancelSession(sessionId);
             controller.abort();
-            promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs);
+            promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs, 'tool_wait');
             done = true;
             wakeConsumer();
           } else {
@@ -552,9 +579,9 @@ export class AcpHttpStreamClient {
                 return;
               }
             } else if (method && !msgId) {
-              // Notification (session update)
+              // Notification (session update or vendor internal notification)
               const params = (msg as unknown as AcpNotification).params as unknown as AcpSessionUpdate;
-              enqueueSessionUpdate(params);
+              enqueueSessionUpdate(params, method);
             }
           }
         }

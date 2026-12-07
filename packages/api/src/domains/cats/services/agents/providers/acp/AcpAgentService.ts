@@ -2030,7 +2030,10 @@ function toUserFacingError(providerName: string, errorCode: string, errorMsg: st
     case 'model_capacity':
       return `${base}\n! ${label} 服务端容量不足（服务器繁忙），非 ${deploymentDefaults.brand.displayName} 系统故障。`;
     case 'stream_idle_stall':
-      return `${base}\n! ${label} 服务端响应中断（服务器可能繁忙或不稳定），非 ${deploymentDefaults.brand.displayName} 系统故障。`;
+      if (errorMsg.includes('(tool_wait)')) {
+        return `${base}\n! ${label} 在工具或后台任务等待期间达到配置的无事件超时阈值（inactivity TTL）并按策略终止，并非确定为远端服务故障。可调高空闲超时或重试。`;
+      }
+      return `${base}\n! ${label} 长时间未收到新事件，已达到配置的无事件超时策略阈值并终止，不代表远端服务必然故障。非 ${deploymentDefaults.brand.displayName} 系统故障，可重试。`;
     case 'turn_budget_exceeded': {
       // #1186: Derive actual timeout from error message instead of hardcoding 15m.
       // AcpTimeoutError format: "...did not respond within ${ms}ms"
