@@ -5,16 +5,16 @@ import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId, resolveProviderSemanticMessage } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { type CodexSubexecutionEvent } from '../src/domains/cats/services/agents/providers/CodexSubexecutionIdentity.js';
-import { createCodexSubexecutionTracker } from '../src/domains/cats/services/agents/providers/CodexSubexecutionTracker.js';
-import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
+import { type CodexSubexecutionEvent } from '../../../../src/domains/cats/services/agents/providers/CodexSubexecutionIdentity.js';
+import { createCodexSubexecutionTracker } from '../../../../src/domains/cats/services/agents/providers/CodexSubexecutionTracker.js';
+import { MessageStore } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { LiveCompanionCall } from '../../../../src/domains/concierge/live/LiveCompanionCall.js';
 import {
   readLiveCompanionWorkCandidates as read,
   resolveLiveCompanionWorkPublication as resolve_2,
-} from '../src/domains/concierge/live/work/live-companion-work.js';
-import { createLiveReviewFixture } from './helpers/artifact-review-live-fixture.js';
-import { voiceEnvelope } from './helpers/f317-ns-reg-live.js';
+} from '../../../../src/domains/concierge/live/work/live-companion-work.js';
+import { createLiveReviewFixture } from '../../../helpers/artifact-review-live-fixture.js';
+import { voiceEnvelope } from '../../../helpers/f317-ns-reg-live.js';
 
 describe('subexecution', () => {
   async function fixture(start = true) {

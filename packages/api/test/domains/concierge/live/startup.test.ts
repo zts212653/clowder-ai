@@ -1,30 +1,30 @@
-import './helpers/setup-cat-registry.js';
+import '../../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
-import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { InvocationTracker } from '../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
-import { QueueProcessor } from '../dist/domains/cats/services/agents/invocation/QueueProcessor.js';
-import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
-import { InvocationRecordStore } from '../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
+import { InvocationQueue } from '../../../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
+import { InvocationRegistry } from '../../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { InvocationTracker } from '../../../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
+import { QueueProcessor } from '../../../../dist/domains/cats/services/agents/invocation/QueueProcessor.js';
+import { InMemoryTurnExecutionStore } from '../../../../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { InvocationRecordStore } from '../../../../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import {
   MessageStore as MessageStore_1,
   settleLifecycleResponseInputs,
-} from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { messagesRoutes } from '../dist/routes/messages.js';
-import { CodexAppServerClient } from '../src/domains/cats/services/agents/providers/CodexAppServerClient.ts';
-import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import { MessageStore as MessageStore_2 } from '../src/domains/cats/services/stores/ports/MessageStore.ts';
-import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.ts';
-import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
-import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
-import { conciergeLiveRoutes } from '../src/routes/concierge-live.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
-import { wireFixture } from './helpers/f317-live-wire-fixture.mjs';
+} from '../../../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { messagesRoutes } from '../../../../dist/routes/messages.js';
+import { CodexAppServerClient } from '../../../../src/domains/cats/services/agents/providers/CodexAppServerClient.ts';
+import { MessageStore } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { MessageStore as MessageStore_2 } from '../../../../src/domains/cats/services/stores/ports/MessageStore.ts';
+import { LiveCompanionCall } from '../../../../src/domains/concierge/live/LiveCompanionCall.ts';
+import { LiveCompanionSessions } from '../../../../src/domains/concierge/live/LiveCompanionSessions.js';
+import { sessionAuthPlugin, sessionRoute } from '../../../../src/infrastructure/session-auth.js';
+import { conciergeLiveRoutes } from '../../../../src/routes/concierge-live.js';
+import { companionConfigurationFixture } from '../../../helpers/companion-configuration-fixture.js';
+import { wireFixture } from '../../../helpers/f317-live-wire-fixture.mjs';
 
 describe('startup-errors', () => {
   async function fixture(dutyCatProfileId = 'codex') {

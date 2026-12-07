@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import { LiveLateResultNotices } from '../src/domains/concierge/live/host/live-late-result-notices.js';
-import { LiveResultReturn } from '../src/domains/concierge/live/host/live-result-return.js';
-import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
-import { persistLiveTranscriptItem, persistLiveUserText } from '../src/domains/concierge/live/live-transcript.js';
-import { adaptMessageStore } from './helpers/message-from-fixtures.js';
+import { MessageStore } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { LiveLateResultNotices } from '../../../../src/domains/concierge/live/host/live-late-result-notices.js';
+import { LiveResultReturn } from '../../../../src/domains/concierge/live/host/live-result-return.js';
+import { LiveCompanionCall } from '../../../../src/domains/concierge/live/LiveCompanionCall.js';
+import {
+  persistLiveTranscriptItem,
+  persistLiveUserText,
+} from '../../../../src/domains/concierge/live/live-transcript.js';
+import { adaptMessageStore } from '../../../helpers/message-from-fixtures.js';
 
 describe('late-call-integration', () => {
   async function fixture(store: MessageStore, suffix: string) {

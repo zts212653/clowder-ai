@@ -4,23 +4,23 @@ import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
 import { NodeTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
-import { CodexLiveStartupCancelledError } from '../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
-import { CodexActiveWriterRecoveryError } from '../src/domains/cats/services/runtime-session/CodexSessionReplacementProvenance.js';
-import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import { safeParseExtra } from '../src/domains/cats/services/stores/redis/redis-message-parsers.js';
-import { type LiveCarrierOperationLease } from '../src/domains/concierge/live/LiveCarrierOperationGate.js';
-import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
-import { LiveResponseTrace } from '../src/domains/concierge/live/live-response-trace.js';
-import { COMPANION_ARCHIVE_CONTRACTS } from '../src/domains/plugin/desktop-window-runtime/published-companion-v2.js';
-import { LocalTraceExporter } from '../src/infrastructure/telemetry/local-trace-exporter.js';
-import { LocalTraceStore } from '../src/infrastructure/telemetry/local-trace-store.js';
-import { RedactingSpanProcessor } from '../src/infrastructure/telemetry/redactor.js';
+import { CodexLiveStartupCancelledError } from '../../../../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
+import { CodexActiveWriterRecoveryError } from '../../../../src/domains/cats/services/runtime-session/CodexSessionReplacementProvenance.js';
+import { MessageStore } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { safeParseExtra } from '../../../../src/domains/cats/services/stores/redis/redis-message-parsers.js';
+import { type LiveCarrierOperationLease } from '../../../../src/domains/concierge/live/LiveCarrierOperationGate.js';
+import { LiveCompanionSessions } from '../../../../src/domains/concierge/live/LiveCompanionSessions.js';
+import { LiveResponseTrace } from '../../../../src/domains/concierge/live/live-response-trace.js';
+import { COMPANION_ARCHIVE_CONTRACTS } from '../../../../src/domains/plugin/desktop-window-runtime/published-companion-v2.js';
+import { LocalTraceExporter } from '../../../../src/infrastructure/telemetry/local-trace-exporter.js';
+import { LocalTraceStore } from '../../../../src/infrastructure/telemetry/local-trace-store.js';
+import { RedactingSpanProcessor } from '../../../../src/infrastructure/telemetry/redactor.js';
 import {
   assertDeliveredLiveSource as delivered,
   createCanonicalLiveSourceFixture as fixture_3,
   assertPendingLiveSource as pending,
-} from './helpers/1398-live-source-fixture.mjs';
-import { modernCompanionInstallFixture as fixture } from './helpers/f317-companion-install-fixture.js';
+} from '../../../helpers/1398-live-source-fixture.mjs';
+import { modernCompanionInstallFixture as fixture } from '../../../helpers/f317-companion-install-fixture.js';
 
 describe('trace-export', () => {
   test('Live observation points reach the existing redacted F153 store before call end, without the per-span event cap', async () => {

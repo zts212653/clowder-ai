@@ -3,16 +3,16 @@ import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
-import { InMemoryQueueLedgerStore } from '../dist/domains/cats/services/agents/invocation/queue-ledger/InMemoryQueueLedgerStore.js';
-import { settleLifecycleResponseInputs } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.ts';
-import { enrichQueueEntries } from '../src/utils/queue-enrichment.ts';
+import { InvocationQueue } from '../../../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
+import { InMemoryQueueLedgerStore } from '../../../../dist/domains/cats/services/agents/invocation/queue-ledger/InMemoryQueueLedgerStore.js';
+import { settleLifecycleResponseInputs } from '../../../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { LiveCompanionSessions } from '../../../../src/domains/concierge/live/LiveCompanionSessions.ts';
+import { enrichQueueEntries } from '../../../../src/utils/queue-enrichment.ts';
 import {
   assertDeliveredLiveSource as delivered,
   createCanonicalLiveSourceFixture as fixture,
   assertPendingLiveSource as pending,
-} from './helpers/1398-live-source-fixture.mjs';
+} from '../../../helpers/1398-live-source-fixture.mjs';
 
 describe('dispatch-adoption', () => {
   // No separate completeAdopted/receipt protocol: the exact admitted native

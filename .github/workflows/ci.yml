@@ -556,9 +556,71 @@ jobs:
       - name: Install desktop runtime dependencies
         run: npm ci --prefix desktop --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Desktop tests
-        run: node --test desktop/*.test.js
+        run: pnpm --dir desktop test
       - name: Operator CLI tests
         run: pnpm --filter @cat-cafe/operator-cli test
+      - name: Compute owned Redis cache key
+        id: redis_key
+        shell: bash
+        run: |
+          set -euo pipefail
+          os_id=$(. /etc/os-release && printf '%s-%s' "${ID:-linux}" "${VERSION_ID:-unknown}")
+          glibc_hash=$(ldd --version | head -n 1 | sha256sum | cut -c1-12)
+          printf 'key=owned-redis-8.0.5-%s-%s-%s-%s-v2\n' "${{ runner.os }}" "${{ runner.arch }}" "$os_id" "$glibc_hash" >> "$GITHUB_OUTPUT"
+      - name: Restore owned Redis test executables
+        id: redis_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/owned-redis-bin
+          key: ${{ steps.redis_key.outputs.key }}
+      - name: Build owned Redis test executables
+        if: steps.redis_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=8.0.5
+          source_dir="$RUNNER_TEMP/redis-$version"
+          bin_dir="$RUNNER_TEMP/owned-redis-bin"
+          mkdir -p "$source_dir" "$bin_dir"
+          curl --fail --location --retry 3 --max-time 120 \
+            "https://github.com/redis/redis/archive/refs/tags/${version}.tar.gz" \
+            --output "$RUNNER_TEMP/redis.tar.gz"
+          tar -xzf "$RUNNER_TEMP/redis.tar.gz" -C "$source_dir" --strip-components=1
+          make -C "$source_dir" -j"$(nproc)" BUILD_TLS=no MALLOC=libc OPTIMIZATION=-O2
+          install -m 0755 "$source_dir/src/redis-server" "$bin_dir/redis-server"
+          install -m 0755 "$source_dir/src/redis-cli" "$bin_dir/redis-cli"
+      - name: Activate owned Redis test executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_dir="$RUNNER_TEMP/owned-redis-bin"
+          "$bin_dir/redis-server" --version
+          "$bin_dir/redis-cli" --version
+          echo "$bin_dir" >> "$GITHUB_PATH"
+      - name: API relocated concierge live and action suites
+        run: pnpm --filter @cat-cafe/api run test:concierge-live
+        env:
+          DEFAULT_OWNER_USER_ID: default-user
+          GIT_AUTHOR_NAME: CI Runner
+          GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
+          GIT_COMMITTER_NAME: CI Runner
+          GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
+      - name: API auto-discovered TS/MJS suites
+        run: pnpm --filter @cat-cafe/api run test:ts-unlisted
+        env:
+          DEFAULT_OWNER_USER_ID: default-user
+          GIT_AUTHOR_NAME: CI Runner
+          GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
+          GIT_COMMITTER_NAME: CI Runner
+          GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
+      - name: API isolated-Redis TS suites
+        run: pnpm --filter @cat-cafe/api run test:redis:ts
+        env:
+          DEFAULT_OWNER_USER_ID: default-user
+          GIT_AUTHOR_NAME: CI Runner
+          GIT_AUTHOR_EMAIL: ci@clowder-ai.dev
+          GIT_COMMITTER_NAME: CI Runner
+          GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
 
   test:
     name: Test (Public)

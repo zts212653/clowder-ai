@@ -5,8 +5,10 @@
  * `packages/api/package.json`'s `test` script (nor excluded as Redis-only or
  * host-CLI-dependent tests).
  *
- * This prevents newly added TypeScript / ESM tests from silently becoming
- * CI-orphaned tests while preserving concurrency isolation of existing lanes.
+ * When executed under the isolated Redis runner (`CAT_CAFE_REDIS_TEST_ISOLATED=1`)
+ * or via `--redis-only` (`pnpm --filter @cat-cafe/api test:redis:ts`), the
+ * isolated-Redis TypeScript suites are included and preserve the allocated
+ * `REDIS_URL`.
  */
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -18,30 +20,63 @@ const MAX_ARGV_CHARS = 6000;
 const PUBLIC_TEST_REDIS_URL = 'redis://127.0.0.1:0';
 
 /**
- * Explicit, audited exclusions for `.test.ts` / `.test.mjs` files that cannot
- * run in the default Redis-free `pnpm test` lane.
+ * TypeScript suites that require the isolated Redis runner and are executed via
+ * `pnpm --filter @cat-cafe/api test:redis:ts` (and automatically when `pnpm test`
+ * runs inside `test:redis` with `CAT_CAFE_REDIS_TEST_ISOLATED=1`).
  */
-export const NON_DEFAULT_TS_TEST_EXCLUSIONS = {
-  // Require the isolated Redis runner (`pnpm --filter @cat-cafe/api test:redis`)
-  'test/custody-source-window-read-cost.test.ts': 'requires isolated Redis runner',
-  'test/f322-redis-import.test.ts': 'requires isolated Redis runner',
-  'test/growing/redis-user-mention-todo.test.ts': 'requires isolated Redis runner',
-  'test/memory/owner-lifecycle-durable-redis.test.ts': 'requires isolated Redis runner',
-  'test/redis-f290-scoped-session.test.ts': 'requires isolated Redis runner',
-  'test/redis-f290-thread-system.test.ts': 'requires isolated Redis runner',
-  'test/redis-settled-index-background.test.ts': 'requires isolated Redis runner',
-  'test/redis-settled-page.test.ts': 'requires isolated Redis runner',
-  'test/redis-task-native.test.ts': 'run via test:redis:task-native',
-  'test/redis-task-native-compat.test.ts': 'run via test:redis:task-native',
-  'test/memory/query-embedding-input.test.ts': 'run via test:memory-query-input',
-  'test/workspace-file-quotes.stores.test.ts': 'requires isolated Redis runner',
-  // Require locally installed provider CLIs / host environment
+export const ISOLATED_REDIS_TS_TESTS = [
+  'test/custody-source-window-read-cost.test.ts',
+  'test/f322-redis-import.test.ts',
+  'test/growing/redis-user-mention-todo.test.ts',
+  'test/memory/owner-lifecycle-durable-redis.test.ts',
+  'test/redis-f290-scoped-session.test.ts',
+  'test/redis-f290-thread-system.test.ts',
+  'test/redis-settled-index-background.test.ts',
+  'test/redis-settled-page.test.ts',
+  'test/workspace-file-quotes.stores.test.ts',
+];
+
+/**
+ * TypeScript/ESM suites owned by dedicated package.json scripts with special
+ * flags, fixtures, or isolated Redis commands.
+ */
+export const DEDICATED_LANE_TS_EXCLUSIONS = {
+  'test/redis-task-native.test.ts': { script: 'test:redis:task-native', reason: 'run via test:redis:task-native' },
+  'test/redis-task-native-compat.test.ts': {
+    script: 'test:redis:task-native',
+    reason: 'run via test:redis:task-native',
+  },
+  'test/memory/query-embedding-input.test.ts': {
+    script: 'test:memory-query-input',
+    reason: 'run via test:memory-query-input',
+  },
+  'test/f327-plugin-package-journey.test.ts': {
+    script: 'test:plugin-shared-mcp',
+    reason: 'run via test:plugin-shared-mcp',
+  },
+  'test/plugin-native-tracking-source.test.mjs': {
+    script: 'test:native-tracking-artifact',
+    reason: 'run via test:native-tracking-artifact',
+  },
+};
+
+/**
+ * Host-CLI suites requiring locally installed provider binaries.
+ */
+export const HOST_CLI_TS_EXCLUSIONS = {
   'test/secret-installed-agy.test.ts': 'requires host-installed agy CLI',
   'test/secret-installed-claude.test.ts': 'requires host-installed claude CLI',
   'test/secret-installed-codex.test.ts': 'requires host-installed codex CLI',
-  // Require dedicated env flags (`F333_MUSIC_SHARED=1`, etc.)
-  'test/f327-plugin-package-journey.test.ts': 'run via test:plugin-shared-mcp',
-  'test/plugin-native-tracking-source.test.mjs': 'run via test:native-tracking-artifact',
+};
+
+/**
+ * Complete map of `.test.ts` / `.test.mjs` files excluded from the Redis-free
+ * default `test:ts-unlisted` lane, paired with their owning reason/lane.
+ */
+export const NON_DEFAULT_TS_TEST_EXCLUSIONS = {
+  ...Object.fromEntries(ISOLATED_REDIS_TS_TESTS.map((rel) => [rel, 'run via test:redis:ts / test:redis'])),
+  ...Object.fromEntries(Object.entries(DEDICATED_LANE_TS_EXCLUSIONS).map(([rel, meta]) => [rel, meta.reason])),
+  ...HOST_CLI_TS_EXCLUSIONS,
 };
 
 function walkTsTestFiles(dir, rootDir) {
@@ -83,12 +118,14 @@ export function collectExplicitTestLanePatterns(pkgJson) {
   return patterns;
 }
 
-export function resolveUnlistedTsTests(rootDir = packageRoot) {
+export function resolveUnlistedTsTests(rootDir = packageRoot, { includeIsolatedRedis = false } = {}) {
   const pkgJson = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'));
   const explicitRegexes = collectExplicitTestLanePatterns(pkgJson).map(globToRegExp);
   const allFiles = walkTsTestFiles(join(rootDir, 'test'), rootDir);
+  const isolatedRedisSet = new Set(ISOLATED_REDIS_TS_TESTS);
 
   return allFiles.filter((rel) => {
+    if (includeIsolatedRedis && isolatedRedisSet.has(rel)) return true;
     if (Object.hasOwn(NON_DEFAULT_TS_TEST_EXCLUSIONS, rel)) return false;
     return !explicitRegexes.some((rx) => rx.test(rel));
   });
@@ -114,9 +151,22 @@ function chunkFiles(files, baseArgs) {
 
 function main() {
   const listOnly = process.argv.includes('--list');
-  const files = resolveUnlistedTsTests(packageRoot);
+  const redisOnly = process.argv.includes('--redis-only');
+  const hasIsolatedRedis = process.env.CAT_CAFE_REDIS_TEST_ISOLATED === '1';
+
+  const files = redisOnly
+    ? [...ISOLATED_REDIS_TS_TESTS]
+    : resolveUnlistedTsTests(packageRoot, { includeIsolatedRedis: hasIsolatedRedis });
+
   if (listOnly) {
     for (const file of files) console.log(file);
+    return;
+  }
+  if (redisOnly && !hasIsolatedRedis) {
+    console.error(
+      '[run-unlisted-ts-tests] --redis-only requires CAT_CAFE_REDIS_TEST_ISOLATED=1 (use `pnpm test:redis:ts`).',
+    );
+    process.exitCode = 1;
     return;
   }
   if (files.length === 0) {
@@ -124,13 +174,14 @@ function main() {
     return;
   }
 
+  const concurrency = redisOnly ? '1' : '4';
   const baseArgs = [
     '--import',
     'tsx',
     '--import',
     './test/helpers/setup-cat-registry.js',
     '--test',
-    '--test-concurrency=4',
+    `--test-concurrency=${concurrency}`,
     '--test-timeout=60000',
   ];
   const chunks = chunkFiles(files, baseArgs);
@@ -138,11 +189,11 @@ function main() {
     ...process.env,
     NODE_ENV: 'test',
     CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT: '1',
-    REDIS_URL: PUBLIC_TEST_REDIS_URL,
+    REDIS_URL: hasIsolatedRedis && process.env.REDIS_URL ? process.env.REDIS_URL : PUBLIC_TEST_REDIS_URL,
   };
 
   console.log(
-    `[run-unlisted-ts-tests] Running ${files.length} auto-discovered TS/MJS test files in ${chunks.length} chunk(s)...`,
+    `[run-unlisted-ts-tests] Running ${files.length} ${redisOnly ? 'isolated-Redis' : 'auto-discovered'} TS/MJS test files in ${chunks.length} chunk(s)...`,
   );
   for (let i = 0; i < chunks.length; i++) {
     const res = spawnSync(process.execPath, [...baseArgs, ...chunks[i]], {

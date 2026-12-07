@@ -2,23 +2,26 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { InvocationQueue } from '../src/domains/cats/services/agents/invocation/InvocationQueue.js';
-import { MessageStore, type ThreadMessageReadOptions } from '../src/domains/cats/services/stores/ports/MessageStore.js';
+import { InvocationQueue } from '../../../../src/domains/cats/services/agents/invocation/InvocationQueue.js';
+import {
+  MessageStore,
+  type ThreadMessageReadOptions,
+} from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
 import {
   type LivePageActionPort,
   pageActionGrantSha256,
   runLivePageAction,
-} from '../src/domains/concierge/action/LivePageAction.js';
-import { type PageActionResult } from '../src/domains/concierge/action/PageActionLoop.js';
-import { LivePageActionApprovalLedger } from '../src/domains/concierge/live/host/page-action/live-page-action-approval-ledger.js';
-import { LivePageActionAuthority } from '../src/domains/concierge/live/host/page-action/live-page-action-authority.js';
+} from '../../../../src/domains/concierge/action/LivePageAction.js';
+import { type PageActionResult } from '../../../../src/domains/concierge/action/PageActionLoop.js';
+import { LivePageActionApprovalLedger } from '../../../../src/domains/concierge/live/host/page-action/live-page-action-approval-ledger.js';
+import { LivePageActionAuthority } from '../../../../src/domains/concierge/live/host/page-action/live-page-action-authority.js';
 import {
   appendUser,
   fixture,
   issueFixtureApproval,
   scope,
   startedActionCall,
-} from './helpers/f317-page-action-fixture.js';
+} from '../../../helpers/f317-page-action-fixture.js';
 
 describe('page-action-approval-ledger', () => {
   test('one per-call owner record verifies exact source, scope, action and expiry, then revokes', async () => {

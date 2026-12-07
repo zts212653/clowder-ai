@@ -4,22 +4,22 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { CODEX_LIVE_POLICY_ARGS } from '../src/domains/cats/services/agents/providers/codex-live-policy.js';
-import { MessageStore, type StoredMessage } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import { LiveContextGate } from '../src/domains/concierge/live/host/live-controlled-context.js';
-import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
-import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
+import { CODEX_LIVE_POLICY_ARGS } from '../../../../src/domains/cats/services/agents/providers/codex-live-policy.js';
+import { MessageStore, type StoredMessage } from '../../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { LiveContextGate } from '../../../../src/domains/concierge/live/host/live-controlled-context.js';
+import { LiveCompanionCall } from '../../../../src/domains/concierge/live/LiveCompanionCall.js';
+import { LiveCompanionSessions } from '../../../../src/domains/concierge/live/LiveCompanionSessions.js';
 import {
   resolveLiveCompanionSelection,
   sameLiveExecutionSelection,
-} from '../src/domains/concierge/live/live-companion-selection.js';
+} from '../../../../src/domains/concierge/live/live-companion-selection.js';
 import {
   liveInitialItems,
   readLiveConversationContext,
-} from '../src/domains/concierge/live/live-conversation-context.js';
-import { LiveNativeCredentials } from '../src/domains/concierge/live/live-native-credentials.js';
-import { LiveSharedScreen } from '../src/domains/concierge/live/live-shared-screen.js';
-import { probeCodexNativePolicy } from './fixtures/codex-native-policy-probe.mjs';
+} from '../../../../src/domains/concierge/live/live-conversation-context.js';
+import { LiveNativeCredentials } from '../../../../src/domains/concierge/live/live-native-credentials.js';
+import { LiveSharedScreen } from '../../../../src/domains/concierge/live/live-shared-screen.js';
+import { probeCodexNativePolicy } from '../../../fixtures/codex-native-policy-probe.mjs';
 
 describe('credentials', () => {
   test('a call projects only its own active native turn and removes credentials on close', async () => {
