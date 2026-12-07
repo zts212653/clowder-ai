@@ -1,10 +1,8 @@
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
@@ -13,9 +11,12 @@ import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-con
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
-import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
 import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
-import { prepareKimiAdapterAcpAccount, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
+import {
+  prepareKimiAdapterAcpAccount,
+  prepareKimiStandardAcpHome,
+  resolveKimiAdapterAccount,
+} from './kimi-adapter-account.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
@@ -33,7 +34,6 @@ interface StandardAcpLaunch {
   owner: string;
   thread: string;
   id?: string;
-  resumed: boolean;
   sentIdentity: boolean;
   turn?: { options: Options; signal: AbortSignal; cancelTurn(): void };
 }
@@ -118,6 +118,7 @@ function standardKimiAcpState(activation: AbortSignal) {
           })
         : {}),
       ...(turnOptions?.accountEnv ?? {}),
+      ...(current.authType === 'api_key' ? { KIMI_CODE_HOME: launch.root } : {}),
     };
 
     const client = createTappedAcpClient(
@@ -227,16 +228,13 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
         const accountSnap = scope.executionAccount && !prefs?.nativeAuthentication ? scope.executionAccount : undefined;
         const current = await resolveKimiAdapterAccount(projectRoot, accountSnap, model);
         const workspace = await realpath(scope.cwd);
-        const sessionRootDir = join(
-          resolveCatCafeDataRoot(),
-          'kimi-standard-acp',
-          createHash('sha256')
-            .update(JSON.stringify([audit.userId, request.pluginId, catId, workspace]))
-            .digest('hex'),
+        const root = await prepareKimiStandardAcpHome(
+          current,
+          [audit.userId, request.pluginId, catId, workspace],
+          { threadId: audit.threadId, sessionId: scope.sessionId, projectRoot },
+          Boolean(resume),
         );
-        await mkdir(sessionRootDir, { recursive: true, mode: 0o700 });
-        const root = await mkdtemp(join(sessionRootDir, 'run-'));
-        hardenPrivateDirectory(root);
+        if (!root) return { ok: false as const, code: 'resume_unavailable' as const };
         const launch: StandardAcpLaunch & { onFailure?: (d: { code?: string; message: string }) => void } = {
           root,
           projectRoot,
@@ -246,7 +244,6 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
           model,
           owner: audit.userId,
           thread: audit.threadId,
-          resumed: Boolean(resume),
           sentIdentity: Boolean(resume),
           turn: options
             ? {

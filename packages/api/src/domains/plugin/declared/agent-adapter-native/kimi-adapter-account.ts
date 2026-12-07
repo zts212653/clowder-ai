@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
-import { realpath, stat, symlink } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExecutionAccountSnapshot } from '@cat-cafe/shared';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../config/account-resolver.js';
 import { findKimiManagedOAuthHome, readKimiManagedOAuthLaunch } from '../../../../config/kimi-managed-oauth.js';
 import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
+import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';
 import { providerProfileAccountSnapshot } from '../../../cats/services/agents/invocation/execution-account-binding.js';
+import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
 
 export async function resolveKimiAdapterAccount(
   projectRoot: string,
@@ -79,6 +81,46 @@ export function kimiAdapterPrivateConfig(tools: string | undefined, model: strin
   return oauthConfig === undefined
     ? privateConfig
     : `default_model = ${JSON.stringify(model)}\n${privateConfig}${oauthConfig}`;
+}
+
+export async function prepareKimiStandardAcpHome(
+  current: Awaited<ReturnType<typeof resolveKimiAdapterAccount>>,
+  sessionOwner: readonly string[],
+  session: { threadId: string; sessionId: string; projectRoot: string },
+  resume: boolean,
+) {
+  if (current.authType === 'native_tool') return current.cliHome;
+  const parent = join(resolveCatCafeDataRoot(), 'kimi-standard-acp');
+  if (current.authType === 'oauth') {
+    // The managed OAuth account supplies its existing KIMI_CODE_HOME. Keep the launch environment separate.
+    const key = createHash('sha256').update(JSON.stringify(sessionOwner)).digest('hex');
+    const launchDirectory = join(parent, key);
+    await mkdir(launchDirectory, { recursive: true, mode: 0o700 });
+    const root = await mkdtemp(join(launchDirectory, 'run-'));
+    hardenPrivateDirectory(root);
+    return root;
+  }
+
+  // An API-key session has no account-level home. Keep its private history across plugin activations.
+  const key = createHash('sha256')
+    .update(
+      JSON.stringify([
+        sessionOwner,
+        session.threadId,
+        session.sessionId,
+        await realpath(session.projectRoot),
+        current.revision,
+      ]),
+    )
+    .digest('hex');
+  const root = join(parent, `session-${key}`);
+  if (!resume) await mkdir(root, { recursive: true, mode: 0o700 });
+  const directory = await lstat(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!directory?.isDirectory()) return;
+  hardenPrivateDirectory(root);
+  return root;
 }
 
 export async function prepareKimiAdapterAcpAccount(
