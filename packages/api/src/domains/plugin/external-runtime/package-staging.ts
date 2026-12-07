@@ -11,7 +11,8 @@ import { parse as parseYaml } from 'yaml';
 import { createModuleLogger } from '../../../infrastructure/logger.js';
 import { validateHostPluginManifest as validateManifest } from '../desktop-window-runtime/presentation-manifest.js';
 import type { SealReadDiagnostics } from '../diagnostics/observation-work.js';
-import { PLUGIN_ARCHIVE_BUDGET, preflightPluginArchive } from './archive-preflight.js';
+import { PLUGIN_ARCHIVE_BUDGET } from './archive-preflight.js';
+import { preflightStagedPluginArchive } from './archive-preflight-worker.js';
 import {
   type PackageLocatePhase,
   type PackageStagingPhase,
@@ -19,8 +20,7 @@ import {
   recordPackageStagingPhase,
 } from './package-staging-diagnostics.js';
 import { sealStaticPackage } from './static-package-seal.js';
-import type { VerifiedPluginPackage } from './types.js';
-import { ExternalPluginRuntimeError } from './types.js';
+import { ExternalPluginRuntimeError, isPluginStartupInterruption, type VerifiedPluginPackage } from './types.js';
 
 const execFileAsync = promisify(execFile);
 const PACKAGE_ARCHIVE_FILENAME = 'package.tgz';
@@ -303,7 +303,7 @@ export async function stageVerifiedPackageContent(
     enter('digest');
     await verifyArchiveDigest(sealedArchivePath, input.packageDigest);
     enter('preflight');
-    await preflightPluginArchive(sealedArchivePath, input.signal);
+    await preflightStagedPluginArchive(sealedArchivePath, input.signal);
     enter('list');
     const archiveEnvironment = { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' };
     const listings = [
@@ -371,7 +371,11 @@ export async function stageVerifiedPackageContent(
     const failure =
       error instanceof ExternalPluginRuntimeError
         ? error
-        : runtimeError(`installed package ${input.packageDigest} could not be verified and staged`, error);
+        : isPluginStartupInterruption(error)
+          ? new ExternalPluginRuntimeError('PACKAGE_STAGING_INTERRUPTED', 'package staging was interrupted', {
+              cause: error,
+            })
+          : runtimeError(`installed package ${input.packageDigest} could not be verified and staged`, error);
     throw recordPackageStagingPhase(failure, phase);
   }
 }

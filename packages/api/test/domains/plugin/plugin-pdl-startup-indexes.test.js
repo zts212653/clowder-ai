@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
-const script = await readFile(new URL('../../web/public/pdl-app/plugins.js', import.meta.url), 'utf8');
+const script = await readFile(new URL('../../../../web/public/pdl-app/plugins.js', import.meta.url), 'utf8');
 
 test('startup requests only enabled plugin indexes with potential PDL, two at a time', async () => {
   const candidates = [
@@ -32,6 +32,7 @@ test('startup requests only enabled plugin indexes with potential PDL, two at a 
   const pending = [];
   const state = {
     A: {},
+    AbortController,
     CHANGES: {},
     ENGINE_PARTS: {},
     ENT: {},

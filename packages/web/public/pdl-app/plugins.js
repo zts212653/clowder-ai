@@ -64,7 +64,9 @@ function bindPluginSpaces() {
   // A detail that can't be read is just missing; its place says so (detailLoad) instead of loading forever.
   const detailFailed = {};
   async function readDetail(id) {
-    if (queueIndex(pluginRows().find((plugin) => plugin.pluginId === id))) readIndexes();
+    const plugin = pluginRows().find((item) => item.pluginId === id);
+    if (plugin?.artifact !== 'installed' || (loaded && !S.plugins[id]?.installed)) return;
+    if (queueIndex(plugin)) readIndexes();
     try {
       await chatPort.action('settingsPluginDetailRead', { id: id });
       delete detailFailed[id];
@@ -201,6 +203,7 @@ function bindPluginSpaces() {
       digest: plugin.packageDigest,
       intent: plugin.intent,
       state: 'queued',
+      controller: new AbortController(),
       startupAttempt,
     });
     return true;
@@ -212,7 +215,9 @@ function bindPluginSpaces() {
       inflightIndexes.add(id);
       entry.state = 'loading';
       void api
-        .get('/api/plugin-manager/pdl/' + encodeURIComponent(id) + '/index')
+        .get('/api/plugin-manager/pdl/' + encodeURIComponent(id) + '/index', undefined, {
+          signal: entry.controller.signal,
+        })
         .then(
           function (result) {
             if (indexes.get(id) !== entry) return;
@@ -354,8 +359,9 @@ function bindPluginSpaces() {
         continue;
       clearTimeout(entry.retryTimer);
       indexes.delete(id);
-      changed = true;
       delete fragments[id];
+      entry.controller.abort();
+      changed = true;
     }
     for (const plugin of installed.values()) {
       if (plugin.intent === 'enabled' && queueIndex(plugin, startupAttempt === undefined ? undefined : 0))
@@ -386,7 +392,8 @@ function bindPluginSpaces() {
   function register() {
     let changed = false;
     Object.keys(registered).forEach(function (id) {
-      if (registered[id] === JSON.stringify(fragments[id])) return;
+      if (plugOn(id) && registered[id].fragment === JSON.stringify(fragments[id])) return;
+      registered[id].releaseFrames();
       pdlUnregister(id);
       delete registered[id];
       changed = true;
@@ -395,10 +402,10 @@ function bindPluginSpaces() {
       const plugin = pluginRows().find(function (item) {
         return item.pluginId === id;
       });
-      if (registered[id] || !plugin) return;
-      registered[id] = JSON.stringify(fragments[id]);
-      pdlRegister(JSON.parse(registered[id]), id, plugin); // registration tags what it reads: keep the read fragment as read
-      frames(id);
+      if (registered[id] || !plugin || !plugOn(id)) return;
+      const fragment = JSON.stringify(fragments[id]);
+      pdlRegister(JSON.parse(fragment), id, plugin); // registration tags what it reads: keep the read fragment as read
+      registered[id] = { fragment, releaseFrames: frames(id) };
       changed = true;
     });
     if (changed) {
@@ -416,7 +423,12 @@ function bindPluginSpaces() {
   });
   // A registered plugin is its index; the engine reads its subtree the first time one of its nodes is projected.
   ENGINE_PARTS.pluginLoad = function (id) {
-    return api.get('/api/plugin-manager/pdl/' + encodeURIComponent(id));
+    const signal = indexes.get(id)?.controller.signal;
+    if (!signal || !plugOn(id)) return Promise.resolve({});
+    return api.get('/api/plugin-manager/pdl/' + encodeURIComponent(id), undefined, { signal }).catch(function (error) {
+      if (signal.aborted) return {};
+      throw error;
+    });
   };
   function frameNodes() {
     return Object.keys(PDL_VIEWS).filter(function (key) {
@@ -424,19 +436,31 @@ function bindPluginSpaces() {
     });
   }
   function frames(id) {
+    const bindings = [];
+    function bind(registry, key, view) {
+      bindings.push({ registry, key, view, previous: registry[key] });
+      registry[key] = view;
+    }
     Object.keys(fragments[id].views || {}).forEach(function (key) {
       const frame = PDL_VIEWS[key];
       if (frame?.type !== 'frame') return;
       // Whether it opens as a tab is decided by the entry that opens it (pdlOpenOf); this only gives the content
-      PANELS[key] = function () {
+      bind(PANELS, key, function () {
         return pdlView('page.plug');
-      };
+      });
       if (!frame.route) return;
-      PAGES[frame.route] = function () {
+      bind(PAGES, frame.route, function () {
         S.plugKey = id;
         return pdlView('page.plug');
-      };
+      });
     });
+    return function () {
+      bindings.reverse().forEach(function ({ registry, key, view, previous }) {
+        if (registry[key] !== view) return;
+        if (previous === undefined) delete registry[key];
+        else registry[key] = previous;
+      });
+    };
   }
   VM.plug = function () {
     if (projectionNeeded && S.route === 'companion') projectionNeeded.add('companion');

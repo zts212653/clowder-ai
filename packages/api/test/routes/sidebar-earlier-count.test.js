@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
-import { threadsRoutes } from '../dist/routes/threads.js';
+import { ThreadStore } from '../../dist/domains/cats/services/stores/ports/ThreadStore.js';
+import { threadsRoutes } from '../../dist/routes/threads.js';
 
 test('both startup projections count only visible history and full reads include it', async (t) => {
   const threadStore = new ThreadStore();

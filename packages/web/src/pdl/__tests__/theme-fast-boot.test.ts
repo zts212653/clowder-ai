@@ -8,10 +8,17 @@ const pack = (id: string) => ({ id, name: id, components: {}, i18n: {}, assets: 
 const selected: { active: string; customs: { id: string; theme: string }[] } = { active: `pkg:${dsh}`, customs: [] };
 const waitingCatalog = () => new Promise<never>(() => {});
 
+interface ThemeReadScope {
+  ensure(): Promise<void>;
+  snapshot(): { ownerUserId: string };
+  subscribe(listener: () => void): () => void;
+}
+
 function bootTheme(
   themes = selected,
-  list: () => Promise<unknown[]> = waitingCatalog,
+  list: (options: { signal: AbortSignal }) => Promise<unknown[]> = waitingCatalog,
   read = vi.fn(async () => pack(dsh)),
+  readScope?: ThemeReadScope,
 ) {
   const start = { boot: [] as Array<() => void>, doc: [] as Array<() => void> };
   const write = vi.fn();
@@ -33,7 +40,7 @@ function bootTheme(
     themeDefault: () => 'default',
     window: new EventTarget(),
     preference: { read: async () => themes, write },
-    packages: { list, read, readDefault: async () => pack('default') },
+    packages: { list, read, readScope, readDefault: async () => pack('default') },
   });
   runInContext(engine, context);
   runInContext("PDL_SYS_THEMES.push({ id: 'sys:1' }); THEME_DOCS = preference; THEME_PACKS = packages;", context);
@@ -41,6 +48,7 @@ function bootTheme(
     boot: () => runInContext('pdlPackBoot()', context) as Promise<void>,
     loaded: () => runInContext('PACK_LOADED', context),
     active: () => runInContext('pdlThemes().active', context),
+    catalog: () => runInContext('PACK_LIST.map((p) => p.id)', context),
     recovery: () => start.boot.at(-1)?.(),
     read,
     write,
@@ -91,4 +99,49 @@ it('retries a timed-out package without an HTTP recovery event', async () => {
   expect(read).toHaveBeenCalledTimes(2);
   expect(theme.loaded()).toBe(dsh);
   expect(theme.write).not.toHaveBeenCalled();
+});
+
+it('fills the catalog after a 503 without delaying the selected package', async () => {
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(Object.assign(new Error('catalog unavailable'), { status: 503 }))
+    .mockResolvedValueOnce([pack('default'), pack(dsh), pack('another-theme')]);
+  const theme = bootTheme(selected, list);
+  await theme.boot();
+
+  expect(theme.loaded()).toBe(dsh);
+  expect(theme.catalog()).toEqual([dsh]);
+  expect(list).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2_000);
+
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(theme.catalog()).toEqual([dsh, 'another-theme']);
+  expect(theme.write).not.toHaveBeenCalled();
+});
+
+it('aborts the background catalog when the owner changes after the selected package loads', async () => {
+  let identity = { ownerUserId: 'owner-one' };
+  const listeners = new Set<() => void>();
+  const scope: ThemeReadScope = {
+    ensure: async () => {},
+    snapshot: () => identity,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const late = Promise.withResolvers<unknown[]>();
+  const list = vi.fn((_options: { signal: AbortSignal }) => late.promise);
+  const theme = bootTheme(selected, list, undefined, scope);
+  await theme.boot();
+  const [options] = list.mock.calls[0];
+
+  identity = { ownerUserId: 'owner-two' };
+  for (const listener of listeners) listener();
+  expect(options.signal.aborted).toBe(true);
+  late.resolve([pack('stale-catalog')]);
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(theme.catalog()).not.toContain('stale-catalog');
+  expect(list).toHaveBeenCalledTimes(1);
 });

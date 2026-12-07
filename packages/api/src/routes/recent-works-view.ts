@@ -25,6 +25,7 @@ const missingWorkspaceLinks = new Map<string, number>();
 async function availableRecentWorks(ordered: GlobalArtifactDTO[], limit: number) {
   const roots = new Map<string, Promise<string>>();
   const artifacts: GlobalArtifactDTO[] = [];
+  const missingUrls = new Set<string>();
   let linkChecks = 0;
   let linksComplete = true;
   const available = async (url: string | undefined) => {
@@ -34,7 +35,10 @@ async function availableRecentWorks(ordered: GlobalArtifactDTO[], limit: number)
     const path = params.get('path');
     if (!worktreeId || !path) return false;
     const key = JSON.stringify([worktreeId, path]);
-    if ((missingWorkspaceLinks.get(key) ?? 0) > Date.now()) return false;
+    if ((missingWorkspaceLinks.get(key) ?? 0) > Date.now()) {
+      missingUrls.add(url);
+      return false;
+    }
     missingWorkspaceLinks.delete(key);
     if (linkChecks === HISTORY_LINK_CHECK_LIMIT) {
       linksComplete = false;
@@ -53,6 +57,7 @@ async function availableRecentWorks(ordered: GlobalArtifactDTO[], limit: number)
         if (missingWorkspaceLinks.size >= MISSING_WORKSPACE_LINK_LIMIT && !oldest.done)
           missingWorkspaceLinks.delete(oldest.value);
         missingWorkspaceLinks.set(key, Date.now() + MISSING_WORKSPACE_LINK_TTL_MS);
+        missingUrls.add(url);
         return false;
       },
     );
@@ -62,7 +67,7 @@ async function availableRecentWorks(ordered: GlobalArtifactDTO[], limit: number)
     artifacts.push(artifact);
     if (artifacts.length === limit) break;
   }
-  return { artifacts, linksComplete };
+  return { artifacts, linksComplete, missingUrls };
 }
 
 /** The homepage combines bounded sources; a per-thread traversal prefix proves no global latest frontier. */
@@ -111,7 +116,13 @@ export async function readRecentWorksView(input: {
     if (!history) return recent;
     const merged = await mergeRecentWorkHistory({ ...scanInput, recent, history }).catch(() => undefined);
     return merged ? { ...merged, historyIncomplete: !history.complete } : recent;
-  })().catch(() => undefined)) ?? { artifacts: [], messages: [], unprojectedSourceIds: [], complete: false };
+  })().catch(() => undefined)) ?? {
+    artifacts: [],
+    messages: [],
+    unprojectedSourceIds: [],
+    projectedSourceUrls: new Map<string, string[]>(),
+    complete: false,
+  };
   const accepted: GlobalArtifactDTO[] = [];
   let acceptedComplete = true;
   // Receipts come from the same bounded raw scan, never another complete thread walk.
@@ -135,12 +146,14 @@ export async function readRecentWorksView(input: {
     const bounded = projectRecentWorks(candidates, 'unavailable', 512);
     const projected = await input.resolveLineage(bounded);
     const ordered = projectRecentWorks(projected.artifacts, projected.workLineage, 512);
-    const { artifacts, linksComplete } = await availableRecentWorks(ordered, input.limit);
+    const { artifacts, linksComplete, missingUrls } = await availableRecentWorks(ordered, input.limit);
+    const historyPending = 'historyPending' in scan && scan.historyPending === true;
     return {
       artifacts,
       total: artifacts.length,
       workLineage: projected.workLineage,
-      ...('historyPending' in scan && scan.historyPending === true && artifacts.length < input.limit
+      missingUrls,
+      ...(artifacts.length < input.limit && (historyPending || !linksComplete)
         ? { historyPending: true as const }
         : {}),
       complete:
@@ -153,7 +166,7 @@ export async function readRecentWorksView(input: {
     };
   };
   // Includes lineage projection: final canonical manifest/authorization validation happens before HTTP return.
-  const result = await withIndependentWorksRead(input.independent, input.userId, async (reader) => {
+  const { missingUrls, ...result } = await withIndependentWorksRead(input.independent, input.userId, async (reader) => {
     if (!reader?.readRecent) return project([], false);
     const owned = await reader.readRecent({ ownerUserId: input.userId, threadTitles, limit: input.limit });
     return project(owned.artifacts, owned.complete);
@@ -165,9 +178,15 @@ export async function readRecentWorksView(input: {
     readiness.generation !== undefined
   ) {
     // The owner snapshot also serves other projects and callers with access to workspace deliveries.
-    readiness.resume = {
-      discardSourceIds: input.projectId === undefined && input.readLinked ? scan.unprojectedSourceIds : [],
-    };
+    const mayDiscard = input.projectId === undefined && input.readLinked;
+    readiness.resume = mayDiscard
+      ? {
+          discardSourceIds: scan.unprojectedSourceIds,
+          confirmedMissingSourceIds: [...scan.projectedSourceUrls].flatMap(([id, urls]) =>
+            urls.every((url) => missingUrls.has(url)) ? [id] : [],
+          ),
+        }
+      : { discardSourceIds: [] };
     const resumed = await readHistory();
     if (resumed === 'pending') return { ...result, historyPending: true };
   }

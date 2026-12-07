@@ -5,14 +5,13 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import Fastify from 'fastify';
-import Redis from 'ioredis';
-import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
-import { RedisRecentWorkCandidates } from '../dist/domains/cats/services/stores/redis/redis-recent-work-candidates.js';
-import { registerWorktrees } from '../dist/domains/workspace/workspace-security.js';
-import { threadsRoutes } from '../dist/routes/threads.js';
-import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
+import { RedisMessageStore } from '../../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { RedisRecentWorkCandidates } from '../../dist/domains/cats/services/stores/redis/redis-recent-work-candidates.js';
+import { registerWorktrees } from '../../dist/domains/workspace/workspace-security.js';
+import { threadsRoutes } from '../../dist/routes/threads.js';
+import { ownedRedisFixture } from '../helpers/owned-redis-fixture.js';
 
-const redisUrl = process.env.REDIS_URL;
+const owned = ownedRedisFixture('recent-works-history', { windowsTcp: true });
 const owner = 'recent-work-history-owner';
 const thread = { id: 'history-thread', title: 'Work history', createdBy: owner, projectPath: '/history' };
 const expected = ['published.png', 'doc-new.md', 'doc-old.md'];
@@ -45,9 +44,9 @@ it('does not discard a newer snapshot using an earlier concurrent read', async (
   assert.ok(index.read(owner).ids.includes('older-work'));
 });
 
-async function makeHistory(t, missingCount, fillerCount, unresolvableLinks = 0) {
-  assertRedisIsolationOrThrow(redisUrl, 'RecentWorksHistoryResume');
-  const redis = new Redis(redisUrl, { keyPrefix: `recent-work-history-${process.pid}-${missingCount}:` });
+async function makeHistory(t, missingCount, fillerCount, { unresolvableLinks = 0, workspaceImage = false } = {}) {
+  const redis = owned.client(`recent-work-history-${process.pid}-${missingCount}:`);
+  await redis.connect();
   const app = Fastify();
   const root = await mkdtemp(join(tmpdir(), 'recent-works-resume-'));
   t.after(async () => {
@@ -56,6 +55,7 @@ async function makeHistory(t, missingCount, fillerCount, unresolvableLinks = 0) 
     await rm(root, { recursive: true, force: true });
   });
   const worktreeId = `recent-works-resume-${process.pid}-${missingCount}`;
+  const workspaceUrl = (path) => `/api/workspace/file/raw?${new URLSearchParams({ worktreeId, path })}`;
   registerWorktrees([{ id: worktreeId, root, branch: 'test', head: 'test' }]);
   const store = new RedisMessageStore(redis, { ttlSeconds: 0 });
   let timestamp = Date.now() - 10_000;
@@ -69,7 +69,7 @@ async function makeHistory(t, missingCount, fillerCount, unresolvableLinks = 0) 
       timestamp: timestamp++,
       extra,
     });
-  for (const fileName of ['doc-old.md', 'doc-new.md']) {
+  for (const fileName of workspaceImage ? [] : ['doc-old.md', 'doc-new.md']) {
     await append(fileName, {
       rich: {
         v: 1,
@@ -77,32 +77,37 @@ async function makeHistory(t, missingCount, fillerCount, unresolvableLinks = 0) 
       },
     });
   }
-  for (let index = 0; index < unresolvableLinks; index += 1) {
-    await append(`[Earlier delivery](/unregistered-recent-works-fixture/file-${index}.md)`);
-  }
-  const imageUrl = 'https://media.example.invalid/published.png';
-  await append(`![published.png](${imageUrl})`, {
+  await Promise.all(
+    Array.from({ length: unresolvableLinks }, (_, index) =>
+      append(`[Earlier delivery](/unregistered-recent-works-fixture/file-${index}.md)`),
+    ),
+  );
+  if (workspaceImage) await writeFile(join(root, 'published.png'), 'published workspace file');
+  const imageUrl = workspaceImage ? workspaceUrl('published.png') : 'https://media.example.invalid/published.png';
+  await append('Published image', {
     rich: {
       v: 1,
       blocks: [{ kind: 'media_gallery', v: 1, id: 'published', items: [{ url: imageUrl, alt: 'published.png' }] }],
     },
   });
-  for (let index = 0; index < missingCount; index += 1) {
-    const fileName = `missing-${index}.png`;
-    const url = `/api/workspace/file/raw?${new URLSearchParams({ worktreeId, path: fileName })}`;
-    await append(`![${fileName}](${url})`, {
-      rich: {
-        v: 1,
-        blocks: [{ kind: 'media_gallery', v: 1, id: fileName, items: [{ url, alt: fileName }] }],
-      },
-    });
-  }
-  for (let index = 0; index < 300; index += 1) {
-    await append(`[PR](https://example.invalid/pull/${index}) and [readme](docs/README.md)`);
-  }
-  for (let index = 0; index < fillerCount; index += 1) {
-    await append('Ordinary reply');
-  }
+  await Promise.all(
+    Array.from({ length: missingCount }, (_, index) => {
+      const fileName = `missing-${index}.png`;
+      const url = workspaceUrl(fileName);
+      return append(fileName, {
+        rich: {
+          v: 1,
+          blocks: [{ kind: 'media_gallery', v: 1, id: fileName, items: [{ url, alt: fileName }] }],
+        },
+      });
+    }),
+  );
+  await Promise.all(
+    Array.from({ length: 300 }, (_, index) =>
+      append(`[PR](https://example.invalid/pull/${index}) and [readme](docs/README.md)`),
+    ),
+  );
+  await Promise.all(Array.from({ length: fillerCount }, () => append('Ordinary reply')));
 
   let invalidations = 0;
   await app.register(threadsRoutes, {
@@ -138,14 +143,17 @@ async function makeHistory(t, missingCount, fillerCount, unresolvableLinks = 0) 
     for (let attempt = 0; attempt < 200 && invalidations < count; attempt += 1) await wait(20);
     assert.equal(invalidations, count, 'one invalidation per bounded history batch');
   };
-  assert.equal((await read()).historyPending, true);
-  await waitUntilReady(1);
-  return { read, root, waitUntilReady };
+  const warmHistory = async () => {
+    assert.equal((await read()).historyPending, true);
+    await waitUntilReady(1);
+  };
+  return { read, root, waitUntilReady, warmHistory };
 }
 
-describe('Recent works history pagination', { skip: redisIsolationSkipReason(redisUrl) }, () => {
+describe('Recent works history pagination', () => {
   it('finds older uploads and remote media behind prose links and 35 missing workspace files', async (t) => {
-    const { read, root } = await makeHistory(t, 35, 512);
+    const { read, root, warmHistory } = await makeHistory(t, 35, 512);
+    await warmHistory();
     const warm = await read();
     assert.deepEqual(
       warm.artifacts.map(({ name }) => name),
@@ -161,7 +169,8 @@ describe('Recent works history pagination', { skip: redisIsolationSkipReason(red
   });
 
   it('resumes after a settled 256-candidate batch still has too few valid works', async (t) => {
-    const { read, waitUntilReady } = await makeHistory(t, 256, 724);
+    const { read, waitUntilReady, warmHistory } = await makeHistory(t, 256, 724);
+    await warmHistory();
     const firstBatch = await read();
     assert.deepEqual(firstBatch.artifacts, []);
     assert.equal(firstBatch.historyPending, true);
@@ -175,7 +184,8 @@ describe('Recent works history pagination', { skip: redisIsolationSkipReason(red
   });
 
   it('refills a full candidate window beyond the first 4096 rows and keeps an already verified work', async (t) => {
-    const { read, waitUntilReady } = await makeHistory(t, 0, 4250, 520);
+    const { read, waitUntilReady, warmHistory } = await makeHistory(t, 0, 4250, { unresolvableLinks: 520 });
+    await warmHistory();
     const firstBatch = await read();
     assert.equal(firstBatch.historyPending, true);
     assert.deepEqual(firstBatch.artifacts, []);
@@ -193,5 +203,40 @@ describe('Recent works history pagination', { skip: redisIsolationSkipReason(red
       expected,
     );
     assert.equal(result.historyPending, undefined);
+  });
+
+  it('requests a follow-up for unchecked workspace links after the history is exhausted', async (t) => {
+    const { read } = await makeHistory(t, 34, 0, { workspaceImage: true });
+    const cold = await read();
+    assert.deepEqual(cold.artifacts, []);
+    assert.equal(cold.complete, false);
+    assert.equal(cold.historyPending, true);
+
+    const settled = await read();
+    assert.deepEqual(
+      settled.artifacts.map(({ name }) => name),
+      ['published.png'],
+    );
+    assert.equal(settled.historyPending, undefined);
+  });
+
+  it('refills a full window after confirmed missing raw links while retaining an unchecked delivery', async (t) => {
+    const { read, root, waitUntilReady, warmHistory } = await makeHistory(t, 512, 724);
+    await writeFile(join(root, 'missing-447.png'), 'workspace delivery initially beyond the stat budget');
+    await warmHistory();
+    assert.equal((await read()).historyPending, true);
+    await waitUntilReady(2);
+
+    const blocked = await read();
+    assert.deepEqual(blocked.artifacts, []);
+    assert.equal(blocked.historyPending, true);
+    await waitUntilReady(3);
+
+    const resolved = await read();
+    assert.deepEqual(
+      resolved.artifacts.map(({ name }) => name),
+      ['missing-447.png', 'published.png', 'doc-new.md'],
+    );
+    assert.equal(resolved.historyPending, undefined);
   });
 });

@@ -4,18 +4,21 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type TestContext, test } from 'node:test';
+import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { FilesystemVerifiedPluginPackageLocator } from '../src/domains/plugin/external-runtime/filesystem-package-locator.js';
-import { readVerifiedPackageConsoleFiles } from '../src/domains/plugin/external-runtime/package-static-file.js';
-import { HostInventoryControlPlane, MemoryPluginInventoryStore } from '../src/domains/plugin/host-inventory/index.js';
-import { StaticOfficialPluginCatalog } from '../src/domains/plugin/manager/official-catalog-provider.js';
-import { PluginManagerService } from '../src/domains/plugin/manager/plugin-manager-service.js';
-import { PluginManagerPackageAssetService } from '../src/domains/plugin/manager/plugin-package-assets.js';
+import { FilesystemVerifiedPluginPackageLocator } from '../../../dist/domains/plugin/external-runtime/filesystem-package-locator.js';
+import { readVerifiedPackageConsoleFiles } from '../../../dist/domains/plugin/external-runtime/package-static-file.js';
+import {
+  HostInventoryControlPlane,
+  MemoryPluginInventoryStore,
+} from '../../../dist/domains/plugin/host-inventory/index.js';
+import { StaticOfficialPluginCatalog } from '../../../dist/domains/plugin/manager/official-catalog-provider.js';
+import { PluginManagerService } from '../../../dist/domains/plugin/manager/plugin-manager-service.js';
+import { PluginManagerPackageAssetService } from '../../../dist/domains/plugin/manager/plugin-package-assets.js';
 
 const exec = promisify(execFile);
 
-async function fixture(context: TestContext, hasConsole: boolean) {
+async function fixture(context, hasConsole) {
   const root = await mkdtemp(join(tmpdir(), 'pdl-persistent-console-'));
   context.after(() => rm(root, { recursive: true, force: true }));
   const manifest = {

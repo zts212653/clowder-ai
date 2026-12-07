@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import threads from 'node:worker_threads';
-import { listPackages, readPackage, themeRoots } from '../dist/domains/console-themes/packages.js';
+import { listPackages, readPackage, themeRoots } from '../../../dist/domains/console-themes/packages.js';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'theme-manifests-'));

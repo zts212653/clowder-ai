@@ -88,7 +88,7 @@ type Snapshot = {
 /** RedisMessageStore forwards the completion callback unchanged through the history port. */
 export type RecentWorkHistoryReady = (() => void) & {
   generation?: number;
-  resume?: { discardSourceIds: readonly string[] };
+  resume?: { discardSourceIds: readonly string[]; confirmedMissingSourceIds?: readonly string[] };
 };
 
 /** Derived in memory. A request can start a warm-up and read a settled snapshot, never await the backfill. */
@@ -107,7 +107,7 @@ export class RedisRecentWorkCandidates {
       if (current.warming) return 'pending' as const;
       if (ready?.resume) {
         if (ready.generation !== current.generation) return 'pending' as const;
-        return this.resume(owner, current, ready.resume.discardSourceIds, ready);
+        return this.resume(owner, current, ready.resume, ready);
       }
       if (ready) ready.generation = current.generation;
       const ids = [...current.candidates].flatMap(([id, time]) => (time === current.unsafeTime ? [] : [id]));
@@ -134,7 +134,7 @@ export class RedisRecentWorkCandidates {
   private resume(
     owner: string,
     snapshot: Snapshot,
-    discardSourceIds: readonly string[],
+    { discardSourceIds, confirmedMissingSourceIds }: NonNullable<RecentWorkHistoryReady['resume']>,
     ready: RecentWorkHistoryReady,
   ) {
     if (!snapshot.nextBefore || snapshot.pages >= HISTORY_TOTAL_PAGE_LIMIT) return;
@@ -142,6 +142,11 @@ export class RedisRecentWorkCandidates {
     discardSourceIds.forEach((id) => {
       snapshot.candidates.delete(id);
     });
+    if (before >= HISTORY_CANDIDATE_LIMIT) {
+      confirmedMissingSourceIds?.forEach((id) => {
+        snapshot.candidates.delete(id);
+      });
+    }
     if (snapshot.candidates.size >= HISTORY_CANDIDATE_LIMIT) return;
     snapshot.discarded ||= snapshot.candidates.size < before;
     return this.start(owner, snapshot, HISTORY_CANDIDATE_LIMIT, ready);

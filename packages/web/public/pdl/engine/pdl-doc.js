@@ -158,7 +158,12 @@ const pdlPackBoot = async function (appendScript) {
       const delay = [2000, 5000, 10000][attempt];
       const transient = error?.status >= 500 || ['TimeoutError', 'TypeError'].includes(error?.cause?.name ?? error?.name);
       if (!delay || !transient || !current(read)) throw error;
-      return new Promise(function (resolve) { setTimeout(resolve, delay); }).then(function () {
+      const signal = read.controller.signal;
+      return new Promise(function (resolve) {
+        const finish = function () { clearTimeout(backoff); signal.removeEventListener('abort', finish); resolve(); };
+        const backoff = setTimeout(finish, delay);
+        signal.addEventListener('abort', finish, { once: true });
+      }).then(function () {
         if (!current(read)) throw error;
         return retry(read, load, attempt + 1);
       });
@@ -173,12 +178,15 @@ const pdlPackBoot = async function (appendScript) {
     const options = { signal: read.controller.signal, notifyFailure: false, sessionIdentity: read.identity };
     const choice = read.choice = { themes: null, catalog: [] };
     const preferences = THEME_DOCS ? retry(read, function () { return THEME_DOCS.read(options); }) : Promise.resolve(store.get('pdl-themes-v1', null));
-    void Promise.resolve().then(function () { return list(options); }).then(function (packages) {
+    const releaseCatalogOwner = scope?.subscribe(function () {
+      if (!current(read)) read.controller.abort();
+    });
+    void Promise.resolve().then(function () { return retry(read, function () { return list(options); }); }).then(function (packages) {
       if (read !== reading || !current(read)) return;
       choice.catalog = packages;
       publishCatalog(choice);
       if (typeof render === 'function') render(true);
-    }, function () {});
+    }, function () {}).finally(function () { releaseCatalogOwner?.(); });
     choice.themes = await preferences;
     if (!current(read)) return null;
     const id = choice.themes && pdlDesiredPack(choice.themes);

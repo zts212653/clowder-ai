@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { ExternalPluginLifecycleService } from '../../../dist/domains/plugin/external-plugin-lifecycle.js';
+import {
+  stageVerifiedPackageArchive,
+  stageVerifiedPackageContent,
+} from '../../../dist/domains/plugin/external-runtime/package-staging.js';
+import { HostInventoryControlPlane } from '../../../dist/domains/plugin/host-inventory/control-plane.js';
+import { MemoryPluginInventoryStore } from '../../../dist/domains/plugin/host-inventory/stores.js';
+
+const exec = promisify(execFile);
+const manifest = {
+  pluginId: 'dev.test.restart-fixture',
+  name: 'Restart Fixture',
+  contractVersion: '0.1.0',
+  version: '1.0.0',
+  features: [{ id: 'source', name: 'Source', resources: [], capabilities: ['messaging.send'] }],
+  runtime: { transport: 'builtin' },
+};
+
+async function archiveFixture(context, { directory = 'package', manifestValue = manifest, fileSize = 0 } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'staging-recovery-'));
+  context.after(() => rm(root, { recursive: true, force: true }));
+  const artifactRoot = join(root, 'archive');
+  await mkdir(join(artifactRoot, directory), { recursive: true });
+  await writeFile(join(artifactRoot, directory, 'manifest.json'), JSON.stringify(manifestValue));
+  if (fileSize) await writeFile(join(artifactRoot, directory, 'payload.txt'), Buffer.alloc(fileSize, 'x'));
+  await exec('tar', ['-czf', 'package.tgz', directory], { cwd: artifactRoot });
+  const bytes = await readFile(join(artifactRoot, 'package.tgz'));
+  return {
+    artifactRoot,
+    packagesRoot: join(root, 'stages'),
+    packageDigest: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+    tarBin: 'tar',
+  };
+}
+
+async function enabledOnDisk(packageDigest, start) {
+  const store = new MemoryPluginInventoryStore();
+  const inventory = new HostInventoryControlPlane(store, { createInstanceId: () => 'pi_restart_fixture' });
+  const installed = await inventory.installPackage({
+    manifest,
+    packagePluginId: manifest.pluginId,
+    computedPackageDigest: packageDigest,
+    expectedPackageDigest: packageDigest,
+  });
+  const lifecycle = new ExternalPluginLifecycleService({
+    store,
+    supervisor: { start, async stop() {} },
+    onStartFailure() {},
+  });
+  const instanceId = installed.pluginInstanceId;
+  await lifecycle.prepare(instanceId, 1);
+  await store.transaction(async (transaction) => {
+    const current = await transaction.instances.get(instanceId);
+    assert.ok(current);
+    await transaction.instances.put({ ...current, activationState: 'enabled', runtimeState: 'healthy' });
+  });
+  return { store, lifecycle };
+}
+
+for (const name of ['TimeoutError', 'AbortError']) {
+  test(`restart retains the enabled intent when staging is interrupted by ${name}`, async (context) => {
+    const input = await archiveFixture(context);
+    let attempts = 0;
+    let completed = false;
+    let firstFailure;
+    const { store, lifecycle } = await enabledOnDisk(input.packageDigest, async () => {
+      attempts++;
+      const controller = new AbortController();
+      const staged = await stageVerifiedPackageArchive({
+        ...input,
+        signal: controller.signal,
+        onLocatePhase(phase) {
+          if (attempts === 1 && phase === 'preflight') controller.abort(new DOMException('Fixture deadline', name));
+        },
+      }).catch((error) => {
+        firstFailure = error;
+        throw error;
+      });
+      await staged.release();
+      completed = true;
+    });
+
+    assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+    await lifecycle.drainRestartRecovery();
+    const failed = (await store.snapshot()).instances[0];
+    assert.equal(failed.activationState, 'enabled');
+    assert.equal(failed.runtimeState, 'stopped');
+    assert.equal(firstFailure?.code, 'PACKAGE_STAGING_INTERRUPTED');
+    assert.equal(failed.lastRuntimeError?.code, 'UNEXPECTED_RUNTIME_FAILURE');
+    assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+    await lifecycle.drainRestartRecovery();
+    assert.equal(attempts, 2);
+    assert.equal(completed, true);
+  });
+}
+
+test('verified package staging keeps digest, layout and manifest rejection authoritative', async (context) => {
+  const wrongLayout = await archiveFixture(context, { directory: 'unexpected-layout' });
+  await assert.rejects(stageVerifiedPackageArchive(wrongLayout), { code: 'PACKAGE_AUTHORITY_MISMATCH' });
+  await assert.rejects(
+    stageVerifiedPackageArchive({ ...wrongLayout, packageDigest: `sha512-${Buffer.alloc(64).toString('base64')}` }),
+    { code: 'PACKAGE_AUTHORITY_MISMATCH', message: /digest/ },
+  );
+  const invalidManifest = await archiveFixture(context, { manifestValue: { ...manifest, name: null } });
+  const { store, lifecycle } = await enabledOnDisk(invalidManifest.packageDigest, () =>
+    stageVerifiedPackageArchive(invalidManifest),
+  );
+  assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+  await lifecycle.drainRestartRecovery();
+  const failed = (await store.snapshot()).instances[0];
+  assert.equal(failed.activationState, 'error');
+  assert.equal(failed.runtimeState, 'stopped');
+  assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 0);
+});
+
+test('cancelling a started Worker waits for its exit before removing the private archive', async (context) => {
+  const input = await archiveFixture(context);
+  const controller = new AbortController();
+  let workerExited = false;
+  const cancelWorker = (worker) => {
+    worker.once('exit', () => {
+      workerExited = true;
+    });
+    worker.once('online', () => controller.abort());
+  };
+  process.once('worker', cancelWorker);
+  context.after(() => process.off('worker', cancelWorker));
+
+  await assert.rejects(stageVerifiedPackageArchive({ ...input, signal: controller.signal }), {
+    code: 'PACKAGE_STAGING_INTERRUPTED',
+  });
+  assert.equal(workerExited, true);
+  assert.deepEqual(await readdir(input.packagesRoot), []);
+});
+
+test('concurrent large-archive preflight runs in at most two Workers while the API loop advances', async (context) => {
+  const input = await archiveFixture(context, { fileSize: 8 * 1024 * 1024 });
+  let starts = 0;
+  const active = new Set();
+  let peak = 0;
+  const observeWorker = (worker) => {
+    starts++;
+    active.add(worker);
+    peak = Math.max(peak, active.size);
+    worker.once('exit', () => active.delete(worker));
+  };
+  process.on('worker', observeWorker);
+  context.after(() => process.off('worker', observeWorker));
+
+  let preflights = 0;
+  let heartbeat = 0;
+  const tick = setInterval(() => {
+    if (preflights) heartbeat++;
+  }, 2);
+  context.after(() => clearInterval(tick));
+
+  const finished = await Promise.allSettled(
+    Array.from({ length: 3 }, () =>
+      stageVerifiedPackageContent({
+        ...input,
+        onLocatePhase(phase) {
+          if (phase === 'preflight') preflights++;
+          else if (phase === 'list') preflights--;
+        },
+      }).then((staged) => staged.release()),
+    ),
+  );
+  for (const result of finished) {
+    if (result.status === 'rejected') throw result.reason;
+  }
+  assert.equal(starts, 3);
+  assert.equal(peak, 2);
+  assert.ok(heartbeat > 0, 'the API event loop should advance during archive preflight');
+});
