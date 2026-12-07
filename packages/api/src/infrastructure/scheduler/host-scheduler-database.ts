@@ -159,6 +159,39 @@ function schedulerFingerprint(db: Database.Database): string {
   return hash.digest('hex');
 }
 
+function isSchedulerSnapshotSubset(snapshot: Database.Database, scheduler: Database.Database): boolean {
+  const tables = "SELECT name FROM sqlite_schema WHERE type = 'table'";
+  const sourceTables = new Set(snapshot.prepare(tables).pluck().all());
+  const sideTables = new Set(scheduler.prepare(tables).pluck().all());
+  const sequences = 'SELECT seq FROM sqlite_sequence WHERE name = ?';
+  const sourceSequence = snapshot.prepare(sequences).safeIntegers().pluck();
+  const sideSequence = scheduler.prepare(sequences).safeIntegers().pluck();
+  // Run stats come from the ledger. The first split left the memory outbox in the legacy file.
+  const copiedTables = schedulerTables.filter(
+    (table) =>
+      sourceTables.has(table) &&
+      table !== 'task_run_stats' &&
+      (table !== 'memory_event_outbox' || sideTables.has(table)),
+  );
+  return copiedTables.every((table) => {
+    if (!sideTables.has(table)) return false;
+    const sourceSeq = (sourceSequence.get(table) as bigint | undefined) ?? 0n;
+    const sideSeq = (sideSequence.get(table) as bigint | undefined) ?? 0n;
+    if (sourceSeq > sideSeq) return false;
+
+    const rows = snapshot.prepare(`SELECT * FROM "${table}"`).raw().safeIntegers();
+    const predicates = rows
+      .columns()
+      .map(({ name }) => `side."${name.replaceAll('"', '""')}" COLLATE BINARY IS ?`)
+      .join(' AND ');
+    const find = scheduler.prepare(`SELECT 1 FROM "${table}" AS side WHERE ${predicates} LIMIT 1`);
+    for (const row of rows.iterate()) {
+      if (!find.get(...(row as unknown[]))) return false;
+    }
+    return true;
+  });
+}
+
 function assertSchedulerBaseline(
   legacy: Database.Database,
   scheduler: Database.Database,
@@ -235,6 +268,9 @@ export async function recoverLegacySchedulerBaseline(evidencePath: string, basel
       try {
         if (schedulerFingerprint(snapshot) !== actual) {
           throw new Error('The legacy scheduler has changed since the supplied snapshot. Preserve both databases.');
+        }
+        if (!isSchedulerSnapshotSubset(snapshot, scheduler)) {
+          throw new Error('The snapshot scheduler contents are not a subset of the sidecar. Preserve both databases.');
         }
       } finally {
         snapshot.close();

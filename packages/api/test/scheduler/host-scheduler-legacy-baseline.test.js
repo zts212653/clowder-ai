@@ -81,6 +81,13 @@ test('an early split can restore with a verified legacy snapshot and preserve bo
   assert.match(diverged.stderr, /legacy scheduler has changed since the supplied snapshot/i);
   assert.deepEqual(subjects(evidencePath), ['after-rollback', 'before-split']);
   assert.deepEqual(subjects(schedulerPath), ['after-split', 'before-split']);
+  const postSplitCopy = join(dir, 'post-split-copy.sqlite');
+  await legacy.backup(postSplitCopy);
+  const unverified = restore(postSplitCopy);
+  assert.notEqual(unverified.status, 0, 'a fresh copy of the diverged evidence database must be rejected');
+  assert.match(unverified.stderr, /snapshot scheduler contents are not a subset of the sidecar/i);
+  assert.deepEqual(subjects(evidencePath), ['after-rollback', 'before-split']);
+  assert.deepEqual(subjects(schedulerPath), ['after-split', 'before-split']);
   assert.ok(!(await readdir(dir)).some((name) => name.startsWith('.scheduler-recovery-backup-')));
   legacy.prepare("DELETE FROM task_run_ledger WHERE subject_key = 'after-rollback'").run();
   legacy.exec("UPDATE sqlite_sequence SET seq = 1 WHERE name = 'task_run_ledger'");
