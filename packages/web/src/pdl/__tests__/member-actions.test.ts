@@ -538,6 +538,39 @@ it('preserves nickname edits for an existing isolated AGY member with an implici
   ]);
 });
 
+it.each(['existing', 'replacement'])('keeps ACP recovery approvals scoped to the %s Profile', async (target) => {
+  const trustedWorkspaces = ['/work/original', '/work/original/subproject'];
+  const cat = {
+    ...cats[0],
+    clientId: 'google' as const,
+    carrier: 'acp' as const,
+    accountRef: undefined,
+    defaultModel: 'gemini-4-neon-high',
+    acp: { command: 'agy_acp_server.par', startupArgs: [] },
+    agyProfile: {
+      carrier: 'acp' as const,
+      enabled: true,
+      profileId: 'isolated-acp',
+      model: 'gemini-4-neon-high',
+      autoApprove: false,
+      trustedWorkspaces,
+    },
+  };
+  const profileId = target === 'existing' ? cat.agyProfile.profileId : 'new-acp-profile';
+  const form = { ...initialState(cat), defaultModel: 'gemini-4-neon-xhigh', agyProfileId: profileId };
+  await saveMember(form, cat, 'rev-1');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]?.body).toMatchObject({
+    defaultModel: form.defaultModel,
+    agyProfile: { carrier: 'acp', profileId, model: form.defaultModel, autoApprove: false },
+  });
+  if (target === 'existing') {
+    expect(writes[0]?.body).toHaveProperty('agyProfile.trustedWorkspaces', trustedWorkspaces);
+  } else {
+    expect(writes[0]?.body).not.toHaveProperty('agyProfile.trustedWorkspaces');
+  }
+});
+
 it('writes member changes with revision and account-derived service tier, without a credential setting', async () => {
   const cat = cats[0],
     form = { ...initialState(cat), nickname: 'New', codexSpeed: 'fast' as const };

@@ -81,6 +81,15 @@ export function buildAgyProfilePatch(
   if (homeRoot && !isAbsolutePath(homeRoot)) {
     throw new Error('Profile 根目录必须使用绝对路径');
   }
+  const previous = cat?.agyProfile;
+  // Only a retained ACP profile can reuse its legacy snapshot recovery approvals.
+  const trustedWorkspaces =
+    acp &&
+    previous?.carrier === 'acp' &&
+    previous.profileId === profileId &&
+    previous.homeRoot === (homeRoot || undefined)
+      ? previous.trustedWorkspaces
+      : undefined;
   return {
     agyProfile: {
       enabled: form.agyProfileEnabled ?? true,
@@ -90,6 +99,7 @@ export function buildAgyProfilePatch(
       ...(homeRoot ? { homeRoot } : {}),
       model,
       autoApprove: form.agyAutoApprove === true,
+      ...(trustedWorkspaces ? { trustedWorkspaces } : {}),
     },
   };
 }
