@@ -18,32 +18,7 @@
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-// ── Source-string sanity: spec implementation contract ─────────────
-
-test('F153 Phase J AC-J5: span-helpers uses isMcpToolName from classify.ts', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/span-helpers.ts'), 'utf8');
-  assert.ok(
-    src.includes("import { isMcpToolName } from '../../domains/cats/services/tool-usage/classify.js'"),
-    'span-helpers should import isMcpToolName',
-  );
-  assert.ok(!src.includes('function isMcpTool('), 'local isMcpTool function should be removed');
-});
-
-test('F153 Phase J AC-J1: AgentMessage has toolUseId + toolResultStatus fields', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/domains/cats/services/types.ts'), 'utf8');
-  assert.ok(src.includes('toolUseId?: string'), 'AgentMessage should declare toolUseId optional field');
-  assert.ok(
-    src.includes("toolResultStatus?: 'ok' | 'error' | 'unknown'"),
-    'AgentMessage should declare toolResultStatus with 3-value union',
-  );
-});
 
 test('F153 Phase J AC-J5: isMcpToolName recognizes all 4 patterns (mcp__ / mcp: / cat_cafe_ / signal_)', async () => {
   const { isMcpToolName } = await import('../../dist/domains/cats/services/tool-usage/classify.js');

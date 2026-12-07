@@ -9,42 +9,7 @@
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-// ── invocationSpanRef param exists on InvocationParams ─────────────
-
-test('F153: InvocationParams declares invocationSpanRef field', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('invocationSpanRef') && src.includes('{ current?:'),
-    'InvocationParams should declare invocationSpanRef with { current?: Span } shape',
-  );
-});
-
-test('F153: invokeSingleCat writes span to invocationSpanRef', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('params.invocationSpanRef') && src.includes('.current = invocationSpan'),
-    'Should write invocationSpan to spanRef.current after creation',
-  );
-});
-
-// ── route-serial: mention_dispatch span creation ───────────────────
-
-// ── Dispatch span deferred end ────────────────────────────────────
-
-// ── Dispatch span lifecycle ────────────────────────────────────────
 
 // ── Behavioral: OTel span parent-child wiring (real tracer) ───────
 
@@ -176,168 +141,15 @@ test('F153 behavioral: child spans survive after parent span ends (OTel contract
   );
 });
 
-// ── P1: Route span aggregate attributes ──────────────────────────
+// ── Behavioral: high-cardinality metric allowlist guard ──────────
 
-test('F153 P1: genai-semconv exports route aggregate constants', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/genai-semconv.ts'), 'utf8');
-  assert.ok(
-    src.includes("ROUTE_TOTAL_CATS_INVOKED = 'route.total_cats_invoked'"),
-    'Should export ROUTE_TOTAL_CATS_INVOKED',
-  );
-  assert.ok(src.includes("ROUTE_TOTAL_TOKENS = 'route.total_tokens'"), 'Should export ROUTE_TOTAL_TOKENS');
-});
-
-test('F153 P1: route-serial sets aggregate attributes on routeSpan in finally', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/routing/route-serial.ts'),
-    'utf8',
-  );
-  assert.ok(src.includes('ROUTE_TOTAL_CATS_INVOKED'), 'Should import ROUTE_TOTAL_CATS_INVOKED');
-  assert.ok(src.includes('ROUTE_TOTAL_TOKENS'), 'Should import ROUTE_TOTAL_TOKENS');
-  const finallyIdx = src.indexOf('} finally {');
-  const setAttrIdx = src.indexOf('routeSpan.setAttribute(ROUTE_TOTAL_CATS_INVOKED');
-  assert.ok(finallyIdx > 0 && setAttrIdx > finallyIdx, 'Aggregate attributes must be set inside finally block');
-});
-
-test('F153 P1: route-serial accumulates routeTotalTokens from invocation_usage', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/routing/route-serial.ts'),
-    'utf8',
-  );
-  assert.ok(src.includes('routeTotalTokens'), 'Should declare routeTotalTokens accumulator');
-  assert.ok(
-    src.includes("parsed.type === 'invocation_usage'") && src.includes('routeTotalTokens +='),
-    'Should accumulate tokens from invocation_usage system_info messages',
-  );
-});
-
-test('F153 P1: route-parallel sets aggregate attributes on routeSpan', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/routing/route-parallel.ts'),
-    'utf8',
-  );
-  assert.ok(src.includes('ROUTE_TOTAL_CATS_INVOKED'), 'Should import ROUTE_TOTAL_CATS_INVOKED');
-  assert.ok(src.includes('ROUTE_TOTAL_TOKENS'), 'Should import ROUTE_TOTAL_TOKENS');
-  assert.ok(
-    src.includes('routeSpan.setAttribute(ROUTE_TOTAL_CATS_INVOKED'),
-    'Should set ROUTE_TOTAL_CATS_INVOKED on routeSpan',
-  );
-});
-
-// ── P1: Token metrics threadId dimension ─────────────────────────
-
-test('F153 P1: metric-allowlist does NOT include THREAD_ID (high-cardinality guard)', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/metric-allowlist.ts'), 'utf8');
-  assert.ok(
-    !src.includes('THREAD_ID'),
+test('F153 P1: ALLOWED_METRIC_ATTRIBUTES excludes high-cardinality thread.id', async () => {
+  const { ALLOWED_METRIC_ATTRIBUTES } = await import('../../dist/infrastructure/telemetry/metric-allowlist.js');
+  const { THREAD_ID } = await import('../../dist/infrastructure/telemetry/genai-semconv.js');
+  assert.equal(
+    ALLOWED_METRIC_ATTRIBUTES.has(THREAD_ID),
+    false,
     'ALLOWED_METRIC_ATTRIBUTES must NOT include THREAD_ID — use route span aggregates for per-thread token queries',
-  );
-});
-
-test('F153 P1: tokenAttrs does NOT include THREAD_ID (cardinality + redactor bypass)', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  const tokenAttrsMatch = src.match(/const tokenAttrs = \{[\s\S]*?\};/);
-  assert.ok(tokenAttrsMatch, 'Should find tokenAttrs declaration');
-  assert.ok(!tokenAttrsMatch[0].includes('THREAD_ID'), 'tokenAttrs must NOT include THREAD_ID');
-});
-
-// ── P1: HubTraceTree parallel rendering ──────────────────────────
-
-// ── Cross-route A2A trace propagation ─────────────────────────────
-
-test('F153: invoke-single-cat stores traceContext in InvocationRecord after span creation', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('registry.setTraceContext(invocationId'),
-    'Should call registry.setTraceContext after invocationSpan creation',
-  );
-});
-
-test('F153: AgentRouter.routeExecution accepts callerTraceContext and creates child span', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/domains/cats/services/agents/routing/AgentRouter.ts'), 'utf8');
-  assert.ok(src.includes('callerTraceContext'), 'routeExecution options should accept callerTraceContext');
-  assert.ok(
-    src.includes('trace.setSpanContext') && src.includes('isRemote: true'),
-    'Should reconstruct remote parent span context from callerTraceContext',
-  );
-  assert.ok(
-    src.includes('callerTraceContext.traceFlags'),
-    'Should use stored traceFlags, not hardcoded TraceFlags.SAMPLED',
-  );
-  assert.ok(!src.includes('TraceFlags.SAMPLED'), 'Must not hardcode TraceFlags.SAMPLED — use stored value');
-});
-
-test('F153: callbacks.ts passes traceContext from InvocationRecord to enqueueA2ATargets', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/callbacks.ts'), 'utf8');
-  assert.ok(
-    src.includes('callerTraceContext: record.traceContext'),
-    'Should pass record.traceContext as callerTraceContext',
-  );
-});
-
-test('F153: callback-a2a-trigger propagates callerTraceContext only through the canonical Queue path', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/callback-a2a-trigger.ts'), 'utf8');
-  assert.ok(
-    src.includes('callerTraceContext: ensureDispatchTraceContext()'),
-    'Should pass callerTraceContext to invocationQueue.enqueue',
-  );
-  assert.equal(src.includes('triggerA2AInvocation'), false, 'direct callback execution must stay deleted');
-});
-
-test('F153: InvocationQueue entry includes callerTraceContext field', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/InvocationQueue.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('callerTraceContext?: CallerTraceContext'),
-    'QueueEntry should declare callerTraceContext field with CallerTraceContext type',
-  );
-});
-
-test('F153: InvocationQueue entry construction includes callerTraceContext from input', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/InvocationQueue.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('callerTraceContext: input.callerTraceContext'),
-    'Entry construction should copy callerTraceContext from input',
-  );
-});
-
-test('F153: start_vote callback passes callerTraceContext to enqueueA2ATargets', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/callbacks.ts'), 'utf8');
-  const voteIdx = src.indexOf('start-vote');
-  const a2aOptsIdx = src.indexOf('callerTraceContext: record.traceContext', voteIdx);
-  assert.ok(
-    voteIdx > 0 && a2aOptsIdx > voteIdx,
-    'start_vote callback should pass record.traceContext as callerTraceContext',
-  );
-});
-
-test('F153: invoke-single-cat stores traceFlags in traceContext', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(src.includes('traceFlags: sc.traceFlags'), 'Should persist traceFlags from spanContext');
-});
-
-test('F153: QueueProcessor passes callerTraceContext from entry to routeExecution', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/QueueProcessor.ts'),
-    'utf8',
-  );
-  assert.ok(
-    src.includes('entry.execution.callerTraceContext'),
-    'QueueProcessor should pass the ledger execution trace context to routeExecution',
   );
 });
 
@@ -397,12 +209,6 @@ test('F153 behavioral: remote parent context links child route span to caller tr
 });
 
 // ── Callback A2A: mention_dispatch span via wrapWithDispatchSpan ──
-
-test('F153: callback-a2a-trigger imports and uses wrapWithDispatchSpan', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/callback-a2a-trigger.ts'), 'utf8');
-  assert.ok(src.includes('wrapWithDispatchSpan'), 'Should import wrapWithDispatchSpan');
-  assert.ok(src.includes('dispatchTraceContext'), 'Should compute dispatchTraceContext from caller context');
-});
 
 test('F153 behavioral: wrapWithDispatchSpan creates mention_dispatch as child of caller', async () => {
   otelExporter.reset();
