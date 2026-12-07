@@ -3,7 +3,11 @@ import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import puppeteer from 'puppeteer-core';
-import { ImageExportBrowserSession } from '../dist/services/image-export-browser-session.js';
+import {
+  browserCandidatesForPlatform,
+  buildImageExportBrowserLaunchArgs,
+  ImageExportBrowserSession,
+} from '../dist/services/image-export-browser-session.js';
 
 function deferred() {
   let resolve;
@@ -326,6 +330,55 @@ test('close force-kills only its exact owned process when browser close never se
     assert.ok(closeElapsedMs < 8_000, `session close must stay bounded (${closeElapsedMs}ms)`);
   } finally {
     if (isProcessAlive(ownedProcess.pid)) ownedProcess.kill('SIGKILL');
+    await closeSessionIgnoringError(session);
+    puppeteer.launch = originalLaunch;
+    if (previousChromePath === undefined) {
+      delete process.env.CHROME_EXECUTABLE_PATH;
+    } else {
+      process.env.CHROME_EXECUTABLE_PATH = previousChromePath;
+    }
+  }
+});
+
+test('buildImageExportBrowserLaunchArgs gates Linux-only sandbox/shm flags to linux (clowder-ai#566)', () => {
+  assert.deepEqual(buildImageExportBrowserLaunchArgs('linux'), [
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+  ]);
+  assert.deepEqual(buildImageExportBrowserLaunchArgs('win32'), []);
+  assert.deepEqual(buildImageExportBrowserLaunchArgs('darwin'), []);
+});
+
+test('browserCandidatesForPlatform includes per-user LOCALAPPDATA Chrome and Edge on Windows (clowder-ai#566)', () => {
+  const candidates = browserCandidatesForPlatform('win32', {
+    PROGRAMFILES: 'C:\\Program Files',
+    'PROGRAMFILES(X86)': 'C:\\Program Files (x86)',
+    LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
+  });
+  assert.ok(candidates.includes('C:\\Users\\alice\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe'));
+  assert.ok(candidates.includes('C:\\Users\\alice\\AppData\\Local\\Microsoft\\Edge\\Application\\msedge.exe'));
+  assert.ok(candidates.includes('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'));
+});
+
+test('openPage launches puppeteer with platform-appropriate args (clowder-ai#566)', async () => {
+  const previousChromePath = process.env.CHROME_EXECUTABLE_PATH;
+  const originalLaunch = puppeteer.launch;
+  const launchedOptions = [];
+  const session = new ImageExportBrowserSession();
+
+  process.env.CHROME_EXECUTABLE_PATH = process.execPath;
+  puppeteer.launch = async (options) => {
+    launchedOptions.push(options);
+    return new FakeBrowser({ pid: 404 });
+  };
+
+  try {
+    const page = await session.openPage();
+    await page.close();
+    assert.equal(launchedOptions.length, 1);
+    assert.deepEqual(launchedOptions[0].args, buildImageExportBrowserLaunchArgs(process.platform));
+  } finally {
     await closeSessionIgnoringError(session);
     puppeteer.launch = originalLaunch;
     if (previousChromePath === undefined) {
