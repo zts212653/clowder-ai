@@ -4795,11 +4795,17 @@ describe('unmodified runtime and project chat bindings', () => {
       owners,
     );
     try {
-      w.document.querySelector('[data-entry="memory"]').click();
+      const conversationHash = w.location.hash;
+      const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
+      const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
+      expect(memoryEntry).not.toBeNull();
+      memoryEntry.click();
       await w.__settled();
-      expect(w.location.hash).toBe('#memory');
-      expect(w.document.querySelector('[data-view="cafe.memory"]')).not.toBeNull();
-      const pluginEntry = w.document.querySelector('[data-entry="plugin:official.memory/workbench"]');
+      expect(w.location.hash).toBe(conversationHash);
+      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
+      const pluginEntry = w.document.querySelector(
+        '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
+      );
       expect(pluginEntry).not.toBeNull();
       pluginEntry.click();
       await w.__settled();
