@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const { workspaceRoutes } = await import('../dist/routes/workspace.js');
 
@@ -11,7 +12,7 @@ const LINKED_NAME = 'search-fixture';
 const WORKTREE_ID = 'linked_search-fixture';
 
 async function buildApp() {
-  const app = Fastify();
+  const app = asLocalOwner(Fastify());
   await app.register(workspaceRoutes);
   await app.ready();
   return app;

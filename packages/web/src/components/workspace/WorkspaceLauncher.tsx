@@ -7,7 +7,6 @@ import { openTheaterReplay } from '@/components/ThreadSidebar/theater-navigation
 import { WORKSPACE_MODE_META, type WorkspaceMode } from '@/lib/workspace-modes';
 import type { WorkspaceSurface } from '@/stores/chat-types';
 import { useChatStore } from '@/stores/chatStore';
-import { RecentTrajectoryRecall } from './RecentTrajectoryRecall';
 import { WorkspaceLauncherMark } from './WorkspaceLauncherMark';
 import { type LauncherWorkspaceSearch, WorkspaceLauncherSearch } from './WorkspaceLauncherSearch';
 
@@ -132,8 +131,8 @@ const V3_DESTINATIONS: WorkspaceLauncherDestination[] = [
 ];
 
 const MODE_GROUPS: Array<{ label: string; destinations: Array<Exclude<WorkspaceMode, 'dev'>> }> = [
-  { label: '组织工作', destinations: ['team', 'needs-me', 'product-schedule', 'tasks', 'schedule', 'approval'] },
-  { label: '回看与理解', destinations: ['recall', 'trajectory', 'artifacts', 'community', 'eval'] },
+  { label: '组织工作', destinations: ['team', 'product-schedule', 'tasks', 'schedule', 'approval'] },
+  { label: '回看与理解', destinations: ['recall', 'trajectory', 'artifacts'] },
 ];
 
 function modeDestination(mode: Exclude<WorkspaceMode, 'dev'>): WorkspaceLauncherDestination {
@@ -306,7 +305,6 @@ export function WorkspaceLauncher({
       <WorkspaceLauncherSearch query={query} onQueryChange={setQuery} workspaceSearch={workspaceSearch} />
 
       <div className="space-y-6">
-        {!normalizedQuery && threadId && <RecentTrajectoryRecall threadId={threadId} />}
         {visibleGroups.map((group) => (
           <section key={group.label}>
             <h3 className="mb-2 text-label font-semibold text-cafe-secondary">{group.label}</h3>

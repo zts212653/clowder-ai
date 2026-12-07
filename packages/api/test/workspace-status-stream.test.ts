@@ -8,18 +8,21 @@ import Fastify from 'fastify';
 import { registerWorktrees } from '../src/domains/workspace/workspace-security.js';
 import { workspaceRoutes } from '../src/routes/workspace.js';
 import { workspaceGitRoutes } from '../src/routes/workspace-git.js';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const logs: Array<Record<string, unknown>> = [];
-const app = Fastify({
-  logger: {
-    level: 'warn',
-    stream: {
-      write(line: string) {
-        logs.push(JSON.parse(line));
+const app = asLocalOwner(
+  Fastify({
+    logger: {
+      level: 'warn',
+      stream: {
+        write(line: string) {
+          logs.push(JSON.parse(line));
+        },
       },
     },
-  },
-});
+  }),
+);
 const rootId = 'stream-status-fixture';
 const total = 9001;
 let fixture: string;

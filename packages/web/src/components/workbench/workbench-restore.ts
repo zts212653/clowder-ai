@@ -15,6 +15,11 @@ import {
   resolveFileTarget,
   resolvePullRequestChangesTarget,
 } from './real-surface-adapters';
+import {
+  isDeletedWorkspaceDestination,
+  isRetiredNavigationOrigin,
+  isRetiredReturnTargetOwner,
+} from './retired-workspace-destinations';
 import { resolveThreadReplayThreadId } from './thread-replay-surface';
 import { resolveVideoProjectTarget } from './video-project-surface';
 import type {
@@ -111,11 +116,13 @@ function parseSurface(value: unknown, legacySchema: boolean): WorkspaceSurfaceDe
   if (surface.returnTargetRef !== undefined) {
     const candidate = asRecord(surface.returnTargetRef);
     if (!candidate || !isNonEmptyString(candidate.owner) || !isNonEmptyString(candidate.key)) return null;
-    returnTargetRef = { owner: candidate.owner, key: candidate.key };
-    if (!createEntrustedReturnFromRef(returnTargetRef)) return null;
+    if (!isRetiredReturnTargetOwner(candidate.owner)) {
+      returnTargetRef = { owner: candidate.owner, key: candidate.key };
+      if (!createEntrustedReturnFromRef(returnTargetRef)) return null;
+    }
   }
   let navigationOrigin: WorkspaceSurfaceDescriptor['navigationOrigin'];
-  if (surface.navigationOrigin !== undefined) {
+  if (surface.navigationOrigin !== undefined && !isRetiredNavigationOrigin(surface.navigationOrigin)) {
     const parsedNavigationOrigin = parseFileNavigationOrigin(surface.navigationOrigin);
     if (parsedNavigationOrigin === null) return null;
     navigationOrigin = parsedNavigationOrigin;
@@ -167,7 +174,7 @@ function parseSurface(value: unknown, legacySchema: boolean): WorkspaceSurfaceDe
       return null;
     filesRepoRoot = surface.filesRepoRoot;
   }
-  if (!legacySchema && (capabilities.sidecar !== true || capabilities.pin !== true)) return null;
+  if (!legacySchema && capabilities.pin !== true) return null;
   if (capabilities.mainAreaAttention !== undefined && capabilities.mainAreaAttention !== true) return null;
   const parsed: WorkspaceSurfaceDescriptor = {
     id: surface.id,
@@ -189,7 +196,6 @@ function parseSurface(value: unknown, legacySchema: boolean): WorkspaceSurfaceDe
     ...(returnTargetRef === undefined ? {} : { returnTargetRef }),
     capabilities: {
       split: true,
-      sidecar: legacySchema ? true : capabilities.sidecar === true,
       pin: legacySchema ? true : capabilities.pin === true,
       ...(capabilities.mainAreaAttention === true ? { mainAreaAttention: true as const } : {}),
       closePolicy: 'detach-host',
@@ -255,17 +261,23 @@ function objectIdentity(surface: WorkspaceSurfaceDescriptor): string {
   return `${surface.objectRef.kind}:${surface.objectRef.id}`;
 }
 
+/** Parsed surfaces, plus how many were tabs of deleted destinations (dropped quietly, not restore damage). */
 function parseSurfaceList(
   value: unknown,
   legacySchema: boolean,
   options: RestoreWorkbenchOptions,
-): WorkspaceSurfaceDescriptor[] {
-  if (!Array.isArray(value)) return [];
+): { surfaces: WorkspaceSurfaceDescriptor[]; deletedIds: Set<string> } {
+  const deletedIds = new Set<string>();
+  if (!Array.isArray(value)) return { surfaces: [], deletedIds };
   const ids = new Set<string>();
   const objects = new Set<string>();
   const parsed: WorkspaceSurfaceDescriptor[] = [];
   for (const candidate of value) {
     const surface = parseSurface(candidate, legacySchema);
+    if (surface !== null && isDeletedWorkspaceDestination(surface)) {
+      deletedIds.add(surface.id);
+      continue;
+    }
     if (surface === null || options.isOwnerRefAvailable?.(surface) === false) continue;
     const objectKey = objectIdentity(surface);
     if (ids.has(surface.id) || objects.has(objectKey)) continue;
@@ -273,7 +285,7 @@ function parseSurfaceList(
     objects.add(objectKey);
     parsed.push(surface);
   }
-  return parsed;
+  return { surfaces: parsed, deletedIds };
 }
 
 function warning(id: string, message: string): WorkbenchLayoutState['activity'][number] {
@@ -316,21 +328,6 @@ function restoreSplit(raw: Record<string, unknown>, surfaceIds: Set<string>): Wo
   return { primarySurfaceId: primary, secondarySurfaceId: secondary };
 }
 
-function restoreSidecar(
-  raw: Record<string, unknown>,
-  legacySchema: boolean,
-  surfaces: WorkspaceSurfaceDescriptor[],
-  options: RestoreWorkbenchOptions,
-): WorkspaceSurfaceDescriptor | null {
-  if (legacySchema) return null;
-  const sidecar = parseSurface(raw.sidecar, false);
-  if (sidecar === null || options.isOwnerRefAvailable?.(sidecar) === false) return null;
-  const duplicatesOpenSurface = surfaces.some(
-    (surface) => surface.id === sidecar.id || objectIdentity(surface) === objectIdentity(sidecar),
-  );
-  return duplicatesOpenSurface ? null : sidecar;
-}
-
 function restorePinnedSurfaceIds(
   raw: Record<string, unknown>,
   legacySchema: boolean,
@@ -348,18 +345,24 @@ interface RestoreDamageInput {
   requestedActive: string | null;
   activeSurfaceId: string | null;
   split: WorkbenchLayoutState['split'];
-  sidecar: WorkspaceSurfaceDescriptor | null;
   pinnedSurfaceIds: string[];
+  /** Tabs of deleted destinations were dropped on purpose; references to them are not damage. */
+  deletedIds: Set<string>;
 }
 
 function hasRestoreDamage(input: RestoreDamageInput): boolean {
-  const rawPinnedCount = Array.isArray(input.raw.pinnedSurfaceIds) ? input.raw.pinnedSurfaceIds.length : 0;
+  const live = (id: unknown) => !(typeof id === 'string' && input.deletedIds.has(id));
+  const rawPinnedCount = Array.isArray(input.raw.pinnedSurfaceIds) ? input.raw.pinnedSurfaceIds.filter(live).length : 0;
+  const rawSplit = asRecord(input.raw.split);
+  const splitLostLiveSurface =
+    rawSplit !== null && live(rawSplit.primarySurfaceId) && live(rawSplit.secondarySurfaceId) && input.split === null;
   return (
     input.legacySchema ||
-    input.rawSurfaceCount !== input.surfaces.length ||
-    (input.requestedActive !== null && input.requestedActive !== input.activeSurfaceId) ||
-    (asRecord(input.raw.split) !== null && input.split === null) ||
-    (!input.legacySchema && input.raw.sidecar !== null && input.sidecar === null) ||
+    input.rawSurfaceCount - input.deletedIds.size !== input.surfaces.length ||
+    (input.requestedActive !== null &&
+      live(input.requestedActive) &&
+      input.requestedActive !== input.activeSurfaceId) ||
+    splitLostLiveSurface ||
     rawPinnedCount !== input.pinnedSurfaceIds.length
   );
 }
@@ -371,15 +374,14 @@ export function restoreWorkbenchState(value: unknown, options: RestoreWorkbenchO
     return failedRestore();
   }
 
+  const { surfaces, deletedIds } = parseSurfaceList(raw.surfaces, legacySchema, options);
   const rawSurfaceCount = Array.isArray(raw.surfaces) ? raw.surfaces.length : 0;
-  const surfaces = parseSurfaceList(raw.surfaces, legacySchema, options);
   const surfaceIds = new Set(surfaces.map((surface) => surface.id));
   const { activeSurfaceId, requestedActive } = restoreActiveSurface(raw, surfaces);
   const split = restoreSplit(raw, surfaceIds);
-  const sidecar = restoreSidecar(raw, legacySchema, surfaces, options);
-  const recentlyClosed = parseSurfaceList(raw.recentlyClosed, legacySchema, options).filter(
-    (surface) =>
-      !surfaceIds.has(surface.id) && (sidecar === null || objectIdentity(surface) !== objectIdentity(sidecar)),
+  // A stored sidecar (retired 2026-12) is dropped quietly; it was never a tab the user arranged.
+  const recentlyClosed = parseSurfaceList(raw.recentlyClosed, legacySchema, options).surfaces.filter(
+    (surface) => !surfaceIds.has(surface.id),
   );
   const pinnedSurfaceIds = restorePinnedSurfaceIds(raw, legacySchema, surfaceIds);
   const hadRestoreDamage = hasRestoreDamage({
@@ -390,8 +392,8 @@ export function restoreWorkbenchState(value: unknown, options: RestoreWorkbenchO
     requestedActive,
     activeSurfaceId,
     split,
-    sidecar,
     pinnedSurfaceIds,
+    deletedIds,
   });
 
   const restored = retainPreviewSlot({
@@ -402,7 +404,6 @@ export function restoreWorkbenchState(value: unknown, options: RestoreWorkbenchO
     pinnedSurfaceIds,
     activeSurfaceId,
     split,
-    sidecar,
     recentlyClosed,
     activity: hadRestoreDamage
       ? [warning('restore-warning:filtered', '部分布局引用已失效，已跳过并保留其余工作。')]

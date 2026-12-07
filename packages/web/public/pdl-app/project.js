@@ -2,6 +2,46 @@
 'use strict';
 const projectFiles = {};
 const projectWorks = {};
+function memorySourceContainer(from) {
+  return (from && trigChain(from).lc) || navFocusC();
+}
+function memoryDestination(from) {
+  const entry = pdlPageDecl('memory'),
+    opening = entry && pdlOpenOf(entry, from),
+    region = opening && REGION_TABS[opening.target] ? opening.target : null,
+    key = region && ENGINE_PARTS.rtPageKey(region, entry);
+  return {
+    entry: entry,
+    region: region,
+    key: key,
+    sk: region
+      ? navTabKey(region, key)
+      : opening && opening.target !== ctPages()
+        ? opening.target
+        : memorySourceContainer(from),
+  };
+}
+// Browsing changes end the detail selection after the native leave check commits.
+function memoryBrowseAt(sk, then) {
+  function browse() {
+    NAV.fwd[sk] = [];
+    return chatAction('memoryBrowse').then(function (result) {
+      return result !== false && then ? then() : result;
+    });
+  }
+  if (navArg('detail', sk)) {
+    const base = navStack(sk)[0],
+      args = Object.assign({}, base.a);
+    delete args.detail;
+    return navSwitchC(sk, base.f, args, browse);
+  }
+  return browse();
+}
+function memoryForgetBack(sk) {
+  navStale();
+  navBack(sk);
+  NAV.fwd[sk] = [];
+}
 function projectData(owner) {
   const project = chatDataSnapshot.project;
   return project && project[owner];
@@ -1620,6 +1660,34 @@ function bindProject() {
     return projectTeam().cafeWsTeam;
   };
   const git = VM.git;
+  const gitFold = A.fold;
+  A.fold = function (d, el) {
+    const result = gitFold(d, el);
+    if (
+      d.f === 'row' &&
+      ['staged', 'unstaged', 'untracked'].some(function (label) {
+        return d.l === tc('wsCode.git.listId', label);
+      }) &&
+      rowOpen(d.l, d.k)
+    ) {
+      const model = workbenchModels().git;
+      if (
+        model.groups.some(function (group) {
+          return (
+            d.l === tc('wsCode.git.listId', group.label) &&
+            group.items.some(function (row) {
+              return row.path === d.k;
+            })
+          );
+        })
+      )
+        return chatAction('gitDiff', { path: d.k });
+    }
+    return result;
+  };
+  A.gitDiff = function (d) {
+    return chatAction('gitDiff', d);
+  };
   VM.git = function () {
     const model = git();
     return model
@@ -1637,7 +1705,13 @@ function bindProject() {
   const memory = VM.cafeMemory;
   VM.cafeMemory = function () {
     const model = memory();
-    return model ? Object.assign({}, model, navArg('detail') ? { all: null } : { detail: null }) : null;
+    return model
+      ? Object.assign(
+          {},
+          model,
+          navArg('detail') ? (model.detail || model.sdoc ? { all: null } : {}) : { detail: null, sdoc: null },
+        )
+      : null;
   };
   SET_AFTER['wc.wt'] = function (v) {
     S.ws.dir = '';
@@ -1785,14 +1859,35 @@ function bindProject() {
   SET_AFTER['wc.qMode'] = function () {
     return chatAction('fileSearch', { q: S.ws.q });
   };
+  let memoryNavigationRequest = null;
+  NAV_RESET.push(function (options) {
+    if (options.popupsOnly) return;
+    const target = memoryDestination(),
+      sk = target.region && rtCur(target.region) !== target.key ? null : target.sk,
+      selected = sk && (target.region || navRouteOf(navTop(sk)) === 'memory') && navArg('detail', sk),
+      raw = projectData('memory');
+    if (!selected || !raw) {
+      memoryNavigationRequest = null;
+      return;
+    }
+    const request = sk + '|' + navTop(sk).id + '|' + JSON.stringify(selected);
+    if (memorySelectionMatches(raw, selected)) {
+      if (selected.family === 'document' && !selected.collection) selected.collection = raw.document.collection;
+      memoryNavigationRequest = request;
+      return;
+    }
+    if (request === memoryNavigationRequest) return;
+    memoryNavigationRequest = request;
+    chatAction('memoryOpen', selected);
+  });
   ['cs.m.cat', 'cs.m.view', 'cs.m.limits.{family}'].forEach(function (path) {
     SET_AFTER[path] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   ['win', 'lib', 'rel.{v}', 'brakeRange', 'brakeWord', 'brakeSel', 'type', 'depth', 'limit'].forEach(function (key) {
     SET_AFTER['cs.m.' + key] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   SET_AFTER['cs.m.docLimits.{id}'] = function (_, d) {
@@ -1814,10 +1909,17 @@ function bindProject() {
   // arriving with a query (the chat find's 记忆 handoff) runs the memory search
   SET_AFTER['cs.m.searched'] = function (v) {
     CS.m.q = v;
-    return chatAction('memorySearch', { q: v });
+    if (!v.trim()) return;
+    return memoryBrowseAt(memoryDestination().sk, function () {
+      return chatAction('memorySearch', { q: v });
+    });
   };
-  FORMS.cafeMemQ = function () {
-    return chatAction('memorySearch', { q: CS.m.q });
+  FORMS.cafeMemQ = function (form) {
+    const q = CS.m.q;
+    if (!q.trim()) return;
+    return memoryBrowseAt(memorySourceContainer(form), function () {
+      return chatAction('memorySearch', { q: q });
+    });
   };
   INPUTS.cafeMemLimit = function (e) {
     const count = Number(e.target.value);
@@ -1826,7 +1928,7 @@ function bindProject() {
       return;
     }
     CS.m.limit = count;
-    return chatAction('memoryBrowse');
+    return memoryBrowseAt(memorySourceContainer(e.target));
   };
 
   A.semanticService = function (d) {
@@ -1915,7 +2017,7 @@ function bindProject() {
   };
   ['taste', 'profile', 'person', 'entity', 'event'].forEach(function (key) {
     SET_AFTER['cs.m.limits.' + key] = function () {
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(ACT_FROM));
     };
   });
   INPUTS.wcQ = function (e) {
@@ -2128,20 +2230,32 @@ function bindProject() {
     return A.msgJump({ t: ref.threadId, mid: ref.messageId });
   };
   A.memOpen = function (d) {
-    const sk = navFocusC();
+    // Capture the source before the owner read: ACT_FROM is cleared after dispatch.
+    const from = ACT_FROM,
+      target = memoryDestination(from),
+      region = target.region,
+      key = region && ENGINE_PARTS.rtPage(region, target.entry),
+      sk = target.sk;
     return chatAction('memoryOpen', d).then(function (result) {
       if (result !== false && d.family === 'document' && projectMemory().memoryRecallSources.length > 1)
         return A.menu(
           { menu: 'recallSources', anchor: CS.m.recallAnchor, sources: projectMemory().memoryRecallSources },
-          ACT_FROM,
+          from,
         );
-      if (result !== false)
-        navOpen({
-          f: 'memory',
-          a: { detail: { id: d.id, family: d.family } },
-          into: sk,
-          push: true,
-        });
+      if (result !== false) {
+        if (region) rtOpen(region, key, { from: from });
+        navOpen(
+          {
+            f: 'memory',
+            a: {
+              detail: Object.assign({ id: d.id, family: d.family }, d.collection ? { collection: d.collection } : {}),
+            },
+            into: sk,
+            push: true,
+          },
+          from,
+        );
+      }
     });
   };
   A.recallSource = function (d) {
@@ -2247,14 +2361,14 @@ function bindProject() {
   });
   A.personForget = function (d) {
     if (d.confirmed === true) return chatPort.action('personForget', d);
+    const sk = memorySourceContainer(ACT_FROM);
     dialog({
       kind: 'memoryForget',
       args: { person: true },
       on: async function () {
         if (!ticked('dlg-ck')) throw new Error(tc('chat.notifications.requireAcknowledgment'));
-        await A.personForget(Object.assign({}, d, { confirmed: true }));
-        navStale();
-        navBack(navFocusC());
+        if ((await A.personForget(Object.assign({}, d, { confirmed: true }))) === false) return false;
+        memoryForgetBack(sk);
       },
     });
   };
@@ -2262,18 +2376,21 @@ function bindProject() {
     const widget = (reviewsModels().widgetWorks || []).find(function (row) {
       return row.id === (d.id || d.k);
     });
-    if (widget) {
+    return chatAction('workOpen', d).then(function (result) {
+      if (result === false) return result;
+      // The owner may resolve a fixed chat reference that is absent from the current catalogue.
+      const opened = result && result.kind === 'widget' ? result : widget;
+      if (!opened) return result;
       let key = Object.keys(projectWorks).find(function (k) {
-        return projectWorks[k] === widget.id;
+        return projectWorks[k] === opened.id;
       });
       if (!key) key = 'work:' + Object.keys(projectWorks).length;
-      projectWorks[key] = widget.id;
-      PANEL_VIEWS[key] = [widget.title, 'code', '', 'work', widget.id];
-      return chatAction('workOpen', { id: widget.id }).then(function (result) {
-        if (result !== false) rtOpen('panel', key);
-      });
-    }
-    return chatAction('workOpen', d);
+      projectWorks[key] = opened.id;
+      PANEL_VIEWS[key] = [opened.title, 'code', '', 'work', opened.id];
+      rtOpen('panel', key);
+      render(true);
+      return result;
+    });
   };
   PANELS.work = function () {
     return pdlView('page.work');
@@ -2352,13 +2469,13 @@ function bindProject() {
     }
     if (e.target.id === 'mem-src' || e.target.id === 'mem-who') {
       CS.m[e.target.id === 'mem-src' ? 'src' : 'who'] = e.target.value;
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(e.target));
     }
     if (e.target.id.indexOf('cand-') === 0)
       return chatAction('memoryLibraryTarget', { id: e.target.id.slice(5), v: e.target.value });
     if (e.target.id === 'mem-type' || e.target.id === 'mem-depth') {
       CS.m[e.target.id.slice(4)] = e.target.value;
-      return chatAction('memoryBrowse');
+      return memoryBrowseAt(memorySourceContainer(e.target));
     }
     if (CS.modal && CS.modal.kind === 'lib' && libraryFields[e.target.id]) {
       const value = e.target.value;
@@ -2504,15 +2621,20 @@ function bindProject() {
       dd = S.dialog;
       return;
     }
-    if (d.op === 'forget')
+    if (d.op === 'forget') {
+      const sk = memorySourceContainer(ACT_FROM);
       return dialog({
         kind: 'memoryForget',
         args: { person: false },
         on: function () {
           if (!ticked('dlg-ck')) throw new Error(tc('common.required'));
-          return chatAction('cafeMemAct', d);
+          return chatAction('cafeMemAct', d).then(function (result) {
+            if (result === false) return false;
+            memoryForgetBack(sk);
+          });
         },
       });
+    }
     return chatAction('cafeMemAct', d).then(function (result) {
       const edit = projectMemory().memoryEdit;
       if (result === false || !edit) return;

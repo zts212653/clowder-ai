@@ -4895,6 +4895,7 @@
     "voiceMode": "Voice mode"
   },
   "wsReplay": {
+    "partial": "Some supplemental records could not be loaded. This replay may be incomplete.",
     "controls": {
       "playLabel": {
         "true": "Pause replay"

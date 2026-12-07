@@ -46,6 +46,14 @@ jobs:
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
       - run: pnpm --filter @cat-cafe/api build
+      - name: Workspace local-owner access and desktop forwarding
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import tsx --import ./test/helpers/setup-cat-registry.js
+          --test --test-concurrency=1 --test-timeout=60000
+          test/workspace-owner-gate.test.js test/workspace-owner-journey.test.js
+          test/local-media-file-actions.test.ts test/workspace-file-source-resolution.test.ts
       - name: Handled mention history with native Windows Redis
         shell: pwsh
         run: |

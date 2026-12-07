@@ -67,7 +67,6 @@ function attentionAfterAction(
       action.type === 'open-artifact-with-return' &&
       current.layout.activeSurfaceId === sourceId &&
       action.returnSurface.id === sourceId &&
-      layout.sidecar?.id === sourceId &&
       layout.activeSurfaceId === action.artifact.id
     ) {
       return retainMainAreaAttention(layout, layout.activeSurfaceId);
@@ -89,7 +88,7 @@ function attentionAfterAction(
 }
 
 function hostedSurfaceIds(layout: WorkbenchLayoutState): Set<string> {
-  return new Set([...layout.surfaces.map((surface) => surface.id), ...(layout.sidecar ? [layout.sidecar.id] : [])]);
+  return new Set(layout.surfaces.map((surface) => surface.id));
 }
 
 function detachedAnySurface(before: WorkbenchLayoutState, after: WorkbenchLayoutState): boolean {

@@ -284,7 +284,7 @@ ENGINE_PARTS.back=function(d){return '<button type="button" class="inline-flex i
 Object.assign(PV_DRAW,{
   control:function(c,sc,root){return v2Controls(c,sc,root);},
   state:function(kind,o){return '<div class="rounded-lg bg-[var(--console-card-bg)] p-4 text-sm text-cafe-muted" role="status">'+h(o.text||kind)+'</div>';},
-  load:function(b,st,sc,root){return '<div class="p-4 text-sm text-cafe-muted" role="status">'+pvText(st==='error'?b.error:b.loading,sc,root)+v2Controls(b.retry&&pvOk(b.retry.when,sc,root)?{type:'component',use:'v2Action',props:{label:'t:common.retry',act:b.retry.act,args:b.retry.args}}:[],sc,root)+'</div>';},
+  load:function(b,st,sc,root){return '<div class="p-4 text-sm text-cafe-muted" role="status">'+pvText(st==='error'?b.error:st==='empty'?b.empty:b.loading,sc,root)+v2Controls(b.retry&&pvOk(b.retry.when,sc,root)?{type:'component',use:'v2Action',props:{label:'t:common.retry',act:b.retry.act,args:b.retry.args}}:[],sc,root)+'</div>';},
   viewLoad:function(v,st,r){return PV_DRAW.load(v,st,r,r);},
   toc:function(draw){const prev=PV.anchors;PV.anchors=[];try{return draw().split(PV_TOC).join(PV.anchors.map(function(a){return PDL_COMPONENTS.v2Action({label:a.label,link:true,act:'anchorScroll',args:{id:a.id}},{},{});}).join(''));}finally{PV.anchors=prev;}}
 });

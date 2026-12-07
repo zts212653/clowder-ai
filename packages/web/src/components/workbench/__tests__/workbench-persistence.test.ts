@@ -203,7 +203,34 @@ describe('Workbench persistence boundary', () => {
     writeWorkbenchState(storage, layout);
 
     expect(storage.writes).toEqual([WORKBENCH_STORAGE_KEY]);
-    expect(JSON.parse(storage.getItem(WORKBENCH_STORAGE_KEY) ?? 'null')).toEqual({ ...layout, activity: [] });
+    expect(JSON.parse(storage.getItem(WORKBENCH_STORAGE_KEY) ?? 'null')).toEqual({
+      ...layout,
+      sidecar: null,
+      activity: [],
+    });
+  });
+
+  // Clients from before 2026-12 require `sidecar` and `capabilities.sidecar: true` on every stored tab and
+  // drop tabs without it. Writing that shape keeps a rollback from emptying the layout; the model never sees it.
+  it('writes the pre-retirement sidecar shape so a rolled-back client keeps every tab', () => {
+    const storage = new MemoryStorage();
+    const open = createFileSurface({ worktreeId: 'worktree-a', path: 'docs/open.md' });
+    const closed = createFileSurface({ worktreeId: 'worktree-b', path: 'docs/closed.md' });
+    const layout: WorkbenchLayoutState = { ...createInitialWorkbenchState([open]), recentlyClosed: [closed] };
+
+    writeWorkbenchState(storage, layout);
+
+    const stored = JSON.parse(storage.getItem(WORKBENCH_STORAGE_KEY) ?? 'null');
+    expect(stored.sidecar).toBeNull();
+    for (const descriptor of [...stored.surfaces, ...stored.recentlyClosed]) {
+      expect(descriptor.capabilities).toMatchObject({ sidecar: true, pin: true });
+    }
+    expect(layout.surfaces[0]?.capabilities).not.toHaveProperty('sidecar');
+    const reloaded = loadWorkbenchState({ storage }).layout;
+    expect(reloaded.surfaces).toEqual([open]);
+    expect(reloaded.recentlyClosed).toEqual([closed]);
+    expect(reloaded).not.toHaveProperty('sidecar');
+    expect(reloaded.activity).toEqual([]);
   });
 
   it('does not restore transient activity written by an older client', () => {
