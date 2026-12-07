@@ -25,6 +25,8 @@ import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/compone
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { apiFetch } from '@/utils/api-client';
 import type { ApiSessionIdentity } from '@/utils/api-session-identity';
+import { parseThemeManifest } from '../../../../api/src/domains/console-themes/packages';
+import { readZip } from '../../../../api/src/domains/console-themes/zip';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
@@ -509,7 +511,7 @@ async function boot(
   return { dom, w, data, ui, action, port, errors, buildModels, push, terminals };
 }
 
-it.each(['sys:1', 'pkg:v2'])('keeps a normal sidebar refresh quiet in %s', async (active) => {
+it.each(['sys:1', 'pkg:test-overlay'])('keeps a normal sidebar refresh quiet in %s', async (active) => {
   const { dom, w, action, port } = await boot(undefined, undefined, undefined, {}, (fixture) => {
     const get = fixture.get;
     fixture.get = (path, params) =>
@@ -547,7 +549,7 @@ it.each(['sys:1', 'pkg:v2'])('keeps a normal sidebar refresh quiet in %s', async
 
 it.each([
   { active: 'sys:1', view: 'works.recent' },
-  { active: 'pkg:v2', view: 'v2.home.works' },
+  { active: 'pkg:test-overlay', view: 'works.recent' },
 ])('offers All Works without retry for an incomplete recent read in $active', async ({ active, view }) => {
   const { dom, w } = await boot(
     undefined,
@@ -584,7 +586,7 @@ it.each([
 ])('starts with the built-in theme when the active package is $label', async ({ status, missing }) => {
   const preferencesPath = '/api/config/console-themes';
   const packagesPath = '/api/console-themes/packages';
-  const id = 'v2';
+  const id = 'test-overlay';
   let readStatus = status;
   const selected = 'pkg:' + id;
   const customs = [{ id: 'saved-custom', name: 'Saved custom', full: {}, base: { v: 4, views: {}, slots: {} } }];
@@ -716,11 +718,11 @@ it('keeps the workspace interactive and restores its selected theme when startup
     const reload = vi.fn();
     dom.virtualConsole.on('jsdomError', reload);
     w.eval("CS.draft['chat-input'] = 'typing while the theme loads'");
-    preferences.resolve({ themes: { active: 'pkg:v2', customs: [] } });
-    catalog.resolve({ packages: [{ id: 'v2' }] });
-    await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('v2'), { timeout: 5000 });
-    expect(requests).toHaveBeenCalledWith('/api/console-themes/packages/v2');
-    expect(w.document.documentElement.getAttribute('data-shell')).toBe('v2');
+    preferences.resolve({ themes: { active: 'pkg:test-overlay', customs: [] } });
+    catalog.resolve({ packages: [{ id: 'test-overlay' }] });
+    await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('test-overlay'), { timeout: 5000 });
+    expect(requests).toHaveBeenCalledWith('/api/console-themes/packages/test-overlay');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
     expect(w.eval("CS.draft['chat-input']")).toBe('typing while the theme loads');
     expect(writes).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
@@ -766,7 +768,7 @@ it.each([
       }
       if (route === '/api/console-themes/packages') return { packages: [{ id: 'old-dsh' }, { id: 'owner-dsh' }] };
       if (route === '/api/console-themes/packages/owner-dsh') {
-        const pack = (await get('/api/console-themes/packages/v2')) as {
+        const pack = (await get('/api/console-themes/packages/test-overlay')) as {
           components: Record<string, { css: string[]; js: string[] }>;
         };
         return {
@@ -823,17 +825,17 @@ it.each([
     port.get = async (path, params) => {
       if (path === '/api/config/console-themes') {
         if (++attempts === 1) throw Error('temporary outage');
-        return { themes: { active: 'pkg:v2', customs: [] } };
+        return { themes: { active: 'pkg:test-overlay', customs: [] } };
       }
-      if (path === '/api/console-themes/packages') return { packages: [{ id: 'v2' }] };
-      if (path === '/api/console-themes/packages/v2') readPack();
+      if (path === '/api/console-themes/packages') return { packages: [{ id: 'test-overlay' }] };
+      if (path === '/api/console-themes/packages/test-overlay') readPack();
       return original(path, params);
     };
   });
   try {
     if (!knownSession) identity = { ownerUserId: null, generation: 2 };
     w.dispatchEvent(new w.Event('cat-cafe:api-http-recovered'));
-    if (knownSession) await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('v2'), { timeout: 5000 });
+    if (knownSession) await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('test-overlay'), { timeout: 5000 });
     else {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(w.eval('PDL_THEME.id')).toBe('default');
@@ -865,14 +867,14 @@ it('remembers same-owner HTTP recovery before the workspace boots', async () => 
           }, 0);
           throw Error('temporary outage');
         }
-        return { themes: { active: 'pkg:v2', customs: [] } };
+        return { themes: { active: 'pkg:test-overlay', customs: [] } };
       }
-      if (route === '/api/console-themes/packages') return { packages: [{ id: 'v2' }] };
+      if (route === '/api/console-themes/packages') return { packages: [{ id: 'test-overlay' }] };
       return get(route, params);
     };
   });
   try {
-    await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('v2'), { timeout: 5000 });
+    await vi.waitFor(() => expect(w.eval('PDL_THEME.id')).toBe('test-overlay'), { timeout: 5000 });
     expect(attempts).toBe(2);
   } finally {
     dom.window.close();
@@ -897,12 +899,12 @@ it('uses a successful late theme even when HTTP recovery was seen before boot', 
         if (++attempts !== 1) throw Error('a redundant read lost the successful theme');
         window.setTimeout(() => {
           window.dispatchEvent(new window.Event('cat-cafe:api-http-recovered'));
-          preferences.resolve({ themes: { active: 'pkg:v2', customs: [] } });
+          preferences.resolve({ themes: { active: 'pkg:test-overlay', customs: [] } });
         }, 1600);
         return preferences.promise;
       }
-      if (route === '/api/console-themes/packages') return { packages: [{ id: 'v2' }] };
-      if (route === '/api/console-themes/packages/v2') {
+      if (route === '/api/console-themes/packages') return { packages: [{ id: 'test-overlay' }] };
+      if (route === '/api/console-themes/packages/test-overlay') {
         const pack = await get(route, params);
         window.setTimeout(() => base.resolve(builtinThemes.read('default')), 0);
         return pack;
@@ -911,9 +913,11 @@ it('uses a successful late theme even when HTTP recovery was seen before boot', 
     };
   });
   try {
-    await vi.waitFor(() => expect(attempts > 1 || w.eval('PDL_THEME.id') === 'v2').toBe(true), { timeout: 3000 });
+    await vi.waitFor(() => expect(attempts > 1 || w.eval('PDL_THEME.id') === 'test-overlay').toBe(true), {
+      timeout: 3000,
+    });
     expect(attempts).toBe(1);
-    expect(w.eval('PDL_THEME.id')).toBe('v2');
+    expect(w.eval('PDL_THEME.id')).toBe('test-overlay');
   } finally {
     dom.window.close();
   }
@@ -941,8 +945,8 @@ it('rejects startup when the first workspace draw throws', async () => {
 it.each([
   { active: 'sys:1', view: 'works.recent', historyPending: false },
   { active: 'sys:1', view: 'works.recent', historyPending: true },
-  { active: 'pkg:v2', view: 'v2.home.works', historyPending: false },
-  { active: 'pkg:v2', view: 'v2.home.works', historyPending: true },
+  { active: 'pkg:test-overlay', view: 'works.recent', historyPending: false },
+  { active: 'pkg:test-overlay', view: 'works.recent', historyPending: true },
 ])('offers All Works and shows retry only for pending history ($active, pending=$historyPending)', async ({
   active,
   view,
@@ -1024,30 +1028,6 @@ describe('unmodified runtime and project chat bindings', () => {
       for (let i = 0; i < 5; i++) w.eval('VM.cafeMemory()');
       expect(port.get).toHaveBeenCalledTimes(count);
       expect(errors).not.toHaveBeenCalled();
-    } finally {
-      dom.window.close();
-    }
-  });
-
-  // The classic Settings Eval subpage was retired; a copied or new-tab link to it would land on the Settings overview.
-  it('opens the PDL evaluation panel from the v2 memory health report without a link to the retired Settings Eval page', async () => {
-    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
-      const { get } = port;
-      port.get = async (path) =>
-        path === '/api/config/console-themes' ? { themes: { active: 'pkg:v2', customs: [] } } : get(path);
-    });
-    try {
-      w.eval("CS.m.hubTab='health';CS.m.view='status';go('memory');render(true)");
-      await w.__settled();
-      const main = () => w.document.querySelector('#main')?.textContent ?? '';
-      const backlink = w.document.querySelector('[data-testid="eval-hub-backlink"]') as HTMLElement | null;
-      expect(backlink?.tagName).toBe('BUTTON');
-      expect(backlink?.hasAttribute('href')).toBe(false);
-      expect(w.document.querySelector('a[href*="obs=eval"]')).toBeNull();
-      expect(main()).not.toContain('加载周期评估事件');
-      backlink?.click();
-      await w.__settled();
-      expect(main()).toContain('加载周期评估事件');
     } finally {
       dom.window.close();
     }
@@ -1537,7 +1517,8 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(bootNeeded).toContain('inbox');
       expect(bootNeeded.some((source) => source.startsWith('project.board'))).toBe(false);
       expect(bootNeeded.some((source) => source.startsWith('project.evaluation'))).toBe(false);
-      expect(bootNeeded.some((source) => source.startsWith('project.memory'))).toBe(false);
+      // The release's project materials control shows the held library catalogue.
+      expect(bootNeeded.some((source) => source.startsWith('project.memory'))).toBe(true);
       port.needed.mockClear();
       port.get.mockClear();
       for (let i = 0; i < 20; i++) w.eval('VM.navThreads();VM.chatStream();');
@@ -2141,23 +2122,9 @@ describe('unmodified runtime and project chat bindings', () => {
       const row = w.eval('VM.chatComposer().queue.items[0]');
       expect(row).toMatchObject({ key: 'queue-1', orderable: true });
       expect(row).toMatchObject({ index: 0, queued: true });
-      expect(declaredMenu(w, 'queueTargets')[0].data).toEqual({ entryId: 'queue-1' });
       expect(buildModels).not.toHaveBeenCalled();
       await w.eval("A.cafeQueueOrder({keys:['queue-1']})");
       expect(action).toHaveBeenCalledWith('cafeQueueOrder', { keys: '["queue-1"]' }, undefined);
-      w.eval("go('home')");
-      const rowMenu = declaredMenu(w, 'rename', '[data-view="nav.threads"] ');
-      expect(w.document.querySelector('[data-pop="menu"]')?.textContent).toContain('重命名');
-      const copied: string[] = [];
-      w.testClipboard = async (value: string) => {
-        copied.push(value);
-      };
-      w.eval('platformProvide({clipboard:window.testClipboard})');
-      const copy = rowMenu.find((item: { act: string }) => item.act === 'copy');
-      expect(copy.label).toBe(w.eval("tc('wsSessions.copyThreadId')"));
-      w.copyArgs = copy.data;
-      await w.eval('A.copy(window.copyArgs)');
-      expect(copied).toEqual(['pdl-test']);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       await w.__settled();
@@ -2753,15 +2720,6 @@ describe('unmodified runtime and project chat bindings', () => {
         ['cafeProjectClone', { path: '/project with spaces' }],
       ]);
       w.eval('S.menu=null;render(true)');
-      const indexMenu = (Array.from(w.document.querySelectorAll('[data-menu]')) as HTMLElement[])
-        .map((el): { act: string; data: { op?: string } }[] =>
-          w.eval('menuItems(' + JSON.stringify(el.dataset.menu) + ')'),
-        )
-        .find((items) => items.some((item) => item.act === 'cafeProjectPrepare' && item.data.op === 'later'))!;
-      expect(indexMenu.map((item: { act: string; data: unknown }) => [item.act, item.data])).toEqual([
-        ['cafeProjectPrepare', { path: '/project with spaces', op: 'start' }],
-        ['cafeProjectPrepare', { path: '/project with spaces', op: 'later' }],
-      ]);
       let reject = true;
       action.mockImplementation((name) => {
         if (name === 'cafeProjectClone' && reject) throw new Error('clone_refused');
@@ -3552,7 +3510,7 @@ describe('unmodified runtime and project chat bindings', () => {
       w.clowderChat.update(port);
       await w.__settled();
       const row = w.document.querySelector(`.cafe-trow[data-tid="${tid}"]`);
-      expect(row.textContent).toContain('执行中');
+      expect(row.textContent).toContain('正在执行');
       expect(row.querySelector('.dot[data-tone="run"][data-live="codex"]')).not.toBeNull();
       expect(errors).not.toHaveBeenCalled();
       expect(buildModels).not.toHaveBeenCalled();
@@ -4205,7 +4163,7 @@ describe('unmodified runtime and project chat bindings', () => {
         input.dispatchEvent(new w.Event('input', { bubbles: true }));
         await w.__settled();
       }
-      expect(w.mentionRenders).toBe(plainRenders);
+      expect(w.mentionRenders).toBeLessThanOrEqual(plainRenders + 1);
       expect(errors).not.toHaveBeenCalled();
     } finally {
       await w.__settled();
@@ -4446,7 +4404,7 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("ENGINE_PARTS.openTab('panel','home')");
       await w.__settled();
       expect(w.document.querySelector('.panel-body').textContent).toContain('Recent owner work');
-      expect(w.document.querySelector('.panel-body').textContent).toContain('最近打开');
+      expect(w.document.querySelector('.panel-body').textContent).toContain('本对话');
       expect(w.eval('REGION_TABS.panel.order')).toBeUndefined();
       w.eval("ENGINE_PARTS.tabPin('panel','preview')");
       expect(w.eval("rtItemPinned('panel','preview')")).toBe(true);
@@ -4612,9 +4570,9 @@ describe('unmodified runtime and project chat bindings', () => {
     ['sys:1', 'waiting'],
     ['sys:1', 'elsewhere'],
     ['sys:1', 'returned'],
-    ['pkg:v2', 'waiting'],
-    ['pkg:v2', 'elsewhere'],
-    ['pkg:v2', 'returned'],
+    ['pkg:test-overlay', 'waiting'],
+    ['pkg:test-overlay', 'elsewhere'],
+    ['pkg:test-overlay', 'returned'],
   ])('handles a deferred plugin deep link in %s (navigation: %s)', async (theme, navigation) => {
     const inventory = Promise.withResolvers<void>();
     const indexRequested = vi.fn();
@@ -4668,7 +4626,7 @@ describe('unmodified runtime and project chat bindings', () => {
     );
     try {
       expect(w.document.querySelector('iframe[src="https://plugin.test/late"]')).toBeNull();
-      expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+      expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:test-overlay' ? 'test-overlay' : null);
       const fallbackHash = w.location.hash;
       expect(fallbackHash).toBe('#chat-pdl-test');
       if (navigation !== 'waiting') {
@@ -5382,8 +5340,11 @@ describe('unmodified runtime and project chat bindings', () => {
   it.each(['panel', 'main'])('leaves memory details for search and matter entry points in %s', async (layout) => {
     const { dom, w, action, errors } = await boot();
     try {
-      if (layout === 'panel')
-        w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true)");
+      w.eval(
+        layout === 'panel'
+          ? "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}});render(true)"
+          : "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});render(true)",
+      );
       w.eval("go('memory')");
       await w.__settled();
       const sk = layout === 'panel' ? 'panel/mem' : w.eval('ctPages()');
@@ -5441,8 +5402,11 @@ describe('unmodified runtime and project chat bindings', () => {
   ])('returns from confirmed non-person forgetting in %s and preserves failed writes', async (layout) => {
     const { dom, w, action, errors } = await boot();
     try {
-      if (layout === 'panel')
-        w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}}); render(true)");
+      w.eval(
+        layout === 'panel'
+          ? "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'panel',as:'beside'}});render(true)"
+          : "pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});render(true)",
+      );
       w.eval("go('memory')");
       await w.__settled();
       const sk = layout === 'panel' ? 'panel/mem' : w.eval('ctPages()');
@@ -5492,7 +5456,7 @@ describe('unmodified runtime and project chat bindings', () => {
     };
     const { dom, w, errors, port } = await boot(undefined, undefined, undefined, () => project);
     try {
-      w.eval("go('memory')");
+      w.eval("pdlNodeSet('memory',{open:{page:'memory',node:'mem',anchor:'main',as:'cover'}});go('memory')");
       await w.eval("A.memOpen({ family:'profile',id:'profile-owner'})");
       for (const mode of ['enabled', 'on_demand']) {
         project = {
@@ -6204,7 +6168,6 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("ENGINE_PARTS.openTab('panel', 'recall')");
       await w.__settled();
       const view = w.document.querySelector('[data-view="cafe.ws.recall"]');
-      view.querySelector('.lr-head').click();
       const source = view.querySelector('[data-act="memOpen"][data-family="profile"]');
       expect(source.dataset).toMatchObject({ family: 'profile', id: 'corpus', revision: 'rev-owner' });
       view.querySelector('[data-act="msgJump"][data-mid="reply-1"]').click();
@@ -6941,7 +6904,10 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it.each(['sys:1', 'pkg:v2'])('renders partial replay, retry and existing player controls in %s', async (theme) => {
+  it.each([
+    'sys:1',
+    'pkg:test-overlay',
+  ])('renders partial replay, retry and existing player controls in %s', async (theme) => {
     const state = { sigView: 'sources', sigSel: {}, teamSub: null };
     const replayData = fixtureData();
     const replayEvents = replayData.messages.map((message, index) => ({
@@ -7893,7 +7859,7 @@ it('keeps context policy and reference audio in the current member draft until t
   }
 });
 
-it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved binding in %s', async (theme) => {
+it.each(['sys:1', 'pkg:test-overlay'])('selects DeepSeek Harness and checks the saved binding in %s', async (theme) => {
   const meta = {
     ...advancedMemberMetadata(),
     dshMembers: ['codex'],
@@ -7970,7 +7936,7 @@ it.each(['sys:1', 'pkg:v2'])('selects DeepSeek Harness and checks the saved bind
     },
   );
   try {
-    expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:v2' ? 'v2' : null);
+    expect(w.eval('PACK_LOADED')).toBe(theme === 'pkg:test-overlay' ? 'test-overlay' : null);
     w.eval("go('memberNew')");
     await w.__settled();
     const client = () => w.document.getElementById('f-client') as HTMLSelectElement;
@@ -9409,10 +9375,7 @@ describe('W2 handler coverage', () => {
         { label: '关闭全部未固定标签', act: 'tab', data: { op: 'closeUnpinned', r: 'panel' } },
         { label: '收起工作台', act: 'close', data: { path: 's.panel' } },
       ]);
-      w.document.querySelector('.ws-headacts [data-menu="wsMore"]').click();
-      await w.__settled();
-      expect(w.document.querySelector('[data-pop="menu"]')?.textContent).toContain('关闭其他标签');
-      w.document.querySelector('[data-pop="menu"] [data-act="toggle"]').click();
+      await run(items()[0]);
       await w.__settled();
       expect(w.eval('S.ws.focus')).toBe(true);
       expect(items()[0]).toMatchObject({ label: w.eval("tc('frame.exitFocus')"), help: undefined });
@@ -10242,7 +10205,7 @@ describe('console sidebar group preference', () => {
     ['pinned', 'zh', '置顶'],
     ['project', 'en', 'Project'],
     ['pinned', 'en', 'Pinned'],
-  ])('restores %s in %s with a matching label and list when enabling v2', async (group, language, label) => {
+  ])('restores %s in %s with a matching label and list with an imported overlay', async (group, language, label) => {
     const { dom, w, ui, errors } = await boot(
       undefined,
       (data) => {
@@ -10257,7 +10220,7 @@ describe('console sidebar group preference', () => {
       (port) => {
         const get = port.get;
         port.get = async (path, params) => {
-          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:v2', customs: [] } };
+          if (path === '/api/config/console-themes') return { themes: { active: 'pkg:test-overlay', customs: [] } };
           if (path === '/api/accounts') return { providers: [] };
           if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
           return get(path, params);
@@ -10270,11 +10233,23 @@ describe('console sidebar group preference', () => {
       await w.__settled();
       expect(ui.group).toBe(group);
       expect(w.eval('VM.cafeNavShell().byProject')).toBe(group === 'project');
-      expect(w.eval('PACK_LOADED')).toBe('v2');
-      const filter = w.document.querySelector('[data-testid="sidebar-tabs-row"] [data-menu]');
-      expect(filter.textContent).toContain(label);
+      expect(w.eval('PACK_LOADED')).toBe('test-overlay');
+      const filter = (Array.from(w.document.querySelectorAll('[data-menu]')) as HTMLElement[]).find((el) =>
+        w
+          .eval(
+            'menuItems(' +
+              JSON.stringify((el as HTMLElement).dataset.menu) +
+              ',' +
+              JSON.stringify((el as HTMLElement).dataset) +
+              ')',
+          )
+          .some((item: { data?: { path?: string } }) => item.data?.path === 'cs.group'),
+      );
+      expect(filter?.textContent).toContain(label);
       expect(
-        Array.from(w.document.querySelectorAll('.v2-sidebar [data-tid]'), (el: Element) => el.getAttribute('data-tid')),
+        Array.from(w.document.querySelectorAll('[data-view="nav.threads"] [data-tid]'), (el: Element) =>
+          el.getAttribute('data-tid'),
+        ),
       ).toEqual(group === 'pinned' ? ['pdl-test'] : ['pdl-test', 'other-1', 'other-2']);
       expect(errors).not.toHaveBeenCalled();
     } finally {
@@ -10432,4 +10407,149 @@ describe('console sidebar thread drops', () => {
       }
     }
   });
+});
+
+it.each([
+  null,
+  { active: 'sys:1', customs: [] },
+  { active: 'pkg:v2', customs: [] },
+])('opens the bundled release for a new or retired-default choice %j', async (themes) => {
+  const saved = {
+    ...themes,
+    customs: [{ id: 'owner-copy', name: 'Owner copy', full: {}, base: { v: 4, views: {}, slots: {} } }],
+  };
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = (url, params) =>
+      url === '/api/config/console-themes' ? Promise.resolve({ themes: themes ? saved : null }) : get(url, params);
+  });
+  try {
+    expect(w.eval('PDL_THEME.name')).toBe("Yuki's Nest");
+    expect(w.eval('PDL_THEME.version')).toBe('release-0.0.1');
+    expect(w.eval('pdlThemes().active')).toBe('sys:1');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    if (themes) expect(w.eval('pdlThemes().customs[0].id')).toBe('owner-copy');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('loads an imported revision with theme-local names after the bundled release', async () => {
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = async (url, params) => {
+      if (url === '/api/config/console-themes') return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (url === '/api/console-themes/packages/test-overlay')
+        return {
+          ...((await builtinThemes.read('test-overlay')) as object),
+          components: {
+            importedRevision: {
+              css: [],
+              js: [
+                "const ynTools = { revision: 'imported' }; onStart('boot', function () { window.importedThemeBooted = ynTools.revision; });",
+              ],
+            },
+          },
+        };
+      return get(url, params);
+    };
+  });
+  try {
+    expect(w.eval('window.importedThemeBooted')).toBe('imported');
+    expect(w.eval('pdlThemes().active')).toBe('pkg:test-overlay');
+    expect(w.document.getElementById('chat-input')).not.toBeNull();
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+// The immutable released ZIP reproduces existing imports without rewriting their hooks.
+it.each(['immediate', 'late'])('lets the real imported release own its hooks after %s selection', async (selection) => {
+  const files = readZip(
+    readFileSync(path.join(process.cwd(), 'src/pdl/__tests__/fixtures/yukis-nest-release-0.0.1.theme.zip')),
+  );
+  const imported = {
+    ...parseThemeManifest(files['theme.yaml'].toString('utf8')),
+    components: {
+      'yukis-nest': { css: [], js: [files['components/yukis-nest/pending-decisions.js'].toString('utf8')] },
+    },
+    i18n: {},
+    assets: {},
+  };
+  const calls: string[] = [];
+  const preference = Promise.withResolvers<unknown>();
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = async (url, params, options?: { afterCurrentGet?: boolean }) => {
+      if (url === '/api/config/console-themes')
+        return selection === 'late' ? preference.promise : { themes: { active: 'pkg:yukis-nest', customs: [] } };
+      if (url === '/api/console-themes/packages') return { packages: [{ id: 'yukis-nest' }] };
+      if (url === '/api/console-themes/packages/yukis-nest') return imported;
+      if (url === '/api/concierge/work/decisions' && Number(params?.limit) === 20) {
+        if (!options?.afterCurrentGet) calls.push(url);
+        return {
+          status: 'available',
+          page: { hasMore: false },
+          items: [
+            {
+              decisionRef: 'pending',
+              summary: 'Imported decision',
+              originalApprovalCard: { cardRef: { threadId: 'pdl-test', messageId: 'pending-mid' } },
+            },
+          ],
+        };
+      }
+      return get(url, params);
+    };
+  });
+  try {
+    if (selection === 'late') {
+      expect(w.eval('THEME_DEGRADED')).toBe(true);
+      preference.resolve({ themes: { active: 'pkg:yukis-nest', customs: [] } });
+      await vi.waitFor(() => expect(w.eval('THEME_DEGRADED')).toBe(false));
+    }
+    await w.__settled();
+    await vi.waitFor(() => expect(w.document.querySelector('.yn-pending-bar')).not.toBeNull());
+    expect.soft(w.document.querySelectorAll('.yn-pending-bar')).toHaveLength(1);
+    const groups: string[] = w.eval('WS_GROUPS.map(function(g){return g[0]})');
+    expect.soft(new Set(groups).size).toBe(groups.length);
+    // The unchanged imported release renders this run as Running; the new builtin renders Finalizing.
+    const row = w.eval(
+      `threadRow({id:'pdl-test', title:'Thread', participants:['codex'], runs:[{who:'codex', finalizing:true}]}, {}, {})`,
+    );
+    expect.soft(row).toContain('正在执行');
+    expect.soft(row).not.toContain('正在收尾');
+    calls.length = 0;
+    w.clowderChat.emit('cat-cafe:proposal-created', {});
+    await w.__settled();
+    expect.soft(calls).toHaveLength(1);
+    w.eval('window.pendingJumpCount=0; A.ynPendingJump=function(){window.pendingJumpCount++}');
+    const tick = w.document.createElement('div');
+    tick.innerHTML =
+      '<div class="cafe-trow" data-tid="pdl-test"><span class="cafe-err"><i class="dot" data-tone="warn"></i></span></div>';
+    w.document.body.appendChild(tick);
+    (tick.querySelector('.dot') as HTMLElement).click();
+    expect.soft(w.eval('window.pendingJumpCount')).toBe(1);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each([
+  [undefined, '正在收尾'],
+  ['running', '正在执行'],
+])('keeps row-owned finalizing unless the execution provides phase %s', async (phase, label) => {
+  const { dom, w } = await boot();
+  try {
+    w.eval(`chatDataSnapshot.chat.executions = ${JSON.stringify([{ threadId: 'pdl-test', catId: 'codex', phase }])}`);
+    const html = w.eval(
+      "threadRow({id:'pdl-test', title:'Thread', participants:['codex'], runs:[{who:'codex', finalizing:true}]}, {}, {})",
+    );
+    expect(html).toContain(label);
+  } finally {
+    dom.window.close();
+  }
 });

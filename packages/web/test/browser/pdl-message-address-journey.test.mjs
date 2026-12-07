@@ -44,9 +44,7 @@ test(
     try {
       const themes = themeRoots(env.distDirPath, path.join(web, 'public/pdl/themes'));
       const packages = await listPackages(themes);
-      const themeData = new Map(
-        await Promise.all(['default', 'v2'].map(async (id) => [id, await readPackage(themes, id)])),
-      );
+      const themeData = new Map(await Promise.all(['default'].map(async (id) => [id, await readPackage(themes, id)])));
       // Cold Next compilation and source hydration can take longer than the jump itself.
       await waitForPage(`${origin}/thread/${CURRENT_THREAD}`, server, output, { timeoutMs: 600_000 });
       const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
@@ -79,7 +77,7 @@ test(
                 });
               }
               if (url.pathname === '/api/config/console-themes') {
-                return route.fulfill({ headers, json: { themes: { active: 'pkg:v2', customs: [] } } });
+                return route.fulfill({ headers, json: { themes: { active: 'sys:1', customs: [] } } });
               }
               if (url.pathname === '/api/console-themes/packages')
                 return route.fulfill({ headers, json: { packages } });
