@@ -301,6 +301,149 @@ describe('OpenCodeAgentService', () => {
     assert.strictEqual(toolMsg.toolName, 'bash');
   });
 
+  test('appends local image path hints for attached images', async () => {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'opencode-image-hint-'));
+    const imagePath = join(uploadDir, 'shot.png');
+    writeFileSync(imagePath, 'not-a-real-png');
+
+    const proc = createMockProcess();
+    const spawnFn = mock.fn(() => proc);
+    const service = new OpenCodeAgentService({ catId: 'opencode', spawnFn, model: 'claude-haiku-4-5' });
+    const promise = collect(
+      service.invoke('Look at this', {
+        contentBlocks: [{ type: 'image', url: '/uploads/shot.png' }],
+        uploadDir,
+      }),
+    );
+    emitOpenCodeEvents(proc, [STEP_START, TEXT_RESPONSE, STEP_FINISH]);
+    await promise;
+
+    const args = spawnFn.mock.calls[0].arguments[1];
+    const submittedPrompt = args.at(-1);
+    assert.ok(
+      submittedPrompt.includes(`[Local image path: ${imagePath}]`),
+      'attached image must be referenced by an absolute local path',
+    );
+  });
+
+  test('does not add image hints when no image is attached', async () => {
+    const proc = createMockProcess();
+    const spawnFn = mock.fn(() => proc);
+    const service = new OpenCodeAgentService({ catId: 'opencode', spawnFn, model: 'claude-haiku-4-5' });
+    const promise = collect(service.invoke('No image here'));
+    emitOpenCodeEvents(proc, [STEP_START, TEXT_RESPONSE, STEP_FINISH]);
+    await promise;
+
+    const args = spawnFn.mock.calls[0].arguments[1];
+    assert.equal(args.at(-1).includes('[Local image path:'), false);
+  });
+
+  test('resolves HMR image references through the verified ledger', async () => {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'opencode-hmr-hint-'));
+    const blobPath = join(uploadDir, 'verified.png');
+    writeFileSync(blobPath, 'not-a-real-png');
+    const hmrId = `hmr_${'a'.repeat(32)}`;
+    const proc = createMockProcess();
+    const spawnFn = mock.fn(() => proc);
+    const service = new OpenCodeAgentService({ catId: 'opencode', spawnFn, model: 'claude-haiku-4-5' });
+    const resolved = [];
+    const promise = collect(
+      service.invoke('Look at this', {
+        contentBlocks: [{ type: 'image', url: `hmr:${hmrId}` }],
+        uploadDir,
+        resolveTrustedImagePath: async (id) => {
+          resolved.push(id);
+          return blobPath;
+        },
+      }),
+    );
+    emitOpenCodeEvents(proc, [STEP_START, TEXT_RESPONSE, STEP_FINISH]);
+    await promise;
+
+    assert.deepEqual(resolved, [hmrId]);
+    const submittedPrompt = spawnFn.mock.calls[0].arguments[1].at(-1);
+    assert.ok(submittedPrompt.includes(`[Local image path: ${blobPath}]`));
+  });
+
+  test('fails closed without leaking the private ledger path when a registered blob is missing', async () => {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'opencode-hmr-missing-'));
+    const hmrId = `hmr_${'b'.repeat(32)}`;
+    const privateBlob = join(uploadDir, 'media-ledger', 'blobs', `${hmrId}.png`);
+    const spawnFn = mock.fn(() => createMockProcess());
+    const service = new OpenCodeAgentService({ catId: 'opencode', spawnFn, model: 'claude-haiku-4-5' });
+    const missing = Object.assign(new Error(`ENOENT: no such file or directory, open '${privateBlob}'`), {
+      code: 'ENOENT',
+    });
+
+    await assert.rejects(
+      collect(
+        service.invoke('Look at this', {
+          contentBlocks: [{ type: 'image', url: `hmr:${hmrId}` }],
+          uploadDir,
+          resolveTrustedImagePath: async () => {
+            throw missing;
+          },
+        }),
+      ),
+      (thrown) => {
+        assert.equal(thrown.message, 'image_attachment_unavailable');
+        assert.equal(thrown.message.includes('media-ledger'), false);
+        assert.equal(thrown.message.includes(hmrId), false);
+        return true;
+      },
+    );
+    assert.equal(spawnFn.mock.calls.length, 0, 'no provider launch without verified image bytes');
+  });
+
+  test('fails closed when the ledger reports bytes changed after registration', async () => {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'opencode-hmr-tampered-'));
+    const hmrId = `hmr_${'c'.repeat(32)}`;
+    const spawnFn = mock.fn(() => createMockProcess());
+    const service = new OpenCodeAgentService({ catId: 'opencode', spawnFn, model: 'claude-haiku-4-5' });
+
+    await assert.rejects(
+      collect(
+        service.invoke('Look at this', {
+          contentBlocks: [{ type: 'image', url: `hmr:${hmrId}` }],
+          uploadDir,
+          resolveTrustedImagePath: async () => {
+            throw new Error(`image ${hmrId} changed after registration`);
+          },
+        }),
+      ),
+      (thrown) => {
+        assert.equal(thrown.message, 'image_attachment_unavailable');
+        assert.equal(thrown.message.includes(hmrId), false);
+        return true;
+      },
+    );
+    assert.equal(spawnFn.mock.calls.length, 0);
+  });
+
+  test('keeps the text turn when the ledger has no record for the reference', async () => {
+    const uploadDir = mkdtempSync(join(tmpdir(), 'opencode-hmr-dangling-'));
+    const hmrId = `hmr_${'d'.repeat(32)}`;
+    const proc = createMockProcess();
+    const spawnFn = mock.fn(() => proc);
+    const service = new OpenCodeAgentService({ catId: 'opencode', spawnFn, model: 'claude-haiku-4-5' });
+    const promise = collect(
+      service.invoke('Look at this', {
+        contentBlocks: [{ type: 'image', url: `hmr:${hmrId}` }],
+        uploadDir,
+        resolveTrustedImagePath: async () => undefined,
+      }),
+    );
+    emitOpenCodeEvents(proc, [STEP_START, TEXT_RESPONSE, STEP_FINISH]);
+    const messages = await promise;
+
+    const submittedPrompt = spawnFn.mock.calls[0].arguments[1].at(-1);
+    assert.equal(submittedPrompt.includes('[Local image path:'), false);
+    assert.equal(
+      messages.some((msg) => msg.type === 'error'),
+      false,
+    );
+  });
+
   test('drops empty text chunks (prevents blank assistant bubbles)', async () => {
     const proc = createMockProcess();
     const spawnFn = mock.fn(() => proc);
