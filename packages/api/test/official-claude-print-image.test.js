@@ -55,11 +55,12 @@ async function createClaudeImageFixture(t, hold = false) {
       "const stdin = Buffer.concat(await Array.fromAsync(process.stdin)).toString('utf8');",
       'const match = stdin.match(/\\[Local image path: ([^\\r\\n]+)\\]$/);',
       "if (!match) throw new Error('expected a staged image hint');",
-      'const image = await realpath(match[1]);',
+      'const imageHint = match[1];',
+      'const image = await realpath(imageHint);',
       "if (dirname(image) !== addDir) throw new Error('image is outside the granted directory');",
       "const digest = createHash('sha256').update(await readFile(image)).digest('hex');",
       `const receipt = ${JSON.stringify(receipt)};`,
-      "await writeFile(receipt + '.tmp', JSON.stringify({ image, digest, stdin, addDir, identity, pid: process.pid }), { mode: 0o600 });",
+      "await writeFile(receipt + '.tmp', JSON.stringify({ image, imageHint, digest, stdin, addDir, identity, pid: process.pid }), { mode: 0o600 });",
       "await rename(receipt + '.tmp', receipt);",
       "const send = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
       "send({ type: 'system', subtype: 'init', session_id: value('--session-id') });",
@@ -160,7 +161,7 @@ test('official Claude Print confines uploaded image access to its turn-owned cop
   assert.equal(launch.digest, createHash('sha256').update(png).digest('hex'));
   imageDirectoryIsTurnOwned(launch, scratch);
   assert.notEqual(launch.addDir, await realpath(uploadDir));
-  assert.equal(launch.stdin, `${prompt}\n\n[Local image path: ${launch.image}]`);
+  assert.equal(launch.stdin, `${prompt}\n\n[Local image path: ${launch.imageHint}]`);
   assert.deepEqual(requests, [{ body: launch.stdin }]);
   await assert.rejects(readdir(launch.addDir), { code: 'ENOENT' });
 
