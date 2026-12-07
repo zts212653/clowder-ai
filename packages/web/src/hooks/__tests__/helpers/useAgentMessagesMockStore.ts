@@ -9,9 +9,21 @@ export interface MockChatMessage {
   content: string;
   isStreaming?: boolean;
   origin?: string;
+  thinking?: string;
+  toolEvents?: unknown[];
+  replyTo?: string;
+  replyPreview?: { senderCatId: string | null; content: string };
   timestamp: number;
   extra?: Record<string, unknown>;
   lifecycle?: Record<string, unknown>;
+}
+
+export interface ChatStoreMockOptions {
+  /**
+   * When true, thread-scoped writers mutate `state.messages`, `catInvocations`,
+   * and `activeInvocations` for `state.currentThreadId`, mirroring the real store.
+   */
+  statefulThreadWrites?: boolean;
 }
 
 /**
@@ -19,12 +31,14 @@ export interface MockChatMessage {
  * Centralizes the `chatStore` method stubs so store signature changes only need
  * a single update instead of editing dozens of copy-pasted test files.
  */
-export function createChatStoreMockState() {
+export function createChatStoreMockState(options: ChatStoreMockOptions = {}) {
+  const stateful = options.statefulThreadWrites === true;
+
   const state = {
     messages: [] as MockChatMessage[],
     currentThreadId: 'thread-1',
     catInvocations: {} as Record<string, { invocationId?: string; turnInvocationId?: string }>,
-    activeInvocations: {} as Record<string, { catId?: string }>,
+    activeInvocations: {} as Record<string, { catId?: string; mode?: string }>,
 
     addMessage: vi.fn(),
     appendToMessage: vi.fn(),
@@ -44,6 +58,8 @@ export function createChatStoreMockState() {
     setMessageThinking: vi.fn(),
     mergeMessageServedFacts: vi.fn(),
     removeActiveInvocation: vi.fn(),
+    addActiveInvocation: vi.fn(),
+    replaceThreadTargetCats: vi.fn(),
     patchMessage: vi.fn(),
 
     // Thread-scoped named-message writers
@@ -70,12 +86,61 @@ export function createChatStoreMockState() {
       state.catInvocations = {};
       state.activeInvocations = {};
       vi.clearAllMocks();
-      state.getThreadState.mockImplementation((threadId: string) => ({
-        messages: threadId === state.currentThreadId ? state.messages : [],
-      }));
+      wireDefaults();
     },
   };
 
+  function updateMessage(id: string, update: (message: MockChatMessage) => MockChatMessage) {
+    state.messages = state.messages.map((m) => (m.id === id ? update(m) : m));
+  }
+
+  function forCurrentThread(threadId: string, write: () => void) {
+    if (threadId === state.currentThreadId) write();
+  }
+
+  function wireDefaults() {
+    state.getThreadState.mockImplementation((threadId: string) => ({
+      messages: threadId === state.currentThreadId ? state.messages : [],
+    }));
+    if (!stateful) return;
+
+    state.setCatInvocation.mockImplementation((catId: string, info: Record<string, unknown>) => {
+      state.catInvocations = {
+        ...state.catInvocations,
+        [catId]: { ...state.catInvocations[catId], ...info },
+      };
+    });
+    state.removeActiveInvocation.mockImplementation((invocationId: string) => {
+      delete state.activeInvocations[invocationId];
+    });
+    state.addActiveInvocation.mockImplementation((invocationId: string, catId: string, mode: string) => {
+      state.activeInvocations[invocationId] = { catId, mode };
+    });
+    state.addMessageToThread.mockImplementation((threadId: string, msg: MockChatMessage) => {
+      forCurrentThread(threadId, () => {
+        if (!state.messages.some((m) => m.id === msg.id)) state.messages = [...state.messages, msg];
+      });
+    });
+    state.appendToThreadMessage.mockImplementation((threadId: string, id: string, content: string) => {
+      forCurrentThread(threadId, () => updateMessage(id, (m) => ({ ...m, content: m.content + content })));
+    });
+    state.patchThreadMessage.mockImplementation((threadId: string, id: string, patch: Partial<MockChatMessage>) => {
+      forCurrentThread(threadId, () => updateMessage(id, (m) => ({ ...m, ...patch })));
+    });
+    state.appendToolEventToThread.mockImplementation((threadId: string, id: string, event: unknown) => {
+      forCurrentThread(threadId, () =>
+        updateMessage(id, (m) => ({ ...m, toolEvents: [...(m.toolEvents ?? []), event] })),
+      );
+    });
+    state.setThreadMessageThinking.mockImplementation((threadId: string, id: string, thinking: string) => {
+      forCurrentThread(threadId, () => updateMessage(id, (m) => ({ ...m, thinking })));
+    });
+    state.setThreadMessageStreaming.mockImplementation((threadId: string, id: string, streaming: boolean) => {
+      forCurrentThread(threadId, () => updateMessage(id, (m) => ({ ...m, isStreaming: streaming })));
+    });
+  }
+
+  wireDefaults();
   return state;
 }
 
