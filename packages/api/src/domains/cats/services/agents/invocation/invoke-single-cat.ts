@@ -7173,9 +7173,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       signal.aborted && signal.reason !== MEMBER_TIMEOUT_REASON ? 'cancelled' : 'error',
       err instanceof Error ? err.message : String(err),
     );
-    // F152: Record error on invocation span + OTel log
-    invocationSpan.setStatus({ code: SpanStatusCode.ERROR, message: err instanceof Error ? err.message : String(err) });
-    emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
+    const isExpectedUserCancelInCatch =
+      callerSignal?.aborted === true && (callerSignal.reason === 'user_cancel' || callerSignal.reason === 'cancel_all');
+    // F152: Record error on invocation span + OTel log (expected user cancel is not an error)
+    if (isExpectedUserCancelInCatch) {
+      invocationSpan.setStatus({ code: SpanStatusCode.UNSET, message: String(callerSignal.reason) });
+      emitOtelLog('INFO', 'invocation_canceled', { [AGENT_ID]: catId, [STATUS]: 'canceled' }, invocationSpan);
+    } else {
+      invocationSpan.setStatus({
+        code: SpanStatusCode.ERROR,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
+    }
 
     // === CAT_ERROR 审计 (fire-and-forget, 缅因猫 review P2-3) ===
     const durationMs = Date.now() - startTime;
@@ -7452,10 +7462,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     toolSpanTracker.endAllOrphans('aborted');
     if (!providerTeardownUnconfirmed) await releaseStoppedProviderResources();
 
+    const isExpectedUserCancel =
+      callerSignal?.aborted === true && (callerSignal.reason === 'user_cancel' || callerSignal.reason === 'cancel_all');
+
     // F118 AC-C5: Fallback audit for generator .return() path (#99)
-    // If generator was force-returned (e.g. AbortController, client disconnect)
+    // If generator was force-returned unexpectedly (not an explicit user/owner cancel)
     // and the catch block didn't fire, write a fallback CAT_ERROR audit entry.
-    if (!didWriteAudit && !hadError && !didComplete) {
+    if (!didWriteAudit && !hadError && !didComplete && !isExpectedUserCancel) {
       const durationMs = Date.now() - startTime;
       auditLog
         .append({
@@ -7479,7 +7492,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // F152: Record invocation duration and decrement active count
     const finalDurationMs = Date.now() - startTime;
     const wasAbortedWithoutError = !didWriteAudit && !hadError && !didComplete;
-    const otelStatus = hadError || wasAbortedWithoutError ? 'error' : 'ok';
+    const wasCanceledByUser = isExpectedUserCancel;
+    const otelStatus = wasCanceledByUser ? 'canceled' : hadError || wasAbortedWithoutError ? 'error' : 'ok';
     const otelAttrs = { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke', [STATUS]: otelStatus };
     invocationDuration.record(finalDurationMs / 1000, otelAttrs);
     activeInvocations.add(-1, { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke' });
@@ -7493,7 +7507,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     // F089: Mark agent pane status when invocation completes
     if (deps.agentPaneRegistry?.getByInvocation(invocationId)) {
-      if (hadError || wasAbortedWithoutError) {
+      if (!wasCanceledByUser && (hadError || wasAbortedWithoutError)) {
         deps.agentPaneRegistry.markCrashed(invocationId, null);
       } else {
         deps.agentPaneRegistry.markDone(invocationId, 0);
@@ -7503,8 +7517,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     deps.agentPaneRegistry?.markBgCarrierDone(invocationId);
 
     // F152: End invocation span + emit completion/error log through OTel
-    // Three paths: (1) catch already handled, (2) yielded-error, (3) abort, (4) ok
-    if (hadError && !didWriteAudit) {
+    // Four paths: (1) user cancel, (2) yielded-error, (3) unexpected abort, (4) ok
+    if (wasCanceledByUser && !didWriteAudit) {
+      invocationSpan.setStatus({ code: SpanStatusCode.UNSET, message: String(callerSignal.reason) });
+      emitOtelLog('INFO', 'invocation_canceled', { [AGENT_ID]: catId, [STATUS]: 'canceled' }, invocationSpan);
+    } else if (hadError && !didWriteAudit) {
       // Yielded-error path — catch didn't fire, so emit error here
       invocationSpan.setStatus({ code: SpanStatusCode.ERROR, message: 'invocation completed with error' });
       emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
