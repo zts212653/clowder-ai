@@ -12,7 +12,12 @@ async function publishedWindow(store: IMessageStore) {
     store.append({
       userId: 'reader',
       threadId: 'quoted',
-      catId: catId ? createCatId(catId) : null,
+      from:
+        catId === null
+          ? { kind: 'user', userId: 'reader' }
+          : catId === 'system'
+            ? { kind: 'system', service: 'system' }
+            : { kind: 'agent', catId: createCatId(catId) },
       content: 'published speech or private work',
       mentions: [],
       ...(status === 'queued' ? { deliveryStatus: status } : {}),
@@ -27,7 +32,7 @@ async function publishedWindow(store: IMessageStore) {
   await store.append({
     userId: 'reader',
     threadId: 'quoted',
-    catId: createCatId('codex61-sol'),
+    from: { kind: 'agent', catId: createCatId('codex61-sol') },
     content: 'private briefing',
     mentions: [],
     deliveryStatus: 'queued',
@@ -40,7 +45,7 @@ async function publishedWindow(store: IMessageStore) {
   await store.append({
     userId: 'foreign',
     threadId: 'quoted',
-    catId: createCatId('codex61-sol'),
+    from: { kind: 'agent', catId: createCatId('codex61-sol') },
     content: 'other owner',
     mentions: [],
     timestamp: 4,

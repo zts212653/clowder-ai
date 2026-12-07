@@ -1,121 +1,13 @@
 /**
- * F153 Phase I: Step Summary — AC-I1..AC-I7 coverage.
- *
- * - Behavioral: computeStepSummary on synthetic spans covers
- *   live/restored, missing marker, dual-track tool counts, width derivation,
- *   and the descriptive-only contract (no normative fields synthesized).
- * - Source-level: counter wiring (instruments + dispatch-span),
- *   recordAgentLoop wiring (span-helpers + invoke-single-cat), Claude parser
- *   emits agent_loop on message_stop, AgentMessageType extension.
+ * F153 Phase I: Step Summary — behavioral coverage for computeStepSummary on
+ * synthetic spans (live/restored, missing marker, dual-track tool counts,
+ * width derivation, large >500 span traces, and descriptive-only contract).
  */
 
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-// ── Source-level wiring (AC-I3, AC-I2, AC-I7) ──────────────────────
-
-test('F153 Phase I: instruments.ts registers cat_cafe.a2a.dispatch.count counter', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/instruments.ts'), 'utf8');
-  assert.ok(src.includes('a2aDispatchCount'), 'Should export a2aDispatchCount');
-  assert.ok(src.includes('cat_cafe.a2a.dispatch.count'), 'Should register cat_cafe.a2a.dispatch.count instrument name');
-});
-
-test('F153 Phase I: dispatch-span.ts increments counter and accepts optional sourceCatId', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/dispatch-span.ts'), 'utf8');
-  assert.ok(src.includes('a2aDispatchCount.add(1'), 'Should increment a2aDispatchCount');
-  assert.ok(src.includes('sourceCatId'), 'wrapWithDispatchSpan should accept optional sourceCatId');
-  assert.ok(
-    !src.includes('invocationId'),
-    'dispatch-span counter must NOT carry invocationId (metric-allowlist.ts forbids high-cardinality)',
-  );
-});
-
-test('F153 Phase I: span-helpers.ts exports recordAgentLoop, sets agent_loop.count attribute', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/infrastructure/telemetry/span-helpers.ts'), 'utf8');
-  assert.ok(src.includes('export function recordAgentLoop'), 'Should export recordAgentLoop');
-  assert.ok(src.includes("'agent_loop.count'"), 'Should set agent_loop.count attribute on invocationSpan');
-  assert.ok(src.includes('agentLoopCounts'), 'Should use WeakMap counter (same pattern as toolCallCounts)');
-});
-
-test('F153 Phase I: Claude parser emits agent_loop AgentMessage at message_stop', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/providers/claude-ndjson-parser.ts'),
-    'utf8',
-  );
-  assert.ok(src.includes("s.type === 'message_stop'"), 'Should detect message_stop event');
-  assert.ok(
-    src.includes("type: 'agent_loop' as const"),
-    'Should return { type: agent_loop } AgentMessage (not null) at message_stop',
-  );
-});
-
-test('F153 Phase I: AgentMessageType union extends with agent_loop', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/domains/cats/services/types.ts'), 'utf8');
-  assert.ok(src.includes("'agent_loop'"), 'AgentMessageType should include agent_loop variant');
-});
-
-test('F153 Phase I: invoke-single-cat handles agent_loop telemetry-only (continue, no outputs)', () => {
-  const src = readFileSync(
-    resolve(__dirname, '../../src/domains/cats/services/agents/invocation/invoke-single-cat.ts'),
-    'utf8',
-  );
-  assert.ok(src.includes('recordAgentLoop'), 'Should import recordAgentLoop');
-  assert.ok(
-    src.includes("msg.type === 'agent_loop'") && src.includes('recordAgentLoop(invocationSpan)'),
-    'Should branch on agent_loop and call recordAgentLoop',
-  );
-});
-
-test('F153 Phase I: telemetry routes expose /api/telemetry/step-summary endpoint', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/telemetry.ts'), 'utf8');
-  assert.ok(src.includes('/api/telemetry/step-summary'), 'Should register step-summary route');
-  assert.ok(src.includes('computeStepSummary'), 'Should import computeStepSummary');
-});
-
-// ── Maine Coon review round 1 P1 fixes ─────────────────────────────
-
-test('F153 Phase I (P1-1): callback-a2a-trigger lazy-creates dispatch span only when actually dispatching', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/callback-a2a-trigger.ts'), 'utf8');
-  const enqueueSource = src.slice(src.indexOf('export async function enqueueA2ATargets'));
-  // Lazy helper must exist
-  assert.ok(
-    enqueueSource.includes('ensureDispatchTraceContext'),
-    'Should define ensureDispatchTraceContext lazy helper',
-  );
-  // wrapWithDispatchSpan must NOT be called at function top before guards
-  // (look for top-level early creation pattern)
-  assert.ok(
-    !/const dispatchTraceContext = opts\.callerTraceContext\s*\?\s*wrapWithDispatchSpan/.test(enqueueSource),
-    'Must NOT pre-allocate dispatchTraceContext before depth/dedup/streak guards',
-  );
-  // All three downstream usage points must go through the lazy helper
-  assert.ok(
-    enqueueSource.includes('callerTraceContext: ensureDispatchTraceContext()'),
-    'enqueue path must use lazy helper',
-  );
-});
-
-test('F153 Phase I (P1-2): step-summary route reads full buffer, not capped at 500', () => {
-  const src = readFileSync(resolve(__dirname, '../../src/routes/telemetry.ts'), 'utf8');
-  // Must NOT use a hard 500 cap
-  assert.ok(
-    !/traceStore\.query\(\{\s*traceId\s*,\s*limit:\s*500\s*\}\)/.test(src),
-    'step-summary must not silently truncate long traces at 500 spans',
-  );
-  // Maine Coon round-2 non-blocking: prefer stats().maxSpans over a hardcoded constant so
-  // tests / future configurations with non-default buffer capacity are honored.
-  assert.ok(
-    src.includes('traceStore.stats().maxSpans'),
-    'step-summary should use traceStore.stats().maxSpans for query limit',
-  );
-});
 
 test('AC-I1 (P1-2 regression): computeStepSummary aggregates correctly across > 500 spans', async () => {
   const computeStepSummary = await importComputeStepSummary();

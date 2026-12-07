@@ -4,7 +4,10 @@ import Fastify from 'fastify';
 import { sessionAuthPlugin, sessionRoute } from '../../src/infrastructure/session-auth.js';
 import { registerConnectionDiagnostics } from '../../src/routes/connection-diagnostics.js';
 
-export async function connectionDiagnosticsFixture(onRecord?: (record: Record<string, unknown>) => void) {
+export async function connectionDiagnosticsFixture(
+  onRecord?: (record: Record<string, unknown>) => void,
+  slowIntervalMs = 10,
+) {
   const records: Record<string, unknown>[] = [];
   const app = Fastify({
     forceCloseConnections: true,
@@ -23,6 +26,6 @@ export async function connectionDiagnosticsFixture(onRecord?: (record: Record<st
   await app.register(cookie);
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute);
-  registerConnectionDiagnostics(app, 10);
+  registerConnectionDiagnostics(app, slowIntervalMs);
   return { app, records };
 }

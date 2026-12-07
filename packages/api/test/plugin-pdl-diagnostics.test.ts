@@ -626,7 +626,7 @@ test(
         return;
       const load = (record.stages as RequestStageSnapshot | undefined)?.current?.packageLoad;
       if (load?.locate?.current.name === 'cleanup') cleaning.resolve(load);
-    });
+    }, 80);
     const assets = new PluginManagerPackageAssetService({
       inventory,
       packages: {
