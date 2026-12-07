@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/agent-agy",
       "pluginId": "official.agent-agy",
-      "version": "0.2.0-alpha.6",
-      "filename": "clowder-ai-agent-agy-0.2.0-alpha.6.tgz",
-      "sha256": "f920e8f9a4c3baeb361457e80769796d3ad34c8f5744d577fa8c91382a3ae14d",
-      "sri": "sha512-n7XMtEYITAEcSPqCplJ6GdWfVFtpO/v6QjJFsjsWEuY2MbXVn4g6JJiDoDOBLzJdfriHVchtiud8nzJ4oeoalw==",
-      "contentSri": "sha512-IYw4J6nHcBK4oqCr3O6y09/7jqttIatUSAkX8k4w6xDzro8CffyorHXweOg5eqySU+qGy5d9rgMih4ik9oA4hA==",
-      "size": 56042,
+      "version": "0.2.0-alpha.7",
+      "filename": "clowder-ai-agent-agy-0.2.0-alpha.7.tgz",
+      "sha256": "5d2d3947c42a79842d4befdd2c758759e11afbbf43cdafc8146a187cc5cb2ca6",
+      "sri": "sha512-JEZMtQMNzYdeE7Flpn749t3SEfYF6qL8eMjvubFqSm5CPipFoAsCHLHSbvkdOt3SkuLzF2mfD2fm/4rAFalTIw==",
+      "contentSri": "sha512-iv68cODO/FkJK1nvB8kTtrQkZt+AGRZlK4H+CQ2wjaBNQ8Mx/QTJ7iUXv0KWZ3ZS7zJsfdu4E/oxZJ+7qhg73A==",
+      "size": 56075,
       "manifest": {
         "pluginId": "official.agent-agy",
-        "version": "0.2.0-alpha.6",
+        "version": "0.2.0-alpha.7",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Antigravity",
         "icon": {
@@ -43,7 +43,10 @@
           {
             "id": "agy",
             "clientId": "google",
-            "carriers": ["cli", "acp"],
+            "carriers": [
+              "cli",
+              "acp"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -52,7 +55,8 @@
               "cancel",
               "release",
               "quota",
-              "listLocalSessions"
+              "listLocalSessions",
+              "inspectLocalSession"
             ],
             "capabilities": {
               "mcp": {
@@ -111,7 +115,9 @@
           {
             "id": "claude-code",
             "clientId": "anthropic",
-            "carriers": ["cli"],
+            "carriers": [
+              "cli"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -134,7 +140,9 @@
           {
             "id": "claude-sdk",
             "clientId": "anthropic",
-            "carriers": ["sdk"],
+            "carriers": [
+              "sdk"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -151,7 +159,9 @@
               "listLocalSessions",
               "inspectLocalSession"
             ],
-            "legacyRefs": ["plugin:local.agent-claude-code-sdk-candidate/claude-sdk"],
+            "legacyRefs": [
+              "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
+            ],
             "capabilities": {
               "providerSummary": true,
               "mcp": {
@@ -210,7 +220,9 @@
           {
             "id": "codex",
             "clientId": "openai",
-            "carriers": ["cli"],
+            "carriers": [
+              "cli"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -230,13 +242,24 @@
               }
             },
             "catalogProbe": {
-              "args": ["debug", "models"],
+              "args": [
+                "debug",
+                "models"
+              ],
               "result": {
                 "list": "models",
-                "fields": ["visibility", "slug", "display_name", "description"],
+                "fields": [
+                  "visibility",
+                  "slug",
+                  "display_name",
+                  "description"
+                ],
                 "nested": {
                   "name": "supported_reasoning_levels",
-                  "fields": ["effort", "description"]
+                  "fields": [
+                    "effort",
+                    "description"
+                  ]
                 }
               }
             }
@@ -244,7 +267,9 @@
           {
             "id": "codex-app-server",
             "clientId": "openai",
-            "carriers": ["app_server"],
+            "carriers": [
+              "app_server"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -267,15 +292,28 @@
               "listLocalSessions",
               "inspectLocalSession"
             ],
-            "legacyRefs": ["plugin:local.agent-codex-app-server-candidate/codex-app-server"],
+            "legacyRefs": [
+              "plugin:local.agent-codex-app-server-candidate/codex-app-server"
+            ],
             "catalogProbe": {
-              "args": ["debug", "models"],
+              "args": [
+                "debug",
+                "models"
+              ],
               "result": {
                 "list": "models",
-                "fields": ["visibility", "slug", "display_name", "description"],
+                "fields": [
+                  "visibility",
+                  "slug",
+                  "display_name",
+                  "description"
+                ],
                 "nested": {
                   "name": "supported_reasoning_levels",
-                  "fields": ["effort", "description"]
+                  "fields": [
+                    "effort",
+                    "description"
+                  ]
                 }
               }
             },
@@ -297,15 +335,15 @@
     {
       "packageName": "@clowder-ai/agent-dsh",
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.3",
-      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.3.tgz",
-      "sha256": "6b1ffdb2ce80e486bee650f2a87b6675d77311a26ae9d5407df4b1284f1a07f9",
-      "sri": "sha512-bKLbOOra8QRQ/O+tf+Ze7sSpaEJkZFzc1jhalYCkZjH7Lbu0ajLFZyvrFL58yxmbLqZnaMJG4Sd1xK+z8AafpA==",
-      "contentSri": "sha512-6hjFM4p8Xc7laygN1yWX1miyVrAcCio0p8NTSYSh9iUHghr7I1kQy6lG062lZ+uo3c8b4Kvj5w5AfClroedgsQ==",
-      "size": 14234,
+      "version": "0.2.0-alpha.4",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.4.tgz",
+      "sha256": "61931c4737bb0bbae638f041ff2b485da69fe2548f1de9a198d53434554f004e",
+      "sri": "sha512-cIWBgClrSznyymrokciaLU9w8yamer0WKH5KczldJVWzspyPreHIScWnyxw4yu3DMIOnUg9KLTzcD2EPyEUNVw==",
+      "contentSri": "sha512-ctuuGhe7H+AgYWESxiN/kDzpJ21J+Z0cxKHA9i0ai+vkIK0sqMcgttrBrXs5+z7Gno30FAjKUOcvmLF6DH59Nw==",
+      "size": 15044,
       "manifest": {
         "pluginId": "official.agent-dsh",
-        "version": "0.2.0-alpha.3",
+        "version": "0.2.0-alpha.4",
         "contractVersion": "0.4.0-candidate.2",
         "name": "DeepSeek Harness",
         "icon": {
@@ -337,7 +375,9 @@
           {
             "id": "dsh",
             "clientId": "acp",
-            "carriers": ["acp"],
+            "carriers": [
+              "acp"
+            ],
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
@@ -353,6 +393,7 @@
               "cancel",
               "release",
               "listLocalSessions",
+              "inspectLocalSession",
               "catalog"
             ],
             "implicitBinding": false
@@ -363,15 +404,15 @@
     {
       "packageName": "@clowder-ai/agent-kimi",
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.4",
-      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.4.tgz",
-      "sha256": "10491b6a2f8b5bb4d52819f9af546e1d6833822ff4c5e466e1b6bdef2c4f969c",
-      "sri": "sha512-7b9MmwM5EPrT31zhXJQGrwX1EB1eYxjxzAe01WLboLOQn350maKJwE/kUaHQsO+DRLUMjmh+h5duwpRr/RFEOw==",
-      "contentSri": "sha512-HsI3yNYS1fOsYhzz95emtJUsr6pKnwVS354NCB73tGMWMA14o2/j+ZppX8NgOf1Bu9OyA6NodTEwEA4Uu9AFVg==",
-      "size": 42648,
+      "version": "0.2.0-alpha.5",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.5.tgz",
+      "sha256": "f5003e566ff29e9aed82b98e9b3d0c4aa48da2427b02d9fb4e8fc3c9030f5855",
+      "sri": "sha512-7CI44wp8tQ9WS4CM14G0iXHngg3Gnux8E2sPgqztCuNhVIOnVJu8BoZ2CSvaND/0LhoDmovlB1nD57DcD6JJhA==",
+      "contentSri": "sha512-+Y3MD5V0WdkrK01GcQk27Q/qPvSOIX3NwaV1WcJtN5PJc/5belGyCFC9eOVgQoU1q0/hYKfzdAPanqCD983IJA==",
+      "size": 43010,
       "manifest": {
         "pluginId": "official.agent-kimi",
-        "version": "0.2.0-alpha.4",
+        "version": "0.2.0-alpha.5",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Kimi Code",
         "icon": {
@@ -403,7 +444,10 @@
           {
             "id": "kimi",
             "clientId": "kimi",
-            "carriers": ["cli", "acp"],
+            "carriers": [
+              "cli",
+              "acp"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -412,6 +456,7 @@
               "cancel",
               "release",
               "quota",
+              "catalog",
               "listLocalSessions",
               "inspectLocalSession",
               "fork"
@@ -428,15 +473,15 @@
     {
       "packageName": "@clowder-ai/agent-opencode",
       "pluginId": "official.agent-opencode",
-      "version": "0.2.0-alpha.5",
-      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.5.tgz",
-      "sha256": "2910709691880760368154015d8ce1e4b909ce00d0aa7004cad009eee9104ff3",
-      "sri": "sha512-8P4aJkVrCHwzWReN+a3x9B8JM0FxbL/CLuyR5l4hyGOSm5y1BKtQso+kTWs+SicKGv5bFPw8EMtZ14Hn3TiMMw==",
-      "contentSri": "sha512-E9bORd8zWBSBLt1KV4Eev4JCh6A3Fxw1yTVnc1LriWYFdu5YRtSxG1dn0HlqnBKJhPzZgCBXOz3ziBjKBsZBmQ==",
-      "size": 8141,
+      "version": "0.2.0-alpha.6",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.6.tgz",
+      "sha256": "c293cb4e3844b4922af009e55675b74f5725a186de8cdf885081c9b6c7682af5",
+      "sri": "sha512-U436cyg3l6XektIkD70aOo0f1MYbCfbXQOgF5hdbueGV538uh9APM7qYsJNWD4rExGqntahH5tW29xGZXBmzPQ==",
+      "contentSri": "sha512-hkEC5CPIa6YQWlXeymihOmVpZrtBGTs2YB5ViijSxmuPY0rbqf7IJINrOMp/m5IYVxXifQ9RgYhTkGFE1dofaQ==",
+      "size": 8140,
       "manifest": {
         "pluginId": "official.agent-opencode",
-        "version": "0.2.0-alpha.5",
+        "version": "0.2.0-alpha.6",
         "contractVersion": "0.4.0-candidate.2",
         "name": "OpenCode",
         "description": {
@@ -469,7 +514,9 @@
           {
             "id": "opencode",
             "clientId": "opencode",
-            "carriers": ["acp"],
+            "carriers": [
+              "acp"
+            ],
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
@@ -489,18 +536,25 @@
               "inspectLocalSession"
             ],
             "catalogProbe": {
-              "args": ["models", "--standalone"],
+              "args": [
+                "models",
+                "--standalone"
+              ],
               "format": "model-id-lines",
               "result": {
                 "list": "models",
-                "fields": ["id"]
+                "fields": [
+                  "id"
+                ]
               }
             }
           },
           {
             "id": "opencode-run-json",
             "clientId": "opencode",
-            "carriers": ["cli"],
+            "carriers": [
+              "cli"
+            ],
             "operations": [
               "describe",
               "detect",
@@ -513,14 +567,21 @@
               "inspectLocalSession"
             ],
             "catalogProbe": {
-              "args": ["models", "--standalone"],
+              "args": [
+                "models",
+                "--standalone"
+              ],
               "format": "model-id-lines",
               "result": {
                 "list": "models",
-                "fields": ["id"]
+                "fields": [
+                  "id"
+                ]
               }
             },
-            "legacyRefs": ["plugin:local.agent-opencode-run-json-candidate/opencode-run-json"]
+            "legacyRefs": [
+              "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
+            ]
           }
         ]
       }
@@ -564,8 +625,17 @@
           {
             "id": "a2a",
             "clientId": "a2a",
-            "carriers": ["cli"],
-            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"],
+            "carriers": [
+              "cli"
+            ],
+            "operations": [
+              "describe",
+              "detect",
+              "openSession",
+              "startTurn",
+              "cancel",
+              "release"
+            ],
             "capabilities": {
               "remoteHttp": true
             }
