@@ -111,8 +111,6 @@ describe('test entry Redis isolation', () => {
 const EXCEPTIONS = {
   'public-test-script.test.js': 'probes wrapper environment through a stub node executable; never opens a Redis client',
   'with-test-home.test.js': 'probes child environment only; never creates or connects a Redis client',
-  'a2a-1577-turn-redis-seam.test.mjs':
-    'owns its random-directory Unix socket child with port 0; SAVE and retains all artifacts',
   'plugin-external-runtime-package.test.js': 'sets a fake REDIS_URL to prove it does not leak; never connects',
   'auth-invocation-restart.test.js': 'connects only when REDIS_URL names the dedicated :6398 dev Redis',
   'harness-eval/eval-domain-trigger-store-redis.test.js':
