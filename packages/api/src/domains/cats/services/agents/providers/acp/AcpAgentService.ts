@@ -48,6 +48,7 @@ import type {
   PreparedProviderRequestV1,
 } from '../../../types.js';
 import { agentServiceGeneration } from '../../registry/AgentRegistry.js';
+import { isExpectedUserCancelSignal } from '../../user-cancel-signal.js';
 import {
   type AcpCapacitySignal,
   AcpClient,
@@ -607,14 +608,21 @@ export class AcpAgentService implements AgentService {
 
     // Window 1: pre-aborted signal short-circuits immediately
     if (options?.signal?.aborted) {
-      yield {
-        type: 'error',
-        catId: this.catId,
-        error: 'prompt_failure: aborted before start',
-        errorCode: 'prompt_failure',
-        metadata,
-        timestamp: Date.now(),
-      };
+      if (isExpectedUserCancelSignal(options.signal)) {
+        log.info(
+          { ...ctx, errorCode: 'canceled', reason: options.signal.reason, phase: 'pre_start' },
+          'ACP invocation cancelled by user',
+        );
+      } else {
+        yield {
+          type: 'error',
+          catId: this.catId,
+          error: 'prompt_failure: aborted before start',
+          errorCode: 'prompt_failure',
+          metadata,
+          timestamp: Date.now(),
+        };
+      }
       yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
       return;
     }
@@ -690,6 +698,19 @@ export class AcpAgentService implements AgentService {
         retirementObservation: invocationId ? { invocationId, deadline: retirementDeadline } : undefined,
       });
     } catch (err) {
+      if (isExpectedUserCancelSignal(options?.signal)) {
+        log.info(
+          {
+            ...ctx,
+            errorCode: 'canceled',
+            reason: options?.signal?.reason,
+            phase: preparingMcp ? 'mcp_prepare' : 'pool_acquire',
+          },
+          'ACP invocation cancelled by user',
+        );
+        yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
+        return;
+      }
       const errMsg = err instanceof Error ? err.message : String(err);
       const errorCode = options?.signal?.aborted ? 'prompt_failure' : preparingMcp ? 'mcp_pollution' : 'init_failure';
       log.error({ ...ctx, err: errMsg, errorCode }, 'ACP preparation failure');
@@ -1193,14 +1214,21 @@ export class AcpAgentService implements AgentService {
       sessionSetupComplete = true;
       // Window 2: abort may have fired during newSession
       if (options?.signal?.aborted) {
-        yield {
-          type: 'error',
-          catId: this.catId,
-          error: 'prompt_failure: aborted during session setup',
-          errorCode: 'prompt_failure',
-          metadata,
-          timestamp: Date.now(),
-        };
+        if (isExpectedUserCancelSignal(options.signal)) {
+          log.info(
+            { ...ctx, errorCode: 'canceled', reason: options.signal.reason, phase: 'session_setup', sessionId },
+            'ACP invocation cancelled by user',
+          );
+        } else {
+          yield {
+            type: 'error',
+            catId: this.catId,
+            error: 'prompt_failure: aborted during session setup',
+            errorCode: 'prompt_failure',
+            metadata,
+            timestamp: Date.now(),
+          };
+        }
         yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
         return;
       }
@@ -1589,13 +1617,38 @@ export class AcpAgentService implements AgentService {
           deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
           return; // Exit — retry path handled completion
         } catch (retryErr) {
+          const isExpectedRetryUserCancel =
+            isExpectedUserCancelSignal(options?.signal) &&
+            !(retryErr instanceof AcpTimeoutError) &&
+            !(retryErr instanceof AcpStreamIdleError) &&
+            !(retryErr instanceof AcpTerminalFailureError) &&
+            !(retryErr instanceof AcpEmptyResponseError);
           if (sessionId && (retryErr instanceof AcpTimeoutError || retryErr instanceof AcpStreamIdleError)) {
             sealActivePromptSession(sessionId);
           }
           if (retryErr instanceof AcpTimeoutError || retryErr instanceof AcpStreamIdleError) {
             yield* settlePendingAcpRecalls(acpState, this.catId, metadata, 'timeout');
-          } else if (retryErr instanceof AcpSessionCancelledError || retryErr instanceof AcpPromptCancelledError) {
+          } else if (
+            retryErr instanceof AcpSessionCancelledError ||
+            retryErr instanceof AcpPromptCancelledError ||
+            isExpectedRetryUserCancel
+          ) {
             yield* settlePendingAcpRecalls(acpState, this.catId, metadata, 'cancelled');
+          }
+          if (isExpectedRetryUserCancel) {
+            log.info(
+              {
+                ...ctx,
+                errorCode: 'canceled',
+                reason: options?.signal?.reason,
+                phase: 'retry_prompt',
+                sessionId,
+              },
+              'ACP invocation cancelled by user',
+            );
+            if (sessionId && client.hasPromptFinalResponse?.(sessionId) === true) markPromptAcknowledged();
+            deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
+            return;
           }
           const retryErrMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
           log.error({ ...ctx, sessionId, err: retryErrMsg }, '#1091: retry with fresh session also failed');
@@ -1637,13 +1690,23 @@ export class AcpAgentService implements AgentService {
 
       deferredTerminal = { metadata, unconfirmed: promptStopUnconfirmed() };
     } catch (err) {
+      const isExpectedUserCancel =
+        isExpectedUserCancelSignal(options?.signal) &&
+        !(err instanceof AcpTimeoutError) &&
+        !(err instanceof AcpStreamIdleError) &&
+        !(err instanceof AcpTerminalFailureError) &&
+        !(err instanceof AcpEmptyResponseError);
       if (this.antigravity && sessionId) sealActivePromptSession(sessionId);
       if (sessionId && (err instanceof AcpTimeoutError || err instanceof AcpStreamIdleError)) {
         sealActivePromptSession(sessionId);
       }
       if (err instanceof AcpTimeoutError || err instanceof AcpStreamIdleError) {
         yield* settlePendingAcpRecalls(acpState, this.catId, metadata, 'timeout');
-      } else if (err instanceof AcpSessionCancelledError || err instanceof AcpPromptCancelledError) {
+      } else if (
+        err instanceof AcpSessionCancelledError ||
+        err instanceof AcpPromptCancelledError ||
+        isExpectedUserCancel
+      ) {
         yield* settlePendingAcpRecalls(acpState, this.catId, metadata, 'cancelled');
       }
       const waitedMs = promptStreamStartedAt ? Date.now() - promptStreamStartedAt : 0;
@@ -1666,10 +1729,6 @@ export class AcpAgentService implements AgentService {
         !sessionSetupComplete && classified.errorCode === 'prompt_failure' ? 'init_failure' : classified.errorCode;
       const { errorMsg } = classified;
       const cancelSignal = options?.signal;
-      const isExpectedUserCancel =
-        err instanceof AcpSessionCancelledError &&
-        cancelSignal?.aborted === true &&
-        (cancelSignal.reason === 'user_cancel' || cancelSignal.reason === 'cancel_all');
       if (isExpectedUserCancel) {
         log.info(
           {
