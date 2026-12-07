@@ -152,6 +152,8 @@ export const ACP_METHODS = {
   initialize: 'initialize',
   authenticate: 'authenticate',
   sessionNew: 'session/new',
+  sessionList: 'session/list',
+  sessionFork: 'session/fork',
   sessionLoad: 'session/load',
   sessionResume: 'session/resume',
   sessionClose: 'session/close',
@@ -172,6 +174,28 @@ export const ACP_METHODS = {
   // iCode (Chrys) private extension requests
 } as const;
 
+export const acpNativeSessionListSchema = z.object({
+  sessions: z
+    .array(
+      z.object({
+        sessionId: z.string().min(1).max(200),
+        cwd: z.string().min(1).max(4096),
+        updatedAt: z
+          .string()
+          .max(100)
+          .nullish()
+          .transform((value) => value ?? undefined),
+        title: z
+          .string()
+          .max(500)
+          .nullish()
+          .transform((value) => value ?? undefined),
+      }),
+    )
+    .max(1000),
+  nextCursor: z.string().min(1).max(4096).nullish(),
+});
+
 // ─── Initialize ────────────────────────────────────────────────
 
 export interface AcpInitializeParams {
@@ -191,6 +215,7 @@ export interface AcpInitializeResult {
     sessionCapabilities?: {
       resume?: Record<string, unknown>;
       list?: Record<string, unknown>;
+      fork?: Record<string, unknown>;
       close?: Record<string, unknown>;
     };
     _meta?: Record<string, unknown>;

@@ -9,6 +9,7 @@ import type { IThreadStore, Thread } from '../domains/cats/services/stores/ports
 import type { ProviderNativeStatus } from '../domains/cats/services/types.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
+import { nativeControlScope } from './native-session-target.js';
 
 interface NativeThreadStatusRouteOptions extends FastifyPluginOptions {
   readonly agentRegistry: AgentRegistry;
@@ -20,8 +21,11 @@ interface ThreadParams {
   Params: { threadId: string };
 }
 
-interface ForkParams extends ThreadParams {
+interface MemberParams extends ThreadParams {
   Params: { threadId: string; catId: string };
+}
+
+interface ForkParams extends MemberParams {
   Body: { targetThreadId?: string };
 }
 
@@ -60,6 +64,35 @@ export async function nativeThreadStatusRoutes(
     return reply.send({ statuses });
   });
 
+  app.get<MemberParams>('/api/threads/:threadId/sessions/:catId/native-capability-source', async (request, reply) => {
+    const access = await resolveAccess(request, reply, options);
+    if (!access) return;
+    const catId = request.params.catId as CatId;
+    const session = await options.sessionChainStore.getActive(catId, access.thread.id, access.userId);
+    const cwd = session?.workingDirectory ?? access.thread.projectPath;
+    const service = options.agentRegistry.has(catId) ? options.agentRegistry.get(catId) : undefined;
+    if (!session?.cliSessionId || !isHomeSession(session) || !cwd || !service?.requestNativeCapabilitySource) {
+      return reply
+        .status(409)
+        .send({ error: 'Native capability source unavailable', code: 'NATIVE_SOURCE_UNAVAILABLE' });
+    }
+    try {
+      const source = await service.requestNativeCapabilitySource({
+        sessionId: session.cliSessionId,
+        cwd,
+        scope: nativeControlScope(session, access.thread.projectPath),
+        invocationId: `native-source-${randomUUID()}`,
+        timeoutMs: 8_000,
+      });
+      return reply.header('Cache-Control', 'private, no-store').send(source);
+    } catch (error) {
+      app.log.warn({ err: error, threadId: access.thread.id, catId }, 'F306 native capability source request failed');
+      return reply
+        .status(409)
+        .send({ error: 'Native capability source unavailable', code: 'NATIVE_SOURCE_UNAVAILABLE' });
+    }
+  });
+
   app.post<ForkParams>('/api/threads/:threadId/sessions/:catId/fork-native', async (request, reply) => {
     const source = await resolveAccess(request, reply, options);
     if (!source) return;
@@ -77,7 +110,8 @@ export async function nativeThreadStatusRoutes(
       return reply.status(409).send(unsupported('NATIVE_FORK_UNSUPPORTED'));
     }
     const service = options.agentRegistry.get(catId);
-    if (!service.requestNativeFork) return reply.status(409).send(unsupported('NATIVE_FORK_UNSUPPORTED'));
+    const requestNativeFork = service.requestNativeFork?.bind(service);
+    if (!requestNativeFork) return reply.status(409).send(unsupported('NATIVE_FORK_UNSUPPORTED'));
 
     const targetSession = await options.sessionChainStore.getOrCreateActive({
       threadId: targetThreadId,
@@ -89,11 +123,24 @@ export async function nativeThreadStatusRoutes(
     }
 
     try {
-      const fork = await service.requestNativeFork({
+      const fork = await requestNativeFork({
         sessionId: sourceSession.cliSessionId,
         invocationId: `native-fork-${randomUUID()}`,
         timeoutMs: 60_000,
+        scope: {
+          ...nativeControlScope(sourceSession, source.thread.projectPath),
+          target: {
+            threadId: targetThreadId,
+            durableSessionId: targetSession.id,
+            workingDirectory: targetSession.workingDirectory ?? targetThread.projectPath,
+          },
+        },
       });
+      if (
+        fork.sourceRuntimeSessionId !== sourceSession.cliSessionId ||
+        fork.forkedRuntimeSessionId === sourceSession.cliSessionId
+      )
+        throw new Error('Native fork returned an invalid source or target session');
       const bound = await options.sessionChainStore.bindCliSessionIdIfUnbound(
         targetSession.id,
         fork.forkedRuntimeSessionId,
@@ -141,6 +188,7 @@ async function readNativeStatus(
       sessionId: runtimeSessionId,
       invocationId: `native-status-${randomUUID()}`,
       timeoutMs: 30_000,
+      scope: nativeControlScope(session, access.thread.projectPath),
       ...(cwd ? { cwd } : {}),
     });
     return status

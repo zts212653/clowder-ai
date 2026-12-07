@@ -24,6 +24,7 @@ export function createResidentAgyAcpClient(
   config: AcpClientConfig,
   profileHome: string,
   outerSignal: AbortSignal,
+  exclusiveRead = false,
 ): AgentAdapterAcpClient {
   const closed = new AbortController();
   const signal = AbortSignal.any([outerSignal, closed.signal]);
@@ -67,7 +68,7 @@ export function createResidentAgyAcpClient(
 
   async function start(clientConfig: AcpClientConfig, captureCwd: () => void) {
     signal.throwIfAborted();
-    lease = await retainAgyAcpProfileCarrier(profileHome, true);
+    lease = await retainAgyAcpProfileCarrier(profileHome, true, exclusiveRead);
     signal.throwIfAborted();
     host = await prepareWindowsProviderHost();
     signal.throwIfAborted();

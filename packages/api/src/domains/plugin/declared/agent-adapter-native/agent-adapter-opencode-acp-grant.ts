@@ -6,12 +6,16 @@ import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/providers/opencode-acp-spawn-config.js';
+import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
-import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
+import { matchesRuntimeOfficialAgentProvider, openCodeAdapterRef } from '../agent-adapter-official-clients.js';
+import { bindActiveAcpFork, createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
+import { openCodeNativeId } from './opencode-run-json-execution.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];
 type Scope = NonNullable<Request['hostSession']>;
@@ -25,7 +29,9 @@ interface OpenCodeAcpLaunch {
   owner: string;
   thread: string;
   catId: string;
+  accountRef: string | null;
   id?: string;
+  fork?: (signal: AbortSignal) => Promise<string>;
   sentIdentity: boolean;
   onFailure?: (detail: { code?: string; message: string }) => void;
   turn?: { options: Options; signal: AbortSignal; cancelTurn(): void };
@@ -48,21 +54,9 @@ function openCodeAcpState(activation: AbortSignal) {
 
     const turnOptions = launch.turn?.options;
     const catConfig = catRegistry.tryGet(launch.catId)?.config;
-    const accountSnap =
+    const account =
       turnOptions?.executionAccount && !turnOptions.executionPreferences?.nativeAuthentication
-        ? turnOptions.executionAccount
-        : undefined;
-    const rawAccount = accountSnap ? resolveByAccountRef(launch.projectRoot, accountSnap.accountRef) : null;
-    const openCodeAccount =
-      rawAccount && !rawAccount.syntheticNative
-        ? {
-            id: rawAccount.id,
-            authType: rawAccount.authType,
-            apiKey: rawAccount.apiKey,
-            baseUrl: rawAccount.baseUrl,
-            models: rawAccount.models,
-            modelAliases: rawAccount.modelAliases,
-          }
+        ? resolveByAccountRef(launch.projectRoot, turnOptions.executionAccount.accountRef)
         : null;
     const spawnConfig = await prepareOpenCodeAcpSpawnConfig({
       projectRoot: launch.projectRoot,
@@ -70,7 +64,7 @@ function openCodeAcpState(activation: AbortSignal) {
       clientId: 'opencode',
       providerName: catConfig?.provider,
       defaultModel: launch.model || catConfig?.defaultModel,
-      account: openCodeAccount,
+      account: account?.syntheticNative ? null : account,
     });
     const acpConfig = getRegisteredAcpConfig(launch.catId, launch.projectRoot, { persistMigrations: false });
     const baseMcp =
@@ -122,6 +116,18 @@ function openCodeAcpState(activation: AbortSignal) {
       () => launch.onFailure,
     );
 
+    const promptStream = client.promptStream.bind(client);
+    client.promptStream = async function* (id, prompt, ...request) {
+      const selected = launch.turn?.options;
+      const images = await readAcpImageBlocks(
+        selected?.contentBlocks,
+        client.promptCapabilities,
+        launch.turn?.signal,
+        selected?.uploadDir,
+        selected?.resolveTrustedImagePath,
+      );
+      return yield* promptStream(id, typeof prompt === 'string' ? withAcpImages(prompt, images) : prompt, ...request);
+    };
     return {
       client,
       cwd: launch.workspace,
@@ -146,6 +152,12 @@ function openCodeAcpState(activation: AbortSignal) {
           }
         }
         launch.id = id;
+        launch.fork = client.agentCapabilities?.sessionCapabilities?.fork
+          ? (signal) => {
+              if (!client.isSafeForSingleFlightReuse) throw new Error('OpenCode ACP session is unavailable');
+              return client.forkNativeSession({ sessionId: id, cwd: launch.workspace, mcpServers: [] }, signal);
+            }
+          : undefined;
         return { sessionId: id };
       },
     };
@@ -161,6 +173,26 @@ function openCodeAcpState(activation: AbortSignal) {
   const state = { launches, runtime };
   activations.set(activation, state);
   return state;
+}
+
+export function grantOpenCodeNativeControl(catId: string, pluginInstanceId: string, activation: AbortSignal) {
+  const lookup = (sessionId: string) =>
+    activations.get(activation)?.launches.get(JSON.stringify([pluginInstanceId, catId, sessionId]));
+  return {
+    requestNativeFork: bindActiveAcpFork(activation, 'opencode_acp', (sessionId, boundary) => {
+      if (boundary.clientId !== 'opencode' || !['acp', 'undeclared'].includes(boundary.carrier) ||
+          !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, openCodeAdapterRef))
+        return;
+      const launch = lookup(sessionId);
+      const role = catRegistry.tryGet(catId)?.config;
+      if (launch && !launch.turn && role?.clientId === 'opencode' && role.carrier === 'acp' &&
+          (role.accountRef === undefined || role.accountRef === launch.accountRef)) return launch;
+    }, (id) => openCodeNativeId.test(id)),
+  };
+}
+
+export function grantOpenCodeLocalSessions(catId: string, scope: Parameters<typeof scopeOpenCodeHistory>[0]) {
+  if (catRegistry.tryGet(catId)?.config.clientId === 'opencode') return scopeOpenCodeHistory(scope);
 }
 
 /** Standard OpenCode ACP grant (`clientId === 'opencode' && carrier === 'acp'`). */
@@ -187,7 +219,7 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
       options?.boundedWatcher ||
       options?.liveCompanion ||
       options?.pluginNativeLaunch ||
-      options?.contentBlocks?.some((block) => block.type !== 'text'))
+      options?.contentBlocks?.some((block) => block.type !== 'text' && block.type !== 'image'))
   )
     return {};
 
@@ -219,6 +251,7 @@ export const grantAgentAdapterOpenCodeAcp: AgentAdapterRuntimeGrant = (request) 
           owner: audit.userId,
           thread: audit.threadId,
           catId,
+          accountRef: scope.executionAccount?.accountRef ?? null,
           sentIdentity: Boolean(resume),
           turn: options
             ? {

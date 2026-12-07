@@ -1,5 +1,7 @@
-import type { AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
+import type { AcpContentBlock, AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
 import type { AgentAdapterDetection } from './adapter-declaration.js';
+import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './adapter-local-session.js';
+import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
 interface AgentAdapterAcpConfiguration {
   nativeSessionId: string;
@@ -16,7 +18,8 @@ interface AgentAdapterAcpRuntime {
     },
     signal: AbortSignal,
   ): Promise<
-    { ok: true; nativeSessionId: string } | { ok: false; code: 'resume_unavailable' | 'failed'; reason?: string }
+    | { ok: true; nativeSessionId: string; inputAvailable?: boolean }
+    | { ok: false; code: 'resume_unavailable' | 'failed'; reason?: string }
   >;
   prompt(
     input: { hostSessionId: string; prompt: string },
@@ -24,9 +27,23 @@ interface AgentAdapterAcpRuntime {
   ): Promise<
     AsyncIterable<
       | { kind: 'update'; update: AcpSessionUpdate }
-      | { kind: 'terminal'; stopReason: AcpStopReason; finalResponse: boolean }
+      | { kind: 'dsh_turn'; event: DshTurnBridgeEvent }
+      | {
+          kind: 'terminal';
+          stopReason: AcpStopReason;
+          finalResponse: boolean;
+          usage?: Readonly<Record<string, number>>;
+        }
     >
   >;
+  input?(
+    input: { hostSessionId: string; nativeTurnId: number; deliveryId: string; text: string },
+    signal: AbortSignal,
+  ): Promise<DshTurnSteerResult | undefined>;
+  inspectInput?(
+    input: { hostSessionId: string; deliveryId: string },
+    signal: AbortSignal,
+  ): Promise<DshTurnInputState | undefined>;
   readConfiguration?(hostSessionId: string, signal: AbortSignal): Promise<AgentAdapterAcpConfiguration>;
   setConfiguration?(
     input: { hostSessionId: string; configId: string; value: string },
@@ -135,6 +152,11 @@ export interface AgentAdapterLiveRuntime {
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   acp?: AgentAdapterAcpRuntime;
+  /** Read-only operations bound to the admitted member's local account. */
+  localSessions?: {
+    list?(limit: number, signal: AbortSignal): Promise<AgentAdapterLocalSessionList>;
+    inspect?(sessionId: string, signal: AbortSignal): Promise<AgentAdapterLocalSession>;
+  };
   watcher?: AgentAdapterWatcherRuntime;
   live?: AgentAdapterLiveRuntime;
   /** The abort signal cancels launch. Activation and session release own the opened process. */
@@ -161,6 +183,7 @@ export interface AgentAdapterNativeRuntime {
     readOnly?: boolean;
     cwd?: string;
     configurationScope?: string;
+    turnBridge?: boolean;
   }>;
   /** Private native runtime port for the frozen Host turn. */
   authorizeTurn?(
@@ -185,7 +208,7 @@ export interface AgentAdapterNativeRuntime {
     authorize?(
       input: { hostSessionId: string; nativeSessionId: string; prompt: string },
       signal: AbortSignal,
-    ): Promise<void>;
+    ): Promise<void | readonly AcpContentBlock[]>;
     permission?(
       input: { requestId: string; params: Record<string, unknown> },
       signal: AbortSignal,

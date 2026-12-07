@@ -3,9 +3,13 @@ import { verifyPackageEntrypoint } from '../../external-runtime/package-entrypoi
 import { ExternalPluginRuntimeError, type VerifiedPluginPackage } from '../../external-runtime/types.js';
 import { readPackageAgentAdapterDeclaration } from '../../read-package-capabilities.js';
 import { agentAdapterDeclaration, missingAgentAdapterAction } from './agent-adapter-contract.js';
+import { handlesVerifiedNativeControl } from './verified-agent-archive.js';
 
 /** Inspect the Worker ABI before suspending the installed Agent. */
-export async function preflightAgentAdapterActivation(located: VerifiedPluginPackage): Promise<void> {
+export async function preflightAgentAdapterActivation(
+  located: VerifiedPluginPackage,
+  archive?: Parameters<typeof handlesVerifiedNativeControl>[0],
+): Promise<void> {
   const { manifest } = located;
   const declaration = agentAdapterDeclaration.parse(await readPackageAgentAdapterDeclaration(located.rootDir));
   const { entrypoint } = await verifyPackageEntrypoint({ manifest, pluginId: manifest.pluginId }, located);
@@ -27,7 +31,11 @@ export async function preflightAgentAdapterActivation(located: VerifiedPluginPac
       throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Module definition must provide start()');
     // The temporary Worker gets no active Host handle, credentials, or persistent data path.
     const activation = await definition.start(Object.freeze({}));
-    const missing = missingAgentAdapterAction(declaration, activation?.actions);
+    const missing = missingAgentAdapterAction(
+      declaration,
+      activation?.actions,
+      (entry, operation) => archive !== undefined && handlesVerifiedNativeControl(archive, entry, operation),
+    );
     if (missing)
       throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', `Agent adapter lacks declared operation ${missing}`);
   } finally {

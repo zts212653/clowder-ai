@@ -5,10 +5,15 @@ import { catRegistry } from '@cat-cafe/shared';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import type { AcpClient } from '../../../cats/services/agents/providers/acp/AcpClient.js';
+import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-config.js';
+import { kimiForkMcpIsEmpty } from '../../../cats/services/agents/providers/kimi-mcp-surface.js';
+import type { AgentService } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
+import { kimiAdapterRef, matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
 import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
 import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
@@ -25,15 +30,19 @@ type Options = NonNullable<Scope['hostOptions']>;
 const nativeIdPattern = /^(?:session_)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 interface StandardAcpLaunch {
+  catId: string;
   root: string;
   projectRoot: string;
   workspace: string;
   role: string;
   accountRevision: string;
+  accountRef: string | null;
   model: string;
   owner: string;
   thread: string;
+  durableSessionId?: string;
   id?: string;
+  nativeForkClient?: ReturnType<typeof createTappedAcpClient>;
   sentIdentity: boolean;
   turn?: { options: Options; signal: AbortSignal; cancelTurn(): void };
 }
@@ -50,6 +59,7 @@ function standardKimiAcpState(activation: AbortSignal) {
   const runtime = createAgentAdapterAcpRuntime(async ({ hostSessionId, resumeNativeSessionId }, signal) => {
     const launch = launches.get(hostSessionId);
     if (!launch) throw new Error('Kimi ACP session is unavailable');
+    launch.nativeForkClient = undefined;
     const turnOptions = launch.turn?.options;
     const accountSnap =
       turnOptions?.executionAccount && !turnOptions.executionPreferences?.nativeAuthentication
@@ -125,6 +135,7 @@ function standardKimiAcpState(activation: AbortSignal) {
       {
         command,
         args: ['acp'],
+        waitForFinalUsage: true,
         cwd: launch.workspace,
         preparedEnv,
         permissionHandler(request, respond) {
@@ -162,6 +173,14 @@ function standardKimiAcpState(activation: AbortSignal) {
           throw new Error('Kimi ACP session unavailable');
         }
         launch.id = id;
+        if (
+          !resumeNativeSessionId &&
+          current.authType === 'native_tool' &&
+          catConfig?.mcpSupport === false &&
+          mcpServers.length === 0 &&
+          (await kimiForkMcpIsEmpty(launch.workspace, current.cliHome).catch(() => false))
+        )
+          launch.nativeForkClient = client;
         return { sessionId: id };
       },
     };
@@ -177,6 +196,91 @@ function standardKimiAcpState(activation: AbortSignal) {
   const state = { launches, runtime };
   standardActivations.set(activation, state);
   return state;
+}
+
+interface KimiForkSource {
+  client: Pick<AcpClient, 'forkNativeSession' | 'closeSession'>;
+  workspace: string;
+  projectRoot: string;
+  home: string;
+  owner: string;
+  thread: string;
+  durableSessionId?: string;
+  accountRef: string | null;
+  accountRevision: string;
+  model: string;
+}
+
+/** Only a new, still-resident, no-MCP native-tool source has the snapshot needed to authorize a fork. */
+export function createKimiNativeFork(
+  findSource: (nativeSessionId: string) => KimiForkSource | undefined,
+  activation: AbortSignal,
+): NonNullable<AgentService['requestNativeFork']> {
+  return async ({ sessionId, scope, timeoutMs }) => {
+    const source = findSource(sessionId);
+    const boundary = scope?.source.hostExecutionBoundary;
+    if (
+      !scope ||
+      !source ||
+      !boundary ||
+      scope.userId !== source.owner ||
+      scope.source.threadId !== source.thread ||
+      scope.source.durableSessionId !== source.durableSessionId ||
+      scope.target.durableSessionId === source.durableSessionId ||
+      boundary.clientId !== 'kimi' ||
+      boundary.carrier !== 'acp' ||
+      !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, kimiAdapterRef) ||
+      boundary.accountRef !== source.accountRef ||
+      !scope.source.workingDirectory ||
+      !scope.target.workingDirectory
+    ) {
+      throw new Error('Kimi fork requires the same native account, workspace and verified source session');
+    }
+    const signal = AbortSignal.any([activation, AbortSignal.timeout(timeoutMs)]);
+    signal.throwIfAborted();
+    const workspaces = await Promise.all(
+      [boundary.workspaceRoot, scope.source.workingDirectory, scope.target.workingDirectory].map((path) =>
+        realpath(path),
+      ),
+    );
+    if (!workspaces.every((workspace) => pathsEqual(workspace, source.workspace)))
+      throw new Error('Kimi fork requires the same physical workspace');
+    if (!pathsEqual(await realpath(boundary.projectRoot), await realpath(source.projectRoot)))
+      throw new Error('Kimi fork source project has changed');
+    const current = await resolveKimiAdapterAccount(source.projectRoot, undefined, source.model);
+    if (
+      current.authType !== 'native_tool' ||
+      !pathsEqual(current.cliHome, source.home) ||
+      current.revision !== source.accountRevision ||
+      !(await kimiForkMcpIsEmpty(source.workspace, source.home)) ||
+      findSource(sessionId)?.client !== source.client
+    )
+      throw new Error('Kimi fork source account or MCP surface is no longer verified');
+    const forkedRuntimeSessionId = await source.client.forkNativeSession(
+      { cwd: source.workspace, sessionId, mcpServers: [] },
+      signal,
+    );
+    await source.client.closeSession(forkedRuntimeSessionId);
+    return {
+      sourceRuntimeSessionId: sessionId,
+      forkedRuntimeSessionId,
+      source: 'kimi_acp',
+      observedAt: Date.now(),
+    };
+  };
+}
+
+export function grantKimiNativeControl(catId: string, activation: AbortSignal) {
+  return {
+    requestNativeFork: createKimiNativeFork((nativeSessionId) => {
+      const launches = standardActivations.get(activation)?.launches;
+      const launch =
+        launches &&
+        [...launches.values()].find((item) => item.catId === catId && item.id === nativeSessionId && !item.turn);
+      const client = launch?.nativeForkClient;
+      return launch && client?.isSafeForSingleFlightReuse ? { ...launch, home: launch.root, client } : undefined;
+    }, activation),
+  };
 }
 
 /** Standard Kimi ACP mode (`clientId === 'kimi' && carrier === 'acp'`). */
@@ -203,7 +307,7 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
       options?.boundedWatcher ||
       options?.liveCompanion ||
       options?.pluginNativeLaunch ||
-      options?.contentBlocks?.some((block) => block.type !== 'text'))
+      options?.contentBlocks?.some((block) => block.type !== 'text' && block.type !== 'image'))
   )
     return {};
 
@@ -236,14 +340,17 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
         );
         if (!root) return { ok: false as const, code: 'resume_unavailable' as const };
         const launch: StandardAcpLaunch & { onFailure?: (d: { code?: string; message: string }) => void } = {
+          catId,
           root,
           projectRoot,
           workspace,
           role: scope.instructions,
           accountRevision: current.revision,
+          accountRef: scope.executionAccount?.accountRef ?? null,
           model,
           owner: audit.userId,
           thread: audit.threadId,
+          durableSessionId: options?.hostSessionId,
           sentIdentity: Boolean(resume),
           turn: options
             ? {
@@ -297,6 +404,13 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
             : options.systemPrompt?.trim()
               ? `${options.systemPrompt.trim()}\n\n${input.prompt}`
               : input.prompt;
+        const images = await readAcpImageBlocks(
+          options.contentBlocks,
+          { image: true },
+          active,
+          options.uploadDir,
+          options.resolveTrustedImagePath,
+        );
         launch.sentIdentity = true;
         await options.beforeProviderLaunch?.({
           v: 1,
@@ -321,7 +435,12 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
             cancelTurn: () => turnAbort.abort('provider_cancelled'),
           };
           try {
-            yield* await runtime.prompt({ hostSessionId: key, prompt: effectivePrompt }, active, refresh);
+            yield* await runtime.prompt(
+              { hostSessionId: key, prompt: effectivePrompt },
+              active,
+              refresh,
+              withAcpImages(effectivePrompt, images),
+            );
           } finally {
             turnAbort.abort('turn_ended');
             launch.turn = undefined;

@@ -29,7 +29,7 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
   const key = JSON.stringify([request.pluginInstanceId, catId, scope.sessionId]);
   let state = activations.get(activation);
   const current = state?.launches.get(key);
-  if (action === 'cancel' || action === 'release') {
+  if (action === 'cancel' || action === 'release' || action === 'input' || action === 'inspectInput') {
     if (!current || !state) return;
     const { acp, launches } = state;
     return {
@@ -38,6 +38,24 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
         prompt: async () => {
           throw new Error('DSH ACP turn is outside the Host grant');
         },
+        ...(action === 'input' && current.desktop
+          ? {
+              async input(input: Parameters<Acp['input']>[0], signal: AbortSignal) {
+                const turn = current.turn;
+                if (!turn || input.hostSessionId !== scope.sessionId) return { accepted: false as const, reason: 'no_active_turn' as const };
+                return acp.input({ ...input, hostSessionId: key }, AbortSignal.any([signal, turn.signal]));
+              },
+            }
+          : {}),
+        ...(action === 'inspectInput' && current.desktop
+          ? {
+              async inspectInput(input: Parameters<Acp['inspectInput']>[0], signal: AbortSignal) {
+                const turn = current.turn;
+                if (!turn || input.hostSessionId !== scope.sessionId) return;
+                return acp.inspectInput({ ...input, hostSessionId: key }, AbortSignal.any([signal, turn.signal]));
+              },
+            }
+          : {}),
         async cancel(id: string) {
           if (action !== 'cancel' || id !== scope.sessionId) return false;
           const cancelled = await acp.cancel(key);
@@ -81,13 +99,15 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
     (action === 'openSession' &&
     packageRoot &&
     !scope.executionAccount &&
-    (saved.executionApproval === 'ask_user' || options.frozenAcpMcpServers?.length) &&
+    (saved.executionApproval === 'ask_user' ||
+      options.frozenAcpMcpServers?.length ||
+      options.contentBlocks?.some((block) => block.type === 'image')) &&
     dshDesktopL0Compatibility(saved.config.command, saved.config.startupArgs)?.supported
       ? { packageRoot, instructions: scope.instructions, ownerScope: windowsProviderHostScopeFor(audit.invocationId) }
       : undefined);
   if (!desktop && !inspectStandaloneDsh(resolveAcpBootstrap(saved.projectRoot, catId, saved.config, prefs.model)))
     return;
-  if (options.contentBlocks?.some((block) => block.type !== 'text' && (desktop || block.type !== 'image')))
+  if (options.contentBlocks?.some((block) => block.type !== 'text' && block.type !== 'image'))
     throw new HostProviderLaunchRejected('DeepSeek Harness cannot send this attachment.');
 
   if (!state) {

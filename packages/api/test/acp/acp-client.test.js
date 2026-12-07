@@ -827,6 +827,87 @@ describe('AcpClient', () => {
     assert.equal(events[2].update.content.text, ' World');
   });
 
+  it('an opted-in ACP client drains a late usage update for the same successful prompt', async () => {
+    const { child, clientStdin, agentStdout } = createMockChild();
+    clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') agentRespond(agentStdout, msg.id, INIT_RESULT);
+        else if (msg.method === 'session/new') agentRespond(agentStdout, msg.id, { sessionId: 'usage-session' });
+        else if (msg.method === 'session/prompt') {
+          agentRespond(agentStdout, msg.id, {
+            stopReason: 'end_turn',
+            usage: { inputTokens: 5, cachedReadTokens: 2, outputTokens: -1, other: 'fictional-private-value' },
+          });
+          setTimeout(() => {
+            agentNotify(agentStdout, 'session/update', {
+              sessionId: 'unrelated',
+              update: { sessionUpdate: 'usage_update', used: 99, size: 100 },
+            });
+            agentNotify(agentStdout, 'session/update', {
+              sessionId: 'usage-session',
+              update: { sessionUpdate: 'usage_update', used: 10, size: 100 },
+            });
+          }, 15);
+        }
+      }
+    });
+    client = new AcpClient({
+      command: 'fake',
+      args: [],
+      cwd: process.cwd(),
+      spawnFn: () => child,
+      waitForFinalUsage: true,
+    });
+    await client.initialize();
+    await client.newSession();
+    let usage;
+    const result = await Array.fromAsync(
+      client.promptStream('usage-session', 'hello', {
+        onTerminalUsage: (report) => {
+          usage = report;
+        },
+      }),
+    );
+    assert.deepEqual(
+      result.map(({ update }) => update.used),
+      [10],
+    );
+    assert.deepEqual(usage, { inputTokens: 5, cachedReadTokens: 2 });
+  });
+
+  it('native history controls use negotiated list and fork capabilities and preserve exact IDs', async (t) => {
+    const { child, clientStdin, agentStdout } = createMockChild();
+    const cwd = process.cwd();
+    let returnedFork = 'child';
+    clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        const frame = JSON.parse(line);
+        if (frame.method === 'initialize') {
+          agentRespond(agentStdout, frame.id, {
+            ...INIT_RESULT,
+            agentCapabilities: { sessionCapabilities: { list: {}, fork: {} } },
+          });
+        } else if (frame.method === 'session/list') {
+          assert.deepEqual(frame.params, { cwd });
+          agentRespond(agentStdout, frame.id, { sessions: [{ sessionId: 'parent', cwd }], nextCursor: null });
+        } else if (frame.method === 'session/fork') {
+          assert.deepEqual(frame.params, { sessionId: 'parent', cwd, mcpServers: [] });
+          agentRespond(agentStdout, frame.id, { sessionId: returnedFork });
+        }
+      }
+    });
+    client = new AcpClient({ command: 'fake', args: [], cwd, spawnFn: () => child });
+    await client.initialize();
+    assert.deepEqual(await client.listNativeSessions({ cwd }, t.signal), {
+      sessions: [{ sessionId: 'parent', cwd }],
+    });
+    const request = { sessionId: 'parent', cwd, mcpServers: [] };
+    assert.equal(await client.forkNativeSession(request, t.signal), 'child');
+    returnedFork = 'parent';
+    await assert.rejects(client.forkNativeSession(request, t.signal), /did not return a new session/);
+  });
+
   it('promptStream filters events by sessionId', async () => {
     const { child, clientStdin, agentStdout } = createMockChild();
 

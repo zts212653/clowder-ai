@@ -9,6 +9,7 @@ import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archi
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
 import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { createClaudeNativeProfileTurnTransport } from './agent-adapter-claude-native-profile-transport.js';
+import { claudeNativeForkFor, grantClaudeLocalSessions } from './agent-adapter-claude-v2-import.js';
 import {
   allowsClaudeV2NativeRead,
   type ClaudeV2ProcessScope,
@@ -16,6 +17,7 @@ import {
   createClaudeV2OpenProcess,
   hasClaudeV2ResumeTranscript,
   isClaudeV2ReadWorkspaceSeparated,
+  readClaudeSdkImageBlocks,
   withClaudeV2CatalogProcess,
 } from './agent-adapter-claude-v2-process.js';
 
@@ -115,13 +117,19 @@ async function startTurn(
   context: AgentAdapterV2HostContext | undefined,
   protectedHostPaths: readonly string[] | undefined,
 ) {
-  if (context?.action !== 'startTurn' || typeof params.prompt !== 'string' || Object.hasOwn(params, 'nativeToolMode'))
+  if (
+    context?.action !== 'startTurn' ||
+    typeof params.prompt !== 'string' ||
+    Object.hasOwn(params, 'nativeToolMode') ||
+    Object.hasOwn(params, 'imageBlocks')
+  )
     rejected('turn request is outside its invocation');
   const { scope, beforeProviderLaunch } = readScope(context, params);
   const { invocationId, model, effort } = scope;
   const prior = admitted.get(invocationId);
   if (!prior || prior.key !== scopeKey(scope) || params.invocationId !== invocationId)
     rejected('turn is not bound to the authorized session');
+  const imageBlocks = await readClaudeSdkImageBlocks(context.nativeLaunch?.messageImageInput, signal);
   const nativeRead = Boolean(
     protectedHostPaths &&
       allowsClaudeV2NativeRead(scope.catId) &&
@@ -149,9 +157,16 @@ async function startTurn(
     providerNativeVisibility: 'unknown',
   });
   signal.throwIfAborted();
-  return invokeModule('startTurn', nativeRead ? { ...params, nativeToolMode: 'native-read' } : params, signal, {
-    openProcess,
-  });
+  return invokeModule(
+    'startTurn',
+    {
+      ...params,
+      ...(nativeRead ? { nativeToolMode: 'native-read' } : {}),
+      ...(imageBlocks?.length ? { imageBlocks } : {}),
+    },
+    signal,
+    { openProcess },
+  );
 }
 
 /** The package owns the SDK; the Host only vets the configured role and one native spawn. */
@@ -194,6 +209,12 @@ export function createClaudeSdkTransport(
           break;
         case 'detect':
           return invokeModule(action, params, signal, { inspect: inspectClaudeExecutable });
+        case 'listLocalSessions':
+        case 'inspectLocalSession':
+          if (context?.action !== action || !context.roleId) rejected('local history is outside the selected member');
+          return invokeModule(action, params, signal, {
+            localSessions: grantClaudeLocalSessions(context.roleId, context.localSession),
+          });
         case 'catalog': {
           if (context?.action !== 'catalog') rejected('catalog request is outside its authorized scope');
           const requestId = randomUUID();
@@ -220,7 +241,11 @@ export function createClaudeSdkTransport(
       contextIdentity: { provider: 'anthropic', carrier: 'agent_sdk' } as const,
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
+      acceptsNativeImages: true as const,
       negotiatesInitialReadReceipt: true as const,
+      nativeControlFor: (catId: string) => ({
+        requestNativeFork: nativeProfile ? claudeNativeForkFor(catId, nativeProfile.owner) : undefined,
+      }),
       usesSessionInstructions: true as const,
     });
   };

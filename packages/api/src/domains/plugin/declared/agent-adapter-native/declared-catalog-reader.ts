@@ -72,7 +72,7 @@ function textFields(row: Record<string, unknown>, fields: readonly string[]) {
 }
 
 export function createDeclaredCatalogReader(
-  { args, result }: DeclaredCatalogProbe,
+  { args, format, result }: DeclaredCatalogProbe,
   target: Omit<CatalogProcess, 'args'>,
   lifetime: AbortSignal,
   capture = captureCatalogStdout,
@@ -87,6 +87,15 @@ export function createDeclaredCatalogReader(
       const stdout = await capture({ ...target, args }, signal);
       signal.throwIfAborted();
       if (Buffer.byteLength(stdout) > MAX_STDOUT_BYTES) throw new Error('catalog_unavailable');
+      if (format === 'model-id-lines') {
+        const ids = stdout
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        if (ids.some((id) => !/^[a-z0-9._-]+\/[a-z0-9][a-z0-9._:/-]{0,254}$/i.test(id)))
+          throw new Error('catalog_unavailable');
+        return { [result.list]: [...new Set(ids)].map((id) => ({ id })) };
+      }
       const rows = record(JSON.parse(stdout))[result.list];
       const project = (row: unknown) => {
         const model = record(row);

@@ -4,11 +4,109 @@ import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
+import { createAgentAdapterV2SessionProvider } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
+import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 const ref = { pluginId: 'official.fixture', contributionId: 'fixture' };
 const hostSessionId = 'host-session';
 const invocationId = 'host-invocation';
 const requiredOperations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'];
+
+test('a trusted native image is published once before its completed turn', async (t) => {
+  const block = { kind: 'media_gallery', v: 1, id: 'image', items: [{ url: '/uploads/fixture.png' }] };
+  const provider = createAgentAdapterV2SessionProvider(
+    async (action, _params, _signal, host) => {
+      if (action === 'describe') return { title: 'Fixture' };
+      if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'native' } };
+      assert.equal(action, 'startTurn');
+      host.recordNativeGeneratedImage(block);
+      host.recordNativeGeneratedImage(block);
+      return (async function* () {
+        yield { type: 'done', outcome: 'completed' };
+      })();
+    },
+    t.signal,
+    false,
+    'cat-1',
+  );
+  const bridge = new AgentSessionBridgeService({
+    catId: 'cat-1',
+    provider,
+    resolveHostSession: () => ({ sessionId: hostSessionId }),
+  });
+  const messages = await Array.fromAsync(bridge.invoke('draw', { invocationId }));
+  assert.deepEqual(
+    messages.map(({ type }) => type),
+    ['system_info', 'done'],
+  );
+  assert.deepEqual(JSON.parse(messages[0].content), { type: 'rich_block', block });
+});
+
+test('unified native V2 session forwards negotiated input, receipts and pre-send continuity', async () => {
+  const calls = [];
+  const scope = new AbortController();
+  const provider = createAgentAdapterSessionProvider(
+    async (action, params) => {
+      calls.push([action, params]);
+      if (action === 'describe') {
+        return { title: 'Fixture', input: { steer: true, readReceipt: true, completionReceipt: true, inspect: true } };
+      }
+      if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'native' } };
+      if (action === 'input') return { status: 'accepted' };
+      if (action === 'inspectInput') return 'accepted';
+      if (action === 'inspectSessionContinuity')
+        return {
+          evidence: { kind: 'resumed', runtimeSessionId: 'native', requestedRuntimeSessionId: 'native' },
+        };
+      assert.equal(action, 'startTurn');
+      return (async function* () {
+        yield { type: 'input_read', deliveryId: 'delivery' };
+        yield { type: 'input_completion', deliveryId: 'delivery', completed: true };
+        yield { type: 'done', outcome: 'completed' };
+      })();
+    },
+    scope.signal,
+    { declaresInput: true, declaresInspectInput: true, continuityPreflight: true },
+  );
+  await provider.openSession({ sessionId: hostSessionId, cwd: process.cwd(), instructions: '' }, scope.signal);
+  assert.deepEqual(provider.capabilities(hostSessionId), {
+    input: 'supported',
+    steer: 'supported',
+    inputReadReceipt: 'supported',
+    inputCompletionReceipt: 'supported',
+    inspectInput: 'supported',
+    cancelTurn: 'supported',
+    compact: 'unsupported',
+    observesCompaction: false,
+    continuityEvidence: 'pre_send',
+  });
+  const started = await provider.startTurn(
+    hostSessionId,
+    {
+      invocation: { invocationId, callbackEnv: {}, mcpServers: [] },
+      prompt: {
+        kind: 'deferred',
+        requestedRuntimeSessionId: 'native',
+        async settle({ evidence }) {
+          assert.equal(evidence.kind, 'resumed');
+          assert.equal(calls.at(-1)[0], 'inspectSessionContinuity');
+          return { prompt: 'settled prompt', promptGenerationId: 'generation' };
+        },
+      },
+    },
+    scope.signal,
+  );
+  assert.equal(started.ok, true);
+  assert.equal(calls.at(-1)[1].prompt, 'settled prompt');
+  const message = { deliveryId: 'delivery', text: 'additional', messageIds: ['msg'], force: true };
+  assert.deepEqual(await provider.input(hostSessionId, started.turn, message), { status: 'accepted' });
+  assert.deepEqual(calls.at(-1)[1], { ...message, sessionId: hostSessionId, invocationId });
+  assert.equal(await provider.inspectInput(hostSessionId, started.turn, 'delivery'), 'accepted');
+  assert.deepEqual(
+    (await Array.fromAsync(started.events)).map(({ type }) => type),
+    ['input_read', 'input_completion', 'done'],
+  );
+});
 
 async function startTurn({ declareInput, capabilities, signal, registeredInvocationId = invocationId }) {
   const declaration = {

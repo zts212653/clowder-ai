@@ -17,6 +17,13 @@ export interface LocalSessionImportOptions {
     owner: { userId: string; threadId?: string },
   ) => Promise<LocalSessionMetadata>;
   listLocalSessions?: (catId: string, limit: number) => Promise<LocalSessionList>;
+  supportsLocalSessionRead?: (catId: string, operation: 'listLocalSessions' | 'inspectLocalSession') => boolean;
+}
+
+export function isReadableLocalSessionId(clientId: string, sessionId: string): boolean {
+  if (clientId === 'openai' || clientId === 'anthropic' || clientId === 'opencode')
+    return isLocalSessionId(clientId, sessionId);
+  return /^[a-z0-9][a-z0-9_-]{0,199}$/i.test(sessionId);
 }
 
 export async function localSessionConflict(
@@ -61,7 +68,11 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
         return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
       const { catId, sessionId } = request.params;
       const cat = catRegistry.tryGet(catId);
-      if (!cat || !localSessionImportTool(cat.config) || !isLocalSessionId(cat.config.clientId, sessionId)) {
+      if (
+        !cat ||
+        !(localSessionImportTool(cat.config) || options.supportsLocalSessionRead?.(catId, 'inspectLocalSession')) ||
+        !isReadableLocalSessionId(cat.config.clientId, sessionId)
+      ) {
         return reply.status(400).send({ error: 'Choose a supported local member and a valid native session ID' });
       }
       const conflict = await localSessionConflict(options, sessionId, userId);

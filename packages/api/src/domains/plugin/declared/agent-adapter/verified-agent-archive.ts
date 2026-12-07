@@ -2,7 +2,18 @@ import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
-import type { AgentAdapterEntry } from './agent-adapter-contract.js';
+import type { AgentAdapterEntry, AgentAdapterOperation } from './agent-adapter-contract.js';
+
+type AgentArchiveRecord = Pick<
+  PluginRuntimeAdmission['packageRecord'],
+  'pluginId' | 'packageDigest' | 'version' | 'provenance'
+>;
+const nativeControlOperations = new Map<string, readonly AgentAdapterOperation[]>([
+  ['claude-sdk', ['fork']],
+  ['codex-app-server', ['compact', 'status', 'fork', 'review', 'goal', 'capabilitySource']],
+  ['kimi', ['fork']],
+  ['opencode', ['fork']],
+]);
 
 /** Admit an official continuation of a persisted legacy contribution. */
 export function isVerifiedAgentArchive(
@@ -11,10 +22,7 @@ export function isVerifiedAgentArchive(
     packageRecord,
   }: {
     instance: Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest'>;
-    packageRecord: Pick<
-      PluginRuntimeAdmission['packageRecord'],
-      'pluginId' | 'packageDigest' | 'version' | 'provenance'
-    >;
+    packageRecord: AgentArchiveRecord;
   },
   contribution: AgentAdapterEntry,
   legacyRef?: string,
@@ -51,4 +59,15 @@ export function isVerifiedAgentArchive(
   return comparison === 0
     ? BUNDLED_PACKAGE_ARCHIVES[definition.catalogId]?.packageDigest === packageRecord.packageDigest
     : comparison === 1;
+}
+
+export function handlesVerifiedNativeControl(
+  packageRecord: AgentArchiveRecord,
+  contribution: AgentAdapterEntry,
+  operation: AgentAdapterOperation,
+): boolean {
+  return (
+    nativeControlOperations.get(contribution.id)?.includes(operation) === true &&
+    isVerifiedAgentArchive({ instance: packageRecord, packageRecord }, contribution)
+  );
 }

@@ -79,6 +79,12 @@ function fixture(
     lifetime: activation.signal,
     localArchive,
     async invoke(_instanceId, action, input, context) {
+      if (action === 'describe') {
+        return {
+          title: 'DeepSeek Harness',
+          input: { readReceipt: true, completionReceipt: true, inspect: true },
+        };
+      }
       if (action === 'release') {
         await context.nativeRuntime.acp.release(input.sessionId);
         return { ok: true };
@@ -107,6 +113,10 @@ function fixture(
         : { ...result, reason: 'DeepSeek Harness could not open the native session' };
     },
     grant(request) {
+      if (request.action === 'describe') {
+        assert.equal(request.hostSession, undefined);
+        return;
+      }
       const { hostSession } = request;
       if (hostSession.hostOptions?.contentBlocks?.length) return grantAgentAdapterDshDesktop(request);
       return {

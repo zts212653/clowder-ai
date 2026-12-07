@@ -8,12 +8,16 @@ import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
 import { grantAgentAdapterAgy } from './agent-adapter-agy-native-grant.js';
+import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
-import { grantAgentAdapterKimiPrint } from './agent-adapter-kimi-native-grant.js';
+import { grantAgentAdapterKimiPrint, grantKimiLocalSessions } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
-import { grantAgentAdapterOpenCodeAcp } from './agent-adapter-opencode-acp-grant.js';
+import { grantAgentAdapterOpenCodeAcp, grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
 import { grantAgentAdapterClaudePrint } from './claude/agent-adapter-claude-native-grant.js';
+import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
+import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
+import { grantDshLocalSessions } from './dsh/agent-adapter-dsh-acp-client.js';
 import { grantAgentAdapterDshCli } from './dsh/agent-adapter-dsh-cli-grant.js';
 import { grantAgentAdapterDshDesktopStdio } from './dsh/agent-adapter-dsh-native-grant.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
@@ -27,10 +31,23 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
       matchesOfficialAgentCatalog(entry, request.packageProvenance),
   );
   if (!grant) return;
+  const { action, catId, localSession } = request;
+  if (catId && localSession && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
+    const localSessions = {
+      claude: () => grantClaudeLocalSessions(catId, localSession),
+      codex: () => grantCodexLocalSessions(catId, localSession),
+      kimi: () => grantKimiLocalSessions(localSession),
+      opencode: () => grantOpenCodeLocalSessions(catId, localSession),
+      dsh: () => grantDshLocalSessions(request),
+      agy: undefined,
+    }[grant.command]?.();
+    return localSessions ? { localSessions } : undefined;
+  }
   if (grant.command === 'dsh') return grantAgentAdapterDshCli(request) ?? grantAgentAdapterDshDesktopStdio(request);
 
   if (grant.command === 'agy' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
     return grantAgentAdapterAgy(request);
+  if (grant.command === 'agy' && request.action === 'listLocalSessions') return grantSavedAgyLocalSessions(request);
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
   if (grant.command === 'claude' && ['openSession', 'startTurn', 'release'].includes(request.action))

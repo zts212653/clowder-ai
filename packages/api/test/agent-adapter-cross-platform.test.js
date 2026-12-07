@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -82,6 +84,39 @@ test('findDshAdapterDesktop reports dsh_windows_only gracefully on non-win32 pla
     if (original) Object.defineProperty(process, 'platform', original);
   }
 });
+
+test(
+  'Windows Claude separates profile ACL verdicts from failed checks',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const replies = [
+      [null, 'profile_not_private'],
+      [null, 'workspace_unsafe'],
+      [Object.assign(new Error('timed out'), { code: null, killed: true, signal: 'SIGTERM' }), ''],
+      [Object.assign(new Error('cannot start'), { code: 'ENOENT' }), ''],
+      [null, 'unrecognized result'],
+    ];
+    const exec = t.mock.method(childProcess, 'execFile', (_command, _args, _options, callback) => {
+      queueMicrotask(() => callback(...replies.shift()));
+      return {};
+    });
+    syncBuiltinESMExports();
+    try {
+      const outcomes = [];
+      while (replies.length) outcomes.push(await claudeNativeWorkspaceSettings('profile', 'workspace', true));
+      assert.deepEqual(outcomes, [
+        'profile_not_private',
+        'workspace_unsafe',
+        'profile_acl_probe_timeout',
+        'profile_acl_probe_failed',
+        'profile_acl_probe_failed',
+      ]);
+    } finally {
+      exec.mock.restore();
+      syncBuiltinESMExports();
+    }
+  },
+);
 
 test(
   'POSIX Claude refuses a linked workspace settings directory',

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { mkdtemp, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
@@ -15,6 +16,10 @@ import {
   codexAccountProxyEnvironment,
   sameCodexAccountProxyEnvironment,
 } from '../../../../../utils/codex-network-environment.js';
+import {
+  launchWithVerifiedMessageImages,
+  VerifiedMessageImageError,
+} from '../../../../../utils/verified-message-image-input.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { CodexLiveRunPort } from '../../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
@@ -28,7 +33,10 @@ import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-a
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
+import { codexAdapter } from '../../agent-adapter-official-clients.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from '../declared-catalog-reader.js';
 import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
+import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import {
   codexV2OAuthReceipt,
@@ -234,6 +242,7 @@ async function openSession(
   const scopeKey = codexV2SessionScopeKey(cwd, gateway);
   const instructions = params.instructions;
   let used = false;
+  let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
   const result = agentAdapterOpenResultSchema.parse(
     await invokeModule('openSession', { ...params, cwd }, signal, {
       async openProcess(request, requested) {
@@ -256,15 +265,23 @@ async function openSession(
         if (!sameCodexAccountProxyEnvironment(gateway.proxyEnv, current.proxyEnv))
           rejected('selected account proxy configuration changed');
         lifetime.throwIfAborted();
-        return launchCodexV2Process(host, command, cwd, home, current, (detail) =>
+        observation = createCodexAppServerObservation(home);
+        const process = launchCodexV2Process(host, command, cwd, home, current, (detail) =>
           failureHandlers.get(sessionId)?.(detail),
         );
+        return observation.wrap(process);
       },
     }),
   );
   if (result.ok) {
-    if (!used) rejected('native process was not opened');
-    admitted.set(sessionId, { instructions, scopeKey, gatewayProxyEnv: gateway.proxyEnv });
+    if (!used || result.binding.state !== 'bound') rejected('native process did not bind a thread');
+    admitted.set(sessionId, {
+      instructions,
+      scopeKey,
+      gatewayProxyEnv: gateway.proxyEnv,
+      nativeId: result.binding.nativeSessionId,
+      observation,
+    });
   }
   return result;
 }
@@ -409,21 +426,31 @@ async function openOAuthSession(
           await watcherPlan?.assertCurrent();
           const host = await job.take();
           lifetime.throwIfAborted();
-          if (
+          const observeServedModel =
             observationEnabled &&
-            (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true))
-          )
-            observation = createCodexAppServerObservation();
+            (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true));
+          const codexHome =
+            !background &&
+            !liveScope &&
+            !context.nativeLaunch?.memoryCuration &&
+            typeof current.env.CODEX_HOME === 'string' &&
+            isAbsolute(current.env.CODEX_HOME)
+              ? current.env.CODEX_HOME
+              : undefined;
+          if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
+            observation = createCodexAppServerObservation(codexHome);
           const process = launchCodexV2AppServer(
             host,
             {
               command,
               args: current.args,
               cwd: current.cwd,
-              env: observation ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env,
+              env: observeServedModel ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env,
             },
             (detail) => failureHandlers.get(sessionId)?.(detail),
-            observation ? { onLine: observation.observeStderr, retainLine: retainCodexDiagnosticLine } : undefined,
+            observeServedModel && observation
+              ? { onLine: observation.observeStderr, retainLine: retainCodexDiagnosticLine }
+              : undefined,
           );
           processOpened = true;
           return observation ? observation.wrap(process) : process;
@@ -484,6 +511,8 @@ async function startTurn(
   const live = context?.nativeLaunch?.live;
   const curation = context?.nativeLaunch?.memoryCuration;
   const background = watcher ?? curation;
+  const imageInput = context?.nativeLaunch?.messageImageInput;
+  if (imageInput && (background || live)) rejected('this Codex session cannot accept image inputs');
   if (usesOAuth) {
     const job = windowsProviderHostScopeFor(sessionId);
     if (!job) rejected('Windows invocation Job unavailable');
@@ -590,61 +619,90 @@ async function startTurn(
       ),
     });
   }
-  const question =
-    questionScope && prior.nativeId
-      ? ordinaryCodexQuestionPort(
-          questionScope.ordinary,
-          questionScope.job.execution,
-          prior.nativeId,
-          signal,
-          () => admitted.get(sessionId) === prior,
-        )
-      : undefined;
-  const observation =
-    context?.action === 'startTurn' &&
-    (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
-      'off'
-      ? prior.observation
-      : undefined;
-  if (observation && prior.nativeId) observation.begin(prior.nativeId, signal);
-  if (!question && !observation) return invokeModule('startTurn', params, signal);
-  const stream = (await invokeModule(
-    'startTurn',
-    params,
-    signal,
-    question
-      ? {
-          requestInteraction: question.requestInteraction,
-        }
-      : undefined,
-  ).catch(async (error) => {
-    await question?.close();
-    throw error;
-  })) as AsyncIterable<unknown> | undefined;
-  if (typeof stream?.[Symbol.asyncIterator] !== 'function') {
-    await question?.close();
-    return stream;
-  }
-  return (async function* () {
-    try {
-      for await (const event of stream) {
-        const candidate = event as { type?: unknown; outcome?: unknown } | null;
-        if (candidate?.type === 'done' && candidate.outcome === 'completed' && context?.action === 'startTurn') {
-          const facts = observation?.snapshot();
-          if (facts) context.recordNativeServedModel?.(facts);
-        }
-        yield event;
-      }
-    } finally {
+  const invokeTurn = async (paths?: readonly string[]) => {
+    const question =
+      questionScope && prior.nativeId
+        ? ordinaryCodexQuestionPort(
+            questionScope.ordinary,
+            questionScope.job.execution,
+            prior.nativeId,
+            signal,
+            () => admitted.get(sessionId) === prior,
+          )
+        : undefined;
+    const observation = prior.observation;
+    const observeServedModel =
+      context?.action === 'startTurn' &&
+      (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)
+        ?.servedModelObservation !== 'off';
+    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal, paths);
+    if (!question && !observation) return invokeModule('startTurn', params, signal);
+    const stream = (await invokeModule(
+      'startTurn',
+      params,
+      signal,
+      question
+        ? {
+            requestInteraction: question.requestInteraction,
+          }
+        : undefined,
+    ).catch(async (error) => {
       await question?.close();
+      throw error;
+    })) as AsyncIterable<unknown> | undefined;
+    if (typeof stream?.[Symbol.asyncIterator] !== 'function') {
+      await question?.close();
+      return stream;
     }
-  })();
+    return (async function* () {
+      try {
+        for await (const event of stream) {
+          const candidate = event as { type?: unknown; outcome?: unknown } | null;
+          if (candidate?.type === 'done' && candidate.outcome === 'completed' && context?.action === 'startTurn') {
+            const facts = observeServedModel ? observation?.snapshot() : undefined;
+            if (facts) context.recordNativeServedModel?.(facts);
+            if (observation && context.recordNativeGeneratedImage) {
+              const images = await observation.publishImages(context.invocationId, context.generatedImageUploadDir);
+              for (const image of images) context.recordNativeGeneratedImage(image.richBlock);
+            }
+          }
+          yield event;
+        }
+      } finally {
+        await question?.close();
+      }
+    })();
+  };
+  if (!imageInput) return invokeTurn();
+  if (!prior.observation || !prior.nativeId) rejected('image input has no owned Codex App Server connection');
+  return launchWithVerifiedMessageImages(
+    {
+      ...imageInput,
+      signal,
+      createDirectory: () => mkdtemp(join(tmpdir(), 'codex-app-server-image-')),
+      validate(images) {
+        if (images.some(({ mimeType }) => mimeType === 'image/svg+xml'))
+          throw new VerifiedMessageImageError(
+            'image_input_invalid',
+            'Codex App Server 图片需为 PNG/JPEG/GIF/WebP 格式。',
+          );
+      },
+    },
+    async (stage) => {
+      const stream = (await invokeTurn(stage ? (await stage()).paths : undefined)) as
+        | AsyncIterable<unknown>
+        | undefined;
+      if (typeof stream?.[Symbol.asyncIterator] !== 'function') rejected('Codex image turn did not return a stream');
+      return stream;
+    },
+  );
 }
 
 /** The package owns App Server RPC; this resolver binds the Host transport to the admitted package. */
 export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport {
   return (admission, declaration, invokeModule) => {
     if (!isVerifiedAgentArchive(admission, declaration, memberRef)) return;
+    const catalogProbe = boundCatalogProbe(codexAdapter.pluginId, declaration);
     const admitted: RegisteredTurns = new Map();
     const failureHandlers: FailureHandlers = new Map();
     const capabilities = 'capabilities' in declaration ? declaration.capabilities : undefined;
@@ -708,6 +766,22 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
           break;
         case 'detect':
           return invokeModule(action, params, signal, { inspect: inspectCodexExecutable });
+        case 'catalog':
+          if (context?.action !== 'catalog' || !catalogProbe)
+            rejected('catalog request is outside its authorized scope');
+          return invokeModule(action, params, signal, {
+            readCatalog: createDeclaredCatalogReader(
+              catalogProbe,
+              { cwd: context.cwd, command: context.command },
+              signal,
+            ),
+          });
+        case 'listLocalSessions':
+        case 'inspectLocalSession':
+          if (context?.action !== action || !context.roleId) rejected('local history is outside the selected member');
+          return invokeModule(action, params, signal, {
+            localSessions: grantCodexLocalSessions(context.roleId, context.localSession),
+          });
       }
       return invokeModule(action, params, signal);
     };
@@ -717,6 +791,8 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
       startTurnDeadlineAtWorker: true as const,
+      nativeControlFor: codexNativeControlsFor,
+      acceptsNativeImages: true as const,
       captureInvocationOptionsFor: (catId: string) =>
         captureOrdinaryCodexOptions(catId, {
           watcher: supportsWatcher || supportsPanel,

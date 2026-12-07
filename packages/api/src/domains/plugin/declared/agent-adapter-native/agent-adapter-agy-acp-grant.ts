@@ -7,6 +7,7 @@ import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js'
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import type { AcpPermissionHandler } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { resolveAcpBootstrapCwd } from '../../../cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
+import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
 import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {
   createAgyAcpPermissionHandler,
@@ -21,15 +22,19 @@ import {
 import { prepareAgyAcpResume } from '../../../cats/services/agents/providers/acp/agy/agy-acp-session-recovery.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { createAcpPermissionHandler } from '../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
-import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
+import type { AcpMcpServer, AcpPromptCapabilities } from '../../../cats/services/agents/providers/acp/types.js';
 import { isInvocationBoundMcpLaunch } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import type { AgentAdapterSessionScope } from '../agent-adapter-session-provider.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
-import { createResidentAgyAcpClient, openResidentAgyProcess } from './agent-adapter-agy-resident-launcher.js';
-import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from './agent-adapter-agy-saved-launch.js';
+import { openResidentAgyProcess } from './agent-adapter-agy-resident-launcher.js';
+import {
+  createSavedAgyAcpClient,
+  isSavedAgyAcpTransport,
+  resolveSavedAgyAcpCommand,
+} from './agent-adapter-agy-saved-launch.js';
 import { readSavedAgyRecovery, SavedAgyResumeUnavailable } from './agent-adapter-agy-saved-recovery.js';
 
 const log = createModuleLogger('plugin/agy-acp-grant');
@@ -45,6 +50,7 @@ type Launch = {
   legacyBinding?: NativeSessionBinding;
   fileMode?: 'auto' | 'ask_user';
   mcpNames?: readonly string[];
+  promptCapabilities?: AcpPromptCapabilities;
   onPermission?: AcpPermissionHandler;
   permissionToken?: symbol;
 };
@@ -147,18 +153,7 @@ async function createSavedClient(launch: Launch, resume: string | undefined, sig
   const { catId, scope, model } = launch;
   const { antigravity, env, boot, cwd, installed } = await prepareSavedCarrier(launch, resume, signal);
   const options = scope.hostOptions!;
-  const config = {
-    command: installed,
-    args: ['acp'],
-    cwd: boot(),
-    preparedEnv: env,
-    verifyBootstrapCwd: boot,
-    permissionHandler: denyAgyAcpPermission,
-  };
-  const client =
-    process.platform === 'win32'
-      ? createResidentAgyAcpClient(config, antigravity.profileHome, signal)
-      : new AcpClient(config);
+  const client = createSavedAgyAcpClient(installed, boot, { antigravity, env }, signal);
   return {
     client,
     cwd,
@@ -269,8 +264,8 @@ export const grantSavedAgyAcp: AgentAdapterRuntimeGrant = (request) => {
       if (saved?.agyProfile) throw new HostProviderLaunchRejected('AGY ACP 未获准执行当前会话或回合，本次请求未送出。');
       return;
     }
-    if (options.contentBlocks?.some((block) => block.type !== 'text'))
-      throw new HostProviderLaunchRejected('AGY ACP 仅支持文本输入，本次请求未送出。');
+    if (options.contentBlocks?.some((block) => block.type !== 'text' && block.type !== 'image'))
+      throw new HostProviderLaunchRejected('AGY ACP 仅支持文本和图片输入，本次请求未送出。');
     if (scope.resumeNativeSessionId && scope.resumePolicy !== 'fail') return;
     if (!state && action === 'openSession') {
       const launches = new Map<string, Launch>();
@@ -333,7 +328,15 @@ export const grantSavedAgyAcp: AgentAdapterRuntimeGrant = (request) => {
           launch.model !== model
         )
           throw new Error('AGY ACP turn no longer matches the saved member');
-        await options?.beforeProviderLaunch?.({
+        const active = AbortSignal.any([signal, activation]);
+        const images = await readAcpImageBlocks(
+          options.contentBlocks,
+          { image: true },
+          active,
+          options.uploadDir,
+          options.resolveTrustedImagePath,
+        );
+        await options.beforeProviderLaunch?.({
           v: 1,
           message: { body: input.prompt },
           nativeInstructions: [
@@ -343,7 +346,6 @@ export const grantSavedAgyAcp: AgentAdapterRuntimeGrant = (request) => {
           tools: { finalSurface: 'unknown' },
           providerNativeVisibility: 'unknown',
         });
-        const active = AbortSignal.any([signal, activation]);
         const binding = launch.binding;
         if (!binding || scope.nativeSessionId !== binding.cliSessionId) throw new Error('AGY conversation changed');
         const isActive = () => launches.get(key) === launch && launch.onPermission === handler && !active.aborted;
@@ -351,7 +353,12 @@ export const grantSavedAgyAcp: AgentAdapterRuntimeGrant = (request) => {
         return (async function* () {
           launch.onPermission = handler;
           try {
-            yield* await acp.prompt({ hostSessionId: key, prompt: input.prompt }, active);
+            yield* await acp.prompt(
+              { hostSessionId: key, prompt: input.prompt },
+              active,
+              undefined,
+              withAcpImages(input.prompt, images),
+            );
           } finally {
             if (launch.onPermission === handler) launch.onPermission = undefined;
           }
@@ -418,8 +425,8 @@ export const grantSavedAgyStdio: AgentAdapterRuntimeGrant = (request) => {
     if (saved?.agyProfile) throw new HostProviderLaunchRejected('AGY ACP 未获准执行当前会话或回合，本次请求未送出。');
     return;
   }
-  if (options.contentBlocks?.some((block) => block.type !== 'text'))
-    throw new HostProviderLaunchRejected('AGY ACP 仅支持文本输入，本次请求未送出。');
+  if (options.contentBlocks?.some((block) => block.type !== 'text' && block.type !== 'image'))
+    throw new HostProviderLaunchRejected('AGY ACP 仅支持文本和图片输入，本次请求未送出。');
   if (scope.resumeNativeSessionId && scope.resumePolicy !== 'fail') return;
   if (!launches) {
     launches = new Map();
@@ -510,6 +517,7 @@ export const grantSavedAgyStdio: AgentAdapterRuntimeGrant = (request) => {
         active(signal).throwIfAborted();
         if (sessionPlan.body.trimEnd() !== launch.scope.instructions.trimEnd())
           throw new Error('AGY ACP role changed before session open');
+        launch.promptCapabilities = input.capabilities?.promptCapabilities;
         return {
           cwd,
           model,
@@ -552,6 +560,13 @@ export const grantSavedAgyStdio: AgentAdapterRuntimeGrant = (request) => {
                 launch.fileMode !== (await workspaceFileMode(saved, options, await realpath(scope.cwd)))
               )
                 throw new Error('AGY ACP turn no longer matches the saved member');
+              const images = await readAcpImageBlocks(
+                options.contentBlocks,
+                launch.promptCapabilities,
+                current,
+                options.uploadDir,
+                options.resolveTrustedImagePath,
+              );
               await options.beforeProviderLaunch?.({
                 v: 1,
                 message: { body: input.prompt },
@@ -568,6 +583,7 @@ export const grantSavedAgyStdio: AgentAdapterRuntimeGrant = (request) => {
               authorization?.life.abort();
               authorization = { token, life };
               launch.permissionToken = token;
+              return images;
             },
             async permission({ requestId, params }, signal) {
               const granted = authorization;

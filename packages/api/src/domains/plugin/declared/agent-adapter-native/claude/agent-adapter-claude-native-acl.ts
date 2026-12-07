@@ -281,14 +281,19 @@ export async function claudeNativeWorkspaceSettings(
       windowsPowerShellPath(),
       powershellArgs(inspect),
       { env: windowsPowerShellEnv(), encoding: 'utf8', timeout: 10_000, maxBuffer: 8192, windowsHide: true, signal },
-      (error, stdout) => resolve(error ? '' : stdout.trim()),
+      (error, stdout) => {
+        if (!error) return resolve(stdout.trim());
+        const timedOut = error.killed && error.signal === 'SIGTERM' && error.code === null;
+        resolve(timedOut ? 'profile_acl_probe_timeout' : 'profile_acl_probe_failed');
+      },
     );
     child.stdin?.on('error', () => {});
     child.stdin?.end(JSON.stringify({ profile, profileFiles, cwd, allowLocalReader }));
   });
   signal?.throwIfAborted();
-  if (policy === 'workspace_unsafe') return policy;
-  if (policy !== 'user' && policy !== 'user_locked' && policy !== 'user,project,local') return 'profile_not_private';
+  if (policy === 'workspace_unsafe' || policy === 'profile_not_private' || policy === 'profile_acl_probe_timeout')
+    return policy;
+  if (policy !== 'user' && policy !== 'user_locked' && policy !== 'user,project,local') return 'profile_acl_probe_failed';
   try {
     const files = await Promise.all(
       profileFiles.map((file) =>

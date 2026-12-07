@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
 import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { createWindowsResidentAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/windows-resident-acp-client.js';
 import type { AuditContext } from '../../../cats/services/types.js';
@@ -71,6 +72,7 @@ function workspaceClientState(activation: AbortSignal) {
     const config: ConstructorParameters<typeof AcpClient>[0] = {
       command,
       args: ['acp'],
+      waitForFinalUsage: true,
       cwd: launch.root,
       preparedEnv: {
         ...env,
@@ -188,7 +190,7 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
       options?.liveCompanion ||
       options?.pluginNativeLaunch ||
       options?.requiredTools?.some((name) => name !== kimiWorkspaceWriter) ||
-      options?.contentBlocks?.some((block) => block.type !== 'text'))
+      options?.contentBlocks?.some((block) => block.type !== 'text' && block.type !== 'image'))
   )
     return {};
 
@@ -342,6 +344,13 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
           throw new Error('Kimi workspace turn no longer matches the approved session');
         const turnAbort = new AbortController();
         const active = AbortSignal.any([activation, signal, turnAbort.signal]);
+        const images = await readAcpImageBlocks(
+          options.contentBlocks,
+          { image: true },
+          active,
+          options.uploadDir,
+          options.resolveTrustedImagePath,
+        );
         await options.beforeProviderLaunch?.({
           v: 1,
           message: { body: input.prompt },
@@ -354,7 +363,12 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
           launch.turn = { options, signal: active, cancelTurn: () => turnAbort.abort('provider_cancelled') };
           try {
             launch.resident?.linkExecution({ ...audit, executionId: audit.executionId ?? audit.invocationId });
-            yield* await runtime.prompt({ hostSessionId: key, prompt: input.prompt }, active);
+            yield* await runtime.prompt(
+              { hostSessionId: key, prompt: input.prompt },
+              active,
+              undefined,
+              withAcpImages(input.prompt, images),
+            );
           } finally {
             const cancelled = active.aborted;
             turnAbort.abort('turn_ended');

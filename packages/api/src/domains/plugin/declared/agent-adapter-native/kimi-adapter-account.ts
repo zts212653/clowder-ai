@@ -74,6 +74,8 @@ export function kimiAdapterPrivateConfig(tools: string | undefined, model: strin
     'builtin_product_skills = false',
     'telemetry = false',
     ...(tools ? ['[tools]', `enabled = ${tools}`] : []),
+    '[mcp]',
+    'default_deferred = true',
     '[experimental]',
     'tool-select = true',
     '',

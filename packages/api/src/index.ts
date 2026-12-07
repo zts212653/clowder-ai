@@ -26,7 +26,10 @@ import { agentAdapterEntries } from './domains/plugin/declared/agent-adapter/age
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
-import { claudeV2CanaryRoleRef } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
+import {
+  claudeV2CanaryRoleRef,
+  hasClaudeSdkBinding,
+} from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
 import {
   codexV2F322RoleRef,
   isCodexAppServerHistoryImport,
@@ -71,7 +74,7 @@ import fastifyCookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import fastifyWebsocket from '@fastify/websocket';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { validateRuntimeProviderBinding } from './config/account-resolver.js';
+import { resolveBuiltinClientForProvider, validateRuntimeProviderBinding } from './config/account-resolver.js';
 import { resolveInvokeCapabilityRoot } from './config/capabilities/invoke-capability-root.js';
 import { migrateStartupCodexMcpConfig, regenerateStartupCliConfigs } from './config/capabilities/startup-cli-config.js';
 import { usesNativeToolConfiguration } from './config/cat-account-binding.js';
@@ -88,6 +91,7 @@ import {
 import { getCatModel } from './config/cat-models.js';
 import { reconcileCatRegistry, registerCatalogSnapshot } from './config/cat-registry-reconciliation.js';
 import { resolveCatRuntimeAccount } from './config/cat-runtime-account.js';
+import { codexApiSharesConversationState } from './config/codex-account-launch.js';
 import { configEventBus } from './config/config-event-bus.js';
 import {
   createThreadDeepLinkUrl,
@@ -5414,6 +5418,7 @@ async function initializeApi(
   // members (iCode), authenticated per invocation against the live registry.
   registerMemberMcpRoutes(app, {
     registry,
+    resolveMcpSchemaDelivery: (catId) => registeredSessionServices.get(catId)?.mcpSchemaDelivery,
     resolveMemberToolFamilies: ({ catId, sharedContext }) =>
       resolveMemberToolFamiliesForCat(
         sharedContext?.capabilityRoot ?? resolveActiveProjectRoot(),
@@ -7613,27 +7618,45 @@ async function initializeApi(
   await app.register((await import('./routes/drift.js')).unifiedDriftRoutes);
   await app.register(memoryRoutes, { memoryStore, threadStore });
 
-  const resolveLocalCodexReader = (catId: string) => {
-    const catConfig = catRegistry.tryGet(catId)?.config;
+  const resolveLocalSessionScope = (catConfig: CatConfig) => {
+    const { clientId, id } = catConfig;
+    const cwd = resolveActiveProjectRoot();
+    const accountClient = resolveBuiltinClientForProvider(clientId);
+    const account = accountClient ? resolveCatRuntimeAccount(cwd, id, accountClient, catConfig) : undefined;
     if (
-      !catConfig?.cli ||
-      catId === 'gpt-pro' ||
-      catConfig.provider === 'openai-chatgpt-pro' ||
-      catConfig.clientId !== 'openai' ||
-      !agentRegistry.has(catId)
+      !account &&
+      (catConfig.accountRef?.trim() || (clientId === 'openai' && !usesNativeToolConfiguration(catConfig)))
     )
-      throw new Error('Session tool unavailable');
-    const projectRoot = resolveActiveProjectRoot();
-    const account = resolveCatRuntimeAccount(projectRoot, catId, 'openai', catConfig);
-    if (!account && !usesNativeToolConfiguration(catConfig)) throw new Error('Codex account unavailable');
-    const accountError = account && validateRuntimeProviderBinding('openai', account, catConfig.defaultModel);
+      throw new Error('Local session account unavailable');
+    const accountError = account && validateRuntimeProviderBinding(clientId, account, catConfig.defaultModel);
     if (accountError) throw new Error(accountError);
     return {
-      service: agentRegistry.get(catId),
       ...(account ? { account } : {}),
       cliConfigArgs: catConfig.cliConfigArgs,
-      cwd: projectRoot,
+      cwd,
+      invocationId: `local-session-read:${randomUUID()}`,
+      timeoutMs: 8_000,
     };
+  };
+  const usesLegacyCodexGateway = (
+    config: CatConfig | undefined,
+    account: ReturnType<typeof resolveCatRuntimeAccount> | undefined,
+  ) =>
+    process.platform === 'win32' &&
+    matchesRuntimeOfficialAgentProvider(config?.agentProvider, codexV2F322RoleRef) &&
+    account?.authType === 'api_key' &&
+    Boolean(account.baseUrl) &&
+    !codexApiSharesConversationState(account.authType, account.baseUrl);
+  const resolveCodexHistoryFallback = async (config: CatConfig) => {
+    const implementation = agentRegistry.get(config.id).implementationSnapshot?.();
+    const ref = parsePluginAgentRef(implementation?.key ?? '');
+    if (
+      ref &&
+      ref.pluginId !== codexAdapter.pluginId &&
+      !matchesRuntimeOfficialAgentProvider(implementation?.key, codexV2F322RoleRef)
+    )
+      throw new Error('The selected adapter does not support local session history');
+    return import('./routes/local-session-readers.js');
   };
   const captureLocalImportBinding = async (input: { catId: CatId; threadId: string; userId: string }) => {
     const { captureImportedSessionBinding } = await import(
@@ -7651,8 +7674,23 @@ async function initializeApi(
     owner: { userId: string; threadId?: string },
   ) => {
     const catConfig = catRegistry.tryGet(catId)?.config;
-    if (!catConfig?.cli || catId === 'gpt-pro' || catConfig.provider === 'openai-chatgpt-pro')
+    if (!catConfig || catId === 'gpt-pro' || catConfig.provider === 'openai-chatgpt-pro')
       throw new Error('This member does not use a local command-line tool');
+    const service = agentRegistry.has(catId) ? agentRegistry.get(catId) : undefined;
+    const inspect = service?.inspectLocalSession?.bind(service);
+    if (!inspect && !catConfig.cli) throw new Error('This member does not support local session inspection');
+    const scope = inspect || catConfig.clientId === 'openai' ? resolveLocalSessionScope(catConfig) : undefined;
+    const legacyGateway = catConfig.clientId === 'openai' && usesLegacyCodexGateway(catConfig, scope?.account);
+    // A Windows snapshot import needs a locator from the Host's original writer check.
+    const snapshotImport =
+      owner.threadId &&
+      (legacyGateway ||
+        (process.platform === 'win32' && catConfig.clientId === 'anthropic' && hasClaudeSdkBinding(catConfig)));
+    if (inspect && scope && !snapshotImport) {
+      const metadata = await inspect({ ...scope, sessionId });
+      const { realpath } = await import('node:fs/promises');
+      return { ...metadata, projectPath: await realpath(metadata.projectPath) };
+    }
     if (catConfig.clientId === 'opencode') {
       const { readOpenCodeImport } = await import(
         './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
@@ -7661,7 +7699,7 @@ async function initializeApi(
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
-    if (catConfig?.clientId === 'anthropic') {
+    if (catConfig.clientId === 'anthropic') {
       const { inspectClaudeLocalSession } = await import(
         './domains/cats/services/session/import/LocalSessionInspection.js'
       );
@@ -7669,10 +7707,7 @@ async function initializeApi(
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
-    if (
-      process.platform === 'win32' &&
-      matchesRuntimeOfficialAgentProvider(catConfig.agentProvider, codexV2F322RoleRef)
-    ) {
+    if (legacyGateway) {
       const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
         import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'),
         import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'),
@@ -7699,45 +7734,62 @@ async function initializeApi(
       const binding = { ...frozen, implementation: agentRegistry.get(catId).implementationSnapshot?.() };
       return inspectCodexV2LegacyLocalSession(resolveCodexV2F322Gateway(binding, sessionId), sessionId);
     }
-    const { service, ...configuration } = resolveLocalCodexReader(catId);
-    if (!service.inspectLocalSession) throw new Error('This Codex member cannot inspect native sessions');
-    const metadata = await service.inspectLocalSession({
-      ...configuration,
-      sessionId,
-      invocationId: 'local-session-import:' + randomUUID(),
-      timeoutMs: 8_000,
-    });
+    if (!service || !scope) throw new Error('Session tool unavailable');
+    const [{ readCodexLocalHistory }, { inspectCodexImportSession }] = await Promise.all([
+      resolveCodexHistoryFallback(catConfig),
+      import('./domains/cats/services/agents/providers/CodexLocalSessionSource.js'),
+    ]);
+    const metadata = await readCodexLocalHistory(catConfig, scope, (client) =>
+      inspectCodexImportSession(client, sessionId),
+    );
     const { realpath } = await import('node:fs/promises');
     return { ...metadata, projectPath: await realpath(metadata.projectPath) };
   };
 
   const listLocalSessions = async (catId: string, limit: number) => {
     const catConfig = catRegistry.tryGet(catId)?.config;
-    if (catConfig?.cli && catConfig.clientId === 'opencode') {
+    if (!catConfig || catId === 'gpt-pro' || catConfig.provider === 'openai-chatgpt-pro')
+      throw new Error('Session tool unavailable');
+    const service = agentRegistry.has(catId) ? agentRegistry.get(catId) : undefined;
+    const list = service?.listLocalSessions?.bind(service);
+    if (!list && !catConfig.cli) throw new Error('Session tool unavailable');
+    if (!list && catConfig.clientId === 'opencode') {
       const { readOpenCodeImport } = await import(
         './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
       );
       return readOpenCodeImport({ limit });
     }
-    if (catConfig?.cli && catConfig.clientId === 'anthropic') {
-      const { readClaudeRecentSessionIndex } = await import(
-        './domains/cats/services/session/import/ClaudeRecentSessionIndex.js'
-      );
-      return readClaudeRecentSessionIndex(limit, process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'));
+    if (!list && catConfig.clientId === 'anthropic') {
+      const [{ readClaudeRecentSessionIndex }, { resolveClaudeLocalHistoryRoot }] = await Promise.all([
+        import('./domains/cats/services/session/import/ClaudeRecentSessionIndex.js'),
+        import('./routes/local-session-readers.js'),
+      ]);
+      const root = resolveClaudeLocalHistoryRoot(catConfig, resolveLocalSessionScope(catConfig).account);
+      return root === undefined ? { sessions: [], limited: false } : readClaudeRecentSessionIndex(limit, root);
     }
-    const { service, ...configuration } = resolveLocalCodexReader(catId);
-    if (!service.listLocalSessions) throw new Error('This Codex member cannot list native sessions');
-    return service.listLocalSessions({
-      ...configuration,
-      limit,
-      invocationId: 'local-session-list:' + randomUUID(),
-      timeoutMs: 8_000,
-    });
+    if (!list && (!service || catConfig.clientId !== 'openai')) throw new Error('Session tool unavailable');
+    const scope = resolveLocalSessionScope(catConfig);
+    if (usesLegacyCodexGateway(catConfig, scope.account)) {
+      const { resolveDefaultThreadWorkspace } = await import(
+        './domains/cats/services/agents/invocation/default-thread-workspace.js'
+      );
+      const workspace = await resolveDefaultThreadWorkspace();
+      if (!workspace.ok) throw new Error('Default workspace unavailable');
+      scope.cwd = workspace.path;
+    }
+    if (list) return list({ ...scope, limit });
+    const [{ readCodexLocalHistory }, { listCodexImportSessions }] = await Promise.all([
+      resolveCodexHistoryFallback(catConfig),
+      import('./domains/cats/services/agents/providers/CodexLocalSessionSource.js'),
+    ]);
+    return readCodexLocalHistory(catConfig, scope, (client) => listCodexImportSessions(client, limit));
   };
 
   // Session chain (F24)
   await app.register(sessionChainRoutes, {
     inspectLocalSession,
+    supportsLocalSessionRead: (catId, operation) =>
+      agentRegistry.has(catId) && typeof agentRegistry.get(catId)[operation] === 'function',
     canRecoverOrdinaryCodexHistory: async (record) => {
       const { listPendingHoldWaits } = await import('./domains/ball-custody/hold-wait-projection.js');
       const { canRecoverOrdinaryCodexHistory } = await import(
@@ -7750,7 +7802,17 @@ async function initializeApi(
     },
     resolveImportExecutionBoundary: async (input, metadata) => {
       const binding = await captureLocalImportBinding(input);
-      if (process.platform === 'win32' && isCodexAppServerHistoryImport(binding.catConfig?.agentProvider, metadata)) {
+      const codexHistory =
+        process.platform === 'win32' && isCodexAppServerHistoryImport(binding.catConfig?.agentProvider, metadata);
+      const codexLegacyLocator = codexHistory
+        ? (await import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'))
+            .codexV2InspectedLegacyRollout
+        : undefined;
+      if (
+        codexHistory &&
+        (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
+          (codexLegacyLocator && Object.hasOwn(metadata, codexLegacyLocator)))
+      ) {
         const ref = parsePluginAgentRef(binding.implementation?.key ?? '');
         const authority = ref ? await pluginRuntime.inventoryStore.readCurrentAuthority(ref.pluginId) : undefined;
         const { instance, packageRecord } = authority ?? {};

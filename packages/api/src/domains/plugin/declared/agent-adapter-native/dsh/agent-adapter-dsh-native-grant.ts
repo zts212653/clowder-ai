@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { resolveInvokeCapabilityRoot } from '../../../../../config/capabilities/invoke-capability-root.js';
 import { readDshCheckBinding } from '../../../../../routes/dsh-check-launch.js';
@@ -71,6 +72,7 @@ export function buildDshDesktopStartupPatch(input: {
   asset: string;
   marker: string;
   body: string;
+  turnBridge?: { nativeScope: string; provider: string; model: string };
 }) {
   return JSON.stringify([
     ...input.patch.map((row) => {
@@ -87,6 +89,24 @@ export function buildDshDesktopStartupPatch(input: {
         },
       ],
     },
+    ...(input.turnBridge
+      ? [
+          {
+            insert: [{ id: 'cat-cafe-secret-content', name: pathToFileURL(secretRuntimeScript('secret-dsh-plugin.mjs')).href }],
+          },
+          { id: 'acp', disabled: true },
+          {
+            insert: [
+              {
+                id: 'clowder-dsh-turn',
+                name: pathToFileURL(secretRuntimeScript('dsh-turn-bridge.mjs')).href,
+                inject: ['acpAppStartup', 'catCafeSecretContent', 'credentials'],
+                config: input.turnBridge,
+              },
+            ],
+          },
+        ]
+      : []),
   ]);
 }
 
@@ -170,6 +190,8 @@ export async function prepareDshDesktop(launch: SessionLaunch) {
   const privateBinding = verified ? join(bootstrap, 'dsh-binding-' + token + '.patch.yml') : undefined;
   const credentials =
     compatibility.desktopVersion === '0.2.3-alpha.2' ? join(bootstrap, 'dsh-credentials-' + token + '.mjs') : undefined;
+  // The unchanged ACP profile remains available on Desktop releases without a proven extension.
+  const turnBridge = compatibility.desktopVersion === '0.2.2-rc.5';
   // Alpha.2 exposes the same root context under Cordis's public symbol. Keep the saved bridge unchanged.
   const credentialBody = credentials
     ? DSH_DESKTOP_RUNTIME.replace(
@@ -184,6 +206,7 @@ export async function prepareDshDesktop(launch: SessionLaunch) {
     asset: privateAsset ?? asset,
     marker,
     body: launch.instructions,
+    ...(turnBridge ? { turnBridge: { nativeScope: dirname(dirname(dirname(desktop.args[1]))), ...binding.route } } : {}),
   });
   const command = desktop.command;
   const startupArgs = [
@@ -230,6 +253,7 @@ export async function prepareDshDesktop(launch: SessionLaunch) {
   return {
     asset,
     marker,
+    turnBridge,
     configurationScope,
     cwd,
     cleanup,
@@ -551,9 +575,9 @@ export const grantAgentAdapterDshDesktopStdio: AgentAdapterRuntimeGrant = (reque
         throw new Error('DSH ACP process preparation is outside the Host grant');
       const active = AbortSignal.any([lifetime, signal]);
       active.throwIfAborted();
-      const { cwd, configurationScope } = await (prepared ??= prepareDshDesktop(record.launch));
+      const { cwd, configurationScope, turnBridge } = await (prepared ??= prepareDshDesktop(record.launch));
       active.throwIfAborted();
-      return { cwd, configurationScope };
+      return { cwd, configurationScope, turnBridge };
     },
     async openProcess(input, signal) {
       if (!prepared || input.hostSessionId !== scope.sessionId || input.args.length || launches.get(key)?.writer)

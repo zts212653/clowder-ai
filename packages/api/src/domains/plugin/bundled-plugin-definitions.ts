@@ -24,7 +24,7 @@ interface BundledAgentArchiveInput {
       readonly legacyRefs?: readonly string[];
       readonly implicitBinding?: boolean;
       readonly catalogProbe?: unknown;
-      readonly capabilities?: Readonly<Record<string, boolean>>;
+      readonly capabilities?: Readonly<Record<string, unknown>>;
     }[];
   };
 }

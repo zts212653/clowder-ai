@@ -9,7 +9,12 @@ import {
 import Database from 'better-sqlite3';
 import { openCodeDataAuthority } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import { resolveOpenCodeDbCandidates } from '../../agents/providers/opencode-recovery.js';
-import type { LocalSessionList, LocalSessionMetadata } from '../../types.js';
+import type { LocalSessionMetadata } from '../../types.js';
+
+export interface OpenCodeLocalSessionList {
+  sessions: (LocalSessionMetadata & { recentPrompt?: string })[];
+  limited: boolean;
+}
 
 export function hasOpenCodeV2Sessions(db: Database.Database): boolean {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'session_v2'").get());
@@ -49,7 +54,7 @@ export function resolveOpenCodeLocalIndex(): string {
 export function readOpenCodeLocalSessions(
   path: string,
   selection: { limit: number } | { sessionId: string },
-): LocalSessionList {
+): OpenCodeLocalSessionList {
   if (
     'limit' in selection &&
     (!Number.isInteger(selection.limit) || selection.limit < 1 || selection.limit > LOCAL_SESSION_CANDIDATE_LIMIT)

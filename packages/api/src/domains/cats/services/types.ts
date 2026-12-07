@@ -855,8 +855,20 @@ export interface ProviderNativeCapabilitySource {
 export interface ProviderNativeThreadFork {
   readonly sourceRuntimeSessionId: string;
   readonly forkedRuntimeSessionId: string;
-  readonly source: 'codex_app_server';
+  readonly source: 'codex_app_server' | 'claude_sdk' | 'opencode_acp' | 'kimi_acp' | 'agy_cli';
   readonly observedAt: number;
+}
+
+/** Host-owned coordinates captured after checking access to the conversation and active session. */
+export interface ProviderNativeControlScope {
+  readonly userId: string;
+  readonly source: {
+    readonly threadId: string;
+    readonly durableSessionId: string;
+    readonly workingDirectory?: string;
+    readonly nativeSessionBinding?: import('@cat-cafe/shared').SessionRecord['nativeSessionBinding'];
+    readonly hostExecutionBoundary?: import('@cat-cafe/shared').SessionRecord['hostExecutionBoundary'];
+  };
 }
 
 /** The only product journeys admitted to the experimental Codex realtime seam. */
@@ -1089,7 +1101,7 @@ export type ClaudeCompactionHooksFactory = (identity: {
 
 export interface LocalSessionMetadata {
   sessionId: string;
-  clientId: import('@cat-cafe/shared').LocalSessionClientId;
+  clientId: import('@clowder-ai/agent-contract').AgentAdapterLocalSession['clientId'];
   firstPrompt: string;
   projectPath: string;
   lastActivityAt: number;
@@ -1097,7 +1109,7 @@ export interface LocalSessionMetadata {
 }
 
 export interface LocalSessionList {
-  sessions: (LocalSessionMetadata & { recentPrompt?: string })[];
+  sessions: import('@clowder-ai/agent-contract').AgentAdapterLocalSessionList['sessions'];
   limited: boolean;
 }
 
@@ -1343,6 +1355,7 @@ export interface ProviderRequestGenerationCommitV1 {
  * Interface that all agent services must implement
  */
 export interface AgentService {
+  readonly mcpSchemaDelivery?: import('@clowder-ai/agent-contract').AgentAdapterMcpSchemaDelivery;
   /** This implementation receives Host instructions separately from the user prompt. */
   readonly usesSessionInstructions?: boolean;
   /** Present only for an approved Codex plugin transport. */
@@ -1453,6 +1466,7 @@ export interface AgentService {
     readonly sessionId: string;
     readonly invocationId: string;
     readonly timeoutMs: number;
+    readonly scope?: ProviderNativeControlScope;
   }): Promise<ProviderCompactionObservation>;
 
   /** F306: read or mutate the native goal for one exactly-bound runtime. */
@@ -1461,6 +1475,7 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly request: ProviderNativeGoalRequest;
+    readonly scope?: ProviderNativeControlScope;
   }): Promise<ProviderNativeGoal>;
 
   /** F306: run one structured native review against an exactly-bound runtime. */
@@ -1469,6 +1484,7 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly request: ProviderNativeReviewRequest;
+    readonly scope?: ProviderNativeControlScope;
     readonly onUpdate?: (review: ProviderNativeReview) => void | Promise<void>;
   }): Promise<ProviderNativeReview>;
 
@@ -1478,6 +1494,7 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly cwd?: string;
+    readonly scope?: ProviderNativeControlScope;
   }): Promise<ProviderNativeStatus>;
 
   inspectLocalSession?(input: LocalSessionReadInput & { sessionId: string }): Promise<LocalSessionMetadata>;
@@ -1488,6 +1505,8 @@ export interface AgentService {
     readonly invocationId: string;
     readonly timeoutMs: number;
     readonly cwd: string;
+    readonly sessionId?: string;
+    readonly scope?: ProviderNativeControlScope;
     readonly account?: RuntimeProviderProfile;
     readonly cliConfigArgs?: readonly string[];
   }): Promise<ProviderNativeCapabilitySource>;
@@ -1497,6 +1516,13 @@ export interface AgentService {
     readonly sessionId: string;
     readonly invocationId: string;
     readonly timeoutMs: number;
+    readonly scope?: ProviderNativeControlScope & {
+      readonly target: {
+        readonly threadId: string;
+        readonly durableSessionId: string;
+        readonly workingDirectory?: string;
+      };
+    };
   }): Promise<ProviderNativeThreadFork>;
 
   /** F306 experimental companion: text-only bridge into one exact native Codex thread. */
@@ -1506,6 +1532,7 @@ export interface AgentService {
     readonly consumer: ProviderNativeRealtimeConsumer;
     readonly startupTimeoutMs: number;
     readonly maxDurationMs: number;
+    readonly scope?: ProviderNativeControlScope;
     readonly onEvent?: (event: ProviderNativeRealtimeEvent) => void | Promise<void>;
   }): Promise<ProviderNativeRealtimeSession>;
 

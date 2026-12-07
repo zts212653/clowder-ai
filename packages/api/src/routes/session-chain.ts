@@ -24,6 +24,7 @@ import {
   catRegistry,
   humanSessionFirstLine,
   isLocalSessionId,
+  type LocalSessionClientId,
   localSessionImportTool,
   type SessionCacheWarmth,
   type SessionRecord,
@@ -988,12 +989,13 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
     if (busy())
       return reply.status(409).send({ code: 'SESSION_ACTIVE_WRITER', error: 'Wait for the running cat to finish' });
 
-    let importMetadata: LocalSessionMetadata | undefined;
+    let importMetadata: (LocalSessionMetadata & { clientId: LocalSessionClientId }) | undefined;
     let importBoundary: SessionRecord['hostExecutionBoundary'];
     let prepareNativeHistory: PrepareNativeHistory | undefined;
     if (parseResult.data.externalImport) {
       const member = catRegistry.tryGet(catId)?.config;
-      if (!member || !localSessionImportTool(member) || !isLocalSessionId(member.clientId, cliSessionId))
+      const importTool = member && localSessionImportTool(member);
+      if (!importTool || !isLocalSessionId(importTool.clientId, cliSessionId))
         return reply.status(400).send({ error: 'Invalid session ID' });
       const conflict = await localSessionConflict(opts, cliSessionId, userId, threadId);
       if (conflict) return reply.status(409).send(conflict);
@@ -1004,10 +1006,14 @@ export async function sessionChainRoutes(app: FastifyInstance, opts: SessionChai
       }
       if (!opts.inspectLocalSession) return reply.status(503).send({ error: 'Session inspection is unavailable' });
       try {
-        importMetadata = await opts.inspectLocalSession(catId, cliSessionId, { userId, threadId });
-        if (importMetadata.sessionId !== cliSessionId || importMetadata.clientId !== member.clientId)
+        const inspected = await opts.inspectLocalSession(catId, cliSessionId, { userId, threadId });
+        if (inspected.sessionId !== cliSessionId || inspected.clientId !== importTool.clientId)
           throw new Error('Native session inspection returned a different identity');
-        importMetadata = { ...importMetadata, firstPrompt: humanSessionFirstLine(importMetadata.firstPrompt) };
+        importMetadata = {
+          ...inspected,
+          clientId: importTool.clientId,
+          firstPrompt: humanSessionFirstLine(inspected.firstPrompt),
+        };
       } catch (error) {
         return reply.status(409).send(localSessionFailure(error));
       }

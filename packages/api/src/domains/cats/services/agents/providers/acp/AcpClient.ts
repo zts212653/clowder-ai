@@ -17,6 +17,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { acpNativeSessionListSchema } from '@clowder-ai/agent-contract/acp';
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
 import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
@@ -125,6 +126,8 @@ export interface AcpClientConfig {
   inheritParentEnv?: boolean;
   /** Official AGY 1.4 reports some errors as text + end_turn; exact provider stderr supplies failure provenance. */
   antigravityDiagnostics?: boolean;
+  /** The carrier sends the final usage notification after its successful prompt response. */
+  waitForFinalUsage?: boolean;
   /** Optional profile ownership held from before spawn until the process is known to have stopped. */
   acquireCarrierLease?: () => Promise<AcpCarrierLease>;
   /** Windows providers whose profile ownership must outlive the direct child. */
@@ -799,6 +802,33 @@ export class AcpClient {
     log.info({ sessionId: trimmedSessionId, durationMs: Date.now() - t0 }, 'ACP session/close: response received');
   }
 
+  async listNativeSessions(input: { cwd: string; cursor?: string }, signal?: AbortSignal) {
+    if (!this.initResult?.agentCapabilities?.sessionCapabilities?.list)
+      throw new Error('ACP session listing is unsupported');
+    signal?.throwIfAborted();
+    const response = await this.sendRequest(ACP_METHODS.sessionList, input, 6_000);
+    signal?.throwIfAborted();
+    const { sessions, nextCursor } = acpNativeSessionListSchema.parse(response.result);
+    return { sessions, ...(nextCursor ? { nextCursor } : {}) };
+  }
+
+  async forkNativeSession(
+    input: { sessionId: string; cwd: string; mcpServers: readonly AcpMcpServer[] },
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (!this.initResult?.agentCapabilities?.sessionCapabilities?.fork)
+      throw new Error('ACP session fork is unsupported');
+    if (!input.sessionId || !isAbsolute(input.cwd))
+      throw new Error('ACP session fork requires an exact session and working directory');
+    signal?.throwIfAborted();
+    const response = await this.sendRequest(ACP_METHODS.sessionFork, input);
+    signal?.throwIfAborted();
+    const id = response.result?.sessionId;
+    if (typeof id !== 'string' || !id || id === input.sessionId)
+      throw new Error('ACP session fork did not return a new session');
+    return id;
+  }
+
   async setSessionConfigOption(
     sessionId: string,
     configId: string,
@@ -895,7 +925,13 @@ export class AcpClient {
   async *promptStream(
     sessionId: string,
     input: AcpPromptInput,
-    options?: { timeoutMs?: number; idleWarningMs?: number; idleStallMs?: number; onCancelQueued?: () => void },
+    options?: {
+      timeoutMs?: number;
+      idleWarningMs?: number;
+      idleStallMs?: number;
+      onCancelQueued?: () => void;
+      onTerminalUsage?: (usage: Readonly<Record<string, number>>) => void;
+    },
   ): AsyncGenerator<AcpSessionUpdate, AcpStopReason> {
     if (this.sessionPromptPendingIds.has(sessionId)) {
       throw new AcpProtocolError(-32600, 'ACP session already has an active prompt');
@@ -921,6 +957,7 @@ export class AcpClient {
     let done = false;
     let stopReason: AcpStopReason = 'end_turn';
     let promptError: Error | null = null;
+    let finalUsage: (() => void) | undefined;
 
     // F149: Stream idle watchdog state
     let eventCount = 0;
@@ -1036,6 +1073,15 @@ export class AcpClient {
     const listener = (notif: AcpNotification) => {
       const params = notif.params as unknown as AcpSessionUpdate;
       if (params.sessionId !== sessionId) return;
+      const inner = (params.update ?? params) as Record<string, unknown>;
+      const updateType = inner.sessionUpdate as string | undefined;
+      if (finalUsage) {
+        if (updateType === 'usage_update') {
+          queue.push(params);
+          finalUsage();
+        }
+        return;
+      }
       queue.push(params);
       // F149: Track real events for idle watchdog
       eventCount++;
@@ -1044,8 +1090,6 @@ export class AcpClient {
       // Track tool execution phase for idle watchdog.
       // Gemini CLI sends events in two formats: nested (params.update.sessionUpdate)
       // and flat (params.sessionUpdate) — must handle both, same as acp-event-transformer.
-      const inner = (params.update ?? params) as Record<string, unknown>;
-      const updateType = inner.sessionUpdate as string | undefined;
       // Diagnostic: log every event type + raw keys for unclassified events
       if (updateType) {
         log.info({ sessionId, eventCount, updateType, pendingTool }, 'ACP listener: event received');
@@ -1098,10 +1142,11 @@ export class AcpClient {
       if (done) return;
       // The local stream can settle before the provider acknowledges prompt
       // termination. The pool uses this only for single-flight retirement.
-      this.unquiescedSessionIds.add(sessionId);
+      if (!finalUsage) this.unquiescedSessionIds.add(sessionId);
       log.info({ sessionId, eventCount }, 'Session cancel settled local prompt stream');
       promptError = new AcpSessionCancelledError(sessionId);
       done = true;
+      finalUsage?.();
       if (idleTimer) clearTimeout(idleTimer);
       if (budgetTimer) clearTimeout(budgetTimer);
       if (waitResolve) {
@@ -1133,8 +1178,29 @@ export class AcpClient {
     this.sessionPromptPendingIds.set(sessionId, promptRequestId);
     this.sendRequest(ACP_METHODS.sessionPrompt, { sessionId, prompt }, requestCeilingMs, promptRequestId)
       .then((resp) => {
-        const result = resp.result as unknown as AcpPromptResult;
+        const result = resp.result as unknown as AcpPromptResult & { usage?: Record<string, unknown> };
         stopReason = result.stopReason;
+        if (!done && result.usage && options?.onTerminalUsage) {
+          const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cachedReadTokens', 'cachedWriteTokens'];
+          const usage = Object.fromEntries(
+            fields.flatMap((field) => {
+              const value = result.usage?.[field];
+              return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? [[field, value]] : [];
+            }),
+          );
+          if (Object.keys(usage).length) options.onTerminalUsage(usage);
+        }
+        if (!done && this.config.waitForFinalUsage && stopReason === 'end_turn') {
+          if (idleTimer) clearTimeout(idleTimer);
+          if (budgetTimer) clearTimeout(budgetTimer);
+          return new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 500);
+            finalUsage = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+        }
       })
       .catch((err: Error) => {
         // Local termination (idle watchdog, activity budget, or explicit cancel)
@@ -1179,6 +1245,7 @@ export class AcpClient {
       }
       return stopReason;
     } finally {
+      finalUsage?.();
       if (idleTimer) clearTimeout(idleTimer);
       if (budgetTimer) clearTimeout(budgetTimer);
       this.sessionCancelCallbacks.delete(sessionId);

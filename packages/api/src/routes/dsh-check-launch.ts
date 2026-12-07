@@ -46,7 +46,12 @@ const patchSchema = z.array(
 );
 
 /** Executable overlays admitted for the audited Desktop ACP startup only. */
-export function verifyDshDesktopStartupPatch(path: string, nativeScope: string, home: string) {
+export function verifyDshDesktopStartupPatch(
+  path: string,
+  nativeScope: string,
+  home: string,
+  expectedRoute?: { provider: string; model: string },
+) {
   if (!isAbsolute(path)) return false;
   const text = readFileSync(path, 'utf8');
   if (text.length > 64 * 1024) return false;
@@ -65,8 +70,14 @@ export function verifyDshDesktopStartupPatch(path: string, nativeScope: string, 
   const managed = patchSchema.safeParse(guard.success ? rows.slice(0, -1) : rows);
   if (!managed.success) return false;
   const bridges = managed.data.flatMap((row) => ('insert' in row ? row.insert : []));
-  const acp = managed.data.filter((row) => 'id' in row && row.id === 'acp');
-  if (bridges.length !== 1 || acp.length !== 1 || /__jsExpr/.test(text)) return false;
+  const acp = managed.data.flatMap((row) => ('id' in row && row.id === 'acp' ? [row] : []));
+  const [route] = acp;
+  if (bridges.length !== 1 || !route || acp.length !== 1 || /__jsExpr/.test(text)) return false;
+  if (
+    expectedRoute &&
+    (route.config?.provider !== expectedRoute.provider || route.config.model !== expectedRoute.model)
+  )
+    return false;
   const bridge = bridges[0]!;
   const source = z
     .object({ nativeScope: z.string(), nativeHome: z.string(), nativeCwd: z.string(), credentialPath: z.string() })

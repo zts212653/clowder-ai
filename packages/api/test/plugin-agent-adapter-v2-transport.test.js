@@ -6,6 +6,54 @@ import { SessionImplementationRegistry } from '../dist/domains/cats/services/age
 import { projectAgentAdapterProcess } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 
+test('a local session operation sends selected account scope only to the native grant', async () => {
+  const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+  const instance = {
+    pluginId: ref.pluginId,
+    pluginInstanceId: 'worker',
+    packageDigest: 'digest',
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleRevision: 1,
+  };
+  const scope = { cwd: process.cwd(), invocationId: 'history', timeoutMs: 1000, account: { id: 'selected-account' } };
+  const signal = new AbortController().signal;
+  const access = createAgentAdapterV2Access(
+    { readCurrentAuthority: async () => ({ instance }) },
+    {
+      agentAdapterV2: () => ({ ...ref, id: ref.contributionId, protocolVersion: 2, operations: ['listLocalSessions'] }),
+      operationActivationSignal: () => signal,
+      async invoke(_instance, action, params, context) {
+        assert.equal(action, 'listLocalSessions');
+        assert.deepEqual(params, { limit: 4 });
+        assert.equal(context.nativeRuntime.localSessions.inspect, undefined);
+        return context.nativeRuntime.localSessions.list(params.limit, context.signal);
+      },
+    },
+    undefined,
+    () => ({
+      createProvider: () => ({}),
+      grant(_signal, action, selection) {
+        assert.equal(action, 'listLocalSessions');
+        assert.deepEqual(selection, { catId: 'member', localSession: { ...scope, limit: 4 } });
+        return {
+          localSessions: {
+            async list(limit) {
+              assert.equal(limit, 4);
+              return { sessions: [], limited: false };
+            },
+          },
+        };
+      },
+    }),
+  );
+  const registry = new SessionImplementationRegistry();
+  access.registerSession({ instance }, registry);
+  const provider = registry.resolve(ref, { catId: 'member' });
+  assert.deepEqual(await provider.listLocalSessions({ ...scope, limit: 4 }), { sessions: [], limited: false });
+});
+
 test('an enabled portable Worker registers without a native grant, while reserved native identities stay closed', () => {
   const ref = { pluginId: 'local.example-adapter', contributionId: 'example' };
   const lifetime = new AbortController();

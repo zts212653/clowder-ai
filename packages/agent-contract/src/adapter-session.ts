@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { agentAdapterCompactionSchema, agentAdapterExtendedEvents } from './adapter-session-events.js';
 
 const nativeId = z
   .string()
@@ -8,9 +9,26 @@ const nativeId = z
   .regex(/^[^\s\x00-\x1f]+$/);
 const message = z.string().max(8_192);
 
+const continuityEvidence = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('started'), runtimeSessionId: nativeId }),
+  z.strictObject({ kind: z.literal('resumed'), requestedRuntimeSessionId: nativeId, runtimeSessionId: nativeId }),
+  z.strictObject({ kind: z.literal('replaced'), requestedRuntimeSessionId: nativeId, runtimeSessionId: nativeId }),
+  z.strictObject({ kind: z.literal('mismatched'), requestedRuntimeSessionId: nativeId, runtimeSessionId: nativeId }),
+  z.strictObject({
+    kind: z.literal('unavailable'),
+    reason: z.enum(['carrier_unsupported', 'signal_unavailable', 'binding_mismatch']),
+  }),
+]);
+
+export const agentAdapterContinuitySchema = z.strictObject({
+  evidence: continuityEvidence,
+  compactions: z.array(agentAdapterCompactionSchema).max(128).optional(),
+});
+
 export const agentAdapterOpenResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({
     ok: z.literal(true),
+    inputAvailable: z.boolean().optional(),
     binding: z.discriminatedUnion('state', [
       z.strictObject({ state: z.literal('bound'), nativeSessionId: nativeId }),
       z.strictObject({ state: z.literal('pending_first_input') }),
@@ -35,6 +53,9 @@ const adapterUsage = z.strictObject({
   lastTurnInputTokens: tokenCount,
   contextUsedTokens: tokenCount,
   contextWindowSize: tokenCount,
+  durationMs: z.number().finite().nonnegative().optional(),
+  durationApiMs: z.number().finite().nonnegative().optional(),
+  numTurns: tokenCount,
   costUsd: z.number().nonnegative().optional(),
   costEstimated: z.boolean().optional(),
 });
@@ -65,7 +86,17 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
 export const agentAdapterV2EventSchema = z.discriminatedUnion('type', [
   ...agentAdapterEventSchema.options,
   z.strictObject({ type: z.literal('provider_summary'), text: z.string() }),
+  z.strictObject({ type: z.literal('input_read'), deliveryId: toolId }),
+  z.strictObject({ type: z.literal('input_completion'), deliveryId: toolId, completed: z.boolean() }),
+  ...agentAdapterExtendedEvents,
 ]);
+
+export const agentAdapterInputResultSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.enum(['accepted', 'unsupported', 'turn_ended', 'unknown']) }),
+  z.strictObject({ status: z.literal('rejected'), reason: z.enum(['invalid_input', 'provider_rejected']) }),
+]);
+
+export const agentAdapterInputInspectionSchema = z.enum(['accepted', 'not_accepted', 'unknown']);
 
 export const agentAdapterCancelResultSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true) }),

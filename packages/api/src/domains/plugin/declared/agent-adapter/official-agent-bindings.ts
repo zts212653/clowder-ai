@@ -15,7 +15,7 @@ type OfficialContribution = {
   readonly carriers: readonly string[];
   readonly legacyRefs?: readonly string[];
   readonly implicitBinding?: boolean;
-  readonly capabilities?: Readonly<Record<string, boolean>>;
+  readonly capabilities?: Readonly<Record<string, unknown>>;
 };
 export type OfficialAgentBindingSource = readonly {
   readonly pluginId: string;

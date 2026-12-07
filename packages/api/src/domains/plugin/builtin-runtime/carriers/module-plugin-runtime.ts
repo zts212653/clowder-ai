@@ -22,6 +22,7 @@ import {
   agentAdapterDeclaration,
   missingAgentAdapterAction,
 } from '../../declared/agent-adapter/agent-adapter-contract.js';
+import { handlesVerifiedNativeControl } from '../../declared/agent-adapter/verified-agent-archive.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
 import { manageExecutionActivation } from '../../execution-worker/managed-activation.js';
@@ -514,7 +515,11 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
           `Agent adapter package lacks declared operation ${missingAdapterOperation}`,
         );
       assertActivation();
-      const missingOperationV2 = adapterV2 && missingAgentAdapterAction(adapterV2, actions);
+      const missingOperationV2 =
+        adapterV2 &&
+        missingAgentAdapterAction(adapterV2, actions, (entry, operation) =>
+          handlesVerifiedNativeControl(packageRecord, entry, operation),
+        );
       if (missingOperationV2)
         throw new ExternalPluginRuntimeError(
           'INVALID_ENTRYPOINT',

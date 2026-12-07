@@ -1,6 +1,6 @@
 import type { CatId } from '@cat-cafe/shared';
 import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
-import type { AgentMessage, MessageMetadata } from '../../types.js';
+import { type AgentMessage, appendProviderSubexecutionEvent, type MessageMetadata } from '../../types.js';
 import { buildCodexServedModelMismatchEvent } from '../providers/codex-served-model.js';
 import type { AgentSessionEvent } from './types.js';
 
@@ -27,7 +27,36 @@ export function projectSessionEvent(
     case 'continuity':
     case 'compaction_observed':
     case 'input_read':
+    case 'input_completion':
       return [];
+    case 'thinking':
+      message = { type: 'system_info', content: JSON.stringify({ type: 'thinking', text: event.text }) };
+      break;
+    case 'subexecution':
+      appendProviderSubexecutionEvent(metadata, event.event);
+      message = { type: 'provider_signal', semanticEvent: event.event };
+      break;
+    case 'diagnostics':
+      Object.assign(metadata, event.diagnostics);
+      return [];
+    case 'file_result_evidence':
+      message = {
+        type: 'tool_result',
+        toolUseId: event.callId,
+        toolName: event.name,
+        toolResultStatus: 'ok',
+        fileResultEvidence: event.evidence,
+      };
+      break;
+    case 'mcp_status':
+      message = { type: 'system_info', content: JSON.stringify({ type: event.type, servers: event.servers }) };
+      break;
+    case 'native_generated_image':
+      message = { type: 'system_info', content: JSON.stringify({ type: 'rich_block', block: event.block }) };
+      break;
+    case 'recall_input_update':
+      message = { type: event.type, toolUseId: event.callId, toolName: event.name, toolInput: event.input };
+      break;
     case 'output':
       message = { type: 'text', content: event.text, textMode: event.textMode };
       if (event.message)
@@ -97,25 +126,21 @@ export function projectSessionEvent(
     ...metadata,
     ...(Object.hasOwn(event, 'messageUsage') ? { usage: event.messageUsage } : {}),
   };
+  const servedModel = event.type === 'done' && event.outcome === 'completed' ? event.nativeServedModel : undefined;
+  if (event.type === 'done' && projectedMetadata.usage)
+    projectedMetadata.usage = estimateTerminalUsage(
+      projectedMetadata.usage,
+      servedModel?.servedModel ?? metadata.model,
+    );
   const projected: AgentMessage = {
     ...message,
     catId: ctx.catId,
     metadata: projectedMetadata,
     timestamp,
   };
-  if (event.type !== 'done' || event.outcome !== 'completed' || !event.nativeServedModel) return [projected];
-  const { carrier, eventType, ...observation } = event.nativeServedModel;
+  if (event.type !== 'done' || !servedModel) return [projected];
+  const { carrier, eventType, ...observation } = servedModel;
   Object.assign(projectedMetadata, observation, { modelVerified: true });
-  const usage = projectedMetadata.usage;
-  if (usage && usage.costUsd == null && ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0)) {
-    const costUsd = estimateCostFromTokens(
-      observation.servedModel,
-      usage.inputTokens ?? 0,
-      usage.outputTokens ?? 0,
-      usage.cacheReadTokens,
-    );
-    if (costUsd != null) projectedMetadata.usage = { ...usage, costUsd, costEstimated: true };
-  }
   const warning =
     metadata.model &&
     buildCodexServedModelMismatchEvent({
@@ -130,6 +155,14 @@ export function projectSessionEvent(
   return warning
     ? [{ type: 'provider_signal', catId: ctx.catId, semanticEvent: warning, timestamp }, projected]
     : [projected];
+}
+
+function estimateTerminalUsage(usage: NonNullable<MessageMetadata['usage']>, model: MessageMetadata['model']) {
+  const inputTokens = usage.inputTokens ?? 0;
+  const outputTokens = usage.outputTokens ?? 0;
+  if (usage.costUsd != null || !model || inputTokens + outputTokens === 0) return usage;
+  const costUsd = estimateCostFromTokens(model, inputTokens, outputTokens, usage.cacheReadTokens);
+  return costUsd == null ? usage : { ...usage, costUsd, costEstimated: true };
 }
 
 function projectToolInput(input: unknown): Record<string, unknown> | undefined {

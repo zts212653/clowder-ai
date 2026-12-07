@@ -13,6 +13,17 @@ export function projectAgentAdapterPorts(
   const inspect = native.inspect?.bind(native);
   if (action === 'detect') return inspect ? { inspect: (requested) => inspect(scopedSignal(requested)) } : undefined;
 
+  if (action === 'listLocalSessions') {
+    const list = native.localSessions?.list?.bind(native.localSessions);
+    return list ? { localSessions: { list: (limit, requested) => list(limit, scopedSignal(requested)) } } : undefined;
+  }
+  if (action === 'inspectLocalSession') {
+    const inspectSession = native.localSessions?.inspect?.bind(native.localSessions);
+    return inspectSession
+      ? { localSessions: { inspect: (sessionId, requested) => inspectSession(sessionId, scopedSignal(requested)) } }
+      : undefined;
+  }
+
   const sessionAction = action === 'openSession' || action === 'startTurn';
   const capability = 'clientId' in entry ? entry.capabilities : undefined;
   const legacy = !('clientId' in entry);
@@ -41,6 +52,9 @@ export function projectAgentAdapterPorts(
   if (!legacy && (sessionAction || action === 'cancel' || action === 'release')) {
     ports.acp = native.acp;
     ports.acpStdio = native.acpStdio;
+  }
+  if (!legacy && (action === 'input' || action === 'inspectInput') && native.acp?.[action]) {
+    ports.acp = native.acp;
   }
   if (!legacy && action === 'startTurn') {
     ports.authorizeTurn = native.authorizeTurn?.bind(native);

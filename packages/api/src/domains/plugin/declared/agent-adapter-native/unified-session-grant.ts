@@ -23,7 +23,9 @@ import {
 import { supportsAgyCliToolPolicy } from './agent-adapter-agy-native-grant.js';
 import { usesKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
+import { grantKimiNativeControl } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
+import { grantOpenCodeNativeControl } from './agent-adapter-opencode-acp-grant.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 
@@ -162,6 +164,10 @@ const supportedGrantActions: Partial<Record<AgentAdapterOperation, GrantRequest[
   catalog: 'modelCatalog',
   openSession: 'openSession',
   startTurn: 'startTurn',
+  input: 'input',
+  inspectInput: 'inspectInput',
+  listLocalSessions: 'listLocalSessions',
+  inspectLocalSession: 'inspectLocalSession',
   cancel: 'cancel',
   release: 'release',
   quota: 'quota',
@@ -205,6 +211,10 @@ export function createUnifiedSessionGrant({
     ): HostSessionImplementation {
       const provider = createAgentAdapterSessionProvider(invoke, lifetime, {
         ...options,
+        declaresInput: entry.operations.includes('input'),
+        declaresInspectInput: entry.operations.includes('inspectInput'),
+        continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
+        requiredToolsPreflight: 'capabilities' in entry && entry.capabilities?.requiredToolsPreflight === true,
         declaresProviderSummary: 'capabilities' in entry && entry.capabilities?.providerSummary === true,
         nativeLivenessWarnings: 'carriers' in entry && entry.carriers.includes('cli'),
         nativeContextUsage: options.contextCapability !== undefined,
@@ -217,8 +227,18 @@ export function createUnifiedSessionGrant({
         captureOptions,
         supportsToolExecutionPolicy,
       } = options;
+      const member = catRegistry.tryGet(catId)?.config;
+      const nativeControl =
+        member?.carrier === 'acp'
+          ? client.command === 'kimi'
+            ? grantKimiNativeControl(catId, lifetime)
+            : client.command === 'opencode'
+              ? grantOpenCodeNativeControl(catId, instance.pluginInstanceId, lifetime)
+              : undefined
+          : undefined;
       return {
         ...provider,
+        ...(nativeControl ? { nativeControl } : {}),
         get contextIdentity() {
           return lifetime.aborted ? undefined : contextIdentity;
         },
@@ -243,7 +263,7 @@ export function createUnifiedSessionGrant({
     grant(
       lifetime: AbortSignal,
       operation: AgentAdapterOperation,
-      context: Pick<GrantRequest, 'catId' | 'hostSession' | 'account'> = {},
+      context: Pick<GrantRequest, 'catId' | 'hostSession' | 'account' | 'localSession'> = {},
     ): AgentAdapterNativeRuntime | undefined {
       const action = supportedGrantActions[operation];
       if (!action || !entry.operations.includes(operation)) return;

@@ -398,7 +398,12 @@ export class OfficialPluginPackageInstaller {
             producer.packageName === entry.packageName,
         )
       ) {
-        await preflightAgentAdapterActivation(located).catch((error) => {
+        await preflightAgentAdapterActivation(located, {
+          pluginId: entry.pluginId,
+          version: entry.version,
+          packageDigest: entry.packageDigest,
+          provenance: { kind: 'catalog', catalogId: entry.catalogId, packageName: entry.packageName },
+        }).catch((error) => {
           throw new OfficialPluginInstallError(
             'UNSUPPORTED_TRANSPORT',
             'Agent adapter runtime action preflight failed',

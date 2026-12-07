@@ -84,7 +84,7 @@ export const officialNativeClients = [
   },
   { ...openCodeAdapter, terminalCommand: undefined },
   { ...officialDshClient, terminalCommand: undefined },
-];
+] as const;
 
 /** A rejected native archive must never receive a role prompt through the portable Worker path. */
 export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
@@ -100,7 +100,7 @@ export const nativeSessionPluginIds: ReadonlySet<string> = new Set([
 ]);
 
 export function matchesOfficialAgentCatalog(
-  client: Pick<(typeof officialNativeClients)[number], 'catalogId' | 'packageName'>,
+  client: { catalogId: string; packageName: string },
   source: PluginPackageProvenance | undefined,
 ) {
   return (

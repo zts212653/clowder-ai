@@ -16,6 +16,19 @@ export interface HostSessionImplementation extends AgentSessionProvider {
   readonly memoryCuration?: true;
   readonly captureInvocationOptions?: AgentService['captureInvocationOptions'];
   readonly supportsToolExecutionPolicy?: AgentService['supportsToolExecutionPolicy'];
+  readonly mcpSchemaDelivery?: AgentService['mcpSchemaDelivery'];
+  readonly nativeControl?: Pick<
+    AgentService,
+    | 'requestNativeCompaction'
+    | 'requestNativeGoal'
+    | 'requestNativeReview'
+    | 'requestNativeStatus'
+    | 'requestNativeCapabilitySource'
+    | 'requestNativeFork'
+    | 'openNativeRealtimeCompanion'
+  >;
+  readonly listLocalSessions?: AgentService['listLocalSessions'];
+  readonly inspectLocalSession?: AgentService['inspectLocalSession'];
   prepareHostService?(): Promise<AgentService>;
   hostService?(): AgentService | undefined;
   bindHostService?(service: AgentService): AgentSessionProvider | undefined;

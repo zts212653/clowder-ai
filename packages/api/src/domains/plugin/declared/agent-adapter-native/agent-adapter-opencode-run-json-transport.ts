@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, mkdtemp, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
@@ -7,6 +7,7 @@ import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
+import { launchWithVerifiedMessageImages, type StageMessageImages } from '../../../../utils/verified-message-image-input.js';
 import { windowsProviderHostScopeFor } from '../../../../utils/windows-provider-host.js';
 import {
   OPENCODE_AUTO_APPROVE_FLAG,
@@ -20,7 +21,9 @@ import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-s
 import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
+import { grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
 import { launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
 import {
   finalizerAgent,
   finalizerPrompt,
@@ -169,6 +172,7 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
   const deps = { ...defaults, ...overrides };
   return (admission, declaration, invokeModule) => {
     if (!isVerifiedAgentArchive(admission, declaration, openCodeV2CanaryRoleRef)) return;
+    const catalogProbe = boundCatalogProbe(admission.instance.pluginId, declaration);
     const admitted = new Map<string, { key: string; resume?: string }>();
     const transport: NonNullable<ReturnType<ResolveAgentAdapterV2Transport>> = async (
       action,
@@ -176,6 +180,10 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
       signal,
       context,
     ) => {
+      if (action === 'catalog' && context?.action === 'catalog' && catalogProbe) {
+        const { command, cwd } = context;
+        return invokeModule(action, params, signal, { readCatalog: createDeclaredCatalogReader(catalogProbe, { command, cwd }, signal) });
+      }
       if (action === 'detect')
         return invokeModule(action, params, signal, {
           inspect: async (probeSignal) => {
@@ -193,6 +201,14 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
           },
         });
       if (action === 'release' && typeof params.sessionId === 'string') admitted.delete(params.sessionId);
+      if (
+        (action === 'listLocalSessions' || action === 'inspectLocalSession') &&
+        context?.action === action &&
+        context.roleId
+      )
+        return invokeModule(action, params, signal, {
+          localSessions: grantOpenCodeLocalSessions(context.roleId, context.localSession),
+        });
       if (action !== 'openSession' && action !== 'startTurn') return invokeModule(action, params, signal);
       if (context?.action !== action) rejected('action is outside its invocation');
       signal.throwIfAborted();
@@ -239,6 +255,7 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
       let primaryConsumed = false;
       let finalizerConsumed = false;
       let primary: ReturnType<typeof trackOpenCodeRecovery> | undefined;
+      let stageImages: StageMessageImages | undefined;
       const openProcess: OpenProcess = async (request, launchSignal) => {
         launchSignal = AbortSignal.any([signal, launchSignal]);
         launchSignal.throwIfAborted();
@@ -281,6 +298,9 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
           capabilities.cacheable === false
         )
           rejected('native capability does not match the adapter');
+        const attachments = continuation ? undefined : await stageImages?.();
+        if (attachments)
+          args.splice(-2, 0, ...attachments.paths.flatMap((path) => ['--file', path]));
         await context.nativeLaunch?.beforeProviderLaunch?.({
           v: 1,
           ...(continuation ? { boundaryReason: 'provider_continuation' as const } : {}),
@@ -327,19 +347,32 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
         primary = trackOpenCodeRecovery(process, prior.resume);
         return primary.process;
       };
-      return invokeModule(action, params, signal, {
-        openProcess,
-        async prepare({ hostSessionId }, prepareSignal) {
-          signal.throwIfAborted();
-          prepareSignal.throwIfAborted();
-          if (hostSessionId !== invocationId) rejected('preparation is outside the process grant');
-          return { readOnly: scope.readOnly };
+      const launch = () =>
+        invokeModule(action, params, signal, {
+          openProcess,
+          async prepare({ hostSessionId }, prepareSignal) {
+            signal.throwIfAborted();
+            prepareSignal.throwIfAborted();
+            if (hostSessionId !== invocationId) rejected('preparation is outside the process grant');
+            return { readOnly: scope.readOnly };
+          },
+        });
+      const imageInput = context.nativeLaunch?.messageImageInput;
+      if (!imageInput?.images.length) return launch();
+      return launchWithVerifiedMessageImages(
+        { ...imageInput, signal, createDirectory: () => mkdtemp(join(dirname(scope.config), 'images-')) },
+        async (stage) => {
+          stageImages = stage;
+          const result = (await launch()) as AsyncIterable<unknown> | undefined;
+          if (typeof result?.[Symbol.asyncIterator] !== 'function') rejected('native image turn did not return a stream');
+          return result;
         },
-      });
+      );
     };
     return Object.assign(transport, {
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
+      acceptsNativeImages: true as const,
       usesSessionInstructions: true as const,
       supportsToolExecutionPolicy: (policy: { mode: string }) => policy.mode === 'read_only',
     });

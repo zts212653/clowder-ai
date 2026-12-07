@@ -14,7 +14,12 @@ import {
   windowsWorkingDirectory,
 } from '../../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import { forkClaudeSdkHistory } from '../../../../cats/services/session/import/ClaudeSdkHistory.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
+import {
+  hasClaudeRegisteredSessionWriter,
+  hasClaudeSessionWriter,
+} from '../../../../cats/services/session/import/LocalSessionInspection.js';
 import {
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
@@ -61,6 +66,7 @@ export interface ClaudeNativeProfileRequest {
   readonly model: string;
   readonly effort?: string;
   readonly command?: string;
+  readonly configRoot?: string;
   readonly permissionMode: 'bypassPermissions' | 'plan';
   readonly mcpConfigPath?: string;
   readonly mcpServerNames: readonly string[];
@@ -209,7 +215,7 @@ export async function prepareClaudeNativeProfileLease(
   )
     rejected('native turn coordinates are unavailable');
 
-  const configured = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+  const configured = request.configRoot ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
   if (!isAbsolute(configured) || !(await lstat(configured).catch(() => undefined))?.isDirectory())
     rejected('existing profile is unavailable');
   const profile = await realpath(configured);
@@ -229,6 +235,8 @@ export async function prepareClaudeNativeProfileLease(
     // Keep workspace settings behind the existing profile protection checks.
     const pinnedLocalProfile = process.platform !== 'win32' || native.supportsWindowsLocalProfile;
     const policy = await claudeNativeWorkspaceSettings(profile, working, pinnedLocalProfile, checkSignal);
+    if (policy === 'profile_acl_probe_timeout') rejected('profile ACL inspection timed out');
+    if (policy === 'profile_acl_probe_failed') rejected('profile ACL inspection did not complete');
     if (policy === 'profile_not_private') rejected('existing profile is not private');
     if (policy === 'workspace_unsafe' || ((policy === 'user' || policy === 'user_locked') && !pinnedLocalProfile))
       rejected('workspace settings are not protected');
@@ -306,13 +314,13 @@ export async function prepareClaudeNativeProfileLease(
   )
     rejected('native authentication does not belong to the original user settings');
 
-  const receiptKey = (id: string) =>
+  const receiptKey = (id: string, threadId = job.execution.threadId, durableId = durableSessionId) =>
     digest([
       'claude-native-profile-v1',
       owner,
-      job.execution.threadId,
+      threadId,
       job.execution.catId,
-      durableSessionId,
+      durableId,
       project.toLowerCase(),
       working.toLowerCase(),
       ...(lockedDirectory ? [lockedDirectory.volume, lockedDirectory.file] : []),
@@ -398,6 +406,31 @@ export async function prepareClaudeNativeProfileLease(
       ...(request.settingsPath ? { settingsPath: request.settingsPath } : {}),
     },
     openProcess,
+    async forkNative(target: { threadId: string; durableSessionId: string }) {
+      if (!resumeNativeSessionId) rejected('native fork has no verified source');
+      const source = claudeSessionTranscriptPath(profile, working, resumeNativeSessionId);
+      if (
+        (await hasClaudeRegisteredSessionWriter(profile, resumeNativeSessionId)) ||
+        (await hasClaudeSessionWriter(source))
+      )
+        rejected('native fork source is still running');
+      await assertSettingsSources(signal);
+      await request.assertCurrent();
+      if ((await readGeneration()) !== generation) rejected('native profile login changed');
+      const id = await forkClaudeSdkHistory(profile, working, resumeNativeSessionId, signal);
+      if (!id || id === resumeNativeSessionId || !nativeId.test(id)) rejected('native fork returned no new session');
+      const transcript = claudeSessionTranscriptPath(profile, working, id);
+      await assertSettingsSources(signal);
+      await request.assertCurrent();
+      if (
+        (await readGeneration()) !== generation ||
+        !(await lstat(transcript).catch(() => undefined))?.isFile() ||
+        !samePath(await realpath(transcript), transcript) ||
+        !(await ownerReceipt(stateRoot, receiptKey(id, target.threadId, target.durableSessionId), true))
+      )
+        rejected('native fork ownership could not be confirmed');
+      return id;
+    },
     async bindNative(id: string) {
       await assertSettingsSources(signal);
       await request.assertCurrent();

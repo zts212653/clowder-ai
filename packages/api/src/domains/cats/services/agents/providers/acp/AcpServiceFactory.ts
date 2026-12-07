@@ -286,6 +286,9 @@ async function ensureAcpPool(
       preparedEnv,
       preparedSpawn,
       ...(process.platform === 'win32' ? { verifyBootstrapCwd: bootstrap.verifyCwd } : {}),
+      ...(process.platform === 'win32' && acpConfig.transport !== 'httpstream'
+        ? { prepareProviderHost: prepareWindowsProviderHost }
+        : {}),
       ...(spawn.env ? { env: spawn.env } : {}),
       // Flagged native effects must never be auto-approved.
       defaultPermissionDecision: acpConfig.permissionPolicy === 'deny' ? ('reject' as const) : ('allow' as const),
@@ -295,7 +298,6 @@ async function ensureAcpPool(
             permissionHandler: denyAgyAcpPermission,
             antigravityDiagnostics: true,
             acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, process.platform === 'win32'),
-            ...(process.platform === 'win32' ? { prepareProviderHost: prepareWindowsProviderHost } : {}),
           }
         : {}),
     };

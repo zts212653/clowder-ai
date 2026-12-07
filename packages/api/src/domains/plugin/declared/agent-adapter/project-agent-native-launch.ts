@@ -2,9 +2,15 @@ import type { OpenSessionInput } from '../../../cats/services/agents/session-con
 
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 
-export function projectNativeLaunch(catId: string, options: HostOptions | undefined) {
+export function projectNativeLaunch(
+  catId: string,
+  options: HostOptions | undefined,
+  adapterChecksRequiredTools = false,
+  acceptsNativeImages = false,
+) {
   if (!options) return;
   const clientId = options.executionPreferences?.clientId;
+  const images = acceptsNativeImages ? options.contentBlocks?.filter((block) => block.type === 'image') : undefined;
   const mode = options.toolExecutionPolicy?.mode;
   const live = options.liveCompanion
     ? {
@@ -33,6 +39,7 @@ export function projectNativeLaunch(catId: string, options: HostOptions | undefi
     !memoryCuration &&
     !options.codexAccountLaunch &&
     !options.codexOrdinaryNativeProfile &&
+    !images?.length &&
     clientId !== 'anthropic' &&
     clientId !== 'opencode'
   )
@@ -67,6 +74,15 @@ export function projectNativeLaunch(catId: string, options: HostOptions | undefi
     ...(clientId === 'opencode' && options.callbackEnv?.CAT_CAFE_OC_INSTRUCTIONS_ONLY === '1'
       ? { openCodeInstructionsConfig: options.callbackEnv.OPENCODE_CONFIG }
       : {}),
+    ...(images?.length
+      ? {
+          messageImageInput: {
+            images,
+            uploadDir: options.uploadDir,
+            resolveTrustedImagePath: options.resolveTrustedImagePath,
+          },
+        }
+      : {}),
     ...(clientId === 'anthropic' && options.executionPreferences?.nativeAuthentication
       ? {
           claudeNativeProfile: {
@@ -89,9 +105,11 @@ export function projectNativeLaunch(catId: string, options: HostOptions | undefi
         (options.boundedWatcher && mode !== 'watcher') ||
         (options.panelWatcher && mode !== 'watcher_panel') ||
         (live && Boolean(watcher || memoryCuration || mode || options.frozenCodexMcpInput)) ||
-        options.requiredTools?.length ||
+        (!adapterChecksRequiredTools && options.requiredTools?.length) ||
         options.cliConfigArgs?.length ||
-        options.contentBlocks?.some((block) => block.type !== 'text'),
+        options.contentBlocks?.some(
+          (block) => block.type !== 'text' && !(acceptsNativeImages && block.type === 'image'),
+        ),
     ),
   };
 }

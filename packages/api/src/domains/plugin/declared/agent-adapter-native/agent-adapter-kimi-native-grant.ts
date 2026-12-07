@@ -35,6 +35,7 @@ import {
   type KimiMcpLease,
   prepareKimiMcpConfig,
 } from '../../../cats/services/agents/providers/kimi-mcp-config.js';
+import { deferKimiMcpTools } from '../../../cats/services/agents/providers/kimi-mcp-surface.js';
 import {
   assertKimiMemberAccount,
   captureKimiMemberOptions,
@@ -47,6 +48,8 @@ import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
 import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
+
+export { createKimiLocalSessionReader as grantKimiLocalSessions } from '../../../cats/services/session/import/KimiLocalSessionReader.js';
 
 export function kimiNativeMemberPreparation(catId: CatId) {
   const nativePreparation = {
@@ -501,7 +504,7 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
             mcpLease = await prepareKimiMcpConfig({
               callbackEnv,
               workingDirectory: session.cwd,
-              frozenKimiMcpConfig: mcpPlan,
+              frozenKimiMcpConfig: deferKimiMcpTools(mcpPlan),
             });
           }
           const credentials = configuredCredentialValues({

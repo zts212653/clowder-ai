@@ -3,12 +3,15 @@ import { type CatId, catRegistry, type NativeSessionBinding } from '@cat-cafe/sh
 import type { FastifyInstance, FastifyPluginOptions, FastifyReply, FastifyRequest } from 'fastify';
 import { captureInvocationL0Input } from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import type { AgentRegistry } from '../domains/cats/services/agents/registry/AgentRegistry.js';
+import { ExecutionAdmissionConflict } from '../domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import type { ContextEpochOwner } from '../domains/cats/services/session/context/ContextEpochOwner.js';
 import type { DeliveryCursorStore } from '../domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
+import type { AgentService, ProviderNativeControlScope } from '../domains/cats/services/types.js';
 import { canAccessThread } from '../domains/guides/guide-state-access.js';
 import { resolveStrictUserId } from '../utils/request-identity.js';
+import { nativeControlScope } from './native-session-target.js';
 
 interface NativeSessionControlRouteOptions extends FastifyPluginOptions {
   readonly enabled: boolean;
@@ -28,9 +31,10 @@ interface NativeCompactionTarget {
   readonly catId: string;
   readonly threadId: string;
   readonly userId: string;
-  readonly service: ReturnType<AgentRegistry['get']>;
+  readonly requestNativeCompaction: NonNullable<AgentService['requestNativeCompaction']>;
   readonly sessionId: string;
   readonly nativeSessionBinding?: NativeSessionBinding;
+  readonly scope: ProviderNativeControlScope;
 }
 
 export async function nativeSessionControlRoutes(
@@ -64,9 +68,9 @@ async function handleNativeCompaction(
     const cursorsBefore = await readCursorSnapshot(options.deliveryCursorStore, target);
     let observedDecision: Awaited<ReturnType<ContextEpochOwner['observeCompaction']>> | undefined;
     let observedEventId: string | undefined;
-    const onObserved: NonNullable<
-      Parameters<NonNullable<typeof target.service.requestNativeCompaction>>[0]['onObserved']
-    > = async (event) => {
+    const onObserved: NonNullable<Parameters<typeof target.requestNativeCompaction>[0]['onObserved']> = async (
+      event,
+    ) => {
       observedDecision = await options.contextEpochOwner.observeCompaction({
         userId: target.userId,
         catId: target.catId,
@@ -75,11 +79,12 @@ async function handleNativeCompaction(
       });
       observedEventId = event.eventId;
     };
-    const event = await target.service.requestNativeCompaction?.({
+    const event = await target.requestNativeCompaction({
       ...(frozenL0Input ? { frozenL0Input } : {}),
       sessionId: target.sessionId,
       invocationId: `native-compact-${randomUUID()}`,
       timeoutMs: 120_000,
+      scope: target.scope,
       userId: target.userId,
       ...(target.nativeSessionBinding ? { nativeSessionBinding: target.nativeSessionBinding } : {}),
       onObserved,
@@ -141,25 +146,28 @@ async function resolveNativeCompactionTarget(
   if (!options.agentRegistry.has(catId)) return reply.status(409).send(unsupported());
   const session = await options.sessionChainStore.getActive(catId as CatId, threadId, userId);
   const service = options.agentRegistry.get(catId);
-  if (!session?.cliSessionId || !service.requestNativeCompaction) {
+  const requestNativeCompaction = service.requestNativeCompaction?.bind(service);
+  if (!session?.cliSessionId || !requestNativeCompaction) {
     return reply.status(409).send(unsupported());
   }
   return {
     userId,
     threadId,
     catId,
-    service,
+    requestNativeCompaction,
     sessionId: session.cliSessionId,
+    scope: nativeControlScope(session, thread.projectPath),
     ...(session.nativeSessionBinding ? { nativeSessionBinding: session.nativeSessionBinding } : {}),
   };
 }
 
 function isNativeSessionUnavailable(error: unknown): boolean {
   return (
-    error instanceof Error &&
-    (error.message === 'codex_native_session_owner_unavailable' ||
-      error.message === 'agy_native_session_owner_unavailable' ||
-      error.message.includes('already has an active host lease'))
+    error instanceof ExecutionAdmissionConflict ||
+    (error instanceof Error &&
+      (error.message === 'codex_native_session_owner_unavailable' ||
+        error.message === 'agy_native_session_owner_unavailable' ||
+        error.message.includes('already has an active host lease')))
   );
 }
 

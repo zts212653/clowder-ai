@@ -12,11 +12,11 @@ import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fi
 
 const ref = { pluginId: 'official.agent-agy', contributionId: 'agy' };
 const { admission } = officialAgentArchiveFixture(ref.pluginId, ref.contributionId);
-const attachmentRejected = 'AGY ACP 仅支持文本输入，本次请求未送出。';
+const attachmentRejected = 'AGY ACP 仅支持文本和图片输入，本次请求未送出。';
 const accountRejected = 'AGY ACP 未获准执行当前会话或回合，本次请求未送出。';
 
 test(
-  'saved AGY ACP rejects a foreign package, fallback resume, and attachments before launch',
+  'saved AGY ACP admits images and rejects foreign packages, fallback resume, and non-image files before launch',
   { timeout: 60_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'saved-agy-acp-'));
@@ -117,9 +117,22 @@ test(
       }),
       undefined,
     );
+    const image = {
+      ...scope.hostOptions,
+      contentBlocks: [{ type: 'image' as const, url: '/uploads/fixture.png' }],
+    };
+    assert.ok(grant({ ...request, hostSession: { ...scope, hostOptions: image } })?.acpStdio);
     const attached = {
       ...scope.hostOptions,
-      contentBlocks: [{ type: 'image' as const, url: 'fixture.png' }],
+      contentBlocks: [
+        {
+          type: 'file' as const,
+          url: '/uploads/fixture.txt',
+          fileName: 'fixture.txt',
+          mimeType: 'text/plain',
+          fileSize: 1,
+        },
+      ],
     };
     assert.throws(
       () => grant({ ...request, hostSession: { ...scope, hostOptions: attached } }),

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { z } from 'zod';
 import { verifyDshDesktopStartupPatch } from '../../../../../../../routes/dsh-check-launch.js';
 import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
@@ -41,6 +42,23 @@ const desktopL0Patch = z.tuple([
       ]),
     })
     .strict(),
+]);
+const desktopL0WithTurnPatch = z.tuple([
+  desktopL0Patch.items[0],
+  z.strictObject({
+    insert: z.tuple([z.strictObject({ id: z.literal('cat-cafe-secret-content'), name: z.string() })]),
+  }),
+  z.strictObject({ id: z.literal('acp'), disabled: z.literal(true) }),
+  z.strictObject({
+    insert: z.tuple([
+      z.strictObject({
+        id: z.literal('clowder-dsh-turn'),
+        name: z.string(),
+        inject: z.tuple([z.literal('acpAppStartup'), z.literal('catCafeSecretContent'), z.literal('credentials')]),
+        config: z.strictObject({ nativeScope: z.string(), provider: z.string().min(1), model: z.string().min(1) }),
+      }),
+    ]),
+  }),
 ]);
 
 const desktopAcpProfile = z
@@ -82,7 +100,11 @@ function noOpPatch(path: string): boolean {
   return tokens.length === 0 || (tokens.length === 1 && /^\s*\[\s*\]\s*(?:#.*)?$/.test(tokens[0] ?? ''));
 }
 
-function verifyDshDesktopL0Patch(path: string, explicitRoot: string): boolean {
+function verifyDshDesktopL0Patch(
+  path: string,
+  explicitRoot: string,
+  startup: { patch: string; nativeScope: string; home: string },
+): boolean {
   const token = /^dsh-identity-([a-f0-9-]{36})\.patch\.json$/.exec(basename(path))?.[1];
   if (!token || dirname(dirname(resolve(path))).toLowerCase() !== resolve(explicitRoot).toLowerCase()) return false;
   const asset = join(dirname(path), `dsh-l0-${token}.mjs`);
@@ -93,8 +115,19 @@ function verifyDshDesktopL0Patch(path: string, explicitRoot: string): boolean {
     })
   )
     return false;
-  const overlay = desktopL0Patch.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+  const overlay = z.union([desktopL0Patch, desktopL0WithTurnPatch]).safeParse(JSON.parse(readFileSync(path, 'utf8')));
   if (!overlay.success) return false;
+  if (overlay.data.length === 4) {
+    const secret = overlay.data[1].insert[0];
+    const turn = overlay.data[3].insert[0];
+    if (
+      secret.name !== pathToFileURL(secretRuntimeScript('secret-dsh-plugin.mjs')).href ||
+      turn.name !== pathToFileURL(secretRuntimeScript('dsh-turn-bridge.mjs')).href ||
+      turn.config.nativeScope !== dirname(startup.nativeScope) ||
+      !verifyDshDesktopStartupPatch(startup.patch, startup.nativeScope, startup.home, turn.config)
+    )
+      return false;
+  }
   const [module] = overlay.data[0].insert;
   return (
     module.name === pathToFileURL(asset).href &&
@@ -160,7 +193,8 @@ function auditedDshDesktop(
         !extraPatch ||
         !isAbsolute(extraPatch) ||
         win32.parse(resolve(extraPatch)).root.toLowerCase() !== volume ||
-        (!verifyDshSecretPatch(extraPatch) && !verifyDshDesktopL0Patch(extraPatch, explicitRoot)))
+        (!verifyDshSecretPatch(extraPatch) &&
+          !verifyDshDesktopL0Patch(extraPatch, explicitRoot, { patch, nativeScope: scope, home })))
     )
       return undefined;
   }

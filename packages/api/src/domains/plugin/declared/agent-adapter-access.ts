@@ -1,6 +1,6 @@
 import { addAbortListener } from 'node:events';
 import {
-  AGENT_ADAPTER_OPTIONAL_OPERATIONS,
+  AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS,
   type AgentAdapterNativeRuntime,
   agentAccessModelCatalogSchema,
   parseAgentAdapterDescription,
@@ -11,6 +11,7 @@ import {
   type SessionImplementationRegistry,
   sessionImplementationKey,
 } from '../../cats/services/agents/session-contract/implementation-registry.js';
+import type { LocalSessionReadInput } from '../../cats/services/types.js';
 import type { ModulePluginRuntime } from '../builtin-runtime/carriers/module-plugin-runtime.js';
 import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
@@ -24,7 +25,14 @@ import {
   createAgentAdapterSessionProvider,
 } from './agent-adapter-session-provider.js';
 
-type AdapterAction = 'describe' | 'detect' | 'modelCatalog' | Parameters<AgentAdapterSessionInvocation>[0] | 'quota';
+type AdapterAction =
+  | 'describe'
+  | 'detect'
+  | 'modelCatalog'
+  | 'listLocalSessions'
+  | 'inspectLocalSession'
+  | Parameters<AgentAdapterSessionInvocation>[0]
+  | 'quota';
 const defaultActionTimeoutMs = 5_000;
 const actionTimeoutMs: Partial<Record<AdapterAction, number>> = {
   detect: 10_000,
@@ -59,6 +67,7 @@ export type AgentAdapterRuntimeGrant = (request: {
   readonly action: AdapterAction;
   readonly catId?: string;
   readonly account?: AgentAdapterAccountScope;
+  readonly localSession?: LocalSessionReadInput & ({ limit: number } | { sessionId: string });
   readonly hostSession?: AgentAdapterSessionScope;
 }) => AgentAdapterNativeRuntime | undefined;
 
@@ -105,7 +114,7 @@ export function createAgentAdapterAccess(
       (options?.lifetime && options.lifetime !== active.lifetime)
     )
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Agent adapter is not active');
-    if (!active.declaration.operations.includes(action))
+    if (!active.declaration.operations.some((declared) => declared === action))
       throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare the requested action');
     const provenance = authority?.packageRecord?.provenance;
     if (options?.catalog && !matchesOfficialAgentCatalog(options.catalog, provenance))
@@ -227,7 +236,7 @@ export function createAgentAdapterAccess(
       const result = parseAgentAdapterDescription(response);
       if (!result.success)
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter returned an invalid description');
-      const undeclared = AGENT_ADAPTER_OPTIONAL_OPERATIONS.find(
+      const undeclared = AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS.find(
         (operation) =>
           result.data.capabilities[operation].status === 'supported' &&
           !active.declaration.operations.includes(operation),

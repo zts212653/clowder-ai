@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
+import type { SessionRecord } from '@cat-cafe/shared';
+import { pathsEqual } from '../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import {
   AgentAdapterAcpClient,
   launchAcpChild,
 } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
-import type { AgentServiceOptions } from '../../../cats/services/types.js';
+import type { AgentService, AgentServiceOptions, ProviderNativeThreadFork } from '../../../cats/services/types.js';
 
 const STDERR_TAP_MAX_CHARS = 32 * 1024;
 
@@ -16,6 +19,47 @@ export interface AcpPermissionTurnState {
   readonly options: AgentServiceOptions;
   readonly providerId: string;
   readonly askUserTitle?: string;
+}
+
+/** Admit a fork only against the same active ACP client after resolving the physical workspace. */
+export function bindActiveAcpFork(
+  activation: AbortSignal,
+  source: ProviderNativeThreadFork['source'],
+  readLaunch: (durableId: string, boundary: NonNullable<SessionRecord['hostExecutionBoundary']>) => {
+    readonly owner: string;
+    readonly thread: string;
+    readonly accountRef: string | null;
+    readonly id?: string;
+    readonly workspace: string;
+    fork?(signal: AbortSignal): Promise<string>;
+  } | undefined,
+  acceptsNativeId: (id: string) => boolean,
+): NonNullable<AgentService['requestNativeFork']> {
+  return async ({ sessionId, timeoutMs, scope }) => {
+    const boundary = scope?.source.hostExecutionBoundary;
+    const sourceCwd = scope?.source.workingDirectory;
+    const targetCwd = scope?.target.workingDirectory;
+    if (!scope || !boundary || !sourceCwd || !targetCwd)
+      throw new Error('ACP fork is outside its admitted workspace');
+    const active = () => readLaunch(scope.source.durableSessionId, boundary);
+    const launch = active();
+    if (
+      !launch?.fork ||
+      launch.id !== sessionId ||
+      launch.owner !== scope.userId ||
+      launch.thread !== scope.source.threadId ||
+      launch.accountRef !== boundary.accountRef
+    )
+      throw new Error('ACP session is unavailable');
+    const signal = AbortSignal.any([activation, AbortSignal.timeout(timeoutMs)]);
+    signal.throwIfAborted();
+    const workspaces = await Promise.all([sourceCwd, targetCwd, boundary.workspaceRoot].map((path) => realpath(path)));
+    if (!workspaces.every((workspace) => pathsEqual(launch.workspace, workspace)) || active() !== launch)
+      throw new Error('ACP fork is outside its admitted workspace');
+    const forkedRuntimeSessionId = await launch.fork(signal);
+    if (!acceptsNativeId(forkedRuntimeSessionId)) throw new Error('ACP fork returned an invalid ID');
+    return { sourceRuntimeSessionId: sessionId, forkedRuntimeSessionId, source, observedAt: Date.now() };
+  };
 }
 
 /**

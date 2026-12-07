@@ -7,7 +7,10 @@ import {
   agentAdapterDeclaration,
   agentAdapterEntries,
 } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
-import { isVerifiedAgentArchive } from '../src/domains/plugin/declared/agent-adapter/verified-agent-archive.js';
+import {
+  handlesVerifiedNativeControl,
+  isVerifiedAgentArchive,
+} from '../src/domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 
 test('native continuation accepts recorded official archives with the exact declared legacy contribution', () => {
   const fixtures = BUNDLED_AGENT_DEFINITIONS.flatMap(({ catalogId, manifest, producer }) =>
@@ -29,6 +32,13 @@ test('native continuation accepts recorded official archives with the exact decl
     const instance = { pluginId: manifest.pluginId, packageDigest } as PluginRuntimeAdmission['instance'];
     const admission = { instance, packageRecord };
     assert.equal(isVerifiedAgentArchive(admission, entry, oldRef), true);
+    if (entry.id === 'codex-app-server') {
+      assert.equal(handlesVerifiedNativeControl(packageRecord, entry, 'status'), true);
+      assert.equal(
+        handlesVerifiedNativeControl({ ...packageRecord, provenance: { kind: 'local-archive' } }, entry, 'status'),
+        false,
+      );
+    }
     assert.equal(isVerifiedAgentArchive(admission, entry, 'plugin:local.unrelated/fixture'), false);
     assert.equal(isVerifiedAgentArchive(admission, { ...entry, id: 'unrelated' }, oldRef), false);
     assert.equal(

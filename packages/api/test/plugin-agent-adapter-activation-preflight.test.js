@@ -63,3 +63,47 @@ test('candidate Agent actions are checked in a Worker without the live Host or p
   });
   assert.equal(verified, 2);
 });
+
+test('only an admitted official contribution may leave a Host-owned fork out of its Worker actions', async (t) => {
+  const rootDir = await mkdtemp(join(resolve(tmpdir()), 'agent-native-control-preflight-'));
+  t.after(() => rm(rootDir, { force: true, recursive: true, maxRetries: 3 }));
+  const operations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'];
+  const located = {
+    rootDir,
+    manifest: {
+      pluginId: 'official.agent-opencode',
+      version: '0.2.0-alpha.999',
+      runtime: { transport: 'builtin', entrypoint: 'source.mjs' },
+    },
+    verifyIntegrity: async () => {},
+  };
+  const archive = {
+    pluginId: located.manifest.pluginId,
+    version: located.manifest.version,
+    packageDigest: `sha512-${Buffer.alloc(64, 1).toString('base64')}`,
+    provenance: { kind: 'catalog', catalogId: 'official.agent-opencode', packageName: '@clowder-ai/agent-opencode' },
+  };
+  const adapter = { id: 'opencode', clientId: 'opencode', carriers: ['acp'], operations: [...operations, 'fork'] };
+  const declare = (entry) =>
+    writeFile(join(rootDir, AGENT_ADAPTER_FILE), JSON.stringify({ protocolVersion: 2, adapters: [entry] }));
+  await writeFile(
+    join(rootDir, 'source.mjs'),
+    `export default {create() {return {start() {return {actions: {
+      ${operations.map((op) => `"opencode.${op}"() {}`).join(',')}
+    }, stop() {}};}};}};`,
+  );
+  await declare(adapter);
+  await preflightAgentAdapterActivation(located, archive);
+  await assert.rejects(
+    preflightAgentAdapterActivation(located, { ...archive, provenance: { kind: 'local-archive' } }),
+    {
+      code: 'INVALID_ENTRYPOINT',
+      message: 'Agent adapter lacks declared operation opencode.fork',
+    },
+  );
+  await declare({ ...adapter, carriers: ['cli'] });
+  await assert.rejects(preflightAgentAdapterActivation(located, archive), {
+    code: 'INVALID_ENTRYPOINT',
+    message: 'Agent adapter lacks declared operation opencode.fork',
+  });
+});

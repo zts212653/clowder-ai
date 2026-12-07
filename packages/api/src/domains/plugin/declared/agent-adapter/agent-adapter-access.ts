@@ -1,11 +1,16 @@
 import { addAbortListener } from 'node:events';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import {
+  type AgentAdapterNativeRuntime,
+  agentAdapterLocalSessionListSchema,
+  agentAdapterLocalSessionSchema,
+} from '@clowder-ai/agent-contract';
 import {
   type HostSessionImplementation,
   type SessionImplementationRegistry,
   sessionImplementationKey,
 } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import type { LocalSessionReadInput } from '../../../cats/services/types.js';
 import type { ModulePluginRuntime } from '../../builtin-runtime/carriers/module-plugin-runtime.js';
 import { projectAgentAdapterPorts } from '../../builtin-runtime/carriers/project-agent-adapter-ports.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
@@ -28,6 +33,29 @@ import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
 export type Ref = { pluginId: string; contributionId: string };
+
+function nativeControlPorts(
+  operations: readonly AgentAdapterOperation[],
+  controls: HostSessionImplementation['nativeControl'],
+): HostSessionImplementation['nativeControl'] {
+  if (!controls) return;
+  return {
+    requestNativeCompaction: operations.includes('compact')
+      ? controls.requestNativeCompaction?.bind(controls)
+      : undefined,
+    requestNativeStatus: operations.includes('status') ? controls.requestNativeStatus?.bind(controls) : undefined,
+    requestNativeFork: operations.includes('fork') ? controls.requestNativeFork?.bind(controls) : undefined,
+    requestNativeReview: operations.includes('review') ? controls.requestNativeReview?.bind(controls) : undefined,
+    requestNativeGoal: operations.includes('goal') ? controls.requestNativeGoal?.bind(controls) : undefined,
+    requestNativeCapabilitySource: operations.includes('capabilitySource')
+      ? controls.requestNativeCapabilitySource?.bind(controls)
+      : undefined,
+    openNativeRealtimeCompanion: operations.includes('realtimeCompanion')
+      ? controls.openNativeRealtimeCompanion?.bind(controls)
+      : undefined,
+  };
+}
+
 interface TransportInvoke
   extends Pick<
     HostSessionImplementation,
@@ -45,6 +73,8 @@ interface TransportInvoke
   /** The transport completes Host preparation before passing the action signal to invokeModule. */
   readonly startTurnDeadlineAtWorker?: true;
   readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
+  readonly nativeControlFor?: (catId: string) => HostSessionImplementation['nativeControl'];
+  readonly acceptsNativeImages?: true;
   (
     action: AgentAdapterOperation,
     params: Record<string, unknown>,
@@ -253,7 +283,11 @@ export function createAgentAdapterV2Access(
               action === 'catalog' && context?.action === 'catalog'
                 ? nativeSession?.grantCatalog({ cwd: context.cwd, command: context.command }, signal)
                 : undefined;
-            return invokeModule(action, params, signal, catalog ?? nativeSession?.grant(lifetime, action));
+            const history =
+              context?.action === 'listLocalSessions' || context?.action === 'inspectLocalSession'
+                ? { catId: context.roleId, localSession: context.localSession }
+                : undefined;
+            return invokeModule(action, params, signal, catalog ?? nativeSession?.grant(lifetime, action, history));
           });
         const {
           contextIdentity,
@@ -269,6 +303,7 @@ export function createAgentAdapterV2Access(
         } = transport;
 
         const providers = new Map<string, HostSessionImplementation>();
+        const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -278,23 +313,42 @@ export function createAgentAdapterV2Access(
               transport:
                 nativeTransport ??
                 ((action, params, signal, context) => {
-                  if (['openSession', 'startTurn', 'input'].includes(action))
+                  if (
+                    ['openSession', 'startTurn', 'input', 'inspectInput', 'inspectSessionContinuity'].includes(action)
+                  )
                     assertPortableMemberAccess(catId, ref, context);
-                  return transport(action, params, signal);
+                  return transport(action, params, signal, nativeIdentity ? context : undefined);
                 }),
             };
-            const provider = nativeSession?.createProvider(catId, lifetime, (action, params, signal, hostSession) =>
-              invoke(ref, action, params, {
-                signal,
+            const readLocalHistory = (
+              action: 'listLocalSessions' | 'inspectLocalSession',
+              params: { limit: number } | { sessionId: string },
+              scope: LocalSessionReadInput,
+            ) => {
+              if (!nativeIdentity) assertPortableMemberAccess(catId, ref);
+              return invoke(ref, action, params, {
                 lifetime,
-                transportFor: () => ({
-                  transport(method, input, actionSignal) {
-                    const ports = nativeSession.grant(lifetime, method, { catId, hostSession });
-                    const prepared = nativeSession.prepareParameters(method, input, ports, hostSession);
-                    return invokeModule(method, prepared, actionSignal, ports);
-                  },
+                transportFor: () => sessionTransport,
+                ...(nativeIdentity
+                  ? { hostContext: { action, cwd: scope.cwd, roleId: catId, localSession: { ...scope, ...params } } }
+                  : {}),
+              });
+            };
+            const provider: HostSessionImplementation = nativeSession?.createProvider(
+              catId,
+              lifetime,
+              (action, params, signal, hostSession) =>
+                invoke(ref, action, params, {
+                  signal,
+                  lifetime,
+                  transportFor: () => ({
+                    transport(method, input, actionSignal) {
+                      const ports = nativeSession.grant(lifetime, method, { catId, hostSession });
+                      const prepared = nativeSession.prepareParameters(method, input, ports, hostSession);
+                      return invokeModule(method, prepared, actionSignal, ports);
+                    },
+                  }),
                 }),
-              }),
             ) ?? {
               ...createAgentAdapterV2SessionProvider(
                 (action, params, signal, hostContext) => {
@@ -312,9 +366,15 @@ export function createAgentAdapterV2Access(
                 catId,
                 nativeTransport ? undefined : key,
                 {
-                  declaresRemoteHttp: 'capabilities' in entry && entry.capabilities?.remoteHttp === true,
+                  declaresRemoteHttp: capabilities?.remoteHttp === true,
+                  declaresInspectInput: entry.operations.includes('inspectInput'),
                   negotiatesInitialReadReceipt: nativeTransport?.negotiatesInitialReadReceipt === true,
-                  declaresProviderSummary: 'capabilities' in entry && entry.capabilities?.providerSummary === true,
+                  declaresProviderSummary: capabilities?.providerSummary === true,
+                  declaresContinuityPreflight: entry.operations.includes('inspectSessionContinuity'),
+                  declaresRequiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
+                  declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
+                  acceptsNativeFileEvidence: nativeIdentity,
+                  acceptsNativeImages: nativeTransport?.acceptsNativeImages === true,
                 },
               ),
               get contextIdentity() {
@@ -346,8 +406,41 @@ export function createAgentAdapterV2Access(
                 return captureInvocationOptionsFor?.(catId);
               },
             };
-            providers.set(catId, provider);
-            return provider;
+            const registeredProvider = Object.assign(provider, {
+              mcpSchemaDelivery: capabilities?.mcp?.schemaDelivery,
+              nativeControl: nativeControlPorts(
+                entry.operations,
+                provider.nativeControl ?? transport.nativeControlFor?.(catId),
+              ),
+              ...(entry.operations.includes('listLocalSessions')
+                ? {
+                    listLocalSessions: async ({ limit, ...scope }: LocalSessionReadInput & { limit: number }) =>
+                      agentAdapterLocalSessionListSchema.parse(
+                        await readLocalHistory('listLocalSessions', { limit }, scope),
+                      ),
+                  }
+                : {}),
+              ...(entry.operations.includes('inspectLocalSession')
+                ? {
+                    inspectLocalSession: async ({
+                      sessionId,
+                      ...scope
+                    }: LocalSessionReadInput & { sessionId: string }) => {
+                      const result = agentAdapterLocalSessionSchema.parse(
+                        await readLocalHistory('inspectLocalSession', { sessionId }, scope),
+                      );
+                      if (result.sessionId !== sessionId)
+                        throw new ExternalPluginRuntimeError(
+                          'PROTOCOL_VIOLATION',
+                          'Agent adapter inspected a different native session',
+                        );
+                      return result;
+                    },
+                  }
+                : {}),
+            });
+            providers.set(catId, registeredProvider);
+            return registeredProvider;
           },
           JSON.stringify([key, declaration.protocolVersion]),
         );

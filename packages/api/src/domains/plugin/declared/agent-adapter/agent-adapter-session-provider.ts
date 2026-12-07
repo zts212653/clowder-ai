@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { resolveCliEffortOverride } from '@cat-cafe/shared';
+import { type RichMediaGalleryBlock, resolveCliEffortOverride } from '@cat-cafe/shared';
+import { agentAdapterContinuitySchema, agentAdapterInputInspectionSchema } from '@clowder-ai/agent-contract';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
@@ -7,6 +8,7 @@ import type {
   TurnInput,
   TurnRef,
 } from '../../../cats/services/agents/session-contract/types.js';
+import type { LocalSessionReadInput } from '../../../cats/services/types.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import { agentAdapterDescription } from './agent-adapter-contract.js';
 import {
@@ -18,7 +20,15 @@ import {
 } from './agent-adapter-session-wire.js';
 import { projectNativeLaunch } from './project-agent-native-launch.js';
 
-type SessionOperation = 'describe' | 'openSession' | 'startTurn' | 'input' | 'cancel' | 'release';
+type SessionOperation =
+  | 'describe'
+  | 'openSession'
+  | 'startTurn'
+  | 'input'
+  | 'inspectInput'
+  | 'inspectSessionContinuity'
+  | 'cancel'
+  | 'release';
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
@@ -41,11 +51,20 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
         recordNativeExitDetail?: (detail: { code?: string; message: string }) => void;
         recordNativeServedModel?: (facts: NativeServedModel) => void;
+        recordNativeGeneratedImage?: (block: RichMediaGalleryBlock) => void;
+        generatedImageUploadDir?: string;
       }
     | {
         action: 'catalog';
         cwd: string;
         command: string;
+        invocationId?: never;
+        requestedNativeSessionId?: never;
+      }
+    | {
+        action: 'listLocalSessions' | 'inspectLocalSession';
+        cwd: string;
+        localSession: LocalSessionReadInput & ({ limit: number } | { sessionId: string });
         invocationId?: never;
         requestedNativeSessionId?: never;
       }
@@ -63,9 +82,23 @@ export function createAgentAdapterV2SessionProvider(
   declaresInput: boolean,
   catId: string,
   portableRef?: string,
-  { declaresRemoteHttp = false, declaresProviderSummary = false, negotiatesInitialReadReceipt = false } = {},
+  {
+    declaresRemoteHttp = false,
+    declaresProviderSummary = false,
+    declaresInspectInput = false,
+    negotiatesInitialReadReceipt = false,
+    declaresContinuityPreflight = false,
+    declaresRequiredToolsPreflight = false,
+    declaresResumeFallbackInstructions = false,
+    acceptsNativeFileEvidence = false,
+    acceptsNativeImages = false,
+  } = {},
 ): AgentSessionProvider {
-  const bindings = new Map<string, { nativeId?: string; instructions: string; model?: string; effort?: string }>();
+  const bindings = new Map<
+    string,
+    { nativeId?: string; instructions: string; model?: string; effort?: string; inputAvailable?: boolean }
+  >();
+  const supportsInput = (sessionId: string) => declaresInput && bindings.get(sessionId)?.inputAvailable !== false;
   let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
   async function* readEvents(
     stream: AsyncIterable<unknown>,
@@ -73,6 +106,7 @@ export function createAgentAdapterV2SessionProvider(
     turn: TurnRef,
     readNativeExitDetail: () => { code?: string; message: string } | undefined,
     readNativeServedModel: () => NativeServedModel | undefined,
+    readNativeGeneratedImages: () => Iterable<RichMediaGalleryBlock>,
     initialReceipt?: { deliveryId: string; acknowledge: () => void },
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
@@ -82,18 +116,27 @@ export function createAgentAdapterV2SessionProvider(
       const event = agentAdapterEventSchema.parse(raw);
       if (event.type === 'provider_summary' && !declaresProviderSummary)
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare provider summaries');
-      if (event.type === 'input_read' && !(declaresInput && description?.input?.readReceipt))
+      if (event.type === 'input_read' && !(supportsInput(sessionId) && description?.input?.readReceipt))
         throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter did not declare input receipts');
+      if (event.type === 'input_completion' && !(supportsInput(sessionId) && description?.input?.completionReceipt))
+        throw new ExternalPluginRuntimeError(
+          'PROTOCOL_VIOLATION',
+          'Agent adapter did not declare input completion receipts',
+        );
       if (event.type === 'input_read' && initialReceipt && event.deliveryId === initialReceipt.deliveryId) {
         initialReceipt.acknowledge();
         continue;
       }
+      if (event.type === 'file_result_evidence' && !acceptsNativeFileEvidence)
+        throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter cannot report native file evidence');
       if (event.type === 'native_bound') {
         const existing = bindings.get(sessionId);
         if (!existing || (existing.nativeId !== undefined && existing.nativeId !== event.nativeSessionId))
           throw new ExternalPluginRuntimeError('PROTOCOL_VIOLATION', 'Agent adapter changed its native session');
         existing.nativeId = event.nativeSessionId;
         yield { ...event, scope: 'session', sessionId, seq: ++seq };
+      } else if (event.type === 'compaction_observed') {
+        yield { ...event, scope: 'session', sessionId, nativeTurnRef: turn.nativeTurnId, seq: ++seq };
       } else {
         if (event.type === 'done' && event.outcome === 'failed' && !emittedTerminalError) {
           const detail = readNativeExitDetail();
@@ -111,6 +154,10 @@ export function createAgentAdapterV2SessionProvider(
           }
         }
         if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
+        if (event.type === 'done' && event.outcome === 'completed') {
+          for (const block of readNativeGeneratedImages())
+            yield { type: 'native_generated_image', block, scope: 'turn', sessionId, turn, seq: ++seq };
+        }
         const nativeServedModel =
           event.type === 'done' && event.outcome === 'completed' ? readNativeServedModel() : undefined;
         yield {
@@ -137,7 +184,7 @@ export function createAgentAdapterV2SessionProvider(
     },
     async openSession({ sessionId, cwd, instructions, model, config, resume, executionAccount, hostOptions }, signal) {
       description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
-      const nativeLaunch = projectNativeLaunch(catId, hostOptions);
+      const nativeLaunch = projectNativeLaunch(catId, hostOptions, declaresRequiredToolsPreflight, acceptsNativeImages);
       const result = agentAdapterOpenResultSchema.parse(
         await invoke(
           'openSession',
@@ -148,6 +195,9 @@ export function createAgentAdapterV2SessionProvider(
             model,
             effort: config?.effort,
             ...(resume ? { resume: { ...resume, onUnavailable: 'fail' } } : {}),
+            ...(resume && declaresResumeFallbackInstructions && hostOptions?.resumeFallbackSystemPrompt !== undefined
+              ? { resumeFallbackSystemPrompt: hostOptions.resumeFallbackSystemPrompt }
+              : {}),
           },
           signal,
           {
@@ -172,17 +222,16 @@ export function createAgentAdapterV2SessionProvider(
         instructions,
         model,
         effort: typeof config?.effort === 'string' ? config.effort : undefined,
+        inputAvailable: result.inputAvailable,
       });
       return result;
     },
     async startTurn(sessionId, input, signal) {
       const opened = bindings.get(sessionId);
       if (!opened) return { ok: false, code: 'session_unavailable' };
-      if (input.prompt.kind !== 'frozen')
-        return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
       const { hostOptions } = input;
-      const nativeLaunch = projectNativeLaunch(catId, hostOptions);
+      const nativeLaunch = projectNativeLaunch(catId, hostOptions, declaresRequiredToolsPreflight, acceptsNativeImages);
       const preferences = hostOptions?.executionPreferences;
       const liveEffort = description?.applies?.options === 'live';
       const effort =
@@ -194,13 +243,35 @@ export function createAgentAdapterV2SessionProvider(
               hostOptions?.reasoningEffortOverride,
             ).effective
           : undefined;
-      const body = input.prompt.text;
+      let body: string;
+      if (input.prompt.kind === 'frozen') body = input.prompt.text;
+      else {
+        if (!declaresContinuityPreflight)
+          return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
+        const continuity = agentAdapterContinuitySchema.parse(
+          await invoke(
+            'inspectSessionContinuity',
+            {
+              sessionId,
+              invocationId: turn.invocationId,
+              ...(input.prompt.requestedRuntimeSessionId
+                ? { requestedRuntimeSessionId: input.prompt.requestedRuntimeSessionId }
+                : {}),
+            },
+            signal,
+          ),
+        );
+        signal.throwIfAborted();
+        body = (await input.prompt.settle(continuity)).prompt;
+        signal.throwIfAborted();
+      }
       const prepare = hostOptions?.beforeProviderLaunch;
       let nativeExitDetail: { code?: string; message: string } | undefined;
       let nativeServedModel: NativeServedModel | undefined;
+      const nativeGeneratedImages = new Map<string, RichMediaGalleryBlock>();
       const initialDeliveryId =
         negotiatesInitialReadReceipt &&
-        declaresInput &&
+        supportsInput(sessionId) &&
         description?.input?.readReceipt &&
         description.input.initialReadReceipt
           ? randomUUID()
@@ -217,6 +288,9 @@ export function createAgentAdapterV2SessionProvider(
           sessionId,
           invocationId: turn.invocationId,
           prompt: body,
+          ...(declaresRequiredToolsPreflight && input.invocation.requiredTools
+            ? { requiredTools: input.invocation.requiredTools }
+            : {}),
           ...(initialDeliveryId ? { initialDeliveryId } : {}),
           ...(description?.applies?.model === 'live' ? { model: preferences?.model } : {}),
           ...(liveEffort ? { effort } : {}),
@@ -258,6 +332,10 @@ export function createAgentAdapterV2SessionProvider(
           recordNativeServedModel(facts) {
             nativeServedModel = facts;
           },
+          recordNativeGeneratedImage(block) {
+            nativeGeneratedImages.set(block.id, block);
+          },
+          generatedImageUploadDir: hostOptions?.uploadDir,
           recordNativeExitDetail(detail) {
             nativeExitDetail = detail;
           },
@@ -275,6 +353,7 @@ export function createAgentAdapterV2SessionProvider(
           turn,
           () => (signal?.aborted ? undefined : nativeExitDetail),
           () => (signal?.aborted ? undefined : nativeServedModel),
+          () => (signal?.aborted ? [] : nativeGeneratedImages.values()),
           initialDeliveryId
             ? {
                 deliveryId: initialDeliveryId,
@@ -298,7 +377,7 @@ export function createAgentAdapterV2SessionProvider(
       return result;
     },
     async input(sessionId, expected, { deliveryId, text, images, messageIds, force }) {
-      if (!declaresInput || (force && description?.input?.steer !== true)) return { status: 'unsupported' };
+      if (!supportsInput(sessionId) || (force && description?.input?.steer !== true)) return { status: 'unsupported' };
       if (!bindings.has(sessionId)) return { status: 'turn_ended' };
       return agentAdapterInputResultSchema.parse(
         await invoke('input', {
@@ -312,16 +391,30 @@ export function createAgentAdapterV2SessionProvider(
         }),
       );
     },
-    capabilities() {
+    async inspectInput(sessionId, expected, deliveryId) {
+      if (
+        !supportsInput(sessionId) ||
+        !declaresInspectInput ||
+        !description?.input?.inspect ||
+        !bindings.has(sessionId)
+      )
+        return 'unknown';
+      return agentAdapterInputInspectionSchema.parse(
+        await invoke('inspectInput', { sessionId, invocationId: expected.invocationId, deliveryId }),
+      );
+    },
+    capabilities(sessionId) {
+      const input = supportsInput(sessionId);
       return {
-        input: declaresInput ? 'supported' : 'unsupported',
-        ...(declaresInput && description?.input?.steer ? { steer: 'supported' as const } : {}),
-        inputReadReceipt: declaresInput && description?.input?.readReceipt ? 'supported' : 'unsupported',
-        inspectInput: 'unsupported',
+        input: input ? 'supported' : 'unsupported',
+        ...(input && description?.input?.steer ? { steer: 'supported' as const } : {}),
+        inputReadReceipt: input && description?.input?.readReceipt ? 'supported' : 'unsupported',
+        ...(input && description?.input?.completionReceipt ? { inputCompletionReceipt: 'supported' as const } : {}),
+        inspectInput: input && declaresInspectInput && description?.input?.inspect ? 'supported' : 'unsupported',
         cancelTurn: 'supported',
         compact: 'unsupported',
         observesCompaction: false,
-        continuityEvidence: 'none',
+        continuityEvidence: declaresContinuityPreflight ? 'pre_send' : 'none',
       };
     },
   };

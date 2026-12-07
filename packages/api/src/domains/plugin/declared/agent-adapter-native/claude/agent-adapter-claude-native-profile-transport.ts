@@ -21,7 +21,7 @@ import {
   agentAdapterOpenResultSchema,
 } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
-import { hasClaudeSdkBinding } from './agent-adapter-claude-v2-process.js';
+import { hasClaudeSdkBinding, readClaudeSdkImageBlocks } from './agent-adapter-claude-v2-process.js';
 
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
 type Lease = Extract<Awaited<ReturnType<typeof prepareClaudeNativeProfileLease>>, { ok: true }>;
@@ -160,6 +160,7 @@ export function createClaudeNativeProfileTurnTransport(
             model,
             effort,
             command: role.cli?.command,
+            configRoot: context.accountEnv?.CLAUDE_CONFIG_DIR,
             permissionMode: readOnly ? 'plan' : 'bypassPermissions',
             mcpServerNames,
             mcpConfigPath,
@@ -214,11 +215,13 @@ export function createClaudeNativeProfileTurnTransport(
         params.sessionId !== id ||
         params.invocationId !== id ||
         typeof params.prompt !== 'string' ||
+        Object.hasOwn(params, 'imageBlocks') ||
         entry.projectRoot !== context.nativeLaunch?.projectRoot ||
         context.cwd !== entry.cwd
       )
         rejected('turn does not match the admitted native session');
       await entry.verify();
+      const imageBlocks = await readClaudeSdkImageBlocks(context.nativeLaunch.messageImageInput, signal);
       await context.nativeLaunch.beforeProviderLaunch?.({
         v: 1,
         message: { body: params.prompt },
@@ -233,6 +236,7 @@ export function createClaudeNativeProfileTurnTransport(
         {
           ...params,
           nativeProfileProof: entry.lease.workerLaunch.profileProof,
+          ...(imageBlocks?.length ? { imageBlocks } : {}),
         },
         signal,
         { openProcess: entry.lease.openProcess },

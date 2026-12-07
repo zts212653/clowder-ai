@@ -1,6 +1,9 @@
 import { StringDecoder } from 'node:string_decoder';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
+import { MAX_IMAGE_FILE_SIZE } from '../../../../../utils/image-storage.js';
 import { createStderrTail } from '../../../../../utils/stderr-tail.js';
+import { scanAndPublishCodexImages } from '../../../../cats/services/agents/providers/codex-image-scanner.js';
+import { codexImageOriginEnvelope } from '../../../../cats/services/agents/providers/codex-native-image-origin.js';
 import {
   type CodexServedModelFacts,
   createCodexHostServedModelRegistry,
@@ -20,7 +23,7 @@ function parseLine(line: string) {
 }
 
 /** The observer belongs to one approved App Server process, never a profile or global registry. */
-export function createCodexAppServerObservation() {
+export function createCodexAppServerObservation(codexHome?: string) {
   let active:
     | {
         threadId: string;
@@ -30,6 +33,8 @@ export function createCodexAppServerObservation() {
         completed?: boolean;
         invalid?: boolean;
         observations: ReturnType<typeof createCodexHostServedModelRegistry>;
+        imageEnvelopes: unknown[];
+        inputImagePaths: readonly string[];
       }
     | undefined;
   function observeResponse(line: string) {
@@ -38,9 +43,18 @@ export function createCodexAppServerObservation() {
     if (!record) return;
     if (record.id === active.requestId && !record.method) {
       const turn = object(object(record.result)?.turn);
-      if (typeof turn?.id === 'string' && turn.id && turn.status !== 'failed') active.turnId = turn.id;
-      else active.invalid = true;
+      if (typeof turn?.id === 'string' && turn.id && turn.status !== 'failed') {
+        active.turnId = turn.id;
+        if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('inbound', record));
+      } else active.invalid = true;
       return;
+    }
+    if (codexHome && active.turnId && active.completed === undefined && record.method === 'item/completed') {
+      const params = object(record.params);
+      if (params?.threadId === active.threadId && params.turnId === active.turnId) {
+        const evidence = codexImageOriginEnvelope('inbound', record);
+        if (evidence) active.imageEnvelopes.push(evidence);
+      }
     }
     if (!active.turnId || record.method !== 'turn/completed') return;
     const params = object(record.params);
@@ -48,22 +62,55 @@ export function createCodexAppServerObservation() {
     if (params?.threadId !== active.threadId || turn?.id !== active.turnId) return;
     active.completed ??= turn.status === 'completed';
   }
-  function observeRequest(bytes: Uint8Array) {
-    if (!active || active.invalid || active.signal.aborted) return;
+  function prepareRequest(bytes: Uint8Array): Uint8Array {
+    // The signed Worker sends one JSON-RPC frame per write. Only Host may attach images.
     const record = parseLine(Buffer.from(bytes).toString('utf8'));
-    if (record?.method !== 'turn/start') return;
+    if (!record || Array.isArray(record)) throw new Error('Invalid Codex App Server request frame');
+    if (record.method !== 'turn/start' && record.method !== 'turn/steer') return bytes;
+    const params = object(record.params);
+    const items = Array.isArray(params?.input) ? params.input : undefined;
+    if (items?.some((item) => ['image', 'localImage'].includes(String(object(item)?.type))))
+      throw new Error('Codex Worker cannot supply image inputs');
+    if (record.method !== 'turn/start' || !active) return bytes;
     const id = record.id;
-    if (active.requestId !== undefined || object(record.params)?.threadId !== active.threadId) active.invalid = true;
-    else if (typeof id === 'number' || typeof id === 'string') active.requestId = id;
-    else active.invalid = true;
+    const matches =
+      !active.invalid &&
+      !active.signal.aborted &&
+      active.requestId === undefined &&
+      params?.threadId === active.threadId &&
+      (typeof id === 'number' || typeof id === 'string');
+    if (active.inputImagePaths.length && (!matches || !items))
+      throw new Error('Codex App Server image request does not match its owned turn');
+    if (!matches) {
+      active.invalid = true;
+      return bytes;
+    }
+    active.requestId = id;
+    if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('outbound', record));
+    if (!active.inputImagePaths.length || !items) return bytes;
+    return Buffer.from(
+      JSON.stringify({
+        ...record,
+        params: {
+          ...params,
+          input: [...items, ...active.inputImagePaths.map((path) => ({ type: 'localImage', path }))],
+        },
+      }) + '\n',
+    );
   }
   return {
-    begin(threadId: string, signal: AbortSignal) {
+    begin(threadId: string, signal: AbortSignal, inputImagePaths: readonly string[] = []) {
       if (active) {
         active.invalid = true;
         return;
       }
-      active = { threadId, signal, observations: createCodexHostServedModelRegistry() };
+      active = {
+        threadId,
+        signal,
+        inputImagePaths,
+        observations: createCodexHostServedModelRegistry(),
+        imageEnvelopes: [],
+      };
     },
     observeStderr(line: string) {
       if (active?.requestId === undefined || active.invalid || active.completed !== undefined || active.signal.aborted)
@@ -76,14 +123,34 @@ export function createCodexAppServerObservation() {
       if (!entry || entry.eventType === 'response.failed') return;
       return { ...snapshotFromHostEntry(entry), carrier: 'app_server', eventType: entry.eventType };
     },
+    async publishImages(invocationId: string, uploadDir?: string) {
+      if (
+        !codexHome ||
+        !active?.completed ||
+        active.invalid ||
+        active.signal.aborted ||
+        active.imageEnvelopes.length < 3
+      )
+        return [];
+      return scanAndPublishCodexImages({
+        codexHome,
+        codexSessionId: active.threadId,
+        uploadDir,
+        nativeSource: { invocationId, envelopes: active.imageEnvelopes },
+      });
+    },
     wrap(process: AgentAdapterProcess): AgentAdapterProcess {
       const decoder = new StringDecoder();
-      const frames = createStderrTail({ maxChars: 1, onLine: observeResponse });
+      const frames = createStderrTail({
+        maxChars: 1,
+        // Native image bytes are base64 inside an NDJSON envelope.
+        ...(codexHome ? { maxLineChars: Math.ceil(MAX_IMAGE_FILE_SIZE / 3) * 4 + 16_384 } : {}),
+        onLine: observeResponse,
+      });
       return {
         ...process,
-        write(bytes) {
-          observeRequest(bytes);
-          return process.write(bytes);
+        async write(bytes) {
+          return process.write(prepareRequest(bytes));
         },
         stdout: (async function* () {
           for await (const bytes of process.stdout) {

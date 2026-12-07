@@ -14,6 +14,21 @@ const probe = {
 const target = { command: '/resolved/codex', cwd: '/active/project' };
 const signal = new AbortController().signal;
 
+test('a signed model ID line format emits only unique native model coordinates', async () => {
+  const lines = {
+    args: ['models', '--standalone'],
+    format: 'model-id-lines',
+    result: { list: 'models', fields: ['id'] },
+  };
+  const read = createDeclaredCatalogReader(lines, target, signal, async (plan) => {
+    assert.deepEqual(plan.args, ['models', '--standalone']);
+    return 'vendor/first\r\n\r\nvendor/first\nvendor/second:fast\n';
+  });
+  assert.deepEqual(await read(signal), { models: [{ id: 'vendor/first' }, { id: 'vendor/second:fast' }] });
+  const invalid = createDeclaredCatalogReader(lines, target, signal, async () => 'banner with private text\n');
+  await assert.rejects(invalid(signal), { message: 'catalog_unavailable' });
+});
+
 test('a catalog read runs the fixed Host plan once and only returns the declared text fields', async () => {
   let launches = 0;
   const read = createDeclaredCatalogReader(probe, target, signal, async (plan) => {

@@ -1,9 +1,14 @@
 import { addAbortListener } from 'node:events';
 import { dirname, join } from 'node:path';
+import { catRegistry } from '@cat-cafe/shared';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
 import { inspectDshNativeLaunch } from '../../../../../config/native-accounts/dsh-installation.js';
+import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../utils/cli-spawn-win.js';
+import { dshDesktopL0Compatibility } from '../../../../../utils/dsh-desktop-launch.js';
 import { clearWindowsJobOwner } from '../../../../../utils/windows-job-owner.js';
 import {
   prepareWindowsProviderHost,
@@ -17,7 +22,9 @@ import {
 } from '../../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
 import { createAcpPermissionHandler } from '../../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import { readAcpLocalSessions } from '../../../../cats/services/session/import/AcpLocalSessionReader.js';
 import type { AgentServiceOptions } from '../../../../cats/services/types.js';
+import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { createTappedAcpClient } from '../agent-adapter-acp-client-helpers.js';
 import { prepareDshDesktop } from './agent-adapter-dsh-native-grant.js';
 
@@ -53,6 +60,67 @@ const inheritedEnvironmentKeys = [
   'DSH_HOME',
   'LANG',
 ];
+
+/** Read the saved Desktop member's own ACP index without opening any native session. */
+export function grantDshLocalSessions(
+  request: Parameters<AgentAdapterRuntimeGrant>[0],
+): AgentAdapterNativeRuntime['localSessions'] {
+  const { action, catId, packageRoot, activationSignal, localSession: scope } = request;
+  if (action !== 'listLocalSessions' || !catId || !packageRoot || !scope || !('limit' in scope)) return;
+  const role = catRegistry.tryGet(catId)?.config;
+  if (role?.clientId !== 'acp' || role.carrier !== 'acp') return;
+  const projectRoot = resolveActiveProjectRoot();
+  const config = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
+  if (!config || !dshDesktopL0Compatibility(config.command, config.startupArgs)?.supported) return;
+
+  return {
+    async list(limit, requested) {
+      if (limit !== scope.limit) throw new Error('DSH history read is outside its admitted limit');
+      const signal = AbortSignal.any([activationSignal, requested, AbortSignal.timeout(scope.timeoutMs)]);
+      signal.throwIfAborted();
+      const prepared = await prepareDshDesktop({
+        catId,
+        packageRoot,
+        cwd: scope.cwd,
+        instructions: 'Clowder AI: read-only session inventory.',
+        saved: { config, projectRoot, environment: role.env },
+      });
+      let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
+      let client: ReturnType<typeof createTappedAcpClient> | undefined;
+      try {
+        await prepared.materialize();
+        signal.throwIfAborted();
+        const owner = (host = await prepareWindowsProviderHost());
+        const { command, args, cwd, env } = prepared.plan;
+        client = createTappedAcpClient(
+          {
+            command,
+            args,
+            cwd,
+            preparedSpawn: { command, args },
+            preparedEnv: env,
+            verifyBootstrapCwd: prepared.verifyBootstrapCwd,
+          },
+          () => undefined,
+          (executable, argv, options) => owner.launch({ command: executable, args: argv, cwd, env: options.env }),
+        );
+        await client.initialize(signal);
+        return await readAcpLocalSessions(client, prepared.cwd, limit, signal);
+      } finally {
+        try {
+          await client?.close().catch(() => undefined);
+          if (host) {
+            const evidence = await host.close();
+            if (evidence.verdict !== 'absent') throw new Error('DSH history Job stop is unconfirmed');
+            clearWindowsJobOwner(host.job.path);
+          }
+        } finally {
+          await prepared.cleanup();
+        }
+      }
+    },
+  };
+}
 
 export function inspectStandaloneDsh(bootstrap: ReturnType<typeof resolveAcpBootstrap>) {
   const native = inspectDshNativeLaunch({ ...bootstrap, env: {} });
@@ -190,24 +258,24 @@ export async function createDshAcpClient(
         await desktop?.cleanup();
         if (!ownerScope) clearWindowsJobOwner(host.job.path);
       })());
-  } else {
-    const promptStream = client.promptStream.bind(client);
-    client.promptStream = async function* (id, input, limits) {
-      const opts = launch.options;
-      const images = await readAcpImageBlocks(
-        opts.contentBlocks,
-        client.promptCapabilities,
-        launch.turn?.signal,
-        opts.uploadDir,
-        opts.resolveTrustedImagePath,
-      );
-      return yield* promptStream(id, typeof input === 'string' ? withAcpImages(input, images) : input, limits);
-    };
   }
+  const promptStream = client.promptStream.bind(client);
+  client.promptStream = async function* (id, input, ...request) {
+    const opts = launch.options;
+    const images = await readAcpImageBlocks(
+      opts.contentBlocks,
+      client.promptCapabilities,
+      launch.turn?.signal,
+      opts.uploadDir,
+      opts.resolveTrustedImagePath,
+    );
+    return yield* promptStream(id, typeof input === 'string' ? withAcpImages(input, images) : input, ...request);
+  };
   return {
     client,
     cwd: launch.cwd,
     configurationScope: plan.configurationScope,
+    ...(desktop?.turnBridge ? { turnBridge: client } : {}),
     async openSession() {
       try {
         await desktop?.materialize();

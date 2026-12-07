@@ -10,15 +10,29 @@ import type {
 } from '@cat-cafe/shared';
 import { z } from 'zod';
 
-export type { AgentAdapterDeclaration, AgentAdapterDescription, AgentAdapterDetection } from './adapter-declaration.js';
+export type {
+  AgentAdapterDeclaration,
+  AgentAdapterDescription,
+  AgentAdapterDetection,
+  AgentAdapterMcpSchemaDelivery,
+} from './adapter-declaration.js';
 export {
   AGENT_ADAPTER_DECLARATION_FILE,
   AGENT_ADAPTER_OPTIONAL_OPERATIONS,
+  AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS,
+  agentAdapterMcpSchema,
   parseAgentAdapterDeclaration,
   parseAgentAdapterDescription,
   parseAgentAdapterDetection,
   parseAgentAdapterQuota,
 } from './adapter-declaration.js';
+export {
+  type AgentAdapterLocalSession,
+  type AgentAdapterLocalSessionList,
+  agentAdapterLocalSessionCandidateSchema,
+  agentAdapterLocalSessionListSchema,
+  agentAdapterLocalSessionSchema,
+} from './adapter-local-session.js';
 export type {
   AgentAdapterLiveRuntime,
   AgentAdapterNativeRuntime,
@@ -26,11 +40,15 @@ export type {
 } from './adapter-native-runtime.js';
 export {
   agentAdapterCancelResultSchema,
+  agentAdapterContinuitySchema,
   agentAdapterEventSchema,
+  agentAdapterInputInspectionSchema,
+  agentAdapterInputResultSchema,
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
   agentAdapterV2EventSchema,
 } from './adapter-session.js';
+export { type AgentAdapterExtendedEvent, agentAdapterCompactionSchema } from './adapter-session-events.js';
 
 export const AGENT_ACCESS_PLUGIN_ID = 'official.agent-access';
 export const AGENT_ACCESS_DECLARATION_FILE = 'agent-access.json';

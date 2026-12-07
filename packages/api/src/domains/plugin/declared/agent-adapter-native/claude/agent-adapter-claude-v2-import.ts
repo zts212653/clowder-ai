@@ -2,22 +2,42 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, link, lstat, realpath, unlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
-import { isLocalSessionId, type SessionRecord } from '@cat-cafe/shared';
+import { dirname, isAbsolute, join } from 'node:path';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import {
+  catRegistry,
+  humanSessionFirstLine,
+  isLocalSessionId,
+  LOCAL_SESSION_CANDIDATE_LIMIT,
+  type SessionRecord,
+} from '@cat-cafe/shared';
+import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
+import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
+import { resolveClaudeLocalHistoryRoot } from '../../../../../routes/local-session-readers.js';
+import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
+import { createWindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
+import { readClaudeRecentSessionIndex } from '../../../../cats/services/session/import/ClaudeRecentSessionIndex.js';
+import { readClaudeSdkSessionInfo } from '../../../../cats/services/session/import/ClaudeSdkHistory.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
 import {
   type ClaudeInspectedLocalSession,
   claudeInspectedTranscript,
   hasClaudeRegisteredSessionWriter,
+  hasClaudeSessionWriter,
 } from '../../../../cats/services/session/import/LocalSessionInspection.js';
-import type { LocalSessionMetadata } from '../../../../cats/services/types.js';
+import type {
+  AgentService,
+  LocalSessionList,
+  LocalSessionMetadata,
+  LocalSessionReadInput,
+} from '../../../../cats/services/types.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
+import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
 import {
   assertClaudeV2ImportRoleCurrent,
   claudeV2CanaryRoleRef,
@@ -195,5 +215,128 @@ export async function prepareClaudeV2LocalImport(
         existing ? 'appended' : 'exact',
       );
     },
+  };
+}
+
+export function grantClaudeLocalSessions(catId: string, scope: LocalSessionReadInput) {
+  const config = catRegistry.tryGet(catId)?.config;
+  if (config?.clientId !== 'anthropic' || (config.carrier !== 'sdk' && config.carrier !== 'cli'))
+    throw new Error('Claude local history is outside the selected member');
+  const root = resolveClaudeLocalHistoryRoot({ ...config, carrier: 'cli' }, scope.account);
+  return {
+    async list(limit: number, signal: AbortSignal): Promise<LocalSessionList> {
+      signal.throwIfAborted();
+      if (!Number.isInteger(limit) || limit < 1 || limit > LOCAL_SESSION_CANDIDATE_LIMIT)
+        throw new Error('Invalid recent-session limit');
+      return root ? readClaudeRecentSessionIndex(limit, root) : { sessions: [], limited: false };
+    },
+    async inspect(sessionId: string, signal: AbortSignal): Promise<LocalSessionMetadata> {
+      if (!root || !isLocalSessionId('anthropic', sessionId)) throw new Error('Claude local session is unavailable');
+      const info = await readClaudeSdkSessionInfo(
+        root,
+        sessionId,
+        AbortSignal.any([signal, AbortSignal.timeout(scope.timeoutMs)]),
+      );
+      if (info?.sessionId !== sessionId || !info.cwd || !isAbsolute(info.cwd))
+        throw new Error('The original Claude Code session metadata is unavailable');
+      const path = claudeSessionTranscriptPath(root, info.cwd, sessionId);
+      if ((await hasClaudeRegisteredSessionWriter(root, sessionId)) || (await hasClaudeSessionWriter(path)))
+        activeWriter();
+      signal.throwIfAborted();
+      return {
+        sessionId,
+        clientId: 'anthropic',
+        projectPath: info.cwd,
+        firstPrompt: humanSessionFirstLine(info.firstPrompt ?? ''),
+        lastActivityAt: info.lastModified,
+        turnCount: null,
+      };
+    },
+  };
+}
+
+export function claudeNativeForkFor(catId: string, owner: string): AgentService['requestNativeFork'] {
+  if (process.platform !== 'win32') return;
+  return async ({ sessionId, invocationId, timeoutMs, scope }) => {
+    const role = catRegistry.tryGet(catId)?.config;
+    const boundary = scope?.source.hostExecutionBoundary;
+    const cwd = scope?.source.workingDirectory;
+    const targetCwd = scope?.target.workingDirectory;
+    if (
+      !role ||
+      !hasClaudeSdkBinding(role) ||
+      !usesNativeToolConfiguration(role) ||
+      !isCatAvailable(role.id) ||
+      role.executionApproval === 'ask_user' ||
+      !scope ||
+      scope.userId !== owner ||
+      boundary?.clientId !== 'anthropic' ||
+      boundary.accountRef !== null ||
+      !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, claudeV2CanaryRoleRef) ||
+      !cwd ||
+      !targetCwd ||
+      !isAbsolute(cwd) ||
+      !isAbsolute(targetCwd) ||
+      !pathsEqual(cwd, boundary.workspaceRoot) ||
+      !pathsEqual(cwd, targetCwd) ||
+      !isLocalSessionId('anthropic', sessionId)
+    )
+      throw new Error('Claude native fork is unavailable for the selected session');
+
+    const projectRoot = resolveActiveProjectRoot();
+    const configRoot = resolveClaudeLocalHistoryRoot({ ...role, carrier: 'cli' }, undefined);
+    const assertCurrent = () => {
+      if (
+        !pathsEqual(resolveActiveProjectRoot(), projectRoot) ||
+        !isCatAvailable(role.id) ||
+        !isDeepStrictEqual(catRegistry.tryGet(catId)?.config, role) ||
+        configRoot !== resolveClaudeLocalHistoryRoot({ ...role, carrier: 'cli' }, undefined)
+      )
+        throw new Error('Claude native fork member changed');
+    };
+    const signal = AbortSignal.timeout(timeoutMs);
+    const job = await createWindowsProviderHostScope({
+      execution: {
+        executionId: invocationId,
+        invocationId,
+        catId,
+        threadId: scope.source.threadId,
+        userId: owner,
+      },
+    });
+    let forkedRuntimeSessionId: string;
+    let jobsRetired: boolean;
+    try {
+      const lease = await prepareClaudeNativeProfileLease(
+        {
+          invocationId,
+          durableSessionId: scope.source.durableSessionId,
+          owner,
+          projectRoot,
+          cwd,
+          model: role.defaultModel,
+          command: role.cli?.command,
+          configRoot,
+          permissionMode: 'bypassPermissions',
+          mcpServerNames: [],
+          resumeNativeSessionId: sessionId,
+          assertCurrent,
+        },
+        job,
+        signal,
+      );
+      if (!lease.ok) throw new Error('Claude native fork source ownership is unavailable');
+      forkedRuntimeSessionId = await lease.forkNative(scope.target);
+    } finally {
+      jobsRetired = await job.close();
+      if (jobsRetired) job.clearEvidence();
+    }
+    if (!jobsRetired) throw new Error('Claude native fork authentication jobs are still retiring');
+    return {
+      source: 'claude_sdk',
+      sourceRuntimeSessionId: sessionId,
+      forkedRuntimeSessionId,
+      observedAt: Date.now(),
+    };
   };
 }

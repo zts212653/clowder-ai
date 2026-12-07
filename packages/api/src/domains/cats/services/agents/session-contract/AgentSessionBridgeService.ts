@@ -36,7 +36,13 @@ interface LiveTurn {
   sessionId: string;
   turn: Contract.TurnRef;
   accepting: boolean;
-  receipts: Map<string, (() => Promise<void>) | undefined>;
+  receipts: Map<
+    string,
+    {
+      read?: Service.AgentClientDispatchInput['onInputRead'];
+      complete?: Service.AgentClientDispatchInput['onInputCompleted'];
+    }
+  >;
   release?: () => void;
 }
 function dispatchResult(
@@ -65,7 +71,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
     preflight: Service.ProviderContinuityPreflight,
     options?: InvokeOptions,
   ): AsyncIterable<AgentMessage> {
-    return this.run({ kind: 'deferred', settle: (facts) => preflight.settle(facts) }, options);
+    return this.run(
+      {
+        kind: 'deferred',
+        requestedRuntimeSessionId: preflight.requestedRuntimeSessionId,
+        settle: (facts) => preflight.settle(facts),
+      },
+      options,
+    );
   }
   async releaseAll(reason: string): Promise<void> {
     const sessions = [...this.sessions];
@@ -225,7 +238,12 @@ export class AgentSessionBridgeService implements Service.AgentService {
     const dispatcher: Service.AgentClientActiveRunDispatcher = {
       invocationId: registration.invocationId,
       handle,
-      capabilities: { append: true, steer, inputReadReceipt: capabilities.inputReadReceipt === 'supported' },
+      capabilities: {
+        append: true,
+        steer,
+        inputReadReceipt: capabilities.inputReadReceipt === 'supported',
+        ...(capabilities.inputCompletionReceipt === 'supported' ? { inputCompletionReceipt: true } : {}),
+      },
       ...(initialInputRead ? { initialInputRead } : {}),
       dispatch: async (input, options) => {
         if (!live.accepting) return { accepted: false, reason: 'active_run_closed', acceptance: 'not_accepted' };
@@ -234,8 +252,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
         if (options.force && !steer)
           return { accepted: false, reason: 'provider_rejected', acceptance: 'not_accepted' };
         const deliveryId = input.deliveryId ?? randomUUID();
-        const receipt = live.receipts.has(deliveryId) ? undefined : input.onInputRead;
-        if (receipt) live.receipts.set(deliveryId, receipt);
+        const receipt = { read: input.onInputRead, complete: input.onInputCompleted };
+        const newReceipt = !live.receipts.has(deliveryId) && (receipt.read || receipt.complete);
+        if (newReceipt) live.receipts.set(deliveryId, receipt);
         try {
           const result = await provider.input(live.sessionId, expected, {
             text: input.text,
@@ -244,12 +263,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
             deliveryId,
             ...(options.force ? { force: true } : {}),
           });
-          if (
-            receipt &&
-            live.receipts.get(deliveryId) === receipt &&
-            result.status !== 'accepted' &&
-            result.status !== 'unknown'
-          )
+          if (newReceipt && result.status !== 'accepted' && result.status !== 'unknown')
             live.receipts.delete(deliveryId);
           return dispatchResult(result, handle);
         } catch {
@@ -258,7 +272,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       },
     };
     const inspect = provider.inspectInput;
-    if (inspect)
+    if (inspect && capabilities.inspectInput === 'supported')
       dispatcher.inspectInput = (deliveryId) =>
         live.accepting ? inspect.call(provider, live.sessionId, expected, deliveryId) : Promise.resolve('unknown');
     live.release = registration.register(dispatcher);
@@ -272,12 +286,21 @@ export class AgentSessionBridgeService implements Service.AgentService {
   private async observe(event: Contract.AgentSessionEvent, live: LiveTurn): Promise<void> {
     if (event.type === 'input_read') {
       const receipt = live.receipts.get(event.deliveryId);
-      if (receipt) {
+      if (receipt?.read) {
+        const read = receipt.read;
         // Keep the consumed id through turn shutdown so a duplicate cannot install a new callback.
-        live.receipts.set(event.deliveryId, undefined);
+        delete receipt.read;
         void Promise.resolve()
-          .then(receipt)
+          .then(read)
           .catch(() => this.input.log?.warn('Input receipt failed'));
+      }
+    }
+    if (event.type === 'input_completion') {
+      const receipt = live.receipts.get(event.deliveryId);
+      if (receipt?.complete) {
+        const complete = receipt.complete;
+        delete receipt.complete;
+        await complete(event.completed).catch(() => this.input.log?.warn('Input completion receipt failed'));
       }
     }
     if (event.type === 'continuity') this.input.log?.info('Session continuity', event.evidence);
@@ -295,6 +318,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
     metadata: MessageMetadata,
     signal: AbortSignal,
     session: Extract<Contract.OpenSessionResult, { ok: true }>,
+    onRecallInputUpdate: InvokeOptions['onRecallInputUpdate'],
   ): AsyncIterable<AgentMessage> {
     const cancel = () => {
       this.close(live);
@@ -324,8 +348,11 @@ export class AgentSessionBridgeService implements Service.AgentService {
           session.binding = { state: 'bound', nativeSessionId: next.value.nativeSessionId };
         // Cancellation closes supplementary input immediately, but only provider
         // terminal evidence may end this turn. Drain and suppress late output.
-        if (signal.aborted && next.value.type !== 'done') continue;
-        for (const message of projectSessionEvent(next.value, { catId: this.input.catId, metadata })) yield message;
+        if (signal.aborted && event.type !== 'done' && event.type !== 'diagnostics') continue;
+        for (const message of projectSessionEvent(event, { catId: this.input.catId, metadata })) {
+          if (message.type === 'recall_input_update' && onRecallInputUpdate) await onRecallInputUpdate(message);
+          else yield message;
+        }
         if (next.value.type === 'done') return;
       }
     } finally {
@@ -457,7 +484,14 @@ export class AgentSessionBridgeService implements Service.AgentService {
       }
       live.turn = { ...started.turn, invocationId: live.turn.invocationId };
       if (!signal.aborted) this.register(live, metadata, options ?? {}, started.initialInputRead);
-      for await (const message of this.consume(started.events, live, metadata, signal, session)) {
+      for await (const message of this.consume(
+        started.events,
+        live,
+        metadata,
+        signal,
+        session,
+        options?.onRecallInputUpdate,
+      )) {
         if (message.type === 'done') {
           if (usesExecutionPreferences && message.errorCode === 'session_unavailable')
             entry.availability = 'unavailable';
@@ -480,6 +514,7 @@ export class AgentSessionBridgeService implements Service.AgentService {
       if (live) {
         this.active.delete(live.sessionId);
         this.close(live);
+        await Promise.allSettled([...live.receipts.values()].map(({ complete }) => complete?.(false)));
         live.receipts.clear();
       }
     }

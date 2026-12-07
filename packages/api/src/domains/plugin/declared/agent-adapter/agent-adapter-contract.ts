@@ -1,5 +1,9 @@
 import { CAT_CARRIERS } from '@cat-cafe/shared';
-import { agentAccessModelCatalogSchema } from '@clowder-ai/agent-contract';
+import {
+  AGENT_ADAPTER_OPTIONAL_OPERATIONS,
+  agentAccessModelCatalogSchema,
+  agentAdapterMcpSchema,
+} from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
@@ -8,12 +12,8 @@ const operation = z.enum([
   ...required,
   'options',
   'account',
-  'input',
   'catalog',
-  'quota',
-  'login',
-  'inspectInput',
-  'compact',
+  ...AGENT_ADAPTER_OPTIONAL_OPERATIONS.filter((name) => name !== 'modelCatalog'),
 ]);
 const segment = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const identity = {
@@ -30,6 +30,7 @@ const catalogField = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/i);
 const catalogFields = z.array(catalogField).min(1).max(16);
 const catalogProbe = z.strictObject({
   args: z.array(z.string().min(1).max(128)).min(1).max(16),
+  format: z.literal('model-id-lines').optional(),
   result: z.strictObject({
     list: catalogField,
     fields: catalogFields,
@@ -61,6 +62,9 @@ const adapterEntry = z
         memoryCuration: z.boolean().optional(),
         providerSummary: z.boolean().optional(),
         remoteHttp: z.boolean().optional(),
+        requiredToolsPreflight: z.boolean().optional(),
+        resumeFallbackInstructions: z.boolean().optional(),
+        mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),
   })
@@ -98,9 +102,15 @@ export function agentAdapterActionName(
   return 'adapters' in declaration ? `${entry.id}.${operation}` : operation;
 }
 
-export function missingAgentAdapterAction(declaration: AgentAdapterDeclaration, actions: unknown): string | undefined {
+export function missingAgentAdapterAction(
+  declaration: AgentAdapterDeclaration,
+  actions: unknown,
+  handledByHost?: (entry: AgentAdapterEntry, operation: AgentAdapterOperation) => boolean,
+): string | undefined {
   const names = agentAdapterEntries(declaration).flatMap((entry) =>
-    entry.operations.map((operation) => agentAdapterActionName(declaration, entry, operation)),
+    entry.operations
+      .filter((operation) => !handledByHost?.(entry, operation))
+      .map((operation) => agentAdapterActionName(declaration, entry, operation)),
   );
   if (!actions || typeof actions !== 'object' || Array.isArray(actions)) return names[0];
   const available = actions as Record<string, unknown>;
@@ -112,11 +122,14 @@ const value = z.string().min(1).max(512);
 const applies = z.enum(['live', 'restart']);
 export const agentAdapterDescription = z.strictObject({
   title: label,
+  mcp: agentAdapterMcpSchema.optional(),
   applies: z.strictObject({ prompt: applies, tools: applies, model: applies, options: applies }).optional(),
   input: z
     .strictObject({
       steer: z.boolean().optional(),
       readReceipt: z.boolean().optional(),
+      completionReceipt: z.boolean().optional(),
+      inspect: z.boolean().optional(),
       initialReadReceipt: z.boolean().optional(),
     })
     .optional(),

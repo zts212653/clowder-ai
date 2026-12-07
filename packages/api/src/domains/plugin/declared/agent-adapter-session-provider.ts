@@ -1,6 +1,9 @@
 import type { NativeSessionBinding } from '@cat-cafe/shared';
 import {
   agentAdapterCancelResultSchema,
+  agentAdapterContinuitySchema,
+  agentAdapterInputInspectionSchema,
+  agentAdapterInputResultSchema,
   agentAdapterOpenResultSchema,
   agentAdapterReleaseResultSchema,
   agentAdapterV2EventSchema,
@@ -15,9 +18,18 @@ import type {
 } from '../../cats/services/agents/session-contract/types.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
+import { agentAdapterDescription } from './agent-adapter/agent-adapter-contract.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
-type SessionAction = 'openSession' | 'startTurn' | 'cancel' | 'release';
+type SessionAction =
+  | 'describe'
+  | 'openSession'
+  | 'startTurn'
+  | 'input'
+  | 'inspectInput'
+  | 'inspectSessionContinuity'
+  | 'cancel'
+  | 'release';
 type NativeContextUsage = { contextWindowSize: number; contextUsedTokens: number };
 type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
 /** Host-only launch facts. This scope, including hostOptions, must never be serialized to the Worker. */
@@ -64,6 +76,10 @@ export function createAgentAdapterSessionProvider(
     readonly declaresProviderSummary?: boolean;
     readonly nativeLivenessWarnings?: boolean;
     readonly nativeContextUsage?: boolean;
+    readonly declaresInput?: boolean;
+    readonly declaresInspectInput?: boolean;
+    readonly continuityPreflight?: boolean;
+    readonly requiredToolsPreflight?: boolean;
   } = {},
 ): AgentSessionProvider {
   const bindings = new Map<
@@ -71,10 +87,14 @@ export function createAgentAdapterSessionProvider(
     {
       nativeId: string | undefined;
       scope: AgentAdapterSessionScope;
+      inputAvailable?: boolean;
       rejectedNativeId?: string;
       hostBinding?: NativeSessionBinding;
     }
   >();
+  let description: ReturnType<typeof agentAdapterDescription.parse> | undefined;
+  const supportsInput = (sessionId: string) =>
+    Boolean(options.declaresInput) && bindings.get(sessionId)?.inputAvailable !== false;
   async function* readEvents(
     stream: AsyncIterable<unknown>,
     sessionId: string,
@@ -110,6 +130,10 @@ export function createAgentAdapterSessionProvider(
       if (!result.success) protocolError();
       const event = result.data;
       if (event.type === 'provider_summary' && !options.declaresProviderSummary) protocolError();
+      if (event.type === 'input_read' && !(supportsInput(sessionId) && description?.input?.readReceipt))
+        protocolError();
+      if (event.type === 'input_completion' && !(supportsInput(sessionId) && description?.input?.completionReceipt))
+        protocolError();
       const verified = readVerifiedBinding();
       const prior = bindings.get(sessionId);
       if (event.type === 'native_bound') {
@@ -143,6 +167,10 @@ export function createAgentAdapterSessionProvider(
           seq: ++seq,
         };
         publishedTurnBinding = true;
+      }
+      if (event.type === 'compaction_observed') {
+        yield { ...event, scope: 'session', sessionId, nativeTurnRef: turn.nativeTurnId, seq: ++seq };
+        continue;
       }
       const code = event.type === 'done' && event.outcome === 'failed' ? readNativeExitDiagnostic() : undefined;
       if (event.type === 'done' && code === 'kimi_session_updated') {
@@ -206,6 +234,7 @@ export function createAgentAdapterSessionProvider(
     usesSessionInstructions: true,
     requiresExactSavedResume,
     async openSession(input, signal) {
+      if (options.declaresInput) description ??= agentAdapterDescription.parse(await invoke('describe', {}, signal));
       const {
         sessionId,
         instructions,
@@ -230,15 +259,21 @@ export function createAgentAdapterSessionProvider(
       };
       const publicInput = { sessionId, instructions, ...(model === undefined ? {} : { model }) };
       let hostBinding: NativeSessionBinding | undefined;
-      const open = async (request: OpenSessionInput['resume']) => {
+      const open = async (request: OpenSessionInput['resume'], fallbackInstructions?: string) => {
         hostBinding = undefined;
+        const effectiveInstructions = fallbackInstructions ?? instructions;
         const result = agentAdapterOpenResultSchema.safeParse(
           await invoke(
             'openSession',
-            { ...publicInput, ...(request === undefined ? {} : { resume: request }) },
+            {
+              ...publicInput,
+              instructions: effectiveInstructions,
+              ...(request === undefined ? {} : { resume: request }),
+            },
             signal,
             {
               ...scope,
+              instructions: effectiveInstructions,
               recordNativeBinding(binding) {
                 hostBinding = binding;
               },
@@ -267,7 +302,8 @@ export function createAgentAdapterSessionProvider(
         resume?.onUnavailable === 'start_new' && !first.ok && first.code === 'resume_unavailable'
           ? { previousSessionId: resume.nativeSessionId, reason: first.identityStatus ?? ('unavailable' as const) }
           : undefined;
-      const result = fallback ? await open(undefined) : first;
+      const fallbackInstructions = fallback ? hostOptions?.resumeFallbackSystemPrompt : undefined;
+      const result = fallback ? await open(undefined, fallbackInstructions) : first;
       if (!result.ok) return result;
       const nativeId = result.binding.state === 'bound' ? result.binding.nativeSessionId : undefined;
       if (fallback ? nativeId === fallback.previousSessionId : resume && nativeId !== resume.nativeSessionId)
@@ -276,7 +312,8 @@ export function createAgentAdapterSessionProvider(
       bindings.set(sessionId, {
         nativeId,
         hostBinding,
-        scope,
+        scope: fallbackInstructions === undefined ? scope : { ...scope, instructions: fallbackInstructions },
+        inputAvailable: result.inputAvailable,
         ...(fallback ? { rejectedNativeId: fallback.previousSessionId } : {}),
       });
       return { ...result, ...(fallback ? { resumeFallback: fallback } : {}) };
@@ -295,9 +332,30 @@ export function createAgentAdapterSessionProvider(
         previousAccount?.credentialVersion !== currentAccount?.credentialVersion
       )
         return { ok: false, code: 'session_unavailable', reason: 'Agent session execution account changed' };
-      if (input.prompt.kind !== 'frozen')
-        return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
       const turn = { invocationId: input.invocation.invocationId };
+      let prompt: string;
+      if (input.prompt.kind === 'frozen') prompt = input.prompt.text;
+      else {
+        if (!options.continuityPreflight)
+          return { ok: false, code: 'failed', reason: 'continuity_preflight_unsupported' };
+        const continuity = agentAdapterContinuitySchema.parse(
+          await invoke(
+            'inspectSessionContinuity',
+            {
+              sessionId,
+              invocationId: turn.invocationId,
+              ...(input.prompt.requestedRuntimeSessionId
+                ? { requestedRuntimeSessionId: input.prompt.requestedRuntimeSessionId }
+                : {}),
+            },
+            signal,
+            binding.scope,
+          ),
+        );
+        signal.throwIfAborted();
+        prompt = (await input.prompt.settle(continuity)).prompt;
+        signal.throwIfAborted();
+      }
       let verifiedBinding: NativeSessionBinding | undefined;
       let nativeExitDiagnostic: NativeExitDiagnostic | undefined;
       let nativeExitDetail: { code?: string; message: string } | undefined;
@@ -310,7 +368,14 @@ export function createAgentAdapterSessionProvider(
           : undefined;
       const stream = await invoke(
         'startTurn',
-        { sessionId, invocationId: turn.invocationId, prompt: input.prompt.text },
+        {
+          sessionId,
+          invocationId: turn.invocationId,
+          prompt,
+          ...(options.requiredToolsPreflight && input.invocation.requiredTools
+            ? { requiredTools: input.invocation.requiredTools }
+            : {}),
+        },
         liveness?.workerSignal ?? signal,
         {
           ...binding.scope,
@@ -340,7 +405,7 @@ export function createAgentAdapterSessionProvider(
           ...(liveness ? { recordNativeLivenessWarning: liveness.report } : {}),
           ...(input.hostOptions === undefined ? {} : { hostOptions: input.hostOptions }),
           ...(binding.nativeId === undefined ? {} : { nativeSessionId: binding.nativeId }),
-          prompt: input.prompt.text,
+          prompt,
         },
       ).catch((error: unknown) => {
         liveness?.dispose();
@@ -400,18 +465,58 @@ export function createAgentAdapterSessionProvider(
       if (!result.success) protocolError();
       return result.data;
     },
-    async input() {
-      return { status: 'unsupported' };
+    async input(sessionId, expected, { deliveryId, text, images, messageIds, force }) {
+      const binding = bindings.get(sessionId);
+      if (!options.declaresInput) return { status: 'unsupported' };
+      if (!binding) return { status: 'turn_ended' };
+      if (!supportsInput(sessionId) || (force && !description?.input?.steer)) return { status: 'unsupported' };
+      return agentAdapterInputResultSchema.parse(
+        await invoke(
+          'input',
+          {
+            sessionId,
+            invocationId: expected.invocationId,
+            deliveryId,
+            text,
+            messageIds,
+            ...(images ? { images } : {}),
+            ...(force ? { force } : {}),
+          },
+          undefined,
+          binding.scope,
+        ),
+      );
     },
-    capabilities() {
+    async inspectInput(sessionId, expected, deliveryId) {
+      const binding = bindings.get(sessionId);
+      if (!binding || !supportsInput(sessionId) || !options.declaresInspectInput || !description?.input?.inspect)
+        return 'unknown';
+      return agentAdapterInputInspectionSchema.parse(
+        await invoke(
+          'inspectInput',
+          {
+            sessionId,
+            invocationId: expected.invocationId,
+            deliveryId,
+          },
+          undefined,
+          binding.scope,
+        ),
+      );
+    },
+    capabilities(sessionId) {
+      const input = supportsInput(sessionId);
       return {
-        input: 'unsupported',
-        inputReadReceipt: 'unsupported',
-        inspectInput: 'unsupported',
+        input: input ? 'supported' : 'unsupported',
+        ...(input && description?.input?.steer ? { steer: 'supported' } : {}),
+        inputReadReceipt: input && description?.input?.readReceipt ? 'supported' : 'unsupported',
+        ...(input && description?.input?.completionReceipt ? { inputCompletionReceipt: 'supported' } : {}),
+        inspectInput:
+          input && options.declaresInspectInput && description?.input?.inspect ? 'supported' : 'unsupported',
         cancelTurn: 'supported',
         compact: 'unsupported',
         observesCompaction: false,
-        continuityEvidence: 'none',
+        continuityEvidence: options.continuityPreflight ? 'pre_send' : 'none',
       };
     },
   };

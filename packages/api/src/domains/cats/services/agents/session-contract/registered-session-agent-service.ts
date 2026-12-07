@@ -40,6 +40,11 @@ interface SessionBridgeLifetime {
   lifetime: AbortController;
   releasing?: Promise<void>;
 }
+type NativeOperation =
+  | keyof NonNullable<HostSessionImplementation['nativeControl']>
+  | 'listLocalSessions'
+  | 'inspectLocalSession';
+
 const approvedBoundedWatcherCapability = () =>
   ({
     supported: true,
@@ -153,6 +158,53 @@ export class RegisteredSessionAgentService implements AgentService {
     const service = this.hostService();
     return service?.contextBindingForCapacity?.bind(service);
   }
+  get requestNativeCompaction() {
+    return this.nativeOperation('requestNativeCompaction');
+  }
+  get requestNativeGoal() {
+    return this.nativeOperation('requestNativeGoal');
+  }
+  get requestNativeReview() {
+    return this.nativeOperation('requestNativeReview');
+  }
+  get requestNativeStatus() {
+    return this.nativeOperation('requestNativeStatus');
+  }
+  get requestNativeCapabilitySource() {
+    return this.nativeOperation('requestNativeCapabilitySource');
+  }
+  get requestNativeFork() {
+    return this.nativeOperation('requestNativeFork');
+  }
+  get openNativeRealtimeCompanion() {
+    return this.nativeOperation('openNativeRealtimeCompanion');
+  }
+  get listLocalSessions() {
+    return this.nativeOperation('listLocalSessions');
+  }
+  get inspectLocalSession() {
+    return this.nativeOperation('inspectLocalSession');
+  }
+  get mcpSchemaDelivery() {
+    return this.input.registry.resolve(this.input.ref, { catId: this.input.catId })?.mcpSchemaDelivery;
+  }
+  private nativeOperation<K extends NativeOperation>(
+    operation: K,
+    binding = this.preparedBinding(),
+  ): AgentService[K] | undefined {
+    const { service, source } = binding;
+    const provided: Pick<AgentService, NativeOperation> | undefined =
+      operation === 'listLocalSessions' || operation === 'inspectLocalSession' ? source : source?.nativeControl;
+    const concrete = service?.[operation];
+    const method = concrete ?? provided?.[operation];
+    if (!method) return undefined;
+    const call = method.bind(concrete ? service : provided) as (input: never) => Promise<unknown>;
+    return (async (input: never) => {
+      const failure = this.bindingFailure(binding);
+      if (failure) throw new ExecutionAdmissionConflict(failure, failure === 'session_host_generation_changed');
+      return call(input);
+    }) as AgentService[K];
+  }
   private preparedBinding(): PreparedBinding {
     const registration = this.input.registry.registrationToken(this.input.ref);
     const generation = this.input.registry.registrationGeneration(this.input.ref);
@@ -233,6 +285,16 @@ export class RegisteredSessionAgentService implements AgentService {
       contextCapability: service?.contextCapability?.bind(service) ?? source?.contextCapability,
       contextBinding: service?.contextBinding?.bind(service),
       contextBindingForCapacity: service?.contextBindingForCapacity?.bind(service),
+      requestNativeCompaction: this.nativeOperation('requestNativeCompaction', binding),
+      requestNativeGoal: this.nativeOperation('requestNativeGoal', binding),
+      requestNativeReview: this.nativeOperation('requestNativeReview', binding),
+      requestNativeStatus: this.nativeOperation('requestNativeStatus', binding),
+      requestNativeCapabilitySource: this.nativeOperation('requestNativeCapabilitySource', binding),
+      requestNativeFork: this.nativeOperation('requestNativeFork', binding),
+      openNativeRealtimeCompanion: this.nativeOperation('openNativeRealtimeCompanion', binding),
+      listLocalSessions: this.nativeOperation('listLocalSessions', binding),
+      inspectLocalSession: this.nativeOperation('inspectLocalSession', binding),
+      mcpSchemaDelivery: source?.mcpSchemaDelivery,
       invoke: (prompt, options) => this.run(prompt, options, binding),
       invokeWithContinuityPreflight: (preflight, options) => this.run(preflight, options, binding),
     };

@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const AGENT_ADAPTER_DECLARATION_FILE = 'agent-adapter.json';
 
 const requiredOperations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
-export const AGENT_ADAPTER_OPTIONAL_OPERATIONS = [
+export const AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS = [
   'login',
   'modelCatalog',
   'quota',
@@ -11,7 +11,24 @@ export const AGENT_ADAPTER_OPTIONAL_OPERATIONS = [
   'inspectInput',
   'compact',
 ] as const;
-const operationSchema = z.enum([...requiredOperations, ...AGENT_ADAPTER_OPTIONAL_OPERATIONS]);
+export const AGENT_ADAPTER_OPTIONAL_OPERATIONS = [
+  ...AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS,
+  'listLocalSessions',
+  'inspectLocalSession',
+  'inspectSessionContinuity',
+  'status',
+  'fork',
+  'review',
+  'goal',
+  'capabilitySource',
+  'realtimeCompanion',
+] as const;
+const operationSchema = z.enum([...requiredOperations, ...AGENT_ADAPTER_V1_OPTIONAL_OPERATIONS]);
+
+export const agentAdapterMcpSchema = z.strictObject({
+  schemaDelivery: z.enum(['native-deferred', 'host-core', 'eager']),
+});
+export type AgentAdapterMcpSchemaDelivery = z.infer<typeof agentAdapterMcpSchema>['schemaDelivery'];
 
 const declarationSchema = z.strictObject({
   protocolVersion: z.literal(1),
@@ -50,6 +67,7 @@ const descriptionSchema = z.strictObject({
     login: capability(z.strictObject({ mode: z.enum(['native', 'browser', 'device-code']) })).default(notReported),
     input: capability(z.strictObject({ duringTurn: z.literal(true) })).default(notReported),
     inspectInput: capability(z.strictObject({ deliveryReceipt: z.literal(true) })).default(notReported),
+    mcp: agentAdapterMcpSchema.optional(),
     compact: capability(z.strictObject({ mode: z.literal('native'), observesResult: z.boolean() })).default(
       notReported,
     ),

@@ -50,7 +50,18 @@ export interface DshTurnInputState {
 export type DshTurnBridgeEvent =
   | { sessionId: string; type: 'turn_started'; nativeTurnId: number }
   | { sessionId: string; type: 'input_read'; deliveryId: string; nativeTurnId: number }
+  | { sessionId: string; type: 'usage'; nativeTurnId: number; usage: z.infer<typeof usageSchema> }
   | { sessionId: string; type: 'turn_ended'; nativeTurnId: number; reason: string };
+
+const tokenCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
+const usageSchema = z.strictObject({
+  inputTokens: tokenCount,
+  outputTokens: tokenCount,
+  totalTokens: tokenCount,
+  cacheReadTokens: tokenCount,
+  cacheCreationTokens: tokenCount,
+  costUsd: z.number().finite().nonnegative().optional(),
+});
 
 const STEER_REASONS = new Set<DshTurnSteerReason>([
   'no_active_turn',
@@ -60,7 +71,7 @@ const STEER_REASONS = new Set<DshTurnSteerReason>([
   'duplicate_delivery',
 ]);
 const INPUT_STATES = new Set<DshTurnInputStateName>(['read', 'accepted', 'not_accepted', 'unknown']);
-const EVENT_TYPES = new Set(['turn_started', 'input_read', 'turn_ended']);
+const EVENT_TYPES = new Set(['turn_started', 'input_read', 'usage', 'turn_ended']);
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -121,6 +132,12 @@ export function parseDshTurnBridgeEvent(value: unknown): DshTurnBridgeEvent | nu
   if (value.type === 'turn_ended') {
     return typeof value.reason === 'string'
       ? { sessionId: value.sessionId, type: 'turn_ended', nativeTurnId: value.nativeTurnId, reason: value.reason }
+      : null;
+  }
+  if (value.type === 'usage') {
+    const usage = usageSchema.safeParse(value.usage);
+    return usage.success && Object.keys(usage.data).length
+      ? { sessionId: value.sessionId, type: 'usage', nativeTurnId: value.nativeTurnId, usage: usage.data }
       : null;
   }
   return { sessionId: value.sessionId, type: 'turn_started', nativeTurnId: value.nativeTurnId };
