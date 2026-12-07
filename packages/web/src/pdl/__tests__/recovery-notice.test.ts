@@ -10,7 +10,7 @@ import { createOwnerConsole, fixtureWorkbenchSource, fixtureWorkspace } from './
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
-async function bootTheme(themeId: 'default') {
+async function bootTheme() {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'http://console.test/',
     runScripts: 'outside-only',
@@ -55,7 +55,7 @@ const parkedRecovery = {
 describe('recovery.notice in the default theme', () => {
   for (const themeId of ['default'] as const) {
     it(`renders recovery.notice and recoveryRecheck action in execDetail, chat messages, and tasks (${themeId})`, async () => {
-      const { dom, w, evaluate } = await bootTheme(themeId);
+      const { dom, w, evaluate } = await bootTheme();
       try {
         evaluate(`
           WHO_DATA.member = (id) => ({ id, name: '砚砚', handle: '@sol', color: '#4f8' });
@@ -174,7 +174,7 @@ describe('Git status availability in the default theme', () => {
       'changed',
       'health-error',
     ])(`does not confuse unread status with a clean worktree (${themeId}, %s)`, async (state) => {
-      const { dom, w, evaluate } = await bootTheme(themeId);
+      const { dom, w, evaluate } = await bootTheme();
       try {
         const ready = ['clean', 'changed', 'health-error'].includes(state);
         const source = {

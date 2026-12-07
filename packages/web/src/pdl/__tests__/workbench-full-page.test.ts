@@ -12,7 +12,7 @@ import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from './chat-fix
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
-async function bootTheme(themeId: 'default') {
+async function bootTheme() {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
     runScripts: 'outside-only',
@@ -158,7 +158,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
 
   for (const themeId of ['default'] as const) {
     it(`mounts a page: full view across workbench, main window, cover, float, and dialog (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       const frameSel = 'iframe.vw-widget';
       evalIn(`
         VM.testFullTab = () => ({});
@@ -244,7 +244,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`unifies page: full head toolbar and back-head into a draggable floating capsule with persisted position (${themeId})`, async () => {
-      const { w, evalIn, triggerResize } = await bootTheme(themeId);
+      const { w, evalIn, triggerResize } = await bootTheme();
       const frameSel = 'iframe.vw-widget';
       evalIn(`
         VM.testFullFloat = () => ({});
@@ -378,7 +378,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`stacks multiple visible head toolbars with independent persisted keys and keeps scrollbar clicks unblocked (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       evalIn(`
         VM.testMultiHead = () => ({});
         PDL_VIEWS['test.wb.multiHead'] = {
@@ -463,7 +463,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`hands off an active drag when a conditional head toolbar is replaced by .back-head (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       evalIn(`
         S.testCondHeadVisible = true;
         VM.testCondHead = () => ({ showHead: S.testCondHeadVisible });
@@ -506,7 +506,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`preserves stable per-toolbar persisted positions across conditional removal via clowderChat.update (${themeId})`, async () => {
-      const { w, evalIn, port, data } = await bootTheme(themeId);
+      const { w, evalIn, port, data } = await bootTheme();
       const pushVote = async (active: boolean) => {
         const project = (port.data.project ?? {}) as Record<string, unknown>;
         port.data = {
@@ -590,7 +590,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
       'cover',
       'main and cover',
     ])(`keeps the drag on the foreground .back-head when all toolbars disappear (mounted in %s, ${themeId})`, async (mounts) => {
-      const { w, evalIn, port, data } = await bootTheme(themeId);
+      const { w, evalIn, port, data } = await bootTheme();
       const pushVote = async (active: boolean) => {
         const project = (port.data.project ?? {}) as Record<string, unknown>;
         port.data = {
@@ -675,7 +675,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`ignores untrusted declaration props for data-head-slot and never splices raw attributes into toolbar HTML (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       const html = evalIn(`
         VM.testSlotInject = () => ({});
         PDL_VIEWS['test.wb.slotInject'] = {
@@ -703,7 +703,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`scrolls stacked full-page head toolbars as a group when multiple rows exceed a short container (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       evalIn(`
         VM.testStackScroll = () => ({});
         PDL_VIEWS['test.wb.stackScroll'] = {

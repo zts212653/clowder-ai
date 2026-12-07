@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 
 const sources = ['library/feedback.js', 'library/tabs.js'];
 
-it.each(['default'])('renders plugin activity and legacy badges in %s navigation', (theme) => {
+it.each(['default'])('renders plugin activity and legacy badges in %s navigation', () => {
   const values = {
     unread: { kind: 'unread', label: 'Scan complete' },
     busy: { kind: 'busy', label: 'Scanning' },

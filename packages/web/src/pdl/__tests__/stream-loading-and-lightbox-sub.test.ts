@@ -9,7 +9,7 @@ import { builtinThemes } from './builtin-theme';
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
-async function bootTheme(themeId: 'default') {
+async function bootTheme() {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'http://console.test/',
     runScripts: 'outside-only',
@@ -45,7 +45,7 @@ async function bootTheme(themeId: 'default') {
 
 describe('stream loading dots, passive ticks, and lightbox subtitle', () => {
   it('queries navigation ticks only when their visibility changes, including across stream replacement', async () => {
-    const { dom, w, evaluate } = await bootTheme('default');
+    const { dom, w, evaluate } = await bootTheme();
     try {
       type Visibility = Pick<IntersectionObserverEntry, 'target' | 'isIntersecting'>;
       let notify: (entries: Visibility[]) => void = () => {
@@ -95,7 +95,7 @@ describe('stream loading dots, passive ticks, and lightbox subtitle', () => {
   });
 
   it('renders three-dot loading in stream and no placeholder in ticks on default theme', async () => {
-    const { dom, w, evaluate } = await bootTheme('default');
+    const { dom, w, evaluate } = await bootTheme();
     try {
       evaluate(`
         WHO_DATA.member = (id) => ({ id, name: '墨墨', handle: '@momo', color: '#4f8' });
@@ -139,7 +139,7 @@ describe('stream loading dots, passive ticks, and lightbox subtitle', () => {
 
   for (const themeId of ['default'] as const) {
     it(`omits missing author and version from media.preview subtitle (${themeId})`, async () => {
-      const { dom, w, evaluate } = await bootTheme(themeId);
+      const { dom, w, evaluate } = await bootTheme();
       try {
         const renderSub = (vm: Record<string, unknown>) => {
           evaluate(`VM.mediaPreview = () => (${JSON.stringify(vm)}); VM.work = () => null;`);
