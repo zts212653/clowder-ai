@@ -114,6 +114,8 @@ test(
               if (url.pathname === '/api/works/resolve-file') {
                 assert.equal(url.searchParams.get('contentRef'), reference.contentRef);
                 assert.equal(url.searchParams.get('ownerRevision'), '1');
+                reads.push('resolve-file');
+                if (failure) return reply({ error: failure === 403 ? 'access_denied' : 'read_failed' }, failure);
                 return reply({ artifact });
               }
               if (url.pathname === '/api/works/command') {
@@ -161,16 +163,20 @@ test(
               });
             }
             failure = 500;
+            const failedReadStart = reads.length;
             await button.click();
             await page.getByText('小组件没读出来').waitFor({ timeout: 5000 });
             assert.equal(await frame.count(), 0);
+            assert.deepEqual(reads.slice(failedReadStart), ['resolve-file']);
             failure = 0;
             await page.locator('[data-act="cafeWidgetRetry"]').click();
             await frame.contentFrame().getByText('Original fixed version', { exact: true }).waitFor({ timeout: 5000 });
             failure = 403;
+            const deniedReadStart = reads.length;
             await button.click();
             await page.getByText('这个小组件已经读不到了').waitFor({ timeout: 5000 });
             assert.equal(await frame.count(), 0);
+            assert.deepEqual(reads.slice(deniedReadStart), ['resolve-file']);
             assert.deepEqual(errors, []);
             if (process.env.WORK_OPEN_EVIDENCE_DIR)
               await writeFile(

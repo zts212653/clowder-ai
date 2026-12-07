@@ -454,7 +454,7 @@ function reviewsModels() {
     workItems: localWorks.map(row),
     widgetWorks: [
       ...new Map(
-        [...localWorks, ...globalWorks, ...Object.values(widgets).map((entry) => entry.work)]
+        [...Object.values(widgets).map((entry) => entry.work), ...localWorks, ...globalWorks]
           .filter((w) => w.type === 'widget')
           .map((w) => [workKey(w), w]),
       ).values(),
