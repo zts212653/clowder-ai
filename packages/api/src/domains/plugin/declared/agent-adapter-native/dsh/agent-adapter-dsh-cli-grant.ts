@@ -128,6 +128,15 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
         launch.readyFor = undefined;
         launch.onFailure?.({ code: 'stream_idle_stall', message: error.message });
       },
+      (id, error) => {
+        const launch = launches.get(id);
+        if (launch?.desktop && error.code === -32603) {
+          launch.onFailure?.({
+            code: 'dsh_prompt_rejected',
+            message: 'DeepSeek Harness ACP request rejected',
+          });
+        }
+      },
     );
     state = { acp, launches };
     activations.set(activation, state);

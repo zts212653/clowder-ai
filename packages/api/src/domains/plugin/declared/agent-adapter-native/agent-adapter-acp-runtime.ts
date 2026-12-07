@@ -76,6 +76,7 @@ export function createAgentAdapterAcpRuntime(
   activation: AbortSignal,
   describeResumeFailure?: (error: AcpProtocolError) => string | undefined,
   onSettledIdle?: (hostSessionId: string, error: AcpStreamIdleError) => void,
+  onConfirmedPromptError?: (hostSessionId: string, error: AcpProtocolError) => void,
 ) {
   const sessions = new Map<string, Session>();
   const release = async (hostSessionId: string) => {
@@ -253,6 +254,7 @@ export function createAgentAdapterAcpRuntime(
                 if (error instanceof AcpSessionCancelledError) signal.throwIfAborted();
                 // The matching prompt RPC still proves that the provider finished the turn.
                 if (!(error instanceof AcpProtocolError) || !client.hasPromptFinalResponse(nativeId)) throw error;
+                if (!scope.aborted) onConfirmedPromptError?.(hostSessionId, error);
                 return { done: true, value: 'refusal' } as const;
               });
               if (next.done) {
