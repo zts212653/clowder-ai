@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
-import { codexCliConfig } from '../src/config/codex-launch-config.js';
-import { captureCodexOrdinaryNativeProfile } from '../src/config/codex-ordinary-native-profile.js';
-import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+import { captureCodexLaunchPolicy } from '../dist/config/codex-cli.js';
+import { codexCliConfig } from '../dist/config/codex-launch-config.js';
+import { captureCodexOrdinaryNativeProfile } from '../dist/config/codex-ordinary-native-profile.js';
+import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
-} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
+} from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 
 const configSpellings = [
   (value) => ['--config', value],

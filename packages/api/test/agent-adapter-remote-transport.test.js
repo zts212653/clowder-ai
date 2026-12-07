@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
 import {
   createAgentAdapterRemoteTransport,
   createAgentAdapterRemoteTransportResolver,
@@ -94,13 +95,14 @@ const adapter = {
   capabilities: { remoteHttp: true },
   operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
 };
+const { catalogId, pluginId, packageDigest, version } = BUNDLED_PACKAGE_ARCHIVES['official.agent-a2a'];
 const admission = {
-  instance: { pluginId: 'official.agent-a2a', packageDigest: 'fixture-package' },
+  instance: { pluginId, packageDigest },
   packageRecord: {
-    pluginId: 'official.agent-a2a',
-    packageDigest: 'fixture-package',
-    version: '0.2.0-alpha.2',
-    provenance: { kind: 'catalog', catalogId: 'official.agent-a2a', packageName: '@clowder-ai/agent-a2a' },
+    pluginId,
+    packageDigest,
+    version,
+    provenance: { kind: 'catalog', catalogId, packageName: '@clowder-ai/agent-a2a' },
   },
 };
 
@@ -122,6 +124,12 @@ test('selects the remote port only for a verified catalog adapter with the decla
     },
   };
   assert.equal(resolver(localArchive, adapter, next), undefined);
+  const forgedDigest = 'unrecognized-archive';
+  const forgedArchive = {
+    instance: { ...admission.instance, packageDigest: forgedDigest },
+    packageRecord: { ...admission.packageRecord, packageDigest: forgedDigest },
+  };
+  assert.equal(resolver(forgedArchive, adapter, next), undefined);
   assert.equal(typeof resolver(admission, adapter, next), 'function');
 });
 
