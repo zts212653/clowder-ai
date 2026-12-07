@@ -55,6 +55,7 @@ it('projects package descriptions, documentation and provided capabilities witho
   const starts: Record<string, (() => unknown)[]> = {};
   const pending: Promise<unknown>[] = [];
   const context = createContext({
+    AbortController,
     navArg: () => null,
     S: { route: 'extItem', param: plugin.pluginId },
     A: {},

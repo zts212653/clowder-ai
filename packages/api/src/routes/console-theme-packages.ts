@@ -64,7 +64,9 @@ export async function consoleThemePackageRoutes(
   });
   app.delete<{ Params: { id: string } }>(`${url}/:id`, async (request, reply) => {
     if (await isBuiltin(roots, request.params.id)) return reply.code(400).send({ error: 'Built-in theme' });
-    await rm(join(roots.custom, request.params.id), { recursive: true });
+    const dir = join(roots.custom, request.params.id);
+    await rm(dir, { recursive: true });
+    roots.manifests.delete(dir);
     return reply.code(204).send();
   });
   app.get<{ Params: { id: string } }>(`${url}/:id/export`, async (request, reply) => {

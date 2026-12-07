@@ -20,6 +20,8 @@ export function hasRecentWorkPublication(message: StoredMessage): boolean {
 export interface RecentGlobalWorkScanResult {
   artifacts: GlobalArtifactDTO[];
   messages: readonly StoredMessage[];
+  unprojectedSourceIds: string[];
+  projectedSourceUrls: Map<string, string[]>;
   complete: boolean;
   scannedMessages: number;
 }
@@ -31,23 +33,33 @@ async function projectPage(
   readLinked?: WorkspaceLinkArtifactReader,
 ) {
   let artifacts: GlobalArtifactDTO[] = [];
+  const unprojectedSourceIds: string[] = [];
+  const projectedSourceUrls = new Map<string, string[]>();
   let total = 0;
   for (const message of messages) {
     const threadTitle = threadTitles.get(message.threadId);
     if (!threadTitle) continue;
     const page = projectRecentMessageArtifactPage(message, limit);
     const linked = readLinked ? await readLinked(message) : [];
+    const published = [...page.artifacts, ...linked];
+    // Keep per-message evidence before the global projection can hide sibling works.
+    const urls = published.flatMap(({ url }) => (url ? [url] : []));
+    if (
+      message.extra?.systemKind !== 'content_modification_receipt' &&
+      page.total === page.artifacts.length &&
+      urls.length === published.length
+    ) {
+      if (urls.length) projectedSourceUrls.set(message.id, urls);
+      else unprojectedSourceIds.push(message.id);
+    }
     total += page.total + linked.length;
     artifacts = projectRecentWorks(
-      [
-        ...artifacts,
-        ...[...page.artifacts, ...linked].map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle })),
-      ],
+      [...artifacts, ...published.map((artifact) => ({ ...artifact, threadId: message.threadId, threadTitle }))],
       'unavailable',
       limit,
     );
   }
-  return { artifacts, complete: total <= limit };
+  return { artifacts, unprojectedSourceIds, projectedSourceUrls, complete: total <= limit };
 }
 
 function canonicalMessagesAtBoundary(
@@ -89,6 +101,8 @@ async function finishScan(input: {
   const projection = await projectPage(canonicalMessages, input.threadTitles, input.artifactLimit, input.readLinked);
   return {
     artifacts: projection.artifacts,
+    unprojectedSourceIds: projection.unprojectedSourceIds,
+    projectedSourceUrls: projection.projectedSourceUrls,
     messages: canonicalMessages,
     complete: input.messageComplete && projection.complete,
     scannedMessages: input.scannedMessages,

@@ -15,6 +15,7 @@ import {
   type PluginMaintenanceResult,
   type PluginMaintenanceResumeFailureCode,
 } from './external-plugin-lifecycle-types.js';
+import { isPluginStartupInterruption } from './external-runtime/types.js';
 import type { PluginInventoryTransaction } from './host-inventory/ports.js';
 import { normalizePluginInstanceAfterRestart } from './host-inventory/restart-recovery.js';
 import { withoutRuntimeFailure, withRuntimeFailure } from './host-inventory/runtime-failure-record.js';
@@ -336,7 +337,9 @@ export class ExternalPluginLifecycleService {
       } catch (error) {
         const failedAt = this.now();
         this.reportStartFailure(current, 'restart_resume', error, failedAt);
-        if (!this.restartRecoveryStopped) await this.projectResumeFailure(instanceId, startFailureRecord(failedAt));
+        if (!this.restartRecoveryStopped) {
+          await this.projectResumeFailure(instanceId, startFailureRecord(failedAt), isPluginStartupInterruption(error));
+        }
       }
     });
   }
@@ -356,7 +359,11 @@ export class ExternalPluginLifecycleService {
     }
   }
 
-  private projectResumeFailure(instanceId: string, failure: ReturnType<typeof startFailureRecord>): Promise<void> {
+  private projectResumeFailure(
+    instanceId: string,
+    failure: ReturnType<typeof startFailureRecord>,
+    preserveEnabledIntent: boolean,
+  ): Promise<void> {
     return this.options.store.transaction(async (transaction) => {
       const current = await transaction.instances.get(instanceId);
       if (
@@ -370,7 +377,7 @@ export class ExternalPluginLifecycleService {
       }
       await transaction.instances.put({
         ...withRuntimeFailure(current, failure.record),
-        activationState: 'error',
+        activationState: preserveEnabledIntent ? 'enabled' : 'error',
         runtimeState: 'stopped',
         lifecycleRevision: current.lifecycleRevision + 1,
         updatedAt: failure.record.occurredAt,

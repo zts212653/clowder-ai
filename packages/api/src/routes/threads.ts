@@ -1196,7 +1196,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       !isConciergeThread(thread) ||
       thread.id === canonicalConciergeId ||
       (includeConcierge && thread.createdBy === userId);
-    let hasOlderThreads: boolean | undefined;
+    let startupCounts: { hasOlderThreads: boolean; olderThreadCount: number; totalThreadCount: number } | undefined;
     if (startup) {
       // Keep every persisted pin and the linked conversation. Only the selected rows need migration and unread reads.
       const visible = threads.filter(isVisible);
@@ -1211,7 +1211,8 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
           thread.id === canonicalConciergeId ||
           recent-- > 0,
       );
-      hasOlderThreads = threads.length < visible.length;
+      const olderThreadCount = Math.max(0, visible.length - threads.length);
+      startupCounts = { hasOlderThreads: olderThreadCount > 0, olderThreadCount, totalThreadCount: visible.length };
     }
     const threadsToMigrate = threads;
     threads = await trackStage(sidebarStages, 'sidebar_path_migration', () =>
@@ -1315,7 +1316,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
       return sendCanonicalSidebarSnapshot(
         request,
         reply,
-        { threads: directory, hasOlderThreads, detailsDeferred: true },
+        { threads: directory, ...startupCounts, detailsDeferred: true },
         sidebarCompositionStartedAt,
         sidebarTiming,
       );
@@ -1355,7 +1356,7 @@ export const threadsRoutes: FastifyPluginAsync<ThreadsRoutesOptions> = async (ap
 
     const response = {
       threads: threads.map((thread) => projectThreadForListView(thread, view, presenceByThread?.get(thread.id))),
-      ...(startup ? { hasOlderThreads } : {}),
+      ...startupCounts,
     };
     sidebarTiming?.mark('dtoProjectMs');
     if (sidebarCompositionStartedAt !== null) {

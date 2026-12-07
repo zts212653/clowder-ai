@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { parse as parseYaml } from 'yaml';
 import { validateHostPluginManifest } from '../desktop-window-runtime/presentation-manifest.js';
-import { PLUGIN_ARCHIVE_BUDGET, preflightPluginArchive } from './archive-preflight.js';
+import {
+  archiveIdentity,
+  PLUGIN_ARCHIVE_BUDGET,
+  preflightPluginArchive,
+  type scanVerifiedConsoleArchive,
+} from './archive-preflight.js';
 import {
   archiveMembers,
   type PluginManifestValidator,
@@ -38,12 +44,6 @@ function memberName(members: readonly string[], relativePath: string): string | 
   const found = matches[0];
   if (found?.endsWith('/')) invalid('static package file is a directory');
   return found;
-}
-
-async function archiveIdentity(archive: string): Promise<string> {
-  const value = await lstat(archive, { bigint: true });
-  if (!value.isFile() || value.isSymbolicLink()) invalid('sealed static archive changed type');
-  return [value.dev, value.ino, value.mode, value.nlink, value.size, value.mtimeNs, value.ctimeNs].join(':');
 }
 
 interface StaticArchiveInput {
@@ -123,33 +123,49 @@ export async function readVerifiedPackageStaticFile(
 }
 
 export async function readVerifiedPackageConsoleFiles(input: StaticArchiveInput): Promise<VerifiedPluginConsoleFiles> {
-  return readSealedStaticArchive(input, async (archive, _stage, signal) => {
-    const prefix = 'package/console/';
-    const directories = new Set<'components' | 'i18n'>();
-    const members = await preflightPluginArchive(archive, signal, (path, isDirectory) => {
-      if (path === 'package/plugin.yaml' || path === 'package/manifest.json') return true;
-      if (!path.startsWith(prefix)) return false;
-      const name = path.slice(prefix.length);
-      // AppleDouble sidecars are binary metadata with the original asset extension.
-      if (!isDirectory && posix.basename(name).startsWith('._')) return false;
-      const [directory] = name.split('/', 1);
-      if ((isDirectory || name.includes('/')) && (directory === 'components' || directory === 'i18n')) {
-        directories.add(directory);
-      }
-      return /^(pdl\.yaml|i18n\/[^/]+\.yaml|components\/[^/]+\.(js|css))$/u.test(name);
-    });
-    const manifestPath = members.has('package/plugin.yaml') ? 'package/plugin.yaml' : 'package/manifest.json';
-    const manifestBytes = members.get(manifestPath);
-    if (!manifestBytes) invalid('package has no canonical manifest');
-    const { manifest } = readStaticManifest(input, manifestPath, manifestBytes);
-    return {
-      manifest,
-      directories,
-      files: new Map(
-        [...members]
-          .filter(([path]) => path.startsWith(prefix))
-          .map(([path, bytes]) => [path.slice(prefix.length), bytes]),
-      ),
-    };
+  type Scan = Awaited<ReturnType<typeof scanVerifiedConsoleArchive>>;
+  type Message = { ok: true; value: Scan } | { ok: false; error: { message: string } };
+  const extension = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+  const worker = new Worker(new URL(`../../../utils/module-worker.${extension}`, import.meta.url), {
+    workerData: {
+      moduleUrl: new URL(`./archive-preflight.${extension}`, import.meta.url).href,
+      exportName: 'scanVerifiedConsoleArchive',
+      input: { archive: resolve(input.artifactRoot, 'package.tgz'), packageDigest: input.packageDigest },
+    },
+    execArgv: [],
+    resourceLimits: { maxOldGenerationSizeMb: 256 },
   });
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const scan = await new Promise<Scan>((ready, reject) => {
+    timeout = setTimeout(
+      () => reject(new Error('static package console read timed out')),
+      PLUGIN_ARCHIVE_BUDGET.deadlineMs,
+    );
+    worker.once('message', (message: Message) => {
+      if (message.ok) ready(message.value);
+      else reject(new ExternalPluginRuntimeError('PACKAGE_AUTHORITY_MISMATCH', message.error.message));
+    });
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`static package console worker exited without a result (${code})`)));
+  }).finally(async () => {
+    clearTimeout(timeout);
+    await worker.terminate();
+  });
+  const asBuffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const { members } = scan;
+  const manifestPath = members.has('package/plugin.yaml') ? 'package/plugin.yaml' : 'package/manifest.json';
+  const manifestBytes = members.get(manifestPath);
+  if (!manifestBytes) invalid('package has no canonical manifest');
+  const { manifest } = readStaticManifest(input, manifestPath, asBuffer(manifestBytes));
+  const prefix = 'package/console/';
+  return {
+    archiveIdentity: scan.identity,
+    directories: scan.directories,
+    files: new Map(
+      [...members]
+        .filter(([path]) => path.startsWith(prefix))
+        .map(([path, bytes]) => [path.slice(prefix.length), asBuffer(bytes)]),
+    ),
+    manifest,
+  };
 }

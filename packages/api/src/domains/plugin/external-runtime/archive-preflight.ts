@@ -1,6 +1,8 @@
-import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { type BigIntStats, constants, createReadStream } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { posix } from 'node:path';
-import { Writable } from 'node:stream';
+import { type Readable, Transform, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { ExternalPluginRuntimeError } from './types.js';
@@ -15,6 +17,15 @@ export const PLUGIN_ARCHIVE_BUDGET = Object.freeze({
 
 function invalid(detail: string): never {
   throw new ExternalPluginRuntimeError('PACKAGE_AUTHORITY_MISMATCH', `archive preflight limit: ${detail}`);
+}
+
+function archiveStatIdentity(value: BigIntStats): string {
+  if (!value.isFile()) invalid('static package archive must be a regular file');
+  return [value.dev, value.ino, value.mode, value.nlink, value.size, value.mtimeNs, value.ctimeNs].join(':');
+}
+
+export async function archiveIdentity(archive: string): Promise<string> {
+  return archiveStatIdentity(await lstat(archive, { bigint: true }));
 }
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -122,7 +133,7 @@ function readHeader(bytes: Buffer): { name: string; type: string; size: number }
 }
 
 class TarReader {
-  private buffered = Buffer.alloc(0);
+  private buffered: Buffer = Buffer.alloc(0);
   private remaining = 0;
   private padding = 0;
   private metadataType = '';
@@ -137,7 +148,15 @@ class TarReader {
   constructor(private readonly selectFile?: (path: string, isDirectory: boolean) => boolean) {}
 
   accept(chunk: Buffer): void {
-    this.buffered = Buffer.concat([this.buffered, chunk]);
+    if (this.buffered.length) {
+      // Only a partial header can survive between chunks.
+      const needed = 512 - this.buffered.length;
+      this.buffered = Buffer.concat([this.buffered, chunk.subarray(0, needed)]);
+      if (this.buffered.length < 512) return;
+      this.header(this.buffered);
+      chunk = chunk.subarray(needed);
+    }
+    this.buffered = chunk;
     while (this.buffered.length) {
       if (this.remaining) {
         this.consumeBody();
@@ -246,9 +265,10 @@ class TarReader {
 
 /** Validate the whole archive and optionally collect selected inert files without extracting a tree. */
 export async function preflightPluginArchive(
-  archivePath: string,
+  archive: string | Readable,
   signal?: AbortSignal,
   selectFile?: (path: string, isDirectory: boolean) => boolean,
+  inspectCompressed?: (chunk: Buffer) => void,
 ): Promise<ReadonlyMap<string, Buffer>> {
   const reader = new TarReader(selectFile);
   const sink = new Writable({
@@ -270,8 +290,61 @@ export async function preflightPluginArchive(
     },
   });
   const deadline = AbortSignal.timeout(PLUGIN_ARCHIVE_BUDGET.deadlineMs);
-  await pipeline(createReadStream(archivePath), createGunzip(), sink, {
+  const source = typeof archive === 'string' ? createReadStream(archive) : archive;
+  const inspect = inspectCompressed
+    ? [
+        new Transform({
+          transform(chunk: Buffer, _encoding, callback) {
+            inspectCompressed(chunk);
+            callback(null, chunk);
+          },
+        }),
+      ]
+    : [];
+  await pipeline([source, ...inspect, createGunzip(), sink], {
     signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
   return reader.files;
+}
+
+/** Hash and preflight the same compressed stream in the Console worker. */
+export async function scanVerifiedConsoleArchive({
+  archive,
+  packageDigest,
+}: {
+  archive: string;
+  packageDigest: string;
+}) {
+  const identity = await archiveIdentity(archive);
+  const handle = await open(archive, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (archiveStatIdentity(await handle.stat({ bigint: true })) !== identity) invalid('archive changed before read');
+    const hash = createHash('sha512');
+    const directories = new Set<'components' | 'i18n'>();
+    const members = await preflightPluginArchive(
+      handle.createReadStream({ autoClose: false }),
+      undefined,
+      (path, isDirectory) => {
+        if (path === 'package/plugin.yaml' || path === 'package/manifest.json') return true;
+        if (!path.startsWith('package/console/')) return false;
+        const name = path.slice('package/console/'.length);
+        // AppleDouble sidecars are binary metadata with the original asset extension.
+        if (!isDirectory && posix.basename(name).startsWith('._')) return false;
+        const [directory] = name.split('/', 1);
+        if ((isDirectory || name.includes('/')) && (directory === 'components' || directory === 'i18n'))
+          directories.add(directory);
+        return /^(pdl\.yaml|i18n\/[^/]+\.yaml|components\/[^/]+\.(js|css))$/u.test(name);
+      },
+      (chunk) => hash.update(chunk),
+    );
+    if (`sha512-${hash.digest('base64')}` !== packageDigest) invalid('archive bytes do not match the admitted digest');
+    if (
+      archiveStatIdentity(await handle.stat({ bigint: true })) !== identity ||
+      (await archiveIdentity(archive)) !== identity
+    )
+      invalid('archive changed during read');
+    return { identity, directories, members };
+  } finally {
+    await handle.close();
+  }
 }

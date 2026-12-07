@@ -49,7 +49,7 @@ function snapshotResponse(threads: unknown[], hasOlderThreads?: boolean): Respon
 describe('refreshSidebarThreadSnapshot', () => {
   it('shows owner pins before unread details finish and preserves them across a failed enrichment and local retry', async () => {
     const threads = [{ id: 'pin', pinned: true, title: 'Original pin' }];
-    const directory = Response.json({ threads, detailsDeferred: true, hasOlderThreads: true });
+    const directory = Response.json({ threads, detailsDeferred: true, hasOlderThreads: true, olderThreadCount: 6 });
     markApiGetGeneration(directory, ++nextMockGetGeneration);
     let finishDetails!: (response: Response) => void;
     mockApiFetch.mockResolvedValueOnce(directory).mockImplementationOnce(
@@ -65,6 +65,7 @@ describe('refreshSidebarThreadSnapshot', () => {
       hasDirectorySnapshot: true,
       hasCanonicalSnapshot: false,
       hasOlderThreads: true,
+      olderThreadCount: 6,
     });
     expect(mockInitThreadUnread).not.toHaveBeenCalled();
     finishDetails(new Response(null, { status: 503 }));
@@ -180,20 +181,33 @@ describe('refreshSidebarThreadSnapshot', () => {
   it('expands older rows on demand and keeps a partial list out of the offline snapshot', async () => {
     const recent = { id: 'thread-recent' };
     const older = { id: 'thread-older' };
-    mockApiFetch
-      .mockResolvedValueOnce(snapshotResponse([recent], true))
-      .mockResolvedValueOnce(snapshotResponse([recent, older]));
+    const startup = Response.json({ threads: [recent], hasOlderThreads: true, olderThreadCount: 1 });
+    markApiGetGeneration(startup, ++nextMockGetGeneration);
+    let finishFull!: (response: Response) => void;
+    mockApiFetch.mockResolvedValueOnce(startup).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishFull = resolve;
+        }),
+    );
 
     await expect(refreshSidebarThreadSnapshot()).resolves.toBe(true);
-    expect(useSidebarProjectionStore.getState().hasOlderThreads).toBe(true);
+    expect(useSidebarProjectionStore.getState()).toMatchObject({ hasOlderThreads: true, olderThreadCount: 1 });
     expect(mockSetThreads).toHaveBeenCalledWith([recent], { persist: false });
-    await expect(readEarlierSidebarThreads()).resolves.toBe(true);
+    const expanding = readEarlierSidebarThreads();
+    expect(useSidebarProjectionStore.getState().loadingEarlier).toBe(true);
+    finishFull(snapshotResponse([recent, older]));
+    await expect(expanding).resolves.toBe(true);
 
     expect(mockApiFetch.mock.calls.map(([path]) => path)).toEqual([
       '/api/threads?view=sidebar&scope=startup',
       '/api/threads?view=sidebar',
     ]);
-    expect(useSidebarProjectionStore.getState().hasOlderThreads).toBe(false);
+    expect(useSidebarProjectionStore.getState()).toMatchObject({
+      hasOlderThreads: false,
+      olderThreadCount: 0,
+      loadingEarlier: false,
+    });
     expect(mockSetThreads).toHaveBeenLastCalledWith([recent, older], undefined);
   });
 
