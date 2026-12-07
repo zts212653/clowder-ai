@@ -57,7 +57,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cat-cafe/shared build
       - run: pnpm --filter @cat-cafe/api build
       - name: Recoverable merged worktree retention and historical notices
         run: |
@@ -245,6 +244,7 @@ jobs:
     outputs:
       mode: ${{ steps.contract.outputs.mode }}
       plan-artifact-id: ${{ steps.plan_artifact.outputs.artifact-id }}
+      build-artifact-id: ${{ steps.build_artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -282,10 +282,7 @@ jobs:
         if: steps.contract.outputs.mode == 'sharded'
       - name: Build exact public-test inputs
         if: steps.contract.outputs.mode == 'sharded'
-        run: |
-          pnpm --filter @cat-cafe/shared build
-          pnpm --filter @cat-cafe/mcp-server build
-          pnpm --filter @cat-cafe/api build
+        run: pnpm --filter @cat-cafe/api build
       - name: Plan deterministic public-test shards
         if: steps.contract.outputs.mode == 'sharded'
         run: |
@@ -298,6 +295,19 @@ jobs:
         with:
           name: public-test-plan-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/public-test/plan.json
+          if-no-files-found: error
+      - name: Archive exact public-test build outputs
+        if: steps.contract.outputs.mode == 'sharded'
+        run: |
+          mkdir -p "$RUNNER_TEMP/public-test-build"
+          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/agent-contract/dist packages/mcp-server/dist packages/api/dist
+      - name: Upload exact public-test build outputs
+        id: build_artifact
+        if: steps.contract.outputs.mode == 'sharded'
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-test-build-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public-test-build/build-dist.tar
           if-no-files-found: error
 
   public-test-shards:
@@ -323,17 +333,38 @@ jobs:
           node-version: 24.20.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cat-cafe/shared build
-      - run: pnpm --filter @cat-cafe/mcp-server build
-      - run: pnpm --filter @cat-cafe/api build
+      - name: Download exact public-test build outputs
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.public-test-prepare.outputs.build-artifact-id }}
+          path: ${{ runner.temp }}/public-test-build
+          merge-multiple: true
+      - name: Restore exact public-test build outputs
+        run: tar -xf "$RUNNER_TEMP/public-test-build/build-dist.tar"
       - name: Download exact public-test plan
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.public-test-prepare.outputs.plan-artifact-id }}
           path: ${{ runner.temp }}/public-test
           merge-multiple: true
-      - name: Build owned Redis test executables
+      - name: Compute owned Redis cache key
+        id: redis_key
         if: matrix.lane != 'serial-shared'
+        shell: bash
+        run: |
+          set -euo pipefail
+          os_id=$(. /etc/os-release && printf '%s-%s' "${ID:-linux}" "${VERSION_ID:-unknown}")
+          glibc_hash=$(ldd --version | head -n 1 | sha256sum | cut -c1-12)
+          printf 'key=owned-redis-8.0.5-%s-%s-%s-%s-v2\n' "${{ runner.os }}" "${{ runner.arch }}" "$os_id" "$glibc_hash" >> "$GITHUB_OUTPUT"
+      - name: Restore owned Redis test executables
+        id: redis_cache
+        if: matrix.lane != 'serial-shared'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/owned-redis-bin
+          key: ${{ steps.redis_key.outputs.key }}
+      - name: Build owned Redis test executables
+        if: matrix.lane != 'serial-shared' && steps.redis_cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -350,11 +381,33 @@ jobs:
           make -C "$source_dir" -j"$(nproc)" BUILD_TLS=no MALLOC=libc OPTIMIZATION=-O2
           install -m 0755 "$source_dir/src/redis-server" "$bin_dir/redis-server"
           install -m 0755 "$source_dir/src/redis-cli" "$bin_dir/redis-cli"
+        # Tests start their own temporary instances. External-network isolation
+        # remains enforced by the lane wrapper; this is not a shared Redis service.
+      - name: Activate owned Redis test executables
+        if: matrix.lane != 'serial-shared'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_dir="$RUNNER_TEMP/owned-redis-bin"
           "$bin_dir/redis-server" --version
           "$bin_dir/redis-cli" --version
           echo "$bin_dir" >> "$GITHUB_PATH"
-        # Tests start their own temporary instances. External-network isolation
-        # remains enforced by the lane wrapper; this is not a shared Redis service.
+      - name: Save owned Redis test executables
+        if: >-
+          matrix.lane == 'distributable-1' &&
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.ref == 'refs/heads/develop') &&
+          steps.redis_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/owned-redis-bin
+          key: ${{ steps.redis_key.outputs.key }}
+      - name: Lock owned Redis test executables read-only
+        if: matrix.lane != 'serial-shared'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod 0555 "$RUNNER_TEMP/owned-redis-bin/redis-server" "$RUNNER_TEMP/owned-redis-bin/redis-cli" "$RUNNER_TEMP/owned-redis-bin"
       - name: Run shared-resource public-test lane
         if: matrix.lane == 'serial-shared'
         run: >-
@@ -381,7 +434,8 @@ jobs:
             "$pnpm_path" --filter @cat-cafe/api run test:public:shard -- \
             --plan "${{ runner.temp }}/public-test/plan.json" \
             --lane "${{ matrix.lane }}" \
-            --report "${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json"
+            --report "${{ runner.temp }}/public-test/reports/${{ matrix.lane }}.json" \
+            --concurrency 2
         env:
           DEFAULT_OWNER_USER_ID: default-user
           GIT_AUTHOR_NAME: CI Runner
