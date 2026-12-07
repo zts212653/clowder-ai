@@ -206,6 +206,50 @@ end
 return 1
 `;
 
+const SESSION_RESUME_BINDING_VERSION = 1;
+
+export interface StoredSessionResumeBinding {
+  sessionId: string;
+  workingDirectory?: string;
+  workspaceFingerprint?: string;
+}
+
+export function serializeSessionResumeBinding(binding: StoredSessionResumeBinding): string {
+  if (!binding.workingDirectory && !binding.workspaceFingerprint) {
+    return binding.sessionId;
+  }
+  return JSON.stringify({
+    v: SESSION_RESUME_BINDING_VERSION,
+    sessionId: binding.sessionId,
+    ...(binding.workingDirectory ? { workingDirectory: binding.workingDirectory } : {}),
+    ...(binding.workspaceFingerprint ? { workspaceFingerprint: binding.workspaceFingerprint } : {}),
+  });
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+export function parseSessionResumeBinding(raw: string | null | undefined): StoredSessionResumeBinding | null {
+  const value = nonEmptyString(raw);
+  if (!value) return null;
+  if (!value.startsWith('{')) return { sessionId: value };
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    const sessionId = parsed?.v === SESSION_RESUME_BINDING_VERSION ? nonEmptyString(parsed.sessionId) : undefined;
+    if (!sessionId) return { sessionId: value };
+    const workingDirectory = nonEmptyString(parsed.workingDirectory);
+    const workspaceFingerprint = nonEmptyString(parsed.workspaceFingerprint);
+    return {
+      sessionId,
+      ...(workingDirectory ? { workingDirectory } : {}),
+      ...(workspaceFingerprint ? { workspaceFingerprint } : {}),
+    };
+  } catch {
+    return { sessionId: value };
+  }
+}
+
 export class SessionStore {
   private readonly keyPrefix: string;
   constructor(private redis: RedisClient) {
@@ -213,8 +257,33 @@ export class SessionStore {
     this.keyPrefix = ((redis.options as Record<string, unknown>).keyPrefix as string) ?? '';
   }
 
+  async getSessionBinding(
+    userId: string,
+    catId: string,
+    threadId: string,
+    purpose?: 'watcher',
+  ): Promise<StoredSessionResumeBinding | null> {
+    const raw = await this.redis.get(this.sessionKey(userId, catId, threadId, purpose));
+    return parseSessionResumeBinding(raw);
+  }
+
   async getSessionId(userId: string, catId: string, threadId: string, purpose?: 'watcher'): Promise<string | null> {
-    return this.redis.get(this.sessionKey(userId, catId, threadId, purpose));
+    const binding = await this.getSessionBinding(userId, catId, threadId, purpose);
+    return binding?.sessionId ?? null;
+  }
+
+  async setSessionBinding(
+    userId: string,
+    catId: string,
+    threadId: string,
+    binding: StoredSessionResumeBinding,
+    ttlSeconds = 86400,
+    purpose?: 'watcher',
+  ): Promise<void> {
+    const key = this.sessionKey(userId, catId, threadId, purpose);
+    const serialized = serializeSessionResumeBinding(binding);
+    if (ttlSeconds > 0) await this.redis.set(key, serialized, 'EX', ttlSeconds);
+    else await this.redis.set(key, serialized);
   }
 
   async setSessionId(
@@ -225,9 +294,7 @@ export class SessionStore {
     ttlSeconds = 86400,
     purpose?: 'watcher',
   ): Promise<void> {
-    const key = this.sessionKey(userId, catId, threadId, purpose);
-    if (ttlSeconds > 0) await this.redis.set(key, sessionId, 'EX', ttlSeconds);
-    else await this.redis.set(key, sessionId);
+    await this.setSessionBinding(userId, catId, threadId, { sessionId }, ttlSeconds, purpose);
   }
 
   async deleteSession(userId: string, catId: string, threadId: string, purpose?: 'watcher'): Promise<void> {

@@ -15,6 +15,17 @@ import type { CatHandoffNote } from './session-handoff-proposal.js';
 export type SessionStatus = 'active' | 'sealing' | 'sealed';
 
 /**
+ * Provider-agnostic durable resume binding persisted by SessionManager / SessionStore.
+ * Carries workspace provenance alongside the CLI session ID so resume workspace
+ * guards remain functional even when optional session-chain governance is disabled.
+ */
+export interface SessionResumeBinding {
+  sessionId: string;
+  workingDirectory?: string;
+  workspaceFingerprint?: string;
+}
+
+/**
  * Effective capacity owned by one active session.
  *
  * The pin deliberately stores only the resolved capacity — no provider/model

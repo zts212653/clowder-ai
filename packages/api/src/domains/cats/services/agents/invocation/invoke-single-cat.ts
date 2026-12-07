@@ -870,7 +870,9 @@ function buildSessionWorkspaceFingerprint(workingDirectory: string): string {
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
-function getStoredSessionWorkspaceFingerprint(session: SessionRecord | null | undefined): string | undefined {
+function getStoredSessionWorkspaceFingerprint(
+  session: Pick<SessionRecord, 'workingDirectory' | 'workspaceFingerprint'> | null | undefined,
+): string | undefined {
   if (!session) return undefined;
   return (
     session.workspaceFingerprint ??
@@ -3342,7 +3344,30 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const hasSessionWorkspaceBinding = 'workspaceFingerprint' in sessionWorkspaceBinding;
     if (provider === 'opencode' && sessionId && workingDirectory) {
       const requestedSessionId = sessionId;
-      const storedWorkspaceFingerprint = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume);
+      let storedResumeBinding: Awaited<ReturnType<SessionManager['getBinding']>> | undefined;
+      if (
+        !getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume) &&
+        typeof sessionManager.getBinding === 'function'
+      ) {
+        try {
+          storedResumeBinding = await preflightRace(
+            sessionManager.getBinding(userId, catId, threadId),
+            'sessionManager.getBinding',
+            signal,
+          );
+        } catch (err) {
+          log.warn(
+            { catId, threadId, invocationId, err },
+            'Session binding get failed; OpenCode workspace guard failing closed',
+          );
+        }
+      }
+      const resumeWorkspaceSource = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume)
+        ? activeSessionRecordForResume
+        : storedResumeBinding?.sessionId === requestedSessionId
+          ? storedResumeBinding
+          : activeSessionRecordForResume;
+      const storedWorkspaceFingerprint = getStoredSessionWorkspaceFingerprint(resumeWorkspaceSource);
       const currentWorkspaceFingerprint = buildSessionWorkspaceFingerprint(workingDirectory);
       if (!storedWorkspaceFingerprint || !pathsEqual(storedWorkspaceFingerprint, currentWorkspaceFingerprint)) {
         const reason = storedWorkspaceFingerprint ? 'workspace_mismatch' : 'workspace_unknown';
@@ -3360,8 +3385,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             threadProjectPath: threadProjectPath ?? null,
             workingDirectory,
             requestedSessionId,
-            storedWorkingDirectory: activeSessionRecordForResume?.workingDirectory ?? null,
-            storedWorkspaceFingerprint: activeSessionRecordForResume?.workspaceFingerprint ?? null,
+            storedWorkingDirectory: resumeWorkspaceSource?.workingDirectory ?? null,
+            storedWorkspaceFingerprint: resumeWorkspaceSource?.workspaceFingerprint ?? null,
             currentWorkspaceFingerprint,
           },
           'OpenCode resume workspace guard dropped stale session',
@@ -3379,8 +3404,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             threadProjectPath: threadProjectPath ?? null,
             workingDirectory,
             requestedSessionId,
-            storedWorkingDirectory: activeSessionRecordForResume?.workingDirectory ?? null,
-            storedWorkspaceFingerprint: activeSessionRecordForResume?.workspaceFingerprint ?? null,
+            storedWorkingDirectory: resumeWorkspaceSource?.workingDirectory ?? null,
+            storedWorkspaceFingerprint: resumeWorkspaceSource?.workspaceFingerprint ?? null,
             currentWorkspaceFingerprint,
           }),
           timestamp: Date.now(),
@@ -5487,7 +5512,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         if (sessionRuntimeBindingAccepted) {
           appliedIdentityCoordinate = isBgCarrier ? (invocationPolicyRecordId ?? bgChainKey) : msg.sessionId;
           try {
-            await sessionManager.store(userId, catId, threadId, msg.sessionId);
+            await sessionManager.store(
+              userId,
+              catId,
+              threadId,
+              msg.sessionId,
+              undefined,
+              hasSessionWorkspaceBinding ? sessionWorkspaceBinding : undefined,
+            );
           } catch {
             // Redis write failure — session won't persist, but chain continues
           }
