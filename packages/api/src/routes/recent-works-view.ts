@@ -92,9 +92,10 @@ export async function readRecentWorksView(input: {
     threads.sort((a, b) => b.lastActiveAt - a.lastActiveAt || b.id.localeCompare(a.id));
   }
   const threadTitles = new Map(threads.map((thread) => [thread.id, thread.title ?? thread.id]));
-  const readHistory = (ready?: RecentWorkHistoryReady) =>
+  const readiness: RecentWorkHistoryReady = () => input.onHistoryReady?.();
+  const readHistory = () =>
     Promise.resolve()
-      .then(async () => input.messageStore?.getRecentOwnerWorkCandidates?.(input.userId, ready))
+      .then(async () => input.messageStore?.getRecentOwnerWorkCandidates?.(input.userId, readiness))
       .catch(() => undefined);
   const scan = (await (async () => {
     if (!input.messageStore) return;
@@ -105,12 +106,12 @@ export async function readRecentWorksView(input: {
         : await collectRecentProjectWorkCandidates(scanInput);
     const unaffected = recent.artifacts.filter((artifact) => !artifact.url?.startsWith(RAW_WORKSPACE_URL));
     if (recent.complete || unaffected.length >= input.limit) return recent;
-    const history = await readHistory(input.onHistoryReady);
+    const history = await readHistory();
     if (history === 'pending') return { ...recent, historyPending: true as const };
     if (!history) return recent;
     const merged = await mergeRecentWorkHistory({ ...scanInput, recent, history }).catch(() => undefined);
     return merged ? { ...merged, historyIncomplete: !history.complete } : recent;
-  })().catch(() => undefined)) ?? { artifacts: [], messages: [], complete: false };
+  })().catch(() => undefined)) ?? { artifacts: [], messages: [], unprojectedSourceIds: [], complete: false };
   const accepted: GlobalArtifactDTO[] = [];
   let acceptedComplete = true;
   // Receipts come from the same bounded raw scan, never another complete thread walk.
@@ -157,9 +158,17 @@ export async function readRecentWorksView(input: {
     const owned = await reader.readRecent({ ownerUserId: input.userId, threadTitles, limit: input.limit });
     return project(owned.artifacts, owned.complete);
   }).catch(() => project([], false));
-  if (result.artifacts.length < input.limit && 'historyIncomplete' in scan && scan.historyIncomplete) {
-    const ready: RecentWorkHistoryReady = Object.assign(() => input.onHistoryReady?.(), { resume: true as const });
-    const resumed = await readHistory(ready);
+  if (
+    result.artifacts.length < input.limit &&
+    'historyIncomplete' in scan &&
+    scan.historyIncomplete &&
+    readiness.generation !== undefined
+  ) {
+    // The owner snapshot also serves other projects and callers with access to workspace deliveries.
+    readiness.resume = {
+      discardSourceIds: input.projectId === undefined && input.readLinked ? scan.unprojectedSourceIds : [],
+    };
+    const resumed = await readHistory();
     if (resumed === 'pending') return { ...result, historyPending: true };
   }
   return result;

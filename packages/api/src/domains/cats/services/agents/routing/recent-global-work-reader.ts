@@ -20,6 +20,7 @@ export function hasRecentWorkPublication(message: StoredMessage): boolean {
 export interface RecentGlobalWorkScanResult {
   artifacts: GlobalArtifactDTO[];
   messages: readonly StoredMessage[];
+  unprojectedSourceIds: string[];
   complete: boolean;
   scannedMessages: number;
 }
@@ -31,12 +32,15 @@ async function projectPage(
   readLinked?: WorkspaceLinkArtifactReader,
 ) {
   let artifacts: GlobalArtifactDTO[] = [];
+  const unprojectedSourceIds: string[] = [];
   let total = 0;
   for (const message of messages) {
     const threadTitle = threadTitles.get(message.threadId);
     if (!threadTitle) continue;
     const page = projectRecentMessageArtifactPage(message, limit);
     const linked = readLinked ? await readLinked(message) : [];
+    if (page.total === 0 && linked.length === 0 && message.extra?.systemKind !== 'content_modification_receipt')
+      unprojectedSourceIds.push(message.id);
     total += page.total + linked.length;
     artifacts = projectRecentWorks(
       [
@@ -47,7 +51,7 @@ async function projectPage(
       limit,
     );
   }
-  return { artifacts, complete: total <= limit };
+  return { artifacts, unprojectedSourceIds, complete: total <= limit };
 }
 
 function canonicalMessagesAtBoundary(
@@ -89,6 +93,7 @@ async function finishScan(input: {
   const projection = await projectPage(canonicalMessages, input.threadTitles, input.artifactLimit, input.readLinked);
   return {
     artifacts: projection.artifacts,
+    unprojectedSourceIds: projection.unprojectedSourceIds,
     messages: canonicalMessages,
     complete: input.messageComplete && projection.complete,
     scannedMessages: input.scannedMessages,

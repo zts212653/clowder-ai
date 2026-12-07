@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import Fastify from 'fastify';
 import Redis from 'ioredis';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
+import { RedisRecentWorkCandidates } from '../dist/domains/cats/services/stores/redis/redis-recent-work-candidates.js';
 import { registerWorktrees } from '../dist/domains/workspace/workspace-security.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
@@ -16,7 +17,35 @@ const owner = 'recent-work-history-owner';
 const thread = { id: 'history-thread', title: 'Work history', createdBy: owner, projectPath: '/history' };
 const expected = ['published.png', 'doc-new.md', 'doc-old.md'];
 
-async function makeHistory(t, missingCount, fillerCount) {
+it('does not discard a newer snapshot using an earlier concurrent read', async (t) => {
+  const index = new RedisRecentWorkCandidates({
+    async eval(_script, _keys, _ownerKey, _messageKey, _time, before) {
+      return before
+        ? [1, 'older-work', '1', 1, 1, [['older-work', '1']]]
+        : [256, 'cursor', '2', 0, 1, Array.from({ length: 256 }, (_, i) => [`candidate-${i}`, '2'])];
+    },
+  });
+  const keepAlive = setTimeout(() => {}, 1000);
+  t.after(() => clearTimeout(keepAlive));
+  const first = Promise.withResolvers();
+  assert.equal(index.read(owner, first.resolve), 'pending');
+  await first.promise;
+
+  const resumed = Promise.withResolvers();
+  const stale = () => {};
+  assert.equal(index.read(owner, resumed.resolve).ids.length, 256);
+  assert.equal(index.read(owner, stale).ids.length, 256);
+  resumed.resolve.resume = { discardSourceIds: ['candidate-0'] };
+  assert.equal(index.read(owner, resumed.resolve), 'pending');
+  await resumed.promise;
+
+  stale.resume = { discardSourceIds: ['candidate-1'] };
+  assert.equal(index.read(owner, stale), 'pending');
+  assert.ok(index.read(owner).ids.includes('candidate-1'));
+  assert.ok(index.read(owner).ids.includes('older-work'));
+});
+
+async function makeHistory(t, missingCount, fillerCount, unresolvableLinks = 0) {
   assertRedisIsolationOrThrow(redisUrl, 'RecentWorksHistoryResume');
   const redis = new Redis(redisUrl, { keyPrefix: `recent-work-history-${process.pid}-${missingCount}:` });
   const app = Fastify();
@@ -47,6 +76,9 @@ async function makeHistory(t, missingCount, fillerCount) {
         blocks: [{ kind: 'file', v: 1, id: fileName, fileName, url: `/uploads/${fileName}` }],
       },
     });
+  }
+  for (let index = 0; index < unresolvableLinks; index += 1) {
+    await append(`[Earlier delivery](/unregistered-recent-works-fixture/file-${index}.md)`);
   }
   const imageUrl = 'https://media.example.invalid/published.png';
   await append(`![published.png](${imageUrl})`, {
@@ -140,5 +172,26 @@ describe('Recent works history pagination', { skip: redisIsolationSkipReason(red
       expected,
     );
     assert.equal(resumed.historyPending, undefined);
+  });
+
+  it('refills a full candidate window beyond the first 4096 rows and keeps an already verified work', async (t) => {
+    const { read, waitUntilReady } = await makeHistory(t, 0, 4250, 520);
+    const firstBatch = await read();
+    assert.equal(firstBatch.historyPending, true);
+    assert.deepEqual(firstBatch.artifacts, []);
+    await waitUntilReady(2);
+    const secondBatch = await read();
+    assert.equal(secondBatch.historyPending, true);
+    assert.deepEqual(
+      secondBatch.artifacts.map(({ name }) => name),
+      ['published.png'],
+    );
+    await waitUntilReady(3);
+    const result = await read();
+    assert.deepEqual(
+      result.artifacts.map(({ name }) => name),
+      expected,
+    );
+    assert.equal(result.historyPending, undefined);
   });
 });

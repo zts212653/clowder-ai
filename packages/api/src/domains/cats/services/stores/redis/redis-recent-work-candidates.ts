@@ -6,6 +6,7 @@ const PAGE_SIZE = 256;
 const CANDIDATE_LIMIT = 256;
 const HISTORY_CANDIDATE_LIMIT = 512;
 const HISTORY_PAGE_LIMIT = 16;
+const HISTORY_TOTAL_PAGE_LIMIT = 256;
 const OWNER_LIMIT = 16;
 
 /**
@@ -77,18 +78,24 @@ type Snapshot = {
   nextTime: string;
   nextBefore: string;
   pages: number;
+  generation: number;
+  discarded?: boolean;
   complete?: boolean;
   warming?: boolean;
   unsafeTime?: number;
 };
 
 /** RedisMessageStore forwards the completion callback unchanged through the history port. */
-export type RecentWorkHistoryReady = (() => void) & { resume?: true };
+export type RecentWorkHistoryReady = (() => void) & {
+  generation?: number;
+  resume?: { discardSourceIds: readonly string[] };
+};
 
 /** Derived in memory. A request can start a warm-up and read a settled snapshot, never await the backfill. */
 export class RedisRecentWorkCandidates {
   private readonly owners = new Map<string, Snapshot>();
   private sliceTail = Promise.resolve();
+  private generation = 0;
 
   constructor(private readonly redis: RedisClient) {}
 
@@ -99,20 +106,15 @@ export class RedisRecentWorkCandidates {
       this.owners.set(owner, current);
       if (current.warming) return 'pending' as const;
       if (ready?.resume) {
-        if (
-          current.complete !== false ||
-          !current.nextBefore ||
-          current.pages >= HISTORY_PAGE_LIMIT ||
-          current.candidates.size >= HISTORY_CANDIDATE_LIMIT
-        )
-          return;
-        return this.start(owner, current, HISTORY_CANDIDATE_LIMIT, ready);
+        if (ready.generation !== current.generation) return 'pending' as const;
+        return this.resume(owner, current, ready.resume.discardSourceIds, ready);
       }
+      if (ready) ready.generation = current.generation;
       const ids = [...current.candidates].flatMap(([id, time]) => (time === current.unsafeTime ? [] : [id]));
       return { ids, complete: current.complete ?? false };
     }
 
-    if (ready?.resume) return;
+    if (ready?.resume) return 'pending' as const;
     if (this.owners.size === OWNER_LIMIT) {
       const oldest = [...this.owners].find(([, snapshot]) => !snapshot.warming);
       if (!oldest) return;
@@ -123,15 +125,33 @@ export class RedisRecentWorkCandidates {
       nextTime: String(Number.MAX_SAFE_INTEGER),
       nextBefore: '',
       pages: 0,
+      generation: 0,
     };
     this.owners.set(owner, snapshot);
     return this.start(owner, snapshot, CANDIDATE_LIMIT, ready);
+  }
+
+  private resume(
+    owner: string,
+    snapshot: Snapshot,
+    discardSourceIds: readonly string[],
+    ready: RecentWorkHistoryReady,
+  ) {
+    if (!snapshot.nextBefore || snapshot.pages >= HISTORY_TOTAL_PAGE_LIMIT) return;
+    const before = snapshot.candidates.size;
+    discardSourceIds.forEach((id) => {
+      snapshot.candidates.delete(id);
+    });
+    if (snapshot.candidates.size >= HISTORY_CANDIDATE_LIMIT) return;
+    snapshot.discarded ||= snapshot.candidates.size < before;
+    return this.start(owner, snapshot, HISTORY_CANDIDATE_LIMIT, ready);
   }
 
   private start(owner: string, snapshot: Snapshot, candidateLimit: number, ready?: RecentWorkHistoryReady) {
     snapshot.warming = true;
     void this.warm(owner, snapshot, candidateLimit)
       .then(() => {
+        snapshot.generation = ++this.generation;
         snapshot.warming = false;
         ready?.();
       })
@@ -145,11 +165,13 @@ export class RedisRecentWorkCandidates {
     const snapshot = this.owners.get(owner);
     if (!snapshot) return;
     snapshot.candidates.set(id, timestamp);
+    snapshot.generation = ++this.generation;
     if (!snapshot.warming) this.trim(snapshot, HISTORY_CANDIDATE_LIMIT);
   }
 
   private async warm(owner: string, snapshot: Snapshot, candidateLimit: number) {
     let { nextBefore: before, nextTime: time } = snapshot;
+    const endPage = Math.min(snapshot.pages + HISTORY_PAGE_LIMIT, HISTORY_TOTAL_PAGE_LIMIT);
     let exhausted = false;
     let tied = false;
     do {
@@ -172,12 +194,12 @@ export class RedisRecentWorkCandidates {
       }
       before = id;
       time = timestamp;
-    } while (!exhausted && snapshot.pages < HISTORY_PAGE_LIMIT && snapshot.candidates.size < candidateLimit);
+    } while (!exhausted && snapshot.pages < endPage && snapshot.candidates.size < candidateLimit);
     // A later slice may complete the tie, but a partial group cannot be rendered.
     snapshot.unsafeTime = !exhausted && tied ? Number(time) : undefined;
     snapshot.nextBefore = exhausted ? '' : before;
     snapshot.nextTime = time;
-    snapshot.complete = exhausted;
+    snapshot.complete = exhausted && !snapshot.discarded;
     this.trim(snapshot, candidateLimit);
   }
 
@@ -210,6 +232,7 @@ export class RedisRecentWorkCandidates {
     const cutoff = ordered[candidateLimit][1];
     snapshot.candidates = new Map(ordered.slice(0, candidateLimit).filter(([, time]) => time !== cutoff));
     snapshot.nextBefore = '';
+    snapshot.discarded = true;
     if (snapshot.complete !== undefined) snapshot.complete = false;
   }
 }
