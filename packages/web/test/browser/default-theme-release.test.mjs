@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { listPackages, readPackage, themeRoots } from '../../../api/src/domains/console-themes/packages.ts';
 
-test('bundled release boots and supports native customization on desktop and mobile', { timeout: 60000 }, async () => {
+test('bundled release boots and supports native customization on desktop and mobile', { timeout: 60000 }, async (t) => {
+  const apiRequire = createRequire(new URL('../../../api/package.json', import.meta.url));
+  const unregister = apiRequire('tsx/esm/api').register();
+  t.after(unregister);
+  const { listPackages, readPackage, themeRoots } = await import('../../../api/src/domains/console-themes/packages.ts');
   const root = fileURLToPath(new URL('../../../../', import.meta.url)),
-    out = process.env.DEFAULT_THEME_EVIDENCE_DIR || path.join(root, 'artifacts/default-theme-2286');
+    out = process.env.DEFAULT_THEME_EVIDENCE_DIR || (await fs.mkdtemp(path.join(tmpdir(), 'default-theme-release-')));
+  if (!process.env.DEFAULT_THEME_EVIDENCE_DIR) t.after(() => fs.rm(out, { recursive: true, force: true }));
   await fs.mkdir(out, { recursive: true });
   const require = createRequire(path.join(root, 'packages/web/package.json'));
   const { chromium } = require('playwright');

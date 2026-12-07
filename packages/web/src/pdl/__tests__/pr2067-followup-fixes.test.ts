@@ -14,7 +14,6 @@ import { fixtureWorkbenchSource } from './owner-console';
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
 async function bootConsole(
-  themeId: 'default',
   options: {
     threadId?: string;
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
@@ -147,7 +146,7 @@ async function bootConsole(
 }
 
 it('keeps the current recipient readable only on the new conversation homepage', async () => {
-  const { dom, w, evalIn } = await bootConsole('default', { threadId: 'default' });
+  const { dom, w, evalIn } = await bootConsole({ threadId: 'default' });
   try {
     evalIn(`S.route='home';render(false);`);
     const selector = '[data-ckey="bar.target"] .picker-value';
@@ -176,7 +175,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
         const root = '/outside/project';
         const file = `${root}/notes.html`;
         let available = false;
-        const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+        const { dom, w, evalIn, actions } = await bootConsole({
           resolveFilePath: () =>
             available ? { code: 'connection_required', root } : { code: 'directory_inventory_unavailable' },
         });
@@ -215,7 +214,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
     );
 
     it(`dispatches each attachment close button to its Host file index (${themeId})`, async () => {
-      const { dom, w, actions } = await bootConsole(themeId, {
+      const { dom, w, actions } = await bootConsole({
         configure: (data) => {
           data.images = [
             new File(['first'], 'first.png', { type: 'image/png' }),
@@ -243,7 +242,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
     });
 
     it(`preserves new-conversation title input and pin toggle feedback (${themeId})`, async () => {
-      const { w, evalIn, actions } = await bootConsole(themeId, { threadId: 'default' });
+      const { w, evalIn, actions } = await bootConsole({ threadId: 'default' });
       evalIn(`S.route='home';render(false);`);
 
       const titleInput = w.document.querySelector('[data-input="cafeHomeTitle"]') as HTMLInputElement | null;
@@ -267,7 +266,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
     });
 
     it(`excludes the lobby from recent conversations (${themeId})`, async () => {
-      const { dom, w, evalIn } = await bootConsole(themeId, {
+      const { dom, w, evalIn } = await bootConsole({
         configure: (data, sidebar) => {
           const untitled = { ...data.threads[0], id: 'untitled', projectPath: 'default', title: null };
           data.threads.push({ ...untitled, id: 'default' }, untitled);
@@ -290,7 +289,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
 
     it(`shows zero-unread sidebar states (error, replied, mention, active member+elapsed) (${themeId})`, async () => {
       const now = Date.now();
-      const { w } = await bootConsole(themeId, {
+      const { w } = await bootConsole({
         configure: (data, sidebar) => {
           const base = data.threads[0];
           data.threads.push(
@@ -354,7 +353,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
     it(`applies collapsed group attention cap (max 3, excludes mere running, shows attention count & overflow) (${themeId})`, async () => {
       const now = Date.now();
       const ids: string[] = [];
-      const { w } = await bootConsole(themeId, {
+      const { w } = await bootConsole({
         configure: (data, sidebar) => {
           const base = data.threads[0];
           const extraThreads = [];
@@ -451,7 +450,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
           linkedNeedsMe: [],
         },
       ];
-      const { w, evalIn } = await bootConsole(themeId, {
+      const { w, evalIn } = await bootConsole({
         decisions: () => activeDecisions,
         configure: (data, sidebar) => {
           const ids = [
@@ -576,7 +575,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
       let failPage2Once = false;
       let page2Failures = 0;
       let includeGroupDecision = true;
-      const { w } = await bootConsole(themeId, {
+      const { w } = await bootConsole({
         decisions: (query) => {
           if (failPage2Once && Number(query?.offset ?? 0) >= 20) {
             failPage2Once = false;
@@ -682,7 +681,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
   for (const themeId of ['default'] as const) {
     it(`settles an unsuccessful subtree read and lets the user retry (${themeId})`, async () => {
       let fail = true;
-      const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+      const { dom, w, evalIn, actions } = await bootConsole({
         fileChildren: async () => !fail,
       });
       const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
@@ -723,7 +722,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
     });
 
     it(`keeps a registered XLSX preview mount independent of metadata (${themeId})`, async () => {
-      const { dom, w, evalIn } = await bootConsole(themeId);
+      const { dom, w, evalIn } = await bootConsole();
       try {
         const path = '2026 Forecast %20.xlsx';
         const bench = {
@@ -767,7 +766,7 @@ describe('#2067 follow-up fixes in the default theme', () => {
     });
 
     it(`preserves #2031 documentFrame wiring and marks tall PDF/PPTX frames in workbench (${themeId})`, async () => {
-      const { w, evalIn } = await bootConsole(themeId);
+      const { w, evalIn } = await bootConsole();
       const benchBase = {
         ...fixtureWorkbenchSource(),
         workspace: {

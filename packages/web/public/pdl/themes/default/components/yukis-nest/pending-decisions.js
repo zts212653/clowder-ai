@@ -2,6 +2,13 @@
 (function () {
 'use strict';
 
+// A frozen imported revision may wrap these same host functions later, including
+// after degraded boot. Only the current component instance may add behavior.
+let bundledTools;
+function bundledThemeOwnsHooks() {
+  return !bundledTools || VM.ynTools === bundledTools;
+}
+
 /* Auto-built; edit modular theme sources in their own directories. */
 (function () {
   /* --- 01-theme-editable.js --- */
@@ -21,6 +28,7 @@
     const origPackList = THEME_PACKS.list;
     const baseId = typeof PACK_BASE === 'string' ? PACK_BASE : 'default';
     THEME_PACKS.list = function () {
+      if (!bundledThemeOwnsHooks()) return origPackList.apply(this, arguments);
       return origPackList.apply(this, arguments).then(function (list) {
         return Array.isArray(list) ? list.filter(function (p) { return p && p.id !== baseId; }) : list;
       });
@@ -33,6 +41,7 @@
   if (typeof VM === 'object' && VM && typeof VM.themeThemes === 'function') {
     const origThemeThemes = VM.themeThemes;
     VM.themeThemes = function () {
+      if (!bundledThemeOwnsHooks()) return origThemeThemes.apply(this, arguments);
       const res = origThemeThemes.apply(this, arguments);
       if (!res || !Array.isArray(res.items)) return res;
       const filtered = res.items.filter(function (it) {
@@ -57,6 +66,7 @@
   let fetchInFlight = null;
 
   function bumpRevision() {
+    if (!bundledThemeOwnsHooks()) return;
     if (typeof S === 'object' && S) {
       S.ynDecisionsRev = (S.ynDecisionsRev || 0) + 1;
     }
@@ -137,6 +147,7 @@
   if (typeof inboxDecisionThreadId === 'function') {
     const origDecisionThreadId = inboxDecisionThreadId;
     inboxDecisionThreadId = function (r) {
+      if (!bundledThemeOwnsHooks()) return origDecisionThreadId.apply(this, arguments);
       const tid = origDecisionThreadId(r);
       if (tid && r) {
         const before = JSON.stringify(decisionsByThread[tid] || []);
@@ -149,6 +160,7 @@
   }
 
   async function fetchAllDecisions() {
+    if (!bundledThemeOwnsHooks()) return decisionsByThread;
     if (fetchInFlight) return fetchInFlight;
     if (typeof api !== 'object' || !api || typeof api.get !== 'function') return decisionsByThread;
     fetchInFlight = (async function () {
@@ -162,6 +174,7 @@
             limit: 20,
             offset: offset,
           });
+          if (!bundledThemeOwnsHooks()) return decisionsByThread;
           if (!pageData || !Array.isArray(pageData.items)) break;
           pageData.items.forEach(function (r) {
             const tid = typeof inboxDecisionThreadId === 'function' ? inboxDecisionThreadId(r) : extractThreadId(r);
@@ -335,6 +348,7 @@
   if (typeof VM === 'object' && VM && typeof VM.chatComposer === 'function') {
     const origChatComposer = VM.chatComposer;
     VM.chatComposer = function () {
+      if (!bundledThemeOwnsHooks()) return origChatComposer.apply(this, arguments);
       const res = origChatComposer.apply(this, arguments);
       if (!res || typeof res !== 'object') return res;
       const rev = typeof S === 'object' && S ? S.ynDecisionsRev || 0 : 0;
@@ -358,6 +372,7 @@
   if (typeof VM === 'object' && VM && typeof VM.navThreads === 'function') {
     const origNavThreads = VM.navThreads;
     VM.navThreads = function () {
+      if (!bundledThemeOwnsHooks()) return origNavThreads.apply(this, arguments);
       const res = origNavThreads.apply(this, arguments);
       if (!res || typeof res !== 'object') return res;
       const rev = typeof S === 'object' && S ? S.ynDecisionsRev || 0 : 0;
@@ -368,6 +383,7 @@
   if (typeof VM === 'object' && VM && typeof VM.chatTicks === 'function') {
     const origChatTicks = VM.chatTicks;
     VM.chatTicks = function () {
+      if (!bundledThemeOwnsHooks()) return origChatTicks.apply(this, arguments);
       const res = origChatTicks.apply(this, arguments);
       const tid = chatDataSnapshot && chatDataSnapshot.chat && chatDataSnapshot.chat.threadId;
       const list = getThreadDecisions(tid);
@@ -386,6 +402,7 @@
     document.addEventListener(
       'click',
       function (e) {
+        if (!bundledThemeOwnsHooks()) return;
         const t = e.target;
         if (!t || !t.closest) return;
         const errSpan = t.closest('.cafe-trow .cafe-err');
@@ -406,6 +423,7 @@
   if (typeof PDL_BLOCKS === 'object' && PDL_BLOCKS && typeof PDL_BLOCKS.box === 'function') {
     const origBox = PDL_BLOCKS.box;
     PDL_BLOCKS.box = function (block, scope, root) {
+      if (!bundledThemeOwnsHooks()) return origBox.apply(this, arguments);
       const html = origBox.apply(this, arguments);
       if (!block || block.variant !== 'composer') return html;
       const tid = chatDataSnapshot && chatDataSnapshot.chat && chatDataSnapshot.chat.threadId;
@@ -517,7 +535,7 @@
         prev.secs = Math.max(0, Math.floor((Date.now() - e.startedAt) / 1000));
       }
       if (e.activity) prev.activity = e.activity;
-      prev.finalizing = e.phase === 'finalizing';
+      prev.finalizing = e.phase ? e.phase === 'finalizing' : !!prev.finalizing;
       runningByCat[e.catId] = prev;
     });
     if (sAtt && sAtt.presence && sAtt.presence.status === 'working' && Array.isArray(sAtt.presence.cats)) {
@@ -582,6 +600,7 @@
   if (typeof VM === 'object' && VM && typeof VM.chatStream === 'function') {
     const origChatStream = VM.chatStream;
     VM.chatStream = function () {
+      if (!bundledThemeOwnsHooks()) return origChatStream.apply(this, arguments);
       const res = origChatStream.apply(this, arguments);
       if (!res || !Array.isArray(res.items)) return res;
       const chat = typeof chatDataSnapshot === 'object' && chatDataSnapshot && chatDataSnapshot.chat;
@@ -665,6 +684,7 @@
   if (typeof VM === 'object' && VM && typeof VM.chatHeader === 'function') {
     const origChatHeader = VM.chatHeader;
     VM.chatHeader = function () {
+      if (!bundledThemeOwnsHooks()) return origChatHeader.apply(this, arguments);
       const res = origChatHeader.apply(this, arguments);
       if (!res || typeof res !== 'object') return res;
       const tid = res.id || (chatDataSnapshot && chatDataSnapshot.chat && chatDataSnapshot.chat.threadId);
@@ -703,6 +723,7 @@
   if (typeof threadRow === 'function') {
     const origThreadRow = threadRow;
     threadRow = function (row, declaration, root, movable) {
+      if (!bundledThemeOwnsHooks()) return origThreadRow.apply(this, arguments);
       const html = origThreadRow.apply(this, arguments);
       if (!row || !row.id || row.renaming) return html;
 
@@ -871,6 +892,7 @@
     document.addEventListener(
       'click',
       function (e) {
+        if (!bundledThemeOwnsHooks()) return;
         const t = e.target;
         if (!t || !t.closest) return;
         if (t.closest('.fold-tg')) return;
@@ -1072,6 +1094,7 @@
   if (typeof projectData === 'function') {
     const origProjectData = projectData;
     projectData = function (owner) {
+      if (!bundledThemeOwnsHooks()) return origProjectData.apply(this, arguments);
       const res = origProjectData.apply(this, arguments);
       if (owner !== 'board' || !res || !Array.isArray(res.items) || !res.items.length) {
         return res;
@@ -1090,6 +1113,7 @@
   if (typeof pdlView === 'function') {
     const origPdlView = pdlView;
     pdlView = function (id) {
+      if (!bundledThemeOwnsHooks()) return origPdlView.apply(this, arguments);
       const html = origPdlView.apply(this, arguments);
       if (id !== 'ws.board' || !html || typeof VM !== 'object' || !VM || typeof VM.hubPanel !== 'function') {
         return html;
@@ -1150,6 +1174,7 @@
     if (typeof VM !== 'object' || typeof VM.eval !== 'function') return;
     const originalEval = VM.eval;
     VM.eval = function () {
+      if (!bundledThemeOwnsHooks()) return originalEval.apply(this, arguments);
       const model = originalEval.apply(this, arguments);
       const read = typeof projectData === 'function' ? projectData('evaluation') : null;
       const paw = read && read.value && read.value.paw;
@@ -1314,6 +1339,7 @@ VM.ynBrowsePop = function () {
   }
   const originalOverflow = rtOverflow;
   rtOverflow = function (r) {
+    if (!bundledThemeOwnsHooks()) return originalOverflow.apply(this, arguments);
     if (r !== 'panel') return originalOverflow(r);
     const b = REGION_TABS[r], c = rtCfg(r);
     return floatHtml({ cls: 'ws-pop ws-pop-sm', role: 'menu', label: tc('frame.overflowTabs'), attrs: rtToolsAttr(r) + ' data-lc="' + h(navTabKey(r, navTabCur(r))) + '"', body: rtShownTabs(r).map(function (t) {
@@ -1322,6 +1348,7 @@ VM.ynBrowsePop = function () {
   };
   const originalChrome = rtChrome;
   rtChrome = function (r) {
+    if (!bundledThemeOwnsHooks()) return originalChrome.apply(this, arguments);
     if (r !== 'panel') return originalChrome(r);
     const binding = REGION_TABS[r], current = navTabCur(r), model = rtVM(r), config = rtCfg(r), state = navTabs(r);
     const tabs = rtShownTabs(r);
@@ -1358,6 +1385,7 @@ VM.ynBrowsePop = function () {
   };
   const originalRecent = rtHomeRecent;
   rtHomeRecent = function (r) {
+    if (!bundledThemeOwnsHooks()) return originalRecent.apply(this, arguments);
     if (r !== 'panel') return originalRecent(r);
     const group = function (label, keys) {
       const shown = keys.filter(available);
@@ -1377,6 +1405,7 @@ VM.ynBrowsePop = function () {
   const entryId = ynTools.entryId;
   const originalMenu = rtMenuItems;
   rtMenuItems = function (r) {
+    if (!bundledThemeOwnsHooks()) return originalMenu.apply(this, arguments);
     const items = originalMenu(r);
     if (r !== 'panel') return items;
     return items.filter(function (key) {
@@ -1386,6 +1415,7 @@ VM.ynBrowsePop = function () {
   };
   const originalShownTabs = rtShownTabs;
   rtShownTabs = function (r) {
+    if (!bundledThemeOwnsHooks()) return originalShownTabs.apply(this, arguments);
     const tabs = originalShownTabs(r);
     return r !== 'panel' ? tabs : tabs.filter(function (t) { return ynTools.shown(entryId(t.k)); });
   };
@@ -2684,4 +2714,5 @@ var ynMemoryReceiptNode = (function () {
 })();
 
 
+bundledTools = VM.ynTools;
 })();

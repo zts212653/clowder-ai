@@ -25,6 +25,8 @@ import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/compone
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { apiFetch } from '@/utils/api-client';
 import type { ApiSessionIdentity } from '@/utils/api-session-identity';
+import { parseThemeManifest } from '../../../../api/src/domains/console-themes/packages';
+import { readZip } from '../../../../api/src/domains/console-themes/zip';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
 import { screening as filmScreening } from '../../../../shared/src/__tests__/video-project-screening.fixtures';
 import { chatModels, composerTrigger } from '../chat-models';
@@ -10458,6 +10460,95 @@ it('loads an imported revision with theme-local names after the bundled release'
     expect(w.eval('pdlThemes().active')).toBe('pkg:test-overlay');
     expect(w.document.getElementById('chat-input')).not.toBeNull();
     expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+// The immutable released ZIP reproduces existing imports without rewriting their hooks.
+it.each(['immediate', 'late'])('lets the real imported release own its hooks after %s selection', async (selection) => {
+  const files = readZip(
+    readFileSync(path.join(process.cwd(), 'src/pdl/__tests__/fixtures/yukis-nest-release-0.0.1.theme.zip')),
+  );
+  const imported = {
+    ...parseThemeManifest(files['theme.yaml'].toString('utf8')),
+    components: {
+      'yukis-nest': { css: [], js: [files['components/yukis-nest/pending-decisions.js'].toString('utf8')] },
+    },
+    i18n: {},
+    assets: {},
+  };
+  const calls: string[] = [];
+  const preference = Promise.withResolvers<unknown>();
+  const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
+    const get = port.get;
+    port.get = async (url, params, options?: { afterCurrentGet?: boolean }) => {
+      if (url === '/api/config/console-themes')
+        return selection === 'late' ? preference.promise : { themes: { active: 'pkg:yukis-nest', customs: [] } };
+      if (url === '/api/console-themes/packages') return { packages: [{ id: 'yukis-nest' }] };
+      if (url === '/api/console-themes/packages/yukis-nest') return imported;
+      if (url === '/api/concierge/work/decisions' && Number(params?.limit) === 20) {
+        if (!options?.afterCurrentGet) calls.push(url);
+        return {
+          status: 'available',
+          page: { hasMore: false },
+          items: [
+            {
+              decisionRef: 'pending',
+              summary: 'Imported decision',
+              originalApprovalCard: { cardRef: { threadId: 'pdl-test', messageId: 'pending-mid' } },
+            },
+          ],
+        };
+      }
+      return get(url, params);
+    };
+  });
+  try {
+    if (selection === 'late') {
+      expect(w.eval('THEME_DEGRADED')).toBe(true);
+      preference.resolve({ themes: { active: 'pkg:yukis-nest', customs: [] } });
+      await vi.waitFor(() => expect(w.eval('THEME_DEGRADED')).toBe(false));
+    }
+    await w.__settled();
+    await vi.waitFor(() => expect(w.document.querySelector('.yn-pending-bar')).not.toBeNull());
+    expect.soft(w.document.querySelectorAll('.yn-pending-bar')).toHaveLength(1);
+    const groups: string[] = w.eval('WS_GROUPS.map(function(g){return g[0]})');
+    expect.soft(new Set(groups).size).toBe(groups.length);
+    // The unchanged imported release renders this run as Running; the new builtin renders Finalizing.
+    const row = w.eval(
+      `threadRow({id:'pdl-test', title:'Thread', participants:['codex'], runs:[{who:'codex', finalizing:true}]}, {}, {})`,
+    );
+    expect.soft(row).toContain('正在执行');
+    expect.soft(row).not.toContain('正在收尾');
+    calls.length = 0;
+    w.clowderChat.emit('cat-cafe:proposal-created', {});
+    await w.__settled();
+    expect.soft(calls).toHaveLength(1);
+    w.eval('window.pendingJumpCount=0; A.ynPendingJump=function(){window.pendingJumpCount++}');
+    const tick = w.document.createElement('div');
+    tick.innerHTML =
+      '<div class="cafe-trow" data-tid="pdl-test"><span class="cafe-err"><i class="dot" data-tone="warn"></i></span></div>';
+    w.document.body.appendChild(tick);
+    (tick.querySelector('.dot') as HTMLElement).click();
+    expect.soft(w.eval('window.pendingJumpCount')).toBe(1);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each([
+  [undefined, '正在收尾'],
+  ['running', '正在执行'],
+])('keeps row-owned finalizing unless the execution provides phase %s', async (phase, label) => {
+  const { dom, w } = await boot();
+  try {
+    w.eval(`chatDataSnapshot.chat.executions = ${JSON.stringify([{ threadId: 'pdl-test', catId: 'codex', phase }])}`);
+    const html = w.eval(
+      "threadRow({id:'pdl-test', title:'Thread', participants:['codex'], runs:[{who:'codex', finalizing:true}]}, {}, {})",
+    );
+    expect(html).toContain(label);
   } finally {
     dom.window.close();
   }
