@@ -40,8 +40,11 @@ function findLinuxBrowserCandidates(): string[] {
   return candidates;
 }
 
-function browserCandidatesForPlatform(): string[] {
-  if (process.platform === 'darwin') {
+export function browserCandidatesForPlatform(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (platform === 'darwin') {
     return [
       '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
@@ -49,18 +52,28 @@ function browserCandidatesForPlatform(): string[] {
     ];
   }
 
-  if (process.platform === 'win32') {
-    return [
-      process.env.PROGRAMFILES ? `${process.env.PROGRAMFILES}\\Google\\Chrome\\Application\\chrome.exe` : null,
-      process.env['PROGRAMFILES(X86)']
-        ? `${process.env['PROGRAMFILES(X86)']}\\Google\\Chrome\\Application\\chrome.exe`
-        : null,
-      process.env.PROGRAMFILES ? `${process.env.PROGRAMFILES}\\Microsoft\\Edge\\Application\\msedge.exe` : null,
+  if (platform === 'win32') {
+    const raw = [
+      env.PROGRAMFILES ? `${env.PROGRAMFILES}\\Google\\Chrome\\Application\\chrome.exe` : null,
+      env['PROGRAMFILES(X86)'] ? `${env['PROGRAMFILES(X86)']}\\Google\\Chrome\\Application\\chrome.exe` : null,
+      env.LOCALAPPDATA ? `${env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe` : null,
+      env.PROGRAMFILES ? `${env.PROGRAMFILES}\\Microsoft\\Edge\\Application\\msedge.exe` : null,
+      env['PROGRAMFILES(X86)'] ? `${env['PROGRAMFILES(X86)']}\\Microsoft\\Edge\\Application\\msedge.exe` : null,
+      env.LOCALAPPDATA ? `${env.LOCALAPPDATA}\\Microsoft\\Edge\\Application\\msedge.exe` : null,
     ].filter((candidate): candidate is string => Boolean(candidate));
+    return [...new Set(raw)];
   }
 
-  if (process.platform === 'linux') return findLinuxBrowserCandidates();
+  if (platform === 'linux') return findLinuxBrowserCandidates();
   return [];
+}
+
+/**
+ * Linux-only Chromium sandbox/shm flags can break headless launches on Windows
+ * and macOS (clowder-ai#566). Only pass them on Linux hosts.
+ */
+export function buildImageExportBrowserLaunchArgs(platform: NodeJS.Platform = process.platform): string[] {
+  return platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : [];
 }
 
 export function detectChromePath(): string {
@@ -134,7 +147,7 @@ export class ImageExportBrowserSession {
     const browser = await puppeteer.launch({
       executablePath,
       headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+      args: buildImageExportBrowserLaunchArgs(),
     });
     const owned = this.registerOwnedBrowser(browser);
 
