@@ -102,6 +102,12 @@ async function fixture(t: TestContext, { count = 1, files = 0, declaration = fal
   };
 }
 
+test('the owner catalog reports an actually registered aggregate detection route', async (t) => {
+  const h = await fixture(t, { count: 0 });
+  h.app.post('/api/agent-access/v1/detect', async () => ({ readiness: { state: 'ready' }, candidates: [] }));
+  assert.deepEqual((await h.read()).json(), { libraries: [], agentAccessDetectionAvailable: true });
+});
+
 test('16 unrelated archives stay below the browser deadline without executable staging', async (t) => {
   const h = await fixture(t, { count: 16, files: 175 });
   const staged = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'resolveInstalledPackage');
@@ -111,7 +117,7 @@ test('16 unrelated archives stay below the browser deadline without executable s
   const response = await h.read();
   const elapsed = performance.now() - started;
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.json(), { libraries: [] });
+  assert.deepEqual(response.json(), { libraries: [], agentAccessDetectionAvailable: false });
   assert.equal(staged.mock.callCount(), 0, 'listing absent declarations must not prepare executable trees');
   assert.equal(scanned.mock.callCount(), 0, 'member configuration must not scan plugin archives');
   assert.ok(elapsed < 30_000, `catalog exceeded the real browser deadline: ${elapsed} ms`);
@@ -256,7 +262,7 @@ test('install/update/uninstall replace or remove the metadata source without a l
     supervisor: { start: async () => {}, stop: async () => {} },
   });
   await lifecycle.uninstall(instance.pluginInstanceId, instance.lifecycleRevision);
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json(), { libraries: [], agentAccessDetectionAvailable: false });
   assert.equal(scanned.mock.callCount(), 0);
   assert.equal(staged.mock.callCount(), 0);
 });
@@ -264,7 +270,7 @@ test('install/update/uninstall replace or remove the metadata source without a l
 test('an empty plugin inventory supplies no prerequisite to ordinary manual ACP configuration', async (t) => {
   const h = await fixture(t, { count: 0 });
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json(), { libraries: [], agentAccessDetectionAvailable: false });
   assert.equal(scanned.mock.callCount(), 0);
 });
 
@@ -288,5 +294,5 @@ test('historical Host builtin registrations never acquire an archive dependency 
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
   await recoverAgentClientMetadata({ inventory: h.store, packages: h.packages, onFailure: assert.fail });
   assert.equal(scanned.mock.callCount(), 0);
-  assert.deepEqual((await h.read()).json(), { libraries: [] });
+  assert.deepEqual((await h.read()).json(), { libraries: [], agentAccessDetectionAvailable: false });
 });

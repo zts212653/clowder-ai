@@ -275,6 +275,9 @@ export function registerAgentClientLibraryRoutes(
         });
       }
     }
-    return { libraries };
+    return {
+      libraries,
+      agentAccessDetectionAvailable: app.hasRoute({ method: 'POST', url: '/api/agent-access/v1/detect' }),
+    };
   });
 }

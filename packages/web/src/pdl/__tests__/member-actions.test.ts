@@ -154,6 +154,7 @@ it('projects actual strategy capability and native launch choices without turnin
           },
         ],
       });
+    if (path === '/api/agent-providers') return Response.json({ libraries: [], agentAccessDetectionAvailable: true });
     if (path === '/api/agent-access/v1/detect')
       return Response.json({
         readiness: { state: 'ready' },
@@ -199,6 +200,18 @@ it('projects actual strategy capability and native launch choices without turnin
     discoveredId: adapter,
     form: { acpAgentProvider: adapter, acpCommand: '/tools/dsh' },
   });
+});
+
+it('reads native runtimes directly when the Host advertises that aggregate detection is absent', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-providers') return Response.json({ libraries: [], agentAccessDetectionAvailable: false });
+    return base(path, init);
+  });
+  expect(await readMemberSettings()).toMatchObject({ accounts: profiles, templates: [template] });
+  const paths = vi.mocked(apiFetch).mock.calls.map(([path]) => path);
+  expect(paths).toContain('/api/cats/native-runtimes');
+  expect(paths).not.toContain('/api/agent-access/v1/detect');
 });
 
 it('keeps the member settings readable without borrowing a native source when Agent Access is unavailable', async () => {
