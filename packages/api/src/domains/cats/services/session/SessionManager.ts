@@ -9,8 +9,10 @@
  * Redis SessionStore 可用时走 Redis，否则降级到内存 Map (LRU)。
  */
 
-import type { CatId } from '@cat-cafe/shared';
-import type { SessionStore } from '@cat-cafe/shared/utils';
+import type { CatId, SessionResumeBinding } from '@cat-cafe/shared';
+import { parseSessionResumeBinding, type SessionStore, serializeSessionResumeBinding } from '@cat-cafe/shared/utils';
+
+export type SessionWorkspaceProvenance = Pick<SessionResumeBinding, 'workingDirectory' | 'workspaceFingerprint'>;
 
 /** Maximum number of sessions to keep in memory (fallback mode only) */
 const MAX_SESSIONS = 1000;
@@ -24,33 +26,86 @@ export class SessionManager {
     this.sessionStore = sessionStore ?? null;
   }
 
+  private buildResumeBinding(sessionId: string, workspaceBinding?: SessionWorkspaceProvenance): SessionResumeBinding {
+    return {
+      sessionId,
+      ...(workspaceBinding?.workingDirectory ? { workingDirectory: workspaceBinding.workingDirectory } : {}),
+      ...(workspaceBinding?.workspaceFingerprint
+        ? { workspaceFingerprint: workspaceBinding.workspaceFingerprint }
+        : {}),
+    };
+  }
+
+  private async storeInSessionStore(
+    userId: string,
+    catId: CatId,
+    threadId: string,
+    binding: SessionResumeBinding,
+    purpose?: 'watcher',
+  ): Promise<void> {
+    if (!this.sessionStore) return;
+    const hasWorkspace = Boolean(binding.workingDirectory || binding.workspaceFingerprint);
+    if (hasWorkspace && typeof this.sessionStore.setSessionBinding === 'function') {
+      if (purpose) await this.sessionStore.setSessionBinding(userId, catId, threadId, binding, 0, purpose);
+      else await this.sessionStore.setSessionBinding(userId, catId, threadId, binding);
+      return;
+    }
+    if (purpose) await this.sessionStore.setSessionId(userId, catId, threadId, binding.sessionId, 0, purpose);
+    else await this.sessionStore.setSessionId(userId, catId, threadId, binding.sessionId);
+  }
+
   /**
-   * Store session ID for user + cat + thread combination.
+   * Store session ID (and optional workspace provenance) for user + cat + thread combination.
    * Uses Redis SessionStore when available, falls back to in-memory Map.
    */
-  async store(userId: string, catId: CatId, threadId: string, sessionId: string, purpose?: 'watcher'): Promise<void> {
+  async store(
+    userId: string,
+    catId: CatId,
+    threadId: string,
+    sessionId: string,
+    purpose?: 'watcher',
+    workspaceBinding?: SessionWorkspaceProvenance,
+  ): Promise<void> {
+    const binding = this.buildResumeBinding(sessionId, workspaceBinding);
     if (this.sessionStore) {
-      if (purpose) await this.sessionStore.setSessionId(userId, catId, threadId, sessionId, 0, purpose);
-      else await this.sessionStore.setSessionId(userId, catId, threadId, sessionId);
+      await this.storeInSessionStore(userId, catId, threadId, binding, purpose);
       return;
     }
 
     const key = this.key(userId, catId, threadId, purpose);
-
-    // Delete first so it moves to the end (most recent) on re-insert
-    if (this.sessions.has(key)) {
-      this.sessions.delete(key);
-    }
-
-    // Evict oldest entries if at capacity
+    this.sessions.delete(key);
     while (this.sessions.size >= MAX_SESSIONS) {
       const oldestKey = this.sessions.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.sessions.delete(oldestKey);
+      if (oldestKey !== undefined) this.sessions.delete(oldestKey);
+    }
+    this.sessions.set(key, serializeSessionResumeBinding(binding));
+  }
+
+  /**
+   * Get stored session resume binding (session ID + optional workspace provenance).
+   * Uses Redis SessionStore when available, falls back to in-memory Map.
+   */
+  async getBinding(
+    userId: string,
+    catId: CatId,
+    threadId: string,
+    purpose?: 'watcher',
+  ): Promise<SessionResumeBinding | undefined> {
+    if (this.sessionStore) {
+      if (typeof this.sessionStore.getSessionBinding === 'function') {
+        const result = purpose
+          ? await this.sessionStore.getSessionBinding(userId, catId, threadId, purpose)
+          : await this.sessionStore.getSessionBinding(userId, catId, threadId);
+        return result ?? undefined;
       }
+      const fallbackId = purpose
+        ? await this.sessionStore.getSessionId(userId, catId, threadId, purpose)
+        : await this.sessionStore.getSessionId(userId, catId, threadId);
+      return parseSessionResumeBinding(fallbackId) ?? undefined;
     }
 
-    this.sessions.set(key, sessionId);
+    const raw = this.sessions.get(this.key(userId, catId, threadId, purpose));
+    return parseSessionResumeBinding(raw) ?? undefined;
   }
 
   /**
@@ -58,14 +113,8 @@ export class SessionManager {
    * Uses Redis SessionStore when available, falls back to in-memory Map.
    */
   async get(userId: string, catId: CatId, threadId: string, purpose?: 'watcher'): Promise<string | undefined> {
-    if (this.sessionStore) {
-      const result = purpose
-        ? await this.sessionStore.getSessionId(userId, catId, threadId, purpose)
-        : await this.sessionStore.getSessionId(userId, catId, threadId);
-      return result ?? undefined;
-    }
-
-    return this.sessions.get(this.key(userId, catId, threadId, purpose));
+    const binding = await this.getBinding(userId, catId, threadId, purpose);
+    return binding?.sessionId;
   }
 
   /**

@@ -236,6 +236,7 @@ export const OC_INSTRUCTIONS_ONLY_ENV = 'CAT_CAFE_OC_INSTRUCTIONS_ONLY';
 
 export class OpenCodeAgentService implements L0InjectableAgentService {
   readonly catId: CatId;
+  readonly requiresWorkspaceMatchForResume = true;
   private readonly model: string;
   private readonly apiKey: string | undefined;
   private readonly baseUrl: string | undefined;
