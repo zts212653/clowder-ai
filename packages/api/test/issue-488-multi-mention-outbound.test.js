@@ -119,7 +119,7 @@ describe('clowder-ai#488: multi_mention aggregated summary outbound delivery', (
 
   test('delivers aggregated multi-mention summary via late-bound getOutboundHook', async () => {
     const delivered = [];
-    let lateHook = undefined;
+    let lateHook;
 
     const { app, registry, messageStore, roomEvents, completeHooks } = createHarness({
       getOutboundHook: () => lateHook,
@@ -134,7 +134,12 @@ describe('clowder-ai#488: multi_mention aggregated summary outbound delivery', (
     };
 
     const creds = registry.register('opus', 'thread-im-1', 'user-1');
-    appendTestLifecycleResponseSource(messageStore, creds);
+    appendTestLifecycleResponseSource(messageStore, {
+      ...creds,
+      threadId: 'thread-im-1',
+      catId: 'opus',
+      userId: 'user-1',
+    });
     const res = await app.inject({
       method: 'POST',
       url: '/api/callbacks/multi-mention',
@@ -178,7 +183,12 @@ describe('clowder-ai#488: multi_mention aggregated summary outbound delivery', (
     activeApp = app;
 
     const creds = registry.register('opus', 'thread-im-2', 'user-1');
-    appendTestLifecycleResponseSource(messageStore, creds);
+    appendTestLifecycleResponseSource(messageStore, {
+      ...creds,
+      threadId: 'thread-im-2',
+      catId: 'opus',
+      userId: 'user-1',
+    });
     const res = await app.inject({
       method: 'POST',
       url: '/api/callbacks/multi-mention',
