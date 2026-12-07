@@ -101,7 +101,7 @@ test('bundled release boots and supports native customization on desktop and mob
     assert.equal(await page.evaluate('window.themeError'), undefined);
     assert.equal(await page.evaluate('pdlThemes().active'), 'sys:1');
     assert.equal(await page.evaluate('PDL_THEME.version'), 'release-0.0.1');
-    assert.equal(await page.evaluate('pdlThemeName()'), "Yuki's Nest");
+    assert.equal(await page.evaluate('pdlThemeName()'), '系统主题1');
     assert.deepEqual(await page.evaluate('PACK_LIST.map(p=>p.id)'), []);
     assert.equal(await page.evaluate('themeCalls.some(p => p.includes("/packages/v2"))'), false);
     assert.ok(await page.locator('#chat-input').count());
@@ -130,6 +130,11 @@ test('bundled release boots and supports native customization on desktop and mob
     await page.screenshot({ path: path.join(out, 'home.png') });
     report.frames.push('home.png');
     report.checks.push('Home and chat render at desktop/mobile widths in light and dark modes');
+    await page.evaluate('go("appearance");render(true)');
+    await page.getByText('系统主题1', { exact: true }).waitFor({ state: 'visible' });
+    await page.screenshot({ path: path.join(out, 'appearance.png') });
+    report.frames.push('appearance.png');
+    report.checks.push('Appearance lists the bundled default as 系统主题1');
     await page.evaluate(
       'go("chat"); pdlDocEdit(function(full){full.tokens=full.tokens||{};full.tokens.base=Object.assign({},full.tokens.base,{"--owner-marker":"17px"});});render(true)',
     );
