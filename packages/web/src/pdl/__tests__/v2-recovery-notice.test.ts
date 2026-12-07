@@ -6,6 +6,7 @@ import { runInContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { scriptSources } from '../runtime';
 import { builtinThemes } from './builtin-theme';
+import { createOwnerConsole, fixtureWorkbenchSource, fixtureWorkspace } from './owner-console';
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
@@ -159,6 +160,59 @@ describe('recovery.notice parity across default and v2 themes', () => {
         expect(app.textContent).toContain('Automatic recovery paused');
         expect(app.textContent).toContain('Parked');
         expect(app.querySelector('button[data-act="recoveryRecheck"]')?.textContent?.trim()).toBe('Recheck');
+      } finally {
+        dom.window.close();
+      }
+    });
+  }
+});
+
+describe('Git status availability across default and v2 themes', () => {
+  for (const themeId of ['default', 'v2'] as const) {
+    it.each([
+      'loading',
+      'error',
+      'switched',
+      'clean',
+      'changed',
+      'health-error',
+    ])(`does not confuse unread status with a clean worktree (${themeId}, %s)`, async (state) => {
+      const { dom, w, evaluate } = await bootTheme(themeId);
+      try {
+        const ready = ['clean', 'changed', 'health-error'].includes(state);
+        const source = {
+          ...fixtureWorkbenchSource(),
+          workspace: {
+            worktreeId: 'wt',
+            worktrees: [{ id: 'wt', root: '/fixture', branch: 'next', head: 'fixture' }],
+          },
+          git: {
+            id: state === 'switched' ? 'old-wt' : 'wt',
+            load: '',
+            loads: { status: state === 'loading' ? 'loading' : '' },
+            errors: { status: state === 'error' ? 'error' : '', health: state === 'health-error' ? 'error' : '' },
+            data: ready
+              ? {
+                  status: {
+                    staged: [],
+                    unstaged: state === 'changed' ? [{ status: 'M', path: 'changed.md' }] : [],
+                    untracked: [],
+                  },
+                }
+              : undefined,
+          },
+        };
+        const owner = createOwnerConsole({ sources: { workbench: source }, ws: fixtureWorkspace() });
+        const model = owner.read('workbenchModels().git');
+        evaluate(`VM.git = () => (${JSON.stringify(model)})`);
+        const app = w.document.getElementById('app')!;
+        app.innerHTML = evaluate('pdlView("ws.git")');
+        expect(app.textContent?.includes('工作区干净')).toBe(state === 'clean' || state === 'health-error');
+        if (state === 'loading' || state === 'switched') expect(app.textContent).toContain('加载中');
+        if (state === 'error') expect(app.textContent).toContain('Git 读取失败');
+        if (state === 'changed') expect(app.textContent).toContain('changed.md');
+        // The user can still switch tabs or retry while an individual source is unavailable.
+        expect(app.querySelector('[data-path="wc.gitView"]')).not.toBeNull();
       } finally {
         dom.window.close();
       }

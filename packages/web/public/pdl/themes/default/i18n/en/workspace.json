@@ -107,6 +107,9 @@
   "wsGit": {
     "worktreeRequired": "This is a bare Git repository; this view requires a worktree",
     "unavailable": "Git repository unavailable",
+    "behindBase": "Commits behind {0}",
+    "showDiff": "View diff",
+    "baseUnavailable": "The repository base branch is unavailable. Check its default branch reference.",
     "readFailed": "Could not read Git"
   },
   "recovery": {
