@@ -59,9 +59,7 @@ export function checkTopLevelDomains(root = REPO_ROOT) {
   if (!existsSync(domainsDir)) return [];
 
   const findings = [];
-  const entries = readdirSync(domainsDir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
+  const entries = readdirSync(domainsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -160,9 +158,7 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
-      console.log(
-        'Usage: node scripts/check-host-kernel-guards.mjs [--root <path>] [--base <git-ref>]',
-      );
+      console.log('Usage: node scripts/check-host-kernel-guards.mjs [--root <path>] [--base <git-ref>]');
       process.exit(0);
     }
     if (arg === '--root') {
