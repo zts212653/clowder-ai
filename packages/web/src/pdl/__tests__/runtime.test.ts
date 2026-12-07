@@ -10095,7 +10095,7 @@ it.each([
     };
   });
   try {
-    expect(w.eval('PDL_THEME.name')).toBe("Yuki's Nest");
+    expect(w.eval('PDL_THEME.name')).toBe('系统主题1');
     expect(w.eval('PDL_THEME.version')).toBe('release-0.0.1');
     expect(w.eval('pdlThemes().active')).toBe('sys:1');
     expect(w.document.getElementById('chat-input')).not.toBeNull();
