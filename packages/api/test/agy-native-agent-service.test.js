@@ -92,13 +92,6 @@ describe('F325 one-turn native AGY carrier', () => {
             mcpServer: { command: 'node', args: [] },
           },
           {
-            id: 'cat-cafe-finance',
-            type: 'mcp',
-            source: 'cat-cafe',
-            blockedCats: ['gemini38'],
-            mcpServer: { command: 'node', args: [] },
-          },
-          {
             id: 'project-fixture',
             type: 'mcp',
             source: 'external',
@@ -1097,7 +1090,7 @@ test('shared launch writes native AGY HTTP descriptors with original names and r
       join(f.workspace, '.cat-cafe/capabilities.json'),
       JSON.stringify({
         version: 2,
-        capabilities: ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'].map((name) => ({
+        capabilities: ['collab', 'memory', 'signals', 'limb', 'audio'].map((name) => ({
           id: `cat-cafe-${name}`,
           type: 'mcp',
           source: 'cat-cafe',
@@ -1121,7 +1114,7 @@ test('shared launch writes native AGY HTTP descriptors with original names and r
         spawnCliOverride: async function* (launch) {
           path = join(geminiDir(launch), 'config/mcp_config.json');
           const servers = JSON.parse(readFileSync(path, 'utf8')).mcpServers;
-          assert.equal(Object.keys(servers).length, 6);
+          assert.equal(Object.keys(servers).length, 5);
           for (const [name, server] of Object.entries(servers)) {
             assert.equal(server.command, undefined);
             assert.equal(new URL(server.serverUrl).searchParams.get('family'), name.slice('cat-cafe-'.length));

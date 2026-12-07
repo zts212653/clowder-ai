@@ -435,12 +435,6 @@ path_policies:
     risk: P2
     reason: "Config files carry port remapping, env registry, frontend origin, and governance transforms."
 
-  - pattern: "packages/api/src/domains/leaderboard/leaderboard-service.ts"
-    outbound: sanitize
-    inbound: manual-port
-    risk: P2
-    reason: "Leaderboard service has code-level outbound transforms."
-
   - pattern: "packages/web/src/lib/mention-highlight.ts"
     outbound: sanitize
     inbound: manual-port

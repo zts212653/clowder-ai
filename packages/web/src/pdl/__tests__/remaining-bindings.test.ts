@@ -32,7 +32,6 @@ const signalUi = () => ({
 const opsUi = () => ({
   opsView: 'quota',
   obsV: 'overview',
-  lbRange: 'all',
   toolCat: '',
   toolType: '',
   toolRange: 7,

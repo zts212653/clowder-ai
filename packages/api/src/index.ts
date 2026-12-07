@@ -538,8 +538,6 @@ import {
   homeStateRoutes,
   invocationsRoutes,
   labelsRoutes,
-  leaderboardEventsRoutes,
-  leaderboardRoutes,
   libraryRoutes,
   memoryPublishRoutes,
   memoryRoutes,
@@ -547,7 +545,6 @@ import {
   messageBundleRoutes,
   messagesRoutes,
   mkdirRoute,
-  packsRoutes,
   pawFeelDispositionRoutes,
   pawFeelInboxAuditScanRoutes,
   pawFeelLegacyCensusRoutes,
@@ -602,7 +599,6 @@ import {
   workspaceEditRoutes,
   workspaceGitRoutes,
   workspaceRoutes,
-  worldRoutes,
 } from './routes/index.js';
 import { knowledgeFeedRoutes } from './routes/knowledge-feed.js';
 import { createLiveTaskAuthority } from './routes/live-task-authority.js';
@@ -2672,11 +2668,6 @@ async function initializeApi(
     }
   });
 
-  // F129: Pack store — shared between router (invocation) and routes (API)
-  const { PackStore } = await import('./domains/packs/PackStore.js');
-  const packStoreDir = join(findMonorepoRoot(process.cwd()), '.cat-cafe', 'packs');
-  const packStore = new PackStore(packStoreDir);
-
   // F150: Tool usage counter (fire-and-forget INCR on tool_use events)
   const toolUsageArchiver = redis
     ? new (await import('./domains/cats/services/tool-usage/ToolUsageArchiver.js')).ToolUsageArchiver(
@@ -2740,18 +2731,6 @@ async function initializeApi(
     const dailyTimer = setInterval(runSweep, 24 * 60 * 60 * 1000);
     dailyTimer.unref();
   }
-
-  // F093: World Engine — runtime store + coordinator + context provider
-  const { SqliteWorldStore } = await import('./domains/world/SqliteWorldStore.js');
-  const { WorldRuntimeCoordinator } = await import('./domains/world/WorldRuntimeCoordinator.js');
-  const { WorldContextProvider } = await import('./domains/world/WorldContextProvider.js');
-  const { WorldKnowledgeAdapter } = await import('./domains/world/WorldKnowledgeAdapter.js');
-  const worldDbPath = process.env.WORLD_DB ?? resolve(repoRoot, 'world.sqlite');
-  const worldStore = new SqliteWorldStore(worldDbPath);
-  await worldStore.initialize();
-  const worldCoordinator = new WorldRuntimeCoordinator(worldStore);
-  const worldKnowledgeAdapter = new WorldKnowledgeAdapter(memoryServices.evidenceStore);
-  const worldContextProvider = new WorldContextProvider(worldStore, worldKnowledgeAdapter);
 
   // F229: Concierge runtime state store — created before AgentRouter.
   const { RedisConciergeConfigStore: _RCCSEarly, MemoryConciergeConfigStore: _MCCSEarly } = await import(
@@ -3171,7 +3150,6 @@ async function initializeApi(
     socketManager,
     ...(tmuxGateway ? { tmuxGateway } : {}),
     ...(agentPaneRegistry ? { agentPaneRegistry } : {}),
-    packStore,
     evidenceStore: memoryServices.evidenceStore,
     ...(proactiveMemoryNudgeService ? { proactiveMemoryNudgeService } : {}),
     ...(humanDispositionFeedbackContextService ? { humanDispositionFeedbackContextService } : {}),
@@ -3180,8 +3158,6 @@ async function initializeApi(
     ...(skillLoadEventLog ? { skillLoadEventLog } : {}),
     guideSessionStore,
     dismissTracker,
-    worldContextProvider,
-    worldStore,
     ...(ballCustodyIngest ? { ballCustody: ballCustodyIngest } : {}),
     turnCustodyProjectionService,
     frustrationIssueStore,
@@ -4783,13 +4759,6 @@ async function initializeApi(
   const { promptCaptureRoutes } = await import('./routes/prompt-captures.js');
   await app.register(promptCaptureRoutes);
 
-  // F075 Phase B+C: Game + Achievement stores
-  const { GameStore } = await import('./domains/leaderboard/game-store.js');
-  const { AchievementStore } = await import('./domains/leaderboard/achievement-store.js');
-  const gameStore = new GameStore();
-  const achievementStore = new AchievementStore();
-  await app.register(leaderboardRoutes, { messageStore, gameStore, achievementStore });
-  await app.register(leaderboardEventsRoutes, { gameStore, achievementStore });
   await app.register(bootcampRoutes, { threadStore });
   await app.register(firstRunQuestRoutes, { threadStore });
 
@@ -7253,9 +7222,6 @@ async function initializeApi(
         : null,
   });
 
-  // F093: World Engine — routes (store + coordinator initialized above, before AgentRouter)
-  await app.register(worldRoutes, { worldStore, coordinator: worldCoordinator });
-
   await app.register(backlogRoutes, { backlogStore, threadStore, messageStore });
 
   // F233 Phase C C2b: feat trajectory query routes (Hub UI + 轨迹下钻)
@@ -7857,21 +7823,6 @@ async function initializeApi(
     await app.register(distillationRoutes, {
       evidenceStore: memoryServices.evidenceStore,
       distillationService,
-    });
-  }
-
-  // F129: Pack system routes (reuse shared packStore from above)
-  {
-    const { PackSecurityGuard } = await import('./domains/packs/PackSecurityGuard.js');
-    const { PackLoader } = await import('./domains/packs/PackLoader.js');
-    const packGuard = new PackSecurityGuard();
-    const packLoader = new PackLoader(packStore, packGuard);
-    const root = findMonorepoRoot(process.cwd());
-    await app.register(packsRoutes, {
-      packLoader,
-      catTemplatePath: join(root, 'cat-template.json'),
-      sharedRulesPath: join(root, 'cat-cafe-skills', 'refs', 'shared-rules.md'),
-      skillsManifestPath: join(root, 'cat-cafe-skills', 'manifest.yaml'),
     });
   }
 

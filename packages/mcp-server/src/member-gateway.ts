@@ -29,7 +29,7 @@ import { withInvocationCredentials } from './tools/invocation-auth.js';
 
 export type { ToolsetEnv } from './server-toolsets.js';
 
-export type MemberToolFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio' | 'finance';
+export type MemberToolFamily = 'collab' | 'memory' | 'signals' | 'limb' | 'audio';
 
 export interface MemberGatewayCredentialContext {
   invocationId: string;
@@ -136,7 +136,6 @@ const FAMILY_REGISTRARS: Record<MemberToolFamily, (server: McpServer, env: Tools
   signals: (server, env) => registerSessionToolset(server, ['signals'], env),
   limb: (server, env) => registerSessionToolset(server, ['limb'], env),
   audio: (server, env) => registerSessionToolset(server, ['audio'], env),
-  finance: (server, env) => registerSessionToolset(server, ['finance'], env),
 };
 
 /**

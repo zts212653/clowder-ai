@@ -638,8 +638,7 @@ export class ClaudeAgentService implements AgentService {
       // Per-invocation L0 must reach resumed sessions; the CLI otherwise records
       // the first prompt and resends it on every resume.
       args.push('--system-prompt-snapshot', 'off');
-      // Route layer passes pack-only systemPrompt for native-L0 providers.
-      // Keep it as an append layer, but never use it as the carrier's L0 source.
+      // Additional prompts are an append layer and do not supply native L0.
       // #840: route through file carrier (not inline argv) to avoid ENAMETOOLONG
       // when A2A briefings push the command line past Windows' 32,767-char cap.
       if (options?.systemPrompt) {

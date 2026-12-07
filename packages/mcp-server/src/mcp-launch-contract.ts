@@ -5,8 +5,10 @@ export const CAT_CAFE_SPLIT_ENTRYPOINTS = new Map([
   ['cat-cafe-signals', 'signals.js'],
   ['cat-cafe-limb', 'limb.js'],
   ['cat-cafe-audio', 'audio.js'],
-  ['cat-cafe-finance', 'finance.js'],
 ]);
+
+/** Historical Host ID retained for capability and invocation authorization cleanup. */
+export const RETIRED_HOST_MCP_SPLIT_ID = 'cat-cafe-finance';
 
 /** Invocation-scoped callback environment, never arbitrary host variables. */
 export const MCP_CALLBACK_ENV_KEYS = [

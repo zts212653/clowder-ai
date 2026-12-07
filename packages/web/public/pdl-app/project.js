@@ -849,7 +849,7 @@ function bindProject() {
     S.ws.toolRange = +e.target.value;
     return chatAction('opsBrowse');
   };
-  ['ws.lbRange', 'ws.obsV', 'ws.rtPage'].forEach(function (path) {
+  ['ws.obsV', 'ws.rtPage'].forEach(function (path) {
     SET_AFTER[path] = function () {
       return chatAction('opsBrowse');
     };

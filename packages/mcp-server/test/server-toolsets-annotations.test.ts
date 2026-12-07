@@ -7,7 +7,6 @@ import {
   ALWAYS_VISIBLE_TOOL_NAMES,
   buildAudioTools,
   buildCollabTools,
-  buildFinanceTools,
   buildLimbTools,
   buildMemoryTools,
   buildSignalTools,
@@ -228,7 +227,6 @@ describe('F247 R8 P1-1: EXPLICIT_TOOL_ANNOTATIONS regression guard', () => {
       ...buildSignalTools().map((t) => t.name),
       ...buildLimbTools().map((t) => t.name),
       ...buildAudioTools().map((t) => t.name),
-      ...buildFinanceTools().map((t) => t.name),
       // The watcher's ticketed surface draws these from the registry without a cat mount.
       ...CANONICAL_TOOL_REGISTRY.filter((t) => t.policy.runtimeProfiles.includes('watcher')).map((t) => t.name),
     ]);

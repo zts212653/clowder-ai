@@ -156,12 +156,6 @@ export {
   handleReadFileSlice,
   readFileSliceInputSchema,
 } from './file-tools.js';
-export {
-  createFinanceQueryHandler,
-  financeQueryInputSchema,
-  financeTools,
-  handleFinanceQuery,
-} from './finance-tools.js';
 export { handleGetHarnessHistory, handlePublishHarnessHistory, harnessHistoryTools } from './harness-history-tools.js';
 export {
   capabilitiesSnapshotInputSchema,

@@ -1426,7 +1426,6 @@ it('reads persistence warnings and per-route summaries without turning missing s
   const state = {
     opsView: 'obs',
     obsV: 'overview',
-    lbRange: 'all',
     toolCat: '',
     toolType: '',
     toolRange: 7,

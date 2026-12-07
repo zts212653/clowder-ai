@@ -930,7 +930,7 @@
       };
     return { raw: JSON.stringify(page.events, null, 2), rows: [] };
   }
-  var sections = ['quota', 'lb', 'obs', 'daemon', 'rt', 'gov', 'brake', 'cmd', 'rescue'];
+  var sections = ['quota', 'obs', 'daemon', 'rt', 'gov', 'brake', 'cmd', 'rescue'];
 
   // pure:packages/web/src/components/shell/shell-copy.ts
   function deepFreeze(value) {
@@ -1926,19 +1926,8 @@
     const read = raw.read,
       data = { ...chatDataSnapshot.chat, threads: sidebarSnapshot.threads },
       ui = S.ws,
-      { opsView, obsV, lbRange, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
-      key = JSON.stringify([
-        opsView,
-        obsV,
-        lbRange,
-        toolCat,
-        toolType,
-        toolRange,
-        data.threadId,
-        rtView,
-        rtTab,
-        rtPage,
-      ]),
+      { opsView, obsV, toolCat, toolType, toolRange, rtView, rtTab = 'chat', rtPage = 1 } = ui,
+      key = JSON.stringify([opsView, obsV, toolCat, toolType, toolRange, data.threadId, rtView, rtTab, rtPage]),
       source = read.key === key ? read.value : undefined,
       common = { cur: opsView, sections: sections, load: read.key === key ? read.load : 'loading' };
     if (!source) return { cafeWsOps: common };
@@ -2208,56 +2197,6 @@
               count: x.native + x.mcp + x.skill,
               percent: ((x.native + x.mcp + x.skill) / max) * 100,
             })),
-          },
-        },
-      };
-    }
-    if (source.lb) {
-      const lb = source.lb,
-        rows = (arr, kind) =>
-          arr.map((x, i) => ({ ...x, rank: i + 1, kind, count: kind === 'streak' ? x.currentStreak : x.count })),
-        sum = (arr) => arr.reduce((n, x) => n + x.count, 0);
-      return {
-        cafeWsOps: {
-          ...common,
-          facts: { refreshedAt: lb.fetchedAt },
-          lb: {
-            workLeaders: {
-              commits: lb.work.commits[0] || null,
-              reviews: lb.work.reviews[0] || null,
-              bugFixes: lb.work.bugFixes[0] || null,
-            },
-            ...(lb.silly ? { silly: lb.silly.entries } : {}),
-            ...(lb.achievements ? { achievements: lb.achievements } : {}),
-            range: lbRange,
-            hasRange: !!lbRange,
-            favorite: rows(lb.mentions.favoriteCat, 'mentions'),
-            night: rows(lb.mentions.nightOwl, 'mentions'),
-            chatty: rows(lb.mentions.chatty, 'chatty'),
-            streak: rows(lb.mentions.streak, 'streak'),
-            cvo: lb.cvoLevel
-              ? [
-                  {
-                    ...lb.cvoLevel,
-                    next: lb.cvoLevel.nextTitle
-                      ? { title: lb.cvoLevel.nextTitle, achievementsNeeded: lb.cvoLevel.needed }
-                      : null,
-                  },
-                ]
-              : [],
-            workStats: {
-              commits: sum(lb.work.commits),
-              reviews: sum(lb.work.reviews),
-              bugFixes: sum(lb.work.bugFixes),
-            },
-            gameStats: lb.games
-              ? {
-                  wins: lb.games.catKill.wins,
-                  winner: member(lb.games.catKill.top),
-                  shameCount: lb.games.whoSpy.shameCount,
-                  spy: member(lb.games.whoSpy.top),
-                }
-              : null,
           },
         },
       };

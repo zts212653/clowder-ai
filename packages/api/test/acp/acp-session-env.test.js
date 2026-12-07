@@ -47,12 +47,12 @@ test('ACP binds only genuine installed first-party entrypoints and never mutates
   assert.deepEqual(bound[0].args, servers[0].args);
   assert.deepEqual(servers, before);
 });
-test('ACP native HTTP keeps six original names and pins private headers from the original turn', async () => {
+test('ACP native HTTP keeps five original names and pins private headers from the original turn', async () => {
   const root = mkdtempSync(join(tmpdir(), 'acp-native-http-'));
   try {
     const file = join(root, 'turn.json');
     writeFileSync(file, JSON.stringify({ invocationId: 'A', callbackToken: 'owned-A' }), { mode: 0o600 });
-    const source = ['collab', 'memory', 'signals', 'limb', 'audio', 'finance'].map(own);
+    const source = ['collab', 'memory', 'signals', 'limb', 'audio'].map(own);
     const env = { ...callback, CAT_CAFE_CREDENTIAL_FILE: file, CAT_CAFE_MCP_TRANSPORT: 'shared' };
     const http = await materializeSessionMcpServers(source, env, true);
     assert.deepEqual(

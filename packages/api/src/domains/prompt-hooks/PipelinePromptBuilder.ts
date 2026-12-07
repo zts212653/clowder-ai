@@ -30,8 +30,8 @@ import { RESOLVER_MAP } from './resolvers/index.js';
 // The pipeline executes ALL hooks for a stage (producing full trace events),
 // but prompt output is filtered to match legacy scope for backward compat.
 //
-// Legacy architecture splits 45 active hooks across multiple injection points:
-//   buildStaticIdentity → S1-S13 only
+// The pipeline has several injection points:
+//   buildStaticIdentity → session identity hooks
 //   buildInvocationContext → D1-D19, D21 only (D20 retired)
 //   L0 compiler → L1-L7 (separate channel for native providers)
 //   route-serial/parallel → R1-R2
@@ -43,7 +43,7 @@ import { RESOLVER_MAP } from './resolvers/index.js';
 // to its own scope. After full migration, filters are removed.
 // ---------------------------------------------------------------------------
 
-const SCOPE_S = /^S\d/; // S1-S13: buildStaticIdentity
+const SCOPE_S = /^S\d/; // buildStaticIdentity
 const SCOPE_D = /^D\d/; // D1-D19, D21: buildInvocationContext
 
 // ---------------------------------------------------------------------------
@@ -176,17 +176,11 @@ export function buildInvocationContextViaHookPipeline(context: InvocationContext
   };
 
   // F229: Concierge duty section — not yet a pipeline hook.
-  // Legacy SystemPromptBuilder places concierge between D17 and D18 (before D21
-  // trailing anchor). Splice into patches at the correct position to preserve
-  // ordering for AC-P2-14 zero-behavior-change.
   if (context.liveCompanion || (context.threadKind === 'concierge' && context.conciergeConfig)) {
     const conciergeLines = buildConversationDutyPromptLines(context);
     if (conciergeLines.length > 0) {
       const scopedPatches = [...trace.patches.filter((p) => SCOPE_D.test(p.hookId))];
-      // Insert before D18 (order 1800) — matches legacy position after D17 (order 1700)
-      const d18Idx = scopedPatches.findIndex((p) => p.hookId === 'D18');
-      const insertIdx = d18Idx >= 0 ? d18Idx : scopedPatches.length;
-      scopedPatches.splice(insertIdx, 0, {
+      scopedPatches.push({
         hookId: context.liveCompanion ? 'live-companion-f317' : 'concierge-f229',
         content: conciergeLines.join('\n'),
         order: 1750,
@@ -217,7 +211,7 @@ export function buildInvocationContextViaHookPipelineWithTrace(context: Invocati
  * Equivalent to legacy `buildSystemPrompt()`.
  *
  * Unlike the scoped builders above, this produces the FULL unfiltered pipeline
- * output — all 45 active hooks. Use when the pipeline IS the single source (future).
+ * output for all active hooks. Use when the pipeline IS the single source (future).
  *
  * @returns Combined prompt string with trace results for observability.
  */
@@ -230,7 +224,6 @@ export function buildSystemPromptViaHookPipeline(context: InvocationContext): {
 } {
   const sessionInput = assembleForSession(context.catId, {
     mcpAvailable: context.mcpAvailable,
-    packBlocks: context.packBlocks,
   });
   const turnInput = assembleForTurn(context);
   const pipeline = getPipeline();
