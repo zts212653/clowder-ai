@@ -1,6 +1,6 @@
 ---
 name: cross-thread-sync
-tips_exempt: "2026-09-23：`targetCats` / `@` 调用示例改为占位符并指向 get_thread_cats 查 catId；未新增用户可直接发起的操作。"
+tips_exempt: "本次移除跨线程协同文档中的退役评估工具引用，现行协同步骤仍由已有入口提供。"
 description: "跨 thread 协同：通知、归属核验、争用与责任处置。Use when: 平行 session 通知或共享文件争用。Not for: 跨猫交接或新建 thread。Output: routed cross-post + disposition。GOTCHA: ACTION/BLOCKING 不转移球权。"
 triggers:
   - "通知另一个 session"

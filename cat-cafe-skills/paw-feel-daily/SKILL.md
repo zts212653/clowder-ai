@@ -1,6 +1,6 @@
 ---
 name: paw-feel-daily
-tips_exempt: "2026-11-04: internal daily friction triage reuses existing thread reads, routing and proposal approval; it adds no product surface or configuration and does not reactivate the retired inbox duty."
+tips_exempt: "本次清理 F278 已退役收件箱的工具调用说明，日常内部分类继续沿用现有线程阅读与审批入口。"
 description: >
   每天把前一天全家报的爪感差按「该谁修」分类、合并成问题，挑出值得修的交给负责线程或开修复线程。
   Use when: 爪感差每日分拣的定时唤醒、You 要看最近猫猫用着哪里不顺。

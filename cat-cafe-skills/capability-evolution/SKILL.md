@@ -1,6 +1,6 @@
 ---
 name: capability-evolution
-tips_exempt: "本轮仅收准既有准备字段的填写方法，不新增用户入口或操作；准备工作面的既有tip继续适用。"
+tips_exempt: "本次移除退役 Host 演化和评估入口的调用说明，保留内部改进方法。"
 description: "能力改进方法。Use when: 用户询问能力改进的边界，或给出要改善的 Agent 或业务能力目标。Not for: 既往复盘、确定性 bug 或运行健康排查。Output: 可核验的准备草案和原 owner 的下一动作。Host 的 Program 创建、准备提交与评估入口已退役。"
 ---
 

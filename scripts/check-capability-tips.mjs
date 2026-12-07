@@ -310,9 +310,10 @@ function validateContributionCoverage(repoRoot, filePath, tips, options) {
   return `${filePath}: unchanged tips_exempt cannot cover a new contribution-relevant change; add a matching tip or explicitly renew/remove the exemption`;
 }
 
-function getGitChangedFiles(repoRoot) {
+function getGitChangedFiles(repoRoot, baseRef) {
+  const revisions = baseRef ? [baseRef, 'HEAD'] : ['origin/main...HEAD'];
   try {
-    const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRT', 'origin/main...HEAD'], {
+    const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRT', ...revisions, '--'], {
       cwd: repoRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -326,7 +327,7 @@ function getGitChangedFiles(repoRoot) {
     const detail = error instanceof Error && error.message ? `: ${error.message}` : '';
     return {
       ok: false,
-      error: `changed-file discovery failed; fetch origin/main or pass --changed-file explicitly${detail}`,
+      error: `changed-file discovery failed; make ${baseRef ?? 'origin/main'} available or pass --changed-file explicitly${detail}`,
     };
   }
 }
@@ -335,14 +336,15 @@ export function checkCapabilityTipsForRepo(repoRoot = defaultRepoRoot, options =
   const inventoryPath = options.inventoryPath ?? DEFAULT_INVENTORY_PATH;
   const changedFileResult = Array.isArray(options.changedFiles)
     ? { ok: true, files: options.changedFiles }
-    : getGitChangedFiles(repoRoot);
+    : getGitChangedFiles(repoRoot, options.baseRef);
   const { tips, errors } = loadInventory(repoRoot, inventoryPath);
   const allErrors = [...errors];
   const allWarnings = [];
-  // Changed-file discovery failure (e.g. shallow clone without origin/main)
-  // is a soft issue: tip format/schema validation still runs; only the
-  // "new feature doc without matching tip" coverage check is skipped.
-  if (!changedFileResult.ok) allWarnings.push(changedFileResult.error);
+  // Local shallow clones can still validate the inventory without origin/main.
+  // A caller that pins a baseline needs changed-file coverage against that commit.
+  if (!changedFileResult.ok) {
+    (options.baseRef ? allErrors : allWarnings).push(changedFileResult.error);
+  }
   const changedFiles = changedFileResult.ok ? changedFileResult.files : [];
   const seenIds = new Set();
 
@@ -382,7 +384,13 @@ function parseArgs(argv) {
 
 function main() {
   const { repoRoot, changedFiles } = parseArgs(process.argv.slice(2));
-  const result = checkCapabilityTipsForRepo(repoRoot, { changedFiles });
+  const baseRef = process.env.CAT_CAFE_GATE_BASE_SHA?.trim() || undefined;
+  if (baseRef && !/^[a-f0-9]{40}$/.test(baseRef)) {
+    console.error('FAIL check-capability-tips: CAT_CAFE_GATE_BASE_SHA must be one exact Git SHA');
+    process.exitCode = 1;
+    return;
+  }
+  const result = checkCapabilityTipsForRepo(repoRoot, { changedFiles, baseRef });
   if (result.warnings?.length > 0) {
     console.error(`WARN check-capability-tips: ${result.warnings.length} warning(s)`);
     for (const w of result.warnings) {
