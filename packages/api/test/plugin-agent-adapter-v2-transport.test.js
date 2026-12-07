@@ -297,3 +297,96 @@ test('a cached Codex member reads its current preparation after hot enable', (t)
   enabled = false;
   assert.equal(provider.captureInvocationOptions, undefined);
 });
+
+test('the Worker response deadline starts after Host turn preparation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ref = { pluginId: 'local.delayed-host-turn', contributionId: 'chat' };
+  const instance = {
+    pluginId: ref.pluginId,
+    pluginInstanceId: 'worker-instance',
+    packageDigest: 'worker-digest',
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    lifecycleRevision: 1,
+  };
+  const lifetime = new AbortController();
+  let preparing = Promise.withResolvers();
+  let prepared = Promise.withResolvers();
+  const dispatched = Promise.withResolvers();
+  let prepareCalls = 0;
+  let workerCalls = 0;
+  const access = createAgentAdapterV2Access(
+    { readCurrentAuthority: async () => ({ instance }) },
+    {
+      agentAdapterV2: () => ({
+        id: ref.contributionId,
+        protocolVersion: 2,
+        operations: ['describe', 'openSession', 'startTurn'],
+      }),
+      operationActivationSignal: () => lifetime.signal,
+      async invoke(_instance, action) {
+        if (action === 'describe') return { title: 'Worker' };
+        if (action === 'openSession') return { ok: true, binding: { state: 'bound', nativeSessionId: 'native-id' } };
+        workerCalls += 1;
+        dispatched.resolve();
+        return new Promise(() => {});
+      },
+    },
+    (_admission, _declaration, invokeModule) =>
+      Object.assign(
+        async (action, params, signal) => {
+          if (action === 'startTurn') {
+            prepareCalls += 1;
+            preparing.resolve();
+            await prepared.promise;
+          }
+          return invokeModule(action, params, signal);
+        },
+        { startTurnDeadlineAtWorker: true },
+      ),
+  );
+  const registry = new SessionImplementationRegistry();
+  t.after(access.registerSession({ instance }, registry));
+  const provider = registry.resolve(ref, { catId: 'test-member' });
+  await provider.openSession({ sessionId: 'session', cwd: '/fixture', instructions: 'member' }, lifetime.signal);
+  const response = provider.startTurn(
+    'session',
+    { invocation: { invocationId: 'invocation' }, prompt: { kind: 'frozen', text: 'prompt' } },
+    lifetime.signal,
+  );
+  let observed;
+  const settled = response.then(
+    () => 'unexpected response',
+    (error) => {
+      observed = error;
+      return error;
+    },
+  );
+  await preparing.promise;
+  t.mock.timers.tick(11_000);
+  prepared.resolve();
+  assert.equal(await Promise.race([dispatched.promise.then(() => 'dispatched'), settled]), 'dispatched');
+  assert.equal(prepareCalls, 1);
+  assert.equal(workerCalls, 1);
+  t.mock.timers.tick(9_999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(observed, undefined);
+  t.mock.timers.tick(1);
+  assert.match((await settled).message, /Agent adapter action deadline exceeded/);
+
+  preparing = Promise.withResolvers();
+  prepared = Promise.withResolvers();
+  const caller = new AbortController();
+  const cancelled = provider.startTurn(
+    'session',
+    { invocation: { invocationId: 'cancelled' }, prompt: { kind: 'frozen', text: 'prompt' } },
+    caller.signal,
+  );
+  const rejection = assert.rejects(cancelled, /cancelled by caller/);
+  await preparing.promise;
+  caller.abort(new Error('cancelled by caller'));
+  prepared.resolve();
+  await rejection;
+  assert.equal(workerCalls, 1);
+});

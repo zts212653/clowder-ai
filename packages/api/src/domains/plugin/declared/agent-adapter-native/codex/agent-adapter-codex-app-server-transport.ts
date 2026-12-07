@@ -716,6 +716,7 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
+      startTurnDeadlineAtWorker: true as const,
       captureInvocationOptionsFor: (catId: string) =>
         captureOrdinaryCodexOptions(catId, {
           watcher: supportsWatcher || supportsPanel,

@@ -42,6 +42,8 @@ interface TransportInvoke
   readonly negotiatesInitialReadReceipt?: true;
   readonly liveCompanionFor?: (catId: string) => true | undefined;
   readonly memoryCurationFor?: (catId: string) => true | undefined;
+  /** The transport completes Host preparation before passing the action signal to invokeModule. */
+  readonly startTurnDeadlineAtWorker?: true;
   readonly captureInvocationOptionsFor?: (catId: string) => HostSessionImplementation['captureInvocationOptions'];
   (
     action: AgentAdapterOperation,
@@ -85,6 +87,7 @@ export function createAgentAdapterV2Access(
   createNativeSession?: typeof createUnifiedSessionGrant,
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
+  const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
   const discoveryTransport = (ref: Ref, lifetime: AbortSignal) =>
     discoveryTransports.get(lifetime)?.get(sessionImplementationKey(ref));
 
@@ -152,17 +155,22 @@ export function createAgentAdapterV2Access(
     }
     // Bound the action response. An accepted event stream keeps the activation
     // and caller signals but must outlive this startup timer.
-    const timer = setTimeout(
-      () => deadline.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
-      action === 'openSession' || action === 'release'
-        ? 60_000
-        : action === 'catalog'
-          ? 30_000
-          : action === 'quota'
-            ? (quotaTimeoutMs ?? 22_000)
-            : 10_000,
-    );
-    timer.unref();
+    let timer: NodeJS.Timeout | undefined;
+    const startDeadline = () => {
+      timer ??= setTimeout(
+        () => deadline.abort(new DOMException('Agent adapter action deadline exceeded', 'TimeoutError')),
+        action === 'openSession' || action === 'release'
+          ? 60_000
+          : action === 'catalog'
+            ? 30_000
+            : action === 'quota'
+              ? (quotaTimeoutMs ?? 22_000)
+              : 10_000,
+      ).unref();
+    };
+    if (action === 'startTurn' && selection?.transport.startTurnDeadlineAtWorker)
+      workerResponseDeadlines.set(signal, startDeadline);
+    else startDeadline();
     let subscription: ReturnType<typeof addAbortListener> | undefined;
     const aborted = new Promise<never>((_, reject) => {
       subscription = addAbortListener(signal, () => reject(signal.reason));
@@ -182,6 +190,7 @@ export function createAgentAdapterV2Access(
       aborted,
     ]).finally(() => {
       clearTimeout(timer);
+      workerResponseDeadlines.delete(signal);
       subscription?.[Symbol.dispose]();
     });
     signal.throwIfAborted();
@@ -211,6 +220,10 @@ export function createAgentAdapterV2Access(
         const ref = { pluginId: instance.pluginId, contributionId: entry.id };
         const key = sessionImplementationKey(ref);
         const invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2] = (action, params, signal, nativeRuntime) => {
+          if (action === 'startTurn') {
+            signal.throwIfAborted();
+            workerResponseDeadlines.get(signal)?.();
+          }
           const ports = projectAgentAdapterPorts(entry, action, signal, nativeRuntime);
           return runtime.invoke(instance.pluginInstanceId, agentAdapterActionName(declaration, entry, action), params, {
             signal,
