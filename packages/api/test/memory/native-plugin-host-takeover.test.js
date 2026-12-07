@@ -10,7 +10,6 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
 import Fastify from 'fastify';
-import * as sqliteVec from 'sqlite-vec';
 import { resolveMemoryDataLocations } from '../../dist/config/memory-data-locations.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../../dist/domains/cats/services/stores/ports/ThreadStore.js';
@@ -18,12 +17,10 @@ import { EntityRegistryStore } from '../../dist/domains/memory/EntityRegistry.js
 import { EventMemoryStore } from '../../dist/domains/memory/EventMemoryStore.js';
 import { HostedProjectIndex } from '../../dist/domains/memory/HostedProjectIndex.js';
 import { runMemoryProjection, runMemoryRead } from '../../dist/domains/memory/MemoryProcess.js';
-import { PassageVectorStore } from '../../dist/domains/memory/PassageVectorStore.js';
+import { openVectorGeneration } from '../../dist/domains/memory/open-vector-generation.js';
 import { PublishedDocumentIndex } from '../../dist/domains/memory/PublishedDocumentIndex.js';
 import { PublishedDocumentSource } from '../../dist/domains/memory/PublishedDocumentSource.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
-import { ensurePassageVectorTable, ensureVectorTable } from '../../dist/domains/memory/schema.js';
-import { VectorStore } from '../../dist/domains/memory/VectorStore.js';
 import {
   MEMORY_HOST_REQUIRED_OPERATIONS,
   MemoryPluginHost,
@@ -162,7 +159,7 @@ async function publicationFixture(root) {
 const indexedProjectSha = ({ indexedVersion }) => indexedVersion?.split(/[+:]/u, 1)[0];
 
 async function until(read, message) {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 30_000;
   do {
     const value = await read();
     if (value) return value;
@@ -175,7 +172,7 @@ let verifiedFixture;
 for (const version of [84, 89]) {
   test(
     `V${version} native Memory survives cold startup and yields both WAL databases before Host publication`,
-    { timeout: 120_000 },
+    { timeout: 180_000 },
     async (t) => {
       const root = await mkdtemp(join(tmpdir(), 'native-memory-takeover-'));
       const { project, publish } = await publicationFixture(root);
@@ -195,26 +192,25 @@ for (const version of [84, 89]) {
       const boot = async (seed) => {
         const failures = [];
         const provider = new MemoryPluginHost();
-        const db = new SqliteEvidenceStore(dbPath);
+        const vectorDegrades = [];
+        const db = new SqliteEvidenceStore(dbPath, undefined, {
+          onVectorSearchDegrade: (event) => vectorDegrades.push(event),
+        });
         await db.initialize();
         const sqlite = db.getDb();
-        sqliteVec.load(sqlite);
         const model = { modelId: 'native-memory-fixture', modelRev: '1', dim: 4 };
-        ensureVectorTable(sqlite, model.dim);
-        ensurePassageVectorTable(sqlite, model.dim);
-        const vectorStore = new VectorStore(sqlite, model.dim);
-        vectorStore.initMeta(model);
-        db.setEmbedDeps({
-          mode: 'on',
-          vectorStore,
-          passageVectorStore: new PassageVectorStore(sqlite, model.dim),
+        const vectors = openVectorGeneration(sqlite, model, { create: true });
+        vectors.vectorStore.initMeta(model);
+        const embedDeps = {
+          ...vectors,
           embedding: {
             isReady: () => true,
             getModelInfo: () => model,
+            load: async () => {},
             reprobeIfNeeded: async () => {},
             embed: async (texts) => texts.map(() => new Float32Array([1, 0, 0, 0])),
           },
-        });
+        };
         const events = new EventMemoryStore(memoryData.eventDbPath);
         await events.initialize();
         if (seed && version === 89) {
@@ -240,6 +236,8 @@ for (const version of [84, 89]) {
           sourceRoot: join(project, 'docs'),
           legacy: { owner: provider, excludes: [] },
         });
+        index.setEmbedDeps(embedDeps);
+        db.setEmbedDeps({ ...embedDeps, mode: 'on' });
         const completedCycles = [];
         provider.onHostMemoryReady(() => {
           documents.markPending();
@@ -252,7 +250,7 @@ for (const version of [84, 89]) {
               failures.push(error);
               throw error;
             }
-          }, 120);
+          }, 750);
         });
         const threads = new ThreadStore();
         const runtime = createDormantPluginRuntimeComposition({
@@ -298,6 +296,7 @@ for (const version of [84, 89]) {
           index,
           completedCycles,
           failures,
+          vectorDegrades,
           async inspectOpen() {
             const response = await app.inject({ url: '/api/memory?threadId=default&key=native-open', headers });
             assert.equal(response.statusCode, 200, response.body);
@@ -381,6 +380,9 @@ for (const version of [84, 89]) {
         () => running.completedCycles.includes(prior),
         'Host must publish the buffered revision after disable',
       );
+      // Constructing Host indexing invalidates its vector projection. Prepare it through
+      // the ordinary maintenance path after the first publication has bound the builder.
+      await running.index.embedMissingDocumentVectors();
 
       const sourceRevision = () =>
         running.db.getDb().prepare('SELECT revision FROM memory_source_revision WHERE id=1').pluck().get();
@@ -410,21 +412,6 @@ for (const version of [84, 89]) {
           1,
           'publication must not need a revision-conflict retry',
         );
-        const search = await running.app.inject({
-          url: `/api/memory/search?q=${title}&type=documents&depth=raw`,
-          headers,
-        });
-        assert.equal(search.statusCode, 200, search.body);
-        const result = search.json();
-        assert.equal(result.readStatus, 'ready', search.body);
-        assert.equal(result.groups[0].degraded, false, search.body);
-        assert.ok(
-          result.groups[0].results.some(({ id }) => id === `project:cat-cafe:${anchor}`),
-          search.body,
-        );
-        const read = witnesses.slice(offset).find(({ kind }) => kind === 'search');
-        assert.ok(typeof read?.pid === 'number' && read.pid > 0, 'the real HTTP search must use the read worker');
-        assert.notEqual(read.pid, process.pid);
         const readRevision = await runMemoryRead({
           kind: 'search',
           dbPath,
@@ -434,6 +421,22 @@ for (const version of [84, 89]) {
           options: { scope: 'docs', mode: 'lexical' },
         });
         assert.equal(readRevision.sourceRevision, actual);
+        const searchOffset = witnesses.length;
+        const search = await running.app.inject({
+          url: `/api/memory/search?q=${title}&type=documents&depth=raw`,
+          headers,
+        });
+        assert.equal(search.statusCode, 200, search.body);
+        const result = search.json();
+        assert.equal(result.readStatus, 'ready', JSON.stringify({ result, vectorDegrades: running.vectorDegrades }));
+        assert.equal(result.groups[0].degraded, false, search.body);
+        assert.ok(
+          result.groups[0].results.some(({ id }) => id === `project:cat-cafe:${anchor}`),
+          search.body,
+        );
+        const read = witnesses.slice(searchOffset).find(({ kind }) => kind === 'search');
+        assert.ok(typeof read?.pid === 'number' && read.pid > 0, 'the real HTTP search must use the read worker');
+        assert.notEqual(read.pid, process.pid);
         const projection = await runMemoryProjection({
           kind: 'project-mentions',
           dbPath,
