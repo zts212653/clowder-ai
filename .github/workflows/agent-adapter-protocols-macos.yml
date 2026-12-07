@@ -51,6 +51,7 @@ jobs:
           test/agent-adapter-agy-native-grant.test.ts
           test/opencode-default-workspace.test.js
           test/agent-adapter-agy-saved-acp.test.ts
+          test/agy-saved-role-instructions.test.js
           test/plugin-agent-dsh-cli-parity.test.ts
           test/unified-session-grant.test.ts
           test/plugin-member-root.test.ts
