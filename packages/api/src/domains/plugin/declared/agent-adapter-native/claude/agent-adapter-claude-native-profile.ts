@@ -230,6 +230,8 @@ export async function prepareClaudeNativeProfileLease(
     'native-profile',
   );
   if (!native) rejected('native executable is unavailable');
+  const executableGeneration = await profileFileGeneration(native.executable);
+  if (!executableGeneration) rejected('native executable is unavailable');
   const directory = native.supportsWindowsLocalProfile ? windowsWorkingDirectory(working) : undefined;
   const currentSettingsSources = async (checkSignal: AbortSignal) => {
     // Keep workspace settings behind the existing profile protection checks.
@@ -257,15 +259,23 @@ export async function prepareClaudeNativeProfileLease(
   };
   assertAccountDirectory();
   const userOnly = sources === 'user' || sources === 'user_locked';
+  const settingSources = request.permissionMode === 'plan' ? '' : userOnly ? 'user' : sources;
   // Reserve the final SDK host during auth probes. Each probe also holds its
   // own cwd before it can read the profile, including if the final host exits.
   const sdkHost = lockedDirectory ? await job.take() : undefined;
   if (lockedDirectory && sdkHost) await sdkHost.holdWorkingDirectory(lockedDirectory, signal);
+  const assertLeaseCoordinates = async () => {
+    assertAccountDirectory();
+    if (
+      !samePath(await realpath(cwd), working) ||
+      (lockedDirectory && !isDeepStrictEqual(windowsWorkingDirectory(working), lockedDirectory))
+    )
+      rejected('workspace identity changed');
+    if (!samePath(await realpath(configured), profile)) rejected('native profile changed');
+  };
   const assertSettingsSources = async (checkSignal: AbortSignal) => {
     if ((await currentSettingsSources(checkSignal)) !== sources) rejected('workspace settings changed');
-    assertAccountDirectory();
-    if (lockedDirectory && !isDeepStrictEqual(windowsWorkingDirectory(working), lockedDirectory))
-      rejected('workspace identity changed');
+    await assertLeaseCoordinates();
   };
   const baseEnv = Object.fromEntries(systemKeys.map((key) => [key, process.env[key]]));
   const env = {
@@ -278,16 +288,16 @@ export async function prepareClaudeNativeProfileLease(
   const userSettings = join(profile, 'settings.json');
   const projectSettings = join(working, '.claude', 'settings.json');
   const localSettings = join(working, '.claude', 'settings.local.json');
-  const probe = async (settingSources?: string) => {
+  const probe = async (settings: string) => {
     signal.throwIfAborted();
     const host = await job.take();
     if (lockedDirectory) await host.holdWorkingDirectory(lockedDirectory, signal);
-    await assertSettingsSources(signal);
+    await assertLeaseCoordinates();
     await request.assertCurrent();
     signal.throwIfAborted();
     const nativeAuth = launchPlatformAgentAdapterProcess(host, {
       command: native.executable,
-      args: [...(settingSources === undefined ? [] : ['--setting-sources=' + settingSources]), 'auth', 'status'],
+      args: ['--setting-sources=' + settings, 'auth', 'status'],
       cwd: working,
       env,
     });
@@ -300,12 +310,13 @@ export async function prepareClaudeNativeProfileLease(
     );
     return !login && user ? digest(['settings:user', user, project, local]) : undefined;
   };
-  const method = await probe(userOnly ? 'user' : undefined);
+  const method = await probe(settingSources);
   const readGeneration = method === 'claude.ai' ? () => profileFileGeneration(credentialFile) : settingsGeneration;
   if (method !== 'claude.ai' && (method !== 'oauth_token' || request.permissionMode !== 'bypassPermissions'))
     rejected('native CLI did not confirm a first-party subscription login');
   const generation = await readGeneration();
   if (!generation) rejected('native Claude login could not be confirmed');
+  // Native status reports oauth_token for both ambient and user settings credentials.
   if (
     method === 'oauth_token' &&
     ((await probe('')) !== 'none' ||
@@ -346,31 +357,21 @@ export async function prepareClaudeNativeProfileLease(
   }
 
   const profileProof = randomBytes(32).toString('hex');
-  const frozenArgs = claudeNativeProfileArgs(request);
+  const frozenArgs = claudeNativeProfileArgs(request).map((arg) =>
+    arg.startsWith('--setting-sources=') ? '--setting-sources=' + settingSources : arg,
+  );
   let launched = false;
   let onFailure: ((detail: { code?: string; message: string }) => void) | undefined;
   const openProcess: OpenProcess = async (input, spawnSignal) => {
     const lifetime = AbortSignal.any([signal, spawnSignal]);
     lifetime.throwIfAborted();
-    if (
-      launched ||
-      input.hostSessionId !== invocationId ||
-      input.args.length !== frozenArgs.length ||
-      input.args.some((arg, index) => arg !== frozenArgs[index])
-    )
-      rejected('SDK argv does not match the frozen native launch');
+    if (launched || input.hostSessionId !== invocationId) rejected('SDK native launch is outside this lease');
     launched = true;
-    const verified = await resolveClaudeExecutable(lifetime, native.executable, 'native-profile');
-    if (verified?.version !== native.version || !samePath(verified.executable, native.executable))
-      rejected('native executable changed');
     const host = sdkHost ?? (await job.take());
     await assertSettingsSources(lifetime);
-    if (
-      !samePath(await realpath(cwd), working) ||
-      !samePath(await realpath(configured), profile) ||
-      (await readGeneration()) !== generation
-    )
-      rejected('native profile or login changed');
+    if ((await profileFileGeneration(native.executable)) !== executableGeneration)
+      rejected('native executable changed');
+    if ((await readGeneration()) !== generation) rejected('native profile or login changed');
     const callbackEnv = Object.fromEntries(
       Object.entries(request.callbackEnv ?? {}).filter(
         ([key]) =>
@@ -379,12 +380,8 @@ export async function prepareClaudeNativeProfileLease(
     );
     const launch: WindowsProviderLaunch = {
       command: native.executable,
-      // The Worker submits the exact frozen SDK argv. Only Host selects the
-      // narrower source when the original workspace has no project/local settings.
-      args:
-        userOnly && request.permissionMode !== 'plan'
-          ? frozenArgs.map((arg) => (arg === '--setting-sources=user,project,local' ? '--setting-sources=user' : arg))
-          : frozenArgs,
+      // Launch only Host-owned argv, applying the admitted settings sources.
+      args: frozenArgs,
       cwd: working,
       env: { ...env, ...callbackEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
     };
@@ -425,7 +422,7 @@ export async function prepareClaudeNativeProfileLease(
       const id = await forkClaudeSdkHistory(profile, working, resumeNativeSessionId, signal);
       if (!id || id === resumeNativeSessionId || !nativeId.test(id)) rejected('native fork returned no new session');
       const transcript = claudeSessionTranscriptPath(profile, working, id);
-      await assertSettingsSources(signal);
+      await assertLeaseCoordinates();
       await request.assertCurrent();
       if (
         (await readGeneration()) !== generation ||
@@ -437,7 +434,7 @@ export async function prepareClaudeNativeProfileLease(
       return id;
     },
     async bindNative(id: string) {
-      await assertSettingsSources(signal);
+      await assertLeaseCoordinates();
       await request.assertCurrent();
       if (
         !launched ||

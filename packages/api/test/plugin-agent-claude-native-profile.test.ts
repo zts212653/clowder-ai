@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { link, mkdir, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -32,6 +31,7 @@ import {
 } from '../src/utils/windows-provider-host.js';
 
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
 const nativeUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
 const foreignUuid = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ef';
@@ -128,11 +128,10 @@ function grant(path: string, rule: string) {
 }
 
 async function fixture(t: TestContext, login: 'none' | 'stored' | 'user-settings' | 'mixed-settings' | 'ambient') {
-  const root = await mkdtemp(join(await realpath(tmpdir()), 'cnh-'));
+  const root = makePrivateAgentTestDirectory('cnh-');
   const cwd = join(root, 'work'),
     state = join(root, 'state'),
     profile = join(root, 'profile');
-  hardenWin32PrivateDirectoryAcl(root);
   await Promise.all([mkdir(cwd), mkdir(state), mkdir(profile)]);
   hardenWin32PrivateDirectoryAcl(profile);
   const credentials = join(profile, '.credentials.json');
@@ -186,7 +185,7 @@ async function fixture(t: TestContext, login: 'none' | 'stored' | 'user-settings
           if (plan.args.includes('auth')) {
             const sources = plan.args.find((arg) => arg.startsWith('--setting-sources='));
             const fromSettings =
-              sources === undefined ||
+              sources === '--setting-sources=user,project,local' ||
               sources === '--setting-sources=user' ||
               (login === 'mixed-settings' && sources === '--setting-sources=project,local') ||
               login === 'ambient';
@@ -207,8 +206,8 @@ async function fixture(t: TestContext, login: 'none' | 'stored' | 'user-settings
               { stdio: 'pipe', windowsHide: true, env: {} },
             );
           }
-          assert.ok(protocol, 'Private alpha.7 stream fixture is required');
-          return spawn(process.execPath, [protocol, ...plan.args], { stdio: 'pipe', windowsHide: true, env: {} });
+          const childArgs = protocol ? [protocol, ...plan.args] : ['-e', ''];
+          return spawn(process.execPath, childArgs, { stdio: 'pipe', windowsHide: true, env: {} });
         },
         async close() {
           return { verdict: 'absent' };
@@ -269,7 +268,7 @@ test(
     assert.deepEqual(
       h.requests.map((row) => row.args),
       [
-        ['auth', 'status'],
+        ['--setting-sources=user,project,local', 'auth', 'status'],
         ['--setting-sources=', 'auth', 'status'],
         ['--setting-sources=user', 'auth', 'status'],
         ['--setting-sources=project,local', 'auth', 'status'],
@@ -294,6 +293,26 @@ test(
   },
 );
 
+test(
+  'native profile starts with Host-owned arguments and verifies the session coordinate',
+  { skip: process.platform !== 'win32' || !executable, timeout: 60_000 },
+  async (t) => {
+    const h = await fixture(t, 'stored');
+    const opened = await prepareClaudeNativeProfileLease(h.options, h.fake, signal);
+    assert.ok(opened.ok);
+    await assert.rejects(opened.openProcess({ hostSessionId: 'foreign', args: [] }, signal), /outside this lease/);
+    const child = await opened.openProcess(
+      { hostSessionId: execution.invocationId, args: ['--mcp-config', 'unapproved'] },
+      signal,
+    );
+    await child.terminate();
+    assert.deepEqual(
+      h.requests.map((plan) => plan.args),
+      [['--setting-sources=user,project,local', 'auth', 'status'], claudeNativeProfileArgs(h.options)],
+    );
+  },
+);
+
 for (const login of ['mixed-settings', 'ambient'] as const) {
   test(
     'settings OAuth never admits ' + login + ' credentials as original user settings',
@@ -310,7 +329,7 @@ for (const login of ['mixed-settings', 'ambient'] as const) {
 }
 
 test(
-  'User-settings Host lease and the exact Worker preserve frozen MCP, role instructions and native ownership',
+  'User-settings Host lease preserves Host-owned MCP, role instructions and native ownership',
   {
     skip: process.platform !== 'win32' || !executable || !bundle || !protocol,
     timeout: 90_000,
@@ -328,12 +347,12 @@ test(
     await assert.rejects(
       opened.openProcess(
         {
-          hostSessionId: execution.invocationId,
-          args: [...claudeNativeProfileArgs(h.options), '--mcp-config', 'unapproved'],
+          hostSessionId: 'another-invocation',
+          args: claudeNativeProfileArgs(h.options),
         },
         signal,
       ),
-      /frozen native launch/,
+      /outside this lease/,
     );
     assert.equal(h.requests.length, 4, 'only the four metadata probes were allowed');
     const context = { signal, nativeRuntime: { openProcess: opened.openProcess } };
@@ -364,7 +383,7 @@ test(
     assert.deepEqual(
       h.requests.map((row) => row.args),
       [
-        ['auth', 'status'],
+        ['--setting-sources=user,project,local', 'auth', 'status'],
         ['--setting-sources=', 'auth', 'status'],
         ['--setting-sources=user', 'auth', 'status'],
         ['--setting-sources=project,local', 'auth', 'status'],
