@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { CollectionIndexBuilder, type CollectionRebuildResult } from './CollectionIndexBuilder.js';
 import type { CollectionManifest } from './collection-types.js';
-import { prepareCollectionVectorBinding } from './collection-vector-binding.js';
+import { captureCollectionRebuildStatus, prepareCollectionVectorBinding } from './collection-vector-binding.js';
 import {
   BUILTIN_COLLECTION_IDS,
   getExternalCollection,
@@ -102,6 +102,7 @@ export async function ensureProjectCollection(
     catalog.setStatus(collectionId, status);
     updateExternalCollection(dataDir, collectionId, { status });
   };
+  const finishRebuildStatus = captureCollectionRebuildStatus(store, manifest.status);
   store.setEmbedDeps(undefined);
   setStatus('indexing');
   let result: CollectionRebuildResult;
@@ -122,8 +123,8 @@ export async function ensureProjectCollection(
       { perDocumentSecretRejection: !BUILTIN_COLLECTION_IDS.has(manifest.id) },
     );
     result = await builder.rebuild();
-    const published = !result.blocked && prepared?.publish();
-    setStatus(result.blocked ? 'blocked' : vectorAttempted && !published ? 'stale' : 'active');
+    const published = !result.blocked && prepared?.publish() === true;
+    setStatus(finishRebuildStatus(result, { attempted: vectorAttempted, published }));
   } catch (error) {
     store.setEmbedDeps(undefined);
     setStatus('blocked');

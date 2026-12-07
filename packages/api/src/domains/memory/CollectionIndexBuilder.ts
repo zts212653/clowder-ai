@@ -167,8 +167,8 @@ export class CollectionIndexBuilder {
       };
     }
 
-    const { indexed, skipped, indexedItems } = await this.indexResults(screened.cleanResults, force);
-    await this.replaceFrontmatterSupersedesEdges(screened.cleanResults);
+    const { indexed, skipped, indexedItems, ownedResults } = await this.indexResults(screened.cleanResults, force);
+    await this.replaceFrontmatterSupersedesEdges(ownedResults);
 
     const buildResult = (): CollectionRebuildResult => ({
       indexed,
@@ -397,14 +397,28 @@ export class CollectionIndexBuilder {
     const now = new Date().toISOString();
     let indexed = 0;
     let skipped = 0;
-    const currentAnchors = new Set<string>();
     const indexedItems: EvidenceItem[] = [];
-
+    const ownedResults: ScannedEvidence[] = [];
+    const resultsByAnchor = new Map<string, ScannedEvidence[]>();
     for (const result of results) {
-      const hash = createHash('sha256').update(result.rawContent).digest('hex');
-      const anchor = result.item.anchor;
-      currentAnchors.add(anchor);
+      const candidates = resultsByAnchor.get(result.item.anchor);
+      if (candidates) candidates.push(result);
+      else resultsByAnchor.set(result.item.anchor, [result]);
+    }
+
+    for (const [anchor, candidates] of resultsByAnchor) {
       const existing = await this.store.getByAnchor(anchor);
+      // Keep the current owner whenever it is still eligible. A new owner must
+      // be selected consistently even when filesystem traversal order changes.
+      const currentOwner =
+        existing && candidates.find(({ item }) => isSameCollectionSourcePath(existing.sourcePath, item.sourcePath));
+      const result =
+        currentOwner ??
+        candidates.reduce((first, next) =>
+          (next.item.sourcePath ?? '') < (first.item.sourcePath ?? '') ? next : first,
+        );
+      ownedResults.push(result);
+      const hash = createHash('sha256').update(result.rawContent).digest('hex');
 
       if (this.canSkipUnchangedItem(existing, result.item.sourcePath, hash, force)) {
         skipped++;
@@ -423,8 +437,8 @@ export class CollectionIndexBuilder {
       indexed++;
     }
 
-    await this.cleanStale(currentAnchors);
-    return { indexed, skipped, indexedItems };
+    await this.cleanStale(new Set(resultsByAnchor.keys()));
+    return { indexed, skipped, indexedItems, ownedResults };
   }
 
   private async purgeCollection(): Promise<void> {

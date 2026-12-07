@@ -149,7 +149,8 @@ export class FlatScanner implements RepoScanner {
 
   private isExcluded(relPath: string): boolean {
     if (!this.exclude?.length) return false;
-    return this.exclude.some((pattern) => matchGlob(pattern, relPath));
+    const globPath = relPath.replaceAll(sep, '/');
+    return this.exclude.some((pattern) => matchGlob(pattern, globPath));
   }
 }
 
