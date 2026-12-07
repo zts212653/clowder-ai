@@ -107,7 +107,7 @@ console.log(JSON.stringify({ models: [
   assert.equal(await modelCatalog.modelCatalogGeneration('codex'), undefined);
 });
 
-test('the same catalog archive installed from a local file has no native catalog grant', async (t) => {
+test('the same catalog archive installed from a local file fails closed without native grants', async (t) => {
   const { manager, runtime, registry, entry } = await codexFixture(t);
   const { pluginId } = codexAdapter;
   const archive = fileURLToPath(
@@ -115,10 +115,13 @@ test('the same catalog archive installed from a local file has no native catalog
   );
   await manager.install({ source: { kind: 'local-archive', path: archive }, expectedDigest: entry.packageDigest });
   const { plugin } = await manager.get(pluginId);
-  await manager.setEnabled(pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
+  await assert.rejects(manager.setEnabled(pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision }), {
+    code: 'RUNTIME_START_FAILED',
+  });
   const authority = await runtime.inventoryStore.readCurrentAuthority(pluginId);
   assert.equal(authority.instance.packageDigest, entry.packageDigest);
   assert.equal(authority.packageRecord.provenance.kind, 'local-archive');
+  assert.equal(authority.instance.runtimeState, 'stopped');
   assert.equal(registry.has(codexAdapter), false);
   assert.equal(await runtime.agentAdaptersV2.catalogGeneration(codexAdapter), undefined);
 });

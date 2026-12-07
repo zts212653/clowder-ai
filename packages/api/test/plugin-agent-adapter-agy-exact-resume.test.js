@@ -17,6 +17,12 @@ function fixture(ref, originalAvailable = false, grant = () => ({}), localArchiv
     grant,
     localArchive,
     async invoke(_instance, action, input) {
+      if (ref === dsh && action === 'describe') {
+        return {
+          title: 'DeepSeek Harness',
+          input: { readReceipt: true, completionReceipt: true, inspect: true },
+        };
+      }
       assert.equal(action, 'openSession');
       attempts.push(input.resume);
       if (input.resume && !originalAvailable)
