@@ -7,13 +7,15 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { validateManifest } from '@clowder-ai/plugin-contract';
 import { parse } from 'yaml';
 
-import { bundledBuildFixture as fixture } from './helpers/bundled-plugin-build-fixture.js';
+import {
+  BUNDLED_FIXTURE_CATALOG_ID,
+  BUNDLED_FIXTURE_ICON,
+  BUNDLED_FIXTURE_ICON_BYTES,
+  bundledBuildFixture as fixture,
+} from './helpers/bundled-plugin-build-fixture.js';
 
-const frozenSha256 = '4c31b455e4243bf93d7d8d6edddd28a68f62144fa6ecfae75870545847bef0c9';
-
-function archiveManifest(archive, prebuilt = false) {
+function archiveEntry(archive, target) {
   const tar = gunzipSync(archive);
-  const target = prebuilt ? 'package/plugin.yaml' : 'package/manifest.json';
   for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0; ) {
     const name = tar
       .subarray(offset, offset + 100)
@@ -21,26 +23,46 @@ function archiveManifest(archive, prebuilt = false) {
       .split('\0')[0];
     const length = Number.parseInt(tar.subarray(offset + 124, offset + 136).toString(), 8);
     assert.ok(Number.isSafeInteger(length) && length >= 0 && offset + 512 + length <= tar.length);
-    if (name === target) {
-      const text = tar.subarray(offset + 512, offset + 512 + length).toString();
-      return prebuilt ? parse(text) : JSON.parse(text);
-    }
+    if (name === target) return Buffer.from(tar.subarray(offset + 512, offset + 512 + length));
     offset += 512 + Math.ceil(length / 512) * 512;
   }
   assert.fail(`archive must contain ${target}`);
 }
 
-for (const fromSource of [false, true]) {
-  test(`native build preserves the frozen Dot release bytes (source=${fromSource})`, async (t) => {
-    const f = await fixture(t, undefined, fromSource, { prebuilt: true });
-    const original = await readFile(f.sourceArchivePath);
-    const inputManifest = JSON.parse(await readFile(f.manifestPath, 'utf8'));
-    assert.equal(createHash('sha256').update(original).digest('hex'), frozenSha256);
+function archiveManifest(archive, prebuilt = false) {
+  const text = archiveEntry(archive, prebuilt ? 'package/plugin.yaml' : 'package/manifest.json').toString();
+  return prebuilt ? parse(text) : JSON.parse(text);
+}
+
+// The Host registers no bundled archive of its own, so this isolated fixture is the
+// positive check that a built bundle still serves the icon its manifest declares.
+for (const prebuilt of [true, false]) {
+  test(`built bundled index serves the declared icon bytes from its archive (prebuilt=${prebuilt})`, async (t) => {
+    const f = await fixture(t, undefined, false, { prebuilt });
     const built = f.build();
     assert.equal(built.status, 0, built.stderr);
     const index = JSON.parse(await readFile(join(f.pluginRoot, 'bundled-packages/index.json'), 'utf8'));
-    const record = index['chatgpt-dot'];
-    assert.equal(record.archiveUrl, `builtin://chatgpt-dot/${f.version}`);
+    const record = index[f.catalogId];
+    assert.ok(record, 'the built index registers the fixture bundle');
+    const archive = await readFile(join(f.pluginRoot, 'bundled-packages', record.archivePath));
+    const projected = JSON.parse(
+      await readFile(join(f.pluginRoot, `bundled-packages/${f.catalogId}/${f.version}/manifest.json`), 'utf8'),
+    );
+    assert.equal(projected.icon.src, `assets/${BUNDLED_FIXTURE_ICON}`);
+    assert.deepEqual(archiveEntry(archive, `package/${projected.icon.src}`), BUNDLED_FIXTURE_ICON_BYTES);
+  });
+}
+
+for (const fromSource of [false, true]) {
+  test(`native build preserves the frozen prebuilt release bytes (source=${fromSource})`, async (t) => {
+    const f = await fixture(t, undefined, fromSource, { prebuilt: true });
+    const original = await readFile(f.sourceArchivePath);
+    const inputManifest = JSON.parse(await readFile(f.manifestPath, 'utf8'));
+    const built = f.build();
+    assert.equal(built.status, 0, built.stderr);
+    const index = JSON.parse(await readFile(join(f.pluginRoot, 'bundled-packages/index.json'), 'utf8'));
+    const record = index[f.catalogId];
+    assert.equal(record.archiveUrl, `builtin://${f.catalogId}/${f.version}`);
     assert.equal(record.packageDigest, `sha512-${createHash('sha512').update(original).digest('base64')}`);
     assert.deepEqual(await readFile(join(f.pluginRoot, 'bundled-packages', record.archivePath)), original);
     const manifest = archiveManifest(original, true);
@@ -50,7 +72,9 @@ for (const fromSource of [false, true]) {
     // The Host projection deliberately drops retired manifest fields; the frozen
     // archive retains its original bytes and is never rebuilt from that projection.
     assert.deepEqual(
-      JSON.parse(await readFile(join(f.pluginRoot, `bundled-packages/chatgpt-dot/${f.version}/manifest.json`), 'utf8')),
+      JSON.parse(
+        await readFile(join(f.pluginRoot, `bundled-packages/${f.catalogId}/${f.version}/manifest.json`), 'utf8'),
+      ),
       validated.manifest,
     );
     assert.equal(f.build('--check').status, 0);
@@ -88,7 +112,7 @@ test('frozen build runs the production archive preflight on the exact release by
   assert.match(built.stderr, /unsafe member path/);
 });
 
-for (const ancestor of ['package.tgz', 'version', 'chatgpt-dot', 'bundled-packages']) {
+for (const ancestor of ['package.tgz', 'version', 'catalog', 'bundled-packages']) {
   test(`frozen build refuses a source link/junction: ${ancestor}`, async (t) => {
     const f = await fixture(t, undefined, false, { prebuilt: true });
     const linked =
@@ -96,7 +120,7 @@ for (const ancestor of ['package.tgz', 'version', 'chatgpt-dot', 'bundled-packag
         ? f.sourceArchivePath
         : ancestor === 'version'
           ? dirname(f.sourceArchivePath)
-          : ancestor === 'chatgpt-dot'
+          : ancestor === 'catalog'
             ? dirname(dirname(f.sourceArchivePath))
             : join(f.root, 'src/domains/plugin/bundled-packages');
     // The target stays inside the fixture root: containment alone must not admit links.
@@ -120,16 +144,18 @@ for (const description of ['Fixture team: home', 'Fixture team: public']) {
     const built = f.build();
     assert.equal(built.status, 0, built.stderr);
     const index = JSON.parse(await readFile(join(f.pluginRoot, 'bundled-packages/index.json'), 'utf8'));
-    const record = index['chatgpt-dot'];
-    assert.equal(record.pluginId, 'official.chatgpt-dot');
-    assert.equal(record.archiveUrl, `builtin://chatgpt-dot/${f.version}`);
+    const record = index[f.catalogId];
+    assert.equal(record.pluginId, f.pluginId);
+    assert.equal(record.archiveUrl, `builtin://${f.catalogId}/${f.version}`);
     const archive = await readFile(join(f.pluginRoot, 'bundled-packages', record.archivePath));
     assert.equal(record.packageDigest, `sha512-${createHash('sha512').update(archive).digest('base64')}`);
     // Parse the actual canonical TAR entry instead of matching arbitrary compressed text.
     const manifest = archiveManifest(archive);
     assert.equal(manifest.description, description);
     assert.deepEqual(
-      JSON.parse(await readFile(join(f.pluginRoot, `bundled-packages/chatgpt-dot/${f.version}/manifest.json`), 'utf8')),
+      JSON.parse(
+        await readFile(join(f.pluginRoot, `bundled-packages/${f.catalogId}/${f.version}/manifest.json`), 'utf8'),
+      ),
       manifest,
     );
     assert.deepEqual(
@@ -147,7 +173,7 @@ for (const description of ['Fixture team: home', 'Fixture team: public']) {
 
 test('native build refuses a symlink source icon', async (t) => {
   const f = await fixture(t, 'Fixture team');
-  const icon = join(f.assets, 'chatgpt-cloud.svg');
+  const icon = f.iconPath;
   const original = join(f.root, 'external-icon.svg');
   await cp(icon, original);
   await rm(icon);
@@ -165,7 +191,7 @@ test('native build refuses a symlink source icon', async (t) => {
   assert.match(built.stderr, /bundled source.*(?:regular file|link|inside)/);
 });
 
-for (const ancestor of ['bundled-packages', 'bundled-packages/chatgpt-dot', 'version', 'assets']) {
+for (const ancestor of ['bundled-packages', `bundled-packages/${BUNDLED_FIXTURE_CATALOG_ID}`, 'version', 'assets']) {
   test(`native build refuses a source ancestor directory link/junction: ${ancestor}`, async (t) => {
     const f = await fixture(t, 'Fixture team');
     const linked =

@@ -32,18 +32,19 @@ test('Tripo discovery consumes exact plugin-repository release metadata', async 
   assert.equal(entry.packageDigest, fixture.plugins[0].versions[0].artifact.integrity);
 });
 
-test('catalog absence cannot manufacture a bundled Tripo release or hide the remaining Host bundle', async () => {
+test('catalog absence cannot manufacture a bundled release for a plugin the Host no longer ships', async () => {
   const catalog = createHostOfficialPluginCatalog(async () => ({ schemaVersion: '1', plugins: [] }));
   const snapshot = await catalog.snapshot();
-  assert.equal(
-    snapshot.entries.some((candidate) => candidate.pluginId === 'official.tripo-studio'),
-    false,
-  );
-  assert.equal(
-    snapshot.entries.some((candidate) => candidate.pluginId === 'official.collective-connector'),
-    false,
-  );
-  for (const id of ['official.chatgpt-dot']) {
-    assert.ok(snapshot.entries.some((candidate) => candidate.pluginId === id));
+  // Tripo and Collective moved to the plugin repository; ChatGPT dot was retired on 2026-12-06.
+  for (const id of ['official.tripo-studio', 'official.collective-connector', 'official.chatgpt-dot']) {
+    assert.equal(
+      snapshot.entries.some((candidate) => candidate.pluginId === id),
+      false,
+      id,
+    );
   }
+  assert.equal(
+    snapshot.entries.some((candidate) => candidate.distribution === 'bundled'),
+    false,
+  );
 });

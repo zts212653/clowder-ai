@@ -1,6 +1,13 @@
-import { validateManifest } from '@clowder-ai/plugin-contract';
+import { type PluginManifest, validateManifest } from '@clowder-ai/plugin-contract';
 import bundledAgentInputs from './bundled-agent-archive-inputs.json' with { type: 'json' };
-import { CHATGPT_DOT_PLUGIN_MANIFEST } from './chatgpt-dot-manifest.js';
+
+export interface BundledPluginDefinition {
+  readonly catalogId: string;
+  readonly manifest: PluginManifest;
+  readonly agentProvider?: unknown;
+  readonly files?: readonly string[];
+  readonly prebuilt?: { readonly sha256: string };
+}
 
 interface BundledAgentArchiveInput {
   readonly pluginId: string;
@@ -45,11 +52,4 @@ export const BUNDLED_AGENT_BINDINGS = BUNDLED_AGENT_DEFINITIONS.map(({ manifest,
 }));
 
 /** A distribution selects packages here; generic admission never selects client names. */
-export const BUNDLED_PLUGIN_DEFINITIONS = [
-  ...BUNDLED_AGENT_DEFINITIONS,
-  {
-    catalogId: 'chatgpt-dot',
-    manifest: CHATGPT_DOT_PLUGIN_MANIFEST,
-    prebuilt: { sha256: '4c31b455e4243bf93d7d8d6edddd28a68f62144fa6ecfae75870545847bef0c9' },
-  },
-];
+export const BUNDLED_PLUGIN_DEFINITIONS: readonly BundledPluginDefinition[] = BUNDLED_AGENT_DEFINITIONS;

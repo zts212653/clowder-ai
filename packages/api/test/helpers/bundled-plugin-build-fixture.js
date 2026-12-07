@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { stringify } from 'yaml';
+import { tarArchive } from '../../scripts/bundled-plugin-artifacts.mjs';
 
 const api = process.env.CAT_CAFE_TEST_API_BUILD_ROOT ?? resolve(import.meta.dirname, '../..');
 
@@ -29,7 +32,47 @@ export async function copyBundledBuildDependencies(root, fromSource = false) {
   );
 }
 
-export async function bundledBuildFixture(t, description, fromSource = false, { prebuilt = false } = {}) {
+/** Synthetic bundled plugin: Host ships no bundled package of its own, so the generic producer is exercised here. */
+export const BUNDLED_FIXTURE_CATALOG_ID = 'bundled-fixture';
+export const BUNDLED_FIXTURE_PLUGIN_ID = 'fixture.bundled-build';
+export const BUNDLED_FIXTURE_ICON = 'fixture.svg';
+const FIXTURE_VERSION = '1.0.0';
+const FIXTURE_ENTRYPOINT = 'dist/plugin-entrypoint.js';
+export const BUNDLED_FIXTURE_ICON_BYTES = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+
+function fixtureManifest(description) {
+  // Already in validateManifest's normalized form, so input, archive and projection compare equal.
+  return {
+    pluginId: BUNDLED_FIXTURE_PLUGIN_ID,
+    version: FIXTURE_VERSION,
+    contractVersion: '0.3.3-candidate.1',
+    name: 'Bundled build fixture',
+    description,
+    icon: { type: 'svg', src: `assets/${BUNDLED_FIXTURE_ICON}` },
+    features: [{ id: 'fixture', name: 'Fixture', resources: [] }],
+    runtime: { transport: 'builtin', entrypoint: FIXTURE_ENTRYPOINT },
+  };
+}
+
+function definitionsSource(selection) {
+  return `import { BUNDLED_FIXTURE_MANIFEST } from './bundled-fixture-manifest.js';
+
+export const BUNDLED_PLUGIN_DEFINITIONS = [
+  {
+    catalogId: '${BUNDLED_FIXTURE_CATALOG_ID}',
+    manifest: BUNDLED_FIXTURE_MANIFEST,
+    ${selection}
+  },
+];
+`;
+}
+
+export async function bundledBuildFixture(
+  t,
+  description = 'Bundled build fixture',
+  fromSource = false,
+  { prebuilt = false } = {},
+) {
   const workspace = await mkdtemp(join(tmpdir(), 'bundled-build-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   // Preserve the native script's packages/api -> workspace dependency layout.
@@ -49,27 +92,25 @@ export async function bundledBuildFixture(t, description, fromSource = false, { 
   );
   await writeFile(join(root, 'package.json'), '{"type":"module"}\n');
   await copyBundledBuildDependencies(root, fromSource);
-  const producer = await readFile(
-    join(
-      api,
-      fromSource ? 'src/domains/plugin/chatgpt-dot-manifest.ts' : 'dist/domains/plugin/chatgpt-dot-manifest.js',
-    ),
-    'utf8',
+  const version = FIXTURE_VERSION;
+  const manifest = fixtureManifest(description);
+  const manifestImport = `bundled-packages/${BUNDLED_FIXTURE_CATALOG_ID}/${version}/manifest.json`;
+  const moduleRoot = fromSource ? join(root, 'src/domains/plugin') : pluginRoot;
+  const extension = fromSource ? 'ts' : 'js';
+  const producerPath = join(moduleRoot, `bundled-fixture-manifest.${extension}`);
+  await mkdir(moduleRoot, { recursive: true });
+  await writeFile(
+    producerPath,
+    `import { validateManifest } from '@clowder-ai/plugin-contract';
+import manifestJson from './${manifestImport}' with { type: 'json' };
+
+const validated = validateManifest(manifestJson);
+if (!validated.valid) throw new TypeError('Bundled fixture manifest is invalid');
+export const BUNDLED_FIXTURE_MANIFEST = validated.manifest;
+`,
   );
-  const manifestImport = producer.match(/'\.\/(bundled-packages\/chatgpt-dot\/([^/]+)\/manifest\.json)'/);
-  assert.ok(manifestImport, 'producer must select its bundled JSON manifest');
-  const version = manifestImport[2];
-  const manifest = JSON.parse(await readFile(join(api, 'src/domains/plugin', manifestImport[1]), 'utf8'));
-  assert.equal(manifest.version, version);
-  if (!prebuilt) manifest.description = description;
-  const producerPath = fromSource
-    ? join(root, 'src/domains/plugin/chatgpt-dot-manifest.ts')
-    : join(pluginRoot, 'chatgpt-dot-manifest.js');
-  await mkdir(dirname(producerPath), { recursive: true });
-  await writeFile(producerPath, producer);
-  const externalRuntimeRoot = fromSource
-    ? join(root, 'src/domains/plugin/external-runtime')
-    : join(pluginRoot, 'external-runtime');
+  const definitionsPath = join(moduleRoot, `bundled-plugin-definitions.${extension}`);
+  const externalRuntimeRoot = join(moduleRoot, 'external-runtime');
   await mkdir(externalRuntimeRoot, { recursive: true });
   for (const file of fromSource ? ['archive-preflight.ts', 'types.ts'] : ['archive-preflight.js', 'types.js']) {
     await cp(
@@ -77,44 +118,32 @@ export async function bundledBuildFixture(t, description, fromSource = false, { 
       join(externalRuntimeRoot, file),
     );
   }
-  const manifestPath = join(dirname(producerPath), manifestImport[1]);
-  const sourcePackage = join(root, 'src/domains/plugin/bundled-packages/chatgpt-dot', version);
+  const manifestPath = join(dirname(producerPath), manifestImport);
+  const sourcePackage = join(root, 'src/domains/plugin/bundled-packages', BUNDLED_FIXTURE_CATALOG_ID, version);
   await mkdir(sourcePackage, { recursive: true });
   await mkdir(dirname(manifestPath), { recursive: true });
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   await writeFile(join(sourcePackage, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const assets = join(sourcePackage, 'assets');
-  await mkdir(dirname(assets), { recursive: true });
+  const writeDefinitions = (selection) => writeFile(definitionsPath, definitionsSource(selection));
   if (prebuilt) {
-    await cp(join(api, 'src/domains/plugin', manifestImport[1], '../package.tgz'), join(sourcePackage, 'package.tgz'));
+    // A frozen release: plugin.yaml, its declared icon and its entrypoint, admitted only by its exact SHA256.
+    const archive = gzipSync(
+      tarArchive([
+        { name: 'package/plugin.yaml', bytes: Buffer.from(stringify(manifest)) },
+        { name: `package/assets/${BUNDLED_FIXTURE_ICON}`, bytes: BUNDLED_FIXTURE_ICON_BYTES },
+        { name: `package/${FIXTURE_ENTRYPOINT}`, bytes: Buffer.from('export const fixture = true;\n') },
+      ]),
+    );
+    await writeFile(join(sourcePackage, 'package.tgz'), archive);
+    await writeDefinitions(`prebuilt: { sha256: '${createHash('sha256').update(archive).digest('hex')}' },`);
   } else {
-    // Exercise the generic source builder without repacking or changing the frozen
-    // production archive. Only this temporary copy disables the prebuilt definition.
-    const scriptPath = join(
-      root,
-      fromSource ? 'src' : 'dist',
-      'domains/plugin',
-      `bundled-plugin-definitions.${fromSource ? 'ts' : 'js'}`,
-    );
-    const script = await readFile(scriptPath, 'utf8');
-    const prebuiltDefinition = /\s*prebuilt: \{ sha256: '[a-f0-9]{64}' \},\r?\n/gm;
-    assert.equal([...script.matchAll(prebuiltDefinition)].length, 1);
-    await writeFile(
-      scriptPath,
-      script.replace(
-        prebuiltDefinition,
-        `
-    files: ${JSON.stringify(['assets/chatgpt-cloud.svg', manifest.runtime.entrypoint])},
-`,
-      ),
-    );
+    await writeDefinitions(`files: ${JSON.stringify([`assets/${BUNDLED_FIXTURE_ICON}`, FIXTURE_ENTRYPOINT])},`);
     await mkdir(assets);
-    await writeFile(join(assets, 'chatgpt-cloud.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
-    if (manifest.runtime?.entrypoint) {
-      const entrypoint = join(sourcePackage, manifest.runtime.entrypoint);
-      await mkdir(dirname(entrypoint), { recursive: true });
-      await writeFile(entrypoint, 'export const fixture = true;\n');
-    }
+    await writeFile(join(assets, BUNDLED_FIXTURE_ICON), BUNDLED_FIXTURE_ICON_BYTES);
+    const entrypoint = join(sourcePackage, FIXTURE_ENTRYPOINT);
+    await mkdir(dirname(entrypoint), { recursive: true });
+    await writeFile(entrypoint, 'export const fixture = true;\n');
   }
   return {
     root,
@@ -123,23 +152,14 @@ export async function bundledBuildFixture(t, description, fromSource = false, { 
     producerPath,
     manifestPath,
     version,
+    catalogId: BUNDLED_FIXTURE_CATALOG_ID,
+    pluginId: BUNDLED_FIXTURE_PLUGIN_ID,
+    iconPath: join(assets, BUNDLED_FIXTURE_ICON),
     sourceArchivePath: join(sourcePackage, 'package.tgz'),
     replacePrebuiltArchive: async (bytes) => {
       assert.equal(prebuilt, true, 'only a prebuilt fixture has a frozen archive');
       await writeFile(join(sourcePackage, 'package.tgz'), bytes);
-      const scriptPath = join(
-        root,
-        fromSource ? 'src' : 'dist',
-        'domains/plugin',
-        `bundled-plugin-definitions.${fromSource ? 'ts' : 'js'}`,
-      );
-      const script = await readFile(scriptPath, 'utf8');
-      const expectedSha = /prebuilt: \{ sha256: '[a-f0-9]{64}' \}/g;
-      assert.equal([...script.matchAll(expectedSha)].length, 1);
-      await writeFile(
-        scriptPath,
-        script.replace(expectedSha, `prebuilt: { sha256: '${createHash('sha256').update(bytes).digest('hex')}' }`),
-      );
+      await writeDefinitions(`prebuilt: { sha256: '${createHash('sha256').update(bytes).digest('hex')}' },`);
     },
     build: (...args) =>
       spawnSync(

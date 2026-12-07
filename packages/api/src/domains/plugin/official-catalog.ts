@@ -4,7 +4,6 @@ import type { PluginDescription, PluginIconSpec } from '@cat-cafe/shared';
 import type { PluginManifest } from '@clowder-ai/plugin-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from './bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
-import { CHATGPT_DOT_PLUGIN_MANIFEST } from './chatgpt-dot-manifest.js';
 
 import { PUBLISHED_COMPANION_V2 } from './desktop-window-runtime/published-companion-v2.js';
 
@@ -76,24 +75,10 @@ export function bundledManifestDigest(manifest: PluginManifest): string {
   return `sha512-${createHash('sha512').update(JSON.stringify(manifest)).digest('base64')}`;
 }
 
-export const OFFICIAL_BUNDLED_MANIFESTS: readonly PluginManifest[] = [
-  CHATGPT_DOT_PLUGIN_MANIFEST,
-  ...BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest),
-];
+export const OFFICIAL_BUNDLED_MANIFESTS: readonly PluginManifest[] = BUNDLED_AGENT_DEFINITIONS.map(
+  ({ manifest }) => manifest,
+);
 export const OFFICIAL_PLUGIN_POLICIES = [
-  {
-    catalogId: 'chatgpt-dot',
-    packageName: '@clowder-ai/chatgpt-dot',
-    pluginId: CHATGPT_DOT_PLUGIN_MANIFEST.pluginId,
-    distribution: 'bundled',
-    bundledFormat: 'archive',
-    releaseTag: 'next',
-    bootstrapRelease: {
-      version: CHATGPT_DOT_PLUGIN_MANIFEST.version,
-      archiveUrl: BUNDLED_PACKAGE_ARCHIVES['chatgpt-dot'].archiveUrl,
-      packageDigest: BUNDLED_PACKAGE_ARCHIVES['chatgpt-dot'].packageDigest,
-    },
-  },
   ...BUNDLED_AGENT_DEFINITIONS.map(({ catalogId, manifest, producer }) => {
     const archive = BUNDLED_PACKAGE_ARCHIVES[catalogId];
     return {
