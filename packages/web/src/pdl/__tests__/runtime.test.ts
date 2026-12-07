@@ -6597,7 +6597,7 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('renders real source controls and reuses chat messages for the workbench replay player', async () => {
+  it.each(['sys:1', 'pkg:v2'])('renders partial replay, retry and existing player controls in %s', async (theme) => {
     const state = { sigView: 'sources', sigSel: {}, teamSub: null };
     const replayData = fixtureData();
     const replayEvents = replayData.messages.map((message, index) => ({
@@ -6648,13 +6648,18 @@ describe('unmodified runtime and project chat bindings', () => {
           },
         },
       },
-      undefined,
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) =>
+          path === '/api/config/console-themes' ? { themes: { active: theme, customs: [] } } : get(path, params);
+      },
       {},
       {
         replay: {
           thread: replayData.threadId,
           source: 'thread',
           load: '',
+          partial: true,
           events: replayEvents,
           engine: {
             state: 'idle',
@@ -6681,19 +6686,24 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       const host = w.document.createElement('div');
       w.document.body.append(host);
-      host.innerHTML = runInContext("pdlView('cafe.ws.signals')", dom.getInternalVMContext());
-      expect(host.textContent).toContain('Owner research feed');
-      expect(host.textContent).toContain(w.eval("tc('signals.fetchSummary',2,3,1)"));
-      expect(host.textContent).toContain('Owner fetch error');
-      host.querySelector('[data-entity="src"]').click();
-      await vi.waitFor(() =>
-        expect(action).toHaveBeenCalledWith('signalSourceStatus', { id: 'source-owner', enabled: false }, undefined),
-      );
+      if (theme === 'sys:1') {
+        host.innerHTML = runInContext("pdlView('cafe.ws.signals')", dom.getInternalVMContext());
+        expect(host.textContent).toContain('Owner research feed');
+        expect(host.textContent).toContain(w.eval("tc('signals.fetchSummary',2,3,1)"));
+        expect(host.textContent).toContain('Owner fetch error');
+        host.querySelector('[data-entity="src"]').click();
+        await vi.waitFor(() =>
+          expect(action).toHaveBeenCalledWith('signalSourceStatus', { id: 'source-owner', enabled: false }, undefined),
+        );
+      }
       host.innerHTML = runInContext("pdlView('ws.replay')", dom.getInternalVMContext());
+      expect(host.textContent).toContain(w.eval("tc('wsReplay.partial')"));
+      const retry = host.querySelector('[data-act="refresh"][data-k="replay"]');
+      expect(retry).not.toBeNull();
+      retry.click();
+      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('refresh', { k: 'replay' }, undefined));
       expect(
-        [...host.querySelectorAll('[data-stream="theater"] > .cafe-m[data-mid]')].map(
-          (e: HTMLElement) => e.dataset.mid,
-        ),
+        [...host.querySelectorAll('[data-stream="theater"] > [data-mid]')].map((e: HTMLElement) => e.dataset.mid),
       ).toEqual(data.messages.map((m) => m.id));
       host.querySelector('[data-act="rpPlay"]').click();
       await vi.waitFor(() => expect(action).toHaveBeenCalledWith('rpPlay', {}, undefined));
@@ -6703,9 +6713,7 @@ describe('unmodified runtime and project chat bindings', () => {
       const theater = w.document.querySelector('[data-pop="theater"]');
       expect(theater.textContent).toContain('Owner replay');
       expect(
-        [...theater.querySelectorAll('[data-stream="theater"] > .cafe-m[data-mid]')].map(
-          (m: HTMLElement) => m.dataset.mid,
-        ),
+        [...theater.querySelectorAll('[data-stream="theater"] > [data-mid]')].map((m: HTMLElement) => m.dataset.mid),
       ).toEqual(data.messages.map((m) => m.id));
       expect(w.eval('POPUPS.theater')).toBeUndefined();
       theater.querySelector('[data-act="close"]').click();

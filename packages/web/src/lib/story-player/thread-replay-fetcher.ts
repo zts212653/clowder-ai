@@ -17,6 +17,14 @@ import type { RawTranscriptEvent } from './types';
 // Re-export for convenience
 export { mergeSessionEvents } from './merge-session-events';
 
+export interface ThreadReplayEvents {
+  events: RawTranscriptEvent[];
+  /** Some optional transcript detail could not be loaded. */
+  partial: boolean;
+}
+
+type TranscriptSourcePlaceholder = { eventNo: number; oversized: true };
+
 // ---------------------------------------------------------------------------
 // API interaction (integration layer)
 // ---------------------------------------------------------------------------
@@ -39,31 +47,41 @@ async function fetchThreadSessionIds(threadId: string): Promise<string[]> {
 /**
  * Fetch all events for a single session (handles pagination).
  */
-async function fetchSessionEvents(sessionId: string): Promise<RawTranscriptEvent[]> {
+async function fetchSessionEvents(sessionId: string): Promise<ThreadReplayEvents> {
   const all: RawTranscriptEvent[] = [];
+  let partial = false;
   let cursorEventNo: number | undefined;
 
-  // eslint-disable-next-line no-constant-condition
-  while (true) {
-    const params = new URLSearchParams({ view: 'raw', limit: '200' });
-    if (cursorEventNo != null) params.set('cursor', String(cursorEventNo));
+  try {
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      const params = new URLSearchParams({ view: 'raw', limit: '200' });
+      if (cursorEventNo != null) params.set('cursor', String(cursorEventNo));
 
-    const res = await apiFetch(`/api/sessions/${sessionId}/events?${params.toString()}`);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch session ${sessionId} events: ${res.status}`);
+      const res = await apiFetch(`/api/sessions/${sessionId}/events?${params.toString()}`);
+      if (!res.ok) {
+        throw new Error(`Failed to fetch session ${sessionId} events: ${res.status}`);
+      }
+
+      const data = (await res.json()) as {
+        events: Array<RawTranscriptEvent | TranscriptSourcePlaceholder>;
+        nextCursor?: { eventNo: number };
+      };
+
+      for (const event of data.events) {
+        if ('oversized' in event) partial = true;
+        else all.push(event);
+      }
+      if (!data.nextCursor) break;
+      cursorEventNo = data.nextCursor.eventNo;
     }
-
-    const data = (await res.json()) as {
-      events: RawTranscriptEvent[];
-      nextCursor?: { eventNo: number };
-    };
-
-    all.push(...data.events);
-    if (!data.nextCursor) break;
-    cursorEventNo = data.nextCursor.eventNo;
+  } catch {
+    // Retain any readable pages from this session; the Hub conversation is
+    // fetched independently and still fails hard if its source is unavailable.
+    partial = true;
   }
 
-  return all;
+  return { events: all, partial };
 }
 
 /**
@@ -109,20 +127,23 @@ async function fetchThreadMessages(threadId: string): Promise<ChatMessage[]> {
 // ---------------------------------------------------------------------------
 
 /**
- * Fetch all events for a thread (all sealed sessions, merged by timestamp).
- *
- * Flow:
- * 1. GET /api/threads/:threadId/sessions → list sealed sessions
- * 2. For each sealed session: paginate all events
- * 3. Merge + sort by timestamp + re-index eventNo
+ * Fetch canonical Hub messages plus available sealed-session detail. Optional
+ * source failures are explicit partial results; message-history failures reject.
  */
-export async function fetchThreadReplayEvents(threadId: string): Promise<RawTranscriptEvent[]> {
-  const sessionIds = await fetchThreadSessionIds(threadId);
-
+export async function fetchThreadReplayEvents(threadId: string): Promise<ThreadReplayEvents> {
   const [messages, sessionEventSets] = await Promise.all([
     fetchThreadMessages(threadId),
-    sessionIds.length > 0 ? Promise.all(sessionIds.map(fetchSessionEvents)) : Promise.resolve([]),
+    fetchThreadSessionIds(threadId)
+      .then((ids) => Promise.all(ids.map(fetchSessionEvents)))
+      .catch((): ThreadReplayEvents[] => [{ events: [], partial: true }]),
   ]);
 
-  return mergeHubMessagesWithTranscriptSupplements(messages, mergeSessionEvents(sessionEventSets), threadId);
+  return {
+    events: mergeHubMessagesWithTranscriptSupplements(
+      messages,
+      mergeSessionEvents(sessionEventSets.map((set) => set.events)),
+      threadId,
+    ),
+    partial: sessionEventSets.some((set) => set.partial),
+  };
 }
