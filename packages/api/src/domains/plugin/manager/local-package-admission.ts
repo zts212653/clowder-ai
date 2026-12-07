@@ -22,6 +22,7 @@ import {
 } from '../host-inventory/types.js';
 import {
   isAdmittedMemoryPackage,
+  MEMORY_PACKAGE_NAME,
   MEMORY_PLUGIN_ID,
   type MemoryPluginHost,
 } from '../host-surface/memory/memory-plugin-host.js';
@@ -88,6 +89,7 @@ export type LocalPluginPackageAdmissionErrorCode =
   | 'INVALID_PACKAGE_SCHEMA'
   | 'INVENTORY_REJECTED'
   | 'DATA_DIRECTORY_IN_USE'
+  | 'UNVERIFIED_MEMORY_PREDECESSOR'
   | 'QUARANTINE_UNAVAILABLE';
 
 const retainedMemoryPredecessors = new Map([
@@ -105,7 +107,16 @@ const retainedMemoryPredecessors = new Map([
   ['0.1.0-candidate.37', '0.1.0-candidate.36'],
   ['0.1.0-candidate.41', '0.1.0-candidate.37'],
   ['0.1.0-candidate.42', '0.1.0-candidate.41'],
+  ['0.1.0-candidate.43', '0.1.0-candidate.42'],
+  ['0.1.0-candidate.44', '0.1.0-candidate.43'],
 ]);
+
+// Immutable npm first publication of @clowder-ai/memory-plugin; usable only as an admitted successor's predecessor.
+const publishedMemoryPredecessor = {
+  version: '0.1.0-candidate.43',
+  integrity: 'sha512-PkXWNew1nef8hkOhQxq5Ycbuufbr/3cpjtXaAZS4LkGE8SawQvff+P8wcrphVIM+1Zvm82GRQhLE4nXNTs3D7A==',
+  sha256: '221e78b962d4ab6f7aa0b94053639e6958431f20bc15401b42799e2ad07bd3c7',
+};
 
 export class LocalPluginPackageAdmissionError extends Error {
   constructor(
@@ -118,6 +129,13 @@ export class LocalPluginPackageAdmissionError extends Error {
   }
 }
 
+function unverifiedMemoryPredecessor(): LocalPluginPackageAdmissionError {
+  return new LocalPluginPackageAdmissionError(
+    'UNVERIFIED_MEMORY_PREDECESSOR',
+    'Local Memory installation requires an official predecessor archive for the current installation',
+  );
+}
+
 interface CopyBudget {
   files: number;
   bytes: number;
@@ -125,6 +143,14 @@ interface CopyBudget {
 
 function sourceError(message: string, cause?: unknown): LocalPluginPackageAdmissionError {
   return new LocalPluginPackageAdmissionError('INVALID_LOCAL_SOURCE', message, cause === undefined ? {} : { cause });
+}
+
+function chargeCopyBudget(budget: CopyBudget, bytes: number) {
+  budget.files += 1;
+  budget.bytes += bytes;
+  if (budget.files > MAX_LOCAL_PACKAGE_FILES || budget.bytes > MAX_PLUGIN_PACKAGE_BYTES) {
+    throw new LocalPluginPackageAdmissionError('PACKAGE_TOO_LARGE', 'local plugin package exceeds Host limit');
+  }
 }
 
 async function readRegularFile(
@@ -143,13 +169,7 @@ async function readRegularFile(
     if (before.size > MAX_PLUGIN_PACKAGE_BYTES) {
       throw new LocalPluginPackageAdmissionError('PACKAGE_TOO_LARGE', 'local plugin package exceeds Host limit');
     }
-    if (budget) {
-      budget.files += 1;
-      budget.bytes += before.size;
-      if (budget.files > MAX_LOCAL_PACKAGE_FILES || budget.bytes > MAX_PLUGIN_PACKAGE_BYTES) {
-        throw new LocalPluginPackageAdmissionError('PACKAGE_TOO_LARGE', 'local plugin package exceeds Host limit');
-      }
-    }
+    if (budget) chargeCopyBudget(budget, before.size);
     const buffer = Buffer.alloc(before.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -359,7 +379,7 @@ function packageDigest(bytes: Uint8Array): string {
 
 async function readPackageMetadata(
   rootDir: string,
-): Promise<{ packageName?: string; dependencyClosure?: PluginDependencyClosure }> {
+): Promise<{ packageName?: string; packageVersion?: string; dependencyClosure?: PluginDependencyClosure }> {
   const path = resolve(rootDir, 'package.json');
   let value: unknown;
   try {
@@ -395,7 +415,11 @@ async function readPackageMetadata(
     });
     dependencyClosure = nodeModules?.isDirectory() && !nodeModules.isSymbolicLink() ? 'shipped' : 'materialized';
   }
-  return { packageName: record.name as string, ...(dependencyClosure ? { dependencyClosure } : {}) };
+  return {
+    packageName: record.name as string,
+    ...(typeof record.version === 'string' ? { packageVersion: record.version } : {}),
+    ...(dependencyClosure ? { dependencyClosure } : {}),
+  };
 }
 
 export class LocalPluginPackageAdmission {
@@ -452,7 +476,7 @@ export class LocalPluginPackageAdmission {
       const rejection = await readPackageCapabilityRejection(located.manifest, located.rootDir);
       if (rejection) throw new LocalPluginPackageAdmissionError('UNSUPPORTED_TRANSPORT', rejection);
       const signalSchemas = await readSignalSchemas(located.rootDir, located.manifest);
-      const packageMetadata = await readPackageMetadata(located.rootDir);
+      const { packageVersion, ...packageMetadata } = await readPackageMetadata(located.rootDir);
       if (
         fence.expectedPackage &&
         (located.manifest.pluginId !== fence.expectedPackage.pluginId ||
@@ -471,15 +495,14 @@ export class LocalPluginPackageAdmission {
         agentClientMetadata: await readAgentClientMetadata(located),
         provenance: admittedProvenance,
       };
-      const confirmedReplacement = confirmArchiveReplacement(
-        source.kind,
+      const installed = await this.admitStagedLocalSource(
+        source,
         inventoryAtRequest,
         candidate,
+        packageVersion,
+        bytes,
         fence.replacement,
-        this.options.inventory.options.contract,
       );
-      await publishPluginPackageArchive(this.packagesRoot, digest, bytes);
-      const installed = await this.admitCandidate(source, inventoryAtRequest, candidate, confirmedReplacement);
       return { pluginId: located.manifest.pluginId, ...installed };
     } catch (error) {
       const failure = error instanceof PluginInventoryError ? inventoryAdmissionError(error) : error;
@@ -497,14 +520,93 @@ export class LocalPluginPackageAdmission {
     return match && { version: match.retained.version, packageDigest: match.retained.packageDigest };
   }
 
-  private retainedMemoryPair(snapshot: PluginInventorySnapshot, digest?: string) {
+  private async admitStagedLocalSource(
+    source: LocalPluginPackageSource,
+    snapshot: PluginInventorySnapshot,
+    candidate: PackageAdmissionCandidate & { readonly manifest: PluginManifest },
+    packageVersion: string | undefined,
+    bytes: Buffer,
+    replacement: PluginArchiveReplacementConfirmation | undefined,
+  ) {
+    const memoryRollback =
+      candidate.packagePluginId === MEMORY_PLUGIN_ID
+        ? await this.verifyLocalMemoryArchive(source, candidate, packageVersion, bytes)
+        : undefined;
+    const confirm = () =>
+      confirmArchiveReplacement(source.kind, snapshot, candidate, replacement, this.options.inventory.options.contract);
+    // Authenticate bytes first. A previously valid offer can then fail as stale before checking the new successor.
+    const suppliedConfirmation = replacement === undefined ? undefined : confirm();
+    if (memoryRollback && this.installedMemorySuccessor(snapshot)?.previousVersion !== candidate.manifest.version) {
+      throw unverifiedMemoryPredecessor();
+    }
+    const confirmedReplacement = suppliedConfirmation ?? confirm();
+    if (memoryRollback && !confirmedReplacement) throw unverifiedMemoryPredecessor();
+    const install = async () => {
+      await publishPluginPackageArchive(this.packagesRoot, candidate.computedPackageDigest, bytes);
+      return memoryRollback
+        ? this.admitVerifiedCatalogCandidate(snapshot, { ...candidate, provenance: memoryRollback.provenance })
+        : this.admitCandidate(source, snapshot, candidate, confirmedReplacement);
+    };
+    return memoryRollback ? memoryRollback.provider.drainForRollback(install) : install();
+  }
+
+  private async verifyLocalMemoryArchive(
+    source: LocalPluginPackageSource,
+    candidate: PackageAdmissionCandidate & { readonly manifest: PluginManifest },
+    packageVersion: string | undefined,
+    bytes: Buffer,
+  ) {
+    const provider = this.options.memoryProvider;
+    const { manifest, computedPackageDigest, provenance } = candidate;
+    if (
+      !provider ||
+      source.kind !== 'local-archive' ||
+      provenance?.kind !== 'local-archive' ||
+      provenance.packageName !== MEMORY_PACKAGE_NAME ||
+      packageVersion !== manifest.version
+    ) {
+      throw unverifiedMemoryPredecessor();
+    }
+
+    const retained = await this.options.inventory.store.read.packages.get(computedPackageDigest);
+    if (
+      retained?.provenance?.kind === 'catalog' &&
+      isAdmittedMemoryPackage(retained) &&
+      retained.packageState === 'installed' &&
+      retained.version === manifest.version &&
+      isDeepStrictEqual(retained.manifest, manifest)
+    ) {
+      return { provider, provenance: retained.provenance };
+    }
+
+    if (
+      manifest.version === publishedMemoryPredecessor.version &&
+      computedPackageDigest === publishedMemoryPredecessor.integrity &&
+      createHash('sha256').update(bytes).digest('hex') === publishedMemoryPredecessor.sha256
+    ) {
+      return {
+        provider,
+        provenance: { kind: 'catalog', catalogId: MEMORY_PLUGIN_ID, packageName: MEMORY_PACKAGE_NAME } as const,
+      };
+    }
+
+    throw unverifiedMemoryPredecessor();
+  }
+
+  private installedMemorySuccessor(snapshot: PluginInventorySnapshot) {
     const current = snapshot.instances.find(
       (record) => record.pluginId === MEMORY_PLUGIN_ID && record.lifecycleState === 'installed',
     );
     const installed = snapshot.packages.find((record) => record.packageDigest === current?.packageDigest);
     if (!current || !installed?.manifest || !isAdmittedMemoryPackage(installed)) return undefined;
     const previousVersion = retainedMemoryPredecessors.get(installed.version);
-    if (!previousVersion) return undefined;
+    return previousVersion ? { current, installed, previousVersion } : undefined;
+  }
+
+  private retainedMemoryPair(snapshot: PluginInventorySnapshot, digest?: string) {
+    const successor = this.installedMemorySuccessor(snapshot);
+    if (!successor) return undefined;
+    const { current, installed, previousVersion } = successor;
     const retained = snapshot.packages.find(
       (record) =>
         record.version === previousVersion &&

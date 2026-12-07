@@ -7,6 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { FilesystemVerifiedPluginPackageLocator } from '../dist/domains/plugin/external-runtime/filesystem-package-locator.js';
+import { isAdmittedMemoryPackage } from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
 import {
   ExternalPluginLifecycleService,
   FilePluginPackageQuarantineStore,
@@ -148,6 +149,7 @@ test('admits a local npm-style archive into immutable Host inventory without exe
   await assert.rejects(access(sideEffect), { code: 'ENOENT' });
   const snapshot = await store.snapshot();
   assert.equal(snapshot.packages[0].packageState, 'installed');
+  assert.equal(isAdmittedMemoryPackage(snapshot.packages[0]), false);
   assert.deepEqual(snapshot.packages[0].provenance, {
     kind: 'local-archive',
     packageName: '@clowder-ai/official-test-source',
@@ -557,6 +559,131 @@ test('directory replacement suspends and resumes the same enabled instance throu
   assert.equal((await h.store.snapshot()).instances[0].activationState, 'enabled');
 });
 
+async function memoryRelease(h, version, bytes) {
+  const archive = bytes
+    ? { bytes, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` }
+    : await packageArchive({
+        packageManifest: manifest({ pluginId: 'official.memory', version }),
+        extraFiles: {
+          'package.json': JSON.stringify({ name: '@clowder-ai/memory-plugin', version, type: 'module' }),
+        },
+      });
+  const entry = catalogEntry(archive.integrity, {
+    catalogId: 'official.memory',
+    pluginId: 'official.memory',
+    packageName: '@clowder-ai/memory-plugin',
+    version,
+    archiveUrl: `https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-${version}.tgz`,
+  });
+  const installer = new OfficialPluginPackageInstaller({
+    inventory: h.inventory,
+    packagesRoot: h.packagesRoot,
+    catalog: [entry],
+    fetchArchive: async () => archive.bytes,
+  });
+  return { installer, fence: { version, packageDigest: archive.integrity }, bytes: archive.bytes };
+}
+
+test('rejects unknown official Memory archives and directories before inventory mutation', async () => {
+  const h = await harness();
+  const admission = new LocalPluginPackageAdmission({
+    inventory: h.inventory,
+    packagesRoot: h.packagesRoot,
+    memoryProvider: { drainForRollback: async () => assert.fail('unverified archive must not drain Memory') },
+  });
+  const current = await memoryRelease(h, '0.1.0-candidate.44');
+  await current.installer.install('official.memory', current.fence);
+  const prior = await memoryRelease(h, '0.1.0-candidate.43');
+  const root = await tempRoot('cat-cafe-memory-unverified-');
+  const archivePath = join(root, 'unknown.tgz');
+  await writeFile(archivePath, prior.bytes);
+  const directory = join(root, 'directory');
+  await writeLocalPackage(directory, manifest({ pluginId: 'official.memory', version: prior.fence.version }));
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({
+      name: '@clowder-ai/memory-plugin',
+      version: prior.fence.version,
+    }),
+  );
+  const before = await h.store.snapshot();
+
+  for (const source of [
+    { kind: 'local-archive', path: archivePath },
+    { kind: 'local-directory', path: directory },
+  ]) {
+    await assert.rejects(admission.install(source), { code: 'UNVERIFIED_MEMORY_PREDECESSOR' });
+    assert.deepEqual(await h.store.snapshot(), before);
+  }
+  await assert.rejects(access(join(h.packagesRoot, packageDirectoryName(prior.fence.packageDigest))), {
+    code: 'ENOENT',
+  });
+});
+
+const officialPredecessorPath = process.env.CAT_CAFE_TEST_OFFICIAL_MEMORY_PREDECESSOR_ARCHIVE;
+for (const priorLocalRecord of [false, true]) {
+  test(
+    `verified .43 archive restores catalog authority (historical local record: ${priorLocalRecord})`,
+    { skip: !officialPredecessorPath },
+    async () => {
+      const h = await harness();
+      let drains = 0;
+      const admission = new LocalPluginPackageAdmission({
+        inventory: h.inventory,
+        packagesRoot: h.packagesRoot,
+        memoryProvider: {
+          drainForRollback: async (restore) => {
+            drains += 1;
+            return restore();
+          },
+        },
+      });
+      const old = await memoryRelease(h, '0.1.0-candidate.43', await readFile(officialPredecessorPath));
+      const newer = await memoryRelease(h, '0.1.0-candidate.44');
+      if (priorLocalRecord) {
+        await old.installer.install('official.memory', old.fence, (candidate) =>
+          h.inventory.installPackage({
+            ...candidate,
+            provenance: { kind: 'local-archive', packageName: '@clowder-ai/memory-plugin' },
+          }),
+        );
+      }
+      const beforeUpgrade = await h.store.snapshot();
+      const installed = await newer.installer.install('official.memory', newer.fence, (candidate) =>
+        admission.admitVerifiedCatalogCandidate(beforeUpgrade, candidate),
+      );
+      const beforeOffer = await h.store.snapshot();
+      const prior = beforeOffer.packages.find(({ packageDigest }) => packageDigest === old.fence.packageDigest);
+      assert.equal(prior?.provenance.kind, priorLocalRecord ? 'local-archive' : undefined);
+
+      const source = { kind: 'local-archive', path: officialPredecessorPath };
+      let confirmation;
+      await assert.rejects(admission.install(source), (error) => {
+        assert.equal(error.code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
+        confirmation = error.replacement.confirmation;
+        return true;
+      });
+      assert.equal(confirmation.pluginInstanceId, installed.pluginInstanceId);
+      assert.equal(confirmation.currentPackageDigest, installed.packageDigest);
+      assert.equal(confirmation.candidatePackageDigest, old.fence.packageDigest);
+      assert.equal(drains, 0);
+      assert.deepEqual(await h.store.snapshot(), beforeOffer);
+      assert.equal(
+        (await admission.install(source, { replacement: confirmation })).pluginInstanceId,
+        installed.pluginInstanceId,
+      );
+
+      const after = await h.store.snapshot();
+      assert.equal(drains, 1);
+      assert.equal(after.instances[0].packageDigest, old.fence.packageDigest);
+      assert.equal(
+        isAdmittedMemoryPackage(after.packages.find(({ packageDigest }) => packageDigest === old.fence.packageDigest)),
+        true,
+      );
+    },
+  );
+}
+
 async function verifyRetainedMemoryRollback(installedVersion, priorVersion) {
   const h = await harness();
   const calls = [];
@@ -572,30 +699,8 @@ async function verifyRetainedMemoryRollback(installedVersion, priorVersion) {
     packagesRoot: h.packagesRoot,
     lifecycle,
   });
-  const release = async (version) => {
-    const archive = await packageArchive({
-      packageManifest: manifest({ pluginId: 'official.memory', version }),
-      extraFiles: {
-        'package.json': JSON.stringify({ name: '@clowder-ai/memory-plugin', version, type: 'module' }),
-      },
-    });
-    const entry = catalogEntry(archive.integrity, {
-      catalogId: 'official.memory',
-      pluginId: 'official.memory',
-      packageName: '@clowder-ai/memory-plugin',
-      version,
-      archiveUrl: `https://registry.npmjs.org/@clowder-ai/memory-plugin/-/memory-plugin-${version}.tgz`,
-    });
-    const installer = new OfficialPluginPackageInstaller({
-      inventory: h.inventory,
-      packagesRoot: h.packagesRoot,
-      catalog: [entry],
-      fetchArchive: async () => archive.bytes,
-    });
-    return { installer, fence: { version, packageDigest: archive.integrity }, bytes: archive.bytes };
-  };
-  const old = await release(priorVersion);
-  const newer = await release(installedVersion);
+  const old = await memoryRelease(h, priorVersion);
+  const newer = await memoryRelease(h, installedVersion);
   const first = await old.installer.install('official.memory', old.fence);
   assert.equal(await admission.retainedRelease('official.memory'), undefined);
   const original = await h.store.snapshot();
@@ -671,6 +776,10 @@ for (const [installedVersion, priorVersion] of [
   ['0.1.0-candidate.35', '0.1.0-candidate.34'],
   ['0.1.0-candidate.36', '0.1.0-candidate.35'],
   ['0.1.0-candidate.37', '0.1.0-candidate.36'],
+  ['0.1.0-candidate.41', '0.1.0-candidate.37'],
+  ['0.1.0-candidate.42', '0.1.0-candidate.41'],
+  ['0.1.0-candidate.43', '0.1.0-candidate.42'],
+  ['0.1.0-candidate.44', '0.1.0-candidate.43'],
 ]) {
   test(`confirmed memory rollback ${installedVersion} to ${priorVersion} keeps the same instance`, () =>
     verifyRetainedMemoryRollback(installedVersion, priorVersion));
