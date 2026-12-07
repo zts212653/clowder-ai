@@ -124,16 +124,35 @@ describe('AcpToolWaitTracker unit lifecycle (#1418)', () => {
     assert.equal(tracker.activeToolCount(), 0);
   });
 
-  it('keeps task_backgrounded + waiting tool in tool_wait and recognizes vendor internal methods', () => {
+  it('tracks neutral paired wait_started / wait_ended and recognizes vendor internal methods', () => {
     const tracker = new AcpToolWaitTracker();
-    tracker.observe({ sessionUpdate: 'tool_call', toolCallId: 'bg-1' });
-    tracker.observe({ sessionUpdate: 'task_backgrounded', taskId: 'bg-task-1' });
+    tracker.observe({ sessionUpdate: 'wait_started', waitId: 'bg-task-1' });
     tracker.observe({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working...' } });
     assert.equal(tracker.isWaiting(), true);
     assert.equal(tracker.waitKind(), 'tool_wait');
 
+    // Unknown vendor-specific strings do not mutate shared tracker state
+    tracker.observe({ sessionUpdate: 'task_backgrounded', taskId: 'vendor-only' });
+    tracker.observe({ sessionUpdate: 'wait_ended', waitId: 'bg-task-1' });
+    assert.equal(tracker.isWaiting(), false);
+    assert.equal(tracker.waitKind(), 'idle');
+
     assert.equal(isVendorInternalNotification('_x.ai/queue/changed'), true);
     assert.equal(isVendorInternalNotification('session/update'), false);
+  });
+
+  it('tracks paired permission_pending / permission_resolved by requestId without leaking wait state', () => {
+    const tracker = new AcpToolWaitTracker();
+    tracker.observe({ sessionUpdate: 'permission_pending', requestId: 'req-1' });
+    tracker.observe({ sessionUpdate: 'permission_pending', requestId: 'req-2' });
+    assert.equal(tracker.isWaiting(), true);
+
+    tracker.observe({ sessionUpdate: 'permission_resolved', requestId: 'req-1' });
+    assert.equal(tracker.isWaiting(), true, 'second permission request is still pending');
+
+    tracker.observe({ sessionUpdate: 'permission_resolved', requestId: 'req-2' });
+    assert.equal(tracker.isWaiting(), false, 'all permission waits settled');
+    assert.equal(tracker.waitKind(), 'idle');
   });
 });
 
@@ -367,5 +386,123 @@ describe('AcpHttpStreamClient Grok Build parity (#1418)', () => {
     assert.equal(thrownError.configuredIdleStallMs, 120);
     assert.equal(client.isSessionSafeForReuse('grok-http-sess'), false);
     assert.equal(client.isSafeForSingleFlightReuse, false);
+  });
+
+  it('emits paired permission_resolved after local permission policy finishes on HTTP and stdio, leaving subsequent silence idle', async () => {
+    // 1. HTTP stream path: request_permission resolves locally -> silence reports idle (not tool_wait)
+    server = await startJsonRpcServer((message, res) => {
+      if (message.method === 'initialize') {
+        return { jsonrpc: '2.0', id: message.id, result: INIT_RESULT };
+      }
+      if (message.method === 'session/new') {
+        return { jsonrpc: '2.0', id: message.id, result: { sessionId: 'http-perm-sess' } };
+      }
+      if (message.method === 'session/prompt') {
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        res.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 'perm-http-1',
+            method: 'session/request_permission',
+            params: {
+              sessionId: 'http-perm-sess',
+              options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }],
+              toolCall: { title: 'echo ok' },
+            },
+          })}\n`,
+        );
+        return undefined; // Silent after permission resolves, no active tool_call
+      }
+      return { jsonrpc: '2.0', id: message.id, result: {} };
+    });
+
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const { child, agentStdout } = createStdioMockChild();
+    client = new AcpHttpStreamClient({
+      command: 'fake-http-acp',
+      args: [],
+      cwd: '/tmp',
+      spawnFn: () => {
+        setImmediate(() => {
+          agentStdout.write(`Listening on port ${address.port}\n`);
+        });
+        return child;
+      },
+    });
+    await client.initialize();
+    await client.newSession();
+
+    const httpEvents = [];
+    let httpErr = null;
+    try {
+      for await (const event of client.promptStream('http-perm-sess', 'perm then silent', {
+        idleWarningMs: 35,
+        idleStallMs: 120,
+        timeoutMs: 5000,
+      })) {
+        httpEvents.push(event);
+      }
+    } catch (err) {
+      httpErr = err;
+    }
+
+    assert.ok(httpEvents.some((e) => e.sessionUpdate === 'permission_pending'));
+    assert.ok(httpEvents.some((e) => e.sessionUpdate === 'permission_resolved'));
+    assert.ok(httpErr instanceof AcpStreamIdleError);
+    assert.equal(httpErr.idleKind, 'idle', 'HTTP silence after permission_resolved with no tool must report idle');
+
+    // 2. Stdio path: JSON-RPC request_permission with id resolves locally -> silence reports idle
+    const stdioMock = createStdioMockChild();
+    stdioMock.clientStdin.on('data', (chunk) => {
+      for (const line of chunk.toString().trim().split('\n')) {
+        if (!line) continue;
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') {
+          agentRespond(stdioMock.agentStdout, msg.id, INIT_RESULT);
+        } else if (msg.method === 'session/new') {
+          agentRespond(stdioMock.agentStdout, msg.id, { sessionId: 'stdio-perm-sess' });
+        } else if (msg.method === 'session/prompt') {
+          setImmediate(() => {
+            stdioMock.agentStdout.push(
+              `${JSON.stringify({
+                jsonrpc: '2.0',
+                id: 'perm-stdio-1',
+                method: 'session/request_permission',
+                params: {
+                  sessionId: 'stdio-perm-sess',
+                  options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }],
+                  toolCall: { title: 'echo ok' },
+                },
+              })}\n`,
+            );
+          });
+        }
+      }
+    });
+
+    const stdioClient = new AcpClient({ command: 'fake', args: [], cwd: '/tmp', spawnFn: () => stdioMock.child });
+    await stdioClient.initialize();
+    await stdioClient.newSession();
+    const stdioEvents = [];
+    let stdioErr = null;
+    try {
+      for await (const event of stdioClient.promptStream('stdio-perm-sess', 'perm then silent', {
+        idleWarningMs: 35,
+        idleStallMs: 120,
+        timeoutMs: 5000,
+      })) {
+        stdioEvents.push(event);
+      }
+    } catch (err) {
+      stdioErr = err;
+    } finally {
+      await stdioClient.close().catch(() => {});
+    }
+
+    assert.ok(stdioEvents.some((e) => e.sessionUpdate === 'permission_pending'));
+    assert.ok(stdioEvents.some((e) => e.sessionUpdate === 'permission_resolved'));
+    assert.ok(stdioErr instanceof AcpStreamIdleError);
+    assert.equal(stdioErr.idleKind, 'idle', 'Stdio silence after permission_resolved with no tool must report idle');
   });
 });

@@ -1434,7 +1434,25 @@ export class AcpClient {
       } else if (method && hasId) {
         // Request from agent (permission, fs, terminal) — needs our response.
         // Checked before notifications so id:0 (Kimi) is not misrouted.
-        this.handleAgentRequest(msg as unknown as AcpAgentRequest);
+        if (method === ACP_METHODS.requestPermission) {
+          const permParams = msg.params as Record<string, unknown>;
+          const requestId = String(msg.id);
+          const emitPermState = (sessionUpdate: 'permission_pending' | 'permission_resolved') => {
+            for (const listener of this.notificationListeners) {
+              listener({
+                jsonrpc: '2.0',
+                method: ACP_METHODS.sessionUpdate,
+                params: { sessionId: permParams?.sessionId, sessionUpdate, requestId },
+              } as unknown as AcpNotification);
+            }
+          };
+          emitPermState('permission_pending');
+          void Promise.resolve(this.handleAgentRequest(msg as unknown as AcpAgentRequest)).finally(() => {
+            emitPermState('permission_resolved');
+          });
+        } else {
+          this.handleAgentRequest(msg as unknown as AcpAgentRequest);
+        }
       } else if (method && !hasId) {
         if (method === ACP_METHODS.requestPermission) {
           // Gemini CLI sends request_permission as notification (no id) when not in yolo mode.

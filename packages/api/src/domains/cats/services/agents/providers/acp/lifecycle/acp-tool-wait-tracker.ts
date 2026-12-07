@@ -1,9 +1,14 @@
 /**
- * Shared ACP tool/background wait tracker for stdio and HTTP-stream clients (#1418).
+ * Shared ACP tool/interaction/wait tracker for stdio and HTTP-stream clients (#1418).
  *
- * Tracks active tool calls by ID where available so vendor/lifecycle notifications
- * (`hook_execution`, `pending_interaction`, `interaction_resolved`, `task_backgrounded`,
- * `_x.ai/queue/changed`, thought chunks) never implicitly settle unrelated active tools.
+ * Tracks active tool calls, Host-synthesized permission waits, pending interactions,
+ * and neutral paired background waits by ID where available so vendor/lifecycle
+ * notifications (`hook_execution`, `_vendor/...`, thought chunks) never implicitly
+ * settle unrelated active work.
+ *
+ * Client-specific background task semantics (e.g. vendor notifications) must be
+ * mapped into neutral paired `wait_started` / `wait_ended` events at the adapter
+ * boundary rather than hardcoded here.
  */
 
 export type AcpIdleWaitKind = 'idle' | 'tool_wait';
@@ -35,6 +40,16 @@ function extractToolCallId(inner: Record<string, unknown>): string | undefined {
   );
 }
 
+function extractWaitKey(inner: Record<string, unknown>): string | undefined {
+  return (
+    nonEmptyString(inner.requestId) ??
+    nonEmptyString(inner.waitId) ??
+    nonEmptyString(inner.interactionId) ??
+    nonEmptyString(inner.toolCallId) ??
+    nonEmptyString(inner.id)
+  );
+}
+
 function isTerminalToolStatus(status: unknown): boolean {
   const normalized = nonEmptyString(status)?.toLowerCase();
   return normalized ? TERMINAL_TOOL_STATUSES.has(normalized) : false;
@@ -48,15 +63,41 @@ export function isVendorInternalNotification(method: unknown): boolean {
   return typeof method === 'string' && method.startsWith('_');
 }
 
+class KeyedWaitSet {
+  private readonly ids = new Set<string>();
+  private anonymousCount = 0;
+
+  start(id: string | undefined): void {
+    if (id) this.ids.add(id);
+    else this.anonymousCount += 1;
+  }
+
+  end(id: string | undefined): void {
+    if (id) {
+      this.ids.delete(id);
+    } else if (this.anonymousCount > 0) {
+      this.anonymousCount -= 1;
+    }
+  }
+
+  clearAnonymous(): void {
+    this.anonymousCount = 0;
+  }
+
+  get size(): number {
+    return this.ids.size + this.anonymousCount;
+  }
+}
+
 export class AcpToolWaitTracker {
-  private readonly activeToolIds = new Set<string>();
-  private anonymousToolCount = 0;
-  private pendingInteraction = false;
-  private backgroundTaskActive = false;
+  private readonly tools = new KeyedWaitSet();
+  private readonly permissions = new KeyedWaitSet();
+  private readonly interactions = new KeyedWaitSet();
+  private readonly backgroundWaits = new KeyedWaitSet();
 
   isWaiting(): boolean {
     return (
-      this.activeToolIds.size > 0 || this.anonymousToolCount > 0 || this.pendingInteraction || this.backgroundTaskActive
+      this.tools.size > 0 || this.permissions.size > 0 || this.interactions.size > 0 || this.backgroundWaits.size > 0
     );
   }
 
@@ -65,7 +106,7 @@ export class AcpToolWaitTracker {
   }
 
   activeToolCount(): number {
-    return this.activeToolIds.size + this.anonymousToolCount;
+    return this.tools.size;
   }
 
   observe(inner: Record<string, unknown>, method?: string): void {
@@ -75,66 +116,45 @@ export class AcpToolWaitTracker {
     if (!updateType) return;
 
     const toolCallId = extractToolCallId(inner);
+    const waitKey = extractWaitKey(inner);
     switch (updateType) {
       case 'tool_call':
-        this.observeToolCall(toolCallId, inner.status);
+        if (isTerminalToolStatus(inner.status)) this.tools.end(toolCallId);
+        else this.tools.start(toolCallId);
         return;
       case 'tool_call_update':
-        this.observeToolCallUpdate(toolCallId, inner.status);
+        if (isTerminalToolStatus(inner.status)) this.tools.end(toolCallId);
         return;
       case 'permission_pending':
+        this.permissions.start(waitKey);
+        return;
+      case 'permission_resolved':
+        this.permissions.end(waitKey);
+        return;
       case 'pending_interaction':
-        this.pendingInteraction = true;
+        this.interactions.start(waitKey);
         return;
       case 'interaction_resolved':
-      case 'permission_resolved':
-        this.pendingInteraction = false;
+        this.interactions.end(waitKey);
         return;
-      case 'task_backgrounded':
-        this.backgroundTaskActive = true;
+      case 'wait_started':
+        this.backgroundWaits.start(waitKey);
+        return;
+      case 'wait_ended':
+        this.backgroundWaits.end(waitKey);
         return;
       case 'agent_message_chunk':
-        // Legacy ACP agents that emit ID-less `tool_call` without `tool_call_update`
-        // signal completion by streaming ordinary assistant text. Explicitly keyed
-        // tool calls and background tasks stay pending until their own terminal update.
-        this.anonymousToolCount = 0;
-        return;
-      case 'response_completed':
-        this.anonymousToolCount = 0;
-        this.pendingInteraction = false;
-        if (this.activeToolIds.size === 0) {
-          this.backgroundTaskActive = false;
-        }
+        // Legacy ACP agents that emit ID-less `tool_call` (or notification-only
+        // `permission_pending` with no request ID) signal completion by streaming
+        // ordinary assistant text. Explicitly keyed tools, permissions, interactions,
+        // and paired background waits stay active until their own terminal event.
+        this.tools.clearAnonymous();
+        this.permissions.clearAnonymous();
         return;
       default:
-        // `hook_execution`, `agent_thought_chunk`, and unknown lifecycle notifications
-        // must not implicitly settle active tools or background waits.
+        // `hook_execution`, `agent_thought_chunk`, and unknown/vendor lifecycle
+        // notifications must not implicitly settle active waits.
         return;
-    }
-  }
-
-  private observeToolCall(toolCallId: string | undefined, status: unknown): void {
-    if (isTerminalToolStatus(status)) {
-      this.settleTool(toolCallId);
-      return;
-    }
-    if (toolCallId) {
-      this.activeToolIds.add(toolCallId);
-    } else {
-      this.anonymousToolCount++;
-    }
-  }
-
-  private observeToolCallUpdate(toolCallId: string | undefined, status: unknown): void {
-    if (!isTerminalToolStatus(status)) return;
-    this.settleTool(toolCallId);
-  }
-
-  private settleTool(toolCallId: string | undefined): void {
-    if (toolCallId) {
-      this.activeToolIds.delete(toolCallId);
-    } else if (this.anonymousToolCount > 0) {
-      this.anonymousToolCount--;
     }
   }
 }

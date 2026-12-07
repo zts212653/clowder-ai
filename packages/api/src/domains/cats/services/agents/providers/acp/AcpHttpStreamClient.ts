@@ -404,14 +404,21 @@ export class AcpHttpStreamClient {
     const handleAgentRequestFromStream = async (msg: Record<string, unknown>, msgId: string | undefined) => {
       const requestId = msgId ?? `synth-perm-${Date.now()}`;
       const req = { ...msg, id: requestId } as unknown as AcpAgentRequest;
-      if (req.method === ACP_METHODS.requestPermission) {
-        const params = req.params as Record<string, unknown>;
-        enqueueSessionUpdate({ sessionId: params.sessionId, sessionUpdate: 'permission_pending' });
+      const isPermissionRequest = req.method === ACP_METHODS.requestPermission;
+      const permSessionId = isPermissionRequest ? (req.params as Record<string, unknown>)?.sessionId : undefined;
+      if (isPermissionRequest) {
+        enqueueSessionUpdate({ sessionId: permSessionId, sessionUpdate: 'permission_pending', requestId });
       }
-      await this.handleAgentRequest(req, {
-        responseTimeoutMs: timeoutMs > 0 ? timeoutMs : undefined,
-        signal: controller.signal,
-      });
+      try {
+        await this.handleAgentRequest(req, {
+          responseTimeoutMs: timeoutMs > 0 ? timeoutMs : undefined,
+          signal: controller.signal,
+        });
+      } finally {
+        if (isPermissionRequest) {
+          enqueueSessionUpdate({ sessionId: permSessionId, sessionUpdate: 'permission_resolved', requestId });
+        }
+      }
     };
 
     const isAgentRequest = (method: string | undefined, msgId: string | undefined) =>
