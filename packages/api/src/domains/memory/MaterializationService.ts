@@ -3,12 +3,12 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type {
   EvidenceKind,
-  IIndexBuilder,
   IMarkerQueue,
   IMaterializationService,
+  MaterializeIndexBuilder,
   MaterializeOptions,
   MaterializeResult,
 } from './interfaces.js';
@@ -27,6 +27,18 @@ const KIND_TO_DIR: Omit<Record<EvidenceKind, string>, 'diary'> = {
   'pack-knowledge': 'pack-knowledge',
 };
 
+function isOutputDeclinedByScanner(
+  updateResult: Awaited<ReturnType<MaterializeIndexBuilder['incrementalUpdate']>>,
+  resolvedOutput: string,
+): updateResult is { indexedPaths: string[]; declinedPaths: string[] } {
+  return (
+    updateResult != null &&
+    typeof updateResult === 'object' &&
+    Array.isArray(updateResult.indexedPaths) &&
+    !updateResult.indexedPaths.some((indexedPath) => resolve(indexedPath) === resolvedOutput)
+  );
+}
+
 function resolveMaterializationKind(value: unknown): Exclude<EvidenceKind, 'diary'> {
   if (typeof value !== 'string' || !EVIDENCE_KINDS.includes(value as EvidenceKind)) {
     throw new Error(`Invalid targetKind: ${String(value)}`);
@@ -41,7 +53,7 @@ export class MaterializationService implements IMaterializationService {
   constructor(
     private readonly markerQueue: IMarkerQueue,
     private readonly docsRoot: string,
-    private readonly indexBuilder?: Pick<IIndexBuilder, 'incrementalUpdate'>,
+    private readonly indexBuilder?: MaterializeIndexBuilder,
   ) {}
 
   isDefaultTargetRoot(targetRoot: string): boolean {
@@ -102,21 +114,51 @@ export class MaterializationService implements IMaterializationService {
     const committed = options?.commit === true ? this.commitFile(outputPath, anchor) : false;
 
     // Trigger reindex: use override if provided, null = skip, undefined = default
-    let reindexed = false;
     const effectiveBuilder = options?.indexBuilder === undefined ? this.indexBuilder : options.indexBuilder;
-    if (effectiveBuilder) {
-      try {
-        await effectiveBuilder.incrementalUpdate([outputPath]);
-        reindexed = true;
-      } catch {
-        // Reindex failed — continue gracefully
-      }
-    }
+    const { reindexed, reindexError } = effectiveBuilder
+      ? await this.reindexMaterializedFile(effectiveBuilder, markerId, outputPath)
+      : { reindexed: false, reindexError: undefined };
 
     // Transition marker to materialized
     await this.markerQueue.transition(markerId, 'materialized');
 
-    return { markerId, outputPath, anchor, committed, reindexed };
+    return {
+      markerId,
+      outputPath,
+      anchor,
+      committed,
+      reindexed,
+      ...(reindexError ? { reindexError } : {}),
+    };
+  }
+
+  private async reindexMaterializedFile(
+    builder: MaterializeIndexBuilder,
+    markerId: string,
+    outputPath: string,
+  ): Promise<{ reindexed: boolean; reindexError?: string }> {
+    try {
+      const resolvedOutput = resolve(outputPath);
+      const updateResult = await builder.incrementalUpdate([outputPath]);
+      if (isOutputDeclinedByScanner(updateResult, resolvedOutput)) {
+        const reindexError = `Scanner declined materialized document: ${outputPath}`;
+        console.warn('[memory] materialize document declined by scanner', {
+          markerId,
+          outputPath,
+          declinedPaths: updateResult.declinedPaths,
+        });
+        return { reindexed: false, reindexError };
+      }
+      return { reindexed: true };
+    } catch (err) {
+      const reindexError = err instanceof Error ? err.message : String(err);
+      console.warn('[memory] materialize incrementalUpdate failed', {
+        markerId,
+        outputPath,
+        error: reindexError,
+      });
+      return { reindexed: false, reindexError };
+    }
   }
 
   /** Git-commit a materialized file (opt-in). Returns false if not in a repo or the commit fails. */
