@@ -86,7 +86,7 @@ export function buildAgyProfilePatch(
   const trustedWorkspaces =
     acp &&
     previous?.carrier === 'acp' &&
-    previous.profileId === profileId &&
+    (previous.profileId ?? cat?.id) === profileId &&
     previous.homeRoot === (homeRoot || undefined)
       ? previous.trustedWorkspaces
       : undefined;

@@ -538,7 +538,11 @@ it('preserves nickname edits for an existing isolated AGY member with an implici
   ]);
 });
 
-it.each(['existing', 'replacement'])('keeps ACP recovery approvals scoped to the %s Profile', async (target) => {
+it.each([
+  'explicit ID',
+  'implicit ID',
+  'replacement',
+])('keeps ACP recovery approvals scoped to the Profile (%s)', async (target) => {
   const trustedWorkspaces = ['/work/original', '/work/original/subproject'];
   const cat = {
     ...cats[0],
@@ -550,21 +554,23 @@ it.each(['existing', 'replacement'])('keeps ACP recovery approvals scoped to the
     agyProfile: {
       carrier: 'acp' as const,
       enabled: true,
-      profileId: 'isolated-acp',
+      ...(target === 'implicit ID' ? {} : { profileId: 'isolated-acp' }),
       model: 'gemini-4-neon-high',
       autoApprove: false,
       trustedWorkspaces,
     },
   };
-  const profileId = target === 'existing' ? cat.agyProfile.profileId : 'new-acp-profile';
-  const form = { ...initialState(cat), defaultModel: 'gemini-4-neon-xhigh', agyProfileId: profileId };
+  const replacement = target === 'replacement';
+  const form = { ...initialState(cat), defaultModel: 'gemini-4-neon-xhigh' };
+  if (replacement) form.agyProfileId = 'new-acp-profile';
+  const profileId = replacement ? 'new-acp-profile' : (cat.agyProfile.profileId ?? cat.id);
   await saveMember(form, cat, 'rev-1');
   expect(writes).toHaveLength(1);
   expect(writes[0]?.body).toMatchObject({
     defaultModel: form.defaultModel,
     agyProfile: { carrier: 'acp', profileId, model: form.defaultModel, autoApprove: false },
   });
-  if (target === 'existing') {
+  if (!replacement) {
     expect(writes[0]?.body).toHaveProperty('agyProfile.trustedWorkspaces', trustedWorkspaces);
   } else {
     expect(writes[0]?.body).not.toHaveProperty('agyProfile.trustedWorkspaces');
