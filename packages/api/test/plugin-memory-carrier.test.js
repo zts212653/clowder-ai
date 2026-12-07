@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,9 +10,11 @@ import { resolveMemoryDataLocations } from '../dist/config/memory-data-locations
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import {
+  isAdmittedMemoryPackage,
   MEMORY_HOST_REQUIRED_OPERATIONS,
   MemoryPluginHost,
 } from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
+import { transientMemoryThreadKvBacking } from '../dist/domains/plugin/host-surface/memory/memory-thread-kv.js';
 import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
@@ -19,6 +22,7 @@ import {
 import { prepareHostInitialPlugins } from '../dist/domains/plugin/manager/initial-plugin-installation.js';
 import { memoryRoutes } from '../dist/routes/memory.js';
 import { createMemoryRouteProvider } from '../dist/routes/memory-route-provider.js';
+import { registerPluginManagerRoutes } from '../dist/routes/plugin-manager-routes.js';
 import { catalogEntry, manifest, packageArchive } from './plugin-official-package-installer.fixture.js';
 
 const pluginId = 'official.memory';
@@ -26,27 +30,29 @@ const packageName = '@clowder-ai/memory-plugin';
 
 test('the Manager updates a memory worker and restores the previous worker with the same thread data after rejection', async (t) => {
   const projectRoot = await mkdtemp(join(tmpdir(), 'memory-carrier-'));
-  const app = Fastify();
-  const provider = new MemoryPluginHost();
   const threads = new ThreadStore();
   const evidenceDbPath = join(projectRoot, 'evidence.sqlite');
   const memoryData = resolveMemoryDataLocations({ sqlitePath: evidenceDbPath, dataDir: join(projectRoot, 'data') });
-  const runtime = createDormantPluginRuntimeComposition({
-    projectRoot,
-    messageStore: new MessageStore(),
-    threadStore: threads,
-    threadOwnerUserId: 'owner',
-    memory: { provider, evidenceDbPath, data: memoryData, ephemeral: true },
-  });
+  const kvBacking = transientMemoryThreadKvBacking();
+  const openRuntime = () => {
+    const provider = new MemoryPluginHost();
+    return {
+      provider,
+      runtime: createDormantPluginRuntimeComposition({
+        projectRoot,
+        messageStore: new MessageStore(),
+        threadStore: threads,
+        threadOwnerUserId: 'owner',
+        memory: { provider, evidenceDbPath, data: memoryData, kvBacking },
+      }),
+    };
+  };
+  let { runtime, provider } = openRuntime();
+  let app;
   t.after(async () => {
-    await app.close();
+    await app?.close();
     await runtime.shutdown('test');
     await rm(projectRoot, { recursive: true, force: true });
-  });
-  await app.register(memoryRoutes, {
-    memoryStore: createMemoryRouteProvider(provider),
-    deploymentOwnerUserId: 'owner',
-    threadStore: threads,
   });
 
   const artifacts = new Map();
@@ -100,14 +106,40 @@ test('the Manager updates a memory worker and restores the previous worker with 
     return archive;
   }
   const catalog = { snapshot: async () => ({ entries: [published], status: 'fresh', checkedAt: 100 }) };
-  const managerRuntime = createPluginManagerRuntimeComposition({
-    runtime,
-    catalogProvider: catalog,
-    catalogManifests: [],
-    threads,
-    fetchOfficialArchive: async (entry) => artifacts.get(entry.archiveUrl),
-  });
-  const { manager } = managerRuntime;
+  const openManager = (runtime) =>
+    createPluginManagerRuntimeComposition({
+      runtime,
+      catalogProvider: catalog,
+      catalogManifests: [],
+      threads,
+      fetchOfficialArchive: async (entry) => artifacts.get(entry.archiveUrl),
+    });
+  let managerRuntime = openManager(runtime);
+  let { manager } = managerRuntime;
+  const caller = process.env.DEFAULT_OWNER_USER_ID ?? 'owner-user';
+  const openApp = async (provider, manager) => {
+    const app = Fastify();
+    app.addHook('preHandler', async (request) => {
+      request.sessionUserId = request.headers['x-test-session-user'];
+    });
+    registerPluginManagerRoutes(app, { manager, auditLog: { append: async () => {} } });
+    await app.register(memoryRoutes, {
+      memoryStore: createMemoryRouteProvider(provider),
+      deploymentOwnerUserId: 'owner',
+      threadStore: threads,
+    });
+    return app;
+  };
+  const install = (payload) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/plugin-manager/plugins/install',
+      headers: { host: 'localhost:3004', origin: 'http://localhost:5173', 'x-test-session-user': caller },
+      remoteAddress: '127.0.0.1',
+      payload,
+    });
+  app = await openApp(provider, manager);
+
   const read = async (key) => {
     const response = await app.inject({
       method: 'GET',
@@ -127,7 +159,7 @@ test('the Manager updates a memory worker and restores the previous worker with 
     assert.equal(response.statusCode, 201, response.body);
   };
 
-  const a = await publish('0.1.0');
+  const a = await publish('0.1.0-candidate.43');
   const first = await prepareHostInitialPlugins({
     runtime,
     managerRuntime,
@@ -144,41 +176,116 @@ test('the Manager updates a memory worker and restores the previous worker with 
   assert.equal(installed.live, 'running');
   await write('before', 'A');
 
-  await publish('0.2.0');
-  await manager.update(pluginId, { expectedVersion: '0.2.0', expectedRevision: installed.lifecycleRevision });
+  await publish('0.1.0-candidate.44');
+  const newer = published;
+  await manager.update(pluginId, {
+    expectedVersion: '0.1.0-candidate.44',
+    expectedRevision: installed.lifecycleRevision,
+  });
   const updated = (await manager.get(pluginId)).plugin;
   assert.equal(updated.pluginInstanceId, installed.pluginInstanceId);
-  assert.equal(updated.installedVersion, '0.2.0');
+  assert.equal(updated.installedVersion, '0.1.0-candidate.44');
   assert.equal(updated.live, 'running');
   assert.equal(await read('before'), 'A');
   await write('after', 'B');
 
-  await publish('0.3.0', 2);
-  assert.equal((await manager.get(pluginId)).plugin.availableVersion, '0.3.0');
+  const incompatible = await publish('0.1.0-candidate.45', 2);
+  assert.equal((await manager.get(pluginId)).plugin.availableVersion, '0.1.0-candidate.45');
   await assert.rejects(
-    manager.update(pluginId, { expectedVersion: '0.3.0', expectedRevision: updated.lifecycleRevision }),
+    manager.update(pluginId, { expectedVersion: '0.1.0-candidate.45', expectedRevision: updated.lifecycleRevision }),
   );
   const restored = (await manager.get(pluginId)).plugin;
-  assert.equal(restored.installedVersion, '0.2.0');
+  assert.equal(restored.installedVersion, '0.1.0-candidate.44');
   assert.equal(restored.live, 'running');
   assert.equal(await read('after'), 'B');
 
   const path = join(projectRoot, 'verified-a.tgz');
   await writeFile(path, a.bytes);
+  const modifiedPath = join(projectRoot, 'modified-a.tgz');
+  const modifiedArchive = Buffer.from(a.bytes);
+  modifiedArchive[4] ^= 1; // Alter gzip metadata while preserving a readable manifest and entrypoint.
+  await writeFile(modifiedPath, modifiedArchive);
+  await manager.setEnabled(pluginId, { enabled: false, expectedRevision: restored.lifecycleRevision });
+  assert.equal((await manager.get(pluginId)).plugin.live, 'stopped');
+  const incompatiblePath = join(projectRoot, 'verified-non-predecessor.tgz');
+  await writeFile(incompatiblePath, incompatible.bytes);
+  const beforeOffer = await runtime.inventoryStore.snapshot();
+  const wrongVersion = await install({ source: { kind: 'local-archive', path: incompatiblePath } });
+  assert.equal(wrongVersion.statusCode, 422, wrongVersion.body);
+  assert.equal(wrongVersion.json().code, 'UNVERIFIED_MEMORY_PREDECESSOR');
+  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
+  const refused = await install({ source: { kind: 'local-archive', path: modifiedPath } });
+  assert.equal(refused.statusCode, 422, refused.body);
+  assert.equal(refused.json().code, 'UNVERIFIED_MEMORY_PREDECESSOR');
+  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
+
   const source = { kind: 'local-archive', path };
-  let replacement;
-  await assert.rejects(manager.install({ source }), (error) => {
-    assert.equal(error.code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
-    replacement = error.replacement.confirmation;
-    assert.equal(replacement.candidatePackageDigest, a.integrity);
-    assert.equal(replacement.pluginInstanceId, installed.pluginInstanceId);
-    return true;
+  const offer = await install({ source });
+  assert.equal(offer.statusCode, 409, offer.body);
+  assert.equal(offer.json().code, 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED');
+  const { confirmation } = offer.json().replacement;
+  assert.equal(confirmation.candidatePackageDigest, a.integrity);
+  assert.equal(confirmation.pluginInstanceId, installed.pluginInstanceId);
+  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
+  const fabricated = await install({
+    source: { kind: 'local-archive', path: modifiedPath },
+    replacement: {
+      ...confirmation,
+      candidatePackageDigest: `sha512-${createHash('sha512').update(modifiedArchive).digest('base64')}`,
+    },
   });
-  await manager.install({ source, replacement });
+  assert.equal(fabricated.statusCode, 422, fabricated.body);
+  assert.equal(fabricated.json().code, 'UNVERIFIED_MEMORY_PREDECESSOR');
+  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
+  const stale = await install({
+    source,
+    replacement: { ...confirmation, expectedLifecycleRevision: confirmation.expectedLifecycleRevision + 1 },
+  });
+  assert.equal(stale.statusCode, 409, stale.body);
+  assert.equal(stale.json().code, 'STALE_ARCHIVE_REPLACEMENT');
+  assert.deepEqual(await runtime.inventoryStore.snapshot(), beforeOffer);
+  const replaced = await install({ source, replacement: confirmation });
+  assert.equal(replaced.statusCode, 201, replaced.body);
+  const afterReplacement = await runtime.inventoryStore.snapshot();
+  const replay = await install({ source, replacement: confirmation });
+  assert.equal(replay.statusCode, 409, replay.body);
+  assert.equal(replay.json().code, 'STALE_ARCHIVE_REPLACEMENT');
+  assert.deepEqual(await runtime.inventoryStore.snapshot(), afterReplacement);
+
   const rolledBack = (await manager.get(pluginId)).plugin;
-  assert.equal(rolledBack.installedVersion, '0.1.0');
-  assert.equal(rolledBack.live, 'running');
+  assert.equal(rolledBack.installedVersion, '0.1.0-candidate.43');
+  assert.equal(rolledBack.live, 'stopped');
+  await manager.setEnabled(pluginId, { enabled: true, expectedRevision: rolledBack.lifecycleRevision });
+  assert.equal((await manager.get(pluginId)).plugin.live, 'running');
+  const retained = await runtime.inventoryStore.read.packages.get(a.integrity);
+  assert.equal(isAdmittedMemoryPackage(retained), true);
   assert.equal(await read('before'), 'A');
   assert.equal(await read('after'), 'B');
   await write('after-rollback', 'A again');
+
+  await app.close();
+  app = undefined;
+  await runtime.shutdown('memory_rollback_restart');
+  ({ runtime, provider } = openRuntime());
+  managerRuntime = openManager(runtime);
+  ({ manager } = managerRuntime);
+  app = await openApp(provider, manager);
+  await runtime.recoverAfterRestart();
+  await runtime.lifecycle.drainRestartRecovery();
+
+  const recovered = (await manager.get(pluginId)).plugin;
+  assert.equal(recovered.pluginInstanceId, installed.pluginInstanceId);
+  assert.equal(recovered.installedVersion, '0.1.0-candidate.43');
+  assert.equal(recovered.live, 'running');
+  assert.equal(await read('after-rollback'), 'A again');
+  published = newer;
+  await manager.update(pluginId, {
+    expectedVersion: '0.1.0-candidate.44',
+    expectedRevision: recovered.lifecycleRevision,
+  });
+  const reupgraded = (await manager.get(pluginId)).plugin;
+  assert.equal(reupgraded.pluginInstanceId, installed.pluginInstanceId);
+  assert.equal(reupgraded.installedVersion, '0.1.0-candidate.44');
+  assert.equal(reupgraded.live, 'running');
+  assert.equal(await read('after-rollback'), 'A again');
 });
