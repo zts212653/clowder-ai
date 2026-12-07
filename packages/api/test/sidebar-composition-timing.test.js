@@ -78,6 +78,7 @@ test('sidebar separates real read/presence intervals and preserves conditional f
 });
 
 for (const [phase, stage] of [
+  ['companion lookup', 'sidebar_concierge'],
   ['thread list', 'sidebar_thread_list'],
   ['unread read', 'sidebar_unread_read'],
 ]) {
@@ -126,6 +127,12 @@ for (const [phase, stage] of [
       }
       await app.register(threadsRoutes, {
         threadStore,
+        conciergeThreadService: {
+          async findThreadId(_userId, options) {
+            if (phase === 'companion lookup') await hold(options);
+            return null;
+          },
+        },
         messageStore: {},
         readStateStore: {
           async getUnreadSummaries(_userId, _threads, _store, _measure, options) {

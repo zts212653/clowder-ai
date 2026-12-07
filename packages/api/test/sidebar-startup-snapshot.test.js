@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
+import { ConciergeThreadService } from '../dist/domains/concierge/ConciergeThreadService.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
 
 test('startup sidebar reads all pins and the linked thread, then reads older rows only on demand', async (t) => {
@@ -106,4 +107,49 @@ test('startup sidebar reads all pins and the linked thread, then reads older row
   });
   assert.equal(otherOwnersLink.statusCode, 200);
   assert(!otherOwnersLink.json().threads.some((row) => row.id === hidden.id));
+});
+
+test('startup directory discovers the existing companion without re-reading its valid title', async (t) => {
+  const threadStore = new ThreadStore();
+  const conciergeThreadService = new ConciergeThreadService({ threadStore });
+  const companionId = await conciergeThreadService.getOrCreate('alice');
+  const linked = threadStore.create('alice', 'Linked conversation');
+  const orphan = threadStore.create('alice', 'Old companion');
+  threadStore.updateThreadKind(orphan.id, 'concierge');
+
+  const get = t.mock.method(threadStore, 'get');
+  const app = Fastify();
+  t.after(() => app.close());
+  await app.register(threadsRoutes, { threadStore, conciergeThreadService });
+  const response = await app.inject({
+    url: `/api/threads?view=sidebar&scope=startup&details=deferred&activeThreadId=${linked.id}`,
+    headers: { 'x-cat-cafe-user': 'alice' },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().detailsDeferred, true);
+  const rows = response.json().threads;
+  assert.ok(rows.some((row) => row.id === linked.id));
+  assert.deepEqual(
+    rows.filter((row) => row.threadKind === 'concierge').map((row) => row.id),
+    [companionId],
+  );
+  assert.equal(get.mock.calls.filter((call) => call.arguments[0] === companionId).length, 1);
+});
+
+test('a disconnected companion lookup does not read the carrier after Redis replies', async (t) => {
+  const threadStore = new ThreadStore();
+  const companion = threadStore.create('alice', 'Companion');
+  threadStore.updateThreadKind(companion.id, 'concierge');
+  const get = t.mock.method(threadStore, 'get');
+  const storedId = Promise.withResolvers();
+  const conciergeThreadService = new ConciergeThreadService({ threadStore, redis: { get: () => storedId.promise } });
+  const controller = new AbortController();
+  const lookup = conciergeThreadService.findThreadId('alice', { signal: controller.signal });
+
+  controller.abort();
+  storedId.resolve(companion.id);
+
+  await assert.rejects(lookup, { name: 'AbortError' });
+  assert.equal(get.mock.callCount(), 0);
 });

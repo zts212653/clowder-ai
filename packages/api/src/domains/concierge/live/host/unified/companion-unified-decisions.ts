@@ -1,10 +1,10 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { UnifiedAttentionItemV1, UnifiedAttentionReadV1 } from '@cat-cafe/shared';
-import {
-  type CompanionDecisionNavigationTarget,
-  type CompanionUnifiedDecisions as PublicUnifiedDecisions,
-  validateCompanionReply,
+import type {
+  CompanionDecisionNavigationTarget,
+  CompanionUnifiedDecisions as PublicUnifiedDecisions,
 } from '@clowder-ai/plugin-contract-beta24';
+import { companionContractModules } from '../../../../plugin/desktop-window-runtime/companion-contract-modules.js';
 import { CompanionBridgeError, type CompanionOwnerClient } from '../../companion-owner-client.js';
 import { clipLiveText } from '../../live-text-budget.js';
 import { parseUnifiedCompanionSource } from './companion-unified-source.js';
@@ -168,7 +168,8 @@ export class CompanionUnifiedDecisions {
       ...(complete && source.totalCount !== undefined ? { totalCount: source.totalCount } : {}),
       page: source.page,
     };
-    if (!validateCompanionReply(result)) throw new CompanionBridgeError('unavailable');
+    if (!companionContractModules['0.1.0-beta.24']().validateCompanionReply(result))
+      throw new CompanionBridgeError('unavailable');
     return result;
   }
   async read(offset: number, limit: number): Promise<PublicUnifiedDecisions> {
