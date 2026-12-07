@@ -247,13 +247,15 @@ it('hands Markdown source to the body component without parsing during message p
       window.sourceMessage = Object.assign({}, chatRead('chatStreamParts').item(1), { md: '**原始正文**\\n\\n后续输出', embeds: [] });
       window.sourceBefore = JSON.stringify(window.sourceMessage);
       window.projectionParses = 0;
-      const originalMarkdown = mdLite;
-      mdLite = function () { window.projectionParses++; return originalMarkdown.apply(this, arguments); };
+      const originalMarkdown = ENGINE_PARTS.md;
+      ENGINE_PARTS.md = function () { window.projectionParses++; return originalMarkdown.apply(this, arguments); };
       window.projectedMessage = chatMessageVM(window.sourceMessage);
     `);
-    expect(w.projectionParses).toBe(0);
     expect(w.projectedMessage.md).toBe('**原始正文**\n\n后续输出');
-    expect(w.projectedMessage.html).toBeUndefined();
+    expect(Object.keys(w.projectedMessage)).not.toContain('html');
+    expect(w.projectionParses).toBe(0);
+    expect(w.projectedMessage.html).toContain('<b>原始正文</b>');
+    expect(w.projectionParses).toBe(1);
     expect(JSON.stringify(w.sourceMessage)).toBe(w.sourceBefore);
   } finally {
     dom.window.close();
