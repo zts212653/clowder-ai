@@ -93,7 +93,6 @@ after(async () => {
  *               default); 'fails' = the config request fails.
  */
 async function open({
-  shell = 'v2',
   width = 720,
   viewportWidth = Math.max(width + 40, 480),
   base = 'light',
@@ -117,10 +116,9 @@ async function open({
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(`console: ${msg.text()}`);
   });
-  await context.addInitScript((value) => {
-    localStorage.setItem('cat-cafe:shell-presentation', value);
+  await context.addInitScript(() => {
     localStorage.setItem('cat-cafe:shell-language', 'zh');
-  }, shell);
+  });
   await page.route('**/*', async (handler) => {
     const request = handler.request();
     const url = new URL(request.url());
@@ -348,7 +346,7 @@ const shot = async (page, name) => {
 };
 
 test('v2: one right-aligned 12px block, no avatar and no name, the blank on the left', async () => {
-  const { page, context, errors, unexpected } = await open({ shell: 'v2', width: 720 });
+  const { page, context, errors, unexpected } = await open({ width: 720 });
   for (const id of ['h-short', 'h-run-a', 'h-run-b', 'h-code']) {
     const m = await measure(page, id);
     assert.equal(m.hasAvatar, false, `${id}: no avatar`);
@@ -395,7 +393,7 @@ test('v2: one right-aligned 12px block, no avatar and no name, the blank on the 
 });
 
 test('the time sits once under the last message of a run, and not under the others', async () => {
-  const { page, context } = await open({ shell: 'v2', width: 720 });
+  const { page, context } = await open({ width: 720 });
   const byId = Object.fromEntries(
     await Promise.all(
       ['h-short', 'h-run-a', 'h-run-b', 'h-code', 'h-whisper'].map(async (id) => [id, await measure(page, id)]),
@@ -422,7 +420,7 @@ test('the time sits once under the last message of a run, and not under the othe
 });
 
 test('the copy-id action stays reachable through the hover toolbar and its More menu, left of the block', async () => {
-  const { page, context, errors, unexpected } = await open({ shell: 'v2', width: 720, viewportWidth: 1000 });
+  const { page, context, errors, unexpected } = await open({ width: 720, viewportWidth: 1000 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   const plane = page.locator('[data-message-actions-owner="h-short"]');
   const toolbar = plane.getByRole('toolbar');
@@ -515,7 +513,7 @@ test('the colour follows the config through the F056 roles, and no colour set me
     ['none', null],
     ['fails', 'fails'],
   ]) {
-    const { page, context } = await open({ shell: 'v2', color });
+    const { page, context } = await open({ color });
     resolved[name] = await measure(page, 'h-short');
     await context.close();
   }
@@ -540,7 +538,7 @@ test('the colour follows the config through the F056 roles, and no colour set me
   assert.notEqual(resolved.cocoa.hue, resolved.saved.hue, 'the hue on the page comes from the config');
 
   // The change arrives while the page is open: the injector and the bubble follow it without a reload.
-  const { page, context } = await open({ shell: 'v2', color: COCOA });
+  const { page, context } = await open({ color: COCOA });
   const before = await measure(page, 'h-short');
   await page.evaluate((c) => window.__human.setColor(c), SAVED);
   await page.evaluate(() => window.__human.applied());
@@ -654,7 +652,7 @@ test('every place that writes in the human colour reads in both themes, with the
       // The config chain accepts #RRGGBBAA; an opaque one is the same fill as its 6-digit form and gets the same ink.
       ['eight-digit', EIGHT_DIGIT],
     ]) {
-      const { page, context, errors } = await open({ shell: 'v2', base, color, consumers: true });
+      const { page, context, errors } = await open({ base, color, consumers: true });
       await page.waitForTimeout(500); // the ring and the surfaces transition their colours for a moment after a theme change
       const m = await page.evaluate(measureConsumersInPage());
       await context.close();
@@ -692,7 +690,6 @@ function measureReplyTintsInPage() {
 
 async function replyTintsFor(primary, base = 'light') {
   const { page, context, errors } = await open({
-    shell: 'v2',
     base,
     color: { primary, secondary: '#ffffff' },
     consumers: true,
@@ -730,7 +727,6 @@ test('changing the human colour to an opaque 8-digit one at runtime moves the re
   // The Settings editor publishes the new colour to a page that already painted the old one. An invalid CSS value assigned
   // to an inline style is ignored by the browser, which keeps the PREVIOUS value: the tint would stay in the old colour.
   const { page, context, errors } = await open({
-    shell: 'v2',
     color: { primary: '#6666ff', secondary: '#ffffff' },
     consumers: true,
   });
@@ -775,7 +771,7 @@ test('a translucent human colour keeps its existing reply tint: none is painted 
 test('the message jump ring reaches 3:1 on every page layer and existing surface in both themes', async () => {
   const rows = [];
   for (const base of ['light', 'dark']) {
-    const { page, context } = await open({ shell: 'v2', base, color: null, consumers: true });
+    const { page, context } = await open({ base, color: null, consumers: true });
     await page.waitForTimeout(500);
     const m = await page.evaluate(measureConsumersInPage());
     await context.close();
@@ -786,41 +782,6 @@ test('the message jump ring reaches 3:1 on every page layer and existing surface
     }
   }
   measurements.push(...rows);
-});
-
-test('classic: the old bubble with its avatar and header time, and the config colour does not touch it', async () => {
-  const cocoa = await open({ shell: 'classic', color: COCOA });
-  const a = await measure(cocoa.page, 'h-short');
-  assert.equal(a.hasAvatar, true, 'the avatar is still there');
-  assert.equal(a.mentionsName, true, 'and the name');
-  assert.equal(a.time, null, 'no under-bubble time in classic');
-  assert.equal(a.bubble.radii[2], '2px', 'the corner tail is still there');
-  assert.ok(
-    (await cocoa.page.locator('html[data-shell="v2"]').count()) === 0,
-    'the page is not marked as the new shell',
-  );
-  assert.equal(
-    await cocoa.page.locator('#f322-cocreator-roles').count(),
-    1,
-    'the injector writes its (v2-scoped) rule',
-  );
-  const hueInClassic = await cocoa.page.evaluate(() =>
-    getComputedStyle(document.documentElement).getPropertyValue('--cocreator-hue').trim(),
-  );
-  await shot(cocoa.page, 'classic-light-720.png');
-  await cocoa.context.close();
-
-  const saved = await open({ shell: 'classic', color: SAVED });
-  const b = await measure(saved.page, 'h-short');
-  assert.ok(same(a.bubble.fill, b.bubble.fill), 'classic fill is the same whatever colour the config has');
-  assert.equal(
-    await saved.page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue('--cocreator-hue').trim(),
-    ),
-    hueInClassic,
-    'the hue in classic is not driven by the config',
-  );
-  await saved.context.close();
 });
 
 for (const [base, variant] of [
@@ -835,7 +796,7 @@ for (const [base, variant] of [
     ['unconfigured', null],
   ]) {
     test(`text on the block ≥ 4.5:1 — ${base} / ${variant} / ${name}`, async () => {
-      const { page, context } = await open({ shell: 'v2', width: 720, base, variant, color });
+      const { page, context } = await open({ width: 720, base, variant, color });
       const code = await measure(page, 'h-code');
       measurements.push({ case: 'code-panel-vs-block', theme: `${base}/${variant}`, config: name, ...code.codePanel });
       for (const id of ['h-short', 'h-run-b']) {
@@ -865,7 +826,7 @@ for (const [base, variant] of [
 }
 
 test('the Studio chat bar (400px): nothing leaves the column and the cap holds', async () => {
-  const { page, context, errors, unexpected } = await open({ shell: 'v2', width: 400 });
+  const { page, context, errors, unexpected } = await open({ width: 400 });
   for (const id of ['h-short', 'h-run-a', 'h-run-b', 'h-code', 'h-whisper']) {
     const m = await measure(page, id);
     assert.ok(m.message.r <= m.column.r + 0.5, `${id}: stays inside the column`);
@@ -881,7 +842,7 @@ test('the Studio chat bar (400px): nothing leaves the column and the cap holds',
 });
 
 test('an unrevealed whisper keeps its own warning look instead of the human colour', async () => {
-  const { page, context } = await open({ shell: 'v2', width: 720 });
+  const { page, context } = await open({ width: 720 });
   const whisper = await measure(page, 'h-whisper');
   const plain = await measure(page, 'h-short');
   assert.equal(whisper.bubble.borderTopStyle, 'dashed');

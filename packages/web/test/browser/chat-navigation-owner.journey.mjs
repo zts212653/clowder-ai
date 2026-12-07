@@ -13,7 +13,7 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
     timestamp: index + 1,
     content: `Navigation message ${index + 1}: ${'A real rendered row. '.repeat(8)}`,
   }));
-  async function open({ presentation = 'classic', lateLayout = false } = {}) {
+  async function open({ lateLayout = false } = {}) {
     const page = await browser().newPage({ viewport: { width: 1440, height: 900 } });
     const errors = [];
     let releaseLateImage;
@@ -21,7 +21,6 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
       releaseLateImage = resolve;
     });
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.addInitScript((mode) => localStorage.setItem('cat-cafe:shell-presentation', mode), presentation);
     await page.route('**/*', (route) => {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin, 'never reach a live service');
@@ -48,8 +47,7 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
         contentType: 'text/html',
         body: `<!doctype html><meta charset="utf-8"><style>
         [data-navigation-control] {position:absolute;right:2px;top:0;width:20px;height:600px}
-        [data-navigation-control] > div, [data-navigation-control] .cursor-pointer {height:600px;position:relative}
-        [data-navigation-control] button {position:absolute;width:10px;height:10px;padding:0;transform:translate(-50%,-50%)}
+        [data-navigation-control] > div {height:600px;position:relative}
         [data-message-piano] {position:absolute;right:0;top:8px;bottom:8px;width:24px}
         [data-message-piano-key] {position:absolute;right:8px}
         [data-message-piano-key] > div {position:absolute;left:0;right:0}
@@ -81,7 +79,7 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
   test('navigator message jump becomes a reading anchor across Back and cold refresh', async () => {
     const { page, errors } = await open();
     try {
-      await page.locator('[data-navigation-control] button').nth(3).click();
+      await page.locator('[data-message-piano-key="nav-4"]').click();
       await page.waitForFunction(() => {
         const saved = JSON.parse(localStorage.getItem('cat-cafe:thread-scroll:chat-recovery')).state;
         return saved.anchor === 'offset' && saved.messageAnchor?.messageId === 'nav-4';
@@ -111,7 +109,7 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
   test('navigator wheel and background clicks update reading geometry through the user-input owner', async () => {
     const { page, errors } = await open();
     try {
-      const track = page.locator('[data-navigation-control] .cursor-pointer');
+      const track = page.locator('[data-message-piano-ready="true"][data-message-piano]');
       await track.hover({ position: { x: 10, y: 150 } });
       const before = await page.locator('[data-scroll-chat]').evaluate((el) => el.scrollTop);
       await page.mouse.wheel(0, -200);
@@ -125,6 +123,12 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
         'offset',
       );
       await track.click({ position: { x: 15, y: 150 } });
+      // A track click lands on the key under the pointer; the jump settles before the anchor names it.
+      await page.waitForFunction(() => {
+        const target = document.querySelector('[data-message-jump-focus="true"]');
+        const saved = JSON.parse(localStorage.getItem('cat-cafe:thread-scroll:chat-recovery')).state;
+        return target && saved.messageAnchor?.messageId === target.dataset.messageId;
+      });
       const saved = await page.evaluate(
         () => JSON.parse(localStorage.getItem('cat-cafe:thread-scroll:chat-recovery')).state,
       );
@@ -146,7 +150,7 @@ export function registerNavigationOwnerJourneys({ origin, browser, bundle }) {
         ? 'v2 arrival keeps its full hint through native late-image resize and reading correction'
         : 'v2 native navigator click lands on the exact visible highlighted source before its hint expires',
       async () => {
-        const { page, errors, releaseLateImage } = await open({ presentation: 'v2', lateLayout });
+        const { page, errors, releaseLateImage } = await open({ lateLayout });
         try {
           await page.evaluate(() => {
             const samples = [];

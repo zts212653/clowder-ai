@@ -9,7 +9,7 @@ export async function runClaudeAccountJourney({ preview, browser }) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   try {
-    await page.goto(`${preview.url}/settings?s=accounts&shell=v2`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${preview.url}/settings?s=accounts`, { waitUntil: 'domcontentloaded' });
     const native = page.locator('[data-account-id="claude"]');
     await native.getByText('正在用', { exact: true }).waitFor();
     async function add(note, token) {

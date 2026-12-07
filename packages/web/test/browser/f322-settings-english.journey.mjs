@@ -22,7 +22,7 @@ for (const width of [1440, 390]) {
       roleDescription: '仅用于核对英文设置菜单；成员自填内容保留原文。',
     });
     try {
-      await page.goto('https://f322-members.test/settings?s=members&cat=fixture-a&shell=v2&lang=zh');
+      await page.goto('https://f322-members.test/settings?s=members&cat=fixture-a&lang=zh');
       await page.evaluate(() => window.f322MemberFixture.writeLanguage('en'));
       await page.locator('#member-field-panel').waitFor();
       await page.getByRole('button', { name: '← Members & runtime', exact: true }).waitFor();
