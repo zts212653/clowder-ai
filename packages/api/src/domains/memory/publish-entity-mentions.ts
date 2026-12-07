@@ -27,9 +27,16 @@ export async function publishEntityMentions(
     db.prepare('DELETE FROM entity_mention_pending_docs').run();
     return;
   }
-  return withProjectionCheckpoints(db, dbPath, (checkpoints) =>
-    publishWithCheckpoints(db, dbPath, input, applyMutation, checkpoints),
-  );
+  const publish = () =>
+    withProjectionCheckpoints(db, dbPath, (checkpoints) =>
+      publishWithCheckpoints(db, dbPath, input, applyMutation, checkpoints),
+    );
+  if (input.operation !== 'mentions') return publish();
+  return publish().catch((error: unknown) => {
+    // A derived projection can retry once from the new committed source snapshot.
+    if (!(error instanceof EntityMentionProjectionConflictError)) throw error;
+    return publish();
+  });
 }
 
 async function publishWithCheckpoints(
