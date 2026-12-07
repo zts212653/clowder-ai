@@ -161,6 +161,17 @@ function isInvalidThinkingSignatureMessage(message: string | undefined): boolean
   return /Invalid [`'"]?signature[`'"]? in [`'"]?thinking[`'"]? block/i.test(message);
 }
 
+/**
+ * clowder-ai#1063: Claude CLI `--resume` requires a standard UUID session ID.
+ * Cross-provider or synthetic IDs (e.g. `catagent-<ts>-<rand>`) make `claude`
+ * reject the invocation immediately, so guard before forwarding `--resume`.
+ */
+const CLAUDE_RESUME_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidClaudeResumeSessionId(sessionId: string | undefined): sessionId is string {
+  return typeof sessionId === 'string' && CLAUDE_RESUME_UUID_RE.test(sessionId);
+}
+
 function formatThinkingSignatureRescueError(sessionId: string | undefined): string {
   const command = sessionId
     ? `pnpm rescue:claude:thinking -- --session ${sessionId}`
@@ -581,7 +592,14 @@ export class ClaudeAgentService implements AgentService {
     }
 
     if (options?.sessionId) {
-      args.push('--resume', options.sessionId);
+      if (isValidClaudeResumeSessionId(options.sessionId)) {
+        args.push('--resume', options.sessionId);
+      } else {
+        log.warn(
+          { catId: this.catId, sessionId: options.sessionId },
+          'Skipping --resume for non-UUID sessionId; starting fresh Claude session',
+        );
+      }
     }
     for (const dir of imageAccessDirs) {
       args.push('--add-dir', dir);

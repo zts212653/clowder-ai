@@ -509,18 +509,40 @@ test('handles mixed text and tool_use in single assistant message', async () => 
   assert.equal(contentMsgs[2].content, 'Done reading.');
 });
 
-test('passes --resume flag when sessionId is provided', async () => {
+test('passes --resume flag when a valid UUID sessionId is provided', async () => {
   const proc = createMockProcess();
   const spawnFn = createMockSpawnFn(proc);
   const service = createClaudeAgentService({ spawnFn });
+  const validUuid = '123e4567-e89b-12d3-a456-426614174000';
 
-  const promise = collect(service.invoke('continue', { sessionId: 'resume-123' }));
+  const promise = collect(service.invoke('continue', { sessionId: validUuid }));
   await emitClaudeEvents(proc, [{ type: 'result', subtype: 'success' }]);
   await promise;
 
   const args = spawnFn.mock.calls[0].arguments[1];
   assert.ok(args.includes('--resume'));
-  assert.ok(args.includes('resume-123'));
+  assert.ok(args.includes(validUuid));
+});
+
+test('skips --resume when sessionId is not a valid UUID (clowder-ai#1063)', async () => {
+  for (const invalidId of [
+    'catagent-1719900000-abc123',
+    'resume-123',
+    'deadbeef',
+    ' 123e4567-e89b-12d3-a456-426614174000 ',
+  ]) {
+    const proc = createMockProcess();
+    const spawnFn = createMockSpawnFn(proc);
+    const service = createClaudeAgentService({ spawnFn });
+
+    const promise = collect(service.invoke('continue', { sessionId: invalidId }));
+    await emitClaudeEvents(proc, [{ type: 'result', subtype: 'success' }]);
+    await promise;
+
+    const args = spawnFn.mock.calls[0].arguments[1];
+    assert.ok(!args.includes('--resume'), `must not pass --resume for non-UUID sessionId: ${invalidId}`);
+    assert.ok(!args.includes(invalidId), `must not forward invalid sessionId arg: ${invalidId}`);
+  }
 });
 
 test('does not include --resume when no sessionId', async () => {
