@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, relative, resolve } from 'node:path';
+import { dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -54,7 +54,7 @@ export function scanF290ProductCopy(root = REPO_ROOT) {
     const content = readFileSync(path, 'utf8');
     for (const [lineIndex, line] of content.split('\n').entries()) {
       for (const term of findForbiddenProductTerms(line)) {
-        findings.push({ path: relative(root, path), line: lineIndex + 1, term });
+        findings.push({ path: relative(root, path).replaceAll(sep, '/'), line: lineIndex + 1, term });
       }
     }
   }

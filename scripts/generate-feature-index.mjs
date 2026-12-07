@@ -129,7 +129,7 @@ function inferFeatureRecord(filePath) {
   const filename = path.basename(filePath);
   const stem = path.basename(filename, '.md');
 
-  const content = fs.readFileSync(filePath, 'utf8');
+  const content = fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
   const frontmatter = parseFrontmatter(content) ?? {};
   if (isVerificationDoc(frontmatter)) {
     return null;

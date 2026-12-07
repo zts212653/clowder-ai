@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/utils/api-client', () => ({
   apiFetch: vi.fn(),
+  ensureApiSession: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { apiFetch } from '@/utils/api-client';

@@ -123,10 +123,10 @@ function spawnBrowserLeaseProbe({
   });
 }
 
-test('run-with-node-env-test forces NODE_ENV=test for vitest-invoked workspace tree actions', () => {
+test('run-with-node-env-test forces NODE_ENV=test for a Vitest React suite', () => {
   const result = spawnSync(
     process.execPath,
-    [runnerPath, 'pnpm', 'exec', 'vitest', 'run', 'src/components/workspace/__tests__/WorkspaceTree-actions.test.ts'],
+    [runnerPath, 'pnpm', 'exec', 'vitest', 'run', 'src/components/listen-mode/__tests__/ListenSentenceSpan.test.tsx'],
     {
       cwd: webRoot,
       env: {
@@ -138,7 +138,7 @@ test('run-with-node-env-test forces NODE_ENV=test for vitest-invoked workspace t
   );
 
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stdout, /4 passed/);
+  assert.match(result.stdout, /3 passed/);
 });
 
 test('run-with-node-env-test forces NODE_ENV=test for node commands', () => {
@@ -379,12 +379,13 @@ test('a live non-progressing holder produces periodic identity-rich wait diagnos
   const tempDir = mkdtempSync(join(tmpdir(), 'cat-cafe-live-browser-test-lease-'));
   const logFile = join(tempDir, 'events.log');
   const lockDir = join(tempDir, 'browser.lock');
+  let holder;
 
   try {
     appendFileSync(logFile, '');
+    const { acquireBrowserTestResourceLease } = await import('../scripts/browser-test-resource-lease.mjs');
+    holder = await acquireBrowserTestResourceLease({ cwd: webRoot, env: { CAT_CAFE_BROWSER_TEST_LOCK_DIR: lockDir } });
     const spawnProbe = createBrowserLeaseProbeSpawner(lockDir);
-    const holder = spawnProbe({ label: 'holder', delayMs: 400, logFile });
-    await waitForLog(logFile, /holder:start/);
     const waiter = await spawnProbe({
       label: 'waiter',
       delayMs: 10,
@@ -394,9 +395,6 @@ test('a live non-progressing holder produces periodic identity-rich wait diagnos
         CAT_CAFE_BROWSER_TEST_LEASE_WAIT_MS: '120',
       },
     });
-    const holderResult = await holder;
-
-    assert.equal(holderResult.code, 0, holderResult.output);
     assert.equal(waiter.code, 1, waiter.output);
     const diagnostics = waiter.output.match(/\[browser-test-lease\] waiting .*elapsedMs=\d+/g) ?? [];
     assert.ok(diagnostics.length >= 3, waiter.output);
@@ -404,8 +402,9 @@ test('a live non-progressing holder produces periodic identity-rich wait diagnos
     assert.match(waiter.output, /holderCwd=/);
     assert.match(waiter.output, /holderStartedAt=/);
     assert.match(waiter.output, /Timed out waiting 120ms .*holderPid=\d+.*holderCwd=.*holderStartedAt=/);
-    assert.deepEqual(readFileSync(logFile, 'utf8').trim().split('\n'), ['holder:start', 'holder:end']);
+    assert.equal(readFileSync(logFile, 'utf8'), '');
   } finally {
+    await holder?.release();
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
