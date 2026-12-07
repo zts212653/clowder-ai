@@ -17,6 +17,7 @@ import {
 import { buildPublicTestManifest, resolvePublicTestFiles } from './resolve-public-test-files.mjs';
 
 const OUTPUT_TAIL_BYTES = 16 * 1024;
+const ENTITY_LEDGER_TIMING_TEST = 'test/memory/entity-projection-liveness.test.js';
 
 function tailAppend(previous, chunk) {
   const combined = `${previous}${chunk}`;
@@ -179,18 +180,23 @@ export async function runPublicTestLane({
     }
   } else {
     const resultsByIndex = new Array(files.length);
+    const execute = (file) =>
+      executeFile(
+        executeFile === runNodePublicTestFile
+          ? { file, packageRoot, resourceScope, isolateHome: true, bufferOutput: true }
+          : { file, packageRoot, resourceScope },
+      );
+    // The ledger test measures wall time during a 400k-row projection. Give it the runner to itself.
+    const timingIndex = files.indexOf(ENTITY_LEDGER_TIMING_TEST);
+    if (timingIndex !== -1) resultsByIndex[timingIndex] = await execute(files[timingIndex]);
     let nextIndex = 0;
-    let stop = false;
+    let stop = resultsByIndex[timingIndex]?.status === 'failed';
     const workerCount = Math.min(concurrency, files.length);
     const workers = Array.from({ length: workerCount }, async () => {
       while (!stop && nextIndex < files.length) {
         const index = nextIndex++;
-        const file = files[index];
-        const call =
-          executeFile === runNodePublicTestFile
-            ? { file, packageRoot, resourceScope, isolateHome: true, bufferOutput: true }
-            : { file, packageRoot, resourceScope };
-        const result = await executeFile(call);
+        if (index === timingIndex) continue;
+        const result = await execute(files[index]);
         resultsByIndex[index] = result;
         if (result.status !== 'passed') stop = true;
       }

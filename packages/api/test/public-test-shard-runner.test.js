@@ -252,6 +252,44 @@ describe('F308 public-test shard runner', () => {
     assert.equal(report.status, 'succeeded');
   });
 
+  it('runs the entity ledger timing sentinel before starting other files in its distributable lane', async () => {
+    const sentinel = 'test/memory/entity-projection-liveness.test.js';
+    const timingPlan = structuredClone(plan);
+    timingPlan.selectedFiles = [sentinel, ...selectedFiles];
+    timingPlan.selectionHash = publicTestSelectionHash(timingPlan.selectedFiles);
+    timingPlan.distributableShards[0].files.unshift(sentinel);
+    timingPlan.assignments[sentinel] = timingPlan.assignments['test/pure-alpha.test.js'];
+    delete timingPlan.planFingerprint;
+    timingPlan.planFingerprint = createHash('sha256').update(JSON.stringify(stable(timingPlan))).digest('hex');
+
+    const events = [];
+    const report = await runPublicTestLane({
+      plan: timingPlan,
+      lane: 'distributable-1',
+      packageRoot: process.cwd(),
+      manifest: { ...manifest, selectedFiles: timingPlan.selectedFiles, selectionHash: timingPlan.selectionHash },
+      isolationProbe: verifiedBoundaryProbe,
+      resolveProvenance,
+      concurrency: 2,
+      executeFile: async ({ file, resourceScope }) => {
+        assert.equal(resourceScope, 'distributable');
+        events.push(['start', file]);
+        await new Promise((resolveTurn) => setImmediate(resolveTurn));
+        events.push(['finish', file]);
+        return { file, status: 'passed' };
+      },
+    });
+
+    assert.equal(report.status, 'succeeded');
+    assert.deepEqual(events, [
+      ['start', sentinel],
+      ['finish', sentinel],
+      ['start', 'test/pure-alpha.test.js'],
+      ['finish', 'test/pure-alpha.test.js'],
+    ]);
+    assert.deepEqual(report.files.map(({ file }) => file), timingPlan.distributableShards[0].files);
+  });
+
   it('stops dispatching queued files after a hard failure under concurrency', async () => {
     const threeFilePlan = structuredClone(plan);
     threeFilePlan.distributableShards[0].files = [
