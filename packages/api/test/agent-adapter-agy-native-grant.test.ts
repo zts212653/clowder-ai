@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve, win32 } from 'node:path';
 import { test } from 'node:test';
 import { type CatConfig, catRegistry, createCatId, type NativeSessionBinding } from '@cat-cafe/shared';
@@ -17,6 +16,7 @@ import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/d
 import { createAgentAdapterSessionProvider } from '../src/domains/plugin/declared/agent-adapter-session-provider.js';
 import { invalidateCliCommand, resolveCliCommand } from '../src/utils/cli-resolve.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
 const scope = {
   sessionId: 'host-fixture',
@@ -164,7 +164,7 @@ test('a configured AGY Native role still receives the official session port with
 });
 
 test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with its original member and workspace', async (t) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'agy-adapter-')));
+  const root = makePrivateAgentTestDirectory('agy-adapter-');
   const project = join(root, 'project');
   const cwd = join(root, 'workspace');
   const other = join(root, 'other-workspace');

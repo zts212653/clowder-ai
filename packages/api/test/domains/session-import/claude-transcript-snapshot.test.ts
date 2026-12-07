@@ -7,7 +7,7 @@ import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import {
   prepareClaudeV2LocalImport,
   publishClaudeV2Snapshot,
-} from '../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-import.js';
+} from '../../../src/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-import.js';
 
 test('native Claude history import requires the same registered scope for implicit and explicit SDK roles', async () => {
   const cwd = process.cwd();

@@ -7,12 +7,12 @@ import { PassThrough } from 'node:stream';
 import { type TestContext, test } from 'node:test';
 import { promisify } from 'node:util';
 import { createCatId } from '@cat-cafe/shared';
-import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
-import { createLiveCompanionWorkerPort } from '../src/domains/concierge/live/live-companion-worker-port.js';
-import { projectAgentAdapterPorts } from '../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { executionFixture } from './helpers/module-execution-fixture.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+import { MessageStore } from '../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import { LiveCompanionCall } from '../../../src/domains/concierge/live/LiveCompanionCall.js';
+import { createLiveCompanionWorkerPort } from '../../../src/domains/concierge/live/live-companion-worker-port.js';
+import { projectAgentAdapterPorts } from '../../../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
+import { executionFixture } from '../../helpers/module-execution-fixture.js';
+import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 const stopScenarios = ['normal stop', 'stop before native dispatch', 'natural completion during stop'] as const;
 
@@ -24,7 +24,7 @@ async function verifyBundledLiveStop(t: TestContext, scenario: (typeof stopScena
   const f = await executionFixture(t, '// placeholder', { manifest: admission.packageRecord.manifest });
   const archive = join(
     import.meta.dirname,
-    '../src/domains/plugin/bundled-packages/official.agent-codex',
+    '../../../src/domains/plugin/bundled-packages/official.agent-codex',
     admission.packageRecord.version,
     'package.tgz',
   );

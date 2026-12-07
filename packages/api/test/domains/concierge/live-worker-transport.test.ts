@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
-import type { LiveProviderInputOutcome, PreparedProviderRequestV1 } from '../src/domains/cats/services/types.js';
-import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
-import { createLiveCompanionWorkerPort } from '../src/domains/concierge/live/live-companion-worker-port.js';
-import { projectAgentAdapterPorts } from '../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { executionFixture } from './helpers/module-execution-fixture.js';
+import { MessageStore } from '../../../src/domains/cats/services/stores/ports/MessageStore.js';
+import type { LiveProviderInputOutcome, PreparedProviderRequestV1 } from '../../../src/domains/cats/services/types.js';
+import { LiveCompanionCall } from '../../../src/domains/concierge/live/LiveCompanionCall.js';
+import { createLiveCompanionWorkerPort } from '../../../src/domains/concierge/live/live-companion-worker-port.js';
+import { projectAgentAdapterPorts } from '../../../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
+import { executionFixture } from '../../helpers/module-execution-fixture.js';
 
 const moduleSource = [
   "import { isMainThread } from 'node:worker_threads';",

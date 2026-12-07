@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'f306-agy-query-')));
-const workspace = join(root, 'workspace');
-const profileHome = join(root, 'profile');
+// The hook receives Bash source, which interprets backslashes as escapes.
+const workspace = join(root, 'workspace').replaceAll('\\', '/');
+const profileHome = join(root, 'profile').replaceAll('\\', '/');
 const toolHome = join(root, 'tools');
 for (const path of [workspace, profileHome, toolHome]) mkdirSync(path, { recursive: true });
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -18,7 +19,7 @@ const payload = (command) => ({
   toolCall: { name: 'run_command', args: { CommandLine: command, Cwd: workspace } },
   workspacePaths: [workspace],
 });
-const protectedFile = join(profileHome, '.gemini/antigravity-cli/settings.json');
+const protectedFile = `${profileHome}/.gemini/antigravity-cli/settings.json`;
 const cases = [
   ['native lookup of security is data', 'command -pv security delete-keychain', 'allow'],
   ['query operands are not control-file writes', `command -v rm -rf '${profileHome}/.gemini'`, 'allow'],
