@@ -166,16 +166,11 @@ export function assertIsolatedChild(env, appServer) {
   assert.equal(env.F320_MCP_TOKEN, undefined);
   assert.equal(env.CAT_CAFE_CALLBACK_TOKEN, undefined);
   assert.equal(env.CAT_CAFE_API_URL, undefined);
-  const fixtureRoot = realpathSync(process.env.CAT_CAFE_DATA_DIR);
-  const fromRoot = relative(fixtureRoot, env.CODEX_HOME);
-  assert.ok(
-    isAbsolute(env.CODEX_HOME) &&
-      fromRoot &&
-      !isAbsolute(fromRoot) &&
-      fromRoot !== '..' &&
-      !fromRoot.startsWith(`..${sep}`),
-    JSON.stringify({ launchedHome: env.CODEX_HOME, fixtureRoot }),
-  );
+  const fixtureRoot = realpathSync.native(process.env.CAT_CAFE_DATA_DIR);
+  const details = JSON.stringify({ launchedHome: env.CODEX_HOME, fixtureRoot });
+  assert.ok(isAbsolute(env.CODEX_HOME), details);
+  const fromRoot = relative(fixtureRoot, realpathSync.native(env.CODEX_HOME));
+  assert.ok(fromRoot && !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`), details);
   assert.equal(env.CODEX_SQLITE_HOME, env.CODEX_HOME);
 }
 

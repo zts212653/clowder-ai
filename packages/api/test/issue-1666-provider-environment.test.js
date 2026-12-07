@@ -2,8 +2,10 @@ import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { mkdir, rmdir, symlink } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
@@ -347,16 +349,20 @@ test(
     for (const { env } of launches) assertIsolatedChild(env, true);
     const { env } = launches[0];
     const fixtureRoot = process.env.CAT_CAFE_DATA_DIR;
-    for (const outsideHome of [fixtureRoot, `${fixtureRoot}-sibling`]) {
+    const siblingRoot = `${fixtureRoot}-sibling`;
+    await mkdir(siblingRoot);
+    t.after(() => rmdir(siblingRoot));
+    for (const outsideHome of [fixtureRoot, siblingRoot]) {
       assert.throws(
         () => assertIsolatedChild({ ...env, CODEX_HOME: outsideHome, CODEX_SQLITE_HOME: outsideHome }, true),
         /launchedHome/,
       );
     }
-    if (process.platform === 'win32') {
-      const alternativeHome = env.CODEX_HOME.replaceAll('\\', '/');
-      assertIsolatedChild({ ...env, CODEX_HOME: alternativeHome, CODEX_SQLITE_HOME: alternativeHome }, true);
-    }
+    const fixtureAlias = join(f.root, 'data-alias');
+    await symlink(fixtureRoot, fixtureAlias, 'junction');
+    const relativeHome = relative(realpathSync.native(fixtureRoot), realpathSync.native(env.CODEX_HOME));
+    const alternativeHome = join(fixtureAlias, relativeHome).replaceAll('\\', '/');
+    assertIsolatedChild({ ...env, CODEX_HOME: alternativeHome, CODEX_SQLITE_HOME: alternativeHome }, true);
     for (const { env } of launches) assertSelectedProxy(env);
   },
 );
