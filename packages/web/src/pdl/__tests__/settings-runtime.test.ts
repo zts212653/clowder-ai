@@ -442,7 +442,11 @@ it('publishes plugin receipts into the held snapshot during startup before the f
   });
   try {
     expect(get).toHaveBeenCalledWith('/api/plugin-manager/plugins');
-    expect(get).toHaveBeenCalledWith('/api/plugin-manager/pdl/startup.plugin/index', undefined);
+    expect(get).toHaveBeenCalledWith(
+      '/api/plugin-manager/pdl/startup.plugin/index',
+      undefined,
+      expect.objectContaining({ signal: expect.any(w.AbortSignal) }),
+    );
     expect(get.mock.calls.map(([endpoint]) => endpoint)).not.toContain('/api/plugin-manager/pdl');
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins')).toEqual([plugin]);
     expect(w.eval('S.plugins["startup.plugin"]')).toEqual({ installed: true, on: true });
@@ -689,7 +693,7 @@ it.each([
     dom = console.dom;
     const { w, errors } = console;
     expect(lists).toBe(2);
-    expect(manifests).toBe(2);
+    expect(manifests).toBe(1);
     expect(result.current.data.plugins?.plugins.map(({ intent }) => intent)).toEqual(['disabled', 'enabled']);
     expect(w.eval('chatDataSnapshot.project.settings.plugins.plugins[0].intent')).toBe('disabled');
     expect(w.eval('PDL_PLUGINS')).toContain(healthy.pluginId);
