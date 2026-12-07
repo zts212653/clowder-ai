@@ -119,11 +119,13 @@ VM.memoryMatters = function () {
   };
 };
 A.matterOpen = function (d) {
-  CS.m.matterId = d.id || '';
-  CS.m.view = 'matters';
-  CS.m.matterError = '';
-  CS.m.matterReceipt = null;
-  render(true);
+  return memoryBrowseAt(memoryDestination().sk, function () {
+    CS.m.matterId = d.id || '';
+    CS.m.view = 'matters';
+    CS.m.matterError = '';
+    CS.m.matterReceipt = null;
+    render(true);
+  });
 };
 INPUTS.matterQuery = function (e) {
   CS.m.matterQuery = e.target.value;
