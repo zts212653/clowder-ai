@@ -38,7 +38,7 @@ export class ExternalPluginRuntimeError extends Error {
 
 export function isPluginStartupInterruption(error: unknown): boolean {
   return error instanceof ExternalPluginRuntimeError
-    ? error.code === 'PACKAGE_STAGING_INTERRUPTED'
+    ? error.code === 'PACKAGE_STAGING_INTERRUPTED' || error.code === 'HANDSHAKE_TIMEOUT'
     : error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 

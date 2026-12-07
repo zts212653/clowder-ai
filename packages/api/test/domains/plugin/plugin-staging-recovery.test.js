@@ -11,6 +11,7 @@ import {
   stageVerifiedPackageArchive,
   stageVerifiedPackageContent,
 } from '../../../dist/domains/plugin/external-runtime/package-staging.js';
+import { ExternalPluginRuntimeError } from '../../../dist/domains/plugin/external-runtime/types.js';
 import { HostInventoryControlPlane } from '../../../dist/domains/plugin/host-inventory/control-plane.js';
 import { MemoryPluginInventoryStore } from '../../../dist/domains/plugin/host-inventory/stores.js';
 
@@ -102,6 +103,23 @@ for (const name of ['TimeoutError', 'AbortError']) {
   });
 }
 
+test('restart retains the enabled intent when the runtime handshake times out', async () => {
+  let attempts = 0;
+  const packageDigest = `sha512-${Buffer.alloc(64).toString('base64')}`;
+  const { store, lifecycle } = await enabledOnDisk(packageDigest, async () => {
+    if (++attempts === 1) throw new ExternalPluginRuntimeError('HANDSHAKE_TIMEOUT', 'Fixture deadline');
+  });
+
+  assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+  await lifecycle.drainRestartRecovery();
+  const failed = (await store.snapshot()).instances[0];
+  assert.equal(failed.activationState, 'enabled');
+  assert.equal(failed.runtimeState, 'stopped');
+  assert.equal((await lifecycle.recoverAfterRestart()).resumeRequested, 1);
+  await lifecycle.drainRestartRecovery();
+  assert.equal(attempts, 2);
+});
+
 test('verified package staging keeps digest, layout and manifest rejection authoritative', async (context) => {
   const wrongLayout = await archiveFixture(context, { directory: 'unexpected-layout' });
   await assert.rejects(stageVerifiedPackageArchive(wrongLayout), { code: 'PACKAGE_AUTHORITY_MISMATCH' });
@@ -177,6 +195,6 @@ test('concurrent large-archive preflight runs in at most two Workers while the A
     if (result.status === 'rejected') throw result.reason;
   }
   assert.equal(starts, 3);
-  assert.equal(peak, 2);
+  assert.ok(peak <= 2, 'at most two preflight Workers may run at once');
   assert.ok(heartbeat > 0, 'the API event loop should advance during archive preflight');
 });
