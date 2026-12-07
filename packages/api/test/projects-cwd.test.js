@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 const { projectsRoutes } = await import('../dist/routes/projects.js');
 
@@ -53,7 +54,7 @@ describe('GET /api/projects/cwd', () => {
   });
 
   it('recommends the canonical workspace root when the API runs from the runtime projection', async () => {
-    const app = Fastify();
+    const app = asLocalOwner(Fastify());
     await app.register(projectsRoutes);
     await app.ready();
 
@@ -68,7 +69,7 @@ describe('GET /api/projects/cwd', () => {
   });
 
   it('uses the canonical workspace when path completion omits an explicit cwd', async () => {
-    const app = Fastify();
+    const app = asLocalOwner(Fastify());
     await app.register(projectsRoutes);
     await app.ready();
 
@@ -91,7 +92,7 @@ describe('GET /api/projects/cwd', () => {
     delete process.env.CAT_CAFE_RUNTIME_ROOT;
     delete process.env.CAT_CAFE_WORKSPACE_ROOT;
     process.chdir(workspaceApiRoot);
-    const app = Fastify();
+    const app = asLocalOwner(Fastify());
     await app.register(projectsRoutes);
     await app.ready();
 

@@ -174,6 +174,16 @@ if [ -f .env.local ]; then
     set +a
 fi
 
+# Web listen address. The default keeps LAN access; 127.0.0.1 limits the Hub to this machine. Anything else
+# stops here rather than listening somewhere unexpected.
+case "${CAT_CAFE_WEB_BIND_HOST:-0.0.0.0}" in
+    0.0.0.0 | 127.0.0.1) ;;
+    *)
+        echo "[start-dev] CAT_CAFE_WEB_BIND_HOST must be 0.0.0.0 or 127.0.0.1" >&2
+        exit 2
+        ;;
+esac
+
 # This launcher-only proof must never be inherited by the API or an agent
 # command it spawns. Dotenv cannot grant it; only the pre-dotenv wrapper can.
 unset CAT_CAFE_RUNTIME_ARTIFACTS_VERIFIED
@@ -1153,12 +1163,12 @@ api_launch_command() {
 }
 
 frontend_launch_command() {
-    local web_bind="0.0.0.0"
+    local web_bind="${CAT_CAFE_WEB_BIND_HOST:-0.0.0.0}"
     local dev_bind_option=""
     if [ "${CAT_CAFE_F317_LOCAL_NOTE_LAB:-0}" = "1" ] || [ -n "${CAT_CAFE_ALPHA_COORDINATES:-}" ]; then
         web_bind="127.0.0.1"
-        dev_bind_option=" -H 127.0.0.1"
     fi
+    if [ "$web_bind" = "127.0.0.1" ]; then dev_bind_option=" -H 127.0.0.1"; fi
     if [ "$PROD_WEB" = true ]; then
         printf 'cd packages/web && pnpm run sync:vendor-assets && PORT=%s exec pnpm exec next start -p %s -H %s' "$WEB_PORT" "$WEB_PORT" "$web_bind"
     else

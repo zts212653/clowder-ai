@@ -93,8 +93,15 @@ for (const source of ['upload', 'workspace'] as const) {
     assert.equal(await realpath(info.json().path), await realpath(file));
     assert.equal(info.json().mime, 'text/markdown');
     assert.equal(info.json().worktreeId, undefined, 'upload capabilities must not create an original locator');
+    // A foreign origin is refused at the workspace door; upload bytes stay public, minus local capabilities.
+    const foreign = { ...human, origin: 'https://remote.example' };
+    if (source === 'workspace') {
+      const refused = await app.inject({ method: 'GET', url: endpoint('file-info'), headers: foreign });
+      assert.equal(refused.statusCode, 401);
+      assert.ok(!refused.body.includes(root));
+    }
     for (const headers of [
-      { ...human, origin: 'https://remote.example' },
+      ...(source === 'upload' ? [foreign] : []),
       { ...human, 'x-invocation-id': 'cat', 'x-callback-token': 'callback' },
     ]) {
       const denied = await app.inject({ method: 'GET', url: endpoint('file-info'), headers });
@@ -188,9 +195,31 @@ for (const source of ['upload', 'workspace'] as const) {
       const anonymous = await app.inject({ method: 'GET', url: endpoint('file-info'), headers: { host: 'localhost' } });
       assert.equal(anonymous.statusCode, 401);
       assert.ok(!anonymous.body.includes(file));
+      // Workspace coordinates are the local owner's: a proxied or foreign-origin caller is refused outright.
+      // Upload bytes stay public reads, so there only the local capabilities are withheld.
+      if (source === 'workspace') {
+        for (const headers of [
+          { ...human, 'x-forwarded-for': '192.0.2.4' },
+          { ...human, origin: 'https://remote.example' },
+        ]) {
+          for (const [method, action] of [
+            ['GET', 'file-info'],
+            ['POST', 'reveal'],
+            ['POST', 'open'],
+          ] as const) {
+            const result = await app.inject({ method, url: endpoint(action), headers, payload: {} });
+            assert.equal(result.statusCode, 401);
+            assert.ok(!result.body.includes(file));
+          }
+        }
+      }
       for (const headers of [
-        { ...human, 'x-forwarded-for': '192.0.2.4' },
-        { ...human, origin: 'https://remote.example' },
+        ...(source === 'upload'
+          ? [
+              { ...human, 'x-forwarded-for': '192.0.2.4' },
+              { ...human, origin: 'https://remote.example' },
+            ]
+          : []),
         { ...human, 'x-invocation-id': 'agent', 'x-callback-token': 'secret' },
       ]) {
         const info = await app.inject({ method: 'GET', url: endpoint('file-info'), headers });
