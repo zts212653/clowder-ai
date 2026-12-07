@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { isMainThread } from 'node:worker_threads';
+import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError, type ExternalPluginRuntimeErrorCode } from '../external-runtime/types.js';
 import { PluginExecutionWorkerError, type RemoteValue, RetainedRemoteValue, TeardownRemoteValue } from './protocol.js';
 import { ResponseLifetime, retainResponseIterator } from './response-lifetime.js';
@@ -79,7 +80,7 @@ export class RemoteValues {
 
   close(): Promise<readonly unknown[]> {
     if (this.#closing) return this.#closing;
-    const closing = Promise.withResolvers<readonly unknown[]>();
+    const closing = deferred<readonly unknown[]>();
     this.#closing = closing.promise;
     for (const stream of this.#readables) stream.destroy();
     this.#readables.clear();
