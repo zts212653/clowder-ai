@@ -407,7 +407,12 @@ export class AcpHttpStreamClient {
       const isPermissionRequest = req.method === ACP_METHODS.requestPermission;
       const permSessionId = isPermissionRequest ? (req.params as Record<string, unknown>)?.sessionId : undefined;
       if (isPermissionRequest) {
-        enqueueSessionUpdate({ sessionId: permSessionId, sessionUpdate: 'permission_pending', requestId });
+        enqueueSessionUpdate({
+          sessionId: permSessionId,
+          sessionUpdate: 'permission_pending',
+          requestId,
+          update: { sessionUpdate: 'permission_pending', requestId },
+        });
       }
       try {
         await this.handleAgentRequest(req, {
@@ -416,7 +421,12 @@ export class AcpHttpStreamClient {
         });
       } finally {
         if (isPermissionRequest) {
-          enqueueSessionUpdate({ sessionId: permSessionId, sessionUpdate: 'permission_resolved', requestId });
+          enqueueSessionUpdate({
+            sessionId: permSessionId,
+            sessionUpdate: 'permission_resolved',
+            requestId,
+            update: { sessionUpdate: 'permission_resolved', requestId },
+          });
         }
       }
     };

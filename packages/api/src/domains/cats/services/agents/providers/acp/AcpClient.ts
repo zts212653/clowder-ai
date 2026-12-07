@@ -1442,7 +1442,12 @@ export class AcpClient {
               listener({
                 jsonrpc: '2.0',
                 method: ACP_METHODS.sessionUpdate,
-                params: { sessionId: permParams?.sessionId, sessionUpdate, requestId },
+                params: {
+                  sessionId: permParams?.sessionId,
+                  sessionUpdate,
+                  requestId,
+                  update: { sessionUpdate, requestId },
+                },
               } as unknown as AcpNotification);
             }
           };
@@ -1469,7 +1474,11 @@ export class AcpClient {
             listener({
               jsonrpc: '2.0',
               method: ACP_METHODS.sessionUpdate,
-              params: { sessionId: permParams.sessionId, sessionUpdate: 'permission_pending' },
+              params: {
+                sessionId: permParams.sessionId,
+                sessionUpdate: 'permission_pending',
+                update: { sessionUpdate: 'permission_pending' },
+              },
             } as unknown as AcpNotification);
           }
         } else {
