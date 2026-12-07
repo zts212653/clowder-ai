@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { readOpenCodeImport } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionReader.js';
+import { readOpenCodeImport } from '../../../dist/domains/cats/services/session/import/OpenCodeLocalSessionReader.js';
 
 test('OpenCode history uses only the explicitly bound profile', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'f322-oc-profile-'));

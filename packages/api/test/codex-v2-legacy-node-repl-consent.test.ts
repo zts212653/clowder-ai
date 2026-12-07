@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
@@ -11,11 +10,12 @@ import { requireLegacyNodeReplConsent } from '../src/domains/plugin/declared/age
 import { RuntimeInteractionService } from '../src/domains/runtime-interaction/RuntimeInteractionService.js';
 import { InMemoryRuntimeInteractionStore } from '../src/domains/runtime-interaction/stores/InMemoryRuntimeInteractionStore.js';
 import { runtimeInteractionRoutes } from '../src/routes/runtime-interaction-routes.js';
+import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 
 test('the exact owner card gates legacy Node REPL and rejects a changed frozen value', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'codex-repl-consent-'));
+  const root = makePrivateAgentTestDirectory('codex-repl-consent-');
   const originalData = process.env.CAT_CAFE_DATA_DIR;
   process.env.CAT_CAFE_DATA_DIR = root;
   const app = Fastify();
@@ -25,6 +25,7 @@ test('the exact owner card gates legacy Node REPL and rejects a changed frozen v
     if (originalData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
     else process.env.CAT_CAFE_DATA_DIR = originalData;
     await app.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
   });
   let published: { request: RuntimeInteractionRequest; cardRef: RuntimeInteractionCardRef } | undefined;
   let count = 0;

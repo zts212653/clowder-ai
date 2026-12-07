@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -15,7 +15,7 @@ const HEADERS = { 'x-cat-cafe-user': 'test-user' };
 const SESSION_HEADERS = { 'x-test-session-user': 'test-user' };
 
 function bashCmd(scriptPath) {
-  return `bash "${scriptPath}"`;
+  return `bash "${scriptPath.replaceAll('\\', '/')}"`;
 }
 
 function codexStopCmd(scriptPath) {
@@ -740,16 +740,12 @@ describe('agent hook routes', () => {
   it('returns error status instead of throwing when a target file cannot be read', async () => {
     await syncAgentHooks({ projectRoot, targetRoot });
     const startPath = join(targetRoot, '.claude', 'hooks', 'session-start-recall.sh');
-    await chmod(startPath, 0o000);
-
-    try {
-      const body = await getAgentHookStatus({ projectRoot, targetRoot });
-      const start = body.targets.find((target) => target.name === 'hooks/session-start');
-      assert.equal(start?.status, 'error');
-      assert.equal(body.status, 'error');
-    } finally {
-      await chmod(startPath, 0o755);
-    }
+    await rm(startPath);
+    await mkdir(startPath);
+    const body = await getAgentHookStatus({ projectRoot, targetRoot });
+    const start = body.targets.find((target) => target.name === 'hooks/session-start');
+    assert.equal(start?.status, 'error');
+    assert.equal(body.status, 'error');
   });
 
   it('GET rejects explicit invalid projectPath instead of falling back to host (#1049 regression)', async () => {

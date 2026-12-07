@@ -24,7 +24,7 @@ test('Windows OpenCode import uses a bounded native process check and refuses a 
     syncBuiltinESMExports();
   });
   const { assertOpenCodeSessionProcessInactive } = await import(
-    '../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js'
+    '../../../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js'
   );
 
   const session = 'ses_target';

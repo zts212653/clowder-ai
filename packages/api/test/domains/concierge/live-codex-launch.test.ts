@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
-import { codexCliConfig, codexConfigRecord } from '../src/config/codex-launch-config.js';
-import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { createCodexAppServerTransport } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { captureCodexLaunchPolicy } from '../../../src/config/codex-cli.js';
+import { codexCliConfig, codexConfigRecord } from '../../../src/config/codex-launch-config.js';
+import { projectNativeLaunch } from '../../../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   planCodexV2LiveProcess,
   readCodexV2LiveScope,
-} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-live-launch.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-live-launch.js';
+import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 test('the declared Live carrier preserves the role account and session while admitting only call-owned native MCP', async (t) => {
   const sandbox = await mkdtemp(join(tmpdir(), 'registered-live-launch-'));

@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { registerAgentAccessRoutes } from '../dist/routes/agent-access-routes.js';
-import { registerAgentClientLibraryRoutes } from '../dist/routes/agent-client-library-routes.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+import { registerAgentAccessRoutes } from '../../dist/routes/agent-access-routes.js';
+import { registerAgentClientLibraryRoutes } from '../../dist/routes/agent-client-library-routes.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
+import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
+import { officialAgentArchiveFixture } from '../helpers/official-agent-archive-fixture.js';
 
 const clients = [
   ['agy', 'agy'],

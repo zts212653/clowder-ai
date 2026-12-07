@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
-import { openRegisteredNativeMemberRuntime } from '../scripts/helpers/registered-native-member.mjs';
+import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
+import { openRegisteredNativeMemberRuntime } from '../../scripts/helpers/registered-native-member.mjs';
 
 test('the F333 smoke admits shipped official Workers through Manager without a legacy carrier fallback', async (t) => {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');

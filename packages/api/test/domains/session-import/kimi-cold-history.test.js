@@ -6,29 +6,29 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { callbacksRoutes } from '../dist/routes/callbacks.js';
-import './helpers/setup-cat-registry.js';
-import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { callbacksRoutes } from '../../../dist/routes/callbacks.js';
+import '../../helpers/setup-cat-registry.js';
+import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import {
   computeKimiL0Fingerprint,
   lookupKimiL0Fingerprint,
   recordKimiL0Fingerprint,
-} from '../dist/domains/cats/services/agents/providers/kimi-l0-session-fingerprint.js';
-import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
-import { SessionSealer } from '../dist/domains/cats/services/session/SessionSealer.js';
-import { TranscriptReader } from '../dist/domains/cats/services/session/TranscriptReader.js';
-import { TranscriptWriter } from '../dist/domains/cats/services/session/TranscriptWriter.js';
-import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
-import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
-import { DeliveryCursorStore } from '../dist/domains/cats/services/stores/ports/DeliveryCursorStore.js';
-import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { SessionChainStore } from '../dist/domains/cats/services/stores/ports/SessionChainStore.js';
-import { createAgentAdapterNativeProcess } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
-import { setupAgentAdapterV1Archive } from './helpers/agent-adapter-v1-archive.js';
-import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
+} from '../../../dist/domains/cats/services/agents/providers/kimi-l0-session-fingerprint.js';
+import { routeSerial } from '../../../dist/domains/cats/services/agents/routing/route-serial.js';
+import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { ContextEpochOwner } from '../../../dist/domains/cats/services/session/context/ContextEpochOwner.js';
+import { SessionSealer } from '../../../dist/domains/cats/services/session/SessionSealer.js';
+import { TranscriptReader } from '../../../dist/domains/cats/services/session/TranscriptReader.js';
+import { TranscriptWriter } from '../../../dist/domains/cats/services/session/TranscriptWriter.js';
+import { InMemoryTurnExecutionStore } from '../../../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
+import { InMemoryContextEpochStore } from '../../../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
+import { DeliveryCursorStore } from '../../../dist/domains/cats/services/stores/ports/DeliveryCursorStore.js';
+import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { SessionChainStore } from '../../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
+import { createAgentAdapterNativeProcess } from '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
+import { setupAgentAdapterV1Archive } from '../../helpers/agent-adapter-v1-archive.js';
+import { canonicalTestMessageInput } from '../../helpers/message-from-fixtures.js';
 
 const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
 const cli = process.env.CLOWDER_KIMI_CANDIDATE_EXECUTABLE;

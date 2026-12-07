@@ -8,12 +8,12 @@ import test from 'node:test';
 import { agentAdapterDetection } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
   createUnixProviderHostScope,
-  hardenPrivateDirectory,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import { claudeNativeWorkspaceSettings } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-acl.js';
 import { findDshAdapterDesktop } from '../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
+import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
 test('agentAdapterDetection schema accepts optional reason field', () => {
   const ready = agentAdapterDetection.parse({ status: 'ready', version: '2.4.4' });
@@ -27,7 +27,7 @@ test('agentAdapterDetection schema accepts optional reason field', () => {
 
 for (const code of [0, 2]) {
   test(`native process exit ${code} keeps stderr and reports detail only for failures`, async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'unix-host-'));
+    const dir = makePrivateAgentTestDirectory('native-host-');
     const scope = createUnixProviderHostScope({
       execution: {
         executionId: 'exec-unix-1',
@@ -39,7 +39,6 @@ for (const code of [0, 2]) {
       dataDir: dir,
     });
     try {
-      hardenPrivateDirectory(dir);
       assert.equal(isPrivateDirectorySecure([dir]), true);
 
       const host = await scope.take();
