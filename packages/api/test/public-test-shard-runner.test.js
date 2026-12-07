@@ -260,7 +260,9 @@ describe('F308 public-test shard runner', () => {
     timingPlan.distributableShards[0].files.unshift(sentinel);
     timingPlan.assignments[sentinel] = timingPlan.assignments['test/pure-alpha.test.js'];
     delete timingPlan.planFingerprint;
-    timingPlan.planFingerprint = createHash('sha256').update(JSON.stringify(stable(timingPlan))).digest('hex');
+    timingPlan.planFingerprint = createHash('sha256')
+      .update(JSON.stringify(stable(timingPlan)))
+      .digest('hex');
 
     const events = [];
     const report = await runPublicTestLane({
@@ -287,7 +289,10 @@ describe('F308 public-test shard runner', () => {
       ['start', 'test/pure-alpha.test.js'],
       ['finish', 'test/pure-alpha.test.js'],
     ]);
-    assert.deepEqual(report.files.map(({ file }) => file), timingPlan.distributableShards[0].files);
+    assert.deepEqual(
+      report.files.map(({ file }) => file),
+      timingPlan.distributableShards[0].files,
+    );
   });
 
   it('stops dispatching queued files after a hard failure under concurrency', async () => {
