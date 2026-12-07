@@ -11882,6 +11882,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
 
   it('F325 freezes native L0 independently from resumed dynamic context and preserves tool policy', async (t) => {
     const { renderFrozenL0Input } = await import('@cat-cafe/shared/l0-input');
+    const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { toolExecutionPolicyDenial } = await import(
       '../dist/domains/cats/services/agents/invocation/tool-execution-policy.js'
@@ -11889,6 +11890,10 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     const workspace = await realpath(await mkdtemp(join(tmpdir(), 'f325-native-route-l0-')));
     t.after(() => rm(workspace, { recursive: true, force: true }));
     const identity = 'F325-CANONICAL-NATIVE-L0';
+    const profileRepository = new FileProfileRepository({ dataDir: workspace });
+    const capsule = profileRepository.capsulePath('user1');
+    await mkdir(dirname(capsule), { recursive: true });
+    await writeFile(capsule, identity);
     const dynamicPack = 'F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0';
     const nativeId = 'f325-native-route-session';
     const nativeEpochStore = new InMemoryContextEpochStore();
@@ -11951,10 +11956,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         get: async () => ({ projectPath: workspace, createdBy: 'user1' }),
         updateParticipantActivity: async () => {},
       },
-      readOpeningCapsule: async (owner) => {
-        assert.equal(owner, 'user1');
-        return identity;
-      },
+      profileRepository,
     };
     let storedSession;
     deps.sessionManager = {
