@@ -128,7 +128,7 @@ export function createAgentAdapterSessionProvider(
       }
       const result = agentAdapterV2EventSchema.safeParse(value);
       if (!result.success) protocolError();
-      const event = result.data;
+      let event = result.data;
       if (event.type === 'provider_summary' && !options.declaresProviderSummary) protocolError();
       if (event.type === 'input_read' && !(supportsInput(sessionId) && description?.input?.readReceipt))
         protocolError();
@@ -201,6 +201,7 @@ export function createAgentAdapterSessionProvider(
             disposition: 'terminal',
             message: detail.message,
           };
+          if (!event.errorCode && detail.code) event = { ...event, errorCode: detail.code };
         }
       }
       if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;

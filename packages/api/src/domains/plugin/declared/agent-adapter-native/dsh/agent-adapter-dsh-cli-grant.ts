@@ -122,6 +122,12 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
       },
       activation,
       (error) => (error.code === -32603 ? describeDshResumeFailure(error.data) : undefined),
+      (id, error) => {
+        const launch = launches.get(id);
+        if (!launch) return;
+        launch.readyFor = undefined;
+        launch.onFailure?.({ code: 'stream_idle_stall', message: error.message });
+      },
     );
     state = { acp, launches };
     activations.set(activation, state);
@@ -151,6 +157,7 @@ export function grantAgentAdapterDshCli(request: Parameters<AgentAdapterRuntimeG
     // and load the same native history with this invocation's admitted overlay.
     await acp.release(key);
     launch.options = options;
+    if (launch.desktop) launch.desktop.ownerScope = windowsProviderHostScopeFor(audit.invocationId);
     const result = await acp.open({ hostSessionId: key, resumeNativeSessionId: scope.nativeSessionId }, signal, true);
     if (!result.ok) throw new Error(result.reason ?? 'DeepSeek Harness cannot reopen the original session');
     launch.readyFor = audit.invocationId;

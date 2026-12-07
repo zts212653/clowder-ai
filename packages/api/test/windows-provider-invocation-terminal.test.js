@@ -11,7 +11,14 @@ import { registerWorktrees } from '../dist/domains/workspace/workspace-security.
 import { windowsProviderHostScopeFor } from '../dist/utils/windows-provider-host.js';
 import { invokeSingleCat, setWindowsJobScope } from './helpers/windows-provider-invocation-fixture.js';
 
-function startTurn(invocationId, reason, tmuxGateway, workspace, usesOwnProcessTransport = false) {
+function startTurn(
+  invocationId,
+  reason,
+  tmuxGateway,
+  workspace,
+  usesOwnProcessTransport = false,
+  contractFailure = false,
+) {
   const threadStore = workspace ? new ThreadStore() : null;
   const thread = threadStore?.create('fixture-user', 'Owned provider scope fixture');
   if (thread) threadStore.updateProjectPath(thread.id, workspace);
@@ -72,6 +79,23 @@ function startTurn(invocationId, reason, tmuxGateway, workspace, usesOwnProcessT
             yield { type: 'text', catId: 'codex', content: 'original body', timestamp: Date.now() };
             if (reason) {
               stop.abort(reason);
+              return;
+            }
+            if (contractFailure) {
+              yield {
+                type: 'error',
+                catId: 'codex',
+                error: 'ACP stream failed',
+                errorCode: 'session_contract_failed',
+                timestamp: Date.now(),
+              };
+              yield {
+                type: 'done',
+                catId: 'codex',
+                errorCode: 'session_contract_failed',
+                providerTeardown: 'unconfirmed',
+                timestamp: Date.now(),
+              };
               return;
             }
             yield { type: 'done', catId: 'codex', timestamp: Date.now() };
@@ -147,6 +171,32 @@ test('successful Windows turns commit only after their own Job proof', { timeout
   }
   assert.equal(turn.store.get('success').status, 'succeeded');
   assert.ok(turn.store.get('success').providerTeardownAt);
+  assert.equal(turn.cleared(), 1);
+});
+
+test('a failed session contract settles only after its own Windows Job stops', async () => {
+  const id = 'session-contract-failure';
+  const turn = startTurn(id, undefined, undefined, undefined, false, true);
+  try {
+    const askedToVerify = await Promise.race([
+      turn.closing.promise.then(() => true),
+      turn.invocation.then(() => false),
+    ]);
+    assert.equal(askedToVerify, true, 'a closed provider iterator should trigger verification of its exact Job');
+    assert.equal(turn.store.get(id).status, 'failed');
+    assert.equal(turn.store.get(id).providerTeardownAt, undefined);
+    assert.equal(turn.cleared(), 0);
+  } finally {
+    turn.close.resolve(true);
+    await turn.invocation;
+  }
+  assert.equal(turn.store.get(id).status, 'failed');
+  assert.ok(turn.store.get(id).providerTeardownAt);
+  assert.equal(turn.messages.find((message) => message.type === 'done')?.errorCode, 'session_contract_failed');
+  assert.equal(
+    turn.messages.some((message) => message.providerTeardown === 'unconfirmed'),
+    false,
+  );
   assert.equal(turn.cleared(), 1);
 });
 

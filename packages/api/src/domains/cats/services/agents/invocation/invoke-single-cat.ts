@@ -6530,6 +6530,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           continue;
         }
         let msg = await protectNativeProviderResult(iterResult.value, options);
+        if (
+          msg.providerTeardown === 'unconfirmed' &&
+          msg.type === 'done' &&
+          msg.errorCode === 'session_contract_failed' &&
+          windowsHostScope &&
+          !signal.aborted
+        ) {
+          // A closed Worker stream cannot start another provider. Let the normal
+          // finalizer verify this execution's Job before routing commits the failure.
+          await closeActiveServiceIterator();
+          if (unclosedServiceIterators.size === 0) msg = { ...msg, providerTeardown: undefined };
+        }
         if (msg.providerTeardown === 'unconfirmed') {
           providerTeardownUnconfirmed = true;
           await closeActiveServiceIterator();

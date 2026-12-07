@@ -9,6 +9,7 @@ import {
   type AcpClient,
   AcpProtocolError,
   AcpSessionCancelledError,
+  AcpStreamIdleError,
 } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
@@ -74,6 +75,7 @@ export function createAgentAdapterAcpRuntime(
   }>,
   activation: AbortSignal,
   describeResumeFailure?: (error: AcpProtocolError) => string | undefined,
+  onSettledIdle?: (hostSessionId: string, error: AcpStreamIdleError) => void,
 ) {
   const sessions = new Map<string, Session>();
   const release = async (hostSessionId: string) => {
@@ -275,6 +277,12 @@ export function createAgentAdapterAcpRuntime(
             });
           else yield* updates;
           if (terminal) yield terminal;
+        } catch (error) {
+          if (!onSettledIdle || !(error instanceof AcpStreamIdleError) || scope.aborted) throw error;
+          await client.close();
+          sessions.delete(hostSessionId);
+          onSettledIdle(hostSessionId, error);
+          yield { kind: 'terminal', stopReason: 'refusal', finalResponse: false } satisfies AcpFrame;
         } finally {
           unsubscribe?.();
           session.nativeTurnId = undefined;
