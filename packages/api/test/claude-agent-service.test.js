@@ -509,18 +509,52 @@ test('handles mixed text and tool_use in single assistant message', async () => 
   assert.equal(contentMsgs[2].content, 'Done reading.');
 });
 
-test('passes --resume flag when sessionId is provided', async () => {
+test('passes --resume flag when a valid UUID sessionId is provided', async () => {
   const proc = createMockProcess();
   const spawnFn = createMockSpawnFn(proc);
   const service = createClaudeAgentService({ spawnFn });
+  const validUuid = '123e4567-e89b-12d3-a456-426614174000';
 
-  const promise = collect(service.invoke('continue', { sessionId: 'resume-123' }));
+  const promise = collect(service.invoke('continue', { sessionId: validUuid }));
   await emitClaudeEvents(proc, [{ type: 'result', subtype: 'success' }]);
   await promise;
 
   const args = spawnFn.mock.calls[0].arguments[1];
   assert.ok(args.includes('--resume'));
-  assert.ok(args.includes('resume-123'));
+  assert.ok(args.includes(validUuid));
+});
+
+test('skips --resume when sessionId is not a valid UUID and returns fresh session id (clowder-ai#1063)', async () => {
+  const cases = [
+    ['catagent-1719900000-abc123', '11111111-1111-4111-8111-111111111111'],
+    ['resume-123', '22222222-2222-4222-8222-222222222222'],
+    ['deadbeef', '33333333-3333-4333-8333-333333333333'],
+    [' 123e4567-e89b-12d3-a456-426614174000 ', '44444444-4444-4444-8444-444444444444'],
+  ];
+  for (const [invalidId, freshUuid] of cases) {
+    const proc = createMockProcess();
+    const spawnFn = createMockSpawnFn(proc);
+    const service = createClaudeAgentService({ spawnFn });
+
+    const promise = collect(service.invoke('continue', { sessionId: invalidId }));
+    await emitClaudeEvents(proc, [
+      { type: 'system', subtype: 'init', session_id: freshUuid },
+      { type: 'assistant', message: { content: [{ type: 'text', text: 'Fresh session reply.' }] } },
+      { type: 'result', subtype: 'success' },
+    ]);
+    const msgs = await promise;
+
+    const args = spawnFn.mock.calls[0].arguments[1];
+    assert.ok(!args.includes('--resume'), `must not pass --resume for non-UUID sessionId: ${invalidId}`);
+    assert.ok(!args.includes(invalidId), `must not forward invalid sessionId arg: ${invalidId}`);
+    const initMsg = msgs.find((m) => m.type === 'session_init');
+    assert.equal(initMsg?.sessionId, freshUuid, 'fresh session should surface the new Claude UUID');
+    assert.ok(
+      msgs.some((m) => m.type === 'text' && m.content === 'Fresh session reply.'),
+      'fresh session should complete and stream assistant text',
+    );
+    assert.ok(!msgs.some((m) => m.type === 'error'), 'fresh session fallback should not yield an error event');
+  }
 });
 
 test('does not include --resume when no sessionId', async () => {

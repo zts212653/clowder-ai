@@ -161,6 +161,27 @@ function isInvalidThinkingSignatureMessage(message: string | undefined): boolean
   return /Invalid [`'"]?signature[`'"]? in [`'"]?thinking[`'"]? block/i.test(message);
 }
 
+/**
+ * clowder-ai#1063: Claude CLI `--resume` (both `-p` and `--bg` carriers) requires
+ * a standard UUID session ID. Cross-provider or synthetic IDs (e.g. `catagent-<ts>-<rand>`
+ * or 8-hex daemon shortIds) make `claude` reject the invocation immediately, so guard
+ * at the Claude adapter launch boundary before forwarding `--resume`.
+ * (Retire with the Host-side Claude adapter when the adapter finishes migrating out of Host.)
+ */
+const CLAUDE_RESUME_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidClaudeResumeSessionId(sessionId: string | undefined): sessionId is string {
+  return typeof sessionId === 'string' && CLAUDE_RESUME_UUID_RE.test(sessionId);
+}
+
+export type InvalidClaudeResumeSessionIdKind = 'whitespace_wrapped_uuid' | 'synthetic_catagent' | 'non_uuid';
+
+export function classifyInvalidClaudeResumeSessionId(sessionId: string): InvalidClaudeResumeSessionIdKind {
+  if (CLAUDE_RESUME_UUID_RE.test(sessionId.trim())) return 'whitespace_wrapped_uuid';
+  if (/^catagent-/i.test(sessionId)) return 'synthetic_catagent';
+  return 'non_uuid';
+}
+
 function formatThinkingSignatureRescueError(sessionId: string | undefined): string {
   const command = sessionId
     ? `pnpm rescue:claude:thinking -- --session ${sessionId}`
@@ -581,7 +602,14 @@ export class ClaudeAgentService implements AgentService {
     }
 
     if (options?.sessionId) {
-      args.push('--resume', options.sessionId);
+      if (isValidClaudeResumeSessionId(options.sessionId)) {
+        args.push('--resume', options.sessionId);
+      } else {
+        log.warn(
+          { catId: this.catId, invalidSessionIdKind: classifyInvalidClaudeResumeSessionId(options.sessionId) },
+          'Skipping --resume for non-UUID sessionId; starting fresh Claude session',
+        );
+      }
     }
     for (const dir of imageAccessDirs) {
       args.push('--add-dir', dir);

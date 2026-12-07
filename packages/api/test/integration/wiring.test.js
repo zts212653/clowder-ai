@@ -568,9 +568,10 @@ describe('AgentRouter + Services wiring', () => {
 
   test('stores and reuses session across calls', async () => {
     let callCount = 0;
+    const claudeSessionUuid = (n) => `00000000-0000-4000-8000-00000000000${n}`;
     const claudeSpawn = createTrackingSpawnFn(() => {
       callCount++;
-      return claudeEvents(`sess-${callCount}`, `reply ${callCount}`);
+      return claudeEvents(claudeSessionUuid(callCount), `reply ${callCount}`);
     });
     const codexSpawn = createTrackingSpawnFn(() => codexEvents('t-1', 'hi'));
     const geminiSpawn = createTrackingSpawnFn(() => geminiEvents('g-1', 'hi'));
@@ -591,12 +592,12 @@ describe('AgentRouter + Services wiring', () => {
     // Second call — should pass sessionId from first call
     await collect(router.route('user-1', 'second'));
 
-    // Verify second spawn received --resume sess-1
+    // Verify second spawn received --resume with first call's Claude session UUID
     assert.equal(claudeSpawn._calls.length, 2);
     const secondArgs = claudeSpawn._calls[1].args;
     const resumeIndex = secondArgs.indexOf('--resume');
     assert.ok(resumeIndex >= 0, 'second call should use --resume');
-    assert.equal(secondArgs[resumeIndex + 1], 'sess-1', 'should resume session from first call');
+    assert.equal(secondArgs[resumeIndex + 1], claudeSessionUuid(1), 'should resume session from first call');
   });
 
   // --- Multi-cat chaining ---
