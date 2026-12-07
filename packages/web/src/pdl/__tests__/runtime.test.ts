@@ -8550,6 +8550,44 @@ it('keeps display-math delimiters literal inside a streamed code fence', async (
   }
 });
 
+it.each([
+  '[Unfinished thread ID](/thread/example%E2%82?message=mid)',
+  '| --- |',
+])('keeps streaming Markdown after an incomplete fragment %s', async (fragment) => {
+  const { dom, w, data, push, errors } = await boot();
+  try {
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const initial = '**Stable paragraph**.\n\n';
+    data.messages[1] = { ...data.messages[1], content: initial, isStreaming: true };
+    push();
+    await w.__settled();
+    const stable = body()?.querySelector('p');
+
+    const malformed = initial + fragment + '\n\n';
+    data.messages[1] = { ...data.messages[1], content: malformed };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain(fragment);
+
+    data.messages[1] = {
+      ...data.messages[1],
+      content:
+        malformed + '**Continued**\n\n[Jump](/thread/valid%2Dthread?message=mid)\n\n| Header |\n| --- |\n| Cell |',
+    };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('p')).toBe(stable);
+    expect(body()?.textContent).toContain(fragment);
+    expect(body()?.querySelectorAll('b')[1]?.textContent).toBe('Continued');
+    expect(body()?.querySelector('[data-act="msgJump"]')?.textContent).toBe('Jump');
+    expect(body()?.querySelector('thead th')?.textContent).toBe('Header');
+    expect(body()?.querySelector('tbody td')?.textContent).toBe('Cell');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+}, 15_000);
+
 it('opens the declared vote form for the slash command without sending, and ends through the real owner', async () => {
   const { dom, w, action, port } = await boot();
   try {

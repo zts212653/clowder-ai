@@ -23,7 +23,12 @@ function mdInline(t) {
 function mdLinkTarget(u) {
   const m = /^(file|thread):(.+)$/.exec(u);
   if (m) return { k: m[1], v: m[2] };
-  if (/^\/thread\/[^/?#]+\/?([?#]|$)/.test(u)) { const a = new URL(u, 'https://pdl.invalid'); return { k: 'thread', v: decodeURIComponent(a.pathname.split('/')[2]), mid: a.searchParams.get('message') || a.searchParams.get('messageId') || '', block: a.searchParams.get('block') || '' }; }
+  if (/^\/thread\/[^/?#]+\/?([?#]|$)/.test(u)) {
+    const a = new URL(u, 'https://pdl.invalid');
+    let v;
+    try { v = decodeURIComponent(a.pathname.split('/')[2]); } catch { return null; }
+    return { k: 'thread', v: v, mid: a.searchParams.get('message') || a.searchParams.get('messageId') || '', block: a.searchParams.get('block') || '' };
+  }
   if (/^https?:\/\//.test(u)) return { k: 'url', v: u };
   if (/^(\/|\.{1,2}\/|~\/|[a-z]:[/\\])/i.test(u) || /^[^:/\\<>]+(\/[^:/\\<>]+)*\.\w+(:\d+(-\d+)?)?$/.test(u)) return { k: 'file', v: u };
   return null;
@@ -108,7 +113,11 @@ function mdLite(src, progress) {
   const flush = function () {
     if (list) { out.push((ord ? '<ol>' : '<ul>') + list.join('') + (ord ? '</ol>' : '</ul>')); list = null; }
     if (table) { const cells = function (r) { return r.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(function (c) { return c.trim(); }); }, rows = table.filter(function (r) { return !/^\s*\|?\s*:?-{2,}/.test(r); });
-      out.push('<table><thead><tr>' + cells(rows[0]).map(function (c) { return '<th>' + mdInline(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.slice(1).map(function (r) { return '<tr>' + cells(r).map(function (c) { return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>'); table = null; }
+      if (rows.length) {
+        out.push('<table><thead><tr>' + cells(rows[0]).map(function (c) { return '<th>' + mdInline(c) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.slice(1).map(function (r) { return '<tr>' + cells(r).map(function (c) { return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>');
+      } else table.forEach(function (r) { out.push('<p>' + mdInline(r) + '</p>'); });
+      table = null;
+    }
   };
   const lines = body.split('\n');
   lines.forEach(function (line, index) {
