@@ -14,7 +14,7 @@ import type {
   AgentMessage,
   AgentService,
   AgentServiceOptions,
-  IsolatedTextTurnOptions,
+  IsolatedTextTurn,
   MessageMetadata,
   ToolExecutionPolicy,
 } from '../../types.js';
@@ -153,16 +153,18 @@ export class ClaudeSdkAgentService implements AgentService {
     };
   }
 
-  invokeIsolatedText(prompt: string, options: IsolatedTextTurnOptions): AsyncIterable<AgentMessage> {
-    const { projectRoot, frozenL0Input, beforeProviderLaunch, workingDirectory, systemPrompt, signal } = options;
-    if (frozenL0Input?.projection !== 'public' || !beforeProviderLaunch)
-      throw new Error('isolated_text_launch_authority_required');
-    const account = projectRoot ? resolveClaudeSdkIsolatedAccount(projectRoot, this.catId) : {};
-    return this.run(
-      prompt,
-      { frozenL0Input, beforeProviderLaunch, workingDirectory, systemPrompt, signal, ...account },
-      true,
-    );
+  prepareIsolatedText(projectRoot: string): IsolatedTextTurn | undefined {
+    const account = resolveClaudeSdkIsolatedAccount(projectRoot, this.catId, this.model);
+    if (!account) return undefined;
+    return (prompt, { frozenL0Input, beforeProviderLaunch, workingDirectory, systemPrompt, signal }) => {
+      if (frozenL0Input?.projection !== 'public' || !beforeProviderLaunch)
+        throw new Error('isolated_text_launch_authority_required');
+      return this.run(
+        prompt,
+        { frozenL0Input, beforeProviderLaunch, workingDirectory, systemPrompt, signal, ...account },
+        true,
+      );
+    };
   }
 
   invoke(prompt: string, options?: AgentServiceOptions): AsyncIterable<AgentMessage> {

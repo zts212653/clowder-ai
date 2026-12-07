@@ -144,7 +144,13 @@ export function CollectiveV1Members({
             )}
           </p>
         ))}
-      {!archived && !localCats.length && <p>当前没有可在此会话接收协作消息的本地猫。</p>}
+      {!archived && (
+        <p>
+          {localCats.length
+            ? '可绑定已配置隔离文本执行的猫。'
+            : '当前没有可绑定的本地猫。绑定需要隔离文本执行能力和可用账号。'}
+        </p>
+      )}
     </div>
   );
 }

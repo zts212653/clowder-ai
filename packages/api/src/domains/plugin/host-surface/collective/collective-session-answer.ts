@@ -9,7 +9,7 @@ import {
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { captureInvocationL0Input } from '../../../cats/services/agents/providers/l0-input-capture.js';
 import type { AgentRegistry } from '../../../cats/services/agents/registry/AgentRegistry.js';
-import type { AgentService } from '../../../cats/services/types.js';
+import type { IsolatedTextTurn } from '../../../cats/services/types.js';
 
 const unavailable = { status: 'unavailable' } as const;
 const instructions =
@@ -18,10 +18,9 @@ const instructions =
   'Say what you could not verify. Send only the answer intended for the whole group.';
 
 export interface CollectiveSessionAnswerSource {
-  readonly projectRoot?: string;
   workingDirectory(): Promise<string>;
   canCollectiveSessionAnswer(catId: string): boolean;
-  select(catId: string): AgentService | undefined;
+  select(catId: string): IsolatedTextTurn | undefined;
 }
 
 export function createCollectiveSessionAnswerSource(
@@ -29,18 +28,19 @@ export function createCollectiveSessionAnswerSource(
   projectRoot: string,
   workingDirectory: string,
 ): CollectiveSessionAnswerSource {
-  const registered = (catId: string) =>
-    catRegistry.has(catId) && isCatAvailable(catId) && agents.has(catId) ? agents.get(catId) : undefined;
+  const select = (catId: string) => {
+    if (!catRegistry.has(catId) || !isCatAvailable(catId) || !agents.has(catId)) return undefined;
+    return agents.get(catId).prepareIsolatedText?.(projectRoot);
+  };
   return {
-    projectRoot,
     async workingDirectory() {
       await mkdir(workingDirectory, { recursive: true, mode: 0o700 });
       return workingDirectory;
     },
     canCollectiveSessionAnswer(catId) {
-      return registered(catId)?.invokeIsolatedText !== undefined;
+      return select(catId) !== undefined;
     },
-    select: registered,
+    select,
   };
 }
 
@@ -62,15 +62,13 @@ export function createCollectiveSessionAnswer(
     try {
       await assertCurrent();
       signal.throwIfAborted();
-      const service = source.select(catId);
-      const invoke = service?.invokeIsolatedText?.bind(service);
+      const invoke = source.select(catId);
       if (!invoke) return unavailable;
       const sessionId = randomUUID();
       let generationOrdinal = 0;
       let answer = '';
       let completed = false;
       const stream = invoke(JSON.stringify({ question: text, conversation: context }), {
-        projectRoot: source.projectRoot,
         frozenL0Input: captureInvocationL0Input({ catId, projection: 'public' }),
         systemPrompt: instructions,
         workingDirectory: await source.workingDirectory(),

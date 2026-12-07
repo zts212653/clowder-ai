@@ -1,11 +1,5 @@
 import type { CatId } from '@cat-cafe/shared';
-import type {
-  AgentMessage,
-  AgentService,
-  AgentServiceOptions,
-  IsolatedTextTurnOptions,
-  ProviderContinuityPreflight,
-} from '../../types.js';
+import type { AgentMessage, AgentService, AgentServiceOptions, ProviderContinuityPreflight } from '../../types.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
 import { AgentSessionBridgeService } from './AgentSessionBridgeService.js';
@@ -64,8 +58,8 @@ export class RegisteredSessionAgentService implements AgentService {
     const service = this.hostService();
     return service?.supportsToolExecutionPolicy?.bind(service);
   }
-  get invokeIsolatedText(): AgentService['invokeIsolatedText'] {
-    return this.forInvocation().invokeIsolatedText;
+  get prepareIsolatedText(): AgentService['prepareIsolatedText'] {
+    return this.forInvocation().prepareIsolatedText;
   }
   get boundedWatcherSessionCapability(): AgentService['boundedWatcherSessionCapability'] {
     const service = this.hostService();
@@ -142,7 +136,7 @@ export class RegisteredSessionAgentService implements AgentService {
   forInvocation(): AgentService {
     const binding = this.preparedBinding();
     const { service } = binding;
-    const isolated = service?.invokeIsolatedText?.bind(service);
+    const prepareIsolated = service?.prepareIsolatedText?.bind(service);
     const assertBinding = () => {
       const reason = this.bindingFailure(binding);
       if (reason) throw new ExecutionAdmissionConflict(reason, reason === 'session_host_generation_changed');
@@ -155,22 +149,25 @@ export class RegisteredSessionAgentService implements AgentService {
       injectsL0Natively: service?.injectsL0Natively?.bind(service),
       captureInvocationOptions: service?.captureInvocationOptions?.bind(service),
       supportsToolExecutionPolicy: service?.supportsToolExecutionPolicy?.bind(service),
-      ...(isolated
-        ? {
-            invokeIsolatedText: (prompt: string, options: IsolatedTextTurnOptions) => {
+      prepareIsolatedText: prepareIsolated
+        ? (projectRoot) => {
+            if (this.bindingFailure(binding)) return undefined;
+            const invoke = prepareIsolated(projectRoot);
+            if (!invoke) return undefined;
+            return (prompt, options) => {
               assertBinding();
               const { beforeProviderLaunch } = options;
               if (!beforeProviderLaunch) throw new Error('isolated_text_launch_authority_required');
-              return isolated(prompt, {
+              return invoke(prompt, {
                 ...options,
                 async beforeProviderLaunch(request) {
                   assertBinding();
                   return beforeProviderLaunch(request);
                 },
               });
-            },
+            };
           }
-        : {}),
+        : undefined,
       boundedWatcherSessionCapability: service?.boundedWatcherSessionCapability?.bind(service),
       assertScopedMemberAccount: service?.assertScopedMemberAccount?.bind(service),
       resolveScopedNativeAccount: service?.resolveScopedNativeAccount?.bind(service),

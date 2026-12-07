@@ -24,7 +24,7 @@
     "Noto Sans SC",
     sans-serif;
 }
-:root[data-theme="dark"] .collective-v1-shell,
+:root[data-theme="dark"] .collective-v1-shell:not([data-host-scheme]),
 .collective-v1-shell[data-host-scheme="dark"] {
   --v1-paper: #18181b;
   --v1-chrome: #222225;

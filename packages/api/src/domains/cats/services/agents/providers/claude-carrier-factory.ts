@@ -187,8 +187,8 @@ export class FallbackCarrierWrapper implements AgentService {
     return this.carrier.captureInvocationOptions?.bind(this.carrier);
   }
 
-  get invokeIsolatedText(): AgentService['invokeIsolatedText'] {
-    return this.carrier.invokeIsolatedText?.bind(this.carrier);
+  get prepareIsolatedText(): AgentService['prepareIsolatedText'] {
+    return this.carrier.prepareIsolatedText?.bind(this.carrier);
   }
 
   supportsToolExecutionPolicy(policy: ToolExecutionPolicy): boolean {

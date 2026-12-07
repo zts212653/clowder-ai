@@ -1318,14 +1318,16 @@ export interface ProviderRequestGenerationCommitV1 {
 export type IsolatedTextTurnOptions = Pick<
   AgentServiceOptions,
   'beforeProviderLaunch' | 'frozenL0Input' | 'signal' | 'systemPrompt' | 'workingDirectory'
-> & { readonly projectRoot?: string };
+>;
+
+export type IsolatedTextTurn = (prompt: string, options: IsolatedTextTurnOptions) => AsyncIterable<AgentMessage>;
 
 /**
  * Interface that all agent services must implement
  */
 export interface AgentService {
-  /** Fresh text-only turn with no Host, MCP or native tools and no private history. */
-  invokeIsolatedText?(prompt: string, options: IsolatedTextTurnOptions): AsyncIterable<AgentMessage>;
+  /** Admit a fresh text-only turn locally without launching a provider or exposing tools or private history. */
+  prepareIsolatedText?(projectRoot: string): IsolatedTextTurn | undefined;
   prepareWatcherSession?(): Promise<void>;
   boundedWatcherSessionCapability?(): import('@cat-cafe/shared').WatcherCapability;
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */
