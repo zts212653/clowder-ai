@@ -32,10 +32,10 @@ afterEach(() => {
 });
 
 describe('check-host-kernel-guards', () => {
-  it('passes when packages/api/src/domains has an exact match or subset of allowed domains', () => {
+  it('passes when packages/api/src/domains exactly matches ALLOWED_TOP_LEVEL_DOMAINS', () => {
     const root = createTempDir();
     const domainsRoot = join(root, 'packages/api/src/domains');
-    for (const name of [...ALLOWED_TOP_LEVEL_DOMAINS].slice(0, 5)) {
+    for (const name of ALLOWED_TOP_LEVEL_DOMAINS) {
       mkdirSync(join(domainsRoot, name), { recursive: true });
     }
     assert.deepEqual(checkTopLevelDomains(root), []);
@@ -46,10 +46,20 @@ describe('check-host-kernel-guards', () => {
     mkdirSync(join(root, 'packages/api/src/domains/messaging'), { recursive: true });
     mkdirSync(join(root, 'packages/api/src/domains/new-vertical'), { recursive: true });
 
-    const findings = checkTopLevelDomains(root);
+    const findings = checkTopLevelDomains(root, { allowedDomains: new Set(['messaging']) });
     assert.equal(findings.length, 1);
     assert.equal(findings[0].check, 'top-level-domain');
     assert.equal(findings[0].path, 'packages/api/src/domains/new-vertical');
+  });
+
+  it('flags stale allowlisted domains missing from disk to prevent silent recreation', () => {
+    const root = createTempDir();
+    mkdirSync(join(root, 'packages/api/src/domains/messaging'), { recursive: true });
+
+    const findings = checkTopLevelDomains(root, { allowedDomains: new Set(['messaging', 'retired-domain']) });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].check, 'stale-allowed-domain');
+    assert.equal(findings[0].path, 'packages/api/src/domains/retired-domain');
   });
 
   it('flags newly added root patch test files and ignores subdirectory or descriptive tests', () => {
@@ -74,7 +84,7 @@ describe('check-host-kernel-guards', () => {
     );
   });
 
-  it('flags added root patch tests in diff/staged/untracked while allowing legacy edits', () => {
+  it('flags added and renamed root patch tests while allowing legacy edits and subdirectory tests', () => {
     const root = createTempDir();
     initGitRepo(root);
 
@@ -91,22 +101,31 @@ describe('check-host-kernel-guards', () => {
     execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
     execFileSync('git', ['commit', '-m', 'scoped work'], { cwd: root, stdio: 'pipe' });
 
-    assert.deepEqual(runHostKernelGuards({ root, base: 'main' }), []);
+    const domainOnly = new Set(['messaging']);
+    assert.deepEqual(runHostKernelGuards({ root, base: 'main', allowedDomains: domainOnly }), []);
 
-    // Committed root patch test fails.
+    // Renaming a subdirectory test into packages/api/test root also fails.
+    execFileSync(
+      'git',
+      ['mv', 'packages/api/test/domains/messaging/f999-scoped.test.ts', 'packages/api/test/f999-moved.test.ts'],
+      { cwd: root, stdio: 'pipe' },
+    );
+    execFileSync('git', ['commit', '-m', 'rename to root'], { cwd: root, stdio: 'pipe' });
+
+    // Committed, staged, and untracked root patch tests all fail.
     writeFileSync(join(root, 'packages/api/test/pr2301-committed.test.ts'), '// bad root test\n', 'utf8');
     execFileSync('git', ['add', '.'], { cwd: root, stdio: 'pipe' });
     execFileSync('git', ['commit', '-m', 'bad committed test'], { cwd: root, stdio: 'pipe' });
 
-    // Staged and untracked root patch tests also fail.
     writeFileSync(join(root, 'packages/api/test/f999-staged.test.ts'), '// staged\n', 'utf8');
     execFileSync('git', ['add', 'packages/api/test/f999-staged.test.ts'], { cwd: root, stdio: 'pipe' });
     writeFileSync(join(root, 'packages/api/test/issue42-untracked.test.mjs'), '// untracked\n', 'utf8');
 
-    const violations = runHostKernelGuards({ root, base: 'main' });
+    const violations = runHostKernelGuards({ root, base: 'main', allowedDomains: domainOnly });
     assert.deepEqual(
       violations.map((v) => v.path),
       [
+        'packages/api/test/f999-moved.test.ts',
         'packages/api/test/f999-staged.test.ts',
         'packages/api/test/issue42-untracked.test.mjs',
         'packages/api/test/pr2301-committed.test.ts',

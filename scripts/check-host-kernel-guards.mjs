@@ -54,22 +54,38 @@ export const ALLOWED_TOP_LEVEL_DOMAINS = Object.freeze(
 
 export const ROOT_PATCH_TEST_PATTERN = /^(?:f\d+|pr\d+|issue\d+|\d{3,5})[-_.]/i;
 
-export function checkTopLevelDomains(root = REPO_ROOT) {
+export function checkTopLevelDomains(
+  root = REPO_ROOT,
+  { allowedDomains = ALLOWED_TOP_LEVEL_DOMAINS, flagStale = true } = {},
+) {
   const domainsDir = resolve(root, API_DOMAINS_REL);
   if (!existsSync(domainsDir)) return [];
 
   const findings = [];
   const entries = readdirSync(domainsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  const presentDirs = new Set();
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    if (!ALLOWED_TOP_LEVEL_DOMAINS.has(entry.name)) {
+    presentDirs.add(entry.name);
+    if (!allowedDomains.has(entry.name)) {
       findings.push({
         check: 'top-level-domain',
         path: `${API_DOMAINS_REL}/${entry.name}`,
-        reason:
-          'New top-level domains/* dir requires Host Kernel approval (host-kernel-whitepaper.md sections 4.1 & 5.2).',
+        reason: 'New top-level domains/* dir requires Host Kernel approval (host-kernel-whitepaper.md sections 4.1 & 5.2).',
       });
+    }
+  }
+
+  if (flagStale) {
+    for (const allowedName of [...allowedDomains].sort()) {
+      if (!presentDirs.has(allowedName)) {
+        findings.push({
+          check: 'stale-allowed-domain',
+          path: `${API_DOMAINS_REL}/${allowedName}`,
+          reason: 'Retired domain still listed in ALLOWED_TOP_LEVEL_DOMAINS; remove it in lockstep to prevent recreation.',
+        });
+      }
     }
   }
 
@@ -130,14 +146,14 @@ export function collectAddedApiTestFiles({ repoRoot = REPO_ROOT, base } = {}) {
   const committedDiff = canResolveCommit(candidateBase, repoRoot)
     ? splitNullPaths(
         tryGit(
-          ['diff', '--name-only', '--diff-filter=A', '-z', `${candidateBase}...HEAD`, '--', 'packages/api/test'],
+          ['diff', '--name-only', '--diff-filter=AR', '-z', `${candidateBase}...HEAD`, '--', 'packages/api/test'],
           repoRoot,
         ),
       )
     : [];
 
   const staged = splitNullPaths(
-    tryGit(['diff', '--name-only', '--diff-filter=A', '-z', '--cached', '--', 'packages/api/test'], repoRoot),
+    tryGit(['diff', '--name-only', '--diff-filter=AR', '-z', '--cached', '--', 'packages/api/test'], repoRoot),
   );
   const untracked = splitNullPaths(
     tryGit(['ls-files', '-z', '--others', '--exclude-standard', '--', 'packages/api/test'], repoRoot),
@@ -146,8 +162,8 @@ export function collectAddedApiTestFiles({ repoRoot = REPO_ROOT, base } = {}) {
   return [...new Set([...committedDiff, ...staged, ...untracked].map((p) => p.replaceAll('\\', '/')))].sort();
 }
 
-export function runHostKernelGuards({ root = REPO_ROOT, base } = {}) {
-  const domainFindings = checkTopLevelDomains(root);
+export function runHostKernelGuards({ root = REPO_ROOT, base, allowedDomains, flagStale } = {}) {
+  const domainFindings = checkTopLevelDomains(root, { allowedDomains, flagStale });
   const addedApiTests = collectAddedApiTestFiles({ repoRoot: root, base });
   const testFindings = checkAddedRootPatchTests(addedApiTests);
   return [...domainFindings, ...testFindings];
