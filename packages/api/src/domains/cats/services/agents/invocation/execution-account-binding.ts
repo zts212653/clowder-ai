@@ -285,6 +285,7 @@ export function freezeExecutionAccountBinding(input: {
   const chosenAcp = resolveSavedAgentProvider(catConfig?.agentProvider, registeredAcpAgentProvider);
   const savedAgyAcp = provider === 'google' && catConfig?.carrier === 'acp' && chosenAcp === agyAdapterRef;
   const agyProfile = catConfig?.agyProfile;
+  // The saved ACP profile owns its login, including when the member uses a builtin OAuth reference.
   if (
     savedAgyAcp &&
     (!registeredAcp ||
@@ -292,7 +293,6 @@ export function freezeExecutionAccountBinding(input: {
       agyProfile.carrier !== 'acp' ||
       resolvedAccount?.client !== 'google' ||
       resolvedAccount.authType !== 'oauth' ||
-      resolvedAccount.syntheticNative ||
       resolvedAccount.agy ||
       resolvedAccount.baseUrl ||
       Object.keys(resolvedAccount.envVars ?? {}).length)
