@@ -68,6 +68,9 @@ export const HOST_CLI_TS_EXCLUSIONS = {
   'test/secret-installed-agy.test.ts': 'requires host-installed agy CLI',
   'test/secret-installed-claude.test.ts': 'requires host-installed claude CLI',
   'test/secret-installed-codex.test.ts': 'requires host-installed codex CLI',
+  'test/secret-installed-dsh.test.ts': 'requires host-installed dsh CLI',
+  'test/secret-installed-native-acp.test.ts': 'requires host-installed opencode/kimi CLI runtime',
+  'test/secret-installed-opencode-mcp.test.ts': 'requires host-installed opencode CLI runtime',
 };
 
 /**
