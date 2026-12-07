@@ -631,7 +631,15 @@ jobs:
           GIT_COMMITTER_NAME: CI Runner
           GIT_COMMITTER_EMAIL: ci@clowder-ai.dev
       - name: API isolated-Redis TS suites
-        run: pnpm --filter @cat-cafe/api run test:redis:ts
+        run: |
+          runner_uid="$(id -u)"
+          runner_gid="$(id -g)"
+          runner_path="$PATH"
+          pnpm_path="$(command -v pnpm)"
+          sudo --preserve-env unshare --net -- \
+            .github/scripts/run-public-test-distributable.sh \
+            "$runner_uid" "$runner_gid" "$runner_path" \
+            "$pnpm_path" --filter @cat-cafe/api run test:redis:ts
         env:
           DEFAULT_OWNER_USER_ID: default-user
           GIT_AUTHOR_NAME: CI Runner

@@ -104,5 +104,9 @@ test('relocated concierge live/action suites and auto-discovered lanes are wired
     /pnpm --filter @cat-cafe\/api run test:ts-unlisted/,
     'CI must execute auto-discovered TS/MJS lane',
   );
-  assert.match(ciYml, /pnpm --filter @cat-cafe\/api run test:redis:ts/, 'CI must execute isolated-Redis TS lane');
+  assert.match(
+    ciYml,
+    /(?:pnpm|"\$pnpm_path") --filter @cat-cafe\/api run test:redis:ts/,
+    'CI must execute isolated-Redis TS lane',
+  );
 });
