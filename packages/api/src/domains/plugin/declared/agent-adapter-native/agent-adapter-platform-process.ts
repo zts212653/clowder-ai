@@ -76,7 +76,9 @@ export async function probeCliVersion(
   { isolatedEnv = false }: { isolatedEnv?: boolean } = {},
 ): Promise<string | undefined> {
   try {
+    const cwd = process.cwd();
     const { stdout, stderr } = await execFileAsync(command, ['--version'], {
+      cwd,
       encoding: 'utf8',
       timeout: 8_000,
       maxBuffer: 16 * 1024,
@@ -87,6 +89,7 @@ export async function probeCliVersion(
               Object.fromEntries(versionProbeSystemKeys.map((key) => [key, process.env[key] ?? null])),
               {
                 inheritParentEnv: false,
+                workingDirectory: cwd,
               },
             ),
           }
