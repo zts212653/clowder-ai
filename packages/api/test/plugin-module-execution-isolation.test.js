@@ -17,8 +17,9 @@ export default {
   create() {
     return {
       async start(host) {
+        const started = execution();
         return { actions: {
-          inspect: async () => execution(),
+          inspect: async () => started,
           chunks: async () => Readable.from([Buffer.from('native-process-bytes')], { objectMode: false }),
           async waitForAbort(_input, { signal }) {
             await host.log('info', 'IPC cancellation witness');
@@ -41,19 +42,22 @@ import { isMainThread, threadId } from 'node:worker_threads';
 export function create() {
   return {
     async connect(transport) {
-      await transport.send({ jsonrpc: '2.0', method: 'notifications/execution', params: { isMainThread, threadId } });
+      await transport.send({ jsonrpc: '2.0', method: 'notifications/execution', params: {
+        isMainThread, threadId, pid: process.pid, sessionId: isMainThread ? undefined : transport.sessionId
+      } });
     },
     async close() {}
   };
 }
 `;
 
-async function fixture(t, moduleSource = source) {
+async function fixture(t, moduleSource = source, nativeAddon = false) {
   const rootDir = await mkdtemp(join(tmpdir(), 'task229-module-execution-'));
   await mkdir(join(rootDir, 'dist'));
   await writeFile(join(rootDir, 'package.json'), '{"type":"module"}');
   await writeFile(join(rootDir, 'dist/plugin.js'), moduleSource);
   await writeFile(join(rootDir, 'dist/server.js'), sharedSource);
+  if (nativeAddon) await writeFile(join(rootDir, 'dist/fixture.node'), '');
   const manifest = {
     pluginId: 'dev.clowder.execution-fixture',
     name: 'Execution fixture',
@@ -105,13 +109,12 @@ async function fixture(t, moduleSource = source) {
 }
 
 test('real shared Worker exit revokes publications and records a safe failure', { timeout: 20000 }, async (t) => {
-  const { runtime, record, records, rootDir } = await fixture(
-    t,
-    source.replace(
-      'inspect: async () => execution()',
-      'inspect: async () => execution(), crash: async () => process.exit(27)',
-    ),
+  const crashingSource = source.replace(
+    'inspect: async () => started',
+    'inspect: async () => started, crash: async () => process.exit(27)',
   );
+  assert.notEqual(crashingSource, source, 'the fixture must inject the crashing action');
+  const { runtime, record, records, rootDir } = await fixture(t, crashingSource);
   // No shared factory is needed: this test exercises the actual module leases and
   // the Host launch lifecycle, without a provider or any external service.
   delete record.manifest.contributions[0].sharedFactory;
@@ -240,6 +243,7 @@ test('real shared Worker exit revokes publications and records a safe failure', 
 });
 
 function assertIsolated(execution, path) {
+  assert.equal(execution.pid, process.pid);
   assert.equal(execution.isMainThread, false, `${path} must execute outside the API thread`);
   assert.ok(execution.threadId > 0, `${path} must run on an execution worker`);
 }
@@ -250,15 +254,12 @@ test('production module start and action execute outside the API thread', async 
   assertIsolated(await runtime.invoke('instance', 'inspect', {}), 'module action');
 });
 
-test('admitted Memory runs activation, dormant settings, and uninstall in different OS processes from the Host', async (t) => {
-  const { runtime, record, events } = await fixture(t);
-  record.pluginId = record.manifest.pluginId = 'official.memory';
-  record.provenance = { kind: 'catalog', catalogId: record.pluginId, packageName: '@clowder-ai/memory-plugin' };
-  record.manifest.contributions = [];
+test('a package with a native addon runs activation, dormant settings, and uninstall in independent processes', async (t) => {
+  const { runtime, record, events } = await fixture(t, source, true);
 
   await runtime.start('instance', record);
   const active = await runtime.invoke('instance', 'inspect', {});
-  assert.notEqual(active.pid, process.pid, 'the admitted Memory activation must use a separate OS process');
+  assert.notEqual(active.pid, process.pid, 'activation must use a separate OS process');
   assert.equal(active.isMainThread, true);
   const stream = await runtime.invoke('instance', 'chunks', {});
   const chunks = [];
@@ -268,7 +269,7 @@ test('admitted Memory runs activation, dormant settings, and uninstall in differ
   const pending = runtime.invoke('instance', 'waitForAbort', {}, cancel.signal);
   try {
     for (let tick = 0; !events.some(({ message }) => message === 'IPC cancellation witness'); tick++) {
-      assert.ok(tick < 200, 'the Memory child must receive the AbortSignal argument');
+      assert.ok(tick < 200, 'the child must receive the AbortSignal argument');
       await wait(10);
     }
   } finally {
@@ -277,7 +278,7 @@ test('admitted Memory runs activation, dormant settings, and uninstall in differ
   assert.equal(await pending, 'cancelled across fork IPC');
   events.length = 0;
   await runtime.stop('instance', 'test-finished');
-  assert.throws(() => process.kill(active.pid, 0), { code: 'ESRCH' }, 'stop must reap the Memory child');
+  assert.throws(() => process.kill(active.pid, 0), { code: 'ESRCH' }, 'stop must reap the child');
 
   const probe = await runtime.invokeSettings({
     pluginInstanceId: 'instance',
@@ -323,27 +324,38 @@ test('module uninstall hooks execute outside the API thread', async (t) => {
   for (const event of events) assertIsolated(event.fields, event.message);
 });
 
-test('module shared MCP factory and server callbacks execute outside the API thread', async (t) => {
-  const { runtime, record } = await fixture(t);
-  await runtime.start('instance', record);
-  const factory = await runtime.resolveMcpFactory('instance', 'ordinary');
-  assert.equal(typeof factory, 'function');
-  const messages = [];
-  const server = factory({ invoke: async () => ({}) });
-  try {
-    await server.connect({
-      async start() {},
-      async close() {},
-      async send(message) {
-        messages.push(message);
-      },
-    });
-    assert.equal(messages.length, 1);
-    assertIsolated(messages[0].params, 'shared MCP server');
-  } finally {
-    await server.close();
-  }
-});
+for (const nativeAddon of [false, true]) {
+  test('shared MCP uses the selected executor: ' + (nativeAddon ? 'process' : 'thread'), async (t) => {
+    const { runtime, record } = await fixture(t, source, nativeAddon);
+    await runtime.start('instance', record);
+    const factory = await runtime.resolveMcpFactory('instance', 'ordinary');
+    assert.equal(typeof factory, 'function');
+    const messages = [];
+    const server = factory({ invoke: async () => ({}) });
+    try {
+      await server.connect({
+        sessionId: 'fixture-session',
+        async start() {},
+        async close() {},
+        async send(message) {
+          messages.push(message);
+        },
+      });
+      assert.equal(messages.length, 1);
+      const witness = messages[0].params;
+      if (nativeAddon) {
+        assert.notEqual(witness.pid, process.pid);
+        assert.equal(witness.isMainThread, true);
+      } else {
+        assertIsolated(witness, 'shared MCP server');
+        assert.equal(witness.sessionId, 'fixture-session');
+      }
+    } finally {
+      await server.close();
+    }
+    if (nativeAddon) assert.throws(() => process.kill(messages[0].params.pid, 0), { code: 'ESRCH' });
+  });
+}
 
 test('dormant settings still recheck current authority before executing plugin code', async (t) => {
   const { runtime, record, events } = await fixture(t);
