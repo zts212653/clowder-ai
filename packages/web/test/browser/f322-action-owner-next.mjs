@@ -33,7 +33,6 @@ const sheetCases = [
 async function openOwnedRow(browser, host, trace, user, width) {
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
   await context.addInitScript(() => {
-    localStorage.setItem('cat-cafe:shell-presentation', 'v2');
     localStorage.setItem('cat-cafe:shell-language', 'zh');
     localStorage.setItem('theme', 'light');
   });
@@ -56,7 +55,7 @@ async function openOwnedRow(browser, host, trace, user, width) {
       body: JSON.stringify(response.body),
     });
   });
-  await page.goto(`${host.url}/thread/${trace.threadId}?shell=v2`, { waitUntil: 'networkidle' });
+  await page.goto(`${host.url}/thread/${trace.threadId}`, { waitUntil: 'networkidle' });
   const row = page.locator(`[data-message-id="${message.id}"]`).last();
   await row.waitFor();
   const collapse = page.getByTestId('sidebar-collapse');

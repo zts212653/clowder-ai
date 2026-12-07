@@ -90,12 +90,10 @@ export async function probeDocumentReceiptClick(page, host, messageId, evidenceF
         pointerId: probe.pointerId,
         pointerDownCount: probe.pointerDownCount,
         pointerUpCount: probe.pointerUpCount,
-        presentation: localStorage.getItem('cat-cafe:shell-presentation') ?? 'classic',
       };
     });
     await writeFile(evidenceFile, `${JSON.stringify({ messageId, appUrl: page.url(), ...observation }, null, 2)}\n`);
   }
-  assert.equal(observation.presentation, 'classic', 'this regression exercises adjacent production classic rows');
   const first = observation.pointerDown;
   const second = observation.pointerUp;
   assert.ok(first && second, 'the native action has a matched trusted pointerdown and pointerup');

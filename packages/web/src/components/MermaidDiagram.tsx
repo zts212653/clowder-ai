@@ -2,7 +2,6 @@
 
 import DOMPurify from 'dompurify';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { readShellPresentation, useShellPresentation } from './shell/shell-presentation';
 
 type RenderState =
   | { status: 'loading'; svg?: undefined; error?: undefined }
@@ -28,7 +27,6 @@ function removeOwnedMermaidScratch(renderId: string): void {
 }
 
 export function MermaidDiagram({ source }: { source: string }) {
-  const presentation = useShellPresentation();
   const reactId = useId();
   const renderGeneration = useRef(0);
   const normalizedSource = source.trim();
@@ -37,11 +35,11 @@ export function MermaidDiagram({ source }: { source: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    // A cancelled classic render can finish after v2 has started. Its cleanup
-    // must never target the new render's scratch, even with identical source.
-    const renderId = presentation === 'v2' ? `${diagramId}-v2-${++renderGeneration.current}` : diagramId;
+    // Each render gets its own id, so a cancelled render that finishes late cleans only
+    // its own scratch, never the newer render's, even with identical source.
+    const renderId = `${diagramId}-v2-${++renderGeneration.current}`;
     const cleanV2Scratch = () => {
-      if (presentation === 'v2' || readShellPresentation() === 'v2') removeOwnedMermaidScratch(renderId);
+      removeOwnedMermaidScratch(renderId);
     };
 
     async function renderDiagram() {
@@ -63,7 +61,7 @@ export function MermaidDiagram({ source }: { source: string }) {
           // Mermaid otherwise leaves its error SVG in document.body before rejecting.
           // V2 owns error presentation here; suppress the global fallback so Mermaid
           // cleans its temporary DOM and cannot scroll the whole document.
-          suppressErrorRendering: presentation === 'v2',
+          suppressErrorRendering: true,
         });
 
         const { svg } = await mermaid.render(renderId, normalizedSource);
@@ -89,7 +87,7 @@ export function MermaidDiagram({ source }: { source: string }) {
       cancelled = true;
       cleanV2Scratch();
     };
-  }, [diagramId, normalizedSource, presentation]);
+  }, [diagramId, normalizedSource]);
 
   return (
     <div

@@ -12,7 +12,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on('pageerror', (error) => errors.push(String(error)));
-  await page.goto('http://localhost:51184/dev/f322-replay-preview?shell=v2', { waitUntil: 'domcontentloaded' });
+  await page.goto('http://localhost:51184/dev/f322-replay-preview', { waitUntil: 'domcontentloaded' });
   const replay = page.locator('[data-testid="thread-replay-v2"]');
   await replay.getByRole('button', { name: '播放回放', exact: true }).waitFor();
   const slider = replay.getByRole('slider', { name: '回放进度' });
@@ -128,7 +128,7 @@ try {
   );
   check('dark replay stage is deeper than the live chat role', dark.stageLuminance < dark.liveLuminance, dark);
   await page.screenshot({ path: `${out}960-dark.png` });
-  await page.goto('http://localhost:51184/dev/f322-replay-preview?shell=v2&scenario=denied', {
+  await page.goto('http://localhost:51184/dev/f322-replay-preview?scenario=denied', {
     waitUntil: 'domcontentloaded',
   });
   await page.getByRole('alert').filter({ hasText: '回放暂不可用' }).waitFor();
@@ -137,7 +137,7 @@ try {
     (await page.getByText(/Failed to fetch thread sessions: 403/).count()) > 0,
   );
   await page.screenshot({ path: `${out}denied.png` });
-  await page.goto('http://localhost:51184/dev/f322-replay-preview?shell=v2&scenario=empty', {
+  await page.goto('http://localhost:51184/dev/f322-replay-preview?scenario=empty', {
     waitUntil: 'domcontentloaded',
   });
   await page.getByText('暂无可回放的记录', { exact: true }).waitFor();

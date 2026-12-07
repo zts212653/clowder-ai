@@ -51,19 +51,17 @@ export function isLastOfSelfRunInTopic(
 }
 
 /**
- * Which presentation the shared room draws when nobody has asked for one: the classic layout, the Café's own default
- * (`shell-presentation.ts`: no stored value means classic). The room follows the Café that opens it (DESIGN.md「对话」,
- * Opus 5.5's contract 2026-10-01). The choice reaches the room through the independent `collective:host-appearance` bridge
- * (the single-writer Release 3440; built in the companion PR, not here) - not through the work-context bridge, and with no
- * Work, membership or permission semantics. Until a host says anything, a room gets what the Café itself shows by default,
- * so merging this alone changes nothing an existing user sees.
+ * Which presentation the shared room draws when nobody has asked for one: the v2 layout, because the room follows the Café
+ * that opens it (DESIGN.md「对话」, Opus 5.5's contract 2026-10-01) and the Café has only the v2 shell since v1 retired on
+ * 2026-12-06. The choice reaches the room through the independent `collective:host-appearance` bridge - not through the
+ * work-context bridge, and with no Work, membership or permission semantics. Until a host says anything, a room gets what
+ * the Café itself shows, so there is no classic first paint before the bridge answers.
  *
- * `?presentation=v2|classic` on the frame URL is a link and acceptance entry only, like the Café's `?shell=`; a standalone
- * room has no settings surface and gets no switch of its own. Components also take an explicit `presentation` (tests,
- * previews).
+ * `?presentation=v2|classic` on the frame URL is a link and acceptance entry only; a standalone room has no settings surface
+ * and gets no switch of its own. Components also take an explicit `presentation` (tests, previews).
  */
 export function defaultPresentation(
   search: string = typeof location === 'undefined' ? '' : location.search,
 ): 'v2' | 'classic' {
-  return new URLSearchParams(search).get('presentation') === 'v2' ? 'v2' : 'classic';
+  return new URLSearchParams(search).get('presentation') === 'classic' ? 'classic' : 'v2';
 }

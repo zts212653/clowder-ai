@@ -99,7 +99,6 @@ test(
               return route.fulfill({ ...response, headers: { ...response.headers, ...headers } });
             });
             const page = await context.newPage();
-            await page.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
             const errors = [];
             page.on('pageerror', (error) =>
               errors.push(error.stack?.split('\n').slice(0, 5).join('\n') ?? error.message),

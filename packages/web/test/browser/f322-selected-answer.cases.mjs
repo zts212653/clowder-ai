@@ -18,7 +18,6 @@ export function registerSelectedAnswerCases({ assets, web, root, origin }) {
     const { browser, script, css, productionCss } = assets();
     const page = await browser.newPage({ viewport: { width: mobile ? 390 : 1440, height: mobile ? 844 : 900 } });
     const state = { withdrawn: false, requests: [], errors: [] };
-    await page.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
     page.on('pageerror', (error) => state.errors.push(error.message));
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());

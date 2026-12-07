@@ -1,7 +1,6 @@
 'use client';
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useShellPresentation } from '@/components/shell/shell-presentation';
 import { apiFetch } from '@/utils/api-client';
 import { useShellCopy } from '../shell/shell-copy';
 import { useShellLanguage } from '../shell/shell-language';
@@ -34,45 +33,23 @@ const OVERLAY_CLASS =
 const PANEL_CLASS =
   'bg-cafe-surface rounded-2xl border border-[var(--cafe-border)] shadow-xl p-6 max-w-md w-full mx-4 max-h-[85vh] overflow-y-auto';
 
-function InstallPreviewOverlay({
-  isV2,
-  onCancel,
-  children,
-}: {
-  isV2: boolean;
-  onCancel: () => void;
-  children: ReactNode;
-}) {
-  if (isV2) {
-    return (
-      <div
-        role="presentation"
-        className={OVERLAY_CLASS}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) onCancel();
-        }}
-      >
-        {children}
-      </div>
-    );
-  }
+function InstallPreviewOverlay({ onCancel, children }: { onCancel: () => void; children: ReactNode }) {
   return (
-    <div className={OVERLAY_CLASS} onClick={onCancel}>
+    <div
+      role="presentation"
+      className={OVERLAY_CLASS}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
       {children}
     </div>
   );
 }
 
-function InstallPreviewPanel({ isV2, children }: { isV2: boolean; children: ReactNode }) {
-  if (isV2) {
-    return (
-      <div role="dialog" aria-modal="true" aria-labelledby="install-preview-title" className={PANEL_CLASS}>
-        {children}
-      </div>
-    );
-  }
+function InstallPreviewPanel({ children }: { children: ReactNode }) {
   return (
-    <div className={PANEL_CLASS} onClick={(event) => event.stopPropagation()}>
+    <div role="dialog" aria-modal="true" aria-labelledby="install-preview-title" className={PANEL_CLASS}>
       {children}
     </div>
   );
@@ -90,13 +67,10 @@ export function InstallPreviewModal({
   initialPort,
 }: InstallPreviewModalProps) {
   const localizedCopy = useShellCopy(installPreviewCopy);
-  const presentation = useShellPresentation();
-  const isV2 = presentation === 'v2';
   const language = useShellLanguage();
-  const readLocale = isV2 ? language : undefined;
+  const readLocale = language;
   const initializedPreview = useRef<string | null>(null);
-  // Classic is a compatibility surface: its original Chinese copy stays byte-for-byte regardless of the v2 language choice.
-  const t = isV2 ? localizedCopy : installPreviewCopy.zh;
+  const t = localizedCopy;
   const isReconfigure = mode === 'reconfigure';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<PreviewError | null>(null);
@@ -202,29 +176,27 @@ export function InstallPreviewModal({
     else portValue = value;
   }
 
-  const displayService =
-    isV2 && Object.hasOwn(t.services, serviceId) ? t.services[serviceId as keyof typeof t.services] : serviceName;
+  const displayService = Object.hasOwn(t.services, serviceId)
+    ? t.services[serviceId as keyof typeof t.services]
+    : serviceName;
 
   const canConfirm =
     !loading && !error && !isUnsupported && !portError && (allModels.length === 0 || finalModel.length > 0);
 
   return (
-    <InstallPreviewOverlay isV2={isV2} onCancel={onCancel}>
-      <InstallPreviewPanel isV2={isV2}>
+    <InstallPreviewOverlay onCancel={onCancel}>
+      <InstallPreviewPanel>
         <div className="flex items-center justify-between mb-4">
-          <h3
-            id={isV2 ? 'install-preview-title' : undefined}
-            className="text-base font-semibold text-[var(--console-modal-title)]"
-          >
+          <h3 id="install-preview-title" className="text-base font-semibold text-[var(--console-modal-title)]">
             {isReconfigure ? t.dialog.reconfigureTitle(displayService) : t.dialog.installTitle(displayService)}
           </h3>
           <button
-            type={isV2 ? 'button' : undefined}
+            type="button"
             onClick={onCancel}
             className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--console-modal-close-bg)] text-[var(--console-modal-close-fg)] hover:opacity-80 transition-opacity"
             aria-label={t.dialog.close}
           >
-            <svg aria-hidden={isV2 ? true : undefined} width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <svg aria-hidden={true} width="12" height="12" viewBox="0 0 12 12" fill="none">
               <path d="M1 1l10 10M11 1L1 11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
           </button>
@@ -328,7 +300,7 @@ export function InstallPreviewModal({
 
         <div className="flex justify-end pt-4">
           <button
-            type={isV2 ? 'button' : undefined}
+            type="button"
             onClick={() =>
               onConfirm({
                 model: allModels.length > 0 ? finalModel : undefined,

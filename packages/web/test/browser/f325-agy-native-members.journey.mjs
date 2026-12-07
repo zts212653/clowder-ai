@@ -5,7 +5,7 @@ import { scene, screenshots } from './f322-members-fixture.mjs';
 
 // Real Settings/Members editor and browser. HTTP is an isolated fixture; API persistence has its own Fastify test.
 test('Gemini Native entry saves an explicit isolated profile, survives reload, and keeps legacy CLI retired', async () => {
-  const { context, page, state } = await scene(1440, false, false, false, {
+  const { context, page, state } = await scene(1440, false, false, {
     accounts: [
       {
         id: 'gemini',
@@ -72,7 +72,7 @@ test('Gemini Native entry saves an explicit isolated profile, survives reload, a
 });
 
 test('official ACP is selectable with an isolated personal profile, accepts empty args and survives reload', async () => {
-  const { context, page, state } = await scene(1440, false, false, false, {
+  const { context, page, state } = await scene(1440, false, false, {
     accounts: [
       {
         id: 'gemini',
@@ -140,7 +140,7 @@ test('official ACP is selectable with an isolated personal profile, accepts empt
 
 for (const language of ['zh', 'en']) {
   test(`Native automatic approval saves without a workspace list and survives reload (${language})`, async () => {
-    const { context, page, state } = await scene(1024, false, false, false, {
+    const { context, page, state } = await scene(1024, false, false, {
       accounts: [
         {
           id: 'gemini',

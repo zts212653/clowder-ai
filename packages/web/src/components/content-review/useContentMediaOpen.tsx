@@ -115,7 +115,7 @@ export function useContentMediaOpen({
     const ticket = ++navigation.current;
     const initialScope = scopeRef.current;
     let generation = initialScope?.getGeneration();
-    const earlyPreview = mode === 'lightbox' && artwork.isV2 && initialScope && !!input.url;
+    const earlyPreview = mode === 'lightbox' && initialScope && !!input.url;
     const isCurrent = () =>
       navigation.current === ticket &&
       useChatStore.getState().currentThreadId === hostThreadId &&
@@ -206,7 +206,7 @@ export function useContentMediaOpen({
             }
           : {}),
       };
-      if (initialScope && artwork.isV2) {
+      if (initialScope) {
         const applied =
           mode === 'work-mode'
             ? initialScope.enterWorkMode(work, generation)
@@ -227,7 +227,7 @@ export function useContentMediaOpen({
         ...selected,
         gallery,
         hostThreadId,
-        ...(result.status === 'preview' && artwork.isV2 ? { reason: result.reason } : {}),
+        ...(result.status === 'preview' ? { reason: result.reason } : {}),
       });
       return true;
     } catch {

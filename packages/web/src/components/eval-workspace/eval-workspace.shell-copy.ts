@@ -1,6 +1,5 @@
 import { defineShellCopy } from '@/components/shell/shell-copy';
 import { useShellLanguage } from '@/components/shell/shell-language';
-import { useShellPresentation } from '@/components/shell/shell-presentation';
 
 export const evalWorkspaceCopy = defineShellCopy(
   {
@@ -279,11 +278,9 @@ export const evalWorkspaceCopy = defineShellCopy(
   },
 );
 
-/** Reused evaluation surfaces keep Classic's original Chinese presentation. */
+/** Evaluation surfaces follow the shell language. */
 export function useEvalLanguage(): 'zh' | 'en' {
-  const language = useShellLanguage();
-  const presentation = useShellPresentation();
-  return presentation === 'v2' ? language : 'zh';
+  return useShellLanguage();
 }
 export function useEvalCopy() {
   return evalWorkspaceCopy[useEvalLanguage()];
