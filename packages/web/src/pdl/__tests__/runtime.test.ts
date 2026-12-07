@@ -4721,8 +4721,8 @@ describe('unmodified runtime and project chat bindings', () => {
         port.get = async (path, params) =>
           path === '/api/plugin-manager/plugins'
             ? { plugins: [plugin] }
-            : path === '/api/plugin-manager/pdl'
-              ? { fragments: { [plugin.pluginId]: fragment } }
+            : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+              ? { fragment }
               : original(path, params);
       },
       {},
@@ -4733,7 +4733,9 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.location.hash).toBe('#memory');
       expect(w.document.querySelector('[data-view="cafe.memory"]')).not.toBeNull();
-      w.document.querySelector('[data-entry="plugin:official.memory/workbench"]').click();
+      const pluginEntry = w.document.querySelector('[data-entry="plugin:official.memory/workbench"]');
+      expect(pluginEntry).not.toBeNull();
+      pluginEntry.click();
       await w.__settled();
       expect(w.location.hash).toBe('#memoryPlugin');
       expect(w.document.querySelector('[data-view="cafe.memory"]')).not.toBeNull();
