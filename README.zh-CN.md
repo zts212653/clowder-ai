@@ -112,6 +112,8 @@ pnpm start        # 打开 http://localhost:3003
 
 需要 Node.js 20+、pnpm 9+。Redis 7+ 可选（`--memory` 跳过）。
 
+想从终端或脚本发送消息，可查看[终端客户端上手指南](docs/guides/operator-cli.md)。它需要 Node.js 24+，以及包含 `packages/operator-cli` 的源码版本。
+
 > **提示：** `pnpm start --quick` 跳过重编译 · `pnpm start --daemon` 后台运行 · [完整文档 →](https://zts212653.github.io/clowder-ai/docs.html)
 
 ## 核心能力
