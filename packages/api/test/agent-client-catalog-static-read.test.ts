@@ -139,6 +139,14 @@ test('identical local adapter metadata cannot claim a trusted implicit role', as
       .json()
       .implicitBindings.some(({ ref }: { ref: string }) => ref === 'plugin:official.agent-codex/codex-app-server'),
   );
+  const agyRef = 'plugin:official.agent-agy/agy';
+  assert.deepEqual(
+    official.json().implicitBindings.filter(({ ref }: { ref: string }) => ref === agyRef),
+    [
+      { clientId: 'google', carrier: 'cli', ref: agyRef },
+      { clientId: 'google', carrier: 'acp', ref: agyRef },
+    ],
+  );
   const row = official.json().libraries[0].clients[0];
   assert.deepEqual(
     { clientId: row.clientId, carriers: row.carriers, isFirstParty: row.isFirstParty },

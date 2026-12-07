@@ -23,7 +23,7 @@ import { initial as artworkReviewFixture } from '@/components/content-review/__t
 import { artifactRoundRequestSource } from '@/components/content-review/artifact-modification-source';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
-import { runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
+import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
 import { apiFetch } from '@/utils/api-client';
 import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { digest as filmDigest, project as filmDocument } from '../../../../shared/src/__tests__/video-project.fixtures';
@@ -7325,18 +7325,14 @@ function advancedMemberMetadata() {
 }
 
 it.each([
-  { clientId: 'acp', theme: 'sys:1', carriers: ['native'], selectable: true },
-  { clientId: 'google', theme: 'sys:1', carriers: ['native', 'acp'], selectable: true },
-  { clientId: 'acp', theme: 'pkg:v2', carriers: ['native'], selectable: true },
-  { clientId: 'google', theme: 'pkg:v2', carriers: ['native', 'acp'], selectable: true },
-  { clientId: 'google', theme: 'pkg:v2', carriers: ['native'], selectable: false },
-  { clientId: 'acp', theme: 'sys:1', carriers: [], selectable: false },
-])('shows the eligible AGY accounts for $clientId (carriers: $carriers) in $theme', async ({
-  clientId,
-  theme,
-  carriers,
-  selectable,
-}) => {
+  { clientId: 'acp', theme: 'sys:1', binding: 'unbound' },
+  { clientId: 'acp', theme: 'pkg:v2', binding: 'unbound' },
+  { clientId: 'acp', theme: 'sys:1', binding: 'legacy' },
+  { clientId: 'acp', theme: 'pkg:v2', binding: 'legacy' },
+  { clientId: 'google', theme: 'sys:1', binding: 'implicit' },
+  { clientId: 'google', theme: 'pkg:v2', binding: 'implicit' },
+  { clientId: 'google', theme: 'pkg:v2', binding: 'unavailable' },
+])('shows the eligible AGY accounts for $clientId ($binding) in $theme', async ({ clientId, theme, binding }) => {
   const ref = 'plugin:official.agent-agy/agy';
   const defaults = advancedMemberMetadata();
   const accounts = [
@@ -7364,34 +7360,22 @@ it.each([
     { id: 'ordinary', displayName: 'Fixture generic', authType: 'oauth' },
     { id: 'agy-personal', displayName: 'Fixture personal OAuth', authType: 'oauth' },
   ];
+  const runtime = {
+    id: ref,
+    label: 'Official AGY',
+    installed: binding !== 'unavailable',
+    clientId: 'google',
+    memberCarriers: ['cli', 'acp'],
+    isFirstParty: true,
+    pluginProtocolVersion: 2,
+    models: [],
+    acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
+  } satisfies RuntimeChoice;
   const meta = {
     ...defaults,
     accounts,
-    windowsPluginOnlyRouting: clientId === 'google',
-    runtimes: [
-      {
-        id: ref,
-        label: 'Official AGY',
-        installed: true,
-        clientId: 'google',
-        memberCarriers: ['cli', 'acp'],
-        isFirstParty: true,
-        pluginProtocolVersion: 1,
-        agyCarriers: carriers,
-        form: {
-          clientId: 'acp',
-          carrier: 'acp',
-          acpAgentProvider: ref,
-          acpCommand: 'plugin-agent',
-          acpStartupArgs: '',
-          acpTransport: 'stdio',
-          configurationSource: 'native_tool',
-          accountRef: '',
-          defaultModel: '',
-          cliEffort: '',
-        },
-      },
-    ],
+    implicitBindings: [{ clientId: 'google', carrier: 'acp', ref }],
+    runtimes: [{ ...runtime, form: runtimeDefaults(runtime) }],
     clients: defaults.clients.map((client) =>
       client.id === clientId
         ? {
@@ -7411,13 +7395,13 @@ it.each([
         clientId,
         carrier: 'acp',
         configurationSource: clientId === 'acp' ? 'managed_account' : 'native_tool',
-        accountRef: clientId === 'acp' ? 'ordinary' : undefined,
+        accountRef: binding === 'legacy' ? 'agy-refresh' : clientId === 'acp' ? 'ordinary' : undefined,
         agentProvider: undefined,
         defaultModel: 'fixture-model',
         roleDescription: 'Existing role description',
         executionApproval: 'ask_user',
         cli: { effort: 'high' },
-        acp: { command: 'fixture-acp', startupArgs: ['acp'] },
+        acp: { command: 'fixture-acp', startupArgs: ['acp'], ...(binding === 'legacy' && { agentProvider: ref }) },
         ...(clientId === 'google' ? { agyProfile: { enabled: true, carrier: 'acp', profileId: 'fixture' } } : {}),
       });
     },
@@ -7435,37 +7419,25 @@ it.each([
     w.eval('go("member-codex")');
     await w.__settled();
     const option = (id: string) => w.document.querySelector(`#f-acc option[value="${id}"]`) as HTMLOptionElement | null;
-    if (selectable) {
-      expect(option('agy-ready')).toBeNull();
-      const runtime = w.document.getElementById('f-runtime');
-      if (clientId === 'acp') {
-        expect(runtime?.closest('#ms-advanced')).toBeTruthy();
-        runtime.value = ref;
-        runtime.dispatchEvent(new w.Event('change', { bubbles: true }));
-        await w.__settled();
-      } else {
-        expect(runtime).toBeNull();
-        expect(w.eval('VM.member().form.runtimeChoice')).toBe(ref);
-      }
+    expect(w.document.getElementById('f-runtime')).toBeNull();
+    if (binding === 'implicit' || binding === 'legacy') {
+      expect(w.eval('VM.member().form.runtimeChoice')).toBe(ref);
       expect(w.eval('VM.member().form.d')).toMatchObject({
         client: clientId,
         via: 'acp',
-        acpCmd: clientId === 'google' ? 'fixture-acp' : 'plugin-agent',
-        acpArgs: clientId === 'google' ? 'acp' : '',
+        acpCmd: 'fixture-acp',
+        acpArgs: 'acp',
         model: 'fixture-model',
         role: 'Existing role description',
         effort: 'high',
         executionApproval: 'ask_user',
       });
-      if (clientId === 'acp') {
-        expect(w.eval('VM.member().form.d.acc')).toBe('');
-        expect(w.eval('VM.member().form.configurationSource')).toBe('native_tool');
-      }
-      const selected = clientId === 'google' ? 'agy-personal' : 'agy-ready';
+      const selected = binding === 'implicit' ? 'agy-personal' : 'agy-ready';
       expect(option(selected)?.disabled).toBe(false);
-      if (clientId === 'google') {
+      if (binding === 'implicit') {
         expect(option('agy-ready')).toBeNull();
       } else {
+        expect(w.eval('VM.member().form.d.acc')).toBe('agy-refresh');
         expect(option('agy-refresh')?.disabled).toBe(false);
         expect(option('agy-unlogged')?.disabled).toBe(true);
         expect(option('agy-personal')).toBeNull();
@@ -7478,8 +7450,9 @@ it.each([
       expect(w.eval('VM.member().form.d.acc')).toBe(selected);
       expect(w.eval('VM.member().form.configurationSource')).toBe('managed_account');
     } else {
-      expect(w.document.getElementById('f-runtime')).toBeNull();
+      expect(w.eval('VM.member().form.runtimeChoice')).toBe('');
       expect(option('agy-ready')).toBeNull();
+      expect(option('agy-personal')).toBeNull();
       expect(option('ordinary')?.disabled).toBe(false);
     }
   } finally {
