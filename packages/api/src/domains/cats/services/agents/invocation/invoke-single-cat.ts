@@ -2324,6 +2324,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
   // F118 AC-C5: Flags for finally block fallback audit (must be before any early return)
   let hadError = false;
+  let hadFailureBeforeAbort = false;
   let hadProviderCancellation = false;
   let didWriteAudit = false;
   let didComplete = false;
@@ -5875,7 +5876,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           hadError = true;
           const cancelled = out.errorCode === 'INVOCATION_CANCELLED';
           hadProviderCancellation ||= cancelled;
-          if (!cancelled) await noteProviderFailure(out);
+          if (!cancelled) {
+            if (!callerSignal?.aborted) hadFailureBeforeAbort = true;
+            await noteProviderFailure(out);
+          }
           terminalTaskProgressStatus = 'interrupted';
           terminalInterruptReason = cancelled ? 'aborted' : 'error';
         }
@@ -5884,7 +5888,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             hadProviderCancellation = true;
             terminalTaskProgressStatus = 'interrupted';
             terminalInterruptReason = 'aborted';
-          } else await noteProviderFailure(out);
+          } else {
+            if (!callerSignal?.aborted) hadFailureBeforeAbort = true;
+            await noteProviderFailure(out);
+          }
         }
         await maybePersistTaskProgress(out);
         if (out.type === 'done' && terminalTaskProgressStatus === null) {
@@ -7171,12 +7178,11 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     }
     // F117 KD-22: a member stopped by its output timeout failed; any other stop cancelled it.
     // Never downgrade an already-recorded provider failure to cancelled on a late stop signal.
-    const hasPriorFailure = hadError || turnExecutionFailureReason !== undefined;
     await terminateCurrentRequestGeneration(
-      !hasPriorFailure && signal.aborted && signal.reason !== MEMBER_TIMEOUT_REASON ? 'cancelled' : 'error',
+      !hadFailureBeforeAbort && signal.aborted && signal.reason !== MEMBER_TIMEOUT_REASON ? 'cancelled' : 'error',
       err instanceof Error ? err.message : String(err),
     );
-    const isExpectedUserCancelInCatch = isExpectedUserCancelSignal(callerSignal) && !hasPriorFailure;
+    const isExpectedUserCancelInCatch = isExpectedUserCancelSignal(callerSignal) && !hadFailureBeforeAbort;
     // F152 / #1672: Expected user cancel is not an error — skip CAT_ERROR audit,
     // leave hadError false, and end with done instead of an error event.
     if (isExpectedUserCancelInCatch) {
@@ -7219,6 +7225,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         });
 
       hadError = true;
+      if (!callerSignal?.aborted) hadFailureBeforeAbort = true;
       turnExecutionFailureReason ??= 'invocation_exception';
       // F337: an exception once the runtime's stop began (or after a cut seen earlier) is that cut; the
       // reply and the receipt carry it. A user stop or timeout stays what it is.
@@ -7251,8 +7258,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     memberTimeout?.close();
     // F117 KD-22: a member stopped by its output timeout failed; any other stop cancelled it.
     const timedOut = callerSignal?.aborted === true && callerSignal.reason === MEMBER_TIMEOUT_REASON;
-    const hasTerminalFailure =
-      timedOut || turnExecutionFailureReason !== undefined || (hadError && !hadProviderCancellation);
+    const hasFailureBeforeAbort = timedOut || hadFailureBeforeAbort;
     let teardownFailure: unknown;
     await closeActiveServiceIterator().catch((error: unknown) => {
       teardownFailure = error;
@@ -7263,11 +7269,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ? 'unknown'
         : turnExecutionCompletedSuccessfully
           ? 'accepted'
-          : hasTerminalFailure
+          : hasFailureBeforeAbort
             ? 'error'
             : (callerSignal?.aborted || hadProviderCancellation) && !timedOut
               ? 'cancelled'
-              : 'unknown',
+              : timedOut || hadError || turnExecutionFailureReason !== undefined
+                ? 'error'
+                : 'unknown',
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     await presentationDelivery?.release('invocation_finalized_without_delivery');
@@ -7278,7 +7286,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         terminal = { status: 'succeeded', endedAt: Date.now() };
       } else if (timedOut) {
         terminal = { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON };
-      } else if (hasTerminalFailure) {
+      } else if (hasFailureBeforeAbort) {
         terminal = {
           status: 'failed',
           endedAt: Date.now(),
@@ -7488,7 +7496,9 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // Use the resolved terminal decision so a late user_cancel cannot mask an already-emitted
     // provider failure or a completed turn.
     const wasCanceledByUser =
-      !turnExecutionCompletedSuccessfully && !hasTerminalFailure && (isExpectedUserCancel || hadProviderCancellation);
+      !turnExecutionCompletedSuccessfully &&
+      !hasFailureBeforeAbort &&
+      (isExpectedUserCancel || hadProviderCancellation);
 
     // F118 AC-C5: Fallback audit for generator .return() path (#99)
     // If generator was force-returned unexpectedly (not an explicit user/owner cancel)
@@ -7519,7 +7529,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const wasAbortedWithoutError = !didWriteAudit && !hadError && !didComplete && !wasCanceledByUser;
     const otelStatus = wasCanceledByUser
       ? 'canceled'
-      : hasTerminalFailure || hadError || wasAbortedWithoutError
+      : hasFailureBeforeAbort || hadError || wasAbortedWithoutError
         ? 'error'
         : 'ok';
     const otelAttrs = { [AGENT_ID]: catId, [OPERATION_NAME]: 'invoke', [STATUS]: otelStatus };
@@ -7535,7 +7545,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
 
     // F089: Mark agent pane status when invocation completes
     if (deps.agentPaneRegistry?.getByInvocation(invocationId)) {
-      if (!wasCanceledByUser && (hasTerminalFailure || hadError || wasAbortedWithoutError)) {
+      if (!wasCanceledByUser && (hasFailureBeforeAbort || hadError || wasAbortedWithoutError)) {
         deps.agentPaneRegistry.markCrashed(invocationId, null);
       } else {
         deps.agentPaneRegistry.markDone(invocationId, 0);
@@ -7552,7 +7562,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         message: String(callerSignal?.reason ?? 'user_cancel'),
       });
       emitOtelLog('INFO', 'invocation_canceled', { [AGENT_ID]: catId, [STATUS]: 'canceled' }, invocationSpan);
-    } else if ((hasTerminalFailure || hadError) && !didWriteAudit) {
+    } else if ((hasFailureBeforeAbort || hadError) && !didWriteAudit) {
       // Yielded-error path — catch didn't fire, so emit error here
       invocationSpan.setStatus({ code: SpanStatusCode.ERROR, message: 'invocation completed with error' });
       emitOtelLog('ERROR', 'invocation_error', { [AGENT_ID]: catId, [STATUS]: 'error' }, invocationSpan);
