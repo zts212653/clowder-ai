@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nativeOpeningCapsuleRevision } from '../dist/domains/cats/services/agents/invocation/request-generation-capsule-source.js';
@@ -567,44 +567,109 @@ describe('F325 one-turn native AGY carrier', () => {
     }
   });
 
-  test('refuses a workspace outside the operator trusted list before AGY starts', async () => {
-    const f = fixture();
-    try {
-      const other = join(f.base, 'other');
-      mkdirSync(other);
-      for (const trustedWorkspaces of [[], [other]]) {
-        const service = new AgyNativeAgentService({
-          catId: 'gemini38',
-          profile: {
-            enabled: true,
-            profileId: 'gemini38',
-            homeRoot: join(f.base, 'profiles'),
-            model: 'gemini-3.8-flash-high',
-            trustedWorkspaces,
-          },
-          command: '/usr/bin/true',
-          l0CompilerFn: async () => '# Identity\nF325.\n',
-        });
-        for (const toolExecutionPolicy of [undefined, { mode: 'read_only' }]) {
-          let spawned = false;
-          const events = await collect(
-            service.invoke('Read.', {
-              workingDirectory: f.workspace,
-              systemPrompt: '# Identity\nF325.\n',
-              ...(toolExecutionPolicy ? { toolExecutionPolicy } : {}),
-              spawnCliOverride: async function* () {
-                spawned = true;
-                yield* [];
-              },
-            }),
-          );
-          assert.equal(spawned, false);
-          assert.match(events[0].error, /trusted workspace/i);
-        }
+  test('stores local AGY app data in the instance backup root even when HOME is the workspace', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const workspace = realpathSync(f.workspace);
+    const dataRoot = join(realpathSync(f.base), 'instance-data');
+    const env = { HOME: workspace, USERPROFILE: workspace, CAT_CAFE_DATA_DIR: dataRoot };
+    const previousEnv = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    t.after(() => {
+      for (const [key, value] of Object.entries(previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
       }
-    } finally {
       f.cleanup();
-    }
+    });
+    const profileHome = join(dataRoot, 'agy-local-login', 'gemini38');
+    let appDataDir;
+    const events = await collect(
+      f.service.invoke('Read.', {
+        workingDirectory: workspace,
+        spawnCliOverride: async function* (launch) {
+          assert.equal(launch.env.HOME, workspace);
+          const appData = launch.args.find((arg) => arg.startsWith('--app_data_dir='));
+          assert.ok(appData);
+          appDataDir = resolve(geminiDir(launch), appData.slice('--app_data_dir='.length));
+          yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'backup-local', 'Done.');
+        },
+      }),
+    );
+    assert.equal(events.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.profileHome, profileHome);
+    assert.equal(appDataDir, join(profileHome, '.gemini', 'antigravity-cli'));
+    assert.equal(existsSync(join(workspace, '.cat-cafe', 'agy-local-login-by-instance')), false);
+  });
+
+  test('uses the existing agy login without a member workspace list and resumes with separate app state', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+    const dataRoot = join(realpathSync(f.workspace), '.cat-cafe');
+    process.env.CAT_CAFE_DATA_DIR = dataRoot;
+    t.after(() => {
+      if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
+      f.cleanup();
+    });
+    const spawnCliOverride = async function* (launch) {
+      assert.equal(launch.env.HOME, homedir());
+      assert.equal(launch.env.GEMINI_HOME, join(homedir(), '.gemini'));
+      assert.equal(launch.env.GOOGLE_API_KEY, null);
+      assert.ok(!geminiDir(launch).startsWith(realpathSync(f.workspace)));
+      assert.ok(existsSync(join(geminiDir(launch), 'config/hooks.json')));
+      yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'local-session', 'Done.');
+    };
+    const options = { workingDirectory: f.workspace, spawnCliOverride };
+    const first = await collect(f.service.invoke('Read.', options));
+    const binding = first.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.equal(binding?.agyLoginMode, 'local', JSON.stringify(first));
+    const resumed = await collect(
+      f.service.invoke('Continue.', {
+        ...options,
+        workingDirectory: join(f.workspace, 'src'),
+        sessionId: 'local-session',
+        nativeSessionBinding: binding,
+      }),
+    );
+    const resumedBinding = resumed.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.equal(resumedBinding?.profileHome, binding.profileHome, JSON.stringify(resumed));
+    assert.equal(resumedBinding.agyLoginMode, 'local');
+  });
+
+  test('resumes a safe legacy local profile and requires a new session if the workspace would cover it', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const workspace = realpathSync(f.workspace);
+    const subdirectory = join(workspace, 'src');
+    const dataRoot = join(workspace, '.cat-cafe');
+    const previousDataRoot = process.env.CAT_CAFE_DATA_DIR;
+    process.env.CAT_CAFE_DATA_DIR = dataRoot;
+    t.after(() => {
+      if (previousDataRoot === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousDataRoot;
+      f.cleanup();
+    });
+
+    let started = 0;
+    const options = {
+      workingDirectory: subdirectory,
+      spawnCliOverride: async function* (launch) {
+        started++;
+        yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'legacy-local', 'Done.');
+      },
+    };
+    const first = await collect(f.service.invoke('Read.', options));
+    const binding = first.find((event) => event.nativeSessionBinding)?.nativeSessionBinding;
+    assert.ok(binding, JSON.stringify(first));
+    const profileHome = join(dataRoot, 'agy-local-login', 'gemini38');
+    mkdirSync(profileHome, { recursive: true });
+    const resume = { sessionId: binding.cliSessionId, nativeSessionBinding: { ...binding, profileHome } };
+    const safe = await collect(f.service.invoke('Continue.', { ...options, ...resume }));
+    assert.equal(safe.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.profileHome, profileHome);
+    const startsBeforeOverlap = started;
+    const overlap = await collect(
+      f.service.invoke('Continue.', { ...options, ...resume, workingDirectory: workspace }),
+    );
+    assert.equal(started, startsBeforeOverlap, 'refuse to start the provider in an overlapping workspace');
+    assert.equal(overlap.at(-1).errorCode, 'AGY_NATIVE_RESUME_MISMATCH', JSON.stringify(overlap));
   });
 
   test('refuses an OAuth profile overlapping the model-readable workspace', async () => {

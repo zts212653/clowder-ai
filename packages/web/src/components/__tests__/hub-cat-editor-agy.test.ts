@@ -22,7 +22,6 @@ describe('hub-cat-editor AGY Native Neon & Windows paths', () => {
       agyProfileId: 'gemini-neon',
       agyAutoApprove: false,
       agyHomeRoot: 'C:\\Users\\Edgar\\.cat-cafe\\agy-profiles',
-      agyTrustedWorkspaces: 'D:\\CatWorkSpace\\clowder-ai\n\\\\server\\share\\repo',
     };
 
     const agyPatch = buildAgyProfilePatch(form, null, 'oauth');
@@ -34,7 +33,6 @@ describe('hub-cat-editor AGY Native Neon & Windows paths', () => {
         homeRoot: 'C:\\Users\\Edgar\\.cat-cafe\\agy-profiles',
         model: 'gemini-4-neon-xhigh',
         autoApprove: false,
-        trustedWorkspaces: ['D:\\CatWorkSpace\\clowder-ai', '\\\\server\\share\\repo'],
       },
     });
 
@@ -44,7 +42,7 @@ describe('hub-cat-editor AGY Native Neon & Windows paths', () => {
     expect(payload.defaultModel).toBe('gemini-4-neon-xhigh');
   });
 
-  it('rejects relative workspace and profile root paths', () => {
+  it('rejects relative profile root paths', () => {
     const form = {
       ...initialState(),
       catId: 'gemini-neon',
@@ -54,9 +52,9 @@ describe('hub-cat-editor AGY Native Neon & Windows paths', () => {
       agyNativeEnabled: true,
       agyProfileEnabled: true,
       agyAutoApprove: false,
-      agyTrustedWorkspaces: 'relative/path',
+      agyHomeRoot: 'relative/path',
     };
 
-    expect(() => buildAgyProfilePatch(form, null, 'oauth')).toThrow('Profile 根目录和批准工作区必须使用绝对路径');
+    expect(() => buildAgyProfilePatch(form, null, 'oauth')).toThrow('Profile 根目录必须使用绝对路径');
   });
 });

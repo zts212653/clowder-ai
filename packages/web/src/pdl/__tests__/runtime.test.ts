@@ -21,6 +21,7 @@ import {
 import { projectAssetVersions } from '@/components/capability-evolution/evolution-version-view';
 import { initial as artworkReviewFixture } from '@/components/content-review/__tests__/review-command.fixture';
 import { artifactRoundRequestSource } from '@/components/content-review/artifact-modification-source';
+import { MEMBER_SETUP_ACCOUNTS_PATH } from '@/components/hub-cat-editor.agy';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { apiFetch } from '@/utils/api-client';
@@ -7400,7 +7401,7 @@ function advancedMemberMetadata() {
       id: client.value,
       label: client.label,
       carriers: carrierOptionsForClient(client.value).map((row) => [row.value, row.label]),
-      accounts: [],
+      accounts: [] as string[],
     })),
     strategies: [] as unknown[],
     runtimes: [] as unknown[],
@@ -7762,7 +7763,7 @@ it.each([
   );
   vi.stubGlobal('window', w);
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
-    if (path === '/api/accounts') return Response.json({ providers: [], projectPath: 'isolated' });
+    if (path === MEMBER_SETUP_ACCOUNTS_PATH) return Response.json({ providers: [], projectPath: 'isolated' });
     if (path === '/api/cats') return Response.json({ cats: data.cats });
     if (path === '/api/cat-templates') return Response.json({ templates: [] });
     if (path === '/api/config') return Response.json({ config: { cli: {} } });
@@ -8083,15 +8084,190 @@ it('binds DSH inspection, exact revision preparation and optional test, then inv
   }
 });
 
+it.each(['sys:1', 'pkg:v2'])('switches AGY between local login and its saved isolated account in %s', async (theme) => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    accounts: [
+      {
+        id: 'work-agy',
+        clientId: 'google',
+        authType: 'oauth',
+        displayName: 'Work AGY',
+        agy: {},
+        agyLoginStatus: 'ready',
+      },
+      { id: 'gemini', clientId: 'google', authType: 'oauth', displayName: 'Gemini', builtin: true },
+    ],
+  };
+  meta.clients.find((client) => client.id === 'google')!.accounts.push('work-agy', 'gemini');
+  const { dom, w } = await boot(
+    undefined,
+    (data) => {
+      Object.assign(data.cats[0], {
+        clientId: 'google',
+        carrier: 'cli',
+        configurationSource: 'managed_account',
+        accountRef: 'work-agy',
+        defaultModel: 'gemini-4-neon-xhigh',
+        agyProfile: { enabled: true, carrier: 'native', profileId: 'isolated', model: 'gemini-4-neon-xhigh' },
+      });
+    },
+    undefined,
+    {},
+    (port) => {
+      const { action, get } = port;
+      port.get = async (path) =>
+        path === '/api/config/console-themes' ? { themes: { active: theme, customs: [] } } : get(path);
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const change = (id: string, value: string) => {
+      const select = w.document.getElementById(id);
+      expect(select).not.toBeNull();
+      select.value = value;
+      select.dispatchEvent(new w.Event('change', { bubbles: true }));
+    };
+    expect(w.document.getElementById('f-agyLogin').value).toBe('isolated');
+    change('f-agyLogin', 'local');
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'native_tool',
+      accountRef: '',
+      active: { account: false, agyRoot: false },
+    });
+    expect(w.document.getElementById('f-acc')).toBeNull();
+    expect(w.document.getElementById('f-agyDirs')).toBeNull();
+    change('f-via', 'acp');
+    expect(w.document.getElementById('f-agyLogin')).toBeNull();
+    expect(w.eval('VM.member().form')).toMatchObject({ configurationSource: 'managed_account', accountRef: 'gemini' });
+    change('f-via', 'cli');
+    expect(w.document.getElementById('f-agyLogin').value).toBe('local');
+    expect(w.eval('VM.member().form')).toMatchObject({ configurationSource: 'native_tool', accountRef: '' });
+    change('f-agyLogin', 'isolated');
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'managed_account',
+      accountRef: 'work-agy',
+      active: { account: true, agyRoot: true },
+    });
+    change('f-client', 'openai');
+    change('f-client', 'google');
+    expect(w.document.getElementById('f-agyLogin').value).toBe('isolated');
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'managed_account',
+      accountRef: 'work-agy',
+    });
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('uses local AGY when an existing Google API key cannot be used and explains the empty isolated account list', async () => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    accounts: [
+      { id: 'google-key', clientId: 'google', authType: 'api_key', displayName: 'Google API Key' },
+      { id: 'codex-oauth', clientId: 'openai', authType: 'oauth', displayName: 'Codex OAuth' },
+    ],
+  };
+  meta.clients.find((client) => client.id === 'google')!.accounts.push('google-key');
+  const { dom, w } = await boot(
+    undefined,
+    (data) => Object.assign(data.cats[0], { clientId: 'google', carrier: 'cli', accountRef: 'google-key' }),
+    undefined,
+    {},
+    (port) => {
+      const { action } = port;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    w.document.querySelector('[data-act="toggle"][data-k="agyOn"]').click();
+    expect(w.eval('VM.member().form')).toMatchObject({ configurationSource: 'native_tool', accountRef: '' });
+    const login = w.document.getElementById('f-agyLogin');
+    login.value = 'isolated';
+    login.dispatchEvent(new w.Event('change', { bubbles: true }));
+    expect(w.eval('VM.member().form')).toMatchObject({
+      configurationSource: 'managed_account',
+      accountRef: '',
+      accounts: [],
+      noAccount: true,
+    });
+  } finally {
+    dom.window.close();
+  }
+});
+
+it('restores the ordinary Google API key when turning off AGY Native in the same draft', async () => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    accounts: [
+      { id: 'google-key', clientId: 'google', authType: 'api_key', displayName: 'Team API key' },
+      { id: 'gemini', clientId: 'google', authType: 'oauth', displayName: 'Gemini' },
+    ],
+  };
+  meta.clients.find((client) => client.id === 'google')?.accounts.push('google-key', 'gemini');
+  const { dom, w } = await boot(
+    undefined,
+    (data) =>
+      Object.assign(data.cats[0], {
+        clientId: 'google',
+        carrier: 'cli',
+        accountRef: 'google-key',
+        configurationSource: 'managed_account',
+      }),
+    undefined,
+    {},
+    (port) => {
+      const { action } = port;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const toggleAgy = () => w.document.querySelector('[data-act="toggle"][data-k="agyOn"]').click();
+    for (const mode of ['local', 'isolated']) {
+      toggleAgy();
+      const login = w.document.getElementById('f-agyLogin');
+      expect(login.value).toBe('local');
+      if (mode === 'isolated') {
+        login.value = mode;
+        login.dispatchEvent(new w.Event('change', { bubbles: true }));
+        expect(w.eval('VM.member().form.accountRef')).toBe('gemini');
+      }
+      toggleAgy();
+      expect(w.eval('VM.member().form')).toMatchObject({
+        configurationSource: 'managed_account',
+        accountRef: 'google-key',
+        active: { agyLogin: false },
+        save: { n: 0 },
+      });
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('creates only pending selected native partners and retains adjusted preferences and the same second request after an owner rejection', async () => {
   const meta = advancedMemberMetadata();
   const partners = ['first', 'second', 'third'].map((id) => ({
     id,
     selected: true,
     selectable: true,
-    creationRequestKey: 'request-' + id,
+    creationRequestKey: `request-${id}`,
     form: { ...initialState(), displayName: id },
-    runtime: { id, installed: true, acpMaxDefault: 20, label: id, readiness: { status: 'unknown' } },
+    runtime: {
+      id,
+      installed: true,
+      acpMaxDefault: 20,
+      label: id,
+      readiness: { status: 'unknown' },
+      ...(id === 'second' ? { agyCarrier: 'native' } : {}),
+    },
   }));
   let reject = true;
   const creates: Record<string, string>[] = [];
@@ -8117,7 +8293,14 @@ it('creates only pending selected native partners and retains adjusted preferenc
     w.eval('A.open({ref:"members.detect"})');
     await w.__settled();
     expect(w.eval('VM.nativeSetup().items.find(c=>c.id==="second").runtime.readiness.status')).toBe('unknown');
-    w.eval("A.nativeAdjust({id:'second'})");
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
+    expect(w.document.body.textContent).toContain('请填写 AGY Native 模型 ID');
+    await w.eval('A.nativeCreate()');
+    expect(creates).toEqual([]);
+    w.eval("A.nativeSelect({id:'second'})");
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(false);
+    w.eval("A.nativeSelect({id:'second'})");
+    expect(w.eval('VM.nativeSetup().createDisabled')).toBe(true);
     const model = w.document.getElementById('probe-second-model');
     model.value = 'chosen-model';
     model.dispatchEvent(new w.Event('input', { bubbles: true }));

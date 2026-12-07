@@ -148,7 +148,7 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
   process.env.CAT_CAFE_CONFIG_ROOT = root;
   process.env.CAT_CAFE_RUNTIME_ROOT = root;
   process.env.CAT_CAFE_WORKSPACE_ROOT = root;
-  const cats = ['first', 'second', 'sleepy', 'acp'];
+  const cats = ['first', 'second', 'sleepy', 'acp', 'local-login'];
   const catalog = {
     version: 2,
     reviewPolicy: {
@@ -173,13 +173,14 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
           catId: id,
           clientId: 'google',
           defaultModel: 'gemini-4-argon-high',
-          accountRef: 'gemini',
+          ...(id === 'local-login' ? { configurationSource: 'native_tool' } : { accountRef: 'gemini' }),
           mcpSupport: true,
           cli: { command: 'agy', outputFormat: 'stream-json' },
           ...(id === 'acp' ? { carrier: 'acp', acp: { command: 'agy', startupArgs: ['acp'] } } : {}),
           agyProfile: {
             enabled: true,
             carrier: id === 'acp' ? 'acp' : 'native',
+            ...(id === 'local-login' ? { loginMode: 'local' } : {}),
             profileId: id,
             model: 'gemini-4-argon-high',
             autoApprove: true,
@@ -212,7 +213,12 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
     const account = created.json().profile;
     const url = `/api/accounts/${account.id}/agy/binding/`;
     const preview = () =>
-      app.inject({ method: 'POST', url: url + 'preview', headers, payload: { projectPath: root, scope: 'local' } });
+      app.inject({
+        method: 'POST',
+        url: `${url}preview`,
+        headers,
+        payload: { projectPath: root, scope: 'local', includeOverrides: true },
+      });
     assert.equal((await preview()).statusCode, 409, 'unprepared accounts cannot become active');
     writeFileSync(
       join(account.agy.credentialHome, '.gemini/antigravity-cli/antigravity-oauth-token'),
@@ -222,23 +228,32 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
       }),
       { mode: 0o600 },
     );
+    const defaultScope = await app.inject({
+      method: 'POST',
+      url: url + 'preview',
+      headers,
+      payload: { projectPath: root, scope: 'local' },
+    });
+    assert.equal(defaultScope.statusCode, 200, defaultScope.body);
+    assert.ok(!defaultScope.json().exceptions.some((member: { catId: string }) => member.catId === 'local-login'));
     const planned = await preview();
     assert.equal(planned.statusCode, 200, planned.body);
     assert.deepEqual(
       planned.json().targets.map((target: { catId: string }) => target.catId),
       ['first', 'second'],
     );
+    assert.ok(!planned.json().exceptions.some((member: { catId: string }) => member.catId === 'local-login'));
     const committed = await app.inject({
       method: 'POST',
-      url: url + 'commit',
+      url: `${url}commit`,
       headers,
-      payload: { projectPath: root, scope: 'local', previewToken: planned.json().previewToken },
+      payload: { projectPath: root, scope: 'local', includeOverrides: true, previewToken: planned.json().previewToken },
     });
     assert.equal(committed.statusCode, 200, committed.body);
     const after = JSON.parse(readFileSync(catalogPath, 'utf8'));
     assert.deepEqual(
       after.breeds[0].variants.map((member: { accountRef: string }) => member.accountRef),
-      [account.id, account.id, 'gemini', 'gemini'],
+      [account.id, account.id, 'gemini', 'gemini', undefined],
     );
     assert.deepEqual(
       after.breeds[0].variants.map((member: { agyProfile: unknown }) => member.agyProfile),
@@ -248,9 +263,14 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
       (
         await app.inject({
           method: 'POST',
-          url: url + 'commit',
+          url: `${url}commit`,
           headers,
-          payload: { projectPath: root, scope: 'local', previewToken: planned.json().previewToken },
+          payload: {
+            projectPath: root,
+            scope: 'local',
+            includeOverrides: true,
+            previewToken: planned.json().previewToken,
+          },
         })
       ).statusCode,
       409,
@@ -302,15 +322,15 @@ test('Native account switch resumes the same conversation and uses the new froze
       agyAccount: { storage: 'cli_file', credentialHome: home },
       ...prior,
       spawnCliOverride: async function* (launch) {
-        const gemini = launch.args.find((arg) => arg.startsWith('--gemini_dir='))!.slice('--gemini_dir='.length);
+        const gemini = launch.args.find((arg) => arg.startsWith('--gemini_dir='))?.slice('--gemini_dir='.length);
         const data = resolve(
           gemini,
-          launch.args.find((arg) => arg.startsWith('--app_data_dir='))!.slice('--app_data_dir='.length),
+          launch.args.find((arg) => arg.startsWith('--app_data_dir='))?.slice('--app_data_dir='.length),
         );
         const token = JSON.parse(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8')).token.access_token;
         const i = launch.args.indexOf('--conversation'),
           id = i < 0 ? 'fixture-conversation' : launch.args[i + 1];
-        launches.push({ token, home: launch.env!.HOME!, session: i < 0 ? undefined : id, ssh: launch.env!.SSH_TTY });
+        launches.push({ token, home: launch.env?.HOME!, session: i < 0 ? undefined : id, ssh: launch.env?.SSH_TTY });
         yield {
           event: 'init',
           conversation_id: id,

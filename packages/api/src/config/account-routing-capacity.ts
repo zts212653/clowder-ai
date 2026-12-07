@@ -191,7 +191,10 @@ export function readAccountRoutingCapacity(input: {
       const switchRequired = [...accounts.entries()]
         .filter(
           ([otherRef, account]) =>
-            otherRef !== ref && account.clientId === providerId && account.capacity.state !== 'unknown',
+            config.agyProfile?.loginMode !== 'local' &&
+            otherRef !== ref &&
+            account.clientId === providerId &&
+            account.capacity.state !== 'unknown',
         )
         .slice(0, 8)
         .map(([, account]) => account.capacity);

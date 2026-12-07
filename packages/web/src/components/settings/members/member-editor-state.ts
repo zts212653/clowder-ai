@@ -56,6 +56,17 @@ export function rebaseMemberDraft(
   return { ...draft, baseline: latest, form, runtimeDrafts: undefined };
 }
 
+function normalizeRuntimeDrafts(drafts: RuntimeDrafts | undefined): RuntimeDrafts | undefined {
+  if (!drafts) return undefined;
+  return Object.fromEntries(
+    Object.entries(drafts).map(([key, value]) => {
+      const next = { ...value };
+      Reflect.deleteProperty(next, 'agyTrustedWorkspaces');
+      return [key, next];
+    }),
+  );
+}
+
 export function readMemberDraft(key: string): MemberDraft | null {
   try {
     const data: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
@@ -66,9 +77,15 @@ export function readMemberDraft(key: string): MemberDraft | null {
       ? {
           ...draft,
           baseline: normalizeMemberDraftBaseline(draft.baseline),
-          form: normalizeMemberDraftForm(draft.form),
+          form: normalizeMemberDraftForm(draft.form, draft.baseline),
+          ...(draft.runtimeDrafts ? { runtimeDrafts: normalizeRuntimeDrafts(draft.runtimeDrafts) } : {}),
           ...(draft.pendingWrite
-            ? { pendingWrite: { ...draft.pendingWrite, form: normalizeMemberDraftForm(draft.pendingWrite.form) } }
+            ? {
+                pendingWrite: {
+                  ...draft.pendingWrite,
+                  form: normalizeMemberDraftForm(draft.pendingWrite.form, draft.baseline),
+                },
+              }
             : {}),
         }
       : null;

@@ -87,6 +87,7 @@ const agyProfileSchema = z
   .object({
     enabled: z.boolean().optional(),
     carrier: z.enum(['legacy', 'native', 'acp']).optional(),
+    loginMode: z.enum(['local', 'isolated']).optional(),
     profileId: z.string().min(1).optional(),
     homeRoot: z.string().min(1).optional(),
     model: z.string().min(1).optional(),
@@ -770,6 +771,8 @@ export function toAllCatConfigs(config: CatCafeConfig): Record<string, CatConfig
           ? variant.cli.defaultArgs
           : undefined);
 
+      // A template accountRef may reappear after a catalog override clears it.
+      const usesLocalAgyLogin = variant.agyProfile?.carrier === 'native' && variant.agyProfile.loginMode === 'local';
       result[catId] = {
         id: createCatId(catId),
         // Identity fields normally follow a clean `variant.<field> ?? breed.<field>` chain.
@@ -789,10 +792,10 @@ export function toAllCatConfigs(config: CatCafeConfig): Record<string, CatConfig
         ...(variant.banner ? { banner: variant.banner } : {}),
         color: variant.color ?? breed.color, // F32-b P4c: variant can override
         mentionPatterns,
-        ...(variant.accountRef != null ? { accountRef: variant.accountRef } : {}),
+        ...(!usesLocalAgyLogin && variant.accountRef != null ? { accountRef: variant.accountRef } : {}),
         ...(variant.configurationSource ? { configurationSource: variant.configurationSource } : {}),
         ...(variant.agentProvider !== undefined ? { agentProvider: variant.agentProvider } : {}),
-        ...(variant.accountBindingMode ? { accountBindingMode: variant.accountBindingMode } : {}),
+        ...(!usesLocalAgyLogin && variant.accountBindingMode ? { accountBindingMode: variant.accountBindingMode } : {}),
         clientId: variant.clientId as ClientId, // #252: Zod now accepts any string; downstream switch/case has default branches
         carrier: resolveCatCarrier(variant as CarrierCompatInput),
         defaultModel: variant.defaultModel,
