@@ -97,12 +97,11 @@ function readLineStartHandles(rawLine: string, entries: readonly MentionHandle[]
 }
 
 function endsOnBoundary(segment: string, entry: MentionHandle, openMarker = ''): boolean {
-  const end = entry.pattern.length;
-  if (entry.stableIdFallback && isMentionPathSuffix(segment, end)) return false;
-  let afterIdx = end;
-  if (openMarker && segment.startsWith(openMarker, end)) {
-    afterIdx = end + openMarker.length;
+  let afterIdx = entry.pattern.length;
+  if (openMarker && segment.startsWith(openMarker, afterIdx)) {
+    afterIdx += openMarker.length;
   }
+  if (entry.stableIdFallback && isMentionPathSuffix(segment, afterIdx)) return false;
   const charAfter = segment[afterIdx];
   return !charAfter || TOKEN_BOUNDARY_RE.test(charAfter) || !HANDLE_CONTINUATION_RE.test(charAfter);
 }

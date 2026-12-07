@@ -79,4 +79,14 @@ describe('findLineStartMentions', () => {
     expect(findLineStartMentions('@opus_extra look', handles)).toEqual([]);
     expect(findLineStartMentions('foo@opus.com', handles)).toEqual([]);
   });
+
+  it('checks path suffixes after closing emphasis markers for stable-ID fallback handles', () => {
+    const fallbackHandles = buildCatMentionHandles([{ id: 'pkg-scope', mentionPatterns: ['@别名'] }], []);
+    expect(findLineStartMentions('**@pkg-scope**/docs', fallbackHandles)).toEqual([]);
+    expect(findLineStartMentions('*@pkg-scope*/docs/readme.md', fallbackHandles)).toEqual([]);
+    expect(findLineStartMentions('_@pkg-scope_/docs', fallbackHandles)).toEqual([]);
+    expect(findLineStartMentions('__@pkg-scope__\\docs', fallbackHandles)).toEqual([]);
+    expect(findLineStartMentions('**@pkg-scope** 请看', fallbackHandles)).toEqual(['pkg-scope']);
+    expect(findLineStartMentions('**@pkg-scope**/@别名', fallbackHandles)).toEqual(['pkg-scope']);
+  });
 });
