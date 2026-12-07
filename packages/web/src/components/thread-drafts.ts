@@ -123,7 +123,11 @@ export let threadReplyDrafts = hydrateReplyDrafts();
 export let threadContextAttachmentDrafts = hydrateContextAttachmentDrafts();
 
 apiSessionIdentity.subscribe(() => {
-  flushTextDrafts();
+  try {
+    flushTextDrafts();
+  } catch {
+    // The old draft's storage failure cannot interrupt the owner switch.
+  }
   if (owner) imagesByOwner.set(owner, threadImageDrafts);
   owner = apiSessionIdentity.getSnapshot().ownerUserId;
   threadDrafts = hydrateTextDrafts();

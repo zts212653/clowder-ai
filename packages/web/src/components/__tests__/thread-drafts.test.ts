@@ -139,6 +139,41 @@ it('keeps draft text, attachments and replies separate on account switches and r
   expect(drafts.threadImageDrafts.get('thread-a')).toEqual([file]);
 });
 
+it('switches all draft maps and notifies later subscribers when the old text cannot be persisted', async () => {
+  const drafts = await load();
+  const { apiSessionIdentity, observeApiSessionOwner } = await import('@/utils/api-session-identity');
+  const threadId = 'default';
+  localStorage.setItem('cat-cafe:thread-drafts:second', JSON.stringify([[threadId, 'new owner text']]));
+  drafts.syncDraftToStorage(threadId, 'old owner pending text');
+  drafts.syncReplyDraftToStorage(threadId, { id: 'old', content: 'old reply', senderCatId: null, threadId });
+  drafts.syncContextAttachmentDraftToStorage(threadId, [quote]);
+  drafts.threadImageDrafts.set(threadId, [new File(['old'], 'old.txt')]);
+  const identityChanged = vi.fn();
+  const draftChanged = vi.fn();
+  const contextChanged = vi.fn();
+  apiSessionIdentity.subscribe(identityChanged);
+  drafts.subscribeThreadDrafts(draftChanged);
+  drafts.subscribeContextAttachmentDrafts(contextChanged);
+  const saved = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+  });
+
+  expect(() => observeApiSessionOwner('second')).not.toThrow();
+
+  expect(drafts.getThreadDraft(threadId)).toBe('new owner text');
+  expect(drafts.threadReplyDrafts.has(threadId)).toBe(false);
+  expect(drafts.threadImageDrafts.has(threadId)).toBe(false);
+  expect(drafts.getContextAttachmentDraft(threadId)).toEqual([]);
+  expect(identityChanged).toHaveBeenCalledOnce();
+  expect(draftChanged).toHaveBeenCalledOnce();
+  expect(contextChanged).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(saved).toHaveBeenCalledExactlyOnceWith(
+    'cat-cafe:thread-drafts:test-owner',
+    JSON.stringify([[threadId, 'old owner pending text']]),
+  );
+});
+
 it('offers legacy records for explicit recovery while keeping the account maps and old keys untouched', async () => {
   const threadId = 'thread-a';
   const reply = { id: 'm-1', content: 'parent', senderCatId: null, threadId };
