@@ -73,6 +73,30 @@ export function assertAgyAcpWorkspaceAdmission(input: {
   }
 }
 
+function compileAgyAcpRoleInstructions(
+  catId: string,
+  options: AgentServiceOptions | undefined,
+  compile = compileL0ViaSubprocess,
+) {
+  return compile({
+    frozenInput: options?.frozenL0Input,
+    requireFrozenInput: true,
+    catId,
+    userId: options?.callbackEnv?.CAT_CAFE_USER_ID ?? options?.auditContext?.userId,
+    projection: 'owner',
+  });
+}
+
+export function agyAcpMemberPreparation(catId: string) {
+  return {
+    async resolveInstructions(options: AgentServiceOptions) {
+      return options.registeredAcpLaunch?.agyProfile
+        ? compileAgyAcpRoleInstructions(catId, options)
+        : (options.systemPrompt ?? '');
+    },
+  };
+}
+
 /** Provider-specific session inputs; SessionChain remains the sole durable binding owner. */
 export async function prepareAgyAcpSession(input: {
   config: AgyAcpConfig;
@@ -99,13 +123,7 @@ export async function prepareAgyAcpSession(input: {
   const home = realpathSync(profileHome);
   const agentName = `cat-cafe-${input.catId}`;
   assertAgyAcpWorkspaceAdmission({ profile, workspaceRoot, profileHome: home, agentName, readOnly });
-  const body = await l0CompilerFn({
-    frozenInput: options?.frozenL0Input,
-    requireFrozenInput: true,
-    catId: input.catId,
-    userId: options?.callbackEnv?.CAT_CAFE_USER_ID ?? options?.auditContext?.userId,
-    projection: 'owner',
-  });
+  const body = await compileAgyAcpRoleInstructions(input.catId, options, l0CompilerFn);
   if (!body.trim()) throw new Error('AGY ACP canonical L0 is empty');
   const binding: Omit<NativeSessionBinding, 'cliSessionId'> = {
     v: 1,

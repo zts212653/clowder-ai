@@ -1,5 +1,6 @@
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
+import { agyAcpMemberPreparation } from './domains/cats/services/agents/providers/acp/agy/agy-acp-session.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { createRefreshingAcpSessionProvider } from './domains/cats/services/agents/session-contract/acp-session-provider.js';
 import {
@@ -35,6 +36,7 @@ import {
   isCodexAppServerHistoryImport,
 } from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
 import {
+  agyAdapterRef,
   codexAdapter,
   kimiAdapter,
   matchesRuntimeOfficialAgentProvider,
@@ -2415,6 +2417,11 @@ async function initializeApi(
                     config.carrier !== 'acp' &&
                     sessionImplementationKey(sessionRef) === sessionImplementationKey(kimiAdapter)
                       ? kimiNativeMemberPreparation(catId)
+                      : {}),
+                    ...(config.clientId === 'google' &&
+                    config.carrier === 'acp' &&
+                    sessionImplementationKey(sessionRef) === agyAdapterRef
+                      ? agyAcpMemberPreparation(catId)
                       : {}),
                     ...(config.clientId === 'anthropic' &&
                     config.carrier === 'sdk' &&
