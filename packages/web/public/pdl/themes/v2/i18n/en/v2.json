@@ -127,15 +127,7 @@
     "c1": "Companion",
     "c2": "Notifications & push",
     "c3": "Operations",
-    "c4": "Companion",
-    "e0": "Requirements",
-    "e1": "Governance health",
-    "e2": "Features",
-    "e3": "Dispatch progress",
-    "e4": "Risk alerts",
-    "e5": "Clarifications",
-    "e6": "Slices",
-    "e7": "Experience reflux"
+    "c4": "Companion"
   },
   "v2f": {
     "pluginManagedHint": "To enable or disable this tool, go to plugin integrations.",
@@ -186,25 +178,7 @@
       "w285": "Labels",
       "w286": "Add tag",
       "w292": "Delete",
-      "w306": "Intent Cards",
-      "w307": "untriaged",
-      "w310": "Intent Card",
-      "w311": "Source",
-      "w312": "Triage",
-      "w314": "Cards",
-      "w315": "Build Now",
-      "w316": "Unresolved",
-      "w318": "Triage Distribution",
-      "w319": "Source Tag Distribution",
-      "w323": "blocked",
-      "w324": "Risk alerts",
-      "w326": "Clarifications",
-      "w328": "Slices",
-      "w329": "Add Slice",
-      "w331": "Experience reflux",
-      "w332": "Capture Insight",
       "w333": "HEX",
-      "w335": "Size Band",
       "w339": "Claude",
       "w340": "Codex",
       "w341": "OpenClaw",
@@ -357,8 +331,6 @@
       "w135": "Approved",
       "w136": "Task progress",
       "w137": "Import backlog",
-      "w138": "Stage 0: Frame — six framing questions",
-      "w139": "Requirements audit",
       "w141": "Last",
       "w142": "Recall statistics",
       "w143": "Cat initiated searches",
@@ -511,18 +483,7 @@
       "w303": "Disable all",
       "w304": "documents, added",
       "w305": "documents, deduplicated",
-      "w308": "+ New intent card",
-      "w309": "Client's original words",
-      "w313": "Not evaluated",
-      "w317": "Confirmation needed",
-      "w320": "Document coverage",
-      "w321": "Stale; needs confirmation",
-      "w322": "No features",
-      "w325": "Runtime risk detection",
-      "w327": "Answer / reject",
       "w330": "Edit",
-      "w334": "Triage evaluation",
-      "w336": "Save evaluation",
       "w337": "Disable",
       "w338": "Search capabilities...",
       "w343": "Trust:",
@@ -1265,17 +1226,6 @@
       "conclude": "Generate verdict"
     },
     "terms": {
-      "w001": "Actor",
-      "w002": "Context",
-      "w003": "Goal",
-      "w004": "Object State",
-      "w005": "Success Signal",
-      "w006": "Non-goal",
-      "w007": "Build Now",
-      "w008": "Clarify First",
-      "w009": "Validate First",
-      "w010": "Challenge",
-      "w011": "Later",
       "w012": "Custom Terms",
       "w013": "Dictionary",
       "w014": "Language",
@@ -1343,9 +1293,6 @@
       "loading": "Loading...",
       "untitled": "Untitled conversation",
       "restore": "Restore"
-    },
-    "mission": {
-      "importProject": "+ Import project"
     }
   },
   "v2h": {
@@ -1379,10 +1326,6 @@
     },
     "dialog": {
       "processing": "Processing…",
-      "importing": "Importing...",
-      "importTitle": "Import project",
-      "importNamePlaceholder": "e.g. studio-flow",
-      "importPathPlaceholder": "/home/user/projects/studio-flow",
       "forceTitle": "Force-reset this conversation?",
       "forceDoes": "What it does: ",
       "forceDoesText": "Cancel all cats running in this conversation and clear the stuck reply state.",
@@ -2946,8 +2889,7 @@
     "detail": {
       "keepCurrent": "Keep current state",
       "changeHistory": "Change history",
-      "versionSource": "Version source",
-      "goal": "Goal"
+      "versionSource": "Version source"
     },
     "load": {
       "loading": "Loading capability evolution records…",
@@ -3410,8 +3352,7 @@
     "openThread": "Open conversation",
     "sync": "Sync",
     "closed": "Off",
-    "resolved": "Resolved",
-    "evidence": "Evidence"
+    "resolved": "Resolved"
   },
   "player": {
     "pause": "Paused",
@@ -4190,37 +4131,6 @@
     },
     "port": "Port",
     "overwrite": "Overwrite anyway",
-    "actor": "Actor",
-    "contextTrigger": "Context and trigger",
-    "objectState": "Object and state",
-    "successSignal": "Success signal",
-    "sourceDetail": "Source details",
-    "decisionOwner": "Decision owner",
-    "confidence": "Confidence",
-    "originalText": "Original requirement",
-    "triage": "Triage",
-    "clarity": "Clarity",
-    "necessity": "Necessity",
-    "coupling": "Coupling",
-    "sizeBand": "Size",
-    "category": "Category",
-    "methodology": "Methodology",
-    "risk_pattern": "Risk pattern",
-    "resolution_strategy": "Resolution strategy",
-    "insight": "Lesson",
-    "clarification": "Clarification",
-    "answer": "Answer",
-    "escalate": "Escalate",
-    "editSlice": "Update slice",
-    "newSlice": "New slice",
-    "workflow": "Workflow",
-    "verifiableOutcome": "Verifiable outcome",
-    "cardIds": "Requirement cards",
-    "sliceType": "Slice type",
-    "learning": "Exploration",
-    "value": "Value",
-    "hardening": "Hardening",
-    "delivered": "Delivered",
     "depth": "Depth",
     "raw": "Original text",
     "limit": "Limit"
@@ -4730,11 +4640,7 @@
   },
   "hub": {
     "importProject": {
-      "description": "Description",
-      "placeholder": "Project name",
-      "projectPath": "Project path",
-      "backlogPath": "Backlog path",
-      "descriptionPlaceholder": "Brief description"
+      "description": "Description"
     },
     "detail": {
       "reason": "Reason: ",
@@ -4773,17 +4679,6 @@
       "value": "Opus @opus",
       "ok": "Submit suggestion"
     },
-    "requirement": {
-      "title": "Requirements audit · Six questions",
-      "audience": "Who is it for?",
-      "problem": "What problem does it solve?",
-      "currentApproach": "How is it done now?",
-      "urgency": "Why now?",
-      "successCriteria": "What counts as success?",
-      "exclusions": "What is out of scope?"
-    },
-    "newIntent": "New requirement card",
-    "recordLesson": "Record a lesson",
     "importBacklogDialog": {
       "title": "Import active features from documents?",
       "text": "Read docs/ROADMAP.md and docs/features/ and add unregistered active features to the backlog. Existing entries are not duplicated."

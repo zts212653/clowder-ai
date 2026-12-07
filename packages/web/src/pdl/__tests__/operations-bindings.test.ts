@@ -7,7 +7,6 @@ import {
   refreshActiveExecutionProjection,
 } from '@/hooks/useActiveExecutionProjection';
 import { useActiveExecutionStore } from '@/stores/activeExecutionStore';
-import { useMissionControlStore } from '@/stores/missionControlStore';
 import { apiFetch } from '@/utils/api-client';
 import { useBoardBindings } from '../useBoardBindings';
 import { useEvaluationBindings } from '../useEvaluationBindings';
@@ -43,7 +42,6 @@ beforeEach(() => {
   rejectWrite = false;
   managedExitCode = undefined;
   writes = [];
-  useMissionControlStore.getState().setItems([]);
   useActiveExecutionStore.setState({ hydration: 'ready', unavailableProjectPaths: [], waits: [] });
   backlog = [
     {
@@ -116,7 +114,6 @@ beforeEach(() => {
         backlog = [{ ...backlog[0], status: 'dispatched', dispatchedThreadId: 'dispatched-owner' }];
       return response({ ok: true });
     }
-    if (url.pathname === '/api/external-projects') return response({ projects: [] });
     if (url.pathname === '/api/runtime-deployment/waits')
       return response({
         scope: 'all',

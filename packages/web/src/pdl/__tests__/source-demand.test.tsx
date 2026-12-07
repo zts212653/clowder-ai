@@ -291,7 +291,6 @@ it('keeps unopened owners idle through boot and a conversation switch, then read
   );
   vi.mocked(apiFetch).mockImplementation(async (path) => {
     const url = new URL(String(path), 'https://api.test');
-    if (url.pathname === '/api/external-projects') return Response.json({ projects: [] });
     if (url.pathname === '/api/backlog/items') return Response.json({ items });
     if (url.pathname === '/api/backlog/feature-doc-detail')
       return Response.json({ featureId: url.searchParams.get('featureId'), phases: [], dependencies: [] });
@@ -346,23 +345,19 @@ it('keeps unopened owners idle through boot and a conversation switch, then read
   await act(commit);
   await waitFor(() => expect((binding.data.board as { read: { load: string } }).read.load).toBe(''));
   const calls = vi.mocked(apiFetch).mock.calls.map(([path]) => String(path));
-  expect(calls).toHaveLength(2);
-  expect([...new Set(calls.map((path) => new URL(path, 'https://api.test').pathname))].sort()).toEqual([
-    '/api/backlog/items',
-    '/api/external-projects',
-  ]);
+  expect(calls.map((path) => new URL(path, 'https://api.test').pathname)).toEqual(['/api/backlog/items']);
   window.clowderChat = {} as unknown as typeof window.clowderChat;
   needed = new Set(['project.board.items', 'project.board.docs.F001.value']);
   await act(commit);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
-  expect(vi.mocked(apiFetch).mock.calls[2][0]).toBe('/api/backlog/feature-doc-detail?featureId=F001');
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(apiFetch).mock.calls[1][0]).toBe('/api/backlog/feature-doc-detail?featureId=F001');
   await act(commit);
-  expect(apiFetch).toHaveBeenCalledTimes(3);
+  expect(apiFetch).toHaveBeenCalledTimes(2);
   needed = new Set();
   await act(commit);
   needed = new Set(['project.board.items']);
   await act(commit);
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(5));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
   needed = new Set(['project.workbench.tasks']);
   vi.mocked(apiFetch).mockClear();
   await act(commit);
