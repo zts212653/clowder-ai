@@ -310,6 +310,30 @@ function bindMembers() {
     return chatAction('memberAvailable', { id: data.id, v: String(next) }).then(read);
   };
 
+  function usesAgyNative(f) {
+    return f.clientId === 'google' && f.carrier !== 'acp' && f.agyNativeEnabled;
+  }
+  function eligibleAgyAccount(a) {
+    return a.clientId === 'google' && a.authType === 'oauth' && !Object.keys(a.envVars || {}).length;
+  }
+  function setAgyLogin(state, mode) {
+    const f = state.form;
+    const agy = usesAgyNative(f);
+    if (mode === 'local') {
+      if (f.agyLoginMode === 'isolated' && f.accountRef) state.agyIsolatedAccount = f.accountRef;
+      f.accountRef = '';
+      f.configurationSource = 'native_tool';
+    } else {
+      const eligible = meta.accounts.filter((a) => eligibleAgyAccount(a) && (agy || !a.agy));
+      f.configurationSource = 'managed_account';
+      f.accountRef =
+        [state.agyIsolatedAccount, f.accountRef, 'gemini'].find((ref) => eligible.some((a) => a.id === ref)) ??
+        eligible[0]?.id ??
+        '';
+    }
+    // ACP keeps the Native login choice while using its own account binding.
+    if (agy) f.agyLoginMode = mode;
+  }
   function canFollowAccount(f) {
     return (
       ['openai', 'anthropic'].includes(f.clientId) &&
@@ -704,7 +728,7 @@ function bindMembers() {
     agyPerm: 'agyAutoApprove',
     agyProfile: 'agyProfileId',
     agyRoot: 'agyHomeRoot',
-    agyDirs: 'agyTrustedWorkspaces',
+    agyLogin: 'agyLoginMode',
     ctxWin: 'contextWindow',
     vLang: 'voiceLangCode',
     vVoice: 'voiceVoice',
@@ -849,7 +873,23 @@ function bindMembers() {
         ctxMax: state.strategy.maxCompressions,
       });
     Object.assign(d, { cxSandbox: state.shared.sandboxMode, cxApproval: state.shared.approvalPolicy });
+    const agy = usesAgyNative(f);
+    if (agy) d.agyLogin = f.agyLoginMode ?? 'isolated';
+    const agyLocal = d.agyLogin === 'local' && agy;
+    const accounts = meta.accounts
+      .filter(function (a) {
+        return client && client.accounts.includes(a.id) && (!agy || eligibleAgyAccount(a));
+      })
+      .map(function (a) {
+        return {
+          id: a.id,
+          name: a.displayName,
+          kind: a.builtin ? 'builtin' : a.authType === 'api_key' ? 'key' : a.authType,
+          blocked: !!a.agy && (!agy || !['ready', 'refreshable'].includes(a.agyLoginStatus)),
+        };
+      });
     const active = {
+      account: !isDsh && !agyLocal,
       provider: f.clientId === 'opencode',
       acpCmd: f.carrier === 'acp',
       acpArgs: f.carrier === 'acp',
@@ -859,10 +899,10 @@ function bindMembers() {
       cxSandbox: f.clientId === 'openai',
       cxApproval: f.clientId === 'openai',
       agyOn: f.clientId === 'google' && f.carrier !== 'acp',
-      agyPerm: f.clientId === 'google' && f.carrier !== 'acp',
-      agyProfile: f.clientId === 'google' && f.carrier !== 'acp',
-      agyRoot: f.clientId === 'google' && f.carrier !== 'acp',
-      agyDirs: f.clientId === 'google' && f.carrier !== 'acp',
+      agyPerm: agy,
+      agyLogin: agy,
+      agyProfile: agy && !agyLocal,
+      agyRoot: agy && !agyLocal,
     };
     const n =
       Object.keys(f).filter(function (key) {
@@ -931,21 +971,7 @@ function bindMembers() {
         return { value: c[0], name: c[0], type: 'name', why: '' };
       }),
       acp: f.carrier === 'acp',
-      accounts: meta.accounts
-        .filter(function (a) {
-          return client && client.accounts.includes(a.id);
-        })
-        .map(function (a) {
-          return {
-            id: a.id,
-            name: a.displayName,
-            kind: a.builtin ? 'builtin' : a.authType === 'api_key' ? 'key' : a.authType,
-            blocked:
-              !!a.agy &&
-              (!(f.clientId === 'google' && f.agyNativeEnabled) ||
-                !['ready', 'refreshable'].includes(a.agyLoginStatus)),
-          };
-        }),
+      accounts,
       preferences: preferences,
       // `d.model` stays the exact value a save writes; this is what the control shows the person.
       modelDisplay: cloud ? cat && cat.defaultModel : preferences.modelLabel,
@@ -957,7 +983,8 @@ function bindMembers() {
       follow: canFollowAccount(f) && f.accountBindingMode === 'follow',
       overrideAccount: canFollowAccount(f) && f.accountBindingMode === 'override',
       required: { provider: f.clientId === 'opencode' },
-      noAccount: !isDsh && !meta.accounts.length,
+      noAccount: active.account && (agy ? accounts.every((a) => a.blocked) : !meta.accounts.length),
+      allowNativeAccount: !agy,
       active: active,
       fromPlugin: f.acpAgentProvider,
       model: { provider: providerVM(), plugin: null },
@@ -1071,6 +1098,7 @@ function bindMembers() {
     }
     if (key === 'clientId') {
       const f = state.form;
+      if (usesAgyNative(f) && f.accountRef) state.agyIsolatedAccount = f.accountRef;
       const fromDsh = isDshDraft(state);
       if (e.target.value === 'dsh') {
         if (fromDsh) return;
@@ -1117,6 +1145,7 @@ function bindMembers() {
     if (strategy[key]) state.strategy[strategy[key]] = e.target.value;
     else if (key === 'cxSandbox' || key === 'cxApproval')
       state.shared[key === 'cxSandbox' ? 'sandboxMode' : 'approvalPolicy'] = e.target.value;
+    else if (key === 'agyLoginMode') setAgyLogin(state, e.target.value);
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
     else if (key === 'executionApproval') {
       state.form.executionApproval = e.target.value || undefined;
@@ -1132,8 +1161,11 @@ function bindMembers() {
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
+      if (usesAgyNative(state.form)) state.agyIsolatedAccount = state.form.accountRef;
       if (canFollowAccount(state.form)) state.form.accountBindingMode = 'override';
-    } else if (key === 'accountRef') state.form.configurationSource = 'native_tool'; // the client's own login and configuration
+    } else if (key === 'accountRef' && !usesAgyNative(state.form)) {
+      state.form.configurationSource = 'native_tool';
+    }
     if (key === 'clientId') {
       const client = meta.clients.find(function (row) {
         return row.id === state.form.clientId;
@@ -1148,12 +1180,30 @@ function bindMembers() {
       // A missing reference lets an eligible native role use its default plugin; null is an explicit opt-out.
       if (saved) Object.assign(f, saved);
       else f.acpAgentProvider = f.carrier === 'acp' ? null : undefined;
+      if (usesAgyNative(f)) setAgyLogin(state, f.agyLoginMode ?? 'isolated');
+      else if (f.clientId === 'google' && f.carrier === 'acp' && f.agyLoginMode === 'local')
+        setAgyLogin(state, 'isolated');
     }
     if (!canFollowAccount(state.form)) delete state.form.accountBindingMode;
     render(true);
   }
   SET_AFTER['ss.draft.{k}'] = function (v, d) {
-    draft().form[memberFields[d.k]] = v;
+    const state = draft();
+    const f = state.form;
+    const wasAgyNative = f.agyNativeEnabled;
+    f[memberFields[d.k]] = v;
+    if (d.k !== 'agyOn') return;
+    const { accountRef, configurationSource, agyLoginMode } = f;
+    if (v) {
+      if (!wasAgyNative) state.agyPlainConnection = { accountRef, configurationSource, agyLoginMode };
+      const hasOAuth = meta.accounts.some((a) => a.id === accountRef && eligibleAgyAccount(a));
+      setAgyLogin(state, agyLoginMode ?? (hasOAuth ? 'isolated' : 'local'));
+    } else if (state.agyPlainConnection) {
+      Object.assign(f, state.agyPlainConnection);
+      delete state.agyPlainConnection;
+    } else if (agyLoginMode === 'local') {
+      setAgyLogin(state, 'isolated');
+    }
   };
   INPUTS.md = change;
   CHANGES.md = change;
@@ -1199,6 +1249,8 @@ function bindMembers() {
       state.form.acpAgentProvider = runtime.id;
     } else {
       Object.assign(state.form, pdlClone(runtime.form));
+      delete state.agyIsolatedAccount;
+      delete state.agyPlainConnection;
       delete state.form.accountBindingMode;
     }
     commitModel(state.form);
@@ -1517,6 +1569,7 @@ function bindMembers() {
     const state = draft();
     try {
       state.form = await act('memberTemplate', { id: data.id, value: JSON.stringify(state.form) });
+      delete state.agyPlainConnection;
       tpl = data.id;
       render(true);
     } catch (error) {
@@ -1779,9 +1832,20 @@ function bindMembers() {
         }),
     );
   };
+  function canCreateNativePartner(partner) {
+    return partner.selected && partner.selectable && !partner.existingId && !partner.identityConflict;
+  }
+  function missingAgyModel(partner) {
+    return (
+      partner.runtime.agyCarrier === 'native' &&
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(partner.form.defaultModel.trim())
+    );
+  }
   VM.nativeSetup = function () {
     const g = S.nativeSetup;
     if (!g) return null;
+    const selected = g.partners.filter(canCreateNativePartner);
+    const modelRequired = selected.some(missingAgyModel);
     return {
       items: g.partners.map(function (p) {
         return {
@@ -1798,6 +1862,7 @@ function bindMembers() {
             effort: 'probe-' + p.id + '-effort',
           },
           adjusting: !!p.adjusting,
+          explicitModel: p.runtime.agyCarrier === 'native',
           get preferences() {
             return memberPreferences(p.form, runtimeCatalogState(p.form, '', p.runtime), p.runtime.acpMaxDefault);
           },
@@ -1812,11 +1877,8 @@ function bindMembers() {
                 : 'unavailable',
         };
       }),
-      createDisabled:
-        g.busy ||
-        !g.partners.some(function (p) {
-          return p.selected && p.selectable && !p.existingId && !p.identityConflict;
-        }),
+      createDisabled: g.busy || !selected.length || modelRequired,
+      modelRequired: modelRequired,
       hasMembers: cats().length > 0,
       submitError: g.submitError,
       failedPartner: g.failedPartner,
@@ -1829,6 +1891,7 @@ function bindMembers() {
       return row.id === data.id;
     });
     partner.selected = !partner.selected;
+    if (partner.selected && missingAgyModel(partner)) partner.adjusting = true;
     render(true);
   };
   A.nativeAdjust = function (d) {
@@ -1856,17 +1919,18 @@ function bindMembers() {
     render(true);
     let selected;
     try {
-      for (const partner of setup.partners.filter(function (row) {
-        return row.selected && row.selectable && !row.existingId && !row.identityConflict;
-      })) {
+      const partners = setup.partners.filter(canCreateNativePartner);
+      for (const partner of partners) {
         selected = partner;
         const preference = memberPreferences(
           partner.form,
           runtimeCatalogState(partner.form, '', partner.runtime),
           partner.runtime.acpMaxDefault,
         );
-        if ((partner.runtime.agyCarrier === 'native' && !partner.form.defaultModel.trim()) || preference.invalidEffort)
-          throw new Error('runtime_preference_required');
+        if (missingAgyModel(partner) || preference.invalidEffort) throw new Error('runtime_preference_required');
+      }
+      for (const partner of partners) {
+        selected = partner;
         if (partner.runtime.dshDesktop && !partner.creationForm)
           partner.creationForm = await act('nativePrepare', { value: JSON.stringify(partner) });
         const cat = await act('nativeCreate', { journeyId: setup.journeyId, value: JSON.stringify(partner) });
@@ -1875,7 +1939,7 @@ function bindMembers() {
       await read();
     } catch (error) {
       setup.submitError = error.message;
-      setup.failedPartner = { name: selected.form.displayName, client: selected.runtime.label };
+      setup.failedPartner = selected ? { name: selected.form.displayName, client: selected.runtime.label } : null;
     } finally {
       setup.busy = false;
       render(true);

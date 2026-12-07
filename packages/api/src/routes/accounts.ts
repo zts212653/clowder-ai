@@ -31,7 +31,7 @@ import { registerCodexQuotaRoutes } from './accounts-codex-quota.js';
 import { type KimiAccountQuotaSampler, registerKimiQuotaRoutes } from './accounts-kimi-quota.js';
 import { inspectNativeAccountDefaults } from './accounts-native-view.js';
 import { resolveAccountProjectRoot } from './accounts-project-root.js';
-import { createBodySchema, deleteBodySchema, projectQuerySchema, updateBodySchema } from './accounts-schemas.js';
+import { createBodySchema, deleteBodySchema, listAccountsQuerySchema, updateBodySchema } from './accounts-schemas.js';
 import { accountToViewAsync, deriveAccountId } from './accounts-view.js';
 
 function resolveGlobalConfigRoot(projectRoot?: string): string {
@@ -91,7 +91,7 @@ export const accountsRoutes: FastifyPluginAsync<{
       return { error: 'Identity required (session cookie or X-Cat-Cafe-User header)' };
     }
 
-    const parsed = projectQuerySchema.safeParse(request.query);
+    const parsed = listAccountsQuerySchema.safeParse(request.query);
     if (!parsed.success) {
       reply.status(400);
       return { error: 'Invalid query', details: parsed.error.issues };
@@ -115,7 +115,7 @@ export const accountsRoutes: FastifyPluginAsync<{
             viewOptions,
           ),
       );
-      const nativeDefaults = inspectNativeAccountDefaults(projectRoot);
+      const nativeDefaults = inspectNativeAccountDefaults(projectRoot, parsed.data.includeAgyNativeDefault === '1');
       for (const [id, account] of nativeDefaults.defaults) {
         if (!snapshot.entries[id] && !snapshot.unavailableAccounts.some((row) => row.accountRef === id))
           viewTasks.push(accountToViewAsync(id, account, false, projectRoot, true, viewOptions));

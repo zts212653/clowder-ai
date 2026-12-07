@@ -251,6 +251,30 @@ async function recoveryFixture(t, { withTarget = true, withSource = true } = {})
   return { store, session, binding, source, destination, request, otherWorkspace, database: db };
 }
 
+test('AGY ACP cannot publish a legacy snapshot without both workspace approvals', async (t) => {
+  const { store, binding, request, destination } = await recoveryFixture(t, { withTarget: false });
+  const workspaceRoot = join(request.workspaceRoot, 'child');
+  mkdirSync(workspaceRoot);
+  for (const approved of [request.workspaceRoot, workspaceRoot]) {
+    await assert.rejects(
+      agyRecovery.prepareAgyAcpResume(
+        { store, legacyDataRoot: request.legacyDataRoot },
+        { ...request, workspaceRoot, expectedBinding: binding },
+        {
+          enabled: true,
+          carrier: 'acp',
+          model: binding.model,
+          profileId: request.memberId,
+          autoApprove: false,
+          trustedWorkspaces: [approved],
+        },
+      ),
+      /workspace requires operator admission/,
+    );
+    assert.equal(existsSync(destination), false);
+  }
+});
+
 test('AGY ACP derives its legacy root only from matching managed Desktop paths', (t) => {
   const { input } = fixture(t);
   const home = dirname(input.profileHome);

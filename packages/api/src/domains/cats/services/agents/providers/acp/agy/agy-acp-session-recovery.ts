@@ -53,6 +53,22 @@ async function readSavedSession(store: AgyAcpRecoveryContext['store'], input: Re
   return session;
 }
 
+function assertLegacyWorkspaceApprovals(profile: AgyProfileConfig, current: string, prior: string): void {
+  if (profile.autoApprove) return;
+  const approved = new Set(
+    (profile.trustedWorkspaces ?? []).flatMap((path) => {
+      if (!isAbsolute(path)) return [];
+      try {
+        return [realpathSync(path)];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  if (!approved.has(current) || !approved.has(realpathSync(prior)))
+    throw new Error('AGY ACP workspace requires operator admission');
+}
+
 /** The existing profile takes priority once its bound contents are verified. */
 export async function prepareAgyAcpResume(
   { legacyDataRoot, store }: AgyAcpRecoveryContext,
@@ -70,17 +86,11 @@ export async function prepareAgyAcpResume(
     const profileHome = realpathSync(input.profileHome);
     const priorWorkspaceRoot = input.expectedBinding.workspaceRoot;
     assertAgyAcpWorkspaceAdmission({ profile, workspaceRoot, profileHome, agentName: `cat-cafe-${input.memberId}` });
-    if (
-      !canResumeAgyWorkspaceScope({
-        priorWorkspaceRoot,
-        nextWorkspaceRoot: workspaceRoot,
-        profileHome,
-        autoApprove: profile.autoApprove === true,
-        trustedWorkspaces: profile.trustedWorkspaces,
-      })
-    ) {
+    if (!canResumeAgyWorkspaceScope({ priorWorkspaceRoot, nextWorkspaceRoot: workspaceRoot, profileHome })) {
       throw new AcpSessionBindingError('AGY ACP session crosses an unrelated workspace boundary');
     }
+    // Importing a legacy database still requires its original workspace approvals.
+    assertLegacyWorkspaceApprovals(profile, workspaceRoot, priorWorkspaceRoot);
     // The snapshot proves its original workspace even when the invocation is scoped to a trusted child.
     await restoreAgyAcpSessionSnapshot(store, { ...input, workspaceRoot: priorWorkspaceRoot, legacyDataRoot }, signal);
     return;

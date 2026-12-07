@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative } from 'node:path';
 import type { AgyProfileConfig, NativeSessionBinding } from '@cat-cafe/shared';
+import { isUnderAllowedRoot } from '../../../../../../../utils/project-path.js';
 import type { AgentServiceOptions } from '../../../../types.js';
 import { preflightAgyNativeWorkspace } from '../../agy-native/agy-native-policy.js';
 import { assertSafeAgyAccountEnv } from '../../agy-native/launch/agy-native-launch-env.js';
 import {
   canResumeAgyWorkspaceScope,
+  containsDirectoryPath,
   matchesCatAgyAgentName,
 } from '../../agy-native/launch/agy-session-compatibility.js';
 import { compileL0ViaSubprocess } from '../../l0-compiler.js';
@@ -38,11 +39,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function contains(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return !rel || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
 /** Workspace admission shared by ordinary setup and legacy snapshot publication. */
 export function assertAgyAcpWorkspaceAdmission(input: {
   profile: AgyProfileConfig;
@@ -52,25 +48,14 @@ export function assertAgyAcpWorkspaceAdmission(input: {
   readOnly?: boolean;
 }): void {
   const { profile, workspaceRoot, profileHome: home, agentName, readOnly } = input;
-  if (contains(home, workspaceRoot) || contains(workspaceRoot, home))
+  if (!isUnderAllowedRoot(workspaceRoot)) throw new Error('AGY ACP workspace is outside the Host allowed roots');
+  if (containsDirectoryPath(home, workspaceRoot) || containsDirectoryPath(workspaceRoot, home))
     throw new Error('AGY ACP profile overlaps its model-readable workspace');
   const preflight = preflightAgyNativeWorkspace(workspaceRoot, {
     hostAgentName: agentName,
     allowWorkspaceExecutableConfig: !readOnly && profile.allowWorkspaceExecutableConfig === true,
   });
   if (!preflight.ok) throw new Error(`AGY ACP workspace customization refused: ${preflight.path}`);
-  if (
-    !profile.autoApprove &&
-    !profile.trustedWorkspaces?.some((path) => {
-      try {
-        return realpathSync(path) === workspaceRoot;
-      } catch {
-        return false;
-      }
-    })
-  ) {
-    throw new Error('AGY ACP workspace requires operator admission');
-  }
 }
 
 /** Provider-specific session inputs; SessionChain remains the sole durable binding owner. */
@@ -131,8 +116,6 @@ export async function prepareAgyAcpSession(input: {
         priorWorkspaceRoot: previous.workspaceRoot,
         nextWorkspaceRoot: workspaceRoot,
         profileHome: home,
-        autoApprove: profile.autoApprove === true,
-        trustedWorkspaces: profile.trustedWorkspaces,
       });
     if (!compatible) {
       throw new AcpSessionBindingError(

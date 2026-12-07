@@ -1,5 +1,6 @@
+import type { ProfileItem } from '../../hub-accounts.types';
 import { serializeCommandArgs } from '../../hub-cat-editor.acp';
-import { usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
+import { defaultAgyNativeAccountRef, usesAgyAcp, usesAgyNative } from '../../hub-cat-editor.agy';
 import { type HubCatEditorFormState, initialState, splitCommandArgs } from '../../hub-cat-editor.model';
 import { resolveDraftCarrier } from './member-carrier-compat';
 import type { MemberDraft } from './member-editor-state';
@@ -49,10 +50,10 @@ const runtimeFields = [
   'agyNativeEnabled',
   'agyAcpEnabled',
   'agyProfileEnabled',
+  'agyLoginMode',
   'agyAutoApprove',
   'agyProfileId',
   'agyHomeRoot',
-  'agyTrustedWorkspaces',
 ] as const;
 type RuntimeFields = Pick<HubCatEditorFormState, (typeof runtimeFields)[number]>;
 export type RuntimeDrafts = Record<string, RuntimeFields>;
@@ -110,13 +111,14 @@ export function rememberedRuntimes(drafts: RuntimeDrafts = {}): RuntimeChoice[] 
   }));
 }
 
-export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
+export function runtimeDefaults(next: RuntimeChoice, accounts: ProfileItem[] = []): RuntimeFields {
   const defaults = initialState();
+  const agyNative = next.agyCarrier === 'native';
   return {
     ...pickRuntime(defaults),
     clientId: next.clientId,
-    configurationSource: 'native_tool',
-    accountRef: '',
+    configurationSource: next.agyCarrier === 'acp' ? 'managed_account' : 'native_tool',
+    accountRef: next.agyCarrier === 'acp' ? defaultAgyNativeAccountRef(accounts) : '',
     defaultModel: '',
     cliEffort: '',
     cliConfigArgs: [],
@@ -131,7 +133,8 @@ export function runtimeDefaults(next: RuntimeChoice): RuntimeFields {
     acpTransport: next.acp?.transport ?? 'stdio',
     acpMaxLiveProcesses: '',
     acpIdleTtlMinutes: '',
-    agyNativeEnabled: next.agyCarrier === 'native',
+    agyNativeEnabled: agyNative,
+    agyLoginMode: agyNative ? 'local' : undefined,
     agyAcpEnabled: next.agyCarrier === 'acp',
   };
 }

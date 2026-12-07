@@ -149,6 +149,8 @@ export function freezeExecutionAccountBinding(input: {
       (selection.expectedRevision !== undefined && !/^[a-f0-9]{64}$/.test(selection.expectedRevision)))
   )
     throw new Error('invalid execution account selection');
+  if (selection && input.catConfig?.agyProfile?.loginMode === 'local')
+    throw new Error('AGY local login cannot use an execution account override');
   const catConfig = input.catConfig
     ? deepFreeze({
         ...structuredClone(input.catConfig),

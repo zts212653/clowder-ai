@@ -1,9 +1,16 @@
-import { type AccountConfig, builtinAccountIdForClient, type CatConfig, type ClientId } from '@cat-cafe/shared';
+import {
+  type AccountConfig,
+  builtinAccountIdForClient,
+  type CatConfig,
+  type ClientId,
+  type ExecutionAccountSnapshot,
+} from '@cat-cafe/shared';
 import { type RuntimeProviderProfile, resolveBuiltinClientForProvider } from '../../../config/account-resolver.js';
 import { readAccountStoreSnapshot } from '../../../config/account-store-snapshot.js';
 import { resolveBoundAccountRefForCat } from '../../../config/cat-account-binding.js';
 import { freezeExecutionAccountBinding } from '../../cats/services/agents/invocation/execution-account-binding.js';
 import type { AgentService } from '../../cats/services/types.js';
+import { scopedAgyLocalAccount } from './runtime.js';
 import type { MemberResourceDescription, MemberSessionScope, MemberSessionServices } from './types.js';
 
 type Account = MemberResourceDescription['accounts'][number];
@@ -22,6 +29,7 @@ interface Discovery {
   readonly config: CatConfig;
   readonly service: AgentService;
   readonly supported: boolean;
+  readonly localAccount?: ExecutionAccountSnapshot;
   readonly defaultAccountRef: string | null | undefined;
 }
 function unavailable(ref: string, metadata: AccountConfig | undefined, reason: string): Account | undefined {
@@ -59,7 +67,7 @@ function accountOption(
         ? {}
         : { accountSelection: { accountRef: ref, authType: metadata?.authType ?? 'oauth' } }),
     });
-    const account = binding.executionAccount;
+    const account = frame.localAccount ?? binding.executionAccount;
     if (!account || account.accountRef !== ref) throw new Error('member_account_changed');
     frame.service.assertScopedMemberAccount?.(account);
     return {
@@ -68,7 +76,7 @@ function accountOption(
       authType: account.authType,
       accountRevision: account.accountRevision,
       available: true,
-      ...(!binding.resolvedAccount?.syntheticNative
+      ...(!frame.localAccount && !binding.resolvedAccount?.syntheticNative
         ? {
             selection: {
               accountRef: account.accountRef,
@@ -84,6 +92,15 @@ function accountOption(
   }
 }
 async function accountOptions(deps: ResourceServices, frame: Discovery): Promise<readonly Account[]> {
+  if (frame.localAccount) {
+    const { accountRef, authType, displayName } = frame.localAccount;
+    const option = accountOption(deps, frame, accountRef, {
+      clientId: 'google',
+      authType,
+      displayName,
+    });
+    return option ? [option] : [];
+  }
   const family = resolveBuiltinClientForProvider(frame.config.clientId);
   if (!family) {
     if (!frame.supported) return [];
@@ -154,10 +171,12 @@ export function createMemberResourceDescription(
     const carrier =
       contextCarrier === 'acp' ? 'acp' : (service.freshnessCarrierCapability?.().carrier ?? contextCarrier);
     const family = resolveBuiltinClientForProvider(config.clientId);
+    const localAccount = scopedAgyLocalAccount(config, carrier);
     let defaultAccountRef =
+      localAccount?.accountRef ??
       (deps.defaultAccount ?? resolveBoundAccountRefForCat)(deps.projectRoot, catId, config) ??
       (family ? builtinAccountIdForClient(family) : undefined);
-    const accounts = await accountOptions(deps, { catId, config, service, supported, defaultAccountRef });
+    const accounts = await accountOptions(deps, { catId, config, service, supported, defaultAccountRef, localAccount });
     if (!family && !defaultAccountRef) defaultAccountRef = accounts.find((account) => account.available)?.accountRef;
     const memory = (await deps.memory(catId, scope)).map(({ sourceRef, revision, bytes }) => ({
       sourceRef,
