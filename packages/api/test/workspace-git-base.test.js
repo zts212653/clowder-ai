@@ -7,13 +7,14 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { registerWorktrees } from '../dist/domains/workspace/workspace-security.js';
 import { workspaceGitRoutes } from '../dist/routes/workspace-git.js';
+import { asLocalOwner } from './helpers/workspace-owner.js';
 
 for (const branch of ['main', 'master', 'next', 'topic']) {
   test(`health identifies the base for a repository initialized on ${branch}`, async () => {
     const root = mkdtempSync(join(tmpdir(), 'git-health-base-'));
     const git = (...args) =>
       execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    const app = Fastify();
+    const app = asLocalOwner(Fastify());
     try {
       git('init', '-b', branch);
       writeFileSync(join(root, 'note.md'), 'test\n');
