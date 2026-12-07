@@ -34,7 +34,7 @@ import {
 } from './agent-adapter-codex-v2-oauth.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
-import { approvedCodexNativeMcpInventory, projectNodeReplMcp } from './codex-v2-ordinary-approved-inventory.js';
+import { projectNodeReplMcp } from './codex-v2-ordinary-approved-inventory.js';
 import { projectLegacyCodexNodeRepl } from './codex-v2-ordinary-legacy-node-repl.js';
 import { projectCodexV2OrdinaryHttpMcp } from './codex-v2-ordinary-mcp.js';
 
@@ -207,9 +207,10 @@ export async function planOrdinaryCodexProcess(
   const projection = readCodexLaunchProjection(profile.credentialHome, cwd, [], { nativeHome: inherited.HOME });
   if (profile.nativeMcpDefinitionDigest !== projection.nativeMcpDefinitionDigest)
     rejected('ordinary Codex native MCP inventory changed');
-  const projectOnly = projectNodeReplMcp(profile.nativeMcpDefinitionDigest, !!legacy, projection.nativeMcpDefinitions);
-  const ambient = projectOnly?.inventory ?? approvedCodexNativeMcpInventory(profile.nativeMcpDefinitionDigest);
-  if (profile.hasConfiguredMcp && (!ambient || (!projectOnly && role.mcpSupport === false)))
+  const projectOnly =
+    profile.hasConfiguredMcp || legacy ? projectNodeReplMcp(!!legacy, projection.nativeMcpDefinitions) : undefined;
+  const ambient = projectOnly?.inventory;
+  if (profile.hasConfiguredMcp && !projectOnly)
     rejected('ordinary Codex native MCP inventory has not been authorized for this role');
   if (
     role.mcpSupport !== false &&

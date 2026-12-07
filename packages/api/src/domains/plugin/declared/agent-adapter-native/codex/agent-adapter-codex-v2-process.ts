@@ -28,7 +28,7 @@ export interface CodexV2GatewayLaunch {
 }
 
 export function codexV2LaunchRejected(reason: string): never {
-  throw new Error(`Codex V2 canary: ${reason}`);
+  throw new Error(`Codex V2: ${reason}`);
 }
 
 export function parseCompatibleCodexVersion(output: string): string | undefined {

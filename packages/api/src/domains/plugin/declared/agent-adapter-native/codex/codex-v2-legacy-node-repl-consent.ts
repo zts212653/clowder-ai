@@ -37,14 +37,14 @@ export async function requireLegacyNodeReplConsent(input: {
     });
     if (!directory) return;
     if (!directory.isDirectory() || !pathsEqual(await realpath(root), root) || !areWin32DirectoriesAclPrivate([root]))
-      throw new Error('Codex V2 canary: legacy Node REPL consent storage is unsafe');
+      throw new Error('Codex V2: legacy Node REPL consent storage is unsafe');
     const file = await lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
       return undefined;
     });
     if (!file) return;
     if (!file.isFile() || file.size > 75 || !pathsEqual(await realpath(path), path))
-      throw new Error('Codex V2 canary: legacy Node REPL consent record is unsafe');
+      throw new Error('Codex V2: legacy Node REPL consent record is unsafe');
     return readFile(path, 'utf8');
   };
   const accepted = 'accepted:' + fingerprint;
@@ -56,9 +56,9 @@ export async function requireLegacyNodeReplConsent(input: {
     return;
   }
   if (existing !== undefined)
-    throw new Error('Codex V2 canary: the frozen legacy Node REPL configuration was changed or rejected');
+    throw new Error('Codex V2: the frozen legacy Node REPL configuration was changed or rejected');
   if (!port || pending.has(scope))
-    throw new Error('Codex V2 canary: the owner must confirm retaining the legacy Node REPL configuration');
+    throw new Error('Codex V2: the owner must confirm retaining the legacy Node REPL configuration');
 
   pending.add(scope);
   try {
@@ -95,19 +95,19 @@ export async function requireLegacyNodeReplConsent(input: {
     await assertCurrent();
     signal.throwIfAborted();
     if (decision.kind !== 'decision' || !['retain', 'decline'].includes(decision.decisionId))
-      throw new Error('Codex V2 canary: the owner decision is unavailable');
+      throw new Error('Codex V2: the owner decision is unavailable');
 
     const created = await mkdir(root, { recursive: true, mode: 0o700 });
     if (created) hardenWin32PrivateDirectoryAcl(root);
     const latest = await inspect();
     if (latest !== undefined) {
       if (latest === accepted && decision.decisionId === 'retain') return;
-      throw new Error('Codex V2 canary: the frozen legacy Node REPL configuration was changed or rejected');
+      throw new Error('Codex V2: the frozen legacy Node REPL configuration was changed or rejected');
     }
     const record = decision.decisionId === 'retain' ? accepted : 'declined:' + fingerprint;
     await writeFile(path, record, { mode: 0o600, flag: 'wx' });
     if (decision.decisionId !== 'retain')
-      throw new Error('Codex V2 canary: the owner rejected retaining the legacy Node REPL');
+      throw new Error('Codex V2: the owner rejected retaining the legacy Node REPL');
   } finally {
     pending.delete(scope);
   }
