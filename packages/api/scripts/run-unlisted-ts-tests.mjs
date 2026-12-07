@@ -12,6 +12,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -174,7 +175,7 @@ function main() {
     return;
   }
 
-  const concurrency = redisOnly ? '1' : '4';
+  const concurrency = redisOnly ? '1' : String(Math.max(1, Math.min(4, availableParallelism())));
   const baseArgs = [
     '--import',
     'tsx',
