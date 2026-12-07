@@ -300,7 +300,7 @@ describe('LimbRegistry invoke pipeline (Phase B)', () => {
       }),
     );
     // Override: make camera free for opus
-    policy.setPolicy({ catId: 'opus', nodeId: 'iphone-1', capability: 'camera', authLevel: 'free' });
+    await policy.setPolicy({ catId: 'opus', nodeId: 'iphone-1', capability: 'camera', authLevel: 'free' });
 
     const result = await registry.invoke('iphone-1', 'camera.snap', {}, { catId: 'opus' });
     assert.equal(result.success, true);

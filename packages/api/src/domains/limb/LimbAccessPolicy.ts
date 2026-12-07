@@ -6,22 +6,89 @@
  */
 
 import type { LimbAccessEntry, LimbAuthLevel, LimbCapability } from '@cat-cafe/shared';
+import {
+  isLimbAccessEntry,
+  type LimbAccessPolicyPersistence,
+  limbAccessEntryKey,
+} from './LimbAccessPolicyPersistence.js';
 
 export class LimbAccessPolicy {
   private readonly policies = new Map<string, LimbAccessEntry>();
+  private mutationTail: Promise<void> = Promise.resolve();
 
-  private static key(catId: string, nodeId: string, capability: string): string {
-    return `${catId}:${nodeId}:${capability}`;
+  constructor(private readonly persistence?: LimbAccessPolicyPersistence) {}
+
+  static async restore(persistence: LimbAccessPolicyPersistence): Promise<LimbAccessPolicy> {
+    const policy = new LimbAccessPolicy(persistence);
+    const entries = await persistence.list();
+    for (const entry of entries) {
+      if (!isLimbAccessEntry(entry)) {
+        throw new TypeError('Invalid limb access policy record');
+      }
+      const key = limbAccessEntryKey(entry.catId, entry.nodeId, entry.capability);
+      if (policy.policies.has(key)) {
+        throw new TypeError('Duplicate limb access policy record');
+      }
+      policy.policies.set(key, {
+        catId: entry.catId,
+        nodeId: entry.nodeId,
+        capability: entry.capability,
+        authLevel: entry.authLevel,
+      });
+    }
+    return policy;
   }
 
-  /** 设置权限条目（覆盖已有） */
-  setPolicy(entry: LimbAccessEntry): void {
-    this.policies.set(LimbAccessPolicy.key(entry.catId, entry.nodeId, entry.capability), entry);
+  private runMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.mutationTail.then(fn);
+    this.mutationTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  /** 设置权限条目（覆盖已有，配置 persistence 时先落盘再更新内存） */
+  async setPolicy(entry: LimbAccessEntry): Promise<void> {
+    return this.runMutation(async () => {
+      if (!isLimbAccessEntry(entry)) {
+        throw new TypeError('Invalid limb access policy record');
+      }
+      const normalized: LimbAccessEntry = {
+        catId: entry.catId,
+        nodeId: entry.nodeId,
+        capability: entry.capability,
+        authLevel: entry.authLevel,
+      };
+      if (this.persistence) {
+        await this.persistence.put(normalized);
+      }
+      this.policies.set(limbAccessEntryKey(normalized.catId, normalized.nodeId, normalized.capability), normalized);
+    });
+  }
+
+  /** 删除显式权限条目（配置 persistence 时先删除存储再更新内存） */
+  async removePolicy(catId: string, nodeId: string, capability: string): Promise<boolean> {
+    return this.runMutation(async () => {
+      const key = limbAccessEntryKey(catId, nodeId, capability);
+      const existed = this.policies.has(key);
+      if (!existed) return false;
+      if (this.persistence) {
+        await this.persistence.remove(catId, nodeId, capability);
+      }
+      this.policies.delete(key);
+      return true;
+    });
+  }
+
+  /** 列出当前所有显式权限条目 */
+  listPolicies(): LimbAccessEntry[] {
+    return [...this.policies.values()].map((entry) => ({ ...entry }));
   }
 
   /** 检查显式策略（未配置返回 null） */
   check(catId: string, nodeId: string, capability: string): LimbAuthLevel | null {
-    const entry = this.policies.get(LimbAccessPolicy.key(catId, nodeId, capability));
+    const entry = this.policies.get(limbAccessEntryKey(catId, nodeId, capability));
     return entry?.authLevel ?? null;
   }
 

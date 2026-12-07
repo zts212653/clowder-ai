@@ -5166,11 +5166,15 @@ async function initializeApi(
   // F126: Create LimbRegistry + Phase B deps for device/hardware capability management
   const { LimbRegistry } = await import('./domains/limb/LimbRegistry.js');
   const { LimbAccessPolicy } = await import('./domains/limb/LimbAccessPolicy.js');
+  const { RedisLimbAccessPolicyPersistence } = await import('./domains/limb/LimbAccessPolicyPersistence.js');
   const { LimbLeaseManager } = await import('./domains/limb/LimbLeaseManager.js');
   const { LimbActionLog } = await import('./domains/limb/LimbActionLog.js');
+  const limbAccessPolicy = redisClient
+    ? await LimbAccessPolicy.restore(new RedisLimbAccessPolicyPersistence(redisClient))
+    : new LimbAccessPolicy();
   const limbRegistry = new LimbRegistry();
   limbRegistry.setDeps({
-    accessPolicy: new LimbAccessPolicy(),
+    accessPolicy: limbAccessPolicy,
     leaseManager: new LimbLeaseManager(),
     actionLog: new LimbActionLog(),
   });
