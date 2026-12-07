@@ -152,6 +152,62 @@ it('opens an owned HTML version without message coordinates and retries that sam
   expect(hook.result.current.project().widgetWorks[0].widget).toMatchObject({ load: 'empty', html: null });
   expect(calls[2]).toEqual(calls[0]);
 });
+it('returns a visible HTML work entry for an exact chat card absent from the catalogue', async () => {
+  const reference = { contentRef: 'work:' + 'b'.repeat(64), ownerRevision: 1 };
+  const artifact: ThreadArtifactDTO = {
+    type: 'widget',
+    name: 'Retained HTML',
+    catId: 'codex',
+    createdAt: 1,
+    sourceMessageId: null,
+    work: { ...reference, currentOwnerRevision: 2 },
+  };
+  let unavailable = false;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (String(path).startsWith('/api/works/resolve-file?')) return response({ artifact });
+    const body = JSON.parse(String(init?.body));
+    expect(body.threadId).toBe('original-thread');
+    expect(body.command.reference).toEqual(reference);
+    if (unavailable) return response({ error: 'access_denied' }, 403);
+    return response(
+      body.command.action === 'read'
+        ? {
+            reference,
+            currentOwnerRevision: 2,
+            description: { mediaType: 'text/html' },
+            version: { title: artifact.name },
+          }
+        : { reference, mediaType: 'text/html', html: '<p>Original fixed version</p>' },
+    );
+  });
+  const hook = renderHook(() => useReviewProjection('host-thread', fixtureUi()));
+  const args = { i: JSON.stringify({ contentRef: reference.contentRef, threadId: 'original-thread' }), rev: '1' };
+  const opened = await act(() => hook.result.current.action('workOpen', args));
+  expect(opened).toEqual({ kind: 'widget', id: expect.any(String), title: artifact.name });
+  expect(hook.result.current.project().widgetWorks).toContainEqual(
+    expect.objectContaining({
+      id: (opened as { id: string }).id,
+      widget: expect.objectContaining({ load: '', html: '<p>Original fixed version</p>' }),
+    }),
+  );
+  unavailable = true;
+  const retried = await act(() => hook.result.current.action('workOpen', args));
+  expect(retried).toEqual(opened);
+  expect(hook.result.current.project().widgetWorks).toContainEqual(
+    expect.objectContaining({
+      id: (opened as { id: string }).id,
+      widget: expect.objectContaining({ load: 'empty', html: null }),
+    }),
+  );
+  unavailable = false;
+  await act(() => hook.result.current.action('cafeWidgetRetry', { k: (opened as { id: string }).id }));
+  expect(hook.result.current.project().widgetWorks).toContainEqual(
+    expect.objectContaining({
+      id: (opened as { id: string }).id,
+      widget: expect.objectContaining({ load: '', html: '<p>Original fixed version</p>' }),
+    }),
+  );
+});
 beforeEach(() => {
   localStorage.clear();
   globalWorks = [];

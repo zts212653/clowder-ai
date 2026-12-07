@@ -220,6 +220,12 @@ export function useReviewBindings(
   const ownerEpoch = useRef(0),
     historySequence = useRef(0),
     compareSequence = useRef(0);
+  useEffect(
+    () => () => {
+      ownerEpoch.current++;
+    },
+    [threadId],
+  );
   const artifacts = useThreadArtifacts(threadId, 'works', needed);
   const [widgets, setWidgets] = useState<Record<string, { work: ScopedWork; state: WidgetBlockState }>>({});
   const [, browseChanged] = useState(0);
@@ -502,6 +508,8 @@ export function useReviewBindings(
       case 'workSourceRetry':
       case 'workOpen': {
         const stamp = ++ownerEpoch.current;
+        const hostThread = useChatStore.getState().currentThreadId;
+        const current = () => stamp === ownerEpoch.current && useChatStore.getState().currentThreadId === hostThread;
         historySequence.current++;
         compareSequence.current++;
         const key = args.id || args.k;
@@ -535,16 +543,20 @@ export function useReviewBindings(
           : published
             ? { ...published, threadId }
             : key
-              ? [...localWorks, ...globalWorks, ...recentOwners].find((w) =>
-                  [workKey(w), w.ref, w.work?.contentRef].includes(key),
-                )
+              ? [
+                  ...localWorks,
+                  ...globalWorks,
+                  ...recentOwners,
+                  ...Object.values(widgets).map((entry) => entry.work),
+                ].find((w) => [workKey(w), w.ref, w.work?.contentRef].includes(key))
               : catalogue[+args.i];
+        if (!current()) return false;
         if (!found) throw new Error('作品已变化');
         if (found.type === 'widget') {
           ui.lb = null;
           const key = workKey(found),
             update = (state: WidgetBlockState) =>
-              setWidgets((previous) => ({ ...previous, [key]: { work: found, state } }));
+              setWidgets((previous) => ({ ...previous, [key]: { work: sourceWork(found, worktreeId), state } }));
           update({ status: 'loading' });
           try {
             if (found.work && found.work.contentRef.startsWith('work:')) {
@@ -553,6 +565,7 @@ export function useReviewBindings(
                 found.threadId || threadId,
                 new AbortController().signal,
               );
+              if (!current()) return false;
               if (content.kind !== 'html') throw new Error('Unsupported work format');
               update({
                 status: 'ready',
@@ -565,18 +578,19 @@ export function useReviewBindings(
                 },
               });
             } else if (found.sourceMessageId && found.widgetBlockId) {
-              update(
-                await readArtifactWidgetBlock({
-                  threadId: found.threadId || threadId,
-                  messageId: found.sourceMessageId,
-                  blockId: found.widgetBlockId,
-                }),
-              );
+              const block = await readArtifactWidgetBlock({
+                threadId: found.threadId || threadId,
+                messageId: found.sourceMessageId,
+                blockId: found.widgetBlockId,
+              });
+              if (!current()) return false;
+              update(block);
             } else update({ status: 'unavailable' });
           } catch (error) {
+            if (!current()) return false;
             update({ status: error instanceof WorkUnavailable ? 'unavailable' : 'error' });
           }
-          return true;
+          return { kind: 'widget' as const, id: key, title: found.name };
         }
         const content = projectFileContent(found),
           source = artifactContentSource(found, worktreeId);

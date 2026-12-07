@@ -2310,7 +2310,10 @@ describe('unmodified runtime and project chat bindings', () => {
         { threadId: 'pdl-test', sourceMessageId: 'user-1', targets: '["codex"]' },
         undefined,
       );
-      port.data.project.chatOwners.delivery['["pdl-test","user-1"]'].codex.value = {
+      const owners = port.data.project as {
+        chatOwners: { delivery: Record<string, Record<string, { value: unknown }>> };
+      };
+      owners.chatOwners.delivery['["pdl-test","user-1"]'].codex.value = {
         status: 'unavailable',
         remediation: { kind: 'check_session_plugin', pluginId: 'official.agent-kimi', pluginDisabled: true },
       };
@@ -2753,6 +2756,87 @@ describe('unmodified runtime and project chat bindings', () => {
       });
       expect(w.eval('S.dialog')).toBeNull();
     } finally {
+      dom.window.close();
+    }
+  });
+  it('opens an exact HTML chat card in a visible work tab before its catalogue row is loaded', async () => {
+    const reference = { contentRef: 'work:' + 'b'.repeat(64), ownerRevision: 1, currentOwnerRevision: 2 };
+    const blockId = 'fixed-html-card';
+    const artifact = {
+      type: 'widget',
+      name: 'Retained HTML',
+      catId: 'codex',
+      createdAt: 1,
+      sourceMessageId: null,
+      threadId: 'thread-1',
+      work: reference,
+      navigationId: 'retained-html',
+      sourceFacts: { fileUrl: null },
+    };
+    const reviews = {
+      ...contentRuntimeReviews(),
+      openedWork: null,
+      artifacts: { works: [], loading: false, error: false, complete: true },
+      global: { works: [], artifacts: [], loading: false, error: false, complete: true },
+      widgets: {},
+    };
+    const { dom, w, action } = await boot(
+      undefined,
+      (data) => {
+        artifact.threadId = data.threadId;
+        data.messages[1].content = '';
+        data.messages[1].extra = {
+          rich: {
+            v: 1,
+            blocks: [
+              {
+                id: blockId,
+                kind: 'card',
+                v: 1,
+                title: artifact.name,
+                meta: { kind: 'work_reference', reference, mediaType: 'text/html' },
+              },
+            ],
+          },
+        };
+      },
+      undefined,
+      {},
+      (port) => {
+        port.action = async (name, args) => {
+          if (name !== 'workOpen') return;
+          action(name, args);
+          const widgets = {
+            [artifact.navigationId]: {
+              work: artifact,
+              state: { status: 'ready', block: { html: '<h1>Original fixed HTML</h1>' } },
+            },
+          };
+          const held = port as FixtureApi & { data: Record<string, unknown> };
+          const project = held.data.project as Record<string, unknown>;
+          held.data = { ...held.data, project: { ...project, reviews: { ...reviews, widgets } } };
+          return { kind: 'widget', id: artifact.navigationId, title: artifact.name };
+        };
+      },
+      {},
+      { reviews, sources: { records: { evidence: {}, generations: {}, works: { ['reply-1:' + blockId]: artifact } } } },
+    );
+    try {
+      const button = w.document.querySelector('[data-act="workOpen"][data-rev="1"]') as HTMLButtonElement;
+      expect(button).not.toBeNull();
+      button.click();
+      await w.__settled();
+      await vi.waitFor(() => expect(w.document.querySelector('[data-view="page.work"]')).not.toBeNull());
+      expect(w.document.querySelector('iframe')?.getAttribute('srcdoc')).toContain('Original fixed HTML');
+      expect(action).toHaveBeenCalledWith(
+        'workOpen',
+        expect.objectContaining({
+          i: JSON.stringify({ contentRef: reference.contentRef, threadId: artifact.threadId }),
+          rev: '1',
+        }),
+      );
+    } finally {
+      await w.__settled();
       dom.window.close();
     }
   });
