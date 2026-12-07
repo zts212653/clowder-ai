@@ -59,7 +59,7 @@ const exploration = () => {
 
 beforeEach(() => {
   localStorage.clear();
-  useEvolutionReading.setState({ programs: {}, workspaceProgramIds: {}, workspacePages: {} });
+  useEvolutionReading.setState({ programs: {}, workspaceProgramIds: {} });
   useExplorationRequests.setState({ records: {}, pending: {}, errors: {} });
   vi.mocked(apiFetch).mockReset();
 });

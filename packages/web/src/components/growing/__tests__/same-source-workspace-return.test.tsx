@@ -10,25 +10,10 @@ import { resolveEntrustedWorkActionTarget } from '@/hooks/useWorkspaceNavigate';
 
 const capabilities: WorkspaceSurfaceDescriptor['capabilities'] = {
   split: true,
-  sidecar: true,
+
   pin: true,
   closePolicy: 'detach-host',
   restorePolicy: 'descriptor',
-};
-
-const needsMe: WorkspaceSurfaceDescriptor = {
-  id: 'workspace:mode:needs-me',
-  type: 'workspace',
-  renderer: 'workspace-destination',
-  title: 'Needs Me',
-  context: '只放需要你判断或修复的事项',
-  objectRef: { kind: 'workspace-destination', id: 'mode:needs-me' },
-  ownerStateRef: { owner: 'f284-workspace-launcher', key: 'mode:needs-me' },
-  resultTargetRef: {
-    owner: 'f310-needs-me-navigation',
-    key: encodeURIComponent(JSON.stringify(['global', 'task:work:ppt|4|f306.runtime_interaction|interaction:ppt|11'])),
-  },
-  capabilities,
 };
 
 const productSchedule: WorkspaceSurfaceDescriptor = {
@@ -61,37 +46,29 @@ const artifact: WorkspaceSurfaceDescriptor = {
 const user = { kind: 'user', reason: 'workspace-home-selection' } as const;
 
 describe('F310 same-source Workspace return', () => {
-  it.each([
-    [needsMe, 'desktop'],
-    [needsMe, 'mobile'],
-    [productSchedule, 'desktop'],
-    [productSchedule, 'mobile'],
-  ] as const)('opens the resolved FILE and retains its %s return on %s', (returnSurface, presentation) => {
+  it('opens the resolved FILE, keeps the Schedule tab beside it and returns to that row', () => {
     const file = createFileSurface({ worktreeId: 'original-root', path: 'docs/后续建设.md' });
-    let state = reduceWorkbench(createInitialWorkbenchState([returnSurface]), {
+    let state = reduceWorkbench(createInitialWorkbenchState([productSchedule]), {
       type: 'open-artifact-with-return',
       artifact: file,
-      returnSurface,
-      presentation,
+      returnSurface: productSchedule,
       entitlement: user,
     });
     expect(state.activeSurfaceId).toBe(file.id);
-    expect(state.surfaces.find((s) => s.id === file.id)?.returnTargetRef).toEqual(returnSurface.resultTargetRef);
-    if (presentation === 'desktop') expect(state.sidecar).toEqual(returnSurface);
-    else expect(state.surfaces).toContainEqual(returnSurface);
+    expect(state.surfaces.find((s) => s.id === file.id)?.returnTargetRef).toEqual(productSchedule.resultTargetRef);
+    expect(state.surfaces).toContainEqual(productSchedule);
     state = reduceWorkbench(state, {
       type: 'close-artifact-to-return',
       artifactSurfaceId: file.id,
       entitlement: { kind: 'user', reason: 'close-button' },
     });
-    expect(state.surfaces).toEqual([returnSurface]);
-    expect(state.activeSurfaceId).toBe(returnSurface.id);
-    expect(state.sidecar).toBeNull();
+    expect(state.surfaces).toEqual([productSchedule]);
+    expect(state.activeSurfaceId).toBe(productSchedule.id);
   });
 
-  it('does not infer a Task return for a normal unbound file from an unrelated sidecar', () => {
+  it('does not infer a Task return for a normal unbound file from an unrelated Schedule tab', () => {
     const file = createFileSurface({ worktreeId: 'original-root', path: 'docs/plain.md' });
-    const state = { ...createInitialWorkbenchState([file]), sidecar: needsMe };
+    const state = createInitialWorkbenchState([file, productSchedule]);
     expect(
       reduceWorkbench(state, {
         type: 'close-artifact-to-return',
@@ -108,7 +85,6 @@ describe('F310 same-source Workspace return', () => {
       type: 'open-artifact-with-return',
       artifact: file,
       returnSurface: productSchedule,
-      presentation: 'desktop',
       entitlement: user,
     } as const;
     expect(reduceWorkbench(state, { ...input, entitlement: { kind: 'background', reason: 'owner-background' } })).toBe(
@@ -177,69 +153,20 @@ describe('F310 same-source Workspace return', () => {
     ).toBeNull();
   });
 
-  it('keeps the exact Needs Me item as desktop sidecar and promotes it on Artifact close', () => {
-    let state = createInitialWorkbenchState([needsMe]);
-    state = reduceWorkbench(state, {
-      type: 'open-artifact-with-return',
-      artifact,
-      returnSurface: needsMe,
-      presentation: 'desktop',
-      entitlement: user,
-    });
-
-    expect(state.surfaces).toEqual([{ ...artifact, returnTargetRef: needsMe.resultTargetRef }]);
-    expect(state.activeSurfaceId).toBe(artifact.id);
-    expect(state.sidecar).toEqual(needsMe);
-
-    state = reduceWorkbench(state, {
-      type: 'close-artifact-to-return',
-      artifactSurfaceId: artifact.id,
-      entitlement: { kind: 'user', reason: 'close-button' },
-    });
-
-    expect(state.surfaces).toEqual([needsMe]);
-    expect(state.activeSurfaceId).toBe(needsMe.id);
-    expect(state.sidecar).toBeNull();
-    expect(state.surfaces[0]?.resultTargetRef).toEqual(needsMe.resultTargetRef);
-  });
-
-  it('opens Artifact full-screen at 390px while the exact Needs Me return coordinate stays in the stack', () => {
-    let state = createInitialWorkbenchState([needsMe]);
-    state = reduceWorkbench(state, {
-      type: 'open-artifact-with-return',
-      artifact,
-      returnSurface: needsMe,
-      presentation: 'mobile',
-      entitlement: user,
-    });
-
-    expect(state.surfaces).toEqual([needsMe, { ...artifact, returnTargetRef: needsMe.resultTargetRef }]);
-    expect(state.activeSurfaceId).toBe(artifact.id);
-    expect(state.sidecar).toBeNull();
-
-    state = reduceWorkbench(state, {
-      type: 'close-artifact-to-return',
-      artifactSurfaceId: artifact.id,
-      entitlement: { kind: 'user', reason: 'close-button' },
-    });
-
-    expect(state.surfaces).toEqual([needsMe]);
-    expect(state.activeSurfaceId).toBe(needsMe.id);
-    expect(state.surfaces[0]?.resultTargetRef).toEqual(needsMe.resultTargetRef);
-  });
-
-  it('preserves the exact product Schedule row through the same Artifact return action', () => {
+  it('opens Artifact as the active tab while the exact Schedule return coordinate stays in the stack', () => {
     let state = createInitialWorkbenchState([productSchedule]);
     state = reduceWorkbench(state, {
       type: 'open-artifact-with-return',
       artifact,
       returnSurface: productSchedule,
-      presentation: 'desktop',
       entitlement: user,
     });
 
+    expect(state.surfaces).toEqual([
+      productSchedule,
+      { ...artifact, returnTargetRef: productSchedule.resultTargetRef },
+    ]);
     expect(state.activeSurfaceId).toBe(artifact.id);
-    expect(state.sidecar).toEqual(productSchedule);
 
     state = reduceWorkbench(state, {
       type: 'close-artifact-to-return',
@@ -252,15 +179,34 @@ describe('F310 same-source Workspace return', () => {
     expect(state.surfaces[0]?.resultTargetRef).toEqual(productSchedule.resultTargetRef);
   });
 
-  it.each([
-    'desktop',
-    'mobile',
-  ] as const)('the ordinary tab close also restores the exact return on %s', (presentation) => {
+  it('preserves the exact product Schedule row through the same Artifact return action', () => {
+    let state = createInitialWorkbenchState([productSchedule]);
+    state = reduceWorkbench(state, {
+      type: 'open-artifact-with-return',
+      artifact,
+      returnSurface: productSchedule,
+      entitlement: user,
+    });
+
+    expect(state.activeSurfaceId).toBe(artifact.id);
+    expect(state.surfaces).toContainEqual(productSchedule);
+
+    state = reduceWorkbench(state, {
+      type: 'close-artifact-to-return',
+      artifactSurfaceId: artifact.id,
+      entitlement: { kind: 'user', reason: 'close-button' },
+    });
+
+    expect(state.surfaces).toEqual([productSchedule]);
+    expect(state.activeSurfaceId).toBe(productSchedule.id);
+    expect(state.surfaces[0]?.resultTargetRef).toEqual(productSchedule.resultTargetRef);
+  });
+
+  it('the ordinary tab close also restores the exact return', () => {
     let state = reduceWorkbench(createInitialWorkbenchState([productSchedule]), {
       type: 'open-artifact-with-return',
       artifact,
       returnSurface: productSchedule,
-      presentation,
       entitlement: user,
     });
     state = reduceWorkbench(state, {
@@ -270,7 +216,6 @@ describe('F310 same-source Workspace return', () => {
     });
     expect(state.activeSurfaceId).toBe(productSchedule.id);
     expect(state.surfaces).toEqual([productSchedule]);
-    expect(state.sidecar).toBeNull();
   });
 
   it('persists the Artifact return edge and never borrows a different current item after reload', () => {
@@ -278,30 +223,32 @@ describe('F310 same-source Workspace return', () => {
       type: 'open-artifact-with-return',
       artifact,
       returnSurface: productSchedule,
-      presentation: 'desktop',
       entitlement: user,
     });
+    // The Schedule tab has since moved to a different item; the Artifact keeps its own return edge.
     state = {
       ...state,
-      sidecar: {
-        ...productSchedule,
-        resultTargetRef: {
-          owner: 'f310-product-schedule-navigation',
-          key: encodeURIComponent(JSON.stringify(['global', 'task:work:other|9'])),
-        },
-      },
+      surfaces: state.surfaces.map((surface) =>
+        surface.id === productSchedule.id
+          ? {
+              ...productSchedule,
+              resultTargetRef: {
+                owner: 'f310-product-schedule-navigation',
+                key: encodeURIComponent(JSON.stringify(['global', 'task:work:other|9'])),
+              },
+            }
+          : surface,
+      ),
     };
     state = restoreWorkbenchState(JSON.parse(JSON.stringify(state)));
     state = reduceWorkbench(state, { type: 'close-surface', surfaceId: artifact.id, entitlement: user });
     expect(state.surfaces[0]?.resultTargetRef).toEqual(productSchedule.resultTargetRef);
     expect(state.activeSurfaceId).toBe(productSchedule.id);
-    expect(state.sidecar).toBeNull();
   });
 
-  it('closing an unrelated Artifact does not promote a different work item from the sidecar', () => {
-    const state = { ...createInitialWorkbenchState([artifact]), sidecar: productSchedule };
+  it('closing an unrelated Artifact leaves a different work item tab untouched', () => {
+    const state = createInitialWorkbenchState([artifact, productSchedule]);
     const closed = reduceWorkbench(state, { type: 'close-surface', surfaceId: artifact.id, entitlement: user });
-    expect(closed.surfaces).toEqual([]);
-    expect(closed.sidecar).toEqual(productSchedule);
+    expect(closed.surfaces).toEqual([productSchedule]);
   });
 });

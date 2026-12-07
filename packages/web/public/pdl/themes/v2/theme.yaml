@@ -31649,7 +31649,6 @@ pdl:
                             use: v2MemoryEvalLink
                             props:
                               label: t:v2h.memory.evalHub
-                              href: /settings?ops=observability&obs=eval
                               act: open
                               args:
                                 node: ws.eval

@@ -18,6 +18,7 @@ import {
 } from '../domains/workspace/git-status.js';
 import { probeGitWorkTree } from '../domains/workspace/git-worktree-probe.js';
 import { getWorktreeRoot, WorkspaceSecurityError } from '../domains/workspace/workspace-security.js';
+import { addLocalOwnerGate } from './local-owner-gate.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -262,6 +263,7 @@ async function resolveGitRoot(
 }
 
 export const workspaceGitRoutes: FastifyPluginAsync = async (app) => {
+  addLocalOwnerGate(app);
   // GET /api/workspace/git-log
   app.get<{
     Querystring: { worktreeId?: string; limit?: string };
