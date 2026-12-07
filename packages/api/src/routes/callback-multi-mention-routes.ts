@@ -225,18 +225,6 @@ const multiMentionStatusSchema = z.object({
 });
 
 // ── Deps ─────────────────────────────────────────────────────────────
-export interface MultiMentionOutboundHook {
-  deliver(
-    threadId: string,
-    content: string,
-    catId?: string,
-    richBlocks?: unknown[],
-    threadMeta?: { threadShortId?: string; threadTitle?: string; deepLinkUrl?: string },
-    origin?: string,
-    triggerMessageId?: string,
-  ): Promise<void>;
-}
-
 export interface MultiMentionRouteDeps {
   routingDispatchPreflight?: A2ATriggerDeps['routingDispatchPreflight'];
   messageStore: IMessageStore;
@@ -275,9 +263,6 @@ export interface MultiMentionRouteDeps {
       messageIds: readonly string[];
     }): Promise<void>;
   };
-  /** clowder-ai#488: Outbound delivery hook for connector-bound threads (direct or late-bound getter). */
-  outboundHook?: MultiMentionOutboundHook;
-  getOutboundHook?: () => MultiMentionOutboundHook | undefined;
 }
 
 // ── Timeout tracking ────────────────────────────────────────────────
@@ -613,9 +598,11 @@ async function flushResult(
     },
   };
 
-  // Post aggregated result to thread (with source for persistence)
+  // Post aggregated result to thread (with source for persistence).
+  // Use system sender identity so PublishingMessageStore projects actor={kind:'system', id:'multi-mention-result'}
+  // on the unified message.publish stream instead of misattributing the Host summary as a user message.
   const stored = await messageStore.append({
-    from: { kind: 'external', connectorId: 'multi-mention-result' },
+    from: { kind: 'system', service: 'multi-mention-result' },
     userId,
     content,
     mentions: [],
@@ -635,26 +622,6 @@ async function flushResult(
       timestamp: stored.timestamp,
     },
   });
-
-  const outboundHook = deps.outboundHook ?? deps.getOutboundHook?.();
-  if (outboundHook) {
-    try {
-      await outboundHook.deliver(
-        threadId,
-        content,
-        result.request.callbackTo,
-        undefined,
-        undefined,
-        'multi-mention-result',
-        stored.id,
-      );
-    } catch (err) {
-      log.warn(
-        { requestId, threadId, err: err instanceof Error ? err.message : String(err) },
-        '[F086] Multi-mention outbound delivery failed',
-      );
-    }
-  }
 
   log.info(
     {
