@@ -117,6 +117,7 @@ async function boot(
     if (name === '/api/skills') return { skills: [] };
     if (name === '/api/mcp/servers') return { servers: [] };
     if (name === '/api/mount-rules') return { rules: [] };
+    if (name === '/api/local-sessions') return { catIds: ['codex'] };
     if (name === '/api/mcp/config') return { mcpServers: {} };
     if (name === '/api/dossier/observations') return { observations: [] };
     if (name === '/api/concierge/work/decisions')
@@ -2059,8 +2060,11 @@ describe('r136 setting owners through copied views', () => {
     }
   });
   it('lists and verifies local sessions without importing, then waits for the existing admission owner', async () => {
-    const { dom, w, get, action, errors } = await boot(),
+    const { dom, w, data, get, action, errors, port } = await boot(),
       original = get.getMockImplementation()!;
+    data.cats.push({ ...data.cats[0], id: 'agy-fixture', clientId: 'google', displayName: 'AGY fixture' });
+    port.data = { ...port.data, chat: fixtureInput(data).chat };
+    w.clowderChat.update(port);
     const session = {
       sessionId: 'session-one',
       projectPath: '/workspace/fixture',
@@ -2069,11 +2073,13 @@ describe('r136 setting owners through copied views', () => {
       alreadyBound: false,
     };
     get.mockImplementation(async (name, params) =>
-      name === '/api/local-sessions/codex'
-        ? { sessions: [session] }
-        : name === '/api/local-sessions/codex/session-one'
-          ? { session }
-          : original(name, params),
+      name === '/api/local-sessions'
+        ? { catIds: ['agy-fixture'] }
+        : name === '/api/local-sessions/agy-fixture'
+          ? { sessions: [session] }
+          : name === '/api/local-sessions/agy-fixture/session-one'
+            ? { session }
+            : original(name, params),
     );
     try {
       w.eval("go('home')");
@@ -2081,6 +2087,8 @@ describe('r136 setting owners through copied views', () => {
       action.mockClear();
       w.document.querySelector('[data-act="modal"][data-v="import"]').click();
       await w.__settled();
+      expect(get).toHaveBeenCalledWith('/api/local-sessions', undefined);
+      expect(w.eval('CS.modal.cat')).toBe('agy-fixture');
       expect(w.document.querySelector('[data-pop="chat.modal"]')?.textContent).toContain('Actual first prompt');
       expect(action).not.toHaveBeenCalled();
       await w.eval("A.cafeImVerify({v:'session-one'})");
@@ -2090,7 +2098,7 @@ describe('r136 setting owners through copied views', () => {
       await w.eval('FORMS.cafeModal()');
       expect(action).toHaveBeenLastCalledWith('sessionImport', {
         value: JSON.stringify({
-          catId: 'codex',
+          catId: 'agy-fixture',
           sessionId: 'session-one',
           projectPath: '/workspace/fixture',
           firstPrompt: 'Actual first prompt',

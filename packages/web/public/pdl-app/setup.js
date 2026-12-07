@@ -15,26 +15,25 @@ function bindSetup() {
   const form = FORMS.cafeModal,
     select = CHANGES.cafeSel,
     pop = VM.chatPop;
-  const cats = function () {
+  const cats = function (m) {
     return chatRead('memberSettings').cats.filter(function (c) {
       return (
-        ['anthropic', 'openai', 'opencode'].indexOf(c.clientId) >= 0 &&
+        m.catIds.includes(c.id) &&
         !(c.identityProtection && c.identityProtection.kind === 'builtin-cloud')
       );
     });
   };
-  const members = function (tool) {
-    return cats().filter(function (c) {
-      return c.clientId === tool;
+  const members = function (m) {
+    return cats(m).filter(function (c) {
+      return c.clientId === m.tool;
     });
   };
   A.importOpen = async function () {
-    const available = cats(),
-      tool = available.length ? available[0].clientId : '';
-    CS.modal = {
+    const m = {
       kind: 'import',
-      tool: tool,
-      cat: available.length ? available[0].id : '',
+      catIds: [],
+      tool: '',
+      cat: '',
       sessions: [],
       sel: null,
       verify: null,
@@ -42,7 +41,23 @@ function bindSetup() {
       error: '',
       pin: false,
     };
+    CS.modal = m;
     CS.f['im-title'] = '';
+    render(true);
+    try {
+      const { catIds } = await api.get('/api/local-sessions');
+      if (CS.modal !== m) return;
+      m.catIds = catIds;
+    } catch (error) {
+      if (CS.modal !== m) return;
+      m.sessLoad = 'error';
+      m.error = error.message;
+      render(true);
+      return;
+    }
+    const first = cats(m)[0];
+    m.tool = first ? first.clientId : '';
+    m.cat = first ? first.id : '';
     await A.cafeImRefresh();
     render(true);
   };
@@ -86,7 +101,7 @@ function bindSetup() {
     if (!m || m.kind !== 'import' || ['im-cat', 'im-tool'].indexOf(e.target.id) < 0) return select(e);
     if (e.target.id === 'im-tool') {
       m.tool = e.target.value;
-      const options = members(m.tool);
+      const options = members(m);
       m.cat = options.length ? options[0].id : '';
     } else m.cat = e.target.value;
     m.sel = null;
@@ -94,13 +109,13 @@ function bindSetup() {
     await A.cafeImRefresh();
   };
   MODALS.import = function (m) {
-    const options = members(m.tool);
+    const options = members(m);
     return {
       vm: {
         tool: m.tool,
         tools: [
           ...new Set(
-            cats().map(function (c) {
+            cats(m).map(function (c) {
               return c.clientId;
             }),
           ),
