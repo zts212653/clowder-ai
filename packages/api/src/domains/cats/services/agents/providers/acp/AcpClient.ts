@@ -47,6 +47,11 @@ import {
   shutdownAcpChild,
 } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
+import {
+  type AcpIdleWaitKind,
+  AcpToolWaitTracker,
+  isVendorInternalNotification,
+} from './lifecycle/acp-tool-wait-tracker.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -196,9 +201,11 @@ export class AcpStreamIdleError extends Error {
     public readonly eventCount: number,
     /** #1186: The configured threshold that triggered termination (ms). */
     public readonly configuredIdleStallMs?: number,
+    /** #1418: Distinguishes ordinary idle silence from active tool/background wait. */
+    public readonly idleKind: AcpIdleWaitKind = 'idle',
   ) {
     super(
-      `Stream idle: no events for ${idleSinceMs}ms after ${eventCount} events received` +
+      `Stream idle${idleKind === 'tool_wait' ? ' (tool_wait)' : ''}: no events for ${idleSinceMs}ms after ${eventCount} events received` +
         (configuredIdleStallMs != null ? ` (configured threshold: ${configuredIdleStallMs}ms)` : ''),
     );
     this.name = 'AcpStreamIdleError';
@@ -868,7 +875,7 @@ export class AcpClient {
     let lastEventAt = 0;
     let idleWarningFired = false;
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingTool = false; // true while Gemini is waiting for MCP tool result
+    const toolWait = new AcpToolWaitTracker();
     let budgetTimer: ReturnType<typeof setTimeout> | null = null;
     const promptRequestId = randomUUID();
 
@@ -919,11 +926,15 @@ export class AcpClient {
         // event must never report a duration smaller than its own trigger point.
         const rawIdle = Date.now() - lastEventAt;
         const idleSinceMs = Math.max(rawIdle, idleWarningFired ? idleStallMs : idleWarningMs);
+        const waitingForTool = toolWait.isWaiting();
         if (!idleWarningFired) {
           idleWarningFired = true;
-          if (pendingTool) {
-            // Tool is executing — idle is expected, don't alarm
-            log.info({ sessionId, idleSinceMs, eventCount, pendingTool }, 'Stream idle watchdog: tool wait');
+          if (waitingForTool) {
+            // Tool or background task is active — idle is expected, don't alarm
+            log.info(
+              { sessionId, idleSinceMs, eventCount, pendingTool: true, activeToolCount: toolWait.activeToolCount() },
+              'Stream idle watchdog: tool wait',
+            );
             injectSynthetic({
               sessionUpdate: 'stream_tool_wait_warning',
               idleSinceMs,
@@ -935,17 +946,24 @@ export class AcpClient {
             injectSynthetic({ sessionUpdate: 'stream_idle_warning', idleSinceMs, eventCount, timestamp: Date.now() });
           }
           scheduleIdleCheck(); // Schedule stall check (remaining time)
-        } else if (pendingTool) {
+        } else if (waitingForTool) {
           // #1186: Tool execution ceiling follows the configured idleStallMs (from member's
           // ACP Idle TTL), not a hardcoded constant. Previously TOOL_EXECUTION_CEILING_MS=180s
           // killed tools that legitimately needed more time, ignoring user-configured idle TTL.
           if (idleSinceMs >= idleStallMs) {
             log.error(
-              { sessionId, idleSinceMs, eventCount, pendingTool, idleStallMs },
+              {
+                sessionId,
+                idleSinceMs,
+                eventCount,
+                pendingTool: true,
+                activeToolCount: toolWait.activeToolCount(),
+                idleStallMs,
+              },
               'Stream idle watchdog: tool execution exceeded configured idle TTL — terminating',
             );
             this.cancelSession(sessionId);
-            promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs);
+            promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs, 'tool_wait');
             done = true;
             if (waitResolve) {
               const r = waitResolve;
@@ -954,7 +972,14 @@ export class AcpClient {
             }
           } else {
             log.info(
-              { sessionId, idleSinceMs, eventCount, pendingTool, idleStallMs },
+              {
+                sessionId,
+                idleSinceMs,
+                eventCount,
+                pendingTool: true,
+                activeToolCount: toolWait.activeToolCount(),
+                idleStallMs,
+              },
               'Stream idle watchdog: tool still pending, scheduling follow-up check',
             );
             scheduleIdleCheck(); // Reschedule — don't dead-end
@@ -963,7 +988,7 @@ export class AcpClient {
           // Stall — terminate the stream and cancel the upstream session
           log.error({ sessionId, idleSinceMs, eventCount }, 'Stream idle watchdog: stall — terminating');
           this.cancelSession(sessionId); // P1-fix: actually cancel the upstream session
-          promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs);
+          promptError = new AcpStreamIdleError(sessionId, idleSinceMs, eventCount, idleStallMs, 'idle');
           done = true;
           if (waitResolve) {
             const r = waitResolve;
@@ -987,27 +1012,33 @@ export class AcpClient {
       // and flat (params.sessionUpdate) — must handle both, same as acp-event-transformer.
       const inner = (params.update ?? params) as Record<string, unknown>;
       const updateType = inner.sessionUpdate as string | undefined;
-      // Diagnostic: log every event type + raw keys for unclassified events
+      const method = (notif as unknown as Record<string, unknown>).method;
+      const methodName = typeof method === 'string' ? method : undefined;
+      toolWait.observe(inner, methodName);
+      const pendingTool = toolWait.isWaiting();
+      // Diagnostic: log structural metadata only — never dump raw vendor payload bodies (#1418).
       if (updateType) {
-        log.info({ sessionId, eventCount, updateType, pendingTool }, 'ACP listener: event received');
-      } else {
-        // Unknown event — dump raw structure to diagnose Gemini CLI payload format
-        const rawKeys = Object.keys(params);
-        const innerKeys = params.update ? Object.keys(params.update as Record<string, unknown>) : [];
-        const method = (notif as unknown as Record<string, unknown>).method;
-        log.warn(
-          { sessionId, eventCount, method, rawKeys, innerKeys, pendingTool, raw: JSON.stringify(params).slice(0, 500) },
-          'ACP listener: unclassified event — no sessionUpdate type',
+        log.info(
+          { sessionId, eventCount, updateType, pendingTool, activeToolCount: toolWait.activeToolCount() },
+          'ACP listener: event received',
         );
-      }
-      if (updateType === 'tool_call' || updateType === 'permission_pending') {
-        pendingTool = true;
-      } else if (
-        pendingTool &&
-        updateType !== 'tool_call_update' &&
-        updateType !== 'agent_thought_chunk' // Thought chunks during tool execution are normal — don't reset
-      ) {
-        pendingTool = false; // Real output event → tool execution completed
+      } else {
+        const rawKeys = Object.keys(params);
+        const innerKeys =
+          params.update && typeof params.update === 'object'
+            ? Object.keys(params.update as Record<string, unknown>)
+            : [];
+        if (isVendorInternalNotification(methodName)) {
+          log.debug(
+            { sessionId, eventCount, method: methodName, rawKeys, innerKeys, pendingTool },
+            'ACP listener: vendor internal notification received',
+          );
+        } else {
+          log.warn(
+            { sessionId, eventCount, method: methodName, rawKeys, innerKeys, pendingTool },
+            'ACP listener: unclassified event — no sessionUpdate type',
+          );
+        }
       }
       scheduleIdleCheck();
       resetBudget(); // Activity-based: any event resets the turn budget
