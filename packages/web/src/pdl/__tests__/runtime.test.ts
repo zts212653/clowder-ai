@@ -8110,6 +8110,57 @@ it('uses local AGY when an existing Google API key cannot be used and explains t
   }
 });
 
+it('restores the ordinary Google API key when turning off AGY Native in the same draft', async () => {
+  const meta = {
+    ...advancedMemberMetadata(),
+    accounts: [
+      { id: 'google-key', clientId: 'google', authType: 'api_key', displayName: 'Team API key' },
+      { id: 'gemini', clientId: 'google', authType: 'oauth', displayName: 'Gemini' },
+    ],
+  };
+  meta.clients.find((client) => client.id === 'google')?.accounts.push('google-key', 'gemini');
+  const { dom, w } = await boot(
+    undefined,
+    (data) =>
+      Object.assign(data.cats[0], {
+        clientId: 'google',
+        carrier: 'cli',
+        accountRef: 'google-key',
+        configurationSource: 'managed_account',
+      }),
+    undefined,
+    {},
+    (port) => {
+      const { action } = port;
+      port.action = (name, args, element) => (name === 'membersRead' ? meta : action(name, args, element));
+    },
+  );
+  try {
+    w.eval('go("member-codex")');
+    await w.__settled();
+    const toggleAgy = () => w.document.querySelector('[data-act="toggle"][data-k="agyOn"]').click();
+    for (const mode of ['local', 'isolated']) {
+      toggleAgy();
+      const login = w.document.getElementById('f-agyLogin');
+      expect(login.value).toBe('local');
+      if (mode === 'isolated') {
+        login.value = mode;
+        login.dispatchEvent(new w.Event('change', { bubbles: true }));
+        expect(w.eval('VM.member().form.accountRef')).toBe('gemini');
+      }
+      toggleAgy();
+      expect(w.eval('VM.member().form')).toMatchObject({
+        configurationSource: 'managed_account',
+        accountRef: 'google-key',
+        active: { agyLogin: false },
+        save: { n: 0 },
+      });
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
 it('creates only pending selected native partners and retains adjusted preferences and the same second request after an owner rejection', async () => {
   const meta = advancedMemberMetadata();
   const partners = ['first', 'second', 'third'].map((id) => ({

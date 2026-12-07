@@ -1189,12 +1189,18 @@ function bindMembers() {
   }
   SET_AFTER['ss.draft.{k}'] = function (v, d) {
     const state = draft();
-    state.form[memberFields[d.k]] = v;
+    const f = state.form;
+    const wasAgyNative = f.agyNativeEnabled;
+    f[memberFields[d.k]] = v;
     if (d.k !== 'agyOn') return;
-    const { accountRef, agyLoginMode } = state.form;
+    const { accountRef, configurationSource, agyLoginMode } = f;
     if (v) {
+      if (!wasAgyNative) state.agyPlainConnection = { accountRef, configurationSource, agyLoginMode };
       const hasOAuth = meta.accounts.some((a) => a.id === accountRef && eligibleAgyAccount(a));
       setAgyLogin(state, agyLoginMode ?? (hasOAuth ? 'isolated' : 'local'));
+    } else if (state.agyPlainConnection) {
+      Object.assign(f, state.agyPlainConnection);
+      delete state.agyPlainConnection;
     } else if (agyLoginMode === 'local') {
       setAgyLogin(state, 'isolated');
     }
@@ -1244,6 +1250,7 @@ function bindMembers() {
     } else {
       Object.assign(state.form, pdlClone(runtime.form));
       delete state.agyIsolatedAccount;
+      delete state.agyPlainConnection;
       delete state.form.accountBindingMode;
     }
     commitModel(state.form);
@@ -1562,6 +1569,7 @@ function bindMembers() {
     const state = draft();
     try {
       state.form = await act('memberTemplate', { id: data.id, value: JSON.stringify(state.form) });
+      delete state.agyPlainConnection;
       tpl = data.id;
       render(true);
     } catch (error) {

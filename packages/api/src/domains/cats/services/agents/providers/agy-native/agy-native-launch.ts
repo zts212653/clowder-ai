@@ -156,20 +156,22 @@ function canonicalPath(path: string): string {
 
 function localLoginProfileRoot(catId: string, workspaceRoot: string, resume?: NativeSessionBinding): string {
   const dataRoot = canonicalPath(resolveCatCafeDataRoot());
-  const legacyRoot = join(dataRoot, 'agy-local-login');
-  // Existing local sessions may still be stored under the stable release's data root.
-  if (resume?.agyLoginMode === 'local') {
-    const legacyHome = canonicalPath(join(legacyRoot, catId));
-    if (
-      resume.profileHome === legacyHome &&
-      !containsDirectoryPath(workspaceRoot, legacyHome) &&
-      !containsDirectoryPath(legacyHome, workspaceRoot)
-    )
-      return legacyRoot;
-  }
-  // Keep a single location for this instance across all selected workspaces.
+  const instanceRoot = join(dataRoot, 'agy-local-login');
   const instance = createHash('sha256').update(dataRoot).digest('hex');
-  return join(homedir(), '.cat-cafe', 'agy-local-login-by-instance', instance);
+  const fallbackRoot = join(homedir(), '.cat-cafe', 'agy-local-login-by-instance', instance);
+  const boundHome = resume?.agyLoginMode === 'local' ? resume.profileHome : undefined;
+  // New sessions belong to instance backups. A resumed session stays in its original safe location.
+  for (const root of [instanceRoot, fallbackRoot]) {
+    const home = canonicalPath(join(root, catId));
+    if (boundHome && home !== boundHome) continue;
+    if (!containsDirectoryPath(workspaceRoot, home) && !containsDirectoryPath(home, workspaceRoot)) return root;
+  }
+  if (boundHome) {
+    throw new AgyNativeResumeMismatchError(
+      'Local AGY session profile is unavailable or overlaps the selected workspace',
+    );
+  }
+  throw new Error('AGY native profile HOME overlaps the model-readable workspace; set CAT_CAFE_DATA_DIR outside it');
 }
 
 /** Missing AGY binary: same structured diagnostic surface as other startup failures. */

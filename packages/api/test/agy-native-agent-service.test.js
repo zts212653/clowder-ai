@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nativeOpeningCapsuleRevision } from '../dist/domains/cats/services/agents/invocation/request-generation-capsule-source.js';
@@ -572,6 +572,39 @@ describe('F325 one-turn native AGY carrier', () => {
     } finally {
       f.cleanup();
     }
+  });
+
+  test('stores local AGY app data in the instance backup root even when HOME is the workspace', async (t) => {
+    const f = fixture(undefined, { loginMode: 'local', homeRoot: undefined, trustedWorkspaces: undefined });
+    const workspace = realpathSync(f.workspace);
+    const dataRoot = join(realpathSync(f.base), 'instance-data');
+    const env = { HOME: workspace, USERPROFILE: workspace, CAT_CAFE_DATA_DIR: dataRoot };
+    const previousEnv = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    t.after(() => {
+      for (const [key, value] of Object.entries(previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      f.cleanup();
+    });
+    const profileHome = join(dataRoot, 'agy-local-login', 'gemini38');
+    let appDataDir;
+    const events = await collect(
+      f.service.invoke('Read.', {
+        workingDirectory: workspace,
+        spawnCliOverride: async function* (launch) {
+          assert.equal(launch.env.HOME, workspace);
+          const appData = launch.args.find((arg) => arg.startsWith('--app_data_dir='));
+          assert.ok(appData);
+          appDataDir = resolve(geminiDir(launch), appData.slice('--app_data_dir='.length));
+          yield* fakeEvents(launch.args[launch.args.indexOf('--agent') + 1], launch.cwd, 'backup-local', 'Done.');
+        },
+      }),
+    );
+    assert.equal(events.find((event) => event.nativeSessionBinding)?.nativeSessionBinding.profileHome, profileHome);
+    assert.equal(appDataDir, join(profileHome, '.gemini', 'antigravity-cli'));
+    assert.equal(existsSync(join(workspace, '.cat-cafe', 'agy-local-login-by-instance')), false);
   });
 
   test('uses the existing agy login without a member workspace list and resumes with separate app state', async (t) => {
