@@ -286,7 +286,11 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
           if (session.agentFile && !scopedLaunch) {
             const name = catId.toLowerCase().replace(/[^a-z0-9-]/g, '-') || 'cat';
             const identity = mcpPlan
-              ? buildKimiL0AgentFileContent({ catId, l0: scope.instructions, additionalSystemPrompt: options.systemPrompt })
+              ? buildKimiL0AgentFileContent({
+                  catId,
+                  l0: scope.instructions,
+                  additionalSystemPrompt: options.systemPrompt,
+                })
               : [
                   '---',
                   `name: cat-cafe-l0-${name}`,

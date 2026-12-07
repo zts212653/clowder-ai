@@ -66,11 +66,7 @@ import {
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from './acp-event-transformer.js';
 import { readAcpImageBlocks, withAcpImages } from './acp-image-input.js';
 import { AcpImageInputError, type AcpPromptInput } from './acp-prompt-content.js';
-import {
-  callbackEnvDiagnostic,
-  materializeSessionMcpServers,
-  supportsHttpMcpTransport,
-} from './acp-session-env.js';
+import { callbackEnvDiagnostic, materializeSessionMcpServers, supportsHttpMcpTransport } from './acp-session-env.js';
 import { settlePendingAcpRecalls } from './acp-tool-events.js';
 import { AcpSessionBindingError } from './active-session-cache.js';
 import { createAgyAcpPermissionHandler } from './agy/agy-acp-permission.js';
