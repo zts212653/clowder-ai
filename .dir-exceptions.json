@@ -113,20 +113,6 @@
       "ticket": "F23-followup"
     },
     {
-      "path": "packages/api/src/infrastructure/harness-eval",
-      "owner": "opus",
-      "reason": "2026-12-03 UTC exact public-cut reassessment at next@86a4bef1: 69 direct TypeScript files. Since reviewed public merge b565043c: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 82 outside API-source callers and 15 referenced directory groups; computed imports and package aliases are excluded. Measurement, exposure and retirement projections share owner/trust references and evidence registration. Bounded 7-day reassessment through 2026-12-10, using the independently approved 4-day/7-day controls alongside the actual projection regrouping and one-exception removal. Original public owner/ticket remain historical domain provenance; current baseline maintenance belongs to Task748. Structural debt remains open.",
-      "expiresAt": "2026-12-10",
-      "ticket": "F192"
-    },
-    {
-      "path": "packages/api/src/infrastructure/harness-eval/publish-verdict",
-      "owner": "opus",
-      "reason": "2026-12-03 UTC exact public-cut reassessment at next@86a4bef1: 28 direct TypeScript files. Since reviewed public merge b565043c: 0 added, 0 removed, 0 surviving files changed. Literal relative-import AST graph: 31 outside API-source callers and 20 referenced directory groups; computed imports and package aliases are excluded. Publication acceptance, output transactions and result receipts share published identity and original evidence consumers. Bounded 7-day reassessment through 2026-12-10, using the independently approved 4-day/7-day controls alongside the actual projection regrouping and one-exception removal. Original public owner/ticket remain historical domain provenance; current baseline maintenance belongs to Task748. Structural debt remains open.",
-      "expiresAt": "2026-12-10",
-      "ticket": "F192"
-    },
-    {
       "path": "packages/api/src/domains/cats/services/stores/redis",
       "owner": "opus",
       "reason": "2026-12-03 UTC exact public-cut reassessment at next@86a4bef1: 93 direct TypeScript files. Since reviewed public merge b565043c: 0 added, 0 removed, 4 surviving files changed. Literal relative-import AST graph: 35 outside API-source callers and 18 referenced directory groups; computed imports and package aliases are excluded. Store schemas, indexes and cursor protocols retain their existing cross-reader contracts. Bounded 4-day reassessment through 2026-12-07, using the independently approved 4-day/7-day controls alongside the actual projection regrouping and one-exception removal. Original public owner/ticket remain historical domain provenance; current baseline maintenance belongs to Task748. Structural debt remains open.",

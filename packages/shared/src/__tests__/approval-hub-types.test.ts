@@ -144,20 +144,8 @@ describe('F246 Phase I approval provenance contract', () => {
   });
 
   it('keeps the admitted producer union exhaustive through F321 and excludes F028', () => {
-    const ids: ApprovalProducerId[] = [
-      'F128',
-      'F139',
-      'F193',
-      'F221',
-      'F225',
-      'F231',
-      'F260',
-      'F266',
-      'F276',
-      'F306',
-      'F321',
-    ];
-    assert.equal(ids.length, 11);
+    const ids: ApprovalProducerId[] = ['F128', 'F139', 'F193', 'F221', 'F225', 'F231', 'F260', 'F276', 'F306', 'F321'];
+    assert.equal(ids.length, 10);
     assert.equal(ids.includes('F028' as ApprovalProducerId), false);
   });
 

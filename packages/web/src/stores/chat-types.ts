@@ -825,7 +825,6 @@ export type WorkspaceFileNavigationOrigin =
       viewportOffsetPx: number;
     }
   | { kind: 'workspace-document'; worktreeId: string; path: string; line: number }
-  | { kind: 'evolution-media'; programId: string; readingState: string; expanded: boolean }
   | { kind: 'workspace-home-search'; query: string; viewportOffsetPx?: number }
   | { kind: 'workspace-tools-search'; threadId: string; query: string; viewportOffsetPx: number }
   | { kind: 'workspace-home-artifact'; threadId: string; artifactId: string; viewportOffsetPx: number }
@@ -865,8 +864,6 @@ export interface WorkspaceOpenRequest {
         navigationOrigin?: WorkspaceFileNavigationOrigin;
       }
     | { kind: 'mode'; mode: Exclude<WorkspaceMode, 'dev' | 'team'> }
-    | { kind: 'evolution-program'; programId: string }
-    | { kind: 'evolution-home' }
     | { kind: 'artifact'; artifact: ThreadArtifactDTO; navigationOrigin?: WorkspaceFileNavigationOrigin }
     | {
         kind: 'file';

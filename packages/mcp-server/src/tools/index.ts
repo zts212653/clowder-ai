@@ -70,37 +70,6 @@ export {
   updateTaskInputSchema,
 } from './callback-tools.js';
 export {
-  advanceEvolutionProgramChangeInputSchema,
-  capabilityEvolutionChangeTools,
-  handleAdvanceEvolutionProgramChange,
-} from './capability-evolution-change-tools.js';
-export {
-  beginEvolutionPreparationInputSchema,
-  capabilityEvolutionPreparationTools,
-  handleBeginEvolutionPreparationWork,
-  handleSubmitEvolutionPreparation,
-  submitEvolutionPreparationCommandSchema,
-  submitEvolutionPreparationInputSchema,
-} from './capability-evolution-preparation-tools.js';
-export {
-  capabilityEvolutionRoundTools,
-  constituteEvolutionProgramInputSchema,
-  handleConstituteEvolutionProgram,
-  handleOpenEvolutionRound,
-  handleRecordEvolutionEvaluation,
-  openEvolutionRoundInputSchema,
-  recordEvolutionEvaluationInputSchema,
-} from './capability-evolution-round-tools.js';
-export {
-  capabilityEvolutionTools,
-  getEvolutionProgramInputSchema,
-  handleGetEvolutionProgram,
-  handleStartEvolutionProgram,
-  handleUpdateEvolutionProgram,
-  startEvolutionProgramInputSchema,
-  updateEvolutionProgramInputSchema,
-} from './capability-evolution-tools.js';
-export {
   contentEditorTools,
   editOfficeDocumentInputSchema,
   handleEditOfficeDocument,
@@ -119,13 +88,6 @@ export {
   handleReadEntrustedWork,
   readEntrustedWorkInputSchema,
 } from './entrusted-work-read-tools.js';
-export {
-  evalLifecycleTools,
-  handleProposeEvalRepair,
-  handleRecordEvalLifecycle,
-  proposeEvalRepairInputSchema,
-  recordEvalLifecycleInputSchema,
-} from './eval-lifecycle-tools.js';
 export {
   backfillEventsInputSchema,
   eventMemoryTools,
@@ -156,7 +118,6 @@ export {
   handleReadFileSlice,
   readFileSliceInputSchema,
 } from './file-tools.js';
-export { handleGetHarnessHistory, handlePublishHarnessHistory, harnessHistoryTools } from './harness-history-tools.js';
 export {
   capabilitiesSnapshotInputSchema,
   handleCapabilitiesSnapshot,
@@ -199,18 +160,6 @@ export {
   recordMemoryCueOutcomeInputSchema,
 } from './memory-cue-tools.js';
 export {
-  handleListPawFeelInbox,
-  handleTriagePawFeel,
-  listPawFeelInboxInputSchema,
-  pawFeelDispositionTools,
-  triagePawFeelInputSchema,
-} from './paw-feel-disposition-tools.js';
-export {
-  handleScanPawFeelInbox,
-  pawFeelInboxAuditScanTools,
-  scanPawFeelInboxInputSchema,
-} from './paw-feel-inbox-audit-scan-tool.js';
-export {
   handleRunPerspective,
   perspectiveTools,
   runPerspectiveInputSchema,
@@ -241,8 +190,6 @@ export {
   buildProviderFromEnv,
   createProtocolTools,
 } from './protocol-tools.js';
-// F192 Phase H AC-H4: cat_cafe_publish_verdict tool
-export { handlePublishVerdict, publishVerdictInputSchema, publishVerdictTools } from './publish-verdict-tool.js';
 export {
   handleRealtimeCompanionStart,
   handleRealtimeCompanionStatus,
@@ -310,23 +257,13 @@ export {
   signalsTools,
 } from './signals-tools.js';
 export {
-  bindRequestReviewConsumptionInputSchema,
   createSkillConsumptionTools,
-  dismissRequestReviewConsumptionInputSchema,
   dismissSkillConsumptionInputSchema,
-  handleBindRequestReviewConsumption,
-  handleDismissRequestReviewConsumption,
   handleDismissSkillConsumption,
   handleOpenWithWorkspaceNavigator,
-  handlePrepareRequestReviewConsumption,
   handlePrepareSkillConsumption,
-  handleRecordRequestReviewConsumption,
-  handleRecordRequestReviewOwnerFact,
   openWithWorkspaceNavigatorInputSchema,
-  prepareRequestReviewConsumptionInputSchema,
   prepareSkillConsumptionInputSchema,
-  recordRequestReviewConsumptionInputSchema,
-  recordRequestReviewOwnerFactInputSchema,
   skillConsumptionTools,
 } from './skill-consumption-tools.js';
 export {

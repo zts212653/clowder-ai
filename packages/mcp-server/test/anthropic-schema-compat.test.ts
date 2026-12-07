@@ -8,8 +8,6 @@ import { ownerTruthRefV1Schema } from '@cat-cafe/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer } from '../src/index.js';
-import { openEvolutionRoundInputSchema } from '../src/tools/capability-evolution-round-tools.js';
-import { startEvolutionProgramInputSchema } from '../src/tools/capability-evolution-tools.js';
 
 interface PatternEntry {
   path: string;
@@ -58,8 +56,6 @@ describe('MCP schema pattern portability', () => {
       const listed = await client.listTools();
       const patterns = listed.tools.flatMap((tool) => patternsIn(tool.inputSchema, tool.name));
       assert.ok(patterns.length > 0);
-      assert.ok(patterns.some((entry) => entry.path.startsWith('cat_cafe_prepare_request_review_consumption/')));
-      assert.ok(patterns.some((entry) => entry.path.endsWith('/joinKey')));
       for (const entry of patterns) assertPortablePattern(entry);
 
       const ownerPatterns = patterns.filter((entry) => entry.path.endsWith('/ownerStateRef'));
@@ -87,11 +83,7 @@ describe('MCP schema pattern portability', () => {
   });
 
   it('preserves owner-ref payload rejection and bounds in shared and duplicated MCP validators', () => {
-    const validators = [
-      ownerTruthRefV1Schema,
-      startEvolutionProgramInputSchema.targetRef,
-      openEvolutionRoundInputSchema.evidenceProofRef,
-    ];
+    const validators = [ownerTruthRefV1Schema];
     for (const schema of validators) {
       for (const suffix of ['a/b#c@v1', 'thread_1:消息-2']) {
         assert.ok(schema.safeParse({ ownerFeatureId: 'F100', ownerStateRef: `source:${suffix}` }).success);
@@ -109,11 +101,6 @@ describe('MCP schema pattern portability', () => {
     for (const path of [
       'packages/shared/src/types/capability-evolution-refs.ts',
       'packages/shared/src/types/capability-evolution-observation.ts',
-      'packages/mcp-server/src/tools/capability-evolution-tools.ts',
-      'packages/mcp-server/src/tools/capability-evolution-round-tools.ts',
-      'packages/api/src/infrastructure/harness-eval/paw-feel-disposition/direct-repair/direct-repair-federation.ts',
-      'packages/api/test/capability-evolution-evaluation-owner-join.test.js',
-      'packages/api/test/harness-eval/measurement-decision-proof-normalized.test.js',
     ]) {
       const source = readFileSync(`${repoRoot}/${path}`, 'utf8');
       const fixed = execFileSync(process.execPath, [biome, 'check', '--write', `--stdin-file-path=${path}`], {
@@ -122,7 +109,11 @@ describe('MCP schema pattern portability', () => {
         encoding: 'utf8',
         timeout: 10_000,
       });
-      assert.equal(fixed, source, `${path}: auto-fix must preserve portable regex escapes`);
+      assert.equal(
+        fixed.replaceAll('\r\n', '\n'),
+        source.replaceAll('\r\n', '\n'),
+        `${path}: auto-fix must preserve portable regex escapes`,
+      );
     }
   });
 });

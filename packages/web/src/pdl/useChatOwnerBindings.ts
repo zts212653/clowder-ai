@@ -1,5 +1,5 @@
 'use client';
-import type { CustodyOfferV1, FrustrationIssue, HydratedMessageBundle, PawFeelInboxPage } from '@cat-cafe/shared';
+import type { CustodyOfferV1, FrustrationIssue, HydratedMessageBundle } from '@cat-cafe/shared';
 import { useEffect, useState } from 'react';
 import { reconcileThreadWithServer } from '@/hooks/queue-reconciliation';
 import type { ChatData } from './chat-models';
@@ -50,9 +50,6 @@ interface ChatOwnerData {
   deliveryErrors: Record<string, Record<string, string>>;
   proposalErrors: Record<string, string>;
   onboarding?: { demo: OnboardingReceipt; entry: OnboardingReceipt };
-  pawSource?: { messageId: string; page: PawFeelInboxPage | { error: string } };
-  /** How many disposition bundles each [爪感差 message has; 相关处置 shows only when it has some. */
-  pawCounts: Record<string, number>;
 }
 
 /** Source-owner responses are pushed as data; all cards, dialogs and popovers project in the app. */
@@ -69,7 +66,6 @@ export function useChatOwnerBindings(
     delivery: {},
     repeatReceipts: {},
     deliveryErrors: {},
-    pawCounts: {},
     proposalErrors: {},
   });
   useEffect(() => {
@@ -152,31 +148,6 @@ export function useChatOwnerBindings(
     void Promise.all(proposalTargets.map((t) => loadProposal(t.mid, abort.signal)));
     return () => abort.abort();
   }, [needed, identity]);
-  // A finished member message in its own thread carrying a [爪感差 signal: its dispositions are read once.
-  const pawTargets = data.messages
-    .filter(
-      (m) =>
-        !m.isStreaming &&
-        !!m.catId &&
-        m.content.includes('[爪感差') &&
-        !(m.extra?.crossPost?.sourceThreadId && m.extra.crossPost.sourceThreadId !== data.threadId),
-    )
-    .map((m) => m.id);
-  const pawIdentity = pawTargets.join(',');
-  useEffect(() => {
-    if (!needed) return;
-    const abort = new AbortController();
-    for (const mid of pawTargets.filter((id) => read.pawCounts[id] === undefined)) {
-      void request<PawFeelInboxPage>(`/api/paw-feel/source/${encodeURIComponent(mid)}`, { signal: abort.signal }).then(
-        (page) => setRead((s) => ({ ...s, pawCounts: { ...s.pawCounts, [mid]: page.bundles.length } })),
-        () => {
-          if (!abort.signal.aborted) setRead((s) => ({ ...s, pawCounts: { ...s.pawCounts, [mid]: 0 } }));
-        },
-      );
-    }
-    return () => abort.abort();
-  }, [needed, pawIdentity]);
-
   const action = async (name: string, args: Record<string, string>) => {
     switch (name) {
       case 'cafeVoteEnd':
@@ -378,16 +349,6 @@ export function useChatOwnerBindings(
             : s,
         );
         return name === 'guideNext' ? entry : receipt;
-      }
-      case 'msgDisposition': {
-        let page: PawFeelInboxPage | { error: string };
-        try {
-          page = await request<PawFeelInboxPage>(`/api/paw-feel/source/${encodeURIComponent(args.mid)}`);
-        } catch (error) {
-          page = { error: (error as Error).message };
-        }
-        setRead((s) => ({ ...s, pawSource: { messageId: args.mid, page } }));
-        return { messageId: args.mid, page };
       }
       default:
         return false;

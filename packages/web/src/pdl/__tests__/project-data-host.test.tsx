@@ -38,13 +38,11 @@ const owners = vi.hoisted(() => {
     'general',
     'board',
     'schedule',
-    'evaluation',
     'signals',
     'team',
     'ops',
     'preview',
     'replay',
-    'evolution',
     'voice',
     'reviews',
     'memory',
@@ -87,13 +85,11 @@ vi.mock('../useSidebarBindings', () => ({ useSidebarBindings: () => owners.sideb
 vi.mock('../useGeneralBindings', () => ({ useGeneralBindings: () => owners.general }));
 vi.mock('../useBoardBindings', () => ({ useBoardBindings: () => owners.board }));
 vi.mock('../useScheduleBindings', () => ({ useScheduleBindings: () => owners.schedule }));
-vi.mock('../useEvaluationBindings', () => ({ useEvaluationBindings: () => owners.evaluation }));
 vi.mock('../useSignalBindings', () => ({ useSignalBindings: () => owners.signals }));
 vi.mock('../useTeamBindings', () => ({ useTeamBindings: () => owners.team }));
 vi.mock('../useOpsBindings', () => ({ useOpsBindings: () => owners.ops }));
 vi.mock('../usePreviewBindings', () => ({ usePreviewBindings: () => owners.preview }));
 vi.mock('../useReplayBindings', () => ({ useReplayBindings: () => owners.replay }));
-vi.mock('../useEvolutionBindings', () => ({ useEvolutionBindings: () => owners.evolution }));
 vi.mock('../useVoiceBindings', () => ({ useVoiceBindings: () => owners.voice }));
 vi.mock('../useReviewBindings', () => ({ useReviewBindings: () => owners.reviews, ReviewOwnerBinding: () => null }));
 vi.mock('../useMemoryBindings', () => ({ useMemoryBindings: () => owners.memory }));

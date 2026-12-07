@@ -73,24 +73,16 @@ GT 的判定域与取得成本分别核验，不能用便宜的裁判替代其�
 
 ## 从当前状态选择下一步
 
-先用 `cat_cafe_get_evolution_program` 读最新 projection 与已有责任链。下表是定位下一动作的导航，不是要求每个任务重新造一遍设施。调用前读取当前工具 schema；`expectedSequence` 来自新读回，幂等键绑定真实操作来源，冲突后重新读，不能编阶段或跳过 owner gate。
+先检查原任务和相应 owner 能提供的现有证据。F311 的 Program 工具和 Host 工作台已退役。下面的判断次序可用于准备草案或沿已有授权推进。
 
-| 当前事实/缺口 | 已有正式入口 | 完成依据与不能跳过的边界 |
+| 当前事实或缺口 | 可以继续的工作 | 完成依据 |
 |---|---|---|
-| 用户已给具体目标，尚无项目 | `cat_cafe_start_evolution_program` | 真实 target/source 绑定；同一请求幂等，不从空白造角色与证书 |
-| 目标/测量/经济约定及角色已由 owner 提供 | `cat_cafe_constitute_evolution_program` | 传 owner refs；方法草稿或人话摘要不是正式证书 |
-| 真实观察来源与 proof 已齐 | `cat_cafe_link_evolution_program_observation` | F299 轨迹、异质 owner surfaces、join/consumer/instrumentation 与 F267 proof 依当前契约解析；缺项不补影子来源 |
-| 观测项目可请求评估 | `cat_cafe_open_evolution_round` | F192 决定是否触发，F267 证明 exposure；请求发出不等于已经开轮 |
-| 评估轮已有测量、归因或干预依据 | `cat_cafe_record_evolution_evaluation` | 只传允许的身份与候选引用；结果、分层判据和 intervention card 由 owner 解析，不由猫自报 verdict |
-| 干预具备可行动条件，或审批/写回正在进行 | `cat_cafe_advance_evolution_program_change` 的 `propose` / `sync` | 操作型入口复用 F246/F266/F313/asset owner；不拼造 Approval、Task、mutation 或 outcome；旧批准不跨版本复用 |
-| 已有 merged-and-loaded 的新任务 outcome，并有明确价值裁决 | 同一入口的 `decide` | keep/tune/rollback/sunset/no_change 依真实 owner/operator 决策与工具门；作者不能靠方法说明自批 |
-| 暂停、恢复、专家、撤回或用户留存选择 | `cat_cafe_update_evolution_program` | 审计化生命周期动作；结束不是删除，默认持久化，retention/forget 要显式选择 |
+| 用户已给出具体目标 | 在原任务中整理对象、结果和待查 owner | 用户原话、可定位的原始来源 |
+| 已知对象、量尺和角色 | 带现有版本和边界进入评估设计 | 规约或测量要求得到相应 owner 确认 |
+| 观察来源和用途明确 | 核验当前原件、实际观测和证据缺口 | 观测、归因和限制能由原件复核 |
+| 有可验证的干预方向 | 在授权内交接给原 owner 或准备隔离试验 | 采用、结果和后续裁决由相应责任方验证 |
 
-新 thread 接手时，恢复“对象/claim、阶段、当前版本、owner/责任、证据限制、下一实际动作”即可；这些从原 Program 和原真相源读取，不新建第二份状态账本，也不要求人类把历史讨论再讲一次。
-
-表中条件要由当前原件验证；行与行之间仍有可做的调查、隔离试验和 owner 工作，
-不是等所有证书齐全后才开始。已有事实与授权可继续使用，推进时实际执行选中的
-下一动作；发出请求、收到回执、后果成熟和可行动分别判断。
+新 thread 接手时，恢复对象、阶段、版本、责任、证据限制和下一动作。从原任务与原真相源取得这些事实。
 
 ## 在证据不齐时仍然前进
 

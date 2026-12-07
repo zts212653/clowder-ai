@@ -78,6 +78,8 @@ for (const scenario of [
         break;
       case 'dismissed':
         recorded.use = 'dismissed';
+        delete recorded.reviewMessageId;
+        recorded.dismissalReason = 'outside_local_review_scope';
         break;
     }
     x.ledger.read = async () => records;

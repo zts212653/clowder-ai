@@ -197,7 +197,7 @@ async function tryDetectMagicWords(
     return;
   }
   try {
-    const { detectMagicWords } = await import('../infrastructure/harness-eval/task-outcome/magic-word-detector.js');
+    const { detectMagicWords } = await import('../domains/memory/magic-word-detector.js');
     const hits = detectMagicWords(content);
     if (hits.length > 0) {
       // 砚砚 (non-blocking): pass a short excerpt of the triggering message so the
