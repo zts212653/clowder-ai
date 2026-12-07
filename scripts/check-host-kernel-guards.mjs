@@ -72,7 +72,8 @@ export function checkTopLevelDomains(
       findings.push({
         check: 'top-level-domain',
         path: `${API_DOMAINS_REL}/${entry.name}`,
-        reason: 'New top-level domains/* dir requires Host Kernel approval (host-kernel-whitepaper.md sections 4.1 & 5.2).',
+        reason:
+          'New top-level domains/* dir requires Host Kernel approval (host-kernel-whitepaper.md sections 4.1 & 5.2).',
       });
     }
   }
@@ -83,7 +84,8 @@ export function checkTopLevelDomains(
         findings.push({
           check: 'stale-allowed-domain',
           path: `${API_DOMAINS_REL}/${allowedName}`,
-          reason: 'Retired domain still listed in ALLOWED_TOP_LEVEL_DOMAINS; remove it in lockstep to prevent recreation.',
+          reason:
+            'Retired domain still listed in ALLOWED_TOP_LEVEL_DOMAINS; remove it in lockstep to prevent recreation.',
         });
       }
     }
