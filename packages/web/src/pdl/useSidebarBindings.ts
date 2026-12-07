@@ -3,12 +3,17 @@ import type { ThreadAttentionGroup, ThreadAttentionPreferences } from '@cat-cafe
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GroupUndoReceipt } from '@/components/ThreadSidebar/search-group-types';
 import type { ThreadAttentionGroupCommand } from '@/components/ThreadSidebar/use-attention-clusters';
+import { useChatStore } from '@/stores/chatStore';
 import type { ThreadLabel } from '@/stores/label-store';
 import type { SidebarSnapshotRow } from '@/stores/sidebarProjectionStore';
 import { useSidebarProjectionStore } from '@/stores/sidebarProjectionStore';
-import { apiSessionIdentity } from '@/utils/api-session-identity';
+import { API_HTTP_RECOVERED, apiSessionIdentity } from '@/utils/api-session-identity';
 import { extractPendingLabelSuggestions, filterSuggestions, type PendingLabelSpec } from '@/utils/batch-apply-labels';
-import { invalidateSidebarProjection, refreshSidebarThreadSnapshot } from '@/utils/sidebar-thread-snapshot';
+import {
+  invalidateSidebarProjection,
+  readEarlierSidebarThreads,
+  refreshSidebarThreadSnapshot,
+} from '@/utils/sidebar-thread-snapshot';
 import { THREAD_ATTENTION_INVALIDATED } from '@/utils/thread-attention-invalidation';
 import type { ChatData } from './chat-models';
 import { request, write } from './owner-api';
@@ -20,6 +25,8 @@ export interface SidebarOwner {
 
 export interface SidebarSource {
   owner: SidebarOwner | null;
+  hasOlderThreads?: boolean;
+  readState?: 'loading' | 'error' | 'empty' | 'ready' | 'refreshing' | 'stale';
   classification: {
     phase: string;
     error: string;
@@ -29,9 +36,22 @@ export interface SidebarSource {
   attention: (Pick<SidebarSnapshotRow, 'id' | 'unreadCount' | 'hasUserMention' | 'presence'> & { lastWho: string })[];
 }
 
-export function useSidebarBindings(data: ChatData, needed: boolean | number = false) {
+export function useSidebarBindings(data: ChatData, needed: boolean | number = false, socketConnected = false) {
+  const sidebarDemanded = Boolean(needed);
   const projection = useSidebarProjectionStore((s) => s.rows);
+  const hasOlderThreads = useSidebarProjectionStore((s) => s.hasOlderThreads);
+  const readState = useSidebarProjectionStore((s) => {
+    if (!s.hasCanonicalSnapshot) {
+      if (s.hasDirectorySnapshot) return s.readFailed ? 'stale' : 'refreshing';
+      return s.readFailed ? 'error' : 'loading';
+    }
+    if (s.readFailed) return 'stale';
+    if (s.refreshing && s.rows.length > 0) return 'refreshing';
+    return s.rows.length ? 'ready' : 'empty';
+  });
   const sequence = useRef(0);
+  const recoverRead = useRef<(() => void) | undefined>();
+  const previousSocket = useRef(socketConnected);
   const read = useRef<{ owner: SidebarOwner | null; error: unknown }>({ owner: null, error: null });
   const [, changed] = useState(0);
   const classification = useRef<{
@@ -58,6 +78,8 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     [projection, data.threadId, data.messages],
   );
   if (source.current.attention !== attention) source.current = { ...source.current, attention };
+  if (source.current.hasOlderThreads !== hasOlderThreads) source.current = { ...source.current, hasOlderThreads };
+  if (source.current.readState !== readState) source.current = { ...source.current, readState };
   const publish = () => {
     source.current = { ...source.current, owner: read.current.owner };
     source.current = { ...source.current, classification: classification.current };
@@ -67,14 +89,13 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     read.current = { owner, error: null };
     publish();
   };
-  const load = useCallback(async (fresh = true) => {
+  const load = useCallback(async () => {
     const ticket = ++sequence.current;
     const identity = apiSessionIdentity.getSnapshot();
     try {
       const [preferences, labels] = await Promise.all([
         request<SidebarOwner['preferences']>('/api/config/thread-attention', undefined, { afterCurrentGet: true }),
         request<ThreadLabel[]>('/api/labels', undefined, { afterCurrentGet: true }),
-        fresh ? invalidateSidebarProjection() : refreshSidebarThreadSnapshot(),
       ]);
       if (ticket === sequence.current && identity === apiSessionIdentity.getSnapshot()) accept({ preferences, labels });
     } catch (error) {
@@ -85,38 +106,117 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     }
   }, []);
   useEffect(() => {
-    if (!needed) return;
-    const refresh = () => {
-      void load().catch(() => {});
+    if (!sidebarDemanded) return;
+    let active = true;
+    let recoverAfterCurrent = false;
+    let recovering = false;
+    const retry = () => {
+      recovering = true;
+      void refreshSidebarThreadSnapshot({ directoryFirst: true }).finally(() => {
+        recovering = false;
+      });
+    };
+    const recover = (confirmedHttpRecovery = false) => {
+      if (recovering) return;
+      const { refreshing, readFailed } = useSidebarProjectionStore.getState();
+      if (refreshing && (readFailed || confirmedHttpRecovery)) recoverAfterCurrent = true;
+      else if (readFailed && !refreshing) retry();
+    };
+    const recoverHttp = () => recover(true);
+    recoverRead.current = recover;
+    const releaseRead = useSidebarProjectionStore.subscribe((state, previous) => {
+      if (!recoverAfterCurrent || state.refreshing || !previous.refreshing) return;
+      recoverAfterCurrent = false;
+      if (state.readFailed) {
+        queueMicrotask(() => {
+          const current = useSidebarProjectionStore.getState();
+          if (active && !recovering && current.readFailed && !current.refreshing) retry();
+        });
+      }
+    });
+    const refresh = () => Promise.all([load().catch(() => {}), invalidateSidebarProjection()]);
+    const recoverVisible = () => {
+      const { hasCanonicalSnapshot, readFailed } = useSidebarProjectionStore.getState();
+      if (hasCanonicalSnapshot && !readFailed) return refresh();
+      recover();
+      return load().catch(() => {});
+    };
+    let foregroundGeneration: number | undefined;
+    const refreshForeground = () => {
+      const { generation } = apiSessionIdentity.getSnapshot();
+      if (foregroundGeneration === generation) return;
+      foregroundGeneration = generation;
+      void recoverVisible().finally(() => {
+        if (foregroundGeneration === generation) foregroundGeneration = undefined;
+      });
     };
     const visible = () => {
-      if (document.visibilityState === 'visible') refresh();
+      if (document.visibilityState === 'visible') refreshForeground();
     };
-    void load(false).catch(() => {});
-    const events = [THREAD_ATTENTION_INVALIDATED, 'focus', 'online', 'cat-cafe:socket-reconnected'];
+    const recoveryEvents = ['online', 'cat-cafe:socket-reconnected'];
     const approved = (event: Event) => {
       const detail = (event as CustomEvent<{ status?: string; createdThreadId?: string }>).detail;
       if (detail?.status === 'approved' && detail.createdThreadId) refresh();
     };
     window.addEventListener('cat-cafe:proposal-updated', approved);
-    events.forEach((event) => window.addEventListener(event, refresh));
+    window.addEventListener(THREAD_ATTENTION_INVALIDATED, refresh);
+    window.addEventListener('focus', refreshForeground);
+    recoveryEvents.forEach((event) => window.addEventListener(event, recoverVisible));
+    window.addEventListener(API_HTTP_RECOVERED, recoverHttp);
     document.addEventListener('visibilitychange', visible);
     const releaseIdentity = apiSessionIdentity.subscribe(() => {
       ++sequence.current;
+      recoverAfterCurrent = false;
       read.current = { owner: null, error: null };
       publish();
-      refresh();
+      if (apiSessionIdentity.getSnapshot().ownerUserId) {
+        void refreshSidebarThreadSnapshot({ directoryFirst: true });
+        void load().catch(() => {});
+      }
     });
     return () => {
+      active = false;
       ++sequence.current;
-      events.forEach((event) => window.removeEventListener(event, refresh));
+      recoverRead.current = undefined;
+      releaseRead();
+      window.removeEventListener(THREAD_ATTENTION_INVALIDATED, refresh);
+      window.removeEventListener('focus', refreshForeground);
+      recoveryEvents.forEach((event) => window.removeEventListener(event, recoverVisible));
+      window.removeEventListener(API_HTTP_RECOVERED, recoverHttp);
       window.removeEventListener('cat-cafe:proposal-updated', approved);
       document.removeEventListener('visibilitychange', visible);
       releaseIdentity();
     };
+  }, [sidebarDemanded, load]);
+  useEffect(() => {
+    if (!needed) return;
+    void refreshSidebarThreadSnapshot({ directoryFirst: true });
+    // An unconfirmed session will load the owner metadata through the identity subscription above.
+    if (apiSessionIdentity.getSnapshot().ownerUserId) void load().catch(() => {});
   }, [needed, load]);
+  useEffect(() => {
+    const connected = socketConnected && !previousSocket.current;
+    previousSocket.current = socketConnected;
+    if (connected) recoverRead.current?.();
+  }, [socketConnected]);
+  useEffect(() => {
+    const sidebar = useSidebarProjectionStore.getState();
+    if (!needed || !sidebar.hasOlderThreads || data.threadId === 'default') return;
+    const displayedRows =
+      sidebar.refreshing && sidebar.hasDirectorySnapshot && !sidebar.hasCanonicalSnapshot
+        ? useChatStore.getState().threads
+        : sidebar.rows;
+    if (!displayedRows.some((row) => row.id === data.threadId)) {
+      void refreshSidebarThreadSnapshot();
+    }
+  }, [needed, data.threadId]);
   const action = async (name: string, args: Record<string, string>) => {
     switch (name) {
+      case 'sidebarRetry':
+        await refreshSidebarThreadSnapshot({ directoryFirst: true });
+        return true;
+      case 'sidebarLoadEarlier':
+        return readEarlierSidebarThreads();
       case 'clDismiss':
         classification.current = { phase: 'idle', error: '', newLabels: [], suggestions: [] };
         publish();
@@ -127,11 +227,14 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         publish();
         try {
           const labels = read.current.owner!.labels;
-          const unclassified = data.threads.filter(
+          const sidebar = useSidebarProjectionStore.getState();
+          if (sidebar.hasOlderThreads && !(await readEarlierSidebarThreads())) throw new Error('common.dataError');
+          const threads = sidebar.hasCanonicalSnapshot ? useChatStore.getState().threads : data.threads;
+          const unclassified = threads.filter(
             (t) => t.id !== 'default' && !t.systemKind && !t.deletedAt && !t.labels?.length,
           );
           const organizer =
-            data.threads.find((t) => t.title === 'Thread 整理助手') ??
+            threads.find((t) => t.title === 'Thread 整理助手') ??
             (await write<{ id: string }>('/api/threads', { title: 'Thread 整理助手' }));
           const format = labels.length
             ? '<!-- SUGGESTIONS_JSON:{"threadId1":["labelId1"]} -->'
@@ -231,7 +334,10 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         await invalidateSidebarProjection();
         return true;
       case 'sidebarArchive': {
-        const targets = data.threads.filter(
+        const sidebar = useSidebarProjectionStore.getState();
+        if (sidebar.hasOlderThreads && !(await readEarlierSidebarThreads())) return false;
+        const threads = sidebar.hasCanonicalSnapshot ? useChatStore.getState().threads : data.threads;
+        const targets = threads.filter(
           (t) => t.projectPath === args.id && t.id !== 'default' && !t.systemKind && !t.deletedAt,
         );
         const results = await Promise.allSettled(
@@ -240,7 +346,7 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
         await Promise.all([load(), invalidateSidebarProjection()]);
         const failed = results.find((result) => result.status === 'rejected');
         if (failed?.status === 'rejected') throw failed.reason;
-        return true;
+        return targets.map((thread) => thread.id);
       }
       case 'sidebarRestore':
         try {

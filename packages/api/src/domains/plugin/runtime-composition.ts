@@ -12,6 +12,7 @@ import type { IConnectorThreadBindingStore } from '../../infrastructure/connecto
 import { WhisperSttProvider } from '../../infrastructure/connectors/media/WhisperSttProvider.js';
 import { createModuleLogger } from '../../infrastructure/logger.js';
 import type { AgentKeyRegistry } from '../cats/services/agents/agent-key/AgentKeyRegistry.js';
+import type { SessionImplementationRegistry } from '../cats/services/agents/session-contract/implementation-registry.js';
 import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
@@ -49,6 +50,7 @@ import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-ru
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
+import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -85,6 +87,7 @@ import type { PluginMembersServices } from './host-surface/plugin-members-host.j
 import { createPluginNeutralHost } from './host-surface/plugin-neutral-host.js';
 import { createPluginOwnerChatHost } from './host-surface/plugin-owner-chat.js';
 import { type PluginPrivateStoragePort, RedisPluginPrivateStorage } from './host-surface/plugin-private-storage.js';
+import { createPluginUsageHost } from './host-surface/plugin-usage-host.js';
 import { PluginAddressedTargets } from './manager/addressing/plugin-addressed-targets.js';
 import { connectorPermissionsProjection } from './manager/connector-settings.js';
 import { GitPluginPackageAdmission } from './manager/git-package-admission.js';
@@ -145,6 +148,12 @@ export interface PluginRuntimePersistencePaths {
 }
 
 export interface DormantPluginRuntimeCompositionOptions {
+  readonly invocationRecordStore?: Pick<
+    import('../cats/services/stores/redis/RedisInvocationRecordStore.js').RedisInvocationRecordStore,
+    'usageIndex'
+  >;
+  readonly agentSessionImplementations?: SessionImplementationRegistry;
+  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -169,6 +178,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   readonly members?: PluginMembersServices;
   readonly worktreeRetention?: import('../../infrastructure/worktrees/plugin-worktree-retention.js').WorktreeRetentionFactory;
   readonly runtimeInfo?: () => import('./host-surface/plugin-neutral-host.js').PluginRuntimeInfo;
+  readonly conversationStorage?: import('./host-surface/plugin-neutral-host.js').ConversationStorageReader;
+  readonly threadStorageLifecycle?: import('../cats/services/stores/thread-storage-lifecycle.js').ThreadStorageLifecycle;
   readonly memberSessions?: (
     scope: import('./member-sessions/types.js').MemberSessionScope,
     signal?: AbortSignal,
@@ -255,6 +266,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
 }
 
 export interface DormantPluginRuntimeComposition {
+  readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
   readonly configuration: PluginRuntimeConfigurationPort;
@@ -534,6 +546,7 @@ export function createDormantPluginRuntimeComposition(
     options.threadStore && options.threadOwnerUserId
       ? { threads: options.threadStore, ownerUserId: options.threadOwnerUserId }
       : undefined;
+  const usageIndex = options.invocationRecordStore?.usageIndex;
   const moduleRuntime = new ModulePluginRuntime({
     ...(options.taskArtifactReader ? { taskArtifactReader: options.taskArtifactReader } : {}),
     ...(options.onTaskDataChanged ? { onTaskDataChanged: options.onTaskDataChanged } : {}),
@@ -550,6 +563,18 @@ export function createDormantPluginRuntimeComposition(
       }),
     neutral: (pluginInstanceId, packageDigest, assertActivation, activationSignal) =>
       createPluginNeutralHost({
+        ...(ownerChatSource && usageIndex
+          ? {
+              usage: (assertCurrent: () => Promise<void>) =>
+                createPluginUsageHost({
+                  pluginInstanceId,
+                  ownerUserId: ownerChatSource.ownerUserId,
+                  threadStore: ownerChatSource.threads,
+                  index: usageIndex,
+                  assertCurrent,
+                }),
+            }
+          : {}),
         ...(options.collectiveMaterialSource ? { collectiveMaterialSource: options.collectiveMaterialSource } : {}),
         ...(options.collectiveArtifactOwner ? { collectiveArtifactOwner: options.collectiveArtifactOwner } : {}),
         ...(activationSignal ? { activationSignal } : {}),
@@ -574,6 +599,13 @@ export function createDormantPluginRuntimeComposition(
         ...(options.members ? { members: options.members } : {}),
         ...(options.worktreeRetention ? { worktreeRetention: options.worktreeRetention } : {}),
         ...(options.runtimeInfo ? { runtimeInfo: options.runtimeInfo } : {}),
+        ...(options.conversationStorage && options.threadOwnerUserId
+          ? {
+              conversationStorage: options.conversationStorage,
+              conversationStorageOwnerUserId: options.threadOwnerUserId,
+            }
+          : {}),
+        ...(options.threadStorageLifecycle ? { threadStorageLifecycle: options.threadStorageLifecycle } : {}),
         ...(options.memberSessions && options.threadOwnerUserId
           ? {
               memberSessions: (assertCurrent: () => Promise<void>) =>
@@ -645,6 +677,8 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
+  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.resolveAgentAdapterV2Transport);
+  const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(
     inventoryStore,
     {
@@ -663,6 +697,7 @@ export function createDormantPluginRuntimeComposition(
       packages,
       configuration,
       agentSessionProviders: options.agentSessionProviders?.(packages, configuration),
+      registerAgentAdapter: registry ? (admission) => agentAdapters.registerSession(admission, registry) : undefined,
       ...(options.cloudConversationHosts === undefined
         ? {}
         : { cloudConversationHosts: options.cloudConversationHosts }),
@@ -738,6 +773,7 @@ export function createDormantPluginRuntimeComposition(
     externalAccess,
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
+    agentAdapters,
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),
@@ -1103,7 +1139,7 @@ export function createPluginManagerRuntimeComposition(
   });
   const manager = new PluginManagerService({
     addressedTargets,
-    consoleFiles: (pluginId) => assets.readConsole(pluginId),
+    consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
     delivery: options.runtime.supervisor,
     ...(options.pluginOperationChanged ? { operationChanged: options.pluginOperationChanged } : {}),
     catalog,

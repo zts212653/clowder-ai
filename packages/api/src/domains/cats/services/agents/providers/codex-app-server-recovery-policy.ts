@@ -1,3 +1,4 @@
+import { CodexActiveWriterRecoveryError } from '../../runtime-session/CodexSessionReplacementProvenance.js';
 import type { CodexAppServerLifecycleSnapshot } from './CodexAppServerClient.js';
 import type { CodexCapacityRecoveryCheckpoint } from './CodexCapacityRecoveryCheckpoint.js';
 
@@ -44,7 +45,10 @@ export function isModelCapacityError(error: unknown): boolean {
 }
 
 export function isActiveWriterError(error: unknown): boolean {
-  return error instanceof Error && /^thread \S+ already has an active writer$/.test(error.message.trim());
+  return (
+    error instanceof CodexActiveWriterRecoveryError ||
+    (error instanceof Error && /^thread \S+ already has an active writer$/.test(error.message.trim()))
+  );
 }
 
 export function isModelCapacityTurnFailure(value: unknown): boolean {

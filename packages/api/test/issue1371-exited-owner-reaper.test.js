@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { assertRedisIsolationOrThrow, redisIsolationSkipReason } from './helpers/redis-test-helpers.js';
 
@@ -16,7 +19,9 @@ const { createExitedCliExecutionRecovery } = await import(
   '../dist/domains/cats/services/agents/invocation/ExitedCliExecutionRecovery.js'
 );
 
-async function nativeFixture(mode, store = new InMemoryTurnExecutionStore()) {
+const { recordWindowsJobExecutionLink } = await import('../dist/utils/windows-job-execution-links.js');
+
+async function nativeFixture(mode, store = new InMemoryTurnExecutionStore(), windowsJobDataDir) {
   const suffix = randomUUID();
   const scope = {
     threadId: `t-${suffix}`,
@@ -57,6 +62,7 @@ async function nativeFixture(mode, store = new InMemoryTurnExecutionStore()) {
       }),
     },
     turnExecutionStore: store,
+    windowsJobDataDir,
     ...createExitedCliExecutionRecovery(tracker),
     getProviderLifecycle: () => undefined,
     reconcileZombie: async () => {
@@ -169,3 +175,31 @@ test('stale running ledger with exact confirmed process exit is retired before o
   assert.deepEqual(order, ['fence', 'reconcile', 'release']);
   assert.equal(tracker.has('t', 'opus5'), false);
 });
+
+for (const outcome of ['canceled', 'running']) {
+  test('Windows Job still unconfirmed protects a ' + outcome + ' child even after its host exit', async (t) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'windows-owner-reaper-'));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const h = await nativeFixture('exited', new InMemoryTurnExecutionStore(), dataDir);
+    recordWindowsJobExecutionLink({
+      dataDir,
+      jobName: 'Local\\ClowderProviderJob-' + randomUUID(),
+      execution: { ...h.scope, executionId: h.scope.parentInvocationId },
+    });
+    if (outcome === 'canceled')
+      h.store.transitionTerminal(h.scope.invocationId, {
+        status: 'canceled',
+        endedAt: Date.now(),
+        terminalReason: 'user_cancel',
+      });
+
+    await h.reaper.runOnce();
+
+    const turn = h.store.get(h.scope.invocationId);
+    assert.equal(turn.status, outcome);
+    assert.equal(turn.terminalReason, outcome === 'canceled' ? 'user_cancel' : undefined);
+    assert.equal(turn.providerTeardownAt, undefined);
+    assert.deepEqual(h.calls, []);
+    assert.equal(h.controller.signal.aborted, false);
+  });
+}

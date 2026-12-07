@@ -185,13 +185,21 @@ test(
   },
 );
 
-const { createWindowsProviderHostScope, bindWindowsProviderHostScope } = await import(
-  new URL('../dist/utils/windows-provider-host.js', import.meta.url)
-);
-const { readWindowsJobExecutionLinks } = await import(
+const {
+  createWindowsProviderHostScope,
+  bindWindowsProviderHostScope,
+  isWindowsProviderFinalizing,
+  waitForWindowsProviderFinalization,
+} = await import(new URL('../dist/utils/windows-provider-host.js', import.meta.url));
+const { readWindowsJobLinkSnapshot } = await import(
   new URL('../dist/utils/windows-job-execution-links.js', import.meta.url)
 );
 const { spawnCli } = await import(new URL('../dist/utils/cli-spawn.js', import.meta.url));
+async function readLinkedExecutions(jobName, dataDir) {
+  const { byJob } = await readWindowsJobLinkSnapshot([jobName], dataDir);
+  return byJob.get(jobName).links;
+}
+
 const EXECUTION = {
   executionId: 'scope-parent',
   invocationId: 'scope-child',
@@ -213,7 +221,7 @@ test(
     });
     assert.notEqual(first.job.jobName, second.job.jobName, 'a later provider gets its own job');
     for (const host of [first, second]) {
-      const { links } = readWindowsJobExecutionLinks(host.job.jobName, dataDir);
+      const links = await readLinkedExecutions(host.job.jobName, dataDir);
       assert.deepEqual(
         links.map((link) => link.execution),
         [EXECUTION],
@@ -225,9 +233,40 @@ test(
       assert.equal(existsSync(host.job.path), true, 'evidence stays until the stop is recorded');
     scope.clearEvidence();
     for (const host of [first, second]) {
-      assert.deepEqual(readWindowsJobExecutionLinks(host.job.jobName, dataDir).links, []);
+      assert.deepEqual(await readLinkedExecutions(host.job.jobName, dataDir), []);
       assert.equal(existsSync(host.job.path), false, 'link and owner record leave together');
     }
+  },
+);
+
+test(
+  'a transient stop probe failure is repaired online with real Windows jobs',
+  { skip: !isWindows, timeout: 90_000 },
+  async (t) => {
+    const { dataDir } = fixture(t);
+    const scope = await createWindowsProviderHostScope({ execution: EXECUTION, dataDir });
+    const host = await scope.take();
+    t.after(() => killOwned(host.job.apiPid));
+    let attempts = 0;
+    const completed = waitForWindowsProviderFinalization(
+      EXECUTION,
+      async () => {
+        if (++attempts === 1) {
+          assert.equal(alive(host.job.apiPid), true);
+          return false;
+        }
+        return scope.close();
+      },
+      { retryMs: 1 },
+    );
+
+    assert.equal(isWindowsProviderFinalizing(EXECUTION), true);
+    assert.equal(await completed, true);
+    assert.equal(attempts, 2);
+    assert.equal(isWindowsProviderFinalizing(EXECUTION), false);
+    assert.equal(alive(host.job.apiPid), false);
+    await assert.rejects(() => scope.take(), /windows_provider_scope_closing/);
+    scope.clearEvidence();
   },
 );
 
@@ -339,7 +378,7 @@ test(
     assert.deepEqual(first.released, []);
     assert.ok(first.preserved.some((entry) => entry.reason.startsWith('teardown_write_failed')));
     assert.equal(existsSync(host.job.path), true, 'a failed write keeps the proof for the retry');
-    assert.equal(readWindowsJobExecutionLinks(host.job.jobName, dataDir).links.length, 1);
+    assert.equal((await readLinkedExecutions(host.job.jobName, dataDir)).length, 1);
 
     const retry = await recordVerifiedWindowsJobTeardowns({ store: flaky, dataDir });
     assert.deepEqual(retry.released, [EXECUTION.invocationId]);

@@ -19,6 +19,7 @@ async function bootConsole(
     threadId?: string;
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
     decisions?: (query?: Record<string, unknown>) => unknown[];
+    fileChildren?: () => Promise<boolean | void>;
     resolveFilePath?: () => { code: string; root?: string };
   } = {},
 ) {
@@ -133,10 +134,12 @@ async function bootConsole(
       if (name === 'homeTitle') ui.homeTitle = args.v ?? '';
       if (name === 'homePin') ui.homePin = args.pinned === 'true';
       if (name === 'fileOpenPath') return options.resolveFilePath?.() ?? {};
+      if (name === 'fileChildren') return { loaded: (await options.fileChildren?.()) ?? true };
       return {};
     }),
     richRender: vi.fn(),
     terminal: vi.fn(),
+    workspaceXlsxPreviews: vi.fn(),
     navResize: { min: 200, max: () => 400, width: () => 260, preview: vi.fn(), commit: vi.fn(), reset: vi.fn() },
   } as unknown as ChatPort;
 
@@ -296,6 +299,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
             { ...base, id: 't-done', title: '已回复对话', lastActiveAt: now - 20_000 },
             { ...base, id: 't-at', title: '被艾特对话', lastActiveAt: now - 30_000 },
             { ...base, id: 't-run', title: '活跃执行对话', lastActiveAt: now - 40_000 },
+            { ...base, id: 't-finalize', title: '正在收尾的对话', lastActiveAt: now - 50_000 },
           );
           sidebar.threads = data.threads;
           sidebar.attention = [
@@ -308,6 +312,26 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
               hasUserMention: false,
               presence: { status: 'working', cats: ['momo'], activeSince: now - 125_000 },
               lastWho: '',
+            },
+            {
+              id: 't-finalize',
+              unreadCount: 0,
+              hasUserMention: false,
+              presence: { status: 'working', cats: ['momo'], activeSince: now - 125_000 },
+              lastWho: '',
+            },
+          ];
+          data.executions = [
+            {
+              executionId: 'settling-run',
+              turnInvocationId: 'settling-turn',
+              threadId: 't-finalize',
+              threadTitle: '正在收尾的对话',
+              catId: 'momo',
+              kind: 'live_invocation',
+              phase: 'finalizing',
+              startedAt: now - 125_000,
+              cancelability: { state: 'not_cancelable', reason: 'terminalizing' },
             },
           ];
         },
@@ -323,6 +347,9 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(atRow?.textContent).toContain('@');
       expect(runRow?.textContent).toContain('墨墨');
       expect(runRow?.textContent).toMatch(/2\s*分/);
+      const finalizingRow = w.document.querySelector('[data-tid="t-finalize"]');
+      expect(finalizingRow?.textContent).toContain('墨墨 正在收尾');
+      expect(finalizingRow?.textContent).not.toContain('执行中');
     });
 
     it(`applies collapsed group attention cap (max 3, excludes mere running, shows attention count & overflow) (${themeId})`, async () => {
@@ -748,6 +775,92 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
   });
 
   for (const themeId of ['default', 'v2'] as const) {
+    it(`settles an unsuccessful subtree read and lets the user retry (${themeId})`, async () => {
+      let fail = true;
+      const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+        fileChildren: async () => !fail,
+      });
+      const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
+      try {
+        const bench = fixtureWorkbenchSource();
+        const deep = { name: 'deep', path: 'deep', type: 'directory' };
+        const push = (node: object) =>
+          w.clowderChat.pushProject({
+            workbench: { ...bench, workspace: { ...bench.workspace, worktreeId: 'wt', tree: [node] } },
+          });
+        const row = () => w.document.querySelector('aside.panel [data-l="wcFiles"][data-p="deep/"]');
+        const text = () => w.document.querySelector('aside.panel').textContent;
+        const requests = () => actions.filter(({ name }) => name === 'fileChildren').length;
+        push(deep);
+        await evalIn("A.wsTool({ k: 'files' })");
+        await frame();
+        row().click();
+        await frame();
+        await frame();
+        expect(requests()).toBe(1);
+        expect(text()).not.toContain('加载中');
+        expect(evalIn('TOAST_LOG.at(-1)')).toBe(evalIn("tc('frame.loadError')"));
+
+        fail = false;
+        row().click();
+        push({ ...deep, children: [] });
+        await frame();
+        expect(requests()).toBe(2);
+        expect(text()).not.toContain('加载中');
+        row().click();
+        row().click();
+        await frame();
+        expect(requests()).toBe(2);
+      } finally {
+        await frame();
+        dom.window.close();
+      }
+    });
+
+    it(`keeps a registered XLSX preview mount independent of metadata (${themeId})`, async () => {
+      const { dom, w, evalIn } = await bootConsole(themeId);
+      try {
+        const path = '2026 Forecast %20.xlsx';
+        const bench = {
+          ...fixtureWorkbenchSource(),
+          workspace: {
+            worktreeId: 'wt',
+            worktrees: [{ id: 'wt', root: '/project', branch: 'next', head: '266714d', current: true }],
+            tree: [{ path, kind: 'file' }],
+            loading: false,
+            error: null,
+          },
+          opened: null,
+        };
+        w.clowderChat.pushProject({ workbench: bench });
+        await evalIn(`A.wsFile({ p: ${JSON.stringify(path)}, w: 'wt' })`);
+        const mount = () => w.document.querySelector('[data-workspace-xlsx-preview]');
+        const slot = mount();
+        expect(slot?.dataset.path).toBe(path);
+        expect(slot?.dataset.worktreeId).toBe('wt');
+        expect(w.document.querySelector('aside.panel iframe[src^="/workspace-document"]')).toBeNull();
+
+        w.clowderChat.pushProject({
+          workbench: {
+            ...bench,
+            opened: {
+              worktreeId: 'wt',
+              file: { path, absolutePath: '/project/' + path, mime: 'application/octet-stream', binary: true },
+            },
+          },
+        });
+        evalIn('render(true)');
+        expect(mount()).toBe(slot);
+        expect(w.document.querySelector('aside.panel iframe[src^="/workspace-document"]')).toBeNull();
+
+        evalIn('rtClose("panel", S.panel)');
+        expect(mount()).toBeNull();
+      } finally {
+        await new Promise<void>((resolve) => w.requestAnimationFrame(() => setTimeout(resolve, 0)));
+        dom.window.close();
+      }
+    });
+
     it(`preserves #2031 documentFrame wiring and marks tall PDF/PPTX frames in workbench (${themeId})`, async () => {
       const { w, evalIn } = await bootConsole(themeId);
       const benchBase = {
@@ -792,6 +905,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
 
       // 1. Open PPTX from 项目文件 -> mounts tall documentFrame iframe
       await evalIn(`A.wsFile({ p: 'deck.pptx', w: 'wt' })`);
+      expect(w.document.querySelector('aside.panel')?.textContent).toContain('加载中…');
       pushOpened('deck.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'slides', 1);
       evalIn(`render(true)`);
       const pptxFrame = w.document.querySelector('aside.panel iframe') as HTMLIFrameElement | null;

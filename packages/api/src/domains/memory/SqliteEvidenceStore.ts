@@ -6,6 +6,7 @@ import type { EntityConflictContext, EntityConflictResolutionRequest } from '@ca
 import { type ReadRef, readRefFromDrillDown } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import { computeConsumptionPrior } from './consumption-prior.js';
+import { chineseDocumentWords, rankChineseDocumentBackfillRows } from './document-lexical-recall.js';
 import { type EntityMentionPassageHit, EntityRegistryStore, normalizeEntityAlias } from './EntityRegistry.js';
 import { EvidenceWriteQueue } from './evidence-write-queue.js';
 import { ContradictionDetector } from './f163-contradiction-detector.js';
@@ -869,7 +870,18 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     const trimmed = query.trim();
     if (!trimmed) return { items: [], meta: { degraded: false } };
     await coverageSearchCheckpoint(options);
+    const documentWords =
+      options?.scope === 'threads' ||
+      options?.scope === 'sessions' ||
+      options?.kind === 'thread' ||
+      options?.kind === 'session' ||
+      options?.threadId
+        ? undefined
+        : chineseDocumentWords(trimmed);
     const lexicalBackfillWords = splitLexicalBackfillWords(trimmed);
+    const backfillWords = documentWords
+      ? [...lexicalBackfillWords, ...documentWords.filter((word) => !lexicalBackfillWords.includes(word))]
+      : lexicalBackfillWords;
     const queryEntityMatches = this.entityRegistry?.resolveQuery(trimmed) ?? [];
     const residualEntityTerms = entityResidualQueryTerms(trimmed, queryEntityMatches);
 
@@ -1032,12 +1044,18 @@ export class SqliteEvidenceStore implements IEvidenceStore {
     }
 
     // ── Lexical contains backfill: recover substring hits that unicode61 FTS misses ──
-    if (lexicalBackfillWords.length > 0) {
-      const containsConditions = lexicalBackfillWords.map(
-        () => "(LOWER(title) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ? OR LOWER(COALESCE(keywords, '')) LIKE ?)",
-      );
-      let containsSql = `SELECT * FROM evidence_docs WHERE (${containsConditions.join(' OR ')})`;
-      const containsParams: unknown[] = lexicalBackfillWords.flatMap((word) => {
+    if (backfillWords.length > 0) {
+      const containsConditions = backfillWords.map((_, index) => {
+        const match =
+          "(LOWER(title) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ? OR LOWER(COALESCE(keywords, '')) LIKE ?)";
+        // Mixed scopes retain literal conversation matching; only document rows get extra clues.
+        return index < lexicalBackfillWords.length ? match : `(kind != 'session' AND kind != 'thread' AND ${match})`;
+      });
+      const literalCondition = containsConditions.slice(0, lexicalBackfillWords.length).join(' OR ');
+      const literalProjection = documentWords ? `, (${literalCondition}) AS literal_backfill_match` : '';
+      let containsSql = `SELECT *${literalProjection} FROM evidence_docs WHERE (${containsConditions.join(' OR ')})`;
+      const predicateWords = documentWords ? [...lexicalBackfillWords, ...backfillWords] : backfillWords;
+      const containsParams: unknown[] = predicateWords.flatMap((word) => {
         const pattern = `%${word}%`;
         return [pattern, pattern, pattern];
       });
@@ -1091,17 +1109,36 @@ export class SqliteEvidenceStore implements IEvidenceStore {
         containsSql += " AND activation != 'pull_only'";
       }
       try {
-        const containsRows = (this.db?.prepare(containsSql).all(...containsParams) as RowShape[]).filter((row) =>
-          evidenceRowMatchesAllTerms(row, residualEntityTerms),
-        );
-        const { rows: rankedRows, signals } = rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
+        const containsRows = (
+          this.db?.prepare(containsSql).all(...containsParams) as Array<RowShape & { literal_backfill_match?: number }>
+        ).filter((row) => evidenceRowMatchesAllTerms(row, residualEntityTerms));
+        const { rows: rankedRows, signals } = documentWords
+          ? {
+              rows: rankChineseDocumentBackfillRows(
+                containsRows,
+                lexicalBackfillWords,
+                documentWords,
+                new Set(containsRows.filter((row) => row.literal_backfill_match === 1).map((row) => row.anchor)),
+              ),
+              signals: undefined,
+            }
+          : rankLexicalBackfillRows(containsRows, lexicalBackfillWords);
         for (const row of rankedRows) {
           if (!seenAnchors.has(row.anchor)) {
             results.push(rowToItem(row));
             seenAnchors.add(row.anchor);
           }
         }
-        if (signals.size > 0) {
+        if (documentWords) {
+          const ranks = new Map(rankedRows.map((row, i) => [row.anchor, i]));
+          const protectedAnchors = findExactLexicalProtectedAnchors(results, trimmed);
+          results.sort(
+            (a, b) =>
+              Number(b.anchor === exactRow?.anchor) - Number(a.anchor === exactRow?.anchor) ||
+              Number(protectedAnchors.has(b.anchor)) - Number(protectedAnchors.has(a.anchor)) ||
+              (ranks.get(a.anchor) ?? rankedRows.length) - (ranks.get(b.anchor) ?? rankedRows.length),
+          );
+        } else if (signals && signals.size > 0) {
           results.sort((a, b) => compareEvidenceItemsByLexicalBackfill(a, b, signals, exactRow?.anchor));
         }
       } catch {
@@ -3003,11 +3040,11 @@ export function applyConsumptionRerank(
 function findExactLexicalProtectedAnchors(results: EvidenceItem[], query: string): Set<string> {
   const trimmed = query.trim();
   if (!trimmed) return new Set();
+  const protectedAnchors = new Set(
+    results.filter((item) => item.anchor.toLowerCase() === trimmed.toLowerCase()).map((item) => item.anchor),
+  );
   const words = splitLexicalBackfillWords(trimmed);
-  if (words.length === 0) return new Set();
-  if (words.length < 2 && !hasCJKCharacters(trimmed)) return new Set();
-
-  const protectedAnchors = new Set<string>();
+  if (words.length < 2 && !hasCJKCharacters(trimmed)) return protectedAnchors;
   for (const item of results) {
     if (isExactLexicalMatch(item, words)) protectedAnchors.add(item.anchor);
   }

@@ -1,3 +1,5 @@
+export const API_HTTP_RECOVERED = 'cat-cafe:api-http-recovered';
+
 /** Observed HttpOnly-session identity, not a user preference or a caller-supplied authorization. */
 export interface ApiSessionIdentity {
   ownerUserId: string | null;

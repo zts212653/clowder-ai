@@ -439,6 +439,19 @@ it.each([
   expect(page?.actions.error).toEqual(result === 'fail' ? { t: 'workbench.file.actionFailed' } : undefined);
 });
 
+it('keeps the requested workspace alias or durable ID in the returned file model', async () => {
+  const hook = await ready();
+  const durableId = 'f063_root_v1_' + 'a'.repeat(64);
+  for (const worktreeId of ['wt', durableId]) {
+    await act(() => hook.result.current.action('fileOpen', { p: file.path, w: worktreeId }));
+    await waitFor(() => expect(hook.result.current.data.opened).toMatchObject({ worktreeId, file }));
+    expect(hook.result.current.project().filePage).toMatchObject({ worktreeId, filePath: file.path });
+    expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).toContain(
+      '/api/workspace/file?' + new URLSearchParams({ worktreeId, path: file.path }),
+    );
+  }
+});
+
 it('reports the exact directory from an unconnected link and keeps the authorized preview open', async () => {
   const hook = await ready();
   await act(() => hook.result.current.action('fileOpen', { p: 'note.md', w: 'wt' }));

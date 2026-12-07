@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { TurnExecutionRecord } from '@cat-cafe/shared';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
@@ -14,7 +16,7 @@ import { captureInvocationL0Input } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
 import { deepFreeze, type FrozenExecutionBinding, freezeExecutionAccountBinding } from './execution-account-binding.js';
-import { freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
+import { defaultWorkspaceNotice, freezeExecutionWorkspace, requiresAgyThreadWorkspace } from './execution-workspace.js';
 import { captureHostExecutionBoundary, changedHostExecutionBoundary } from './host-execution-boundary.js';
 import { findSleepInterruption } from './host-sleep/HostSleepEvidence.js';
 import { InvocationServiceScope } from './invocation-service-scope.js';
@@ -23,6 +25,7 @@ import {
   NATIVE_AUTH_CONTINUATION_PROMPT,
   type NativeAuthContinuation,
 } from './native-auth-continuation.js';
+import { pendingProviderStops } from './pending-provider-stops.js';
 import { isContinuationMessage } from './restart-continuation/RestartContinuation.js';
 import { protectNativeProviderResult } from './secret-provider-result.js';
 import { HOST_CUT, HOST_SLEEP_TERMINAL_REASON, type HostCutKind } from './stop-reason-wording.js';
@@ -117,6 +120,7 @@ import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
   type WindowsProviderHostScope,
+  waitForWindowsProviderFinalization,
 } from '../../../../../utils/windows-provider-host.js';
 import { resolveEntrustedWorkTaskRefFromSource } from '../../../../growing/EntrustedWorkRuntimeInteractionBinding.js';
 import {
@@ -224,6 +228,7 @@ import { createRequestGenerationRecorder } from './request-generation-recorder.j
 import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-member-launch.js';
 import { resolveManagedSessionPolicySnapshot } from './session-policy-snapshot.js';
 import { prepareSharedMcpLaunch } from './shared-mcp-launch.js';
+import { isProviderEvidenceMessage, toToolSurfaceUsage } from './tool-surface-telemetry.js';
 
 const log = createModuleLogger('invoke');
 const tracer = trace.getTracer('cat-cafe-api', '0.1.0');
@@ -665,6 +670,7 @@ import type {
 } from '../../types.js';
 import { hasL0CompilerSeam } from '../../types.js';
 import type { InvocationRegistry } from '../invocation/InvocationRegistry.js';
+import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
 import { agentSessionMutex } from './AgentSessionMutex.js';
 import {
   completeCapsuleForRuntimeReplacement,
@@ -689,6 +695,7 @@ import {
 import { MEMBER_TIMEOUT_REASON, MemberOutputTimeout, type MemberTimeoutEvent } from './member-output-timeout.js';
 import type { TaskProgressItem, TaskProgressStatus, TaskProgressStore } from './TaskProgressStore.js';
 import { assertToolExecutionPolicySupported, normalizeToolExecutionPolicy } from './tool-execution-policy.js';
+import { createLifecycleTranscriptFilter } from './transcript-recording/lifecycle-refresh.js';
 import { findWindowsLiveOwner } from './WindowsJobStopRecovery.js';
 
 function usesAgyNativeCarrier(service: AgentService): boolean {
@@ -1774,6 +1781,16 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       : `bg:${threadId}:${catId}`
     : undefined;
 
+  const reportSlowPreparation = (stage: string, startedAt: number) => {
+    const durationMs = performance.now() - startedAt;
+    if (durationMs >= 1_000) {
+      log.info(
+        { threadId, catId, parentInvocationId: params.parentInvocationId, stage, durationMs },
+        'Slow invocation preparation stage',
+      );
+    }
+  };
+  const managedWorkStartedAt = performance.now();
   const managedWorkBinding = await resolveManagedWorkInvocationBinding({
     ownerAuthProvenance: params.ownerAuthProvenance,
     ownerUserId: userId,
@@ -1782,6 +1799,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     threadStore,
     ...(deps.workflowSopStore ? { workflowSopStore: deps.workflowSopStore } : {}),
   });
+
+  reportSlowPreparation('managed_work_binding', managedWorkStartedAt);
 
   const sharedMcpLaunch = frozenExecutionBinding.sharedMcpLaunch;
   if (!sharedMcpLaunch) throw new Error('Shared MCP admission snapshot unavailable');
@@ -1794,11 +1813,15 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   // is no live owner and settles through the ordinary #1849 path, so it never blocks.
   if (process.platform === 'win32' && deps.turnExecutionStore) {
     callerSignal?.throwIfAborted();
+    const runningReadStartedAt = performance.now();
     const running = await deps.turnExecutionStore.listRunningByUser(userId);
+    reportSlowPreparation('running_execution_lookup', runningReadStartedAt);
+    const ownerProbeStartedAt = performance.now();
     const liveOwner = await findWindowsLiveOwner({
       store: deps.turnExecutionStore,
       records: running.filter((record) => record.threadId === threadId && record.catId === catId),
     });
+    reportSlowPreparation('windows_prior_owner_probe', ownerProbeStartedAt);
     if (liveOwner) {
       // Refused like any admission that ends before an invocation exists: an error, then done.
       yield {
@@ -1812,6 +1835,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       return;
     }
   }
+  const registryStartedAt = performance.now();
   const { invocationId, callbackToken } = await registry.create(
     userId,
     catId,
@@ -1826,6 +1850,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     managedWorkBinding,
     sharedMcpContext,
   );
+  reportSlowPreparation('invocation_registration', registryStartedAt);
   let invocationMcpCredentialFile: string | undefined;
   let invocationHasAuthoritativeUsage = false;
   let invocationPolicyRecordId: string | undefined;
@@ -2427,17 +2452,147 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   let activeServiceIterator: AsyncIterator<AgentMessage> | null = null;
   const unclosedServiceIterators = new Set<AsyncIterator<AgentMessage>>();
   let providerTeardownUnconfirmed = false;
+  let reportUnconfirmedWindowsExit = false;
+  let windowsStopNeedsResponseSettlement = false;
+  let pendingProviderStop: ReturnType<typeof pendingProviderStops.get>;
   // #1838: this turn's link to the API's kernel job; removed once its terminal and teardown are durable.
   let windowsHostScope: WindowsProviderHostScope | undefined;
-  const unconfirmedTeardownMessage = () => ({
-    type: 'status' as const,
-    catId,
-    invocationId,
-    providerTeardown: 'unconfirmed' as const,
-    content: '停止尚未确认，执行绑定仍被占用',
-    timestamp: Date.now(),
-  });
+  const lateAcpExits = new WeakMap<
+    AsyncIterator<AgentMessage>,
+    Parameters<NonNullable<AgentServiceOptions['onAcpCarrierLateExit']>>[0]
+  >();
+  let lateAcpSettlement: Promise<TurnExecutionRecord | null> | undefined;
+  const settleLateAcpCarrier = () => {
+    if (lateAcpSettlement) return lateAcpSettlement;
+    const turnStore = deps.turnExecutionStore;
+    const [iterator] = unclosedServiceIterators;
+    const lateExit = !windowsHostScope && unclosedServiceIterators.size === 1 && iterator && lateAcpExits.get(iterator);
+    if (!turnStore || !ownsTurnExecution || !lateExit) return undefined;
+    lateAcpSettlement = lateExit
+      .then(async (exit) => {
+        const readOriginalChild = async () => {
+          const child = await turnStore.get(invocationId);
+          return child?.invocationId === invocationId &&
+            child.parentInvocationId === executionParentInvocationId &&
+            child.threadId === threadId &&
+            child.userId === userId &&
+            child.catId === catId &&
+            child.startedAt === executionStartedAt &&
+            child.providerStartedAt !== undefined
+            ? child
+            : null;
+        };
+        const userStopped = (child: TurnExecutionRecord) =>
+          child.userStopRequestedAt !== undefined ||
+          callerSignal?.reason === 'user_cancel' ||
+          callerSignal?.reason === 'cancel_all';
+        const persist = async <T>(
+          step: string,
+          write: (child: TurnExecutionRecord) => Promise<T>,
+        ): Promise<T | null> => {
+          const child = await readOriginalChild();
+          if (!child) return null;
+          try {
+            return await write(child);
+          } catch (err) {
+            if (!userStopped(child)) throw err;
+            await delay(250);
+            if (await deps.isRuntimeShuttingDown?.()) throw err;
+            const original = await readOriginalChild();
+            if (!original) return null;
+            log.warn({ invocationId, step, err }, 'Retrying persisted settlement of the original ACP Stop');
+            return write(original);
+          }
+        };
+        const recorded = await persist('provider_teardown', async () => {
+          await turnStore.recordProviderTeardown(invocationId, exit.exitedAt, {
+            ...exit,
+            execution: {
+              invocationId,
+              parentInvocationId: executionParentInvocationId,
+              threadId,
+              userId,
+              catId,
+              startedAt: executionStartedAt,
+            },
+          });
+          return true;
+        });
+        if (!recorded) return null;
+        const childOutcome = await persist('child_terminal', async (verified) => {
+          if (verified.providerTeardownAt === undefined) return null;
+          if (verified.status !== 'running') return verified;
+          const stopped = userStopped(verified);
+          return (
+            await turnStore.transitionTerminal(invocationId, {
+              status: stopped ? 'canceled' : 'interrupted',
+              terminalReason: stopped ? 'user_cancel' : 'provider_exited_without_terminal',
+              endedAt: Math.max(exit.exitedAt, verified.userStopRequestedAt ?? exit.exitedAt),
+            })
+          ).record;
+        });
+        if (!childOutcome || childOutcome.status === 'running') return null;
+        log.info(
+          { invocationId, exitedAt: exit.exitedAt, code: exit.code, signal: exit.signal },
+          'Confirmed late ACP carrier exit',
+        );
+        await releaseStoppedProviderResources();
+        return childOutcome;
+      })
+      .catch((err: unknown) => {
+        log.error({ invocationId, err }, 'Late ACP carrier exit settlement failed');
+        return null;
+      });
+    return lateAcpSettlement;
+  };
+  const unconfirmedTeardownMessage = () => {
+    const message = {
+      type: 'status' as const,
+      catId,
+      invocationId,
+      providerTeardown: 'unconfirmed' as const,
+      content: '停止尚未确认，执行绑定仍被占用',
+      timestamp: Date.now(),
+    };
+    if (callerSignal?.reason === 'user_cancel' || callerSignal?.reason === 'cancel_all') {
+      const settlement = settleLateAcpCarrier();
+      if (settlement) {
+        pendingProviderStop ??= {
+          invocationId,
+          confirmation: async () => (await settlement)?.providerTeardownAt,
+          settle: async () => (await settlement) ?? undefined,
+        };
+      }
+    }
+    if (pendingProviderStop) pendingProviderStops.set(message, pendingProviderStop);
+    return message;
+  };
   let ordinaryTaskExecutionId: string | undefined;
+  const finishOrdinaryTasks = async () => {
+    if (ordinaryTaskExecutionId) {
+      try {
+        await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
+      } catch (err) {
+        log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
+      }
+    }
+    try {
+      await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
+    } catch (err) {
+      log.error({ invocationId, err }, 'Created Task execution release remains pending');
+    }
+  };
+  async function releaseStoppedProviderResources() {
+    if (deps.turnExecutionStore && ownsTurnExecution) await finishOrdinaryTasks();
+    // F118/#1329: release runtime resume custody before conversation policy custody.
+    for (const release of sessionMutexReleases.splice(0).reverse()) release();
+    if (openCodeRuntimeConfigPath) {
+      const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
+      await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
+        log.warn({ invocationId, path: openCodeRuntimeConfigDir, err }, 'Failed to remove OpenCode runtime config dir');
+      });
+    }
+  }
   let presentationDelivery: { confirm(): Promise<AgentMessage[]>; release(reason: string): Promise<void> } | undefined;
   let currentPresentationAttempt: ProviderPresentationAttempt<InvocationPresentationReceipt> | undefined;
   let requestGenerationRecorder: ReturnType<typeof createRequestGenerationRecorder> | undefined;
@@ -2447,11 +2602,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const observeCurrentRequestGeneration = async (message: AgentMessage): Promise<void> => {
     if (!requestGenerationRecorder || !currentRequestGenerationCommit || currentRequestGenerationSettled) return;
     const metadata = message.metadata as Record<string, unknown> | undefined;
+    const telemetryUsage = toToolSurfaceUsage(metadata?.usage);
+    // Locally synthesized warnings/errors/end events are not evidence that the
+    // request reached the provider; they must not mint an `invoked` stage.
+    if (!isProviderEvidenceMessage(message)) {
+      if (telemetryUsage) requestGenerationRecorder.recordUsage(currentRequestGenerationCommit, telemetryUsage);
+      return;
+    }
     try {
       await requestGenerationRecorder.recordObserved(currentRequestGenerationCommit, {
         evidenceRef: `provider_event:${invocationId}:${currentRequestGenerationCommit.generationOrdinal}:${message.type}:${message.timestamp}`,
         ...(message.sessionId ? { runtimeSessionId: message.sessionId } : {}),
         ...(typeof metadata?.model === 'string' ? { model: metadata.model } : {}),
+        ...(telemetryUsage ? { usage: telemetryUsage } : {}),
       });
     } catch (error) {
       log.error(
@@ -3113,22 +3276,30 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const { workingDirectory, threadProjectPath } = frozenExecutionBinding.workspace;
     const hostExecutionBoundary = frozenExecutionBinding.hostExecutionBoundary;
     if (deps.sessionChainStore && !hostExecutionBoundary) throw new Error('execution_boundary_missing');
-    if (frozenExecutionBinding.workspace.usesDefaultWorkspace)
-      yield { type: 'system_info', catId, content: `本次使用默认工作区：${workingDirectory}`, timestamp: Date.now() };
+    if (frozenExecutionBinding.workspace.usesDefaultWorkspace && workingDirectory)
+      yield {
+        catId,
+        ...defaultWorkspaceNotice({
+          workingDirectory,
+          threadId,
+          userId,
+          sourceMessageId: originTriggerMessageId,
+        }),
+      };
     if (threadStore) {
       const thread = frozenExecutionBinding.workspace.thread;
       if (thread) {
-        if (
-          !isScopedMember &&
-          threadId !== DEFAULT_THREAD_ID &&
-          !thread.systemKind &&
-          thread.titleSource === 'temporary'
-        ) {
-          firstReplyNamingInstruction =
-            '这条对话尚未起名。如果只是寒暄，或还看不出用户要做什么，保留临时标题，直接回复，无需为了起名查找或调用工具。' +
-            '等到任务明确的那一轮，再调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。' +
-            '本轮还有必要的工具调用时，把起名和它们放在同一批发出。若要先查找命名工具，把查找和本来就要发出的调用一起做。' +
-            '用户自己填过或改过的名字会受保护；猫只起一次名。';
+        if (!isScopedMember && threadId !== DEFAULT_THREAD_ID && !thread.systemKind) {
+          if (thread.titleSource === 'temporary') {
+            firstReplyNamingInstruction =
+              '这条对话尚未起名。如果只是寒暄，或还看不出用户要做什么，保留临时标题，直接回复，无需为了起名查找或调用工具。' +
+              '等到任务明确的那一轮，再调用 cat_cafe_set_thread_metadata 的 title，起一个概括这次任务的短名（不照抄用户原话）。' +
+              '本轮还有必要的工具调用时，把起名和它们放在同一批发出。若要先查找命名工具，把查找和本来就要发出的调用一起做。' +
+              '默认命名只执行一次，用户自己填过或改过的名字会受保护。';
+          } else if (thread.titleSource === 'cat') {
+            firstReplyNamingInstruction =
+              '这条对话由猫猫起名。任务阶段、关联 issue/PR 或重点实质变化时，可用 cat_cafe_set_thread_metadata 的 title 和 titleIntent=update 更新标题。';
+          }
         }
         if (thread.createdAt) threadCreatedAt = thread.createdAt;
         // #836: Reborn session strategy — force new session every invocation.
@@ -4233,7 +4404,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
+    const legacyAgyDataRoot =
+      process.platform === 'win32' &&
+      isAgyAcp &&
+      !isScopedMember &&
+      sessionId &&
+      activeSessionRecordForResume?.nativeSessionBinding?.carrier === 'agy_acp'
+        ? resolveAgyAcpLegacyDataRoot()
+        : undefined;
     const baseOptions: AgentServiceOptions = {
+      ...(legacyAgyDataRoot && deps.sessionChainStore
+        ? { agyAcpRecovery: { legacyDataRoot: legacyAgyDataRoot, store: deps.sessionChainStore } }
+        : {}),
       ...frozenExecutionBinding.providerOptions,
       ...(frozenExecutionBinding.codexLaunchPolicy
         ? { codexLaunchPolicy: frozenExecutionBinding.codexLaunchPolicy }
@@ -4373,12 +4555,13 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
     };
 
+    const keepInTranscript = createLifecycleTranscriptFilter();
     const recordTranscriptEvent = async (msg: AgentMessage) => {
-      // F24 Phase C: Record event to transcript buffer (best-effort)
+      // F24 Phase C: Record event to the active session transcript (best-effort)
       if (deps.transcriptWriter && deps.sessionChainStore) {
         try {
           const activeRec = await deps.sessionChainStore.getActive(catId, threadId, userId);
-          if (activeRec) {
+          if (activeRec && keepInTranscript(msg, activeRec.id)) {
             const sessInfo: TranscriptSessionInfo = {
               sessionId: activeRec.id,
               threadId,
@@ -4396,6 +4579,14 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     };
 
     const processMessage = async (msg: AgentMessage): Promise<AgentMessage[]> => {
+      if (
+        msg.type === 'done' &&
+        msg.metadata?.usage &&
+        hostExecutionBoundary &&
+        hostExecutionBoundary.carrier !== 'undeclared'
+      ) {
+        msg = { ...msg, metadata: { ...msg.metadata, usageCarrier: hostExecutionBoundary.carrier } };
+      }
       msg = redactClaudeLaunchToken(msg, resolvedAccount?.claude ? accountEnv?.CLAUDE_CODE_OAUTH_TOKEN : undefined);
       if (executionAccount && msg.metadata)
         msg = {
@@ -5559,6 +5750,23 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
 
+        // A carrier may report failure only on its terminal frame. Both routes settle the
+        // original response from error events, including when there is no assistant text.
+        if (
+          msg.errorCode &&
+          !hadError &&
+          !signal?.aborted &&
+          msg.errorCode !== 'INVOCATION_CANCELLED' &&
+          msg.errorCode !== 'cancelled'
+        ) {
+          outputs.push({
+            type: 'error',
+            catId,
+            errorCode: msg.errorCode,
+            error: '执行客户端报告本次请求失败，未返回具体说明。',
+            timestamp: msg.timestamp,
+          });
+        }
         outputs.push({ ...msg, isFinal: isLastCat });
       } else {
         // F153 Phase I: agent_loop is telemetry-only — record marker, never push to outputs
@@ -5820,6 +6028,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         ...(sessionId ? { sessionId } : {}),
         ...baseOptions,
         onRecallInputUpdate,
+        onAcpCarrierLateExit: (exit) => lateAcpExits.set(serviceIter, exit),
         ...(params.liveCompanion
           ? {
               onLiveInputOutcome: async (receipt: import('../../types.js').LiveProviderInputOutcome) => {
@@ -7036,7 +7245,8 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       timedOut ? MEMBER_TIMEOUT_REASON : (turnExecutionFailureReason ?? turnExecutionInterruptionReason),
     );
     await presentationDelivery?.release('invocation_finalized_without_delivery');
-    if (deps.turnExecutionStore && ownsTurnExecution && !providerTeardownUnconfirmed) {
+    if (providerTeardownUnconfirmed) void settleLateAcpCarrier();
+    if (deps.turnExecutionStore && ownsTurnExecution && (!providerTeardownUnconfirmed || windowsHostScope)) {
       let terminal: TurnExecutionTerminalInput;
       if (turnExecutionCompletedSuccessfully) {
         terminal = { status: 'succeeded', endedAt: Date.now() };
@@ -7061,28 +7271,147 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 terminalReason: turnExecutionInterruptionReason ?? 'generator_returned_without_completion',
               };
       }
+      const scope = windowsHostScope;
+      const canConfirmWindowsExit = !providerTeardownUnconfirmed && unclosedServiceIterators.size === 0;
+      reportUnconfirmedWindowsExit = scope !== undefined && !providerTeardownUnconfirmed;
+      if (scope) providerTeardownUnconfirmed = true;
       try {
         // #1838: a host exit is not a stopped tree. A provider in host jobs is torn down only once
         // every one of them is verifiably closed; otherwise the turn keeps its stop protection.
-        if (unclosedServiceIterators.size === 0 && (!windowsHostScope || (await windowsHostScope.close()))) {
-          terminal = { ...terminal, providerTeardownAt: terminal.endedAt };
-          await deps.turnExecutionStore.recordProviderTeardown?.(invocationId, terminal.endedAt);
+        const turnStore = deps.turnExecutionStore;
+        let unconfirmedStopAt: number | undefined;
+        let successWriteSubmitted = false;
+        const commitTerminal = async (providerTeardownAt?: number) => {
+          if (providerTeardownAt === undefined) return turnStore.transitionTerminal(invocationId, terminal);
+          await turnStore.recordProviderTeardown?.(invocationId, providerTeardownAt);
+          // Stop and success serialize at the durable terminal write, including a Stop
+          // accepted while the proof or its terminal update is being persisted.
+          const settledTerminal =
+            terminal.status === 'succeeded' && unconfirmedStopAt !== undefined
+              ? {
+                  status: 'canceled' as const,
+                  endedAt: Math.max(terminal.endedAt, unconfirmedStopAt),
+                  terminalReason: 'user_cancel',
+                }
+              : terminal;
+          if (settledTerminal.status === 'succeeded') successWriteSubmitted = true;
+          return turnStore.transitionTerminal(invocationId, {
+            ...settledTerminal,
+            providerTeardownAt,
+            ...(scope && settledTerminal.status === 'succeeded' ? { respectRecordedUserStop: true } : {}),
+          });
+        };
+        let result: Awaited<ReturnType<typeof commitTerminal>> | undefined;
+        // An unconfirmed provider status alone does not establish a turn outcome.
+        const hasKnownInterruption = canConfirmWindowsExit || turnExecutionInterruptionReason !== undefined;
+        if (
+          !scope ||
+          (terminal.status !== 'succeeded' && (terminal.status !== 'interrupted' || hasKnownInterruption))
+        ) {
+          result = await commitTerminal(!scope && unclosedServiceIterators.size === 0 ? terminal.endedAt : undefined);
         }
-        const result = await deps.turnExecutionStore.transitionTerminal(invocationId, terminal);
+        if (scope && canConfirmWindowsExit) {
+          let loggedPendingExit = false;
+          let pendingVerification: (() => Promise<number | undefined>) | undefined;
+          const confirmed = await waitForWindowsProviderFinalization(
+            scope.execution,
+            () =>
+              scope.close(({ durationMs, evidence }) => {
+                if (loggedPendingExit) return;
+                loggedPendingExit = true;
+                log.warn(
+                  {
+                    invocationId,
+                    durationMs,
+                    stopEvidence: evidence.map(({ verdict, reason, activeProcesses }) => ({
+                      verdict,
+                      reason: reason.split(':', 2).join(':'),
+                      activeProcesses,
+                    })),
+                  },
+                  'Windows provider exit proof pending; retrying online',
+                );
+              }),
+            {
+              isShuttingDown: deps.isRuntimeShuttingDown,
+              signal: callerSignal,
+              acceptUnconfirmedStop: () => {
+                // A submitted success can only be arbitrated by the durable Stop record.
+                if (successWriteSubmitted || terminal.status !== 'succeeded') return false;
+                unconfirmedStopAt ??= Date.now();
+                return true;
+              },
+              onPendingVerification: (pending) => {
+                pendingVerification = pending;
+              },
+              onConfirmed: async () => {
+                const verifiedAt = Date.now();
+                // If persistence fails, hand the existing proof to the same Queue consumer
+                // used after the deadline. Never start another Job query to repair a write.
+                const persistence = commitTerminal(verifiedAt).catch((err) => {
+                  log.warn({ invocationId, err }, 'Verified Windows provider stop will be settled by the Queue');
+                  return undefined;
+                });
+                pendingVerification = async () => {
+                  await persistence;
+                  return verifiedAt;
+                };
+                result = await persistence;
+              },
+            },
+          );
+          windowsStopNeedsResponseSettlement =
+            terminal.status === 'succeeded' &&
+            result?.record?.status === 'canceled' &&
+            result.record.providerTeardownAt !== undefined;
+          providerTeardownUnconfirmed =
+            !confirmed || result?.record?.providerTeardownAt === undefined || windowsStopNeedsResponseSettlement;
+          if (!confirmed && terminal.status === 'succeeded' && callerSignal?.aborted) {
+            terminal =
+              callerSignal.reason === MEMBER_TIMEOUT_REASON
+                ? { status: 'failed', endedAt: Date.now(), terminalReason: MEMBER_TIMEOUT_REASON }
+                : { status: 'canceled', endedAt: Date.now(), terminalReason: 'user_cancel' };
+            result = await commitTerminal();
+          }
+          if (providerTeardownUnconfirmed && pendingVerification) {
+            pendingProviderStop = {
+              invocationId,
+              confirmation: pendingVerification,
+              settle: async (verifiedAt) => {
+                const current = await turnStore.get(invocationId);
+                if (
+                  !current ||
+                  current.parentInvocationId !== scope.execution.executionId ||
+                  current.threadId !== threadId ||
+                  current.userId !== userId ||
+                  current.catId !== catId
+                )
+                  return undefined;
+                const settled = (await commitTerminal(verifiedAt)).record;
+                if (!settled || settled.status === 'running' || settled.providerTeardownAt === undefined)
+                  return undefined;
+                scope.clearEvidence();
+                await releaseStoppedProviderResources();
+                return settled;
+              },
+            };
+          }
+        }
         // A restart's cut turns are owed in the store and continued by the next boot.
         if (
           hostCut?.kind === 'host_sleep' &&
           hostCut.sleptAt !== undefined &&
-          result.record?.status === 'failed' &&
+          result?.record?.status === 'failed' &&
           result.record.terminalReason === HOST_SLEEP_TERMINAL_REASON
         ) {
           deps.hostSleep?.scheduleContinuation({ invocationId, sleptAt: hostCut.sleptAt });
         }
-        if (result.outcome === 'not_found' || result.record === null) {
+        if (result?.outcome === 'not_found' || result?.record === null) {
           log.error({ invocationId, terminal }, 'Turn execution disappeared before terminal transition');
         } else if (
           deps.routingDispatchSignalObserver &&
           params.routingDispatchPreflightDecision &&
+          result?.record &&
           result.record.status !== 'running' &&
           result.record.endedAt !== undefined
         ) {
@@ -7110,41 +7439,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           }
         }
         // #1838: a durable terminal with confirmed teardown needs no stop proof; any other state keeps it.
-        if (windowsHostScope && result.record?.status !== 'running' && result.record?.providerTeardownAt !== undefined)
-          windowsHostScope.clearEvidence();
+        if (scope && result?.record?.status !== 'running' && result?.record?.providerTeardownAt !== undefined)
+          scope.clearEvidence();
       } catch (err) {
         // A running record is deliberately left for startup reconciliation;
         // never manufacture lifecycle truth from logs or the auth registry.
         log.error({ invocationId, terminal, err }, 'Turn execution terminal transition failed');
       }
-      if (ordinaryTaskExecutionId) {
-        try {
-          await deps.ordinaryTaskHandoffs?.finish(ordinaryTaskExecutionId, invocationId);
-        } catch (err) {
-          log.error({ invocationId, taskId: ordinaryTaskExecutionId, err }, 'Task execution release remains pending');
-        }
-      }
-      try {
-        await deps.ordinaryTaskHandoffs?.finishInvocation({ userId, catId, threadId, invocationId });
-      } catch (err) {
-        log.error({ invocationId, err }, 'Created Task execution release remains pending');
-      }
     }
 
-    // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived
-    // (abort / error / timeout). Mirrors PR #732 mention_dispatch abort-safety pattern.
+    // F153 Phase J AC-J4: drain any open tool spans whose tool_result never arrived.
     toolSpanTracker.endAllOrphans('aborted');
-
-    // F118/#1329: Release runtime resume custody before conversation policy
-    // custody. Every release is idempotent, including partial acquisition.
-    if (!providerTeardownUnconfirmed) for (const release of sessionMutexReleases.reverse()) release();
-
-    if (openCodeRuntimeConfigPath && !providerTeardownUnconfirmed) {
-      const openCodeRuntimeConfigDir = dirname(openCodeRuntimeConfigPath);
-      await rm(openCodeRuntimeConfigDir, { recursive: true, force: true }).catch((err) => {
-        log.warn({ invocationId, path: openCodeRuntimeConfigDir, err }, 'Failed to remove OpenCode runtime config dir');
-      });
-    }
+    if (!providerTeardownUnconfirmed) await releaseStoppedProviderResources();
 
     // F118 AC-C5: Fallback audit for generator .return() path (#99)
     // If generator was force-returned (e.g. AbortController, client disconnect)
@@ -7213,5 +7519,10 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     invocationSpan.end();
     // biome-ignore lint/correctness/noUnsafeFinally: explicit consumer return must report failed teardown after local cleanup.
     if (teardownFailure !== undefined) throw teardownFailure;
+    if (reportUnconfirmedWindowsExit && providerTeardownUnconfirmed) {
+      const status = unconfirmedTeardownMessage();
+      if (windowsStopNeedsResponseSettlement) status.content = '正在收尾，等待结算本轮回复';
+      yield status;
+    }
   }
 }

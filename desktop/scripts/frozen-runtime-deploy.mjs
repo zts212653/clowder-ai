@@ -60,7 +60,7 @@ const receipt = exportFrozenRuntime(workspace, out, packages, path.join(source, 
 });
 if (os.platform() === 'win32' && packages.includes('api')) {
   receipt.runtimePackages = await bundleRuntimePackages(out);
-  receipt.desktopApi = await bundleDesktopApi(path.join(out, 'api'));
+  receipt.desktopApi = await bundleDesktopApi(path.join(out, 'api'), { includeWindowsJobInterop: true });
   if (!receipt.desktopApi.agentHooks) throw new Error('Frozen API requires its dedicated installer hooks bundle');
   receipt.startupReadAhead = await profileDesktopStartup(source, out);
 }

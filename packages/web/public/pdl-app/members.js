@@ -25,7 +25,7 @@ function bindMembers() {
         failed = true;
       }
       if (['runtime.readError', 'members.loadError', 'memberNew.templatesError'].indexOf(error.message) >= 0)
-        throw new Error(tc(error.message));
+        throw Object.assign(new Error(tc(error.message)), { code: error.code });
       throw error;
     }
   }
@@ -198,10 +198,11 @@ function bindMembers() {
       }),
       load: meta ? '' : failed ? 'error' : 'loading',
       defaultCatOptions: on.map(function (c) {
+        const { model } = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null);
         return {
           id: c.id,
           name: c.nickname || c.displayName,
-          model: memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null).model,
+          model: savedDshMember(c.form, c.id) ? dshRouteLabel(model) : model,
         };
       }),
       preferences: prefs.map(function (p) {
@@ -252,6 +253,7 @@ function bindMembers() {
         })
         .map(function (c) {
           const preferences = memberPreferences(c.form, meta ? runtimeCatalogState(c.form, c.id) : null),
+            dsh = savedDshMember(c.form, c.id),
             account =
               meta &&
               meta.accounts.find(function (a) {
@@ -266,10 +268,14 @@ function bindMembers() {
             configurationSource: c.configurationSource,
             name: c.nickname || c.displayName,
             handle: c.mentionPatterns[0],
-            model: preferences.model,
-            modelLabel: preferences.modelLabel,
+            // A stored DSH route is an opaque tuple; the card shows its readable form. `savedModel` keeps the
+            // exact value the member stores, and the catalog label belongs to the hover card and settings page.
+            model: dsh ? dshRouteLabel(preferences.model) : preferences.model,
+            savedModel: preferences.model,
+            modelLabel: dsh ? dshRouteLabel(preferences.modelLabel) : preferences.modelLabel,
             modelSource: preferences.modelSource,
             modelStatus: preferences.catalog && preferences.catalog.defaultModelStatus,
+            ...memberTuning(preferences, savedDshMember(c.form, c.id), c.form),
             on: enabled(c),
             availability: projectMemberAvailability(c.id),
             cloud: carrier(c) === 'cloud',
@@ -312,16 +318,26 @@ function bindMembers() {
       !!f.accountRef
     );
   }
+  const standaloneClaudeSdkAdapter = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  function isStandaloneClaudeReadRole(form) {
+    return (
+      form.clientId === 'anthropic' && form.carrier === 'sdk' && form.acpAgentProvider === standaloneClaudeSdkAdapter
+    );
+  }
   function selectedRuntime(form) {
+    if (form.carrier !== 'acp' && form.acpAgentProvider)
+      return meta.runtimes.find((row) => row.id === form.acpAgentProvider && row.memberCarrier === form.carrier);
     return meta.runtimes.find(function (row) {
       return (
+        !row.memberCarrier &&
         row.form.clientId === form.clientId &&
         row.form.carrier === form.carrier &&
         (form.clientId !== 'google' || row.form.agyNativeEnabled === form.agyNativeEnabled) &&
         (form.carrier !== 'acp' ||
           (form.acpAgentProvider
             ? row.form.acpAgentProvider === form.acpAgentProvider
-            : row.form.acpCommand === form.acpCommand &&
+            : !row.form.acpAgentProvider &&
+              row.form.acpCommand === form.acpCommand &&
               row.form.acpStartupArgs === form.acpStartupArgs &&
               (row.form.acpTransport || 'stdio') === (form.acpTransport || 'stdio')))
       );
@@ -334,7 +350,7 @@ function bindMembers() {
       meta.dshMembers?.includes(state.id) &&
       f.clientId === 'acp' &&
       f.carrier === 'acp' &&
-      !f.acpAgentProvider &&
+      (f.acpAgentProvider || null) === (original.acpAgentProvider || null) &&
       f.acpCommand === original.acpCommand &&
       f.acpStartupArgs === original.acpStartupArgs &&
       f.acpTransport === original.acpTransport
@@ -352,6 +368,49 @@ function bindMembers() {
   }
   function isDshDraft(state, runtime = selectedRuntime(state.form)) {
     return runtime?.dshDesktop || savedDshBinding(state) || (!state.id && dshTemplate(state.form));
+  }
+  // A stored DSH route is an opaque ACP [provider, model] tuple. The page reads `模型 · provider` — the order the
+  // settings fixture and every picker use — and the raw tuple never reaches a person. Must stay identical to
+  // packages/web/src/lib/dsh-model-label.ts, which the React surfaces use; this runtime cannot import it.
+  function dshRouteLabel(value) {
+    if (value == null || value === '') return '';
+    let route = value;
+    if (typeof value === 'string') {
+      if (value.trimStart().startsWith('{')) return tc('memberForm.runtime.savedModel');
+      if (!value.trimStart().startsWith('[')) return value;
+      try {
+        route = JSON.parse(value);
+      } catch {
+        return tc('memberForm.runtime.savedModel');
+      }
+    }
+    return Array.isArray(route) &&
+      route.length === 2 &&
+      route.every((part) => typeof part === 'string' && part.trim() && !/^[{\[]/.test(part.trimStart()))
+      ? route[1] + ' · ' + route[0]
+      : tc('memberForm.runtime.savedModel');
+  }
+  function preferencesVM(cloud, f, catalogState, poolDefault, id, isDsh) {
+    if (cloud) return null;
+    const preferences = memberPreferences(f, catalogState, poolDefault);
+    if (isDsh) preferences.modelLabel = dshRouteLabel(preferences.modelLabel);
+    return Object.assign(preferences, memberTuning(preferences, savedDshMember(f, id), f));
+  }
+  // A tool-wide default effort or Fast describes the tool, not the member. Only DSH has such fleet defaults to
+  // disown; every other client keeps reporting its own source, including an account-level one.
+  function memberTuning(preferences, isDsh, f) {
+    const memberEffort = preferences.effortSource === 'member';
+    const owned = !isDsh || memberEffort;
+    // Fast is a member-recorded request tier (`cli.serviceTier`). Only Codex OAuth can store one, so elsewhere a
+    // value is legacy state, not an editable member setting. A missing value is neither Standard nor Fast.
+    const memberFast = !!f?.codexSpeed;
+    return {
+      effortLabel: owned ? preferences.effortLabel : undefined,
+      effortSource: owned ? preferences.effortSource : undefined,
+      effortUnset: !memberEffort,
+      fastKnown: memberFast,
+      fastUnset: !memberFast,
+    };
   }
   const catalogs = new Map();
   // The model a catalog is read for: the one the form had, then each committed model (change: blur, Enter, a picked
@@ -374,30 +433,62 @@ function bindMembers() {
         }))
     );
   }
+  // A member the host already identified as DSH keeps its own ACP runtime: its saved launch carries `--patch`,
+  // so it can never match a template runtime by exact startup args.
+  function savedDshMember(f, id) {
+    return (
+      !!id &&
+      !!meta &&
+      !!meta.dshMembers &&
+      meta.dshMembers.indexOf(id) !== -1 &&
+      f.clientId === 'acp' &&
+      f.carrier === 'acp'
+    );
+  }
   function runtimeCatalogState(f = draft().form, id = draft().id, runtime = selectedRuntime(f)) {
     const state = id && draft();
     const saved = state && f === state.form && savedDshBinding(state);
+    const pluginBound = !!f.acpAgentProvider;
+    // The official DSH adapter is the one binding whose catalog must match the member's own Desktop; every other
+    // declarative plugin keeps its own `ref` catalog contract below.
+    const dshBound = f.acpAgentProvider === 'plugin:official.agent-dsh/dsh';
+    // The catalog source must be the same identity a save uses: the official DSH adapter must carry the member's
+    // binding and its saved launch, so a same-ref Desktop at another path is not offered. A native member may read
+    // the discovered Desktop; never borrow a same-command Desktop for a plugin member.
     const desktop =
       !f.accountRef &&
       f.configurationSource === 'native_tool' &&
-      (runtime?.dshDesktop
+      (!dshBound && runtime?.dshDesktop
         ? runtime
         : meta.runtimes.find(
-            (row) => row.dshDesktop && (dshTemplate(f) || (saved && row.form.acpCommand === f.acpCommand)),
+            (row) =>
+              row.dshDesktop &&
+              row.installed &&
+              (dshBound
+                ? ((row.acp && row.acp.agentProvider) || (row.form && row.form.acpAgentProvider) || null) ===
+                    f.acpAgentProvider && row.acp?.command === f.acpCommand
+                : !row.acp?.agentProvider && (dshTemplate(f) || (saved && row.form.acpCommand === f.acpCommand))),
           ));
     if (desktop && !desktop.installed) return null;
-    if (!runtime && !f.acpAgentProvider && !desktop) return null;
+    // The bound official DSH adapter is not discovered: keep the stored readable value and offer no foreign
+    // candidates. Other declarative plugins keep their own ref catalog below.
+    if (dshBound && !desktop) return null;
+    if (!runtime && !pluginBound && !desktop && !savedDshMember(f, id)) return null;
     // Manual or draft entries are not discovered tools: their models are entered by hand, nothing to read.
-    if (!f.acpAgentProvider && /^(manual|draft):/.test(runtime?.id)) return null;
+    if (!pluginBound && /^(manual|draft):/.test(runtime?.id)) return null;
     if (!catalogModels.has(f)) commitModel(f);
+    const memberDsh = !desktop && savedDshMember(f, id);
     const request = desktop
       ? { runtimeId: desktop.discoveredId || desktop.id, dshDesktop: true, refresh: false }
       : Object.assign(
-          f.acpAgentProvider ? { ref: f.acpAgentProvider } : { runtimeId: runtime.id, catId: id || undefined },
+          f.acpAgentProvider
+            ? { ref: f.acpAgentProvider }
+            : { runtimeId: memberDsh ? 'acp:' + id : runtime.id, catId: id || undefined },
           {
             accountRef: f.accountRef || undefined,
             model: catalogModels.get(f) || undefined,
-            customStartup: !!f.cliConfigArgs.length,
+            // A DSH member's launch args are managed by the Desktop patch, not typed by hand: never "custom".
+            customStartup: memberDsh ? false : !!f.cliConfigArgs.length,
             refresh: false,
           },
         );
@@ -476,8 +567,13 @@ function bindMembers() {
         catalogRead: !!catalogState,
         acpMaxDefault: poolDefault,
         model: f.defaultModel,
-        modelLabel: f.defaultModel,
+        // Without a catalog the stored route is still readable; the raw tuple stays only in `model`.
+        modelLabel: dshRouteLabel(f.defaultModel),
         modelSource: f.defaultModel ? 'member' : undefined,
+        // The catalog only supplies effort labels and selectable options; a stored value is evidence on its own,
+        // so an explicit cli.effort must still read as the member's own even when no catalog arrived.
+        effortLabel: f.cliEffort || undefined,
+        effortSource: f.cliEffort ? 'member' : undefined,
       };
     const selected = catalog.models.find(function (m) {
       return m.value === f.defaultModel;
@@ -497,7 +593,11 @@ function bindMembers() {
       selectedModel: selected,
       model: f.defaultModel || catalog.defaultModel,
       effort: f.cliEffort || (selectedEffort ? catalog.selectedEffort : catalog.defaultEffort),
-      modelLabel: selected ? selected.label : f.defaultModel || catalog.defaultModelLabel || catalog.defaultModel,
+      modelLabel: selected
+        ? selected.label
+        : f.defaultModel
+          ? dshRouteLabel(f.defaultModel)
+          : catalog.defaultModelLabel || dshRouteLabel(catalog.defaultModel),
       effortLabel: effortOption
         ? effortOption.label
         : f.cliEffort ||
@@ -692,15 +792,52 @@ function bindMembers() {
       runtime = selectedRuntime(f),
       desktop = meta.runtimes.find((row) => row.dshDesktop),
       isDsh = isDshDraft(state, runtime),
+      // Fast is a Codex/DSH request tier. Only Codex OAuth can store cli.serviceTier (hub-cat-editor.payload.ts);
+      // every other applicable binding shows the recorded value read-only, or 未报告 when it recorded none.
+      fastApplicable = isDsh || f.clientId === 'openai',
+      fastEditable =
+        !isDsh && f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
       savedLaunch = savedDshBinding(state) ? f : state.dshBinding,
       legacyDsh =
         savedLaunch && !/\/resources\/runtime\/cli\/bin\/dsh\.cmd$/i.test(savedLaunch.acpCommand.replaceAll('\\', '/')),
-      shared = clientSettingsState();
+      shared = clientSettingsState(),
+      pluginRuntimes = meta.runtimes
+        .filter((row) => row.installed && row.memberCarrier === f.carrier && row.clientId === f.clientId)
+        .map(({ id, label }) => ({ id, label }));
+    if (f.carrier !== 'acp' && f.acpAgentProvider && !pluginRuntimes.some(({ id }) => id === f.acpAgentProvider))
+      pluginRuntimes.unshift({ id: f.acpAgentProvider, label: f.acpAgentProvider });
+    pluginRuntimes.unshift({ id: '', label: tc('memberForm.fields.pluginClientNone') });
     const d = Object.fromEntries(
       Object.keys(memberFields).map(function (key) {
         return [key, f[memberFields[key]]];
       }),
     );
+    const claudeReadApproval = isStandaloneClaudeReadRole(f);
+    const savedClaudeReadApproval = state.id && isStandaloneClaudeReadRole(state.original);
+    d.executionApproval =
+      claudeReadApproval && !savedClaudeReadApproval
+        ? (f.standaloneClaudeReadApproval ?? 'ask_user')
+        : (f.executionApproval ?? (claudeReadApproval ? '' : 'auto'));
+    const approval = claudeReadApproval
+      ? {
+          label: tc('memberForm.runtime.claudeReadApproval'),
+          help: tc('memberForm.runtime.claudeReadApprovalHelp'),
+          options: [
+            ...(savedClaudeReadApproval && !state.original.executionApproval
+              ? [{ v: '', label: tc('memberForm.runtime.claudeReadUnset') }]
+              : []),
+            { v: 'auto', label: tc('memberForm.runtime.claudeReadAuto') },
+            { v: 'ask_user', label: tc('memberForm.runtime.claudeReadOff') },
+          ],
+        }
+      : {
+          label: tc('memberForm.runtime.executionApproval'),
+          help: tc('memberForm.runtime.executionApprovalHelp'),
+          options: [
+            { v: 'auto', label: tc('memberForm.runtime.auto') },
+            { v: 'ask_user', label: tc('memberForm.runtime.ask_user') },
+          ],
+        };
     d.aliases = splitList(f.mentionPatterns);
     d.tags = splitList(f.strengths);
     d.color = { primary: f.colorPrimary, secondary: f.colorSecondary };
@@ -718,7 +855,7 @@ function bindMembers() {
       acpArgs: f.carrier === 'acp',
       acpMax: f.carrier === 'acp',
       acpTtl: f.carrier === 'acp',
-      executionApproval: f.carrier === 'acp',
+      executionApproval: f.carrier === 'acp' || Boolean(claudeReadApproval),
       cxSandbox: f.clientId === 'openai',
       cxApproval: f.clientId === 'openai',
       agyOn: f.clientId === 'google' && f.carrier !== 'acp',
@@ -749,6 +886,14 @@ function bindMembers() {
       meta.l0.members.find(function (m) {
         return m.catId === state.id;
       });
+    const preferences = preferencesVM(
+      cloud,
+      f,
+      catalogState,
+      runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault,
+      state.id,
+      isDsh,
+    );
     return {
       voices: voiceChoices(f),
       l0: l0 ? l0.tokens : null,
@@ -762,6 +907,10 @@ function bindMembers() {
       clientName: isDsh ? (legacyDsh ? 'DeepSeek Harness' : dshClientName) : client && client.label,
       nativeLogin: runtime && runtime.readiness,
       d: d,
+      approval,
+      pluginRuntimes,
+      hasPluginRuntimes: pluginRuntimes.length > 1,
+      runtimeChoice: f.acpAgentProvider || '',
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
       clients: meta.clients
@@ -797,9 +946,9 @@ function bindMembers() {
                 !['ready', 'refreshable'].includes(a.agyLoginStatus)),
           };
         }),
-      preferences: cloud
-        ? null
-        : memberPreferences(f, catalogState, runtime ? runtime.acpMaxDefault : client && client.acpMaxDefault),
+      preferences: preferences,
+      // `d.model` stays the exact value a save writes; this is what the control shows the person.
+      modelDisplay: cloud ? cat && cat.defaultModel : preferences.modelLabel,
       dshSetupError:
         catalogState?.request.dshDesktop && (catalogState.value?.message || catalogState.load === 'error')
           ? tcOr('runtime.dshSetupError.' + catalogState.value?.message, 'runtime.dshSetupError.default')
@@ -839,7 +988,12 @@ function bindMembers() {
       handleLock: cloud ? cat.mentionPatterns[0] : d.aliases.length === 1 ? d.aliases[0] : '',
       ctxDirty: !!state.strategy && JSON.stringify(state.strategy) !== JSON.stringify(state.strategyOriginal),
       hybrid: d.ctxStrat === 'hybrid',
-      speedOn: f.clientId === 'openai' && !!account && account.authType === 'oauth' && f.carrier !== 'acp',
+      // Exactly one of three states, and none at all for clients that have no Fast: editable only where the save
+      // path can write it (Codex OAuth), otherwise the recorded tier read-only, otherwise 未报告.
+      speedOn: fastEditable,
+      speedReported: !fastEditable && fastApplicable && !!f.codexSpeed,
+      speedReportedLabel: f.codexSpeed || '',
+      speedUnreported: !fastEditable && fastApplicable && !f.codexSpeed,
       astra: /astra/.test(f.defaultModel),
       invalid: {},
       routing: null,
@@ -868,6 +1022,7 @@ function bindMembers() {
       handle: cat.mentionPatterns[0],
       breed: cat.name,
       model: memberForm.cloud ? cat.defaultModel : memberForm.preferences.model,
+      modelLabel: memberForm.cloud ? cat.defaultModel : memberForm.preferences.modelLabel,
       modelSource: memberForm.cloud ? undefined : memberForm.preferences.modelSource,
       on: !cat.roster || cat.roster.available,
       is: { ok: !cat.roster || cat.roster.available },
@@ -891,6 +1046,29 @@ function bindMembers() {
     const state = draft(),
       key = memberFields[e.target.dataset.k] || e.target.dataset.k;
     if (!state) return;
+    const changesRuntime = key === 'clientId' || key === 'carrier';
+    if (changesRuntime && state.form.carrier !== 'acp') {
+      const f = state.form;
+      const dsh =
+        key === 'clientId' && e.target.value === 'dsh'
+          ? state.dshBinding ||
+            meta.runtimes.find((row) => row.dshDesktop && row.installed && !row.acp?.agentProvider)?.form
+          : undefined;
+      const fields = [
+        'acpAgentProvider',
+        'accountRef',
+        'accountBindingMode',
+        'configurationSource',
+        'cliEffort',
+        'defaultModel',
+        ...Object.keys(dsh || {}),
+      ];
+      state.nativeBindings ??= new Map();
+      state.nativeBindings.set(
+        f.clientId + '/' + f.carrier,
+        Object.fromEntries(fields.map((field) => [field, f[field]])),
+      );
+    }
     if (key === 'clientId') {
       const f = state.form;
       const fromDsh = isDshDraft(state);
@@ -940,9 +1118,17 @@ function bindMembers() {
     else if (key === 'cxSandbox' || key === 'cxApproval')
       state.shared[key === 'cxSandbox' ? 'sandboxMode' : 'approvalPolicy'] = e.target.value;
     else if (typeof state.form[key] === 'boolean') state.form[key] = e.target.value === 'true';
-    else state.form[key] = e.target.value;
+    else if (key === 'executionApproval') {
+      state.form.executionApproval = e.target.value || undefined;
+      if (isStandaloneClaudeReadRole(state.form) && (!state.id || !isStandaloneClaudeReadRole(state.original)))
+        state.form.standaloneClaudeReadApproval = e.target.value === 'auto' ? 'auto' : 'ask_user';
+    } else if (key === 'defaultModel') {
+      const { value, defaultValue, dataset } = e.target;
+      // The display label can replace the input value after typing or picking a provider/model route.
+      const renderedRoute = e.type === 'change' && value === defaultValue ? dataset.cur : undefined;
+      state.form[key] = e.detail?.comboValue ?? renderedRoute ?? value;
+    } else state.form[key] = e.target.value;
     if (e.type === 'change' && (key !== 'defaultModel' || listedModel(state.form))) commitModel(state.form);
-    if (key === 'clientId' || key === 'carrier') state.form.acpAgentProvider = null;
     if (key === 'name') state.form.displayName = e.target.value;
     if (key === 'accountRef' && e.target.value) {
       state.form.configurationSource = 'managed_account';
@@ -955,6 +1141,13 @@ function bindMembers() {
       state.form.carrier = client.carriers[0][0];
       state.form.accountRef = '';
       state.form.cliEffort = '';
+    }
+    if (changesRuntime) {
+      const f = state.form;
+      const saved = state.nativeBindings?.get(f.clientId + '/' + f.carrier);
+      // A missing reference lets an eligible native role use its default plugin; null is an explicit opt-out.
+      if (saved) Object.assign(f, saved);
+      else f.acpAgentProvider = f.carrier === 'acp' ? null : undefined;
     }
     if (!canFollowAccount(state.form)) delete state.form.accountBindingMode;
     render(true);
@@ -993,9 +1186,21 @@ function bindMembers() {
       runtime = meta.runtimes.find(function (row) {
         return row.id === e.target.value;
       });
-    if (!runtime) return;
-    Object.assign(state.form, pdlClone(runtime.form));
-    delete state.form.accountBindingMode;
+    if (!runtime) {
+      if (!e.target.value) {
+        state.form.acpAgentProvider = null;
+        if (state.form.acpCommand === 'plugin-agent') state.form.acpCommand = '';
+      }
+      render(true);
+      return;
+    }
+    if (runtime.memberCarrier) {
+      if (runtime.clientId !== state.form.clientId || runtime.memberCarrier !== state.form.carrier) return;
+      state.form.acpAgentProvider = runtime.id;
+    } else {
+      Object.assign(state.form, pdlClone(runtime.form));
+      delete state.form.accountBindingMode;
+    }
     commitModel(state.form);
     render(true);
   };
@@ -1393,6 +1598,15 @@ function bindMembers() {
     const state = draft();
     if (state.saveState !== 'idle') return;
     if (form().preferences && form().preferences.invalidEffort) return;
+    if (
+      !state.pendingWrite &&
+      isStandaloneClaudeReadRole(state.form) &&
+      (!state.id || !isStandaloneClaudeReadRole(state.original))
+    ) {
+      const previous = state.member?.executionApproval;
+      state.form.executionApproval =
+        state.form.standaloneClaudeReadApproval ?? (previous === 'auto' ? 'ask_user' : previous);
+    }
     state.submitted = pdlClone(state.form);
     state.saveState = state.pendingWrite ? 'checking' : 'saving';
     state.saveError = '';
@@ -1444,6 +1658,21 @@ function bindMembers() {
       await read();
       go('member-' + receipt.id);
     } catch (error) {
+      if (error.code === 'configuration_revision_conflict' && editor === state && !state.pendingWrite) {
+        const latest = cats().find(function (cat) {
+          return cat.id === state.id;
+        });
+        if (latest?.configurationRevision && latest.configurationRevision !== state.revision) {
+          const form = pdlClone(latest.form);
+          Object.keys(state.form).forEach(function (key) {
+            if (JSON.stringify(state.form[key]) !== JSON.stringify(state.original[key])) form[key] = state.form[key];
+          });
+          state.form = form;
+          state.original = pdlClone(latest.form);
+          state.member = latest;
+          state.revision = latest.configurationRevision;
+        }
+      }
       if (!state.saveError) state.saveError = error.code || error.message;
     } finally {
       state.saveState = 'idle';

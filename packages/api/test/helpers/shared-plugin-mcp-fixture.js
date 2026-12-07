@@ -8,15 +8,15 @@ import { currentPluginCallContext } from '../../dist/domains/plugin/carrier/plug
 import { NativeMcpLaunches } from '../../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../../dist/domains/plugin/declared/native-plugin-actions.js';
 import { registerPluginSharedMcpRoutes } from '../../dist/routes/plugin-shared-mcp.js';
-export async function sharedPluginFixture() {
+export async function sharedPluginFixture(pluginId = 'fixture') {
   const root = await mkdtemp(join(tmpdir(), 'f333-shared-plugin-'));
   const projects = { a: join(root, 'a'), b: join(root, 'b') };
   const config = (blockedCats = []) => ({
     version: 2,
     capabilities: ['ordinary', 'owner'].map((id) => ({
-      id: `plugin:fixture:${id}`,
+      id: `plugin:${pluginId}:${id}`,
       type: 'mcp',
-      pluginId: 'fixture',
+      pluginId,
       source: 'plugin',
       enabled: true,
       blockedCats,
@@ -54,7 +54,7 @@ export async function sharedPluginFixture() {
   const admission = {
     instance: {
       pluginInstanceId: 'instance',
-      pluginId: 'fixture',
+      pluginId,
       packageDigest: 'digest',
       activationState: 'enabled',
       lifecycleState: 'installed',
@@ -107,11 +107,11 @@ export async function sharedPluginFixture() {
       }));
     return server;
   };
-  const refresh = () =>
+  const refresh = (contributionIds = ['ordinary', 'owner']) =>
     launches.activate(
       admission,
       actions.generation('instance'),
-      ['ordinary', 'owner'].map((id) => ({
+      contributionIds.map((id) => ({
         contributionId: id,
         server: {
           name: id,
@@ -122,10 +122,7 @@ export async function sharedPluginFixture() {
           transport: 'stdio',
         },
       })),
-      new Map([
-        ['ordinary', factory('ordinary')],
-        ['owner', factory('owner')],
-      ]),
+      new Map(contributionIds.map((id) => [id, factory(id)])),
     );
   refresh();
   const app = Fastify();

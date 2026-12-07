@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { builtinAccountIdForClient, type CatCafeConfig, type CatConfig } from '@cat-cafe/shared';
+import {
+  builtinAccountIdForClient,
+  type CatCafeConfig,
+  type CatConfig,
+  type CodexAccountIdentity,
+} from '@cat-cafe/shared';
 import {
   type RuntimeProviderProfile,
   resolveByAccountRef,
@@ -7,7 +12,7 @@ import {
 } from './account-resolver.js';
 import { usesNativeToolConfiguration } from './cat-account-binding.js';
 import { toAllCatConfigs } from './cat-config-loader.js';
-import { inspectCodexLogin } from './codex-account-identity.js';
+import { inspectCodexLogin, sameCodexIdentity } from './codex-account-identity.js';
 import { resolveCodexAccountLaunch } from './codex-account-launch.js';
 import { usesNativeCodexThirdPartyProvider } from './codex-native-provider-admission.js';
 import { assertCodexSharedStateRoots } from './codex-shared-state.js';
@@ -18,6 +23,7 @@ export interface CodexBindingSelection {
   catId?: string;
   scope: 'cat' | 'family' | 'local';
   includeOverrides?: boolean;
+  expectedNativeIdentity?: Pick<CodexAccountIdentity, 'userId' | 'workspaceId'>;
 }
 
 /** Explicit native-default selection requires the same observable login as the account directory. */
@@ -98,6 +104,8 @@ export function planCodexAccountBinding(projectRoot: string, catalog: CatCafeCon
   }
   const launch = resolveCodexAccountLaunch(profile, { cwd: projectRoot });
   const nativeIdentity = assertNativeCodexAccountReady(projectRoot, profile);
+  if (selection.expectedNativeIdentity && !sameCodexIdentity(selection.expectedNativeIdentity, nativeIdentity))
+    throw new Error('本机 Codex 登录身份已变化，请重新选择登录来源');
   if (launch.managed || launch.accountRef === 'codex') assertCodexSharedStateRoots(projectRoot, { launch });
   const previewToken = createHash('sha256')
     .update(

@@ -41,14 +41,25 @@ local teardown = redis.call('HGET', KEYS[1], 'providerTeardownAt')
 if ARGV[1] == 'succeeded' and tracked == '1' and dispatched and dispatched ~= '' and
   (not teardown or teardown == '') and (not ARGV[5] or ARGV[5] == '') then return -2 end
 
+local status = ARGV[1]
+local reason = ARGV[3]
+local endedAt = ARGV[2]
+if (status == 'interrupted' and reason == 'process_restart') or (status == 'succeeded' and ARGV[8] == '1') then
+  local stoppedAt = redis.call('HGET', KEYS[1], 'userStopRequestedAt')
+  if stoppedAt then
+    status = 'canceled'
+    reason = 'user_cancel'
+    endedAt = math.max(tonumber(endedAt), tonumber(stoppedAt))
+  end
+end
 redis.call('HSET', KEYS[1],
-  'status', ARGV[1],
-  'endedAt', ARGV[2],
-  'terminalReason', ARGV[3])
+  'status', status,
+  'endedAt', endedAt,
+  'terminalReason', reason)
 if ARGV[5] and ARGV[5] ~= '' then redis.call('HSET', KEYS[1], 'providerTeardownAt', ARGV[5]) end
 redis.call('SREM', KEYS[2], ARGV[4])
 redis.call('SADD', KEYS[3], ARGV[4])
-if (ARGV[1] == 'failed' and ARGV[3] == ARGV[6]) or ARGV[3] == ARGV[7] then redis.call('SADD', KEYS[4], ARGV[4]) end
+if (status == 'failed' and reason == ARGV[6]) or reason == ARGV[7] then redis.call('SADD', KEYS[4], ARGV[4]) end
 return 1
 `;
 
@@ -92,6 +103,23 @@ if not started or tonumber(ARGV[2]) < tonumber(started) then return 0 end
 if ARGV[1] == 'providerStartedAt' then
   if redis.call('HGET', KEYS[1], 'status') ~= 'running' or redis.call('HGET', KEYS[1], 'providerLifecycleTracked') ~= '1' then return 0 end
 end
-redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2])
+if ARGV[3] then
+  local proof = cjson.decode(ARGV[3])
+  local providerStartedAt = redis.call('HGET', KEYS[1], 'providerStartedAt')
+  local at = tonumber(ARGV[2])
+  if not providerStartedAt or at < tonumber(providerStartedAt) or proof.execution.startedAt ~= tonumber(started)
+    or proof.exitedAt ~= at or not (proof.carrierStartedAt <= at) then return 0 end
+  for _, field in ipairs({'invocationId', 'parentInvocationId', 'threadId', 'userId', 'catId'}) do
+    if redis.call('HGET', KEYS[1], field) ~= proof.execution[field] then return 0 end
+  end
+  local previous = redis.call('HGET', KEYS[1], ARGV[1])
+  if not previous then
+    redis.call('HSET', KEYS[1], ARGV[1], ARGV[2], 'providerTeardownEvidence', ARGV[3])
+  elseif tonumber(previous) ~= at and redis.call('HEXISTS', KEYS[1], 'providerTeardownEvidence') == 0 then
+    return 0
+  end
+else
+  redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2])
+end
 return 1
 `;

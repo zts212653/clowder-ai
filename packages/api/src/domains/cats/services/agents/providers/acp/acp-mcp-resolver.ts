@@ -15,9 +15,12 @@ import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   expandManagedMcpNamesForUserMerge,
+  isExternalMcpServerAllowedForCarrier,
   isMcpEnabledForCat,
   resolveBinaryRoot,
   resolveCatCafeNodeCommand,
+  resolveClientIdForCat,
+  resolveDiscoveredVariant,
   resolvePencilCommand,
   SENSITIVE_KEY_PATTERNS,
 } from '../../../../../../config/capabilities/capability-orchestrator.js';
@@ -286,6 +289,22 @@ export async function resolveAcpMcpServers(
   const retiredCapabilityIds = new Set(
     capConfig?.capabilities.filter(isRetiredGithubMcpCapability).map((capability) => capability.id) ?? [],
   );
+  // F286/F333: servers discovered from another carrier's config are not started
+  // here. This is a resolution-time decision, deliberately kept out of
+  // `resolveDisabledServerIds` (which means "the user switched it off") so an
+  // explicit project `.mcp.json` entry with the same name can still be merged.
+  const carrierBlockedIds = new Set(
+    capConfig?.capabilities
+      .filter(
+        (cap) =>
+          cap.type === 'mcp' &&
+          !isExternalMcpServerAllowedForCarrier(cap, memberCatId ? resolveClientIdForCat(memberCatId) : undefined),
+      )
+      .map((cap) => cap.id) ?? [],
+  );
+  const memberClientId = memberCatId ? resolveClientIdForCat(memberCatId) : undefined;
+  /** Source-config switches that intentionally disable a known server for this carrier. */
+  const sourceDisabledIds = new Set<string>();
 
   // #712: Build effective whitelist.
   // - Non-empty whitelist: use as-is (intersection with enabled project MCPs in Phase 1/2)
@@ -328,6 +347,10 @@ export async function resolveAcpMcpServers(
       log.info({ name }, 'Skipping disabled server (capabilities.json)');
       continue;
     }
+    if (carrierBlockedIds.has(name)) {
+      log.info({ name, catId: opts?.catId }, 'Skipping external server discovered from another carrier');
+      continue;
+    }
     const builtin = resolveBuiltinCatCafeServer(projectRoot, name);
     if (builtin) {
       servers.push(builtin);
@@ -357,26 +380,43 @@ export async function resolveAcpMcpServers(
         const isEnabled = opts?.catId
           ? isMcpEnabledForCat(storedCapability, opts.catId, { accessScope: opts.accessScope })
           : (storedCapability.globalEnabled ?? storedCapability.enabled ?? true);
+        // Same-name servers keep a per-source launch config + switch; the ACP
+        // session must launch the variant that belongs to this member's carrier.
+        const sourceVariant = resolveDiscoveredVariant(storedCapability, memberClientId);
         if (!isEnabled) {
-          log.info({ name }, 'Skipping globally disabled external server');
+          log.info({ name }, 'Skipping disabled external server');
           continue;
         }
-        const { capability: cap, available } = projectInvocationPluginMcp(storedCapability);
+        if (sourceVariant?.enabled === false) {
+          // Deliberately inactive for this carrier, not "missing": keep the
+          // whitelist from aborting as if the server were absent.
+          sourceDisabledIds.add(name);
+          log.info({ name, catId: opts?.catId }, 'Skipping source-disabled external server');
+          continue;
+        }
+        // Project mcpServerOverride is an explicit replacement and wins over
+        // the per-source CLI launch config.
+        const effectiveCapability =
+          sourceVariant?.mcpServer && !storedCapability.mcpServerOverride
+            ? { ...storedCapability, mcpServer: sourceVariant.mcpServer }
+            : storedCapability;
+        const { capability: cap, available } = projectInvocationPluginMcp(effectiveCapability);
         if (!available) {
           unavailableLocal.add(name);
           continue;
         }
-        if (!cap.mcpServer) {
+        const serverConfig = cap.mcpServerOverride ?? cap.mcpServer;
+        if (!serverConfig) {
           missing.push(name);
           continue;
         }
-        if (cap.mcpServer.resolver === SHARED_BROWSER_RESOLVER) {
+        if (serverConfig.resolver === SHARED_BROWSER_RESOLVER) {
           // F333: pinned stdio; the ACP session env nominates it to the shared HTTP route.
           const pinned = sharedBrowserStdioServer();
           servers.push({ name, command: pinned.command, args: pinned.args, env: [] });
           continue;
         }
-        if (cap.mcpServer.resolver === 'pencil') {
+        if (serverConfig.resolver === 'pencil') {
           const resolved = await resolvePencilCommand({ projectRoot });
           if (resolved) {
             servers.push({ name, command: resolved.command, args: resolved.args, env: [] });
@@ -387,7 +427,7 @@ export async function resolveAcpMcpServers(
           continue;
         }
         const serverName = cap.pluginId ? cap.id.replaceAll(':', '__') : name;
-        const server = capabilityEntryToAcpMcpServer(serverName, cap.mcpServer, externalRoot);
+        const server = capabilityEntryToAcpMcpServer(serverName, serverConfig, externalRoot);
         if (server) {
           if (servers.some((current) => current.name === server.name)) {
             log.warn({ name: server.name }, 'Skipping duplicate encoded MCP server name');
@@ -411,7 +451,12 @@ export async function resolveAcpMcpServers(
   }
 
   const inactiveFromWhitelist = [...expanded].filter(
-    (name) => disabled?.has(name) || retiredCapabilityIds.has(name) || unavailableLocal.has(name),
+    (name) =>
+      disabled?.has(name) ||
+      retiredCapabilityIds.has(name) ||
+      unavailableLocal.has(name) ||
+      carrierBlockedIds.has(name) ||
+      sourceDisabledIds.has(name),
   ).length;
   if (effectiveWhitelist.length > 0 && servers.length === 0 && (inactiveFromWhitelist === 0 || missing.length > 0)) {
     throw new Error(
@@ -423,7 +468,10 @@ export async function resolveAcpMcpServers(
 
   // Phase 3 (F145 Phase E): merge user project .mcp.json servers
   if (userProjectRoot) {
-    const resolvedNames = resolveAcpUserProjectExcludeNames(effectiveWhitelist, disabled);
+    // A carrier-blocked whitelist name must not shadow an explicit project
+    // `.mcp.json` entry: the project file is the user's own authorization.
+    const projectMergeWhitelist = effectiveWhitelist.filter((name) => !carrierBlockedIds.has(name));
+    const resolvedNames = resolveAcpUserProjectExcludeNames(projectMergeWhitelist, disabled);
     for (const server of servers) resolvedNames.add(server.name);
     const userMcpJsonPath = join(userProjectRoot, '.mcp.json');
     const userServers = readMcpJson(userMcpJsonPath);

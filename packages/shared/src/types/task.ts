@@ -233,6 +233,8 @@ export interface TaskItem {
   readonly ownerChangedAt?: number;
   readonly lastAppliedHandoffMessageRef?: string;
   readonly executionRef?: TaskExecutionRef | null;
+  /** Source of the last bound execution released with provider exit evidence. */
+  readonly lastReleasedExecutionSourceId?: string;
   /** Derived at read time from the existing action/ball owner facts; stores must not persist this field. */
   readonly recovery?: TaskRecoveryProjection;
   readonly status: TaskStatus;

@@ -13,13 +13,53 @@ const saved = {
   API_SERVER_PORT: '3158',
   REDIS_PORT: '6367',
 };
-function configure(root, args = []) {
-  execFileSync(
+function configure(root, args = [], scriptPath = script) {
+  return execFileSync(
     'powershell.exe',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-AppDir', root, ...args],
-    { timeout: 60000, stdio: 'pipe' },
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-AppDir', root, ...args],
+    { encoding: 'utf8', timeout: 60000, stdio: 'pipe' },
   );
 }
+
+test(
+  'external root inspection reports the native setup error without paths or account data',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'external-inspection-error-'));
+    try {
+      const failingScript = path.join(root, 'failed-helper.ps1');
+      const source = fs.readFileSync(script, 'utf8');
+      fs.writeFileSync(
+        failingScript,
+        source.replace(
+          ". (Join-Path $PSScriptRoot 'resolve-install-path.ps1')",
+          'throw [ComponentModel.Win32Exception]::new(1314)',
+        ),
+      );
+      const inspectArgs = ['-DataRoot', path.join(root, 'private-root'), '-InspectExternalRoot'];
+      assert.throws(
+        () => configure(root, inspectArgs, failingScript),
+        (error) => {
+          assert.equal(error.status, 71);
+          assert.equal(error.stdout, '');
+          assert.equal(error.stderr.trim(), 'CLOWDER_EXTERNAL_ROOT_NATIVE_CODE=1314');
+          return true;
+        },
+      );
+      assert.throws(
+        () => configure(root, inspectArgs),
+        (error) => {
+          assert.equal(error.status, 72);
+          assert.equal(error.stdout, '');
+          assert.equal(error.stderr, '');
+          return true;
+        },
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 function currentSid() {
   return execFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
@@ -27,6 +67,55 @@ function currentSid() {
     windowsHide: true,
   }).match(/,"(S-1-\d+(?:-\d+)+)"/)?.[1];
 }
+
+test(
+  'Windows installation helpers resolve real paths when runtime compilation is unavailable',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-no-compiler-'));
+    const app = path.join(root, 'app');
+    const data = path.join(root, 'data');
+    try {
+      fs.mkdirSync(app);
+      fs.mkdirSync(data);
+      const sid = currentSid();
+      execFileSync('icacls.exe', [data, '/setowner', `*${sid}`], { stdio: 'pipe' });
+      const wrapper = path.join(root, 'no-compiler.ps1');
+      fs.writeFileSync(
+        wrapper,
+        [
+          'param([string]$AppDir, [string]$DataRoot, [string]$ConfigureScript, [string]$StopScript)',
+          "$ErrorActionPreference = 'Stop'",
+          'function global:Add-Type { throw [ComponentModel.Win32Exception]::new(1314) }',
+          'function global:Get-Process {}',
+          '& $ConfigureScript -AppDir $AppDir -DataRoot $DataRoot -InspectExternalRoot',
+          'if ($LASTEXITCODE) { exit $LASTEXITCODE }',
+          '& $StopScript -AppDir $AppDir -InspectOnly',
+          'exit $LASTEXITCODE',
+        ].join('\n'),
+      );
+      const stdout = configure(
+        app,
+        [
+          '-DataRoot',
+          data,
+          '-ConfigureScript',
+          script,
+          '-StopScript',
+          path.join(__dirname, 'scripts/stop-installed-desktop.ps1'),
+        ],
+        wrapper,
+      );
+      assert.deepEqual(stdout.trim().split(/\r?\n/), [
+        Buffer.from(fs.realpathSync.native(data)).toString('base64'),
+        sid,
+        sid,
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 function profilePowerShell(target, script, extraEnv = {}) {
   const systemRoot = process.env.SystemRoot || 'C:\\Windows';
@@ -411,7 +500,7 @@ test('setup configures and preserves an external persistent data root', { skip: 
     ];
     assert.throws(
       () => configure(app, [...verify, Buffer.from(other).toString('base64')]),
-      /must resolve to the same directory/,
+      (error) => error.status === 74 && error.stderr === '',
     );
     configure(app, [...verify, Buffer.from(fs.realpathSync.native(data)).toString('base64')]);
     assert.equal(fs.existsSync(marker), false);
@@ -452,3 +541,97 @@ test('setup configures and preserves an external persistent data root', { skip: 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test(
+  'Windows Setup and runtime resolve an Administrators-owned legacy directory to its single account',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'persistent-administrators-install-'));
+    const app = path.join(root, 'app');
+    const parent = path.join(root, 'profiles');
+    const data = path.join(parent, 'external');
+    const marker = path.join(app, 'desktop-data-root.json');
+    const icacls = path.join(process.env.SystemRoot, 'System32', 'icacls.exe');
+    const admins = 'S-1-5-32-544';
+    const other = 'S-1-5-32-545';
+    const authenticatedUsers = 'S-1-5-11';
+    try {
+      const sid = currentSid();
+      fs.mkdirSync(app);
+      fs.mkdirSync(parent);
+      setProfileDacl(parent, `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${sid})`);
+      fs.mkdirSync(data);
+      execFileSync(icacls, [data, '/setowner', `*${admins}`], { stdio: 'pipe' });
+      execFileSync(icacls, [data, '/grant', `*${authenticatedUsers}:(RA)`], { stdio: 'pipe' });
+      const probeRights = JSON.parse(
+        profilePowerShell(
+          data,
+          [
+            '$ErrorActionPreference = "Stop"',
+            '$acl = Get-Acl -LiteralPath $env:SG_ACL_PATH',
+            '$sidType = [Security.Principal.SecurityIdentifier]',
+            '$probe = [Security.AccessControl.FileSystemAccessRule]::new($sidType::new($env:SG_TEST_SID), "ReadAttributes", "Allow")',
+            '$acl.AddAccessRule($probe)',
+            'Set-Acl -LiteralPath $env:SG_ACL_PATH -AclObject $acl',
+            '$rights = @{}',
+            '(Get-Acl -LiteralPath $env:SG_ACL_PATH).GetAccessRules($true, $false, $sidType) | ForEach-Object { $rights[$_.IdentityReference.Value] = [int]$_.FileSystemRights }',
+            '$rights | ConvertTo-Json -Compress',
+          ].join('; '),
+          { SG_TEST_SID: other },
+        ),
+      );
+      assert.equal(probeRights[authenticatedUsers], 0x80);
+      assert.equal(probeRights[other], 0x100080);
+      const originalAcl = aclFor(data);
+      assert.equal(originalAcl.owner, admins);
+      assert.equal(originalAcl.protected, false);
+      assert.ok(originalAcl.fullGrants.includes(sid));
+      const canonical = fs.realpathSync.native(data);
+      const contents = JSON.stringify({ dataRoot: canonical });
+      const witness = path.join(data, 'test-conversation');
+      fs.writeFileSync(marker, contents);
+      fs.writeFileSync(witness, 'synthetic history');
+      const program = path.join(app, 'desktop-dist', 'Clowder AI.exe');
+      assert.equal(resolveDesktopRuntime({}, program).dataRoot, canonical);
+      assert.equal(fs.readFileSync(marker, 'utf8'), contents);
+      const inspect = ['-DataRoot', data];
+      const [key, owner, binding] = configure(app, [...inspect, '-InspectExternalRoot'])
+        .trim()
+        .split(/\r?\n/);
+      assert.equal(key, Buffer.from(canonical).toString('base64'));
+      assert.equal(owner, admins);
+      assert.equal(binding, sid);
+      const bindingArgs = ['-ExpectedExternalRootKey', key, '-ExpectedExternalOwner', owner];
+      assert.throws(
+        () =>
+          configure(app, [...inspect, '-ValidateExternalOwner', ...bindingArgs, '-ExpectedExternalBindingSid', other]),
+        (error) => error.status === 74 && error.stderr === '',
+      );
+      const verified = [...inspect, ...bindingArgs, '-ExpectedExternalBindingSid', binding];
+      configure(app, [...verified, '-ValidateExternalOwner']);
+      configure(app, verified);
+      assert.deepEqual(JSON.parse(fs.readFileSync(marker, 'utf8')), { dataRoot: canonical, ownerSid: sid });
+      assert.equal(resolveDesktopRuntime({}, program).dataRoot, canonical);
+      assert.deepEqual(aclFor(data), originalAcl);
+      assert.equal(fs.readFileSync(witness, 'utf8'), 'synthetic history');
+
+      for (const [name, access] of [
+        ['directory-list-access', '(RA,RD,S)'],
+        ['inheritable-attributes', '(OI)(CI)(RA,S)'],
+      ]) {
+        const rejectedRoot = path.join(parent, name);
+        fs.mkdirSync(rejectedRoot);
+        execFileSync(icacls, [rejectedRoot, '/setowner', `*${admins}`], { stdio: 'pipe' });
+        execFileSync(icacls, [rejectedRoot, '/grant', `*${other}:${access}`], { stdio: 'pipe' });
+        assert.throws(
+          () => configure(app, ['-DataRoot', rejectedRoot, '-InspectExternalRoot']),
+          (error) => error.status === 73 && error.stderr === '',
+        );
+        fs.writeFileSync(marker, JSON.stringify({ dataRoot: rejectedRoot }));
+        assert.throws(() => resolveDesktopRuntime({}, program), /private access/);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

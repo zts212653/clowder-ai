@@ -2,10 +2,12 @@
  * #1838: the native half of Windows API job ownership — the PowerShell/C# bodies and how they are
  * launched. Lifecycle, records and verdicts live in `windows-job-owner.ts`.
  *
- * The bodies are embedded as strings and handed to `-EncodedCommand` rather than shipped as `.ps1`
- * siblings: `tsc` does not copy non-TS assets, so a sibling file would silently go missing from a
- * packaged build and turn every probe into a permanent `unknown`.
+ * The PowerShell bodies are passed through `-EncodedCommand`. The Windows desktop build compiles
+ * the shared C# before packaging so probes can run under the ordinary desktop user's token.
  */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const JOB_NAME_PREFIX = 'Local\\ClowderApiJob-';
 /** A provider host's job: its record must also name the API controlling it. */
@@ -16,10 +18,11 @@ export function isClowderJobName(name: string): boolean {
 }
 export const HELPER_READY = 'JOB_READY_HELPER_OUTSIDE';
 export const HELPER_TIMEOUT = 'JOB_FAILED_TIMEOUT';
+export const INTEROP_LOAD_FAILURE = 'JOB_FAILED_INTEROP_LOAD';
+export const WINDOWS_JOB_INTEROP_DLL = 'native/ClowderJobInterop.dll';
 
 /** Shared C# interop; the helper and the query differ only in what they do with the handle. */
-const JOB_INTEROP = String.raw`
-Add-Type -TypeDefinition @'
+export const WINDOWS_JOB_INTEROP_SOURCE = String.raw`
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -88,13 +91,28 @@ public static class ClowderJobInterop {
     return 0;
   }
 }
-'@
 `;
 
 /** PowerShell single-quoted literal: only `'` needs doubling, so no injection surface remains. */
 function psLiteral(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
+
+// Old optimized entries can persist after a development build. Only the package receipt declares
+// the new layout, independently of DLL presence, so a missing DLL cannot fall back to compilation.
+const desktopReceipt = new URL('../desktop-bundle.json', import.meta.url);
+const packagedInterop = existsSync(desktopReceipt)
+  ? (JSON.parse(readFileSync(desktopReceipt, 'utf8')) as { windowsJobInterop?: { asset: string } }).windowsJobInterop
+  : undefined;
+const JOB_INTEROP =
+  packagedInterop?.asset === `dist/${WINDOWS_JOB_INTEROP_DLL}`
+    ? `try {
+  Add-Type -LiteralPath ${psLiteral(fileURLToPath(new URL(`../${WINDOWS_JOB_INTEROP_DLL}`, import.meta.url)))}
+} catch {
+  Write-Output '${INTEROP_LOAD_FAILURE}'
+  throw
+}`
+    : `Add-Type -TypeDefinition @'\n${WINDOWS_JOB_INTEROP_SOURCE}'@`;
 
 /**
  * The helper: spawned before the API admits any provider, it stays OUTSIDE the job it manages and
@@ -205,28 +223,31 @@ try {
  * The restart-time query. It reports what it observed plus its own session; the TS side alone
  * decides the verdict. Only `absent` with ERROR_FILE_NOT_FOUND (2) can ever become a stop.
  */
-export function jobQueryScript(jobName: string): string {
-  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n$JobName = ${psLiteral(jobName)}\n${String.raw`
+export function jobQueryScript(jobNames: readonly string[]): string {
+  const list = jobNames.map(psLiteral).join(',');
+  return `$ErrorActionPreference = 'Stop'\n${JOB_INTEROP}\n$JobNames = @(${list})\n${String.raw`
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
-$jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
-if ($jobHandle -eq [IntPtr]::Zero) {
-  # $Error is a read-only automatic variable; use a task-specific name.
-  $jobNativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-  $state = if ($jobNativeError -eq 2) { 'absent' } else { 'unknown' }
-  Write-Output ('{"state":"' + $state + '","nativeError":' + $jobNativeError + ',"sessionId":' + $sessionId + '}')
-  exit 0
-}
-try {
-  $active = 0
-  $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
-  if ($queryError -ne 0) {
-    Write-Output ('{"state":"unknown","nativeError":' + $queryError + ',"sessionId":' + $sessionId + '}')
-    exit 0
+$jobs = foreach ($JobName in $JobNames) {
+  $jobHandle = [ClowderJobInterop]::OpenJobObject(0x0004, $false, $JobName)
+  if ($jobHandle -eq [IntPtr]::Zero) {
+    $jobNativeError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    $state = if ($jobNativeError -eq 2) { 'absent' } else { 'unknown' }
+    @{ jobName = $JobName; sessionId = $sessionId; state = $state; nativeError = $jobNativeError }
+    continue
   }
-  Write-Output ('{"state":"present","activeProcesses":' + $active + ',"sessionId":' + $sessionId + '}')
-} finally {
-  [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  try {
+    $active = 0
+    $queryError = [ClowderJobInterop]::ActiveProcesses($jobHandle, [ref]$active)
+    if ($queryError -ne 0) {
+      @{ jobName = $JobName; sessionId = $sessionId; state = 'unknown'; nativeError = $queryError }
+      continue
+    }
+    @{ jobName = $JobName; sessionId = $sessionId; state = 'present'; activeProcesses = $active }
+  } finally {
+    [void][ClowderJobInterop]::CloseHandle($jobHandle)
+  }
 }
+$jobs | ConvertTo-Json -Compress
 `}`;
 }
 

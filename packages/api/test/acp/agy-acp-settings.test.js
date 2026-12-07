@@ -8,6 +8,7 @@ import {
   resolveAgyNativeMemberPatch,
 } from '../../dist/config/agy-native-member-settings.js';
 import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { acquireAgyNativeProfileTurnAsync } from '../../dist/domains/cats/services/agents/providers/agy-native/profile-turn/async.js';
 
 test('official AGY ACP settings persist the isolated profile and require matching carrier', () => {
   const profile = {
@@ -82,6 +83,16 @@ test('registry reuses the ACP pool with personal OAuth isolation and native iden
     assert.equal(client.config.env.HOME, realpathSync(join(root, 'profiles', 'argon', 'acp')));
     assert.equal(client.config.env.AGY_ACP_DEFAULT_MODEL, 'gemini-4-argon-high');
     assert.equal(client.config.env.GEMINI_API_KEY, undefined);
+    assert.equal(typeof client.config.prepareProviderHost, process.platform === 'win32' ? 'function' : 'undefined');
+    const release = await client.config.acquireCarrierLease();
+    try {
+      await assert.rejects(
+        acquireAgyNativeProfileTurnAsync(client.config.env.HOME, undefined, { preparation: true }),
+        /another native turn/i,
+      );
+    } finally {
+      await release();
+    }
     let response;
     await client.config.permissionHandler(
       { params: { sessionId: 'unknown', options: [{ kind: 'allow_once', optionId: 'yes' }] } },

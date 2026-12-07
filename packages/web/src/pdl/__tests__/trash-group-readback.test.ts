@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { apiFetch } from '@/utils/api-client';
+import { observeApiSessionOwner } from '@/utils/api-session-identity';
 import { useSidebarBindings } from '../useSidebarBindings';
 import { useTrashBindings } from '../useTrashBindings';
 import { fixtureData } from './chat-fixture';
@@ -10,9 +11,13 @@ vi.mock('@/utils/sidebar-thread-snapshot', () => ({
   invalidateSidebarProjection: vi.fn(async () => true),
   refreshSidebarThreadSnapshot: vi.fn(async () => true),
 }));
-afterEach(cleanup);
+afterEach(async () => {
+  await cleanup();
+  observeApiSessionOwner(null);
+});
 it.each([false, true])('re-reads Group preferences after trash restore (uncertain=%s)', async (uncertain) => {
   vi.clearAllMocks();
+  observeApiSessionOwner('trash-test-owner');
   let restored = false;
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (init?.method === 'POST') {

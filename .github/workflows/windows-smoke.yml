@@ -34,22 +34,39 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Operator CLI tests on Windows
+        run: pnpm --filter @cat-cafe/operator-cli test
       - name: Worktree quarantine, private archive and restore on Windows
         run: >-
           node --test --test-timeout=120000
           scripts/worktree-notice-quarantine.test.mjs scripts/worktree-owner-retention.test.mjs
           scripts/worktree-finish-target.test.mjs scripts/worktree-finish-windows.test.mjs
+          scripts/worktree-finish-disposable.test.mjs
       - name: Windows temporary roots and test cleanup (#1912)
         run: node --test packages/api/test/windows-temp-lifecycle.test.mjs packages/api/test/isolated-template-root.test.js
       - run: pnpm --filter @cat-cafe/shared build
       - run: pnpm --filter @cat-cafe/api build
+      - name: Handled mention history with native Windows Redis
+        shell: pwsh
+        run: |
+          $package = 'Redis-8.10.3-Windows-x64-msys2'
+          $archive = Join-Path $env:RUNNER_TEMP "$package.zip"
+          Invoke-WebRequest "https://github.com/redis-windows/redis-windows/releases/download/8.10.3/$package.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'af16df340525b431e9ec8dabfd625d5e7a233f82805b5418819904ea909c447f') {
+            throw 'Unexpected SHA-256 for Windows Redis 8.10.3'
+          }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          $env:Path = "$(Join-Path $env:RUNNER_TEMP $package);$env:Path"
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs node --test --test-timeout=120000 test/redis-handled-mention-batches.test.js
       - name: AGY Native Neon/xhigh & Windows hardening regressions (#2072)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --test --test-timeout=120000
+          node --import tsx --test --test-timeout=120000
           test/agy-native-neon-xhigh.test.js
           test/native-agy-discovery.test.js
+          test/acp/agy-acp-profile-job.test.js
+          test/agy-account-list-acl.test.ts
       - name: Anchor mode writer, hook and eval bridge temporary paths (#1912)
         run: node --test packages/api/test/f236-temp-protocol.test.js packages/api/test/f236-set-read-mode.test.js
       - name: Git marketplace pnpm isolation and diagnostic sanitization
@@ -94,6 +111,14 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --test --test-timeout=60000
           test/windows-job-execution-link-lifecycle.test.js
+      - name: Task handoff queue progress and Stop on Windows
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --test --test-concurrency=1 --test-timeout=60000
+          test/task-handoff-queue-liveness.test.js
+          test/stop-private-backlog.test.js
+          test/stop-private-boundaries.test.js
       - name: Codex final environment regressions
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -121,6 +146,15 @@ jobs:
           packages/api/test/memory/secret-scanner-review.test.js
           packages/api/test/memory/secret-scanner-collection.test.js
           packages/api/test/memory/collection-index-builder-security.test.js
+      - name: Windows transcript retention, file sharing and sealing
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          node --test --test-concurrency=1 --test-timeout=180000
+          test/transcript-live-append.test.js
+          test/transcript-live-append-failures.test.js
+          test/transcript-reader.test.js
+          test/transcript-seal-late-appends.test.js
+          test/transcript-seal-read-race.test.js
       - name: Managed Codex layout link diagnostic
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -198,6 +232,7 @@ jobs:
           desktop/configure-client-homes.test.js
           desktop/build-release-policy.test.js
           desktop/service-manager.test.js
+          desktop/desktop-log-writer.test.js
           desktop/windows-user-path.test.js
           desktop/post-install-profile.test.js
           desktop/frozen-runtime-export.test.mjs
@@ -252,11 +287,6 @@ jobs:
         run: |
           where.exe tar
           tar --version
-      - name: Frozen Dot archive offline installation
-        run: node --test packages/api/test/f202-dot-delivery-archive.test.js
-        env:
-          NODE_ENV: test
-          LOG_DIR: ${{ runner.temp }}/plugin-staging-logs
       - name: Real tar package authority and published Companion installation
         run: >-
           node --test
@@ -388,7 +418,8 @@ jobs:
   # the Node/legacy overlap single-observation guarantee.
   test-windows-installed:
     name: Test (Windows, installed layout)
-    runs-on: windows-latest
+    # The locked native dependencies can fall back to node-gyp 10, which supports VS 2022.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

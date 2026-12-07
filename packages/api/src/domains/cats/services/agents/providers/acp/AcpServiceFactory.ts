@@ -23,6 +23,7 @@ import { resolveEffectiveOpenCodeModel } from '../../../../../../config/opencode
 import { invalidateCliCommand, resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan, type WindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
 import { saveSpan } from '../../../../../../utils/member-save-diagnostics.js';
+import { prepareWindowsProviderHost } from '../../../../../../utils/windows-provider-host.js';
 import type { AgentRegistrationFailure } from '../../registry/AgentServiceUnavailableError.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../../registry/AgentServiceUnavailableError.js';
 import { prepareDshSecretPatch, verifyDshSecretPatch } from '../dsh-secret-patch.js';
@@ -39,6 +40,7 @@ import { createAcpPoolSpawnSignature } from './acp-pool-signature.js';
 import { prepareAcpProcessEnv, tryPrepareAcpProcessEnv } from './acp-spawn-env.js';
 import { denyAgyAcpPermission } from './agy/agy-acp-permission.js';
 import { prepareAgyAcpProfile } from './agy/agy-acp-profile.js';
+import { retainAgyAcpProfileCarrier } from './agy/agy-acp-profile-carrier.js';
 import type { AgyAcpConfig } from './agy/agy-acp-session.js';
 import {
   type AcpBootstrapContext,
@@ -254,6 +256,7 @@ async function ensureAcpPool(
   construction: unknown,
 ): Promise<{ pool: AcpProcessPool; lease: AcpServicePoolLease }> {
   const { profileId, acpConfig, poolRegistry } = input;
+  const agyProfileHome = spawn.antigravity?.profileHome;
   const maxLiveProcesses = acpConfig.pool?.maxLiveProcesses ?? defaultAcpPoolMaxProcesses(input.config.clientId);
   const spawnSignature = createAcpPoolSpawnSignature({
     command: preparedSpawn.command,
@@ -309,8 +312,14 @@ async function ensureAcpPool(
           acpConfig.protocolAdapter === 'icode' || acpConfig.permissionPolicy === 'deny'
             ? ('reject' as const)
             : ('allow' as const),
-        ...(spawn.antigravity
-          ? { inheritParentEnv: false, permissionHandler: denyAgyAcpPermission, antigravityDiagnostics: true }
+        ...(agyProfileHome
+          ? {
+              inheritParentEnv: false,
+              permissionHandler: denyAgyAcpPermission,
+              antigravityDiagnostics: true,
+              acquireCarrierLease: () => retainAgyAcpProfileCarrier(agyProfileHome, process.platform === 'win32'),
+              ...(process.platform === 'win32' ? { prepareProviderHost: prepareWindowsProviderHost } : {}),
+            }
           : {}),
       };
       return acpConfig.transport === 'httpstream' ? new AcpHttpStreamClient(clientCfg) : new AcpClient(clientCfg);
@@ -411,12 +420,12 @@ export async function createAcpServiceForConfig(
     { ...process.env, ...spawn.env },
   );
   const originalArgs = bootstrap.args;
-  const nativeDsh = inspectDshNativeLaunch({
+  const dshDefaultsLaunch = {
     command: bootstrap.command,
     args: originalArgs,
-    env: spawn.env ?? {},
     projectRoot: bootstrap.projectRoot,
-  });
+  };
+  const nativeDsh = inspectDshNativeLaunch({ ...dshDefaultsLaunch, env: spawn.env ?? {} });
   bootstrap.args = await prepareDshSecretPatch(
     bootstrap.command,
     originalArgs,
@@ -509,7 +518,11 @@ export async function createAcpServiceForConfig(
     },
   });
   const preparedEnv = environment.preparedEnv;
-  const construction = { account: accountConstruction, environment: environment.projection };
+  const construction = {
+    account: accountConstruction,
+    environment: environment.projection,
+    dshDefaultModel: verified.dshDefaultModel,
+  };
   const assertConstructionCurrent = () => {
     if (
       resolveCurrentAcpConfig &&
@@ -534,6 +547,8 @@ export async function createAcpServiceForConfig(
   const service = new AcpAgentService({
     ...(turnPatch ? { dshTurnInput: true } : {}),
     ...(nativeDsh ? { nativeDsh } : {}),
+    ...(verified.dshDefaultModel ? { dshDefaultModel: verified.dshDefaultModel } : {}),
+    dshDefaultsLaunch,
     ...(nativeKimi ? { nativeKimi } : {}),
     ...(spawn.antigravity ? { antigravity: spawn.antigravity, agentBusyRetryDelaysMs: [] } : {}),
     catId,

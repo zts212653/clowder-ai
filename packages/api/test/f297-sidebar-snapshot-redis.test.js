@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
+import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
 import {
   assertRedisIsolationOrThrow,
   cleanupClientKeyspace,
@@ -66,23 +67,27 @@ describe('F297 Redis-backed Sidebar snapshot identity', { skip: redisIsolationSk
     await threadStore.updatePreferredCats(secondThread.id, ['opus5']);
 
     const baseTimestamp = Date.now() - 10_000;
-    await messageStore.append({
-      userId: 'alice',
-      catId: 'opus5',
-      content: 'unread redis-backed message',
-      mentions: ['codex-sol'],
-      mentionsUser: true,
-      timestamp: baseTimestamp,
-      threadId: firstThread.id,
-    });
-    await messageStore.append({
-      userId: 'alice',
-      catId: 'codex-sol',
-      content: 'second redis-backed message',
-      mentions: [],
-      timestamp: baseTimestamp + 1,
-      threadId: secondThread.id,
-    });
+    await messageStore.append(
+      canonicalTestMessageInput({
+        userId: 'alice',
+        catId: 'opus5',
+        content: 'unread redis-backed message',
+        mentions: ['codex-sol'],
+        mentionsUser: true,
+        timestamp: baseTimestamp,
+        threadId: firstThread.id,
+      }),
+    );
+    await messageStore.append(
+      canonicalTestMessageInput({
+        userId: 'alice',
+        catId: 'codex-sol',
+        content: 'second redis-backed message',
+        mentions: [],
+        timestamp: baseTimestamp + 1,
+        threadId: secondThread.id,
+      }),
+    );
 
     const presenceSource = {
       async getPresence(threadIds) {

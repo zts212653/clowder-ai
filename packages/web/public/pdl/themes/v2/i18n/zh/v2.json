@@ -2010,6 +2010,12 @@
         "title": "重命名对话组"
       }
     },
+    "threadStorageTrash": {
+      "title": "移至回收站",
+      "recovery": "可从回收站恢复会话和聊天记录。",
+      "transcript": "该会话的宿主执行记录会一并移入，可随会话恢复。",
+      "worktrees": "关联工位继续在工位管理中单独处置。"
+    },
     "legacyDraftRestore": {
       "title": "恢复本机旧草稿",
       "text": "当前账号是此会话的所有者。只有确定旧草稿由你写入时才恢复。旧副本会继续保留在本机。",
@@ -4866,6 +4872,9 @@
     "body": "写下批注",
     "screeningContext": "{0} · {1}"
   },
+  "sidebarHistory": {
+    "earlier": "查看更早会话"
+  },
   "frame": {
     "loadError": "暂时读不到。",
     "stopRecording": "停止录音",
@@ -5091,6 +5100,14 @@
     "show": "显示值"
   },
   "queue": {
+    "preparing": "准备发送",
+    "handoff": {
+      "waiting": "正在核对原执行退出 · {0} 仍负责",
+      "active": "原执行仍在运行，已暂停自动核对 · {0} 仍负责",
+      "blocked": "未确认原执行退出，已暂停自动核对 · {0} 仍负责",
+      "check": "核对原执行是否退出",
+      "withdraw": "撤回交接，保留原任务和消息"
+    },
     "targets": {
       "title": "改发给谁"
     },

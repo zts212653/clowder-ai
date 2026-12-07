@@ -210,3 +210,223 @@ it("draws a family's bar from its accounts in use, over windows not yet reset, a
   // "week" already reset, and "5h" reset an hour after a reading two hours old: only "day" is current.
   expect(bar('kimi')).toMatchObject({ left: 60, low: false });
 });
+
+it('groups confirmed Codex sources after a native A to B switch without merging workspace or quota owners', async () => {
+  const native = {
+    id: 'codex',
+    displayName: 'Codex App',
+    clientId: 'openai',
+    authType: 'oauth',
+    builtin: true,
+    models: [],
+    codexLoginStatus: 'ready',
+    nativeLogin: { home: '/native', identity: { userId: 'A', workspaceId: 'one', email: 'a@example.test' } },
+  };
+  const identity = { userId: 'B', workspaceId: 'one', email: 'b@example.test' };
+  const managed = {
+    id: 'managed-b',
+    displayName: 'Managed B',
+    clientId: 'openai',
+    authType: 'oauth',
+    models: [],
+    codex: { status: 'ready', identity, credentialHome: '/managed' },
+    quota: {
+      status: 'unavailable',
+      observedAt: NOW,
+      items: [],
+      owner: { accountRef: 'managed-b', userId: 'B', workspaceId: 'one' },
+      failure: { kind: 'renewal_required' },
+      lastSuccess: { observedAt: NOW - 60000, items: [{ label: 'week', usedPercent: 98 }] },
+    },
+  };
+  const otherWorkspace = {
+    ...managed,
+    id: 'managed-other',
+    quota: undefined,
+    codex: { ...managed.codex, identity: { ...identity, workspaceId: 'two' } },
+  };
+  const unknown = {
+    ...managed,
+    id: 'managed-unknown',
+    quota: undefined,
+    codex: { ...managed.codex, status: 'identity_changed' },
+  };
+  const providers = [native, managed, otherWorkspace, unknown];
+  const chosen = { accountRef: managed.id, members: [{ id: 'one', available: true, accountRef: managed.id }] };
+  const post = vi.fn().mockResolvedValue({});
+  const { context, read } = bindAccounts(providers, post, (path) =>
+    path === '/api/accounts' ? { providers } : { selection: chosen },
+  );
+  await read();
+  expect(rows(context)).toHaveLength(4);
+  Object.assign(native.nativeLogin, { identity });
+  await read();
+  const items = rows(context);
+  expect(items).toHaveLength(3);
+  const group = items.find((item: { sources?: unknown[] }) => item.sources);
+  expect(group.name).toBe(identity.email);
+  expect(group.sources.map((source: { id: string }) => source.id).sort()).toEqual(['codex', 'managed-b']);
+  expect(group.selectedSource.id).toBe('managed-b');
+  expect(group.selectedSource.quotaData.fail).toBe('renewal_required');
+  expect(group.selectedSource.quotaData.items[0].left).toBe(2);
+  Object.assign(managed.quota, { lastSuccess: undefined });
+  await read();
+  expect(rows(context).find((item: { sources?: unknown[] }) => item.sources).selectedSource.quotaData.hasAt).toBe(
+    false,
+  );
+  expect(items.find((item: { id: string }) => item.id === unknown.id)).toMatchObject({
+    state: 'identity_changed',
+    managed: true,
+    canSwitch: false,
+  });
+  chosen.members.push({ id: 'two', available: true, accountRef: 'codex' });
+  await read();
+  expect(rows(context).find((item: { sources?: unknown[] }) => item.sources).selectedSource).toBeUndefined();
+  await runInContext('A.accRelogin({ id: "managed-unknown" })', context);
+  expect(post).toHaveBeenCalledWith('/api/accounts/managed-unknown/codex/login/start');
+
+  const preview = vi
+    .fn<(...args: [string, unknown, unknown]) => Promise<never>>()
+    .mockRejectedValue(Object.assign(new Error('native identity changed'), { status: 409 }));
+  context.api.post = preview;
+  context.dialog = vi.fn();
+  context.displayedSourceIdentity = rows(context)
+    .find((item: { sources?: unknown[] }) => item.sources)
+    .sources.find((source: { id: string }) => source.id === 'codex').nativeIdentity;
+  await runInContext('A.accSwitch({ k: "codex" })', context);
+  Object.assign(native.nativeLogin, { identity: { ...identity, workspaceId: 'two' } });
+  await read();
+  await runInContext('A.accSwitch({ k: "codex", retry: true })', context);
+  await runInContext('A.accSwitch({ k: "codex", nativeIdentity: displayedSourceIdentity })', context);
+  await runInContext('A.accSwitch({ k: "codex" })', context);
+  expect(preview.mock.calls.map(([, , body]) => body)).toEqual(
+    ['one', 'one', 'one', 'two'].map((workspaceId) => ({
+      scope: 'local',
+      includeOverrides: false,
+      expectedNativeIdentity: { userId: 'B', workspaceId },
+    })),
+  );
+});
+
+it.each([
+  { selected: 'codex', active: 'managed-b', display: 'managed-b', renewal: true },
+  { selected: 'managed-b', active: 'codex', display: 'codex', renewal: false },
+  { selected: 'managed-b', active: undefined, display: 'managed-b', renewal: true },
+])('shows $display when $selected is saved and $active has active members', async ({
+  selected,
+  active,
+  display,
+  renewal,
+}) => {
+  const identity = { userId: 'B', workspaceId: 'one' };
+  const providers = [
+    {
+      id: 'codex',
+      clientId: 'openai',
+      displayName: 'Codex App',
+      authType: 'oauth',
+      builtin: true,
+      codexLoginStatus: 'ready',
+      nativeLogin: { identity },
+      quota: {
+        owner: { accountRef: 'codex', ...identity },
+        status: 'ok',
+        observedAt: NOW,
+        items: [{ label: 'week', usedPercent: 40 }],
+      },
+    },
+    {
+      id: 'managed-b',
+      clientId: 'openai',
+      displayName: 'Managed B',
+      authType: 'oauth',
+      codex: { identity, status: 'ready' },
+      quota: {
+        owner: { accountRef: 'managed-b', ...identity },
+        status: 'unavailable',
+        observedAt: NOW,
+        items: [],
+        failure: { kind: 'renewal_required' },
+      },
+    },
+  ];
+  const members = [{ id: 'one', available: !!active, accountRef: active ?? 'codex', bindingMode: 'override' }];
+  const { context, read } = bindAccounts(providers, vi.fn(), (path) =>
+    path === '/api/accounts' ? { providers } : { selection: { accountRef: selected, members } },
+  );
+  await read();
+
+  const [group] = rows(context);
+  expect(group.selectedSource.id).toBe(display);
+  if (renewal) {
+    expect(group.selectedSource.quotaData.fail).toBe('renewal_required');
+    expect(group.quotaData).toBeNull();
+  } else {
+    expect(group.quotaData.items[0].left).toBe(60);
+  }
+});
+
+it('drops a native quota response for A after the desktop login moves to B during refresh', async () => {
+  const A = { userId: 'A', workspaceId: 'one' };
+  const B = { userId: 'B', workspaceId: 'one' };
+  const native = {
+    id: 'codex',
+    displayName: 'Codex App',
+    clientId: 'openai',
+    authType: 'oauth',
+    builtin: true,
+    models: [],
+    codexLoginStatus: 'ready',
+    nativeLogin: { home: '/native', identity: A },
+  };
+  const post = vi.fn(async () => {
+    native.nativeLogin.identity = B;
+    return {
+      quota: {
+        owner: { accountRef: native.id, ...A },
+        status: 'ok',
+        observedAt: NOW,
+        items: [{ label: 'week', usedPercent: 20 }],
+      },
+    };
+  });
+  const { context, read } = bindAccounts([native], post);
+  await read();
+  await runInContext('A.accQuota({ k: "codex" })', context);
+  expect(rows(context)[0]).toMatchObject({ quotaIdentityChanged: true, quotaData: null });
+  Object.assign(native, {
+    quota: {
+      owner: { accountRef: native.id, ...B },
+      status: 'ok',
+      observedAt: NOW + 1,
+      items: [{ label: 'week', usedPercent: 40 }],
+    },
+  });
+  await read();
+  expect(rows(context)[0]).toMatchObject({ quotaIdentityChanged: false, quotaData: { items: [{ left: 60 }] } });
+});
+
+it('routes the v2 managed Codex relogin action to its own account', async () => {
+  const post = vi.fn().mockResolvedValue({});
+  const { context, read } = bindAccounts(
+    [{ id: 'managed-b', displayName: 'Managed B', clientId: 'openai', authType: 'oauth', codex: { status: 'ready' } }],
+    post,
+  );
+  await read();
+  Object.assign(context, {
+    PDL_COMPONENTS: {},
+    pv: (prop: { lit: unknown }) => prop.lit,
+    h: String,
+    tc: String,
+    actAttrs: (action: string, args: Record<string, string>) => {
+      if (action === 'accRelogin') context.reloginArgs = args;
+      return '';
+    },
+  });
+  runInContext(readFileSync('public/pdl/themes/v2/components/v2/v2d.js', 'utf8'), context);
+  await runInContext(
+    'PDL_COMPONENTS.v2AccountMenu({ data: { lit: VM.accounts().login.items[0] } }); A.accRelogin(reloginArgs);',
+    context,
+  );
+  expect(post).toHaveBeenCalledExactlyOnceWith('/api/accounts/managed-b/codex/login/start');
+});

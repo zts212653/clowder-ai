@@ -1,6 +1,31 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { requestMemoryFallbackOnce } = require('./memory-fallback-consent');
+const uploadHint = '反馈时只需上传这一个 ZIP，无需另外发送日志或截图。';
+
+function httpReadinessCopy({ service, state, port, waitMs, exit }) {
+  const label = service === 'api' ? 'API' : 'Web';
+  if (state === 'timed-out') {
+    return {
+      title: `${label} 服务启动超时`,
+      detail: `${label} 未在 ${waitMs / 1000} 秒内通过就绪检查，超时时进程仍在运行（HTTP 端口 ${port}）。`,
+    };
+  }
+  if (state === 'spawn-failed') {
+    return { title: `${label} 服务未能启动`, detail: `未能启动 ${label} 进程（HTTP 端口 ${port}）。` };
+  }
+  if (exit === 'stopping') {
+    return {
+      title: `${label} 服务进程正在停止`,
+      detail: `${label} 进程在启动完成前开始停止（HTTP 端口 ${port}）。`,
+    };
+  }
+  const status = Number.isInteger(exit) ? `退出码 ${exit}` : `退出信号 ${exit}`;
+  return {
+    title: `${label} 服务进程已退出`,
+    detail: `${label} 进程在桌面启动完成前退出（HTTP 端口 ${port}，${status}）。`,
+  };
+}
 
 /** Written before UI prompts so supervisors can observe failure without inspecting native dialogs. */
 function createStartupReporter(logDir) {
@@ -24,42 +49,191 @@ function createStartupReporter(logDir) {
     return state;
   };
 }
-async function showStartupFailure({ app, dialog, shell, message, logDir, error, userDataRoot }) {
+async function showStartupFailure({
+  app,
+  dialog,
+  shell,
+  message,
+  logDir,
+  error,
+  userDataRoot,
+  recoverPorts,
+  exportDiagnostics,
+  summary,
+  canRestart = true,
+  // f37's production branch already offers a generic restart for other startup
+  // failures. Keep that capability available when this file is merged there;
+  // typed readiness errors still take the specific label and copy below.
+  allowRetry = false,
+}) {
   const resolvedLogDir = logDir ?? path.join(userDataRoot, 'data', 'logs');
   // Memory storage is a degraded mode, so it is offered only when the failure
   // itself says consent is possible, and the choice applies to a single launch.
-  const canUseMemory = Boolean(error?.recovery?.allowMemoryOnce && app && userDataRoot);
-  const portConflict = Boolean(app && error?.code === 'DESKTOP_PORT_CONFLICT');
-  const buttons = portConflict
-    ? ['打开日志目录', '已关闭占用方，重启桌面版', '退出桌面版，保留原服务']
-    : canUseMemory
-      ? ['打开日志目录', '仅本次使用内存存储并重启', '退出']
-      : ['打开日志目录', '退出'];
+  const canUseMemory = Boolean(canRestart && error?.recovery?.allowMemoryOnce && app && userDataRoot);
+  const portConflict = Boolean(canRestart && app && error?.code === 'DESKTOP_PORT_CONFLICT');
+  const readiness = error?.startupReadiness && httpReadinessCopy(error.startupReadiness);
+  const canRetry = Boolean(canRestart && app && (readiness || allowRetry));
+  // Put recovery/export first: opening the log folder is a diagnostic fallback,
+  // not the ordinary user's default or Enter target. Quit stays the cancel
+  // action so Esc and window close keep their existing meaning.
+  const actions = [];
+  const addAction = (label, action) => {
+    actions.push({ label, action });
+    return actions.length - 1;
+  };
+  let portChoice = -1;
+  let memoryChoice = -1;
+  let retryChoice = -1;
+  let closedChoice = -1;
+  if (portConflict) {
+    if (canRestart && error?.conflictingPorts?.length && recoverPorts) {
+      portChoice = addAction('自动选择空闲端口并重启', 'port');
+    }
+  } else if (canUseMemory) {
+    memoryChoice = addAction('仅本次使用内存存储并重启', 'memory');
+  } else if (canRetry) {
+    retryChoice = addAction(readiness ? '重新启动桌面版' : '重新启动', 'retry');
+  }
+  const exportIndex = exportDiagnostics ? addAction('导出脱敏诊断 ZIP', 'export') : -1;
+  if (portConflict && canRestart) closedChoice = addAction('已关闭占用方，重启桌面版', 'closed');
+  const logIndex = addAction('打开日志目录', 'logs');
+  const quitIndex = addAction(portConflict ? '退出桌面版，保留原服务' : '退出', 'quit');
+  const buttons = actions.map(({ label }) => label);
+  const defaultId = [portChoice, memoryChoice, retryChoice, exportIndex].find((index) => index !== -1) ?? quitIndex;
   const detail = [
-    message,
-    ...(portConflict ? ['如需启动本次桌面版，请先确认占用方并正常退出，再重启桌面版。'] : []),
+    readiness?.detail || '桌面版未能完成启动。请查看下方信息或导出诊断。',
+    ...(summary ? [summary] : []),
+    ...(!readiness && message ? [`启动诊断：${message}`] : []),
+    ...(portConflict
+      ? [
+          portChoice === -1
+            ? '如需使用原端口，请先确认占用方并正常退出。'
+            : '可以为本次启动自动选择空闲端口，也可以正常退出占用方后使用原端口。',
+        ]
+      : []),
+    ...(!canRestart ? ['未能确认原服务已退出，无法安全地重新启动。'] : []),
+    ...(exportDiagnostics ? ['可导出本次启动的脱敏诊断。' + uploadHint] : []),
     `日志目录：${resolvedLogDir}`,
     ...(canUseMemory ? ['临时内存存储只对本次启动生效：重启后历史与队列不会保留。'] : []),
   ].join('\n\n');
-  const result = await dialog.showMessageBox({
+  const options = {
     type: 'error',
-    title: 'Clowder AI - Startup Error',
-    message: '服务启动失败',
+    title: 'Clowder AI · 启动失败',
+    message: readiness?.title ?? '服务启动失败',
     detail,
     buttons,
-    defaultId: portConflict ? buttons.length - 1 : 0,
-    cancelId: buttons.length - 1,
-  });
-  if (result.response === 0) {
-    await shell.openPath(resolvedLogDir);
-    return 'quit';
+    defaultId,
+    cancelId: quitIndex,
+  };
+  let result = await dialog.showMessageBox(options);
+  for (;;) {
+    if (exportIndex !== -1 && result.response === exportIndex) {
+      await exportDiagnostics();
+      result = await dialog.showMessageBox(options);
+      continue;
+    }
+    if (logIndex !== -1 && result.response === logIndex) {
+      try {
+        await shell.openPath(resolvedLogDir);
+      } catch {
+        // The log folder is auxiliary; a failed open must not skip recovery or
+        // silently end the failure dialog.
+      }
+      result = await dialog.showMessageBox(options);
+      continue;
+    }
+    break;
   }
-  if ((canUseMemory || portConflict) && result.response === 1) {
-    if (canUseMemory) requestMemoryFallbackOnce(userDataRoot);
+  if (portChoice !== -1 && result.response === portChoice) {
+    const args = await recoverPorts(error.conflictingPorts);
+    app.relaunch({ args });
+    app.exit(0);
+    return 'relaunch';
+  }
+  if (memoryChoice !== -1 && result.response === memoryChoice) {
+    requestMemoryFallbackOnce(userDataRoot);
+    app.relaunch();
+    app.exit(0);
+    return 'relaunch';
+  }
+  if (
+    (retryChoice !== -1 && result.response === retryChoice) ||
+    (closedChoice !== -1 && result.response === closedChoice)
+  ) {
     app.relaunch();
     app.exit(0);
     return 'relaunch';
   }
   return 'quit';
 }
-module.exports = { createStartupReporter, showStartupFailure };
+function createNativeStartupRecovery({ app, dialog, shell, runtime, userDataRoot }) {
+  const { createStartupDiagnostics } = require('./startup-diagnostic-archive');
+  const { recoverPortArguments } = require('./startup-port-recovery');
+  const diagnostics = createStartupDiagnostics(runtime);
+  const recoverPorts = (conflicts) => recoverPortArguments(runtime, conflicts, process.argv.slice(1));
+  const exportDiagnostics = async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: '导出本次启动的脱敏诊断',
+      defaultPath: `Clowder-AI-startup-${Date.now()}.zip`,
+      filters: [{ name: 'ZIP', extensions: ['zip'] }],
+    });
+    if (canceled || !filePath) return;
+    try {
+      await fs.promises.writeFile(filePath, diagnostics.archive());
+    } catch {
+      await dialog.showMessageBox({ type: 'warning', message: '无法保存诊断 ZIP，请选择其他可写位置。' });
+      return;
+    }
+    await dialog.showMessageBox({
+      type: 'info',
+      title: 'Clowder AI',
+      message: '脱敏诊断 ZIP 已保存',
+      detail: uploadHint,
+      buttons: ['确定'],
+    });
+  };
+  return {
+    diagnostics,
+    exportDiagnostics,
+    onRestartRefused: () =>
+      dialog.showMessageBox({ type: 'warning', message: '未能确认原服务已退出。已取消重新启动，请查看桌面日志。' }),
+    chooseSameInstance: async () => {
+      const { response } = await dialog.showMessageBox({
+        type: 'info',
+        title: 'Clowder AI',
+        message: '此安装的 Clowder AI 已在运行',
+        detail: '继续使用已打开的窗口，或让这个实例正常关闭服务后重新启动。',
+        buttons: ['切换到已有窗口', '安全关闭并重新启动'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1 ? 'restart' : 'focus';
+    },
+    showFailure: async (message, error, canRestart, allowRetry = false) => {
+      diagnostics.record('desktop', message);
+      if (error?.startupReadiness) diagnostics.readinessFailure(error.startupReadiness);
+      if (canRestart && !runtime.redirected && error?.conflictingPorts?.length) {
+        const args = await recoverPorts(error.conflictingPorts).catch(() => null);
+        if (args) {
+          app.relaunch({ args });
+          app.exit(0);
+          return 'relaunch';
+        }
+      }
+      return showStartupFailure({
+        app,
+        dialog,
+        shell,
+        message,
+        error,
+        userDataRoot,
+        exportDiagnostics,
+        canRestart,
+        allowRetry,
+        summary: diagnostics.summary(error?.failedService || 'desktop'),
+        recoverPorts,
+      });
+    },
+  };
+}
+module.exports = { createStartupReporter, showStartupFailure, createNativeStartupRecovery };

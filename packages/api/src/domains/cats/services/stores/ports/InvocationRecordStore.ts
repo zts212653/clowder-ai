@@ -79,6 +79,8 @@ export interface InvocationRecord {
   userId: string;
   /** Associated user message ID (null = message not yet written, needs compensation) */
   userMessageId: string | null;
+  /** Exact primary Queue claim owned by this execution attempt. */
+  queueClaimId?: string;
   targetCats: CatId[];
   intent: 'execute' | 'ideate';
   status: InvocationStatus;
@@ -100,9 +102,14 @@ export interface InvocationRecord {
   executionStartedAt?: number;
   /** F8: Per-cat token usage collected on invocation completion */
   usageByCat?: Record<string, import('../../types.js').TokenUsage>;
+  /** Observed per-cat tool totals. Absent on records predating counters. */
+  toolCounts?: Record<string, InvocationToolCounts>;
+  usageIdentityByCat?: Record<string, InvocationUsageIdentity>;
   /** F128: Epoch ms when usageByCat was first recorded. Stable for daily bucketing
    *  (unlike updatedAt which any subsequent update can shift). */
   usageRecordedAt?: number;
+  /** Stable timestamp for a usage history row without a provider usage receipt. */
+  usageIndexAt?: number;
   /** F167 S.1-b: server-written carrier classification recovered by holder callbacks. */
   actionLeaseCarrier: InvocationActionLeaseCarrier;
   /** #1291 Gate 4: exact wait generation/outcome that authorized this continuation. */
@@ -133,6 +140,18 @@ export interface CreateResult {
 }
 
 /** Fields that can be updated on an InvocationRecord */
+export interface InvocationToolCounts {
+  native: number;
+  mcp: number;
+  skill: number;
+}
+
+export interface InvocationUsageIdentity {
+  model: string;
+  provider: string;
+  carrier?: string;
+}
+
 export interface UpdateInvocationInput {
   status?: InvocationStatus;
   /** Exact successful targets on a succeeded or partially failed terminal. Retries skip these targets. */
@@ -145,6 +164,10 @@ export interface UpdateInvocationInput {
   expectedStatus?: InvocationStatus;
   /** CAS guard for a source binding, including an explicitly unbound null snapshot. */
   expectedUserMessageId?: string | null;
+  /** Bound only on the transition into running. Omission clears the previous attempt's claim. */
+  queueClaimId?: string;
+  /** CAS guard for the exact attempt observed by owner recovery. */
+  expectedQueueClaimId?: string | null;
   /** CAS guard: update only if usageByCat is missing or an empty object. Returns null on mismatch. */
   expectedUsageByCatAbsent?: boolean;
   /** F8: Per-cat token usage (key = catId) */
@@ -156,6 +179,8 @@ export interface UpdateInvocationInput {
    *  updatedAt fallback. Never `invocation.createdAt` (would mis-bucket
    *  cross-midnight runs onto the start day instead of the finish day). */
   usageRecordedAt?: number;
+  toolCounts?: InvocationRecord['toolCounts'];
+  usageIdentityByCat?: InvocationRecord['usageIdentityByCat'];
 }
 
 /**
@@ -323,6 +348,8 @@ export class InvocationRecordStore implements IInvocationRecordStore {
       return null;
     }
     if (input.expectedUserMessageId !== undefined && record.userMessageId !== input.expectedUserMessageId) return null;
+    if (input.expectedQueueClaimId !== undefined && (record.queueClaimId ?? null) !== input.expectedQueueClaimId)
+      return null;
     if (
       input.expectedUsageByCatAbsent === true &&
       record.usageByCat !== undefined &&
@@ -341,6 +368,8 @@ export class InvocationRecordStore implements IInvocationRecordStore {
       // The receipt proves one specific execution attempt. A queued/failed
       // record reclaimed for a new attempt must not inherit the old proof.
       delete record.executionStartedAt;
+      if (input.queueClaimId) record.queueClaimId = input.queueClaimId;
+      else delete record.queueClaimId;
     } else if (input.executionStartedAt !== undefined) {
       record.executionStartedAt = input.executionStartedAt;
     }
@@ -355,6 +384,8 @@ export class InvocationRecordStore implements IInvocationRecordStore {
         record.usageRecordedAt = Date.now();
       }
     }
+    if (input.toolCounts) record.toolCounts = input.toolCounts;
+    if (input.usageIdentityByCat) record.usageIdentityByCat = input.usageIdentityByCat;
     record.updatedAt = Date.now();
 
     if (input.status === 'succeeded' || input.status === 'failed' || input.status === 'canceled') {

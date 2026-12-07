@@ -957,7 +957,7 @@ export const evidenceTools = [
     policy: {
       resourceFamily: 'evidence-navigation',
       activeState: 'canonical',
-      schemaDelivery: { policy: 'host-default', evidenceRef: 'file:packages/mcp-server/src/tools/evidence-tools.ts' },
+      schemaDelivery: { policy: 'always-visible', evidenceRef: 'file:packages/mcp-server/src/tools/evidence-tools.ts' },
       runtimeProfiles: [
         'full',
         'readonly',

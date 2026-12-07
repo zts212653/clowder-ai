@@ -2006,6 +2006,12 @@
         "title": "Rename group"
       }
     },
+    "threadStorageTrash": {
+      "title": "Move to Trash",
+      "recovery": "You can restore the conversation and its messages from Trash.",
+      "transcript": "Host-managed execution records move with the conversation and can be restored with it.",
+      "worktrees": "Linked worktrees are handled separately in Worktree Management."
+    },
     "legacyDraftRestore": {
       "title": "Restore a local draft",
       "text": "Your account owns this conversation. Restore the draft only if you wrote it. The original copy stays on this device.",
@@ -4862,6 +4868,9 @@
     "body": "Write an annotation",
     "screeningContext": "{0} · {1}"
   },
+  "sidebarHistory": {
+    "earlier": "Show earlier conversations"
+  },
   "frame": {
     "loadError": "Temporarily unavailable",
     "stopRecording": "Stop recording",
@@ -5087,6 +5096,14 @@
     "show": "Show value"
   },
   "queue": {
+    "preparing": "Preparing to send",
+    "handoff": {
+      "waiting": "Checking for the previous execution to exit · {0} still owns the task",
+      "active": "Previous execution still running · Auto-check paused · {0} still owns the task",
+      "blocked": "Exit unconfirmed · Auto-check paused · {0} still owns the task",
+      "check": "Check whether the previous execution exited",
+      "withdraw": "Withdraw handoff and keep the task and message"
+    },
     "targets": {
       "title": "Change recipients"
     },

@@ -1,3 +1,6 @@
+const { installRendererProcessDiagnostics } = require('./app-lifecycle');
+const { decideWindowClose } = require('./window-close-policy');
+
 /**
  * Decide how a second launch should recover the visible desktop surface.
  * This pure decision keeps startup/splash/ready behavior testable without
@@ -18,10 +21,13 @@ function createWindowRecoveryController({
   projectRoot,
   getUserDataRoot,
   quitApp,
+  chooseSameInstance,
+  restartOwned,
   dbg,
   onRecoveryError,
 }) {
   let mainWindowCreation = null;
+  let choice;
   const focusWindow = (window) => {
     if (!window || window.isDestroyed()) return false;
     if (window.isMinimized()) window.restore();
@@ -31,17 +37,19 @@ function createWindowRecoveryController({
   };
   const recreateMainWindowIfReady = async () => {
     const state = getState();
-    if (state.isQuitting || state.phase !== 'ready' || !state.services) return;
-    if (focusWindow(state.mainWindow)) return;
-    if (!mainWindowCreation)
-      mainWindowCreation = createMainWindow().finally(() => {
+    if (state.isQuitting || state.phase !== 'ready' || !state.services) return false;
+    if (mainWindowCreation) return mainWindowCreation;
+    const window = state.mainWindow;
+    if (window && !window.isDestroyed()) {
+      if (window.webContents?.isDestroyed() === false) return focusWindow(window);
+      window.destroy();
+    }
+    mainWindowCreation = createMainWindow()
+      .then(() => true)
+      .finally(() => {
         mainWindowCreation = null;
       });
-    try {
-      await mainWindowCreation;
-    } catch (error) {
-      onRecoveryError?.(error);
-    }
+    return mainWindowCreation;
   };
   const handleSecondInstance = (commandLine, identity) => {
     if (commandLine.includes(quitArg)) {
@@ -60,9 +68,55 @@ function createWindowRecoveryController({
     dbg(`Second instance recovery action: ${action}`);
     if (action === 'focus-main') focusWindow(state.mainWindow);
     else if (action === 'show-splash') focusWindow(state.splashWindow);
-    else if (action === 'recreate-main') void recreateMainWindowIfReady();
+    else if (action === 'recreate-main') void recreateMainWindowIfReady().catch((error) => onRecoveryError?.(error));
+    if (action === 'ignore' || !chooseSameInstance || !isShutdownRequest(identity, projectRoot, getUserDataRoot()))
+      return;
+    if (!choice) {
+      choice = chooseSameInstance()
+        .then((selected) => {
+          if (selected === 'restart' && !getState().isQuitting) return restartOwned();
+        })
+        .catch((error) => dbg(`Could not show the existing instance: ${error.message}`))
+        .finally(() => {
+          choice = undefined;
+        });
+    }
+    return choice;
   };
-  return { handleSecondInstance };
+  return { handleSecondInstance, recreateMainWindowIfReady };
 }
 
-module.exports = { resolveWindowRecoveryAction, createWindowRecoveryController };
+function installMainWindowLifecycle({
+  window,
+  lifecycle,
+  getState,
+  onRendererUnavailable,
+  onRendererExited,
+  platform = process.platform,
+}) {
+  const { webContents } = window;
+  installRendererProcessDiagnostics({
+    webContents,
+    lifecycle,
+    onUnavailable: () => {
+      onRendererUnavailable();
+      const { phase, isQuitting, mainWindow } = getState();
+      if (platform === 'win32' && phase === 'ready' && !isQuitting && mainWindow === window) onRendererExited(window);
+    },
+  });
+  window.on('close', (event) => {
+    const { isQuitting, trayAvailable } = getState();
+    const decision = decideWindowClose({ platform, isQuitting, trayAvailable });
+    lifecycle('window-close-requested', { ...decision, trayAvailable, isQuitting });
+    if (decision.action === 'allow') return;
+    event.preventDefault();
+    if (decision.action === 'hide') {
+      window.hide();
+      lifecycle('window-close-hidden', { reason: decision.reason });
+    } else {
+      lifecycle('window-close-kept-visible', { reason: decision.reason });
+    }
+  });
+}
+
+module.exports = { resolveWindowRecoveryAction, createWindowRecoveryController, installMainWindowLifecycle };

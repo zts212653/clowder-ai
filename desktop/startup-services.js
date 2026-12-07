@@ -37,29 +37,42 @@ module.exports = {
   occupiedDesktopPorts,
   prepareStartupServices,
   probeStartupResponse,
+  startupServiceError,
   stopOwnedStartupProcess,
 };
 const http = require('node:http');
 
-function occupiedDesktopPorts(endpoints) {
+function occupiedDesktopPorts(endpoints, conflictingPorts) {
   return Object.assign(
     new Error(`端口 ${endpoints} 上的服务无法确认属于本次启动，可能由另一套 Clowder AI 或其他程序占用。`),
     {
       code: 'DESKTOP_PORT_CONFLICT',
+      conflictingPorts,
     },
   );
 }
 
 function assertStartupProcess(proc, label, port, logFile) {
-  if (!proc?.pid) throw new Error(`${label} 进程启动失败（端口 ${port}）。请查看日志：${logFile}`);
+  if (!proc?.pid)
+    throw startupServiceError(label, `${label} 进程启动失败（端口 ${port}）。请查看日志：${logFile}`, {
+      state: 'spawn-failed',
+      port,
+    });
   const exit = proc.exitCode ?? proc.signalCode;
   if (exit !== null || proc.killed)
-    throw new Error(
-      `${label} 进程已退出或停止（端口 ${port}，状态 ${exit ?? 'stopping'}）。请检查端口占用和日志：${logFile}`,
+    throw startupServiceError(
+      label,
+      `${label} 进程已退出或停止（端口 ${port}，状态 ${exit ?? 'stopping'}）。请查看日志：${logFile}`,
+      { state: 'exited', port, exit: exit ?? 'stopping' },
     );
 }
 
-function probeStartupResponse(host, port, path, startupId) {
+function startupServiceError(label, message, details) {
+  const service = label.toLowerCase();
+  return Object.assign(new Error(message), { failedService: service, startupReadiness: { service, ...details } });
+}
+
+function probeStartupResponse(host, port, path, startupId, distinguishDesktop = false) {
   return new Promise((resolve) => {
     const request = http.get(
       {
@@ -72,7 +85,7 @@ function probeStartupResponse(host, port, path, startupId) {
       (response) => {
         response.resume();
         if (!startupId || response.headers['x-clowder-desktop-startup-id'] !== startupId) {
-          resolve('foreign');
+          resolve(distinguishDesktop && response.headers['x-clowder-desktop-startup-id'] ? 'other-desktop' : 'foreign');
         } else {
           resolve(response.statusCode >= 200 && response.statusCode < 400 ? 'ready' : 'unavailable');
         }
