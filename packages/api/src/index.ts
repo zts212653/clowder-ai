@@ -23,6 +23,7 @@ import { createPublishingMessageStore } from './domains/messaging/publishing-mes
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { agentAdapterEntries } from './domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
+import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { claudeV2CanaryRoleRef } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-v2-process.js';
@@ -30,7 +31,6 @@ import {
   codexV2F322RoleRef,
   isCodexAppServerHistoryImport,
 } from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
-import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter-native/verified-agent-archive.js';
 import {
   codexAdapter,
   kimiAdapter,

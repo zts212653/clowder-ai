@@ -27,7 +27,7 @@ import { createLiveCompanionWorkerPort } from '../../../../concierge/live/live-c
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
-import { isVerifiedAgentArchive } from '../verified-agent-archive.js';
+import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import {

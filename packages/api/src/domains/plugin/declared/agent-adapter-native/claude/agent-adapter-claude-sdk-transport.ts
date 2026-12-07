@@ -5,7 +5,7 @@ import { HostProviderLaunchRejected } from '../../../../cats/services/agents/ses
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
-import { isVerifiedAgentArchive } from '../verified-agent-archive.js';
+import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
 import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { createClaudeNativeProfileTurnTransport } from './agent-adapter-claude-native-profile-transport.js';

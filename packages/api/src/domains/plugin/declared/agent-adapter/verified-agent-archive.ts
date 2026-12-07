@@ -2,7 +2,7 @@ import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
-import type { AgentAdapterEntry } from '../agent-adapter/agent-adapter-contract.js';
+import type { AgentAdapterEntry } from './agent-adapter-contract.js';
 
 /** Admit an official continuation of a persisted legacy contribution. */
 export function isVerifiedAgentArchive(

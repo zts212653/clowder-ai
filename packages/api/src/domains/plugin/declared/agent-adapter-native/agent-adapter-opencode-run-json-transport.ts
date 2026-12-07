@@ -18,6 +18,7 @@ import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCo
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
 import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
+import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
 import { launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
 import {
@@ -26,8 +27,8 @@ import {
   isCompatibleOpenCodeVersion,
   openCodeNativeId,
   openCodeRunJsonArgs,
-  readOpenCodeRunJsonInstructions,
   readOnlyAgent,
+  readOpenCodeRunJsonInstructions,
   resolveOpenCodeExecutable,
   restrictedOpenCodeConfig,
   trackOpenCodeRecovery,
@@ -39,7 +40,6 @@ import {
   supportsOpenCodeRunJsonRole,
   usesDefaultOpenCodeRunJson,
 } from './opencode-run-json-role.js';
-import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 export { openCodeV2CanaryRoleRef } from './opencode-run-json-role.js';
 

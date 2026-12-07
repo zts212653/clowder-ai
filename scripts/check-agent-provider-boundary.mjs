@@ -62,7 +62,6 @@ const existingNativeLaunchModules = new Set([
   'opencode-run-json-execution.ts',
   'opencode-run-json-role.ts',
   'unified-session-grant.ts',
-  'verified-agent-archive.ts',
   'verified-native-session-behavior.ts',
 ]);
 const retiredWorker = 'domains/plugin/agent-access';

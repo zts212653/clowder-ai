@@ -21,7 +21,7 @@ import {
 import { BUNDLED_AGENT_BINDINGS } from '../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agentAdapterEntries } from '../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
-import { isVerifiedAgentArchive } from '../domains/plugin/declared/agent-adapter-native/verified-agent-archive.js';
+import { isVerifiedAgentArchive } from '../domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import {
   officialFirstPartyPluginMetadata,
   resolveCanonicalFirstPartyPluginRef,

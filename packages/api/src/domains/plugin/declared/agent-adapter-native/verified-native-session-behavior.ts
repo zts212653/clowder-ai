@@ -7,7 +7,7 @@ import {
   agentAdapterDeclaration,
   agentAdapterEntries,
 } from '../agent-adapter/agent-adapter-contract.js';
-import { isVerifiedAgentArchive } from './verified-agent-archive.js';
+import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 
 declare const officialNativeSession: unique symbol;
 export type OfficialNativeSessionProof = { readonly [officialNativeSession]: true };

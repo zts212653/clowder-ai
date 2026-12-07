@@ -7,7 +7,7 @@ import {
   agentAdapterDeclaration,
   agentAdapterEntries,
 } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
-import { isVerifiedAgentArchive } from '../src/domains/plugin/declared/agent-adapter-native/verified-agent-archive.js';
+import { isVerifiedAgentArchive } from '../src/domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 
 test('native continuation accepts recorded official archives with the exact declared legacy contribution', () => {
   const fixtures = BUNDLED_AGENT_DEFINITIONS.flatMap(({ catalogId, manifest, producer }) =>

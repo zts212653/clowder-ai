@@ -5,8 +5,8 @@ import {
   sessionImplementationKey,
 } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { isVerifiedAgentArchive } from '../agent-adapter-native/verified-agent-archive.js';
 import type { ResolveAgentAdapterV2Transport } from './agent-adapter-access.js';
+import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 type RemoteTransportOptions = {
   endpoint: string;
