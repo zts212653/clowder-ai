@@ -102,6 +102,7 @@ export interface PluginManagerServiceOptions {
     pluginId: string,
     stage?: RequestStageTracker,
   ) => Promise<{ pdl?: PluginPdlFragment } & Pick<PluginPdlFragment, 'components' | 'i18n'>>;
+  readonly consolePdl?: (digest: string) => Promise<NonNullable<PluginManagerListItem['consolePdl']>>;
   readonly delivery?: { deliver(instanceId: string, input: PluginMessageDelivery): Promise<PluginDeliveryReceipt> };
   readonly catalog: PluginManagerCatalogPort;
   readonly inventory: Pick<PluginInventoryStore, 'snapshot'>;
@@ -309,7 +310,20 @@ export class PluginManagerService {
   }
 
   async list(): Promise<PluginManagerListResponse> {
-    return (await this.project()).response;
+    return this.withConsolePdl((await this.project()).response);
+  }
+
+  private async withConsolePdl(response: PluginManagerListResponse): Promise<PluginManagerListResponse> {
+    const read = this.options.consolePdl;
+    if (!read) return response;
+    const plugins = await Promise.all(
+      response.plugins.map(async (plugin) =>
+        plugin.artifact === 'installed' && plugin.packageDigest
+          ? { ...plugin, consolePdl: await read(plugin.packageDigest) }
+          : plugin,
+      ),
+    );
+    return { ...response, plugins };
   }
 
   /** Legacy aggregate for clients that request all indexes in one response. */
@@ -372,7 +386,7 @@ export class PluginManagerService {
   }
 
   async listLocal(): Promise<PluginManagerListResponse> {
-    return (await this.project(undefined, await this.readLocalCatalog())).response;
+    return this.withConsolePdl((await this.project(undefined, await this.readLocalCatalog())).response);
   }
 
   async search(query: string): Promise<PluginManagerListResponse> {

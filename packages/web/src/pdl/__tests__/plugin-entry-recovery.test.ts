@@ -22,48 +22,87 @@ function fixture(
   const timers = new Map<number, { callback: () => void; delay: number }>();
   const calls: Record<string, number> = {};
   const registered: string[] = [];
+  const anchors = new Set<string>();
+  const views: Record<string, { type: string; route: string }> = {};
+  const pages: Record<string, () => unknown> = {};
+  const panels: Record<string, () => unknown> = {};
+  const details: string[] = [];
+  const engine: { pluginLoad?: (id: string) => Promise<unknown> } = {};
+  const signals = new Map<string, AbortSignal>();
+  const deferred = new Map<string, Promise<void>>();
+  const events = new Map<string, Array<(diff: { added: string[] }) => void>>();
+  let notFound = 0;
   const actions: Record<string, () => void> = {};
   const vm: Record<string, () => string> = {};
   let inventoryReads = 0;
   let nextTimer = 0;
   const context = createContext({
     S: {},
+    AbortController,
     A: actions,
     VM: vm,
     CHANGES: {},
-    PAGES: {},
+    PAGES: pages,
+    PANELS: panels,
     INPUTS: {},
     ENT: {},
-    ENGINE_PARTS: {},
-    PDL_VIEWS: {},
+    ENGINE_PARTS: engine,
+    PDL_VIEWS: views,
     SET_AFTER: {},
     PDL_PLUGINS: [],
     PDL_REPLACES: {},
     PDL_SLOT_ITEMS: {},
     pdlReads: () => ({}),
     placementData: () => ({ plugins: { plugins } }),
+    plugOn: (id: string) =>
+      plugins.some(
+        (plugin) => plugin.pluginId === id && plugin.artifact === 'installed' && plugin.intent === 'enabled',
+      ),
     chatPort: {
-      async action() {
+      async action(name: string, args: { id: string }) {
+        if (name === 'settingsPluginDetailRead') {
+          details.push(args.id);
+          if (!plugins.some((plugin) => plugin.pluginId === args.id && plugin.artifact === 'installed')) {
+            notFound++;
+            throw Object.assign(new Error('missing detail'), { status: 404 });
+          }
+          return;
+        }
         inventoryReads++;
         if (inventoryReads <= firstInventoryFailures) throw timeout;
       },
     },
     api: {
-      on() {},
-      async get(path: string) {
-        const id = path.split('/').at(-2);
+      on(name: string, handle: (diff: { added: string[] }) => void) {
+        events.set(name, [...(events.get(name) ?? []), handle]);
+      },
+      async get(path: string, _params?: unknown, options?: { signal?: AbortSignal }) {
+        const id = path.split('/').at(path.endsWith('/index') ? -2 : -1);
         if (!id) throw new Error('Expected a plugin index path');
         calls[id] = (calls[id] ?? 0) + 1;
         const error = indexFailure(id, calls[id]);
         if (error) throw error;
-        return { fragment: { id } };
+        if (!plugins.some((plugin) => plugin.pluginId === id && plugin.artifact === 'installed')) {
+          notFound++;
+          throw Object.assign(new Error('missing index'), { status: 404 });
+        }
+        if (options?.signal) signals.set(id, options.signal);
+        await deferred.get(id);
+        return { fragment: { views: { [`plugin:${id}/panel`]: { type: 'frame', route: `fixture-${id}` } } } };
       },
     },
     onStart: (phase: string, callback: () => void) => phases.set(phase, callback),
     settleHold: (promise: Promise<unknown>) => promise,
     chatDataRender: async () => {},
-    pdlRegister: (_fragment: object, id: string) => registered.push(id),
-    pdlUnregister() {},
+    pdlRegister: (fragment: { views: typeof views }, id: string) => {
+      registered.push(id);
+      anchors.add(id);
+      Object.assign(views, fragment.views);
+    },
+    pdlUnregister(id: string) {
+      anchors.delete(id);
+      delete views[`plugin:${id}/panel`];
+    },
     setTimeout: (callback: () => void, delay: number) => {
       const id = ++nextTimer;
       timers.set(id, { callback, delay });
@@ -75,7 +114,35 @@ function fixture(
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   return {
     calls,
+    fragment: (id: string) => engine.pluginLoad?.(id),
     registered,
+    anchors,
+    pages,
+    panels,
+    details,
+    signals,
+    get notFound() {
+      return notFound;
+    },
+    async detail(id: string) {
+      for (const handle of events.get('sources:needed') ?? []) handle({ added: [`pluginDetail:${id}`] });
+      await flush();
+    },
+    async refresh() {
+      for (const handle of events.get('cat-cafe:plugin-operation-changed') ?? []) handle({ added: [] });
+      await flush();
+    },
+    transition(id: string, operation: string) {
+      const plugin = plugins.find((row) => row.pluginId === id);
+      if (!plugin) throw new Error('Missing test plugin');
+      if (operation === 'disable') plugin.intent = 'disabled';
+      else plugin.artifact = 'absent';
+    },
+    hold(id: string) {
+      const pending = Promise.withResolvers<void>();
+      deferred.set(id, pending.promise);
+      return pending;
+    },
     timers,
     get inventoryReads() {
       return inventoryReads;
@@ -157,9 +224,49 @@ it('recovers the initial inventory without waiting to start the shell', async ()
 it('keeps a disabled index failure out of the conversation sidebar', async () => {
   const f = fixture(0, (id) => (id === 'denied' ? timeout : undefined), ['denied']);
   await f.start();
+  await f.detail('denied');
   expect(f.calls.denied).toBe(1);
   expect(f.timers.size).toBe(0);
   expect(f.status()).toBe('');
   await f.retry();
   expect(f.calls.denied).toBe(1);
+});
+
+it('loads an explicitly opened disabled index without registering its navigation or frame', async () => {
+  const f = fixture(0, () => undefined, ['denied']);
+  await f.start();
+  expect(f.calls.denied).toBeUndefined();
+  await f.detail('denied');
+  expect(f.details).toContain('denied');
+  expect(f.calls.denied).toBe(1);
+  expect(f.registered).not.toContain('denied');
+  expect(f.anchors.has('denied')).toBe(false);
+  expect(f.pages['fixture-denied']).toBeUndefined();
+  expect(f.panels['plugin:denied/panel']).toBeUndefined();
+});
+
+it.each(['disable', 'uninstall'])('clears indexes, anchors, frames and pending retries after %s', async (operation) => {
+  const f = fixture(0, (id) => (id === 'late' ? timeout : undefined));
+  const inflight = f.hold('later');
+  await f.start();
+  expect(f.anchors.has('healthy')).toBe(true);
+  expect(f.pages['fixture-healthy']).toBeTypeOf('function');
+  expect(f.timers.size).toBe(1);
+  const reads = { ...f.calls };
+  for (const id of ['healthy', 'late', 'later']) f.transition(id, operation);
+  await f.refresh();
+
+  expect(f.anchors.has('healthy')).toBe(false);
+  expect(f.pages['fixture-healthy']).toBeUndefined();
+  expect(f.panels['plugin:healthy/panel']).toBeUndefined();
+  expect(f.timers.size).toBe(0);
+  expect(f.signals.get('later')?.aborted).toBe(true);
+  inflight.resolve();
+  await f.advance();
+  await f.refresh();
+  if (operation === 'uninstall') await f.detail('later');
+  expect(f.anchors.has('later')).toBe(false);
+  await expect(f.fragment('later')).resolves.toEqual({});
+  expect(f.calls).toEqual(reads);
+  expect(f.notFound).toBe(0);
 });

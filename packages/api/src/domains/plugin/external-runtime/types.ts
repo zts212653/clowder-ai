@@ -12,6 +12,7 @@ export type ExternalPluginRuntimeErrorCode =
   | 'RUNTIME_ALREADY_ACTIVE'
   | 'UNSUPPORTED_TRANSPORT'
   | 'PACKAGE_AUTHORITY_MISMATCH'
+  | 'PACKAGE_STAGING_INTERRUPTED'
   | 'INVALID_PACKAGE_ROOT'
   | 'INVALID_ENTRYPOINT'
   | 'PROCESS_START_FAILED'
@@ -33,6 +34,12 @@ export class ExternalPluginRuntimeError extends Error {
     super(message, options);
     this.name = 'ExternalPluginRuntimeError';
   }
+}
+
+export function isPluginStartupInterruption(error: unknown): boolean {
+  return error instanceof ExternalPluginRuntimeError
+    ? error.code === 'PACKAGE_STAGING_INTERRUPTED' || error.code === 'HANDSHAKE_TIMEOUT'
+    : error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
 export interface VerifiedPluginPackage {
@@ -67,6 +74,8 @@ export interface VerifiedPluginStaticFile {
 }
 
 export interface VerifiedPluginConsoleFiles {
+  /** Identity of the archive file descriptor that produced this verified projection. */
+  readonly archiveIdentity?: string;
   readonly manifest: PluginManifest;
   readonly directories: ReadonlySet<'components' | 'i18n'>;
   readonly files: ReadonlyMap<string, Buffer>;

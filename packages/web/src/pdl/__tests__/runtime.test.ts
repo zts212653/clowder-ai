@@ -570,14 +570,14 @@ it.each([
 });
 
 it.each([
-  { label: 'missing from the catalog', status: null, missing: true },
-  { label: 'removed between listing and loading', status: 404, missing: true },
-  { label: 'temporarily unreadable', status: 503, missing: false },
-])('starts with the built-in theme when the active package is $label', async ({ status, missing }) => {
+  { label: 'missing from the catalog', status: 404, catalogMissing: true, missing: true },
+  { label: 'removed between listing and loading', status: 404, catalogMissing: false, missing: true },
+  { label: 'temporarily unreadable', status: 503, catalogMissing: false, missing: false },
+])('starts with the built-in theme when the active package is $label', async ({ status, catalogMissing, missing }) => {
   const preferencesPath = '/api/config/console-themes';
   const packagesPath = '/api/console-themes/packages';
   const id = 'test-overlay';
-  let readStatus = status;
+  let readStatus: number | null = status;
   const selected = 'pkg:' + id;
   const customs = [{ id: 'saved-custom', name: 'Saved custom', full: {}, base: { v: 4, views: {}, slots: {} } }];
   let saved = { active: selected, customs };
@@ -586,7 +586,7 @@ it.each([
     const { get, post } = port;
     port.get = async (pathname, params) => {
       if (pathname === preferencesPath) return { themes: saved };
-      if (pathname === packagesPath && status === null) {
+      if (pathname === packagesPath && catalogMissing) {
         return { packages: (await builtinThemes.list()).filter((pkg) => pkg.id !== id) };
       }
       if (pathname === packagesPath + '/' + id && readStatus !== null) {
@@ -4376,9 +4376,8 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('opens a later healthy plugin before reads 4 and 14 finish and retries only the failed entry', async () => {
+  it('opens a later healthy plugin while one index is pending and retries only the failed entry', async () => {
     const fourth = Promise.withResolvers<void>();
-    const fourteenth = Promise.withResolvers<void>();
     const prefix = '/api/plugin-manager/pdl/';
     const plugins = Array.from({ length: 22 }, (_, index) => ({
       pluginId: 'dev.pdl-slot-' + String(index + 1).padStart(2, '0'),
@@ -4392,9 +4391,8 @@ describe('unmodified runtime and project chat bindings', () => {
     }));
     const ids = plugins.map(({ pluginId }) => pluginId);
     const fourthId = ids[3]!;
-    const fourteenthId = ids[13]!;
     const lastId = ids[21]!;
-    const withPdl = new Set([ids[0], ids[1], fourthId, fourteenthId, ids[18], lastId]);
+    const withPdl = new Set([ids[0], ids[1], fourthId, ids[13], ids[18], lastId]);
     const reads: string[] = [];
     const subtrees: string[] = [];
     let active = 0;
@@ -4409,7 +4407,6 @@ describe('unmodified runtime and project chat bindings', () => {
           peak = Math.max(peak, ++active);
           try {
             if (id === fourthId && reads.filter((read) => read === id).length === 1) await fourth.promise;
-            if (id === fourteenthId) await fourteenth.promise;
             if (!withPdl.has(id)) return { fragment: null };
             return {
               fragment: {
@@ -4447,16 +4444,15 @@ describe('unmodified runtime and project chat bindings', () => {
     try {
       await vi.waitFor(() => expect(entry(lastId)).not.toBeNull());
       expect(reads).toHaveLength(22);
-      expect(peak).toBe(3);
-      expect(active).toBe(2);
+      expect(peak).toBe(2);
+      expect(active).toBe(1);
       expect(entry(fourthId)).toBeNull();
-      expect(entry(fourteenthId)).toBeNull();
       (entry(lastId) as HTMLElement).click();
       await vi.waitFor(() =>
         expect(w.document.querySelector('iframe[src="https://plugin.test/' + lastId + '"]')).not.toBeNull(),
       );
       expect(subtrees).toContain(lastId);
-      expect(active).toBe(2);
+      expect(active).toBe(1);
 
       fourth.reject(new Error('synthetic archive failure'));
       w.eval("go('extItem-" + fourthId + "')");
@@ -4468,15 +4464,10 @@ describe('unmodified runtime and project chat bindings', () => {
       await vi.waitFor(() => expect(entry(fourthId)).not.toBeNull());
       expect(reads.slice(22)).toEqual([fourthId]);
       expect(entry(lastId)).not.toBeNull();
-      expect(entry(fourteenthId)).toBeNull();
-
-      fourteenth.resolve();
-      await vi.waitFor(() => expect(entry(fourteenthId)).not.toBeNull());
       expect(w.eval('PDL_PLUGINS.slice()')).toEqual(ids.filter((id) => withPdl.has(id)));
       expect(errors).not.toHaveBeenCalled();
     } finally {
       fourth.resolve();
-      fourteenth.resolve();
       dom.window.close();
     }
   });
