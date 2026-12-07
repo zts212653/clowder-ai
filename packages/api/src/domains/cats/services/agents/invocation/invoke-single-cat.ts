@@ -3011,10 +3011,22 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     }
 
     let sessionId: string | undefined;
+    let initialResumeBinding: Awaited<ReturnType<SessionManager['getBinding']>> | undefined;
     try {
-      sessionId = await preflightRace(sessionManager.get(userId, catId, threadId), 'sessionManager.get', signal);
+      if (typeof sessionManager.getBinding === 'function') {
+        initialResumeBinding = await preflightRace(
+          sessionManager.getBinding(userId, catId, threadId),
+          'sessionManager.getBinding',
+          signal,
+        );
+        sessionId = initialResumeBinding?.sessionId;
+      } else {
+        sessionId = await preflightRace(sessionManager.get(userId, catId, threadId), 'sessionManager.get', signal);
+      }
     } catch (err) {
-      // Redis read failure or preflight timeout — continue without session
+      if (signal?.aborted) throw err;
+      // Transient Redis read failure or preflight timeout — proceed without resume
+      // and without deleting any existing persisted binding.
       log.warn({ catId, threadId, invocationId, err }, 'Session get failed (timeout or Redis), proceeding without');
     }
 
@@ -3334,38 +3346,25 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       }
     }
     const workingProjectRoot = frozenExecutionBinding.workspace.workingProjectRoot;
+    // Prefer adapter-declared capability; keep provider === 'opencode' fallback only for
+    // unmigrated/mock services until Host Agent Adapter V2 cutover (clowder-ai#1326 / #2267).
+    const requiresWorkspaceMatchForResume =
+      service.requiresWorkspaceMatchForResume === true ||
+      (service.requiresWorkspaceMatchForResume === undefined && provider === 'opencode');
     const sessionWorkspaceBinding =
-      provider === 'opencode' && workingDirectory
+      requiresWorkspaceMatchForResume && workingDirectory
         ? {
             workingDirectory: normalizeSessionWorkspacePath(workingDirectory),
             workspaceFingerprint: buildSessionWorkspaceFingerprint(workingDirectory),
           }
         : {};
     const hasSessionWorkspaceBinding = 'workspaceFingerprint' in sessionWorkspaceBinding;
-    if (provider === 'opencode' && sessionId && workingDirectory) {
+    if (requiresWorkspaceMatchForResume && sessionId && workingDirectory) {
       const requestedSessionId = sessionId;
-      let storedResumeBinding: Awaited<ReturnType<SessionManager['getBinding']>> | undefined;
-      if (
-        !getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume) &&
-        typeof sessionManager.getBinding === 'function'
-      ) {
-        try {
-          storedResumeBinding = await preflightRace(
-            sessionManager.getBinding(userId, catId, threadId),
-            'sessionManager.getBinding',
-            signal,
-          );
-        } catch (err) {
-          log.warn(
-            { catId, threadId, invocationId, err },
-            'Session binding get failed; OpenCode workspace guard failing closed',
-          );
-        }
-      }
       const resumeWorkspaceSource = getStoredSessionWorkspaceFingerprint(activeSessionRecordForResume)
         ? activeSessionRecordForResume
-        : storedResumeBinding?.sessionId === requestedSessionId
-          ? storedResumeBinding
+        : initialResumeBinding?.sessionId === requestedSessionId
+          ? initialResumeBinding
           : activeSessionRecordForResume;
       const storedWorkspaceFingerprint = getStoredSessionWorkspaceFingerprint(resumeWorkspaceSource);
       const currentWorkspaceFingerprint = buildSessionWorkspaceFingerprint(workingDirectory);

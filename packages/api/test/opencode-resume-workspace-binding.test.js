@@ -410,4 +410,116 @@ describe('OpenCode workspace resume guard with sessionChain disabled vs enabled 
     assert.equal(guards3[0].reason, 'workspace_mismatch');
     assert.equal(calls[2].sessionId, undefined);
   });
+
+  it('propagates cancellation and does not delete stored binding when getBinding fails or aborts', async () => {
+    const deps = makeDeps({ withSessionChain: false });
+    deps.setThreadWorkspace('thread-transient', workspaceA);
+    await deps.sessionManager.store('user-1', OPEN_CODE_CAT_ID, 'thread-transient', 'oc-good-1', undefined, {
+      workingDirectory: workspaceA,
+      workspaceFingerprint: workspaceA,
+    });
+
+    let deleteCalls = 0;
+    const origDelete = deps.sessionManager.delete.bind(deps.sessionManager);
+    deps.sessionManager.delete = async (...args) => {
+      deleteCalls += 1;
+      return origDelete(...args);
+    };
+
+    // 1. Transient Redis read failure must not delete the valid binding
+    const origGetBinding = deps.sessionManager.getBinding.bind(deps.sessionManager);
+    deps.sessionManager.getBinding = async () => {
+      throw new Error('ECONNRESET redis read failed');
+    };
+    const calls = [];
+    const service = makeOpenCodeService(calls, ['oc-temp-1']);
+    const transientEvents = await collect(
+      invokeSingleCat(deps, {
+        userId: 'user-1',
+        catId: OPEN_CODE_CAT_ID,
+        threadId: 'thread-transient',
+        prompt: 'transient failure turn',
+        isLastCat: true,
+        service,
+      }),
+    );
+    assert.deepEqual(parseWorkspaceGuards(transientEvents), []);
+    assert.equal(deleteCalls, 0, 'transient read failure must not delete persisted binding');
+
+    // Restore valid binding and verify caller abort propagates without deleting binding
+    await deps.sessionManager.store('user-1', OPEN_CODE_CAT_ID, 'thread-transient', 'oc-good-1', undefined, {
+      workingDirectory: workspaceA,
+      workspaceFingerprint: workspaceA,
+    });
+    const controller = new AbortController();
+    deps.sessionManager.getBinding = () =>
+      new Promise(() => {
+        queueMicrotask(() => controller.abort(new Error('user canceled')));
+      });
+    const abortCalls = [];
+    const abortService = makeOpenCodeService(abortCalls, ['oc-never']);
+    await collect(
+      invokeSingleCat(deps, {
+        userId: 'user-1',
+        catId: OPEN_CODE_CAT_ID,
+        threadId: 'thread-transient',
+        prompt: 'canceled during binding read',
+        isLastCat: true,
+        service: abortService,
+        signal: controller.signal,
+      }),
+    );
+    assert.equal(abortCalls.length, 0, 'canceled preflight must not invoke provider');
+    assert.equal(deleteCalls, 0, 'caller cancel must never delete persisted binding');
+    deps.sessionManager.getBinding = origGetBinding;
+    const surviving = await deps.sessionManager.getBinding('user-1', OPEN_CODE_CAT_ID, 'thread-transient');
+    assert.equal(surviving?.sessionId, 'oc-good-1');
+  });
+
+  it('honors adapter-declared requiresWorkspaceMatchForResume on neutral non-OpenCode services', async () => {
+    const deps = makeDeps({ withSessionChain: false });
+    deps.setThreadWorkspace('thread-declared-cap', workspaceA);
+    const calls = [];
+    const service = {
+      ...makeOpenCodeService(calls, ['cap-ses-1', 'cap-ses-1', 'cap-ses-2']),
+      requiresWorkspaceMatchForResume: true,
+    };
+
+    await collect(
+      invokeSingleCat(deps, {
+        userId: 'user-1',
+        catId: 'opus',
+        threadId: 'thread-declared-cap',
+        prompt: 'turn 1',
+        isLastCat: true,
+        service,
+      }),
+    );
+    const turn2 = await collect(
+      invokeSingleCat(deps, {
+        userId: 'user-1',
+        catId: 'opus',
+        threadId: 'thread-declared-cap',
+        prompt: 'turn 2 same workspace',
+        isLastCat: true,
+        service,
+      }),
+    );
+    assert.deepEqual(parseWorkspaceGuards(turn2), []);
+    assert.equal(calls[1].sessionId, 'cap-ses-1');
+
+    deps.setThreadWorkspace('thread-declared-cap', workspaceB);
+    const turn3 = await collect(
+      invokeSingleCat(deps, {
+        userId: 'user-1',
+        catId: 'opus',
+        threadId: 'thread-declared-cap',
+        prompt: 'turn 3 moved workspace',
+        isLastCat: true,
+        service,
+      }),
+    );
+    assert.equal(parseWorkspaceGuards(turn3).length, 1);
+    assert.equal(calls[2].sessionId, undefined);
+  });
 });

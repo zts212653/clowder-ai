@@ -1322,6 +1322,11 @@ export interface AgentService {
   /** The adapter handles AbortSignal and owns teardown; Host must drain it before terminalizing. */
   readonly cancellationMode?: 'drain';
   /**
+   * When true, Host persists workspace provenance alongside the resume binding and refuses
+   * to resume a session whose stored workspace is missing or does not match the current cwd.
+   */
+  readonly requiresWorkspaceMatchForResume?: boolean;
+  /**
    * #1838: every Windows provider this service starts for a turn goes through a host-aware spawn
    * seam with the turn's own invocationId, so the turn's host jobs own its whole provider tree.
    * Only then may the Host link the turn to those jobs; a provider started any other way would make
