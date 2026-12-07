@@ -22,10 +22,14 @@ import {
 } from '../../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
 import { createAcpPermissionHandler } from '../../../../cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
-import { readAcpLocalSessions } from '../../../../cats/services/session/import/AcpLocalSessionReader.js';
+import {
+  inspectAcpLocalSession,
+  readAcpLocalSessions,
+} from '../../../../cats/services/session/import/AcpLocalSessionReader.js';
 import type { AgentServiceOptions } from '../../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { createTappedAcpClient } from '../agent-adapter-acp-client-helpers.js';
+import { confirmProviderRetired } from '../agent-adapter-platform-process.js';
 import { prepareDshDesktop } from './agent-adapter-dsh-native-grant.js';
 
 export type DshAcpAudit = NonNullable<AgentServiceOptions['auditContext']>;
@@ -66,58 +70,69 @@ export function grantDshLocalSessions(
   request: Parameters<AgentAdapterRuntimeGrant>[0],
 ): AgentAdapterNativeRuntime['localSessions'] {
   const { action, catId, packageRoot, activationSignal, localSession: scope } = request;
-  if (action !== 'listLocalSessions' || !catId || !packageRoot || !scope || !('limit' in scope)) return;
+  if (!catId || !packageRoot || !scope) return;
   const role = catRegistry.tryGet(catId)?.config;
   if (role?.clientId !== 'acp' || role.carrier !== 'acp') return;
   const projectRoot = resolveActiveProjectRoot();
   const config = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
   if (!config || !dshDesktopL0Compatibility(config.command, config.startupArgs)?.supported) return;
 
-  return {
-    async list(limit, requested) {
-      if (limit !== scope.limit) throw new Error('DSH history read is outside its admitted limit');
-      const signal = AbortSignal.any([activationSignal, requested, AbortSignal.timeout(scope.timeoutMs)]);
+  const read = async <T>(
+    requested: AbortSignal,
+    observe: (client: ReturnType<typeof createTappedAcpClient>, cwd: string, signal: AbortSignal) => Promise<T>,
+  ) => {
+    const signal = AbortSignal.any([activationSignal, requested, AbortSignal.timeout(scope.timeoutMs)]);
+    signal.throwIfAborted();
+    const prepared = await prepareDshDesktop({
+      catId,
+      packageRoot,
+      cwd: scope.cwd,
+      instructions: 'Clowder AI: read-only session inventory.',
+      saved: { config, projectRoot, environment: role.env },
+    });
+    let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
+    let client: ReturnType<typeof createTappedAcpClient> | undefined;
+    try {
+      await prepared.materialize();
       signal.throwIfAborted();
-      const prepared = await prepareDshDesktop({
-        catId,
-        packageRoot,
-        cwd: scope.cwd,
-        instructions: 'Clowder AI: read-only session inventory.',
-        saved: { config, projectRoot, environment: role.env },
-      });
-      let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
-      let client: ReturnType<typeof createTappedAcpClient> | undefined;
-      try {
-        await prepared.materialize();
-        signal.throwIfAborted();
-        const owner = (host = await prepareWindowsProviderHost());
-        const { command, args, cwd, env } = prepared.plan;
-        client = createTappedAcpClient(
-          {
-            command,
-            args,
-            cwd,
-            preparedSpawn: { command, args },
-            preparedEnv: env,
-            verifyBootstrapCwd: prepared.verifyBootstrapCwd,
-          },
-          () => undefined,
-          (executable, argv, options) => owner.launch({ command: executable, args: argv, cwd, env: options.env }),
-        );
-        await client.initialize(signal);
-        return await readAcpLocalSessions(client, prepared.cwd, limit, signal);
-      } finally {
-        try {
-          await client?.close().catch(() => undefined);
-          if (host) {
-            const evidence = await host.close();
-            if (evidence.verdict !== 'absent') throw new Error('DSH history Job stop is unconfirmed');
-            clearWindowsJobOwner(host.job.path);
-          }
-        } finally {
-          await prepared.cleanup();
-        }
+      const owner = (host = await prepareWindowsProviderHost());
+      const { command, args, cwd, env } = prepared.plan;
+      client = createTappedAcpClient(
+        {
+          command,
+          args,
+          cwd,
+          preparedSpawn: { command, args },
+          preparedEnv: env,
+          verifyBootstrapCwd: prepared.verifyBootstrapCwd,
+        },
+        () => undefined,
+        (executable, argv, options) => owner.launch({ command: executable, args: argv, cwd, env: options.env }),
+      );
+      await client.initialize(signal);
+      return await observe(client, prepared.cwd, signal);
+    } finally {
+      await client?.close().catch(() => undefined);
+      if (host) {
+        await confirmProviderRetired(host, 'DSH ACP history');
+        clearWindowsJobOwner(host.job.path);
       }
+      await prepared.cleanup();
+    }
+  };
+  if (action === 'inspectLocalSession' && 'sessionId' in scope) {
+    return {
+      inspect(sessionId, signal) {
+        if (sessionId !== scope.sessionId) throw new Error('DSH history read is outside its admitted session');
+        return read(signal, (client, cwd, active) => inspectAcpLocalSession(client, cwd, 'acp', sessionId, active));
+      },
+    };
+  }
+  if (action !== 'listLocalSessions' || !('limit' in scope)) return;
+  return {
+    list(limit, signal) {
+      if (limit !== scope.limit) throw new Error('DSH history read is outside its admitted limit');
+      return read(signal, (client, cwd, active) => readAcpLocalSessions(client, cwd, limit, active));
     },
   };
 }

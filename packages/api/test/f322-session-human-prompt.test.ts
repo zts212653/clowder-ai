@@ -140,6 +140,14 @@ test('native ID admission is per-tool and does not expose transports without an 
   assert.equal(localSessionImportTool({ clientId: 'opencode', cli: {} })?.label, 'OpenCode');
   for (const clientId of ['kimi', 'antigravity', 'google', 'acp', 'a2a'])
     assert.equal(localSessionImportTool({ clientId, cli: {} }), undefined);
+  for (const clientId of ['kimi', 'google', 'acp']) {
+    assert.equal(localSessionImportTool({ clientId }, true)?.clientId, clientId);
+    assert.equal(isLocalSessionId(clientId, '../escape'), false);
+  }
+  assert.equal(isLocalSessionId('kimi', 'session_123e4567-e89b-12d3-a456-426614174000'), true);
+  assert.equal(isLocalSessionId('google', 'native-session-id'), true);
+  assert.equal(isLocalSessionId('acp', 'native-session-id'), true);
+  assert.equal(localSessionImportTool({ clientId: 'a2a' }, true), undefined);
   assert.equal(localSessionImportTool({ id: 'gpt-pro', clientId: 'openai', cli: {} }), undefined);
 });
 

@@ -1,19 +1,9 @@
+import { kimiAdapter } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveCliCommand } from '../utils/cli-resolve.js';
-import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../utils/kimi-cli-runtime.js';
-import { readKimiModelMetadata } from '../utils/kimi-model-metadata.js';
+import { resolveKimiCliRuntime } from '../utils/kimi-cli-runtime.js';
 
-/** Reads model metadata; credentials and full configs never leave this boundary. */
-export function discoverAdditionalRuntimes(home: string, commandFor: typeof resolveCliCommand = resolveCliCommand) {
+export function discoverAdditionalRuntimes(commandFor: typeof resolveCliCommand = resolveCliCommand) {
   const kimiRuntime = resolveKimiCliRuntime(commandFor);
-  const kimi = readKimiModelMetadata(resolveKimiRuntimePaths(process.env, home).configPath);
-  const configuredModel = kimi?.defaultModel;
-  const modelCatalog =
-    kimi?.models.map((model) => ({
-      value: model.alias,
-      label: model.alias,
-      defaultEffort: model.defaultEffort,
-      efforts: (model.efforts ?? []).map((value) => ({ value, label: value })),
-    })) ?? [];
   const native = [
     {
       id: 'kimi',
@@ -21,14 +11,9 @@ export function discoverAdditionalRuntimes(home: string, commandFor: typeof reso
       clientId: 'kimi' as const,
       command: kimiRuntime?.command,
       installed: Boolean(kimiRuntime),
-      configuredModel,
-      configuredEffort: modelCatalog.find((model) => model.value === configuredModel)?.defaultEffort,
-      configuredThinkingEnabled: kimi?.thinkingEnabled,
-      modelCatalog,
-      models: [
-        ...new Set([...(configuredModel ? [configuredModel] : []), ...modelCatalog.map((model) => model.value)]),
-      ],
-      defaultsStatus: 'configured_only',
+      models: [] as string[],
+      catalogAdapter: kimiAdapter,
+      defaultsStatus: 'session_only',
       transport: 'stream_json',
     },
   ];

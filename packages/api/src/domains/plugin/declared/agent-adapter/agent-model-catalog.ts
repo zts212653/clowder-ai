@@ -1,5 +1,9 @@
 import type { AgentAccessModelCatalog } from '@clowder-ai/agent-contract';
-import { type CatalogTarget, readAcpModelCatalog } from '../../../../routes/runtime-catalog-probe.js';
+import {
+  type CatalogSource,
+  type CatalogTarget,
+  readAcpModelCatalog,
+} from '../../../../routes/runtime-catalog-probe.js';
 import { claudeV2CatalogRef } from '../agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import { codexAdapter } from '../agent-adapter-official-clients.js';
 import type { createAgentAdapterV2Access, Ref } from './agent-adapter-access.js';
@@ -14,15 +18,16 @@ export function createRuntimeModelCatalog(
   adapter: Pick<ReturnType<typeof createAgentAdapterV2Access>, 'catalog' | 'catalogGeneration'>,
 ) {
   return {
-    async modelCatalogGeneration(kind: CatalogTarget['kind']) {
-      return kind === 'acp' ? acpCatalogGeneration : adapter.catalogGeneration(adapters[kind]);
+    async modelCatalogGeneration(source: CatalogSource) {
+      if (typeof source !== 'string') return adapter.catalogGeneration(source);
+      return source === 'acp' ? acpCatalogGeneration : adapter.catalogGeneration(adapters[source]);
     },
     async discoverModelCatalog(target: CatalogTarget): Promise<AgentAccessModelCatalog | undefined> {
-      if (target.kind === 'acp') {
+      const ref = target.adapterRef ?? (target.kind === 'acp' ? undefined : adapters[target.kind]);
+      if (!ref) {
         if (target.generation && target.generation !== acpCatalogGeneration) return;
         return readAcpModelCatalog(target);
       }
-      const ref = adapters[target.kind];
       const generation = await adapter.catalogGeneration(ref);
       if (!generation || (target.generation && target.generation !== generation)) return;
       const result = await adapter.catalog(ref, {

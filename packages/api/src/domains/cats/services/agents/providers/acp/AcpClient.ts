@@ -1185,7 +1185,14 @@ export class AcpClient {
         const result = resp.result as unknown as AcpPromptResult & { usage?: Record<string, unknown> };
         stopReason = result.stopReason;
         if (!done && result.usage && options?.onTerminalUsage) {
-          const fields = ['inputTokens', 'outputTokens', 'totalTokens', 'cachedReadTokens', 'cachedWriteTokens'];
+          const fields = [
+            'inputTokens',
+            'outputTokens',
+            'totalTokens',
+            'cachedReadTokens',
+            'cachedWriteTokens',
+            'lastTurnInputTokens',
+          ];
           const usage = Object.fromEntries(
             fields.flatMap((field) => {
               const value = result.usage?.[field];

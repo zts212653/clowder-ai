@@ -10,7 +10,11 @@ import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-ada
 import { grantAgentAdapterAgy } from './agent-adapter-agy-native-grant.js';
 import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
-import { grantAgentAdapterKimiPrint, grantKimiLocalSessions } from './agent-adapter-kimi-native-grant.js';
+import {
+  grantAgentAdapterKimiPrint,
+  grantKimiCatalog,
+  grantKimiLocalSessions,
+} from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterOpenCodeAcp, grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
 import { grantAgentAdapterClaudePrint } from './claude/agent-adapter-claude-native-grant.js';
@@ -20,6 +24,7 @@ import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js'
 import { grantDshLocalSessions } from './dsh/agent-adapter-dsh-acp-client.js';
 import { grantAgentAdapterDshCli } from './dsh/agent-adapter-dsh-cli-grant.js';
 import { grantAgentAdapterDshDesktopStdio } from './dsh/agent-adapter-dsh-native-grant.js';
+import { resolveOpenCodeExecutable } from './opencode-run-json-execution.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
 
 export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request) => {
@@ -39,7 +44,7 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
       kimi: () => grantKimiLocalSessions(localSession),
       opencode: () => grantOpenCodeLocalSessions(catId, localSession),
       dsh: () => grantDshLocalSessions(request),
-      agy: undefined,
+      agy: () => grantSavedAgyLocalSessions(request)?.localSessions,
     }[grant.command]?.();
     return localSessions ? { localSessions } : undefined;
   }
@@ -47,13 +52,13 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
 
   if (grant.command === 'agy' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
     return grantAgentAdapterAgy(request);
-  if (grant.command === 'agy' && request.action === 'listLocalSessions') return grantSavedAgyLocalSessions(request);
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
   if (grant.command === 'claude' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterClaudePrint(request);
   if (grant.command === 'opencode' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
     return grantAgentAdapterOpenCodeAcp(request);
+  if (grant.command === 'kimi' && action === 'modelCatalog') return grantKimiCatalog(request.activationSignal);
   if (grant.command === 'kimi' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action)) {
     const workspace = grantKimiWorkspaceAcp(request);
     if (!workspace) {
@@ -114,6 +119,19 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
       signal.throwIfAborted();
       const command = resolveCliCommand(grant.command);
       if (!command) return { status: 'not-installed' };
+      if (process.platform === 'win32' && grant.command === 'opencode') {
+        try {
+          const executable = await resolveOpenCodeExecutable(command, signal);
+          return executable ? { status: 'ready', version: executable.version } : { status: 'not-installed' };
+        } catch (error) {
+          signal.throwIfAborted();
+          const reason =
+            error instanceof Error && error.message === 'OpenCode Run JSON executable path is not verified'
+              ? 'opencode_acp_native_path_unverified'
+              : 'opencode_acp_native_version_unavailable';
+          return { status: 'unavailable', reason };
+        }
+      }
       // Version probes are independent of project and provider accounts.
       const tempRoot = resolve(tmpdir());
       const home = await mkdtemp(join(tempRoot, 'agent-version-probe-'));

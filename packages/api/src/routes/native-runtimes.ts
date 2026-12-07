@@ -169,7 +169,7 @@ async function scanNativeRuntimes(
     };
   });
   return {
-    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(home, commandFor)],
+    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(commandFor)],
     authenticationStatus: 'not_checked',
   };
 }

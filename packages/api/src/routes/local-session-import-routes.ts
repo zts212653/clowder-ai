@@ -1,4 +1,10 @@
-import { catRegistry, humanSessionFirstLine, isLocalSessionId, localSessionImportTool } from '@cat-cafe/shared';
+import {
+  catRegistry,
+  humanSessionFirstLine,
+  isLocalSessionId,
+  LOCAL_SESSION_IMPORT_TOOLS,
+  localSessionImportTool,
+} from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -21,7 +27,7 @@ export interface LocalSessionImportOptions {
 }
 
 export function isReadableLocalSessionId(clientId: string, sessionId: string): boolean {
-  if (clientId === 'openai' || clientId === 'anthropic' || clientId === 'opencode')
+  if (LOCAL_SESSION_IMPORT_TOOLS.some((tool) => tool.clientId === clientId))
     return isLocalSessionId(clientId, sessionId);
   return /^[a-z0-9][a-z0-9_-]{0,199}$/i.test(sessionId);
 }
@@ -58,6 +64,25 @@ export function localSessionFailure(error: unknown): { code: string; error: stri
 
 export function registerLocalSessionImportRoutes(app: FastifyInstance, options: LocalSessionImportOptions): void {
   registerLocalSessionListRoute(app, options);
+  app.get('/api/local-sessions', async (request, reply) => {
+    const userId = resolveUserId(request, { defaultUserId: 'default-user' });
+    if (!userId) return reply.status(401).send({ error: 'Identity required' });
+    const ownerError = resolveOwnerGate(userId);
+    if (ownerError)
+      return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
+    const catIds = Object.values(catRegistry.getAllConfigs())
+      .filter((member) =>
+        localSessionImportTool(
+          member,
+          Boolean(
+            options.supportsLocalSessionRead?.(member.id, 'listLocalSessions') &&
+              options.supportsLocalSessionRead?.(member.id, 'inspectLocalSession'),
+          ),
+        ),
+      )
+      .map(({ id }) => id);
+    return { catIds };
+  });
   app.get<{ Params: { catId: string; sessionId: string } }>(
     '/api/local-sessions/:catId/:sessionId',
     async (request, reply) => {

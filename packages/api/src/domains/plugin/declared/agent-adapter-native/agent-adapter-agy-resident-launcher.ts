@@ -14,7 +14,11 @@ import {
   launchAcpChild,
 } from '../../../cats/services/agents/providers/acp/lifecycle/AcpChildLauncher.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { createUnixProviderHost, launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
+import {
+  confirmProviderRetired,
+  createUnixProviderHost,
+  launchPlatformAgentAdapterProcess,
+} from './agent-adapter-platform-process.js';
 
 const log = createModuleLogger('plugin/agy-acp-resident');
 const closeWaitMs = 10_000;
@@ -37,11 +41,7 @@ export function createResidentAgyAcpClient(
   function stop() {
     stopped ??= (async () => {
       await preparing?.catch(() => undefined);
-      if (host) {
-        while ((await host.close().catch(() => undefined))?.verdict !== 'absent') {
-          await delay(300, undefined, { ref: false });
-        }
-      }
+      if (host) await confirmProviderRetired(host, 'AGY ACP');
       await lease?.();
       if (host) {
         try {
@@ -112,10 +112,7 @@ export async function openResidentAgyProcess(
   let retirement: Promise<void> | undefined;
   function retire() {
     return (retirement ??= (async () => {
-      if (host) {
-        while ((await host.close().catch(() => undefined))?.verdict !== 'absent')
-          await delay(300, undefined, { ref: false });
-      }
+      if (host) await confirmProviderRetired(host, 'AGY ACP');
       await lease();
       if (windows && host?.job.path) clearWindowsJobOwner(host.job.path);
     })());

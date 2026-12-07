@@ -398,12 +398,8 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
           throw new Error('Kimi ACP turn does not match the approved session');
         const turnAbort = new AbortController();
         const active = AbortSignal.any([activation, signal, turnAbort.signal]);
-        const effectivePrompt =
-          !launch.sentIdentity && launch.role.trim()
-            ? `${launch.role.trim()}\n\n${input.prompt}`
-            : options.systemPrompt?.trim()
-              ? `${options.systemPrompt.trim()}\n\n${input.prompt}`
-              : input.prompt;
+        const context = [!launch.sentIdentity && launch.role.trim(), options.systemPrompt?.trim()].filter(Boolean);
+        const effectivePrompt = [...context, input.prompt].join('\n\n');
         const images = await readAcpImageBlocks(
           options.contentBlocks,
           { image: true },
@@ -411,7 +407,6 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
           options.uploadDir,
           options.resolveTrustedImagePath,
         );
-        launch.sentIdentity = true;
         await options.beforeProviderLaunch?.({
           v: 1,
           message: { body: effectivePrompt },
@@ -435,12 +430,15 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
             cancelTurn: () => turnAbort.abort('provider_cancelled'),
           };
           try {
-            yield* await runtime.prompt(
+            active.throwIfAborted();
+            const frames = await runtime.prompt(
               { hostSessionId: key, prompt: effectivePrompt },
               active,
               refresh,
               withAcpImages(effectivePrompt, images),
             );
+            launch.sentIdentity = true;
+            yield* frames;
           } finally {
             turnAbort.abort('turn_ended');
             launch.turn = undefined;
