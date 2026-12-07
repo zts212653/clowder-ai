@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -97,14 +97,19 @@ function main() {
     for (const note of skipped) console.log(`  - ${note}`);
   }
 
+  const concurrency = Math.max(1, Math.min(4, availableParallelism()));
   const tempHome = realpathSync(mkdtempSync(join(tmpdir(), 'cat-cafe-desktop-test-')));
   try {
-    console.log(`[desktop/test] Running ${selected.length} test file(s)...`);
-    const res = spawnSync(process.execPath, ['--test', '--test-concurrency=6', '--test-timeout=30000', ...selected], {
-      cwd: repoRoot,
-      env: buildDesktopTestEnv(process.env, tempHome),
-      stdio: 'inherit',
-    });
+    console.log(`[desktop/test] Running ${selected.length} test file(s) (concurrency=${concurrency})...`);
+    const res = spawnSync(
+      process.execPath,
+      ['--test', `--test-concurrency=${concurrency}`, '--test-timeout=30000', ...selected],
+      {
+        cwd: repoRoot,
+        env: buildDesktopTestEnv(process.env, tempHome),
+        stdio: 'inherit',
+      },
+    );
     if (res.error) throw res.error;
     process.exitCode = res.status ?? 1;
   } finally {
