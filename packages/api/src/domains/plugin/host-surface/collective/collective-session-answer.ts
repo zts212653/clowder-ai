@@ -19,7 +19,7 @@ const instructions =
 
 export interface CollectiveSessionAnswerSource {
   workingDirectory(): Promise<string>;
-  canCollectiveSessionAnswer(catId: string): boolean;
+  listEligibleCatIds(): string[];
   select(catId: string): IsolatedTextTurn | undefined;
 }
 
@@ -37,8 +37,8 @@ export function createCollectiveSessionAnswerSource(
       await mkdir(workingDirectory, { recursive: true, mode: 0o700 });
       return workingDirectory;
     },
-    canCollectiveSessionAnswer(catId) {
-      return select(catId) !== undefined;
+    listEligibleCatIds() {
+      return Object.keys(catRegistry.getAllConfigs()).filter((catId) => select(catId) !== undefined);
     },
     select,
   };

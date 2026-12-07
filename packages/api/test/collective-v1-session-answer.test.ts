@@ -117,7 +117,7 @@ test('Collective answers through the real Claude SDK launch constraints and retu
     assertCurrent: async () => {},
     sessionAnswer,
   });
-  assert.equal(sessionAnswer.canCollectiveSessionAnswer(account.catId), true);
+  assert.deepEqual(await subject.listSessionAnswerCatIds?.(), [account.catId]);
   assert.equal(starts, 0, 'eligibility must never launch or probe the provider');
   assert.ok(subject.answerSessionMessage);
   assert.deepEqual(await subject.answerSessionMessage({ ...input, catId: account.catId }), {
@@ -125,6 +125,28 @@ test('Collective answers through the real Claude SDK launch constraints and retu
     text: 'Friday.',
   });
   assert.equal(starts, 1);
+});
+
+test('Collective answer eligibility is unavailable without a current owner capability', async () => {
+  const legacy = createCollectiveArtifactOwnerProxy({ owner: () => undefined, assertCurrent: async () => {} });
+  assert.equal(legacy.listSessionAnswerCatIds, undefined);
+  const inactive = createCollectiveArtifactOwnerProxy({
+    owner: () => undefined,
+    async assertCurrent() {
+      throw new Error('inactive fixture');
+    },
+    sessionAnswer: {
+      async workingDirectory() {
+        throw new Error('eligibility cannot resolve the working directory');
+      },
+      listEligibleCatIds() {
+        throw new Error('eligibility cannot query an inactive capability');
+      },
+      select: () => undefined,
+    },
+  });
+  assert.ok(inactive.listSessionAnswerCatIds);
+  await assert.rejects(inactive.listSessionAnswerCatIds(), /inactive fixture/);
 });
 
 test('a carrier without a proven no-tool surface never runs the question', async () => {
@@ -196,7 +218,7 @@ test('missing and incompatible accounts cannot advertise or launch a Collective 
   ] as const) {
     await t.test(name, async () => {
       account.writeAccount(profile, apiKey);
-      assert.equal(source.canCollectiveSessionAnswer(catId), false);
+      assert.deepEqual(source.listEligibleCatIds(), []);
       assert.deepEqual(await answer({ ...input, catId }), { status: 'unavailable' });
       assert.equal(starts, 0, 'account mismatches must be refused before the native runtime');
     });

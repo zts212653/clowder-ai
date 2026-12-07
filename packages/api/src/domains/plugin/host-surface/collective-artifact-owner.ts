@@ -101,12 +101,21 @@ export function createCollectiveArtifactOwnerProxy(deps: {
       },
     };
   }
+  const sessionAnswer = deps.sessionAnswer;
   return Object.freeze({
     ...(deps.sessionResource
       ? { readSessionResource: createCollectiveSessionResource(deps.sessionResource, deps.assertCurrent, deps.signal) }
       : {}),
-    ...(deps.sessionAnswer
-      ? { answerSessionMessage: createCollectiveSessionAnswer(deps.sessionAnswer, deps.assertCurrent, deps.signal) }
+    ...(sessionAnswer
+      ? {
+          answerSessionMessage: createCollectiveSessionAnswer(sessionAnswer, deps.assertCurrent, deps.signal),
+          async listSessionAnswerCatIds() {
+            deps.signal?.throwIfAborted();
+            await deps.assertCurrent();
+            deps.signal?.throwIfAborted();
+            return sessionAnswer.listEligibleCatIds();
+          },
+        }
       : {}),
     ...(deps.sessionReturn && deps.pluginInstanceId
       ? {

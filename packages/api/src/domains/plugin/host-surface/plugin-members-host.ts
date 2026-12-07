@@ -10,7 +10,6 @@ export interface PluginMember {
   readonly roleDescription?: string;
   readonly avatar?: string;
   readonly available: boolean;
-  readonly supportsIsolatedTextTurn?: boolean;
 }
 export interface PluginMembersHost {
   list(): Promise<readonly PluginMember[]>;
@@ -41,9 +40,6 @@ export function createPluginMembersHost(deps: {
           ...(row.variantLabel === undefined ? {} : { variantLabel: row.variantLabel }),
           ...(row.roleDescription === undefined ? {} : { roleDescription: row.roleDescription }),
           ...(avatar === undefined ? {} : { avatar }),
-          ...(row.supportsIsolatedTextTurn === undefined
-            ? {}
-            : { supportsIsolatedTextTurn: row.supportsIsolatedTextTurn }),
           available: services.isCatAvailable(row.catId),
         };
       }),

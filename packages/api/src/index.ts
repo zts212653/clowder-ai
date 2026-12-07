@@ -5898,8 +5898,6 @@ async function initializeApi(
           catId: cat.id,
           displayName: cat.displayName,
           defaultModel: cat.defaultModel,
-          supportsIsolatedTextTurn:
-            collectiveArtifactOwnerHolder.sessionAnswer?.canCollectiveSessionAnswer(cat.id) === true,
           ...(cat.nickname === undefined ? {} : { nickname: cat.nickname }),
           ...(cat.variantLabel === undefined ? {} : { variantLabel: cat.variantLabel }),
           ...(cat.roleDescription === undefined ? {} : { roleDescription: cat.roleDescription }),

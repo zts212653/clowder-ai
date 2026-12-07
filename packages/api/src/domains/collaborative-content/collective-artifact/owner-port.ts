@@ -42,6 +42,8 @@ export interface CollectiveArtifactOwnerPort {
   readSessionResource?(input: CollectiveV1ResourceLocator, signal?: AbortSignal): Promise<CollectiveV1Resource>;
   /** Configured local member answer with public context and no tools. */
   answerSessionMessage?(input: CollectiveV1Question, signal?: AbortSignal): Promise<CollectiveV1Answer>;
+  /** Local role IDs with a currently admitted no-tool answer carrier. */
+  listSessionAnswerCatIds?(): Promise<readonly string[]>;
   readonly attachments?: import('./message-attachment-port.js').CollectiveMessageAttachmentOwnerPort;
   readonly media?: CollectiveArtifactMediaReadPort;
   readonly custody?: CollectiveArtifactCustodyTransferPort;
