@@ -147,7 +147,7 @@ function mdLite(src, progress) {
 }
 
 /* 正文的源数据只在交接时放进惰性 template，进树后成为元素属性，不塞进 HTML 属性。
-   壳的生成不解析 Markdown；第一次插入和 OWN 追加共用 mdLite 的同一循环。 */
+   壳的生成不解析 Markdown；正文使用当前主题的渲染器，默认解析器可留用已完成的段落。 */
 function mdBody(text, annotations, paras, clamp) {
   const data = { text: String(text || ''), annotations: annotations || [], paras: paras || [] };
   return '<div class="prose vw-md' + (clamp ? ' clamp' : '') + '" data-own="markdown"><template>' + h(JSON.stringify(data)) + '</template></div>';
@@ -191,19 +191,22 @@ function mdUpdate(live, next) {
     live.markdownState = { text: data.text, markdown: data.markdown, plain: plain };
     return;
   }
-  const extra = JSON.stringify([data.annotations, data.paras]);
+  const extra = JSON.stringify([data.annotations, data.paras]), renderer = ENGINE_PARTS.md;
   live.markdown = data;
-  if (was && was.text === data.text && was.extra === extra) return;
-  const append = was && data.text.startsWith(was.text) && was.extra === extra && !data.annotations.length && !data.paras.length;
+  const sameRenderer = was && was.renderer === renderer;
+  if (sameRenderer && was.text === data.text && was.extra === extra) return;
+  const incremental = renderer === mdLite;
+  const append = incremental && sameRenderer && data.text.startsWith(was.text) && was.extra === extra && !data.annotations.length && !data.paras.length;
   const from = append ? was.safe : 0, progress = { safe: 0, count: 0, continuation: from > 0 };
   const nextBody = document.createElement('div');
-  nextBody.innerHTML = annotationHtml(mdLite(data.text.slice(from), progress) + data.paras.map(function (text) { return '<p>' + h(text) + '</p>'; }).join(''), data.annotations, true);
+  const html = incremental ? mdLite(data.text.slice(from), progress) : mdHtml(data.text);
+  nextBody.innerHTML = annotationHtml(html + data.paras.map(function (text) { return '<p>' + h(text) + '</p>'; }).join(''), data.annotations, true);
   const body = live.querySelector(':scope > .md'), fresh = nextBody.querySelector(':scope > .md');
   if (append && from > 0 && body) {
     while (body.childNodes.length > was.fixed) body.lastChild.remove();
     if (fresh) body.append.apply(body, Array.from(fresh.childNodes));
   } else live.replaceChildren.apply(live, Array.from(nextBody.childNodes));
-  live.markdownState = { text: data.text, extra: extra, safe: from + progress.safe, fixed: (append ? was.fixed : 0) + progress.count };
+  live.markdownState = { text: data.text, extra: extra, renderer: renderer, safe: from + progress.safe, fixed: (append ? was.fixed : 0) + progress.count };
   foldMirror(live.closest('.fold-head'));
 }
 OWN.markdown = mdUpdate;

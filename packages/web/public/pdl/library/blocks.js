@@ -625,7 +625,7 @@ function pvMarkdown(b, sc, root) {
   return mdBody(t, pvList(b.annotations, sc, root), paras, pv(b.clamp, sc, root));
 }
 function pvContent(b, sc, root) {
-  const text = pv(b.text, sc, root), value = pv(b.html, sc, root); if (text == null && value == null) return '';
+  const text = pv(b.text, sc, root), value = text == null ? pv(b.html, sc, root) : null; if (text == null && value == null) return '';
   const html = text != null ? mdBody(text, pvList(b.annotations, sc, root)) : annotationHtml(value, pvList(b.annotations, sc, root)); if (b.raw) return html;
   const f = pvDeep(b.fold, root, sc);   /* 折叠是组件库的 foldBox：长回复用 middle，转来的消息用 bottom */
   if (f && f.shape === 'middle') return '<div' + pvNote(pv(b.note, sc, root)) + '>' + foldBox('middle', f.key, html) + '</div>';

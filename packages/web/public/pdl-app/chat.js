@@ -480,12 +480,18 @@ function chatMessageVM(x) {
         });
       }),
     });
-  return chatOwnerMessageVM(
+  const view = chatOwnerMessageVM(
     Object.assign({}, x, {
       suggestions: x.watcher ? watcherSuggestions(chatDataSnapshot.chat.threadId, x.mid) : [],
       embeds: x.embeds && x.embeds.concat(watcherRoundEmbed(x)),
     }),
   );
+  // Installed themes can still bind @html. Keep it out of projection comparisons and render only on access.
+  return Object.defineProperty(view, 'html', {
+    get: function () {
+      return view.md == null ? undefined : mdHtml(view.md);
+    },
+  });
 }
 function cafeTypedItems() {
   const model = chatRead('chatPop');

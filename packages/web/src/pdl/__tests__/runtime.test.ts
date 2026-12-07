@@ -9429,7 +9429,7 @@ it('renders unchanged Markdown once in the owned body, parses only the changed t
   const { dom, w, data, push } = await boot();
   try {
     w.eval(
-      'window.mdCalls=[];window.realMdLite=mdLite;mdLite=function(source){window.mdCalls.push(source);return window.realMdLite.apply(this,arguments);}',
+      'window.mdCalls=[];window.realMdLite=mdLite;mdLite=function(source){window.mdCalls.push(source);return window.realMdLite.apply(this,arguments);};ENGINE_PARTS.md=mdLite;',
     );
     const unchanged = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
     data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail', isStreaming: true };
@@ -9519,6 +9519,59 @@ it.each([
     dom.window.close();
   }
 }, 15_000);
+
+it('uses the installed v2 Markdown renderer through streamed message updates', async () => {
+  const { dom, w, data, push, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+    const get = fixture.get;
+    fixture.get = (path, params) =>
+      path === '/api/config/console-themes'
+        ? Promise.resolve({ themes: { active: 'pkg:v2', customs: [] } })
+        : get(path, params);
+  });
+  try {
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .markdown-content');
+    const source = '# Heading\n\n~~Removed~~\n\n+ Item\n\n[Email](mailto:reader@example.test)';
+    data.messages[1] = { ...data.messages[1], content: source, isStreaming: true };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('h1')?.textContent).toBe('Heading');
+    expect(body()?.querySelector('del')?.textContent).toBe('Removed');
+    expect(body()?.querySelector('ul li')?.textContent).toBe('Item');
+    expect(body()?.querySelector('a')?.getAttribute('href')).toBe('mailto:reader@example.test');
+
+    data.messages[1] = {
+      ...data.messages[1],
+      content: source + '\n\n[Broken](/thread/example%E2%82)\n\n| --- |\n\n~~Tail~~',
+    };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain('[Broken](/thread/example%E2%82)');
+    expect(body()?.textContent).toContain('| --- |');
+    expect(body()?.querySelectorAll('del')[1]?.textContent).toBe('Tail');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+}, 15_000);
+
+it('renders a legacy theme content block bound only to the message html field', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    w.eval("pdlTyped('chat.node', 'cat').body = [{type: 'content', html: '@html'}]; renderForget();");
+    data.messages[1] = { ...data.messages[1], content: '**Legacy theme body**', isStreaming: true };
+    push();
+    await w.__settled();
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .msg-body');
+    expect(body()?.querySelector('b')?.textContent).toBe('Legacy theme body');
+
+    data.messages[1] = { ...data.messages[1], content: '**Legacy theme body** with a new tail' };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain('with a new tail');
+  } finally {
+    dom.window.close();
+  }
+});
 
 it('opens the declared vote form for the slash command without sending, and ends through the real owner', async () => {
   const { dom, w, action, port } = await boot();
