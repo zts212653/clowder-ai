@@ -1,5 +1,5 @@
 id: default
-name: Yuki's Nest
+name: 系统主题1
 version: "release-0.0.1"
 contractVersion: 0.4.0
 assets:
@@ -1712,7 +1712,7 @@ pdl:
       n: 1
       skin: default
       palette: cream
-      name: Yuki's Nest
+      name: 系统主题1
     - id: sys:2
       n: 2
       skin: classic
