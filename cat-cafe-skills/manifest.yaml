@@ -562,7 +562,7 @@ skills:
       - "You 重说的既有要求或既往方法总结"
       - "确定性 bug 修复"
       - "性能、耗时或稳定性诊断"
-    output: "Informational explanation or canonical Program with versioned preparation; evidence- and authority-bound investigation, change, fresh-outcome verification and method return through the original owners"
+    output: "范围说明、可检查的准备草案与原 owner 的下一动作"
     next: ["eval-design", "code-as-harness", "writing-skills"]
     sop_step: null
     merged_from: null

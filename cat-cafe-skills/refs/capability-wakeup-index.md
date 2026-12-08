@@ -176,7 +176,7 @@ opus-47 原把 `workspace-navigator` / `rich-messaging` / `browser-preview` 一�
 
 **场景 trigger**：有明确 consumer，需要判断某个候选是否更有效、校准量尺，或设计干预与独立验收。
 **用法**：加载 `eval-design`，在原任务写清对象/版本、真实样本与对照、判断和校准、成本、独立验收及采用条件，交回原 owner。
-**边界**：确定性 bug 走 debugging / tdd；单次交付走 quality-gate。使用方法不要求注册 F192、publish_verdict、创建 Program 或自动复评；既有 Program 的正式证据仍走当前 owner 契约。
+**边界**：确定性 bug 走 debugging / tdd，单次交付走 quality-gate。比较结论连同样本、对照与采用条件留在原任务。
 
 ### 13. `search_evidence` + drilldown（F209 evidence recall 优化）
 
@@ -269,7 +269,7 @@ opus-47 原把 `workspace-navigator` / `rich-messaging` / `browser-preview` 一�
 **场景 trigger**：Siamese / Antigravity carrier 或 model sticky 行为异常
 **Source**：`docs/architecture/cli-integration.md` + F210
 
-### 22. `capability-evolution` — F311 能力进化入口
+### 22. `capability-evolution` — 能力改进方法
 
 **场景 trigger**：用户询问“能进化什么”，或给出希望 Agent 或业务能力达到的具体结果。
 

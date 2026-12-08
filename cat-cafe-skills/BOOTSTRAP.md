@@ -53,7 +53,7 @@
 | `hyperfocus-brake` | operator健康提醒/三猫撒娇打断 | — |
 | `incident-response` | 闯祸了/不可挽回/人很难过 | — |
 | `image-generation` | 生成图片/画头像/AI 画图 | — |
-| `capability-evolution` | “我们来进化 X”/“能进化什么”及直接命令式能力目标的 F311 产品入口；信息问题只解释，具体目标创建 canonical Program 并同轮交出首轮准备 | — |
+| `capability-evolution` | “我们来进化 X”/“能进化什么”及具体能力目标。询问先解释改进范围，具体目标在当前任务内交出可检查的准备草案 | — |
 | `vision-rescue` | 任务绝境/反复摆动/投降修辞/放弃愿景 | — |
 | `bootcamp-guide` | operator 新手训练营引导 | — |
 | `cross-thread-sync` | 跨 thread 协同/通知/争用协调 | — |
