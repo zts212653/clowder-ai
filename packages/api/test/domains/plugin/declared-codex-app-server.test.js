@@ -4,11 +4,18 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import sharp from 'sharp';
+import { resolveByAccountRef } from '../../../dist/config/account-resolver.js';
+import { writeCatalogAccount } from '../../../dist/config/catalog-accounts.js';
+import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../../dist/config/codex-account-launch.js';
+import { writeCredential } from '../../../dist/config/credentials.js';
 import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentFilePorts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-file-resources.js';
 import { createAgentGeneratedImagePort } from '../../../dist/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
-import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import {
+  createAgentLaunchHome,
+  openAgentAccountProfile,
+} from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-native-effect-scripts.js';
 import {
   createAgentOpeningProcess,
@@ -28,6 +35,7 @@ test(
     const previousPath = process.env.PATH;
     const previousData = process.env.CAT_CAFE_DATA_DIR;
     const previousNativeHome = process.env.CODEX_HOME;
+    const previousConfig = process.env.CAT_CAFE_CONFIG_ROOT;
     const windows = process.platform === 'win32';
     t.after(async () => {
       if (previousPath === undefined) delete process.env.PATH;
@@ -36,10 +44,13 @@ test(
       else process.env.CAT_CAFE_DATA_DIR = previousData;
       if (previousNativeHome === undefined) delete process.env.CODEX_HOME;
       else process.env.CODEX_HOME = previousNativeHome;
+      if (previousConfig === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+      else process.env.CAT_CAFE_CONFIG_ROOT = previousConfig;
       await rm(commandHome, { recursive: true, force: true });
     });
     process.env.PATH = [commandHome, dirname(process.execPath), previousPath].join(delimiter);
     process.env.CAT_CAFE_DATA_DIR = commandHome;
+    process.env.CAT_CAFE_CONFIG_ROOT = commandHome;
     const nativeHome = await createAgentLaunchHome(commandHome);
     process.env.CODEX_HOME = nativeHome;
     const fixture = join(commandHome, windows ? 'app-server.js' : 'codex');
@@ -57,7 +68,7 @@ test(
         "const { join } = await import('node:path');",
         'const nativeHome = process.env.CODEX_HOME;',
         "const config = await readFile(join(nativeHome, 'config.toml'), 'utf8');",
-        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')), argv: process.argv.slice(2), config };",
+        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', cliKey: process.env.OPENAI_API_KEY === 'fixture-cli-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')), argv: process.argv.slice(2), config };",
         "await writeFile(join(nativeHome, 'observed-native.json'), JSON.stringify(seen));",
         `const thread = '${thread}';`,
         'let accountVerified = false;',
@@ -73,7 +84,17 @@ test(
         "  else if (method === 'account/login/start') { if (params.apiKey !== 'fixture-ephemeral-key' || process.env.CODEX_API_KEY) process.exit(23); apiCredentialActive = true; respond({type:'apiKey'}); }",
         "  else if (method === 'account/read') { accountVerified = true; respond({account:apiCredentialActive ? {type:'apiKey'} : null}); }",
         "  else if (method === 'thread/start') respond({thread:{id:thread}});",
-        "  else if (method === 'thread/resume' && params.threadId === thread) respond({thread:{id:thread}});",
+        "  else if (method === 'thread/read' && accountVerified && params.threadId === thread) respond({thread:{id:thread,cwd:" +
+          JSON.stringify(commandHome) +
+          ",preview:'fixture history',updatedAt:1000}});",
+        "  else if (method === 'thread/resume' && params.threadId === thread) {",
+        "    const selectedGateway = seen.argv.includes('model_providers.custom.base_url=\"http://127.0.0.1:9/v1\"');",
+        "    if (params.excludeTurns && (!seen.cliKey || !selectedGateway || seen.argv.some(arg => arg.includes('fixture-cli-key')))) {",
+        "      send({id,error:{code:-32600,message:'missing selected private provider'}});",
+        '      continue;',
+        '    }',
+        '    respond({thread:{id:thread}});',
+        '  }',
         "  else if (method === 'thread/list' && accountVerified && params.useStateDbOnly) respond({data:[{id:thread,cwd:" +
           JSON.stringify(commandHome) +
           ",preview:'fixture history',updatedAt:1000}]});",
@@ -272,6 +293,38 @@ test(
     );
     const controlNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.throws(() => process.kill(controlNative.pid, 0), /ESRCH/);
+    assert.equal(controlNative.cliKey, false);
+
+    const accountRef = 'fixture-cli-history-account';
+    const baseUrl = 'http://127.0.0.1:9/v1';
+    writeCatalogAccount(commandHome, accountRef, { clientId: 'openai', authType: 'api_key', baseUrl });
+    writeCredential(accountRef, { apiKey: 'fixture-cli-key' }, commandHome);
+    const account = resolveByAccountRef(commandHome, accountRef);
+    const launch = resolveCodexAccountLaunch(account, { cwd: commandHome });
+    const executionHome = resolveCodexApiExecutionHome(launch, baseUrl, commandHome, {});
+    await openAgentAccountProfile({ path: executionHome, create: true });
+    await writeFile(join(executionHome, 'config.toml'), '');
+    const inspectPlan = cli.launchPlan.find(({ action }) => action === 'inspectLocalSession');
+    const inspected = await worker.actions['codex.inspectLocalSession'](
+      { sessionId: thread },
+      {
+        signal: t.signal,
+        nativeRuntime: {
+          withControlProcess: (signal, run) =>
+            withScopedCodexControlProcess(
+              { clientId: 'openai', carrier: 'cli', accountRef },
+              { invocationId: 'fixture-cli-gateway-history', cwd: commandHome, account, timeoutMs: 20_000 },
+              { plan: inspectPlan, packageRoot },
+              signal,
+              run,
+            ),
+        },
+      },
+    );
+    assert.equal(inspected.sessionId, thread);
+    const gatewayNative = JSON.parse(await readFile(join(executionHome, 'observed-native.json'), 'utf8'));
+    assert.equal(gatewayNative.hasPrivateSlots, false);
+    assert.throws(() => process.kill(gatewayNative.pid, 0), /ESRCH/);
 
     const privateKeyControl = await worker.actions['codex-app-server.goal'](
       { sessionId: thread, request: { action: 'get' } },

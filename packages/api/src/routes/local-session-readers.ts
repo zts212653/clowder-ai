@@ -4,7 +4,7 @@ import type { AgentAdapterControlProcess, AgentAdapterNativeRuntime } from '@clo
 import { validateRuntimeProviderBinding } from '../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../config/cat-runtime-account.js';
-import { finalizeCodexAccountEnvironment } from '../config/codex-account-environment.js';
+import { captureCodexCliAccount, finalizeCodexAccountEnvironment } from '../config/codex-account-environment.js';
 import { readCodexAccountIdentity, sameCodexIdentity } from '../config/codex-account-identity.js';
 import {
   CODEX_API_DEFAULT_BASE_URL,
@@ -65,6 +65,19 @@ export async function withScopedCodexControlProcess<Result>(
     descriptor.authMode === 'api_key' && !shared
       ? resolveCodexApiExecutionHome(descriptor, baseUrl, cwd, {})
       : undefined;
+  const gatewayKey = config.carrier === 'cli' && executionHome ? account?.apiKey : undefined;
+  const gateway =
+    gatewayKey && account
+      ? captureCodexCliAccount({
+          descriptor,
+          account,
+          accountEnv: launchEnv,
+          cwd,
+          projectRoot: resolveActiveProjectRoot(),
+          model: config.defaultModel,
+        })
+      : undefined;
+  gateway?.assertCurrent();
   const home = shared?.stateRoot ?? executionHome ?? descriptor.credentialHome;
   if (!(await stat(home)).isDirectory()) throw new Error('Codex local history is unavailable for this member');
   const sqliteHome = shared?.sqliteHome ?? executionHome ?? descriptor.sqliteHome;
@@ -102,17 +115,39 @@ export async function withScopedCodexControlProcess<Result>(
     args,
     cwd,
     env: system,
+    ...(gateway && { selectedApiEnv: { OPENAI_API_KEY: gatewayKey ?? null } }),
     ...(executionHome ? { executionHome } : {}),
   });
+  // The CLI records this provider on the thread. The control process gets the same selected
+  // gateway through its existing launch recipe and private environment slots.
+  const gatewayArgs = gateway
+    ? [
+        '--config',
+        'model_provider="custom"',
+        '--config',
+        'model_providers.custom.name="Custom API Key"',
+        '--config',
+        `model_providers.custom.base_url=${JSON.stringify(baseUrl)}`,
+        '--config',
+        'model_providers.custom.wire_api="responses"',
+        '--config',
+        'model_providers.custom.env_key="OPENAI_API_KEY"',
+        '--config',
+        'model_providers.custom.requires_openai_auth=false',
+      ]
+    : [];
   const credentialSlot = descriptor.authMode === 'api_key' && Boolean(accountEnv.CODEX_API_KEY);
   const child = await openDeclaredAgentConnection(declared, {
-    args,
+    args: [...args, ...gatewayArgs],
     cwd,
     invocationId: input.invocationId,
     signal,
     recipe: { kind: 'control' },
     env: { ...accountEnv, CODEX_HOME: home, CODEX_SQLITE_HOME: sqliteHome },
-    assertCurrent: async () => signal.throwIfAborted(),
+    async assertCurrent() {
+      gateway?.assertCurrent();
+      signal.throwIfAborted();
+    },
   });
   let abort!: () => void;
   const aborted = new Promise<never>((_resolve, reject) => {
