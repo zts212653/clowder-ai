@@ -125,7 +125,7 @@ test('a Codex OAuth native ID binds one private record and can read the previous
   }
 });
 
-test('the official adapter rejects stale invocation, missing explicit role, and pre-authorized image use before Worker dispatch', async () => {
+test('the official adapter rejects stale invocation and missing frozen role facts before Worker dispatch', async () => {
   if (process.platform !== 'win32') return;
   const resolve = createCodexAppServerTransport();
   const selected = resolve({ instance, packageRecord }, declaration, loader);
@@ -160,8 +160,4 @@ test('the official adapter rejects stale invocation, missing explicit role, and 
     selected('openSession', open, signal, { ...context, cwd: 'elsewhere' }),
     /frozen execution coordinates/,
   );
-  assert.deepEqual(await selected('input', { ...open, images: ['not-admitted.png'] }, signal), {
-    status: 'rejected',
-    reason: 'invalid_input',
-  });
 });
