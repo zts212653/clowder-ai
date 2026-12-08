@@ -25,13 +25,13 @@ import {
   prepareCodexApiSharedConversationState,
 } from '../src/config/codex-managed-layout.js';
 import { writeCredential } from '../src/config/credentials.js';
+import { resolveCodexV2Gateway } from '../src/config/native-accounts/codex-gateway-session.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import {
   createAgentLaunchHome,
   openAgentNativeProfile,
 } from '../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { resolveCodexV2Gateway } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import { bindCodexAccountConfiguration, validateCodexAccountConfiguration } from './helpers/codex-control-account.js';
 import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';

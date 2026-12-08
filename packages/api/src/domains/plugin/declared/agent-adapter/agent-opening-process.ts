@@ -10,12 +10,67 @@ import type { CliExecutionOwnerRef } from '../../../../utils/cli-process-ownersh
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { AuditContext } from '../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+import type { ResolveAgentAdapterV2Transport } from './agent-adapter-access.js';
 import { createAgentLaunchProcess, readAgentAssetPaths } from './agent-launch-gatekeeper.js';
 
 export type RetainedAgentSessions<State> = Map<
   string,
   State & { nativeId: string; onFailure?: (detail: { code?: string; message: string }) => void }
 >;
+
+type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
+type RetainedTransport = NonNullable<ReturnType<ResolveAgentAdapterV2Transport>>;
+
+/** Own retained session registration and exit reporting for each activated adapter. */
+export function createRetainedAgentTransport<State>(
+  invoke: ModuleInvoke,
+  actions: {
+    open(invocation: string, sessions: RetainedAgentSessions<State>, ...input: RetainedActionInput): Promise<unknown>;
+    start(
+      invocation: string,
+      admitted: NonNullable<ReturnType<RetainedAgentSessions<State>['get']>>,
+      isCurrent: () => boolean,
+      ...input: RetainedActionInput
+    ): Promise<unknown>;
+    other: RetainedTransport;
+  },
+): RetainedTransport {
+  const sessions: RetainedAgentSessions<State> = new Map();
+  return (action, params, signal, context) => {
+    switch (action) {
+      case 'openSession': {
+        const invocation = retainedAgentInvocation(action, params, context);
+        if (sessions.has(invocation)) throw new HostProviderLaunchRejected('Native session is already open');
+        return actions.open(invocation, sessions, params, signal, context);
+      }
+      case 'startTurn': {
+        const invocation = retainedAgentInvocation(action, params, context);
+        const admitted = sessions.get(invocation);
+        if (!admitted) throw new HostProviderLaunchRejected('Turn is not bound to the authorized session');
+        if (context?.action === 'startTurn') admitted.onFailure = context.recordNativeExitDetail;
+        return actions.start(
+          invocation,
+          admitted,
+          () => sessions.get(invocation) === admitted,
+          params,
+          signal,
+          context,
+        );
+      }
+      case 'release':
+        if (typeof params.sessionId === 'string') sessions.delete(params.sessionId);
+        return invoke(action, params, signal);
+      default:
+        return actions.other(action, params, signal, context);
+    }
+  };
+}
+
+type RetainedActionInput = [
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+  context: AgentAdapterV2HostContext | undefined,
+];
 
 export function retainedAgentInvocation(
   action: 'openSession' | 'startTurn',
@@ -174,7 +229,11 @@ export function openDeclaredAgentConnection(
             dirname(secretRuntimeScript(secretHookAsset)),
           )
         : undefined;
-      return { metadata: { ...assets, startup: { args, recipe, env: options, credentialNames } }, credentialSlots, credentials };
+      return {
+        metadata: { ...assets, startup: { args, recipe, env: options, credentialNames } },
+        credentialSlots,
+        credentials,
+      };
     },
   });
   return open({ hostSessionId: invocationId, planId: declaration.plan.id, args: [] }, signal);

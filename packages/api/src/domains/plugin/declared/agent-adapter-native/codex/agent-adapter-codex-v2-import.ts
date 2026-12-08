@@ -8,6 +8,7 @@ import {
   codexGatewayProfileIdentity,
   codexGatewayProfileInput,
 } from '../../../../../config/codex-execution-account.js';
+import type { resolveCodexV2Gateway } from '../../../../../config/native-accounts/codex-gateway-session.js';
 import { withScopedCodexControlProcess } from '../../../../../routes/local-session-readers.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
@@ -18,7 +19,6 @@ import {
   publishAgentHistorySnapshot,
   readAgentHistorySnapshot,
 } from '../../agent-adapter/declared-history-snapshot.js';
-import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 
 const rolloutId = (sessionId: string) =>
   new RegExp(`^rollout-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-${sessionId}\\.jsonl$`, 'i');

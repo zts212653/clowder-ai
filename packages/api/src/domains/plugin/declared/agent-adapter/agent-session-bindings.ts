@@ -52,17 +52,54 @@ export function createAgentSessionBindings(directory: string, sessionIdPattern: 
       return { matchesAccount: async (account: string) => owner === account };
   }
 
+  async function record(scope: string, sessionId: string, account?: string): Promise<boolean> {
+    const store = await binding(scope, sessionId, true);
+    if (!store) return false;
+    const { key, root, read } = store;
+    const value = account ? `${key}:${account}` : key;
+    await writeFile(join(root, key), value, { flag: 'wx', mode: 0o600 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    return (await read(key)) === value;
+  }
+
   return {
     inspect,
-    async record(scope: string, sessionId: string, account?: string): Promise<boolean> {
-      const store = await binding(scope, sessionId, true);
-      if (!store) return false;
-      const { key, root, read } = store;
-      const value = account ? `${key}:${account}` : key;
-      await writeFile(join(root, key), value, { flag: 'wx', mode: 0o600 }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error;
-      });
-      return (await read(key)) === value;
+    record,
+    async open(
+      scope: string,
+      requestedId: string | undefined,
+      options: { signal: AbortSignal; requireAccount: boolean; expectedAccount?: string },
+    ) {
+      const saved = requestedId ? await inspect(scope, requestedId) : undefined;
+      if (requestedId && !saved) return;
+      let account: string | undefined;
+      let authorized = false;
+      return {
+        presentedAccount: () => account !== undefined,
+        authorizedAccount: () => authorized,
+        async authorizeAccount(identity: string, signal: AbortSignal) {
+          const lifetime = AbortSignal.any([options.signal, signal]);
+          lifetime.throwIfAborted();
+          if (
+            account ||
+            !/^[a-f0-9]{64}$/u.test(identity) ||
+            (options.expectedAccount && identity !== options.expectedAccount)
+          )
+            return false;
+          account = createHash('sha256')
+            .update(JSON.stringify([scope, identity]))
+            .digest('hex');
+          authorized = !saved || (await saved.matchesAccount(account));
+          lifetime.throwIfAborted();
+          return authorized;
+        },
+        async commit(nativeId: string) {
+          options.signal.throwIfAborted();
+          if (options.requireAccount && !authorized) return false;
+          return Boolean(saved) || record(scope, nativeId, account);
+        },
+      };
     },
   };
 }
