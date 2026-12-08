@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
+import { decideAgyNativeHookPayload } from '../../../../../scripts/agy-native-effect-guard.mjs';
 
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'f325-cwd-security-')));
@@ -84,8 +84,9 @@ test('workflow explicit symlink/.. is frozen to the same physical Cwd without ch
       },
     });
     assert.equal(verdict.decision, 'allow', JSON.stringify(verdict));
-    assert.equal(projected.cwd, f.extra);
-    assert.deepEqual(verdict.overwrite, { Cwd: f.extra });
+    const physical = realpathSync.native(args.Cwd);
+    assert.equal(projected.cwd, physical);
+    assert.deepEqual(verdict.overwrite, { Cwd: physical });
     assert.equal(args.Script, 'from __future__ import annotations\nprint("fixture")');
   } finally {
     f.cleanup();

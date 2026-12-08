@@ -91,7 +91,7 @@ test(
         "  else if (method === 'thread/start') respond({thread:{id:thread}});",
         "  else if (method === 'thread/read' && accountVerified && params.threadId === thread) respond({thread:{id:thread,cwd:" +
           JSON.stringify(commandHome) +
-          ",preview:'fixture history',updatedAt:1000}});",
+          ",preview:'fixture history',updatedAt:1000,status:{type:'idle'},canAcceptDirectInput:true}});",
         "  else if (method === 'thread/resume' && params.threadId === thread) {",
         '    const selectedGateway = seen.argv.includes(\'model_providers.custom.base_url="http://127.0.0.1:9/v1"\');',
         `    if (params.excludeTurns && nativeHome !== ${JSON.stringify(nativeHome)} && (!seen.cliKey || !selectedGateway || seen.argv.some(arg => arg.includes('fixture-cli-key')))) {`,
@@ -266,7 +266,12 @@ test(
     const registry = new SessionImplementationRegistry();
     const catId = 'declared-app-server-history-fixture';
     const previousRoles = catRegistry.getAllConfigs();
-    catRegistry.register(catId, { id: catId, clientId: 'openai', carrier: 'app_server' });
+    catRegistry.register(catId, {
+      id: catId,
+      clientId: 'openai',
+      carrier: 'app_server',
+      configurationSource: 'native_tool',
+    });
     t.after(() => {
       catRegistry.reset();
       for (const [id, config] of Object.entries(previousRoles)) catRegistry.register(id, config);
@@ -296,6 +301,14 @@ test(
     const appInspected = await appServer.inspectLocalSession({ ...historyScope, sessionId: thread });
     assert.equal(appInspected.sessionId, thread);
     assert.equal(appInspected.projectPath, commandHome);
+    const status = await appServer.nativeControl.requestNativeStatus({
+      ...historyScope,
+      invocationId: 'fixture-app-server-status',
+      sessionId: thread,
+    });
+    assert.equal(status.source, 'codex_app_server');
+    assert.equal(status.runtimeSessionId, thread);
+    assert.deepEqual(status.thread, { availability: 'available', status: 'idle', canAcceptDirectInput: true });
     const appNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.equal(appNative.cliKey, false);
     assert.ok(appNative.argv.includes('features.hooks=false'));

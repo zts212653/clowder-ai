@@ -30,11 +30,8 @@ test('native continuation accepts recorded official archives with the exact decl
     const admission = { instance, packageRecord };
     assert.equal(isVerifiedAgentArchive(admission, entry, oldRef), true);
     if (entry.id === 'codex-app-server') {
-      assert.equal(handlesVerifiedNativeControl(packageRecord, entry, 'status'), true);
-      assert.equal(
-        handlesVerifiedNativeControl({ ...packageRecord, provenance: { kind: 'local-archive' } }, entry, 'status'),
-        false,
-      );
+      assert.ok(entry.operations.includes('status'));
+      assert.equal(handlesVerifiedNativeControl(packageRecord, entry, 'status'), false);
     }
     assert.equal(isVerifiedAgentArchive(admission, entry, 'plugin:local.unrelated/fixture'), false);
     assert.equal(isVerifiedAgentArchive(admission, { ...entry, id: 'unrelated' }, oldRef), false);

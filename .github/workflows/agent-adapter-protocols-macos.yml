@@ -52,7 +52,7 @@ jobs:
           test/f320-agy-accounts.test.ts
           test/opencode-default-workspace.test.js
           test/acp/agent-adapter-agy-saved-acp.test.ts
-          test/plugin-agent-adapter-agy-exact-resume.test.js
+          test/domains/plugin/plugin-agent-adapter-agy-exact-resume.test.js
           test/plugin-agent-dsh-exact-resume.test.js
           test/plugin-member-root.test.ts
           test/acp/standard-agent-adapter-permission.test.js
