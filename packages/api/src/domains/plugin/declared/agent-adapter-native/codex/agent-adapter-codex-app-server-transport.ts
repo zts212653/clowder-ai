@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterFileResource } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
@@ -20,15 +19,14 @@ import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
 } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
-import { grantCodexLocalSessions, withSelectedCodexControlAccount } from '../../../../../routes/local-session-readers.js';
+import {
+  grantCodexLocalSessions,
+  withSelectedCodexControlAccount,
+} from '../../../../../routes/local-session-readers.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import { sameCodexAccountProxyEnvironment } from '../../../../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/invocation/github-write-routing.js';
-import {
-  launchWithVerifiedMessageImages,
-  VerifiedMessageImageError,
-} from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { LiveRunPort } from '../../../../concierge/live/live-native-port.js';
@@ -39,8 +37,7 @@ import {
   watcherTurnPort,
 } from '../../../../concierge/watcher/watcher-adapter-ports.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
-import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
-import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
+import type { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
 import { agentProfileKey, refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import {
@@ -50,6 +47,7 @@ import {
   openDeclaredAgentConnection,
   type RetainedAgentSessions,
 } from '../../agent-adapter/agent-opening-process.js';
+import { invokeRetainedAgentTurn } from '../../agent-adapter/agent-turn-resources.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { createProcessNativeControls } from '../../agent-adapter/declared-native-controls.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
@@ -421,10 +419,15 @@ async function startTurn(
       ),
     });
   }
-  const invokeTurn = async (paths?: readonly string[]) => {
-    const question =
-      questionScope && prior.nativeId
-        ? createAgentInteractionPort({
+  return invokeRetainedAgentTurn({
+    invokeModule,
+    invocation: sessionId,
+    nativeId: prior.nativeId,
+    imageHome: prior.generatedImageHome,
+    exactResume: Boolean(prior.exactSavedResume && prior.instructions),
+    interaction: questionScope
+      ? () =>
+          createAgentInteractionPort({
             ...questionScope.ordinary,
             owner: questionScope.job.execution,
             nativeId: prior.nativeId,
@@ -435,91 +438,15 @@ async function startTurn(
             signal,
             isCurrent,
           })
-        : undefined;
-    const anchor = context?.nativeLaunch?.recoveryAnchor;
-    const assertBinding = context?.nativeLaunch?.assertSessionBindingCurrent;
-    const record = beforeProviderLaunch;
-    const job = questionScope?.job;
-    const recordContinuation =
-      prior.exactSavedResume &&
-      prior.instructions &&
-      !imageInput &&
-      context &&
-      job &&
-      record &&
-      assertBinding &&
-      anchor &&
-      anchor.threadId === job.execution.threadId &&
-      anchor.invocationId === sessionId &&
-      anchor.invocationId === job.execution.invocationId &&
-      anchor.promptMessageIds.length > 0 &&
-      anchor.promptMessageIds.every((id) => id.trim())
-        ? createAgentContinuationRecorder({
-            signal,
-            invocationId: sessionId,
-            prepared: { runtime, tools, providerNativeVisibility: 'unknown' },
-            record,
-            async assertCurrent() {
-              await assertBinding();
-              if (!isCurrent() || windowsProviderHostScopeFor(sessionId) !== job)
-                rejected('capacity continuation lost its admitted session');
-            },
-          })
-        : undefined;
-    const publishGeneratedImage = createAgentGeneratedImagePort(
-      prior.generatedImageHome,
-      prior.nativeId,
-      context?.action === 'startTurn' ? context : undefined,
-      async () => {
-        await assertBinding?.();
-        if (!isCurrent()) rejected('native image session changed');
-      },
-    );
-    const input = paths?.length ? { ...params, nativeImagePaths: paths } : params;
-    if (!question && !recordContinuation && !publishGeneratedImage) return invokeModule('startTurn', input, signal);
-    const stream = (await invokeModule('startTurn', input, signal, {
-      requestInteraction: question?.requestInteraction,
-      recordContinuation,
-      publishGeneratedImage,
-    }).catch(async (error) => {
-      await question?.close();
-      throw error;
-    })) as AsyncIterable<unknown> | undefined;
-    if (typeof stream?.[Symbol.asyncIterator] !== 'function') {
-      await question?.close();
-      return stream;
-    }
-    return (async function* () {
-      try {
-        yield* stream;
-      } finally {
-        await question?.close();
-      }
-    })();
-  };
-  if (!imageInput) return invokeTurn();
-  if (!prior.nativeId) rejected('image input has no owned Codex App Server connection');
-  return launchWithVerifiedMessageImages(
-    {
-      ...imageInput,
-      signal,
-      createDirectory: () => mkdtemp(join(tmpdir(), 'codex-app-server-image-')),
-      validate(images) {
-        if (images.some(({ mimeType }) => mimeType === 'image/svg+xml'))
-          throw new VerifiedMessageImageError(
-            'image_input_invalid',
-            'Codex App Server 图片需为 PNG/JPEG/GIF/WebP 格式。',
-          );
-      },
-    },
-    async (stage) => {
-      const stream = (await invokeTurn(stage ? (await stage()).paths : undefined)) as
-        | AsyncIterable<unknown>
-        | undefined;
-      if (typeof stream?.[Symbol.asyncIterator] !== 'function') rejected('Codex image turn did not return a stream');
-      return stream;
-    },
-  );
+      : undefined,
+    job: questionScope?.job,
+    prepared: { runtime, tools, providerNativeVisibility: 'unknown' },
+    record: beforeProviderLaunch,
+    context,
+    params,
+    signal,
+    isCurrent,
+  });
 }
 
 /** The package owns App Server RPC; this resolver binds the Host transport to the admitted package. */

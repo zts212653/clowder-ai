@@ -17,6 +17,7 @@ import { resolveCodexSharedStateRoots } from '../config/codex-shared-state.js';
 import { captureExecutionEnvironment } from '../domains/cats/services/agents/invocation/execution-environment.js';
 import type { LocalSessionReadInput, ProviderNativeControlScope } from '../domains/cats/services/types.js';
 import { openDeclaredAgentConnection } from '../domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { codexAppServerClientId } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { pathsEqual } from '../utils/project-path.js';
 
@@ -26,7 +27,11 @@ export function grantCodexLocalSessions(
   declared: Parameters<typeof withScopedCodexControlProcess>[2],
 ): AgentAdapterNativeRuntime {
   const config = catRegistry.tryGet(catId)?.config;
-  if (config?.clientId !== 'openai' || (config.carrier !== 'cli' && config.carrier !== 'app_server'))
+  if (
+    !config ||
+    config.clientId !== codexAppServerClientId ||
+    (config.carrier !== 'cli' && config.carrier !== 'app_server')
+  )
     throw new Error('Codex local history is outside the selected member');
   return {
     withControlProcess: (signal, run) => withScopedCodexControlProcess(config, scope, declared, signal, run),

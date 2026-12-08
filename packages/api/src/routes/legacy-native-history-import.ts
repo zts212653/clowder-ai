@@ -4,6 +4,7 @@ import {
   codexGatewayLegacyProfile,
   resolveCodexLegacyHistoryScope,
 } from '../config/codex-execution-account.js';
+import { resolveCodexV2Gateway } from '../config/native-accounts/codex-gateway-session.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
@@ -15,11 +16,10 @@ import {
   type LegacyHistorySource,
   prepareLegacyHistoryImport,
 } from '../domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
-import { resolveCodexV2Gateway } from '../config/native-accounts/codex-gateway-session.js';
 import {
+  codexAppServerClientId,
   codexV2OAuthRoleRef as codexV2F322RoleRef,
   matchesRuntimeOfficialAgentProvider,
-  officialFirstPartyPluginMetadata,
 } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { pathsEqual } from '../utils/project-path.js';
 
@@ -88,7 +88,7 @@ export function isCodexAppServerHistoryImport(
   metadata: LocalSessionMetadata,
 ): boolean {
   const matches =
-    metadata.clientId === officialFirstPartyPluginMetadata(codexV2F322RoleRef)?.clientId &&
+    metadata.clientId === codexAppServerClientId &&
     matchesRuntimeOfficialAgentProvider(agentProvider, codexV2F322RoleRef);
   if (Object.hasOwn(metadata, inspectedLegacyHistorySource) && !matches) {
     throw new Error('Codex App Server import role changed after inspection');
@@ -136,7 +136,7 @@ export async function prepareCodexV2F322Import(
       };
       const ready =
         record.externalImport?.cliSessionId === sessionId &&
-        record.externalImport.clientId === 'openai' &&
+        record.externalImport.clientId === codexAppServerClientId &&
         pathsEqual(record.externalImport.projectPath, cwd);
       await prepareLegacyHistoryImport({
         sessionId,

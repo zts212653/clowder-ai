@@ -23,10 +23,10 @@ export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, wo
   // --config mcp_servers={} merges into the loaded tables on Codex 0.173.0.
   if (hasConfiguredMcp) rejected('managed OAuth App Server requires empty MCP configuration layers');
   const selectedConfig = applyCodexAccountRequirements(config, requirements);
-  const provider = selectedConfig.model_provider ?? 'openai';
-  if (provider !== 'openai' && provider !== 'openai_https') rejected('managed OAuth provider is unavailable');
+  const modelProvider = selectedConfig.model_provider ?? 'openai';
+  if (modelProvider !== 'openai' && modelProvider !== 'openai_https') rejected('managed OAuth provider is unavailable');
   const settings = {
-    model_provider: provider,
+    model_provider: modelProvider,
     forced_login_method: 'chatgpt',
     cli_auth_credentials_store: 'file',
     forced_chatgpt_workspace_id: workspaceId,
@@ -34,7 +34,7 @@ export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, wo
   return {
     args: ['app-server', '--stdio'],
     recipe: { kind: 'managedOAuth', settings },
-    provider,
+    provider: modelProvider,
     allowServedModelTrace:
       selectedConfig.openai_base_url === undefined &&
       (selectedConfig.chatgpt_base_url === undefined ||

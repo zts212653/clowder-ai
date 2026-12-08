@@ -161,7 +161,7 @@ export async function openCodexGatewaySession(
     assertCurrent,
   );
   let staged = false;
-  let generatedImageHome: GeneratedImageHome | undefined;
+  let generatedImageHome: GatewayBoundSession['generatedImageHome'];
   const waitForActiveWriter =
     context?.action === 'openSession' &&
     Boolean(context.requestedNativeSessionId) &&

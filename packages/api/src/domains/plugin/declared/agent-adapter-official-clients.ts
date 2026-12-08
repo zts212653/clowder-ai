@@ -25,7 +25,13 @@ export const codexAdapter = {
   packageName: '@clowder-ai/agent-codex',
 } as const;
 export const codexAdapterRef = 'plugin:official.agent-codex/codex';
-export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+const codexAppServerId = 'codex-app-server';
+const codexAppServer = BUNDLED_AGENT_BINDINGS.find(
+  ({ pluginId }) => pluginId === codexAdapter.pluginId,
+)?.contributions.find(({ id }) => id === codexAppServerId);
+export const codexV2OAuthRoleRef =
+  codexAppServer?.legacyRefs?.[0] ?? 'plugin:' + codexAdapter.pluginId + '/' + codexAppServerId;
+export const codexAppServerClientId = codexAppServer?.clientId;
 export const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' } as const;
 export const claudeV2CatalogRef = { pluginId: claudeAdapter.pluginId, contributionId: 'claude-sdk' } as const;
 export const claudeAdapterRef = `plugin:${claudeAdapter.pluginId}/${claudeAdapter.contributionId}` as const;
