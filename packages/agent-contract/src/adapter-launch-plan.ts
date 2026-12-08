@@ -64,6 +64,17 @@ export const agentAdapterLaunchPlanSchema = z
               .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$/))
               .max(8)
               .optional(),
+            configuredProfile: z
+              .strictObject({
+                rootField: agentAdapterProfileFieldSchema,
+                rootEnvironment: credentialName.regex(/^CAT_CAFE_[A-Z0-9_]+_PROFILE_ROOT$/).optional(),
+                defaultRoot: packagePath,
+                nameField: agentAdapterProfileFieldSchema,
+                directory: packagePath,
+              })
+              .optional(),
+            acpMcpConfiguration: z.literal(true).optional(),
+            resumeBinding: z.literal(true).optional(),
             profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),
             runDirectory: packagePath.optional(),
             profileLease: z

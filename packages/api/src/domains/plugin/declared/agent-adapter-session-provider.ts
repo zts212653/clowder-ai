@@ -130,6 +130,17 @@ export type AgentAdapterSessionInvocation = (
 ) => Promise<unknown>;
 
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
+function nativeAcpFacts(options?: HostOptions) {
+  const registration = options?.registeredAcpLaunch;
+  if (!registration) return undefined;
+  const { command, startupArgs, transport, permissionPolicy, protocolAdapter } = registration.config;
+  return {
+    command, startupArgs, transport, permissionPolicy, hasProtocolAdapter: Boolean(protocolAdapter),
+    hasEnvironmentOverrides: Boolean(Object.keys(registration.environment ?? {}).length || Object.keys(options?.accountEnv ?? {}).length),
+    hasArgumentOverrides: Boolean(options?.cliConfigArgs?.length),
+    authType: options?.executionAccount?.authType,
+  };
+}
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
 export type AgentAdapterV2HostContext = Pick<
   HostOptions,
@@ -137,9 +148,11 @@ export type AgentAdapterV2HostContext = Pick<
 > & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
   instructions?: string;
-  nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig'>;
-  nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride'>;
   nativeSettings?: { systemPrompt?: string; settingsDocument?: string; contextWindowTokens?: number | null };
+  nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'>;
+  nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride' | 'requiredTools' | 'nativeSessionBinding'>;
+  nativeAcpRegistration?: ReturnType<typeof nativeAcpFacts>;
+  nativeHistory?: { authority: NonNullable<HostOptions['agyAcpRecovery']>; hostSessionId?: string };
   nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
   hasNonTextContent?: boolean;
   profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
@@ -590,11 +603,19 @@ export function createAgentAdapterSessionProvider(
                 nativeMcp: {
                   callbackEnv: hostOptions?.callbackEnv,
                   frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
+                  frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
+                  frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
                 },
                 nativePreferences: {
                   executionPreferences: hostOptions?.executionPreferences,
                   reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
+                  requiredTools: hostOptions?.requiredTools,
+                  nativeSessionBinding: hostOptions?.nativeSessionBinding,
                 },
+                nativeAcpRegistration: nativeAcpFacts(hostOptions),
+                ...(hostOptions?.agyAcpRecovery ? {
+                  nativeHistory: { authority: hostOptions.agyAcpRecovery, hostSessionId: hostOptions.hostSessionId },
+                } : {}),
                 nativeInteraction: {
                   runtimeInteractionPort: hostOptions?.runtimeInteractionPort,
                   auditContext: hostOptions?.auditContext,
@@ -871,10 +892,14 @@ export function createAgentAdapterSessionProvider(
               nativeMcp: {
                 callbackEnv: hostOptions?.callbackEnv,
                 frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
+                frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
+                frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
               },
               nativePreferences: {
                 executionPreferences: hostOptions?.executionPreferences,
                 reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
+                requiredTools: hostOptions?.requiredTools,
+                nativeSessionBinding: hostOptions?.nativeSessionBinding,
               },
               nativeSettings: {
                 systemPrompt: hostOptions?.systemPrompt,
@@ -883,6 +908,10 @@ export function createAgentAdapterSessionProvider(
                   : undefined,
                 contextWindowTokens: hostOptions?.contextNativeWindowTokens,
               },
+              nativeAcpRegistration: nativeAcpFacts(hostOptions),
+              ...(hostOptions?.agyAcpRecovery ? {
+                nativeHistory: { authority: hostOptions.agyAcpRecovery, hostSessionId: hostOptions.hostSessionId },
+              } : {}),
               nativeInteraction: {
                 runtimeInteractionPort: hostOptions?.runtimeInteractionPort,
                 auditContext: hostOptions?.auditContext,

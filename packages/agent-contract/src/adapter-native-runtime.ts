@@ -1,4 +1,4 @@
-import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
+import type { CatCarrier, ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import { z } from 'zod';
 import type { AcpContentBlock, AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
 import type { AgentAdapterDetection } from './adapter-declaration.js';
@@ -269,6 +269,7 @@ export interface AgentAdapterNativeRuntime {
     scopedMcpServer?: string;
     allowTools?: boolean;
     readOnly?: boolean;
+    carrier?: CatCarrier;
     cwd?: string;
     profileHome?: string;
     workspaceRead?: true;

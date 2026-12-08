@@ -1153,7 +1153,10 @@ export interface AgentServiceOptions {
   /** Binding restored from the canonical SessionRecord, including across API restarts. */
   nativeSessionBinding?: import('@cat-cafe/shared').NativeSessionBinding;
   /** Host-owned session store and installed Desktop's legacy data root for a bound AGY ACP turn. */
-  agyAcpRecovery?: import('./agents/providers/acp/agy/agy-acp-session-recovery.js').AgyAcpRecoveryContext;
+  agyAcpRecovery?: {
+    legacyDataRoot: string;
+    store: Pick<import('./stores/ports/SessionChainStore.js').ISessionChainStore, 'get'>;
+  };
   /** Imported histories must never be silently replaced by a fresh native session. */
   requireExactResume?: boolean;
   executionAccount?: import('@cat-cafe/shared').ExecutionAccountSnapshot;

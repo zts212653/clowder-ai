@@ -76,6 +76,72 @@ test('the process projection accepts a declared selector, not Worker launch auth
   );
 });
 
+test('a configured-profile plan opens the historical member directory for the signed helper', { timeout: 30_000 }, async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-configured-profile-fixture-')));
+  const workspace = join(root, 'workspace');
+  const packageRoot = join(root, 'package');
+  const profileRoot = join(root, 'saved-profiles');
+  const previous = process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT;
+  process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = profileRoot;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT;
+    else process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(workspace), mkdir(packageRoot)]);
+  await writeFile(join(packageRoot, 'inspect.mjs'), [
+    'import { readFileSync } from "node:fs";',
+    'const input = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE, "utf8"));',
+    'console.log(JSON.stringify({ profileHome: input.profileHome, saved: input.nativeSessionBinding?.cliSessionId, workspace: input.workspace }));',
+  ].join('\n'));
+  const { signal } = t;
+  const plan = agentAdapterLaunchPlanSchema.parse({
+    ...node, carrier: 'acp', args: [], cwd: 'privateHome',
+    executable: {
+      source: 'packageNode', command: 'inspect.mjs',
+      nativeInput: {
+        command: basename(process.execPath),
+        configuredProfile: {
+          rootField: 'profile.root', rootEnvironment: 'CAT_CAFE_FIXTURE_PROFILE_ROOT',
+          defaultRoot: '.cat-cafe/saved-fixture', nameField: 'profile.id', directory: 'acp',
+        },
+        resumeBinding: true,
+      },
+    },
+  });
+  const instance = { packageDigest: 'approved-fixture', lifecycleRevision: 1 };
+  const transport = createAgentLaunchTransport({
+    activation: signal, packageDigest: instance.packageDigest, packageRoot, plans: [plan],
+    managedProfile: { scope: 'session', implementation: 'fixture/configured' },
+    readAuthority: async () => ({ instance, lifetime: signal }), assertMember: () => {},
+    async invoke(_action, params, requested, ports) {
+      const hostSessionId = String(params.sessionId);
+      const profile = await ports.prepare({ hostSessionId, instructions: 'Frozen owner L0' }, requested);
+      assert.equal(profile.carrier, 'acp');
+      const process = await ports.openProcess({ hostSessionId, planId: plan.id }, requested);
+      t.after(() => process.terminate());
+      const [stdout, [exit]] = await Promise.all([Array.fromAsync(process.stdout), Array.fromAsync(process.exit)]);
+      assert.equal(exit?.code, 0);
+      return JSON.parse(Buffer.concat(stdout).toString('utf8'));
+    },
+  });
+  const accepted = await transport('openSession', { sessionId: 'saved' }, signal, {
+    action: 'openSession', cwd: workspace, roleId: 'fixture-member',
+    nativePreferences: {
+      nativeSessionBinding: {
+        v: 1, carrier: 'agy_acp', cliSessionId: 'native-saved', model: 'fixture-model',
+        agentName: 'cat-cafe-fixture-member', profileHome: join(profileRoot, 'fixture-member', 'acp'),
+        workspaceRoot: workspace, permissionMode: 'request-review', l0Hash: 'fixture',
+      },
+    },
+  });
+  assert.deepEqual(accepted, { profileHome: join(profileRoot, 'fixture-member', 'acp'), saved: 'native-saved', workspace });
+  process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = workspace;
+  await assert.rejects(transport('openSession', { sessionId: 'escapes' }, signal, {
+    action: 'openSession', cwd: workspace, roleId: 'fixture-member',
+  }), /outside its admitted scope/);
+});
+
 test('declared positional prompts and optional flags expand from Host-owned inputs', () => {
   const plan = agentAdapterLaunchPlanSchema.parse({
     ...node,

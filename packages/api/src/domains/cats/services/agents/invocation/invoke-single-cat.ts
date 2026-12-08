@@ -17,7 +17,7 @@ import {
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
-import { resolveAgyAcpLegacyDataRoot } from '../providers/acp/agy/agy-acp-session-recovery.js';
+import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/desktop-native-history-root.js';
 import { captureInvocationL0Input, type OpeningCapsuleReader } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
@@ -4364,7 +4364,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           !effectiveToolExecutionPolicy &&
           previousNativeBinding.cliSessionId === sessionId &&
           previousNativeBinding.agentName === `cat-cafe-${catId}`))
-        ? resolveAgyAcpLegacyDataRoot()
+        ? resolveDesktopNativeHistoryRoot('.gemini/antigravity-cli')
         : undefined;
     const exactResumeId =
       requiresImportedHistory || usesRegisteredOpenCode || requiresStrictSavedResume || savedAgyAcp

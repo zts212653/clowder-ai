@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import type {
@@ -17,8 +18,9 @@ import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-st
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { findGitBashPath } from '../../../../utils/cli-spawn-win.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
-import { pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
+import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
+import { currentAcpMcpServers, materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {
   materializeProviderMcpConfig,
   resolveProviderMcpConfig,
@@ -31,9 +33,9 @@ import {
 } from '../../../cats/services/agents/verified-message-image-input.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
+import { hardenPrivateDirectory, isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { startAgentApprovalBridge } from './agent-approval-bridge.js';
-import { createAgentFilePorts } from './agent-file-resources.js';
+import { createAgentFilePorts, ensureAgentProfileDirectory } from './agent-file-resources.js';
 import {
   createAgentLaunchHome,
   createAgentLaunchProcess,
@@ -168,6 +170,8 @@ export function createAgentLaunchTransport({
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
+    const configured = scopedPlans[0]?.executable;
+    const configuredProfile = configured?.source === 'packageNode' ? configured.nativeInput?.configuredProfile : undefined;
     async function assertCurrent() {
       if ((await currentRevision()) !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
@@ -191,7 +195,41 @@ export function createAgentLaunchTransport({
     if (hasProfile && !profile) {
       const layout = managedProfile?.legacy;
       const accountLayout = managedProfile?.legacyAccount?.[accountMode];
-      if (accountLayout) {
+      if (configuredProfile && roleId) {
+        const { rootField, rootEnvironment, defaultRoot, nameField, directory } = configuredProfile;
+        const baseHome = await realpath(homedir());
+        const selectedRoot = readAgentRoleSetting(role, rootField);
+        const rootInput = (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
+          (rootEnvironment ? process.env[rootEnvironment] : undefined) ?? join(baseHome, defaultRoot);
+        const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
+        const suffix = readAgentRoleSetting(role, nameField);
+        const name = (typeof suffix === 'string' ? suffix : roleId).trim().replace(/[^A-Za-z0-9._-]/g, '-').replace(/^-+|-+$/g, '');
+        const candidate = join(root, name, directory);
+        if (!name || name === '.' || name.includes('..') || pathsEqual(root, baseHome) ||
+            pathsEqual(root, parse(root).root) || isPathUnderRoots(candidate, [workspace]) || isPathUnderRoots(workspace, [candidate]))
+          throw new HostProviderLaunchRejected('Configured agent profile is outside its admitted scope');
+        profile = (async () => {
+          const physical = await realpath(root).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+            return undefined;
+          });
+          if (physical && !pathsEqual(root, physical))
+            throw new HostProviderLaunchRejected('Configured agent profile root is linked');
+          if (!physical) {
+            const volume = parse(root).root;
+            await ensureAgentProfileDirectory(volume, relative(volume, root).split(/[/\\]/).join('/'));
+          }
+          const present = await lstat(candidate).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+            return undefined;
+          });
+          const home = await ensureAgentProfileDirectory(root, name + '/' + directory);
+          if (!present) hardenPrivateDirectory(home);
+          if (!isPrivateDirectorySecure([home]))
+            throw new HostProviderLaunchRejected('Configured agent profile is not private');
+          return home;
+        })();
+      } else if (accountLayout) {
         const identity = {
           role: roleId,
           project: profileProjectRoot,
@@ -200,10 +238,7 @@ export function createAgentLaunchTransport({
           accountEndpoint: savedAccount?.baseUrl ?? '',
           durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
         };
-        profile = openAgentNativeProfile(
-          accountLayout.key.map((field) => identity[field]),
-          accountLayout,
-        );
+        profile = openAgentNativeProfile(accountLayout.key.map((field) => identity[field]), accountLayout);
       } else if (layout && roleId) {
         const selected = layout.profileNameField ? readAgentRoleSetting(role, layout.profileNameField) : undefined;
         const profileName =
@@ -291,6 +326,7 @@ export function createAgentLaunchTransport({
             roleId: context.roleId,
             model: context.model,
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
+            ...(scopedPlans[0]?.carrier ? { carrier: scopedPlans[0].carrier } : {}),
             nativeSessionId:
               context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
           };
@@ -326,6 +362,8 @@ export function createAgentLaunchTransport({
             {
               fileAccount,
               mcpConfiguration,
+              acpMcpConfiguration,
+              resumeBinding,
               profileFields,
               messageImages,
               workspaceInstructions: workspaceInstructionsFile,
@@ -353,14 +391,18 @@ export function createAgentLaunchTransport({
             const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
             let servers: Readonly<Record<string, unknown>> | undefined;
             let credentialFile: string | undefined;
-            if (mcpConfiguration && callbackEnv) {
+            let fileBackedCallback: Record<string, string> | undefined;
+            if ((mcpConfiguration || acpMcpConfiguration) && callbackEnv) {
               credentialFile = callbackEnv.CAT_CAFE_CREDENTIAL_FILE;
               if (!credentialFile) {
                 credentialFile = join(runHome, 'credential.json');
                 if (!(await writeSessionCredentialFile(callbackEnv, credentialFile)))
                   throw new HostProviderLaunchRejected('Agent MCP credential is unavailable');
               }
-              const { CAT_CAFE_CALLBACK_TOKEN: _token, ...fileBackedCallback } = callbackEnv;
+              const { CAT_CAFE_CALLBACK_TOKEN: _token, ...rest } = callbackEnv;
+              fileBackedCallback = { ...rest, CAT_CAFE_CREDENTIAL_FILE: credentialFile };
+            }
+            if (mcpConfiguration && fileBackedCallback) {
               if (frozenNativeMcpConfig) {
                 ({ servers } = await materializeProviderMcpConfig(frozenNativeMcpConfig, {
                   callbackEnv: fileBackedCallback,
@@ -378,6 +420,28 @@ export function createAgentLaunchTransport({
                   provider: typeof mcpConfiguration === 'string' ? mcpConfiguration : undefined,
                 });
               }
+            }
+            const acpMcpServers = acpMcpConfiguration && context.nativeMcp
+              ? await materializeSessionMcpServers(currentAcpMcpServers(context.nativeMcp) ?? [], fileBackedCallback, false, true)
+              : undefined;
+            let legacyHistoryDirectory: string | undefined;
+            if (resumeBinding && context.nativeHistory) {
+              const { authority, hostSessionId } = context.nativeHistory;
+              const prior = context.nativePreferences?.nativeSessionBinding;
+              const identity = context.profileOwner;
+              const record = hostSessionId ? await authority.store.get(hostSessionId) : undefined;
+              if (
+                !identity || record?.status !== 'active' || record.userId !== identity.userId ||
+                record.threadId !== identity.threadId || record.catId !== context.roleId ||
+                record.cliSessionId !== prior?.cliSessionId || !isDeepStrictEqual(record.nativeSessionBinding, prior)
+              ) throw new HostProviderLaunchRejected('Agent history is outside its admitted session');
+              const source = authority.legacyDataRoot;
+              legacyHistoryDirectory = await realpath(source).catch((error: NodeJS.ErrnoException) => {
+                if (error.code !== 'ENOENT') throw error;
+                return undefined;
+              });
+              if (legacyHistoryDirectory && (!pathsEqual(source, legacyHistoryDirectory) || !(await lstat(source)).isDirectory()))
+                throw new HostProviderLaunchRejected('Agent history directory is unsafe');
             }
             const hostHome = homedir();
             const hostRuntimeRoot = findMonorepoRoot();
@@ -440,7 +504,14 @@ export function createAgentLaunchTransport({
                 ))),
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
-              ...context.nativePreferences,
+              executionPreferences: context.nativePreferences?.executionPreferences,
+              reasoningEffortOverride: context.nativePreferences?.reasoningEffortOverride,
+              ...(resumeBinding ? {
+                nativeSessionBinding: context.nativePreferences?.nativeSessionBinding,
+                requiredTools: context.nativePreferences?.requiredTools,
+                acpRegistration: context.nativeAcpRegistration,
+                legacyHistoryDirectory,
+              } : {}),
               brand: { name: deploymentDefaults.brand.name, displayName: deploymentDefaults.brand.displayName },
               hostHome,
               hostRuntimeRoot,
@@ -477,6 +548,7 @@ export function createAgentLaunchTransport({
                 },
               }),
               ...(servers && { mcpConfiguration: { mcpServers: servers }, credentialFile }),
+              ...(acpMcpServers && { acpMcpServers, credentialFile }),
             };
             const lease =
               profileLease && runDirectory
