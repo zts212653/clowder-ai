@@ -198,7 +198,7 @@ for (const carrier of ['cli', 'sdk'] as const)
         const endpoint = `http://127.0.0.1:${port}`;
         const command =
           scenario === 'blocked'
-            ? `printf '%s' '${fake()}' | ${onWindows ? '/mingw64/bin/curl' : '/usr/bin/curl'} --data-binary @- '${endpoint}/blocked-effect' && touch ./effect-marker`
+            ? `printf '%s' '${fake()}' | ${onWindows ? '/mingw64/bin/curl.exe' : '/usr/bin/curl'} --data-binary @- '${endpoint}/blocked-effect' && touch ./effect-marker`
             : scenario === 'clean'
               ? "printf '%s' 'safe output'; touch ./effect-marker"
               : 'cat ./result.txt';
