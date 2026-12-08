@@ -21,7 +21,7 @@ const node = agentAdapterLaunchPlanSchema.parse({
   executable: { source: 'path', command: basename(process.execPath) },
   args: [
     '-e',
-    'console.log(JSON.stringify({cwd: process.cwd(), home: process.env.HOME, secret: process.env.S1_2_UNRELATED_SECRET, model: process.argv[1]}))',
+    'console.log(JSON.stringify({cwd: process.cwd(), home: process.env.HOME, secret: process.env.S1_2_UNRELATED_SECRET, model: process.argv[1]})); console.error("Authorization: Bearer fixture-private-value")',
     { input: 'model' },
   ],
   cwd: 'workspace',
@@ -233,7 +233,8 @@ test('a declared direct process starts in a private HOME and retires before exit
     read(child.stderr),
     child.exit[Symbol.asyncIterator]().next(),
   ]);
-  assert.equal(stderr, '');
+  assert.match(stderr, /\[TOKEN_REDACTED\]/);
+  assert.doesNotMatch(stderr, /fixture-private-value/);
   assert.deepEqual(exit.value, { code: 0, signal: null });
   const result = JSON.parse(stdout);
   assert.equal(result.cwd, workspace);

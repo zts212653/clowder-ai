@@ -8,6 +8,7 @@ import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { parseShimFile } from '../../../../utils/cli-spawn-win.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
+import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import { prepareWindowsProviderHost, windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
@@ -179,7 +180,10 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       const args = frozen.args.map((arg) => (typeof arg === 'string' ? arg : home));
       if (frozen.script) args.unshift(frozen.script);
       host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
-      if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
+      if (windows) {
+        const exposesWorkspace = plan.args.some((arg) => typeof arg !== 'string' && arg.input === 'workspace');
+        await host.holdWorkingDirectory(windowsWorkingDirectory(exposesWorkspace ? frozen.workspace : cwd), signal);
+      }
       if ((await captureAgentLaunchInput(plan, scope)).fingerprint !== frozen.fingerprint)
         refuse('Agent launch input changed during preparation');
       await scope.assertCurrent();
@@ -200,7 +204,13 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         },
         { workingDirectory: cwd, inheritParentEnv: false },
       );
-      const child = launchPlatformAgentAdapterProcess(host, { command: frozen.executable, args, cwd, env });
+      const child = launchPlatformAgentAdapterProcess(
+        host,
+        { command: frozen.executable, args, cwd, env },
+        {
+          redactStderr: (line) => sanitizeCliStderr(line, { additionalHomePaths: [home] }),
+        },
+      );
       return {
         ...child,
         exit: (async function* () {

@@ -138,6 +138,7 @@ export function launchPlatformAgentAdapterProcess(
     onFailure?: (detail: { code?: string; message: string }) => void;
     enforceJobAbsent?: boolean;
     observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
+    redactStderr?: (line: string) => string;
   } = {},
 ): AgentAdapterProcess {
   const child = host.launch(plan);
@@ -147,7 +148,9 @@ export function launchPlatformAgentAdapterProcess(
   if (!stdout || !stderr || !stdin) throw new HostProviderLaunchRejected('Native provider has no stdio');
 
   const trace = options.observeStderr;
-  const forwardedStderr = options.onFailure || trace ? new PassThrough() : undefined;
+  const redact = options.redactStderr;
+  const forwardLines = trace !== undefined || redact !== undefined;
+  const forwardedStderr = options.onFailure || forwardLines ? new PassThrough() : undefined;
   let stderrTail = '';
   if (forwardedStderr) {
     const decoder = new StringDecoder();
@@ -156,7 +159,7 @@ export function launchPlatformAgentAdapterProcess(
       onLine(line) {
         trace?.onLine(line);
         if (trace && !trace.retainLine(line)) return;
-        if (trace) forwardedStderr.write(`${line}\n`);
+        if (forwardLines) forwardedStderr.write(`${redact ? redact(line) : line}\n`);
         if (options.onFailure) {
           // Sanitize each whole line before applying the retained tail limit.
           stderrTail = `${stderrTail}${sanitizeCliStderr(line)}\n`.slice(-STDERR_TAP_MAX_CHARS);
@@ -166,7 +169,7 @@ export function launchPlatformAgentAdapterProcess(
     });
     stderr.on('data', (chunk: Buffer | string) => {
       diagnostics.append(typeof chunk === 'string' ? chunk : decoder.write(chunk));
-      if (!trace) forwardedStderr.write(chunk);
+      if (!forwardLines) forwardedStderr.write(chunk);
     });
     stderr.once('end', () => {
       diagnostics.append(decoder.end());
