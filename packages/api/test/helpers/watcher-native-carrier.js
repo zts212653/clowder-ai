@@ -1,9 +1,9 @@
 import { mkdir } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../dist/config/codex-account-launch.js';
-import { createDirectJsonRpcSession } from '../../dist/infrastructure/direct-json-rpc-session.js';
 import { projectSessionEvent } from '../../dist/domains/cats/services/agents/session-contract/event-projection.js';
 import { watcherOpenPort, watcherTurnPort } from '../../dist/domains/concierge/watcher/watcher-adapter-ports.js';
+import { createDirectJsonRpcSession } from '../../dist/infrastructure/direct-json-rpc-session.js';
 import { resolveCliCommand } from '../../dist/utils/cli-resolve.js';
 import { loadBundledCodexFixture, loadCodexReadonlyFeatures } from './bundled-codex-live-fixture.mjs';
 import { bindCodexAccountConfiguration } from './codex-control-account.js';
@@ -134,11 +134,12 @@ export async function* runWatcherFixtureCarrier(prompt, options, hooks = {}) {
                 model_providers: { [provider]: providerConfig },
                 ...watcher.config,
               },
-              configureProvider: () => watcher.configureProvider({
-                config: { model_provider: provider, model_providers: { [provider]: providerConfig } },
-                account: { type: 'chatgpt' },
-                transportEnv: hooks.proxyEnv ?? {},
-              }),
+              configureProvider: () =>
+                watcher.configureProvider({
+                  config: { model_provider: provider, model_providers: { [provider]: providerConfig } },
+                  account: { type: 'chatgpt' },
+                  transportEnv: hooks.proxyEnv ?? {},
+                }),
             },
             hooks.proxyEnv ?? {},
             () => !signal.aborted,

@@ -20,6 +20,12 @@ import {
   readOrdinaryCodexScope,
 } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
 import {
+  planCodexV2LiveProcess,
+  planCodexV2WatcherProcess,
+  readCodexV2LiveScope,
+  readCodexV2WatcherScope,
+} from '../../../../../config/native-accounts/codex-restricted-app-server-profile.js';
+import {
   grantCodexLocalSessions,
   withSelectedCodexControlAccount,
 } from '../../../../../routes/local-session-readers.js';
@@ -53,8 +59,7 @@ import { createProcessNativeControls } from '../../agent-adapter/declared-native
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter, codexV2OAuthRoleRef, hasCodexAppServerBinding } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
-import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
+
 
 const memberRef = codexV2OAuthRoleRef;
 

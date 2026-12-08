@@ -74,7 +74,7 @@ async function withSyntheticProcess(run) {
             remote +
               'export const codexV2OAuthBindings = { record: async (key,id,account) => { globalThis[Symbol.for("clowder.test.watcher-managed-oauth")].push({key,id,account}); return true; } };',
           );
-        case 'agent-adapter-codex-v2-watcher-launch.js':
+        case 'codex-restricted-app-server-profile.js':
           return portSource(
             remote +
               [

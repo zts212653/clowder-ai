@@ -133,7 +133,7 @@ test(
             home: nativeHome,
             signal,
             args: ['app-server'],
-            recipe: { kind: 'live', settings: {}, effectScripts: agentNativeEffectScripts() },
+            recipe: { kind: 'live', configured: {}, inheritedServers: [], effectScripts: agentNativeEffectScripts() },
             env: {
               CODEX_HOME: nativeHome,
               CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key',
