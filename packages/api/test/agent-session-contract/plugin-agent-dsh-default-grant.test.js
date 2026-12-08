@@ -297,7 +297,13 @@ test(
     assert.equal(binding.executionAccount, undefined);
     const member = selectSessionAgentService(
       resolveMemberSessionRef(catConfig.agentProvider, undefined),
-      (selected) => new RegisteredSessionAgentService({ catId, ref: selected, registry }),
+      (selected) =>
+        new RegisteredSessionAgentService({
+          catId,
+          ref: selected,
+          registry,
+          resolveInstructions: async () => catConfig.roleDescription,
+        }),
       () => assert.fail('Saved DSH member must not start the legacy ACP implementation'),
     );
     t.after(() => member.releaseAll('fixture_cleanup'));
@@ -305,7 +311,6 @@ test(
     const options = {
       hostSessionId: 'isolated-dsh-member',
       workingDirectory: workspace,
-      systemPrompt: 'DSH_DEFAULT_ROLE',
       registeredAcpLaunch: binding.registeredAcpLaunch,
       executionPreferences: binding.executionPreferences,
       signal: t.signal,
