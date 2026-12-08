@@ -5,20 +5,23 @@ import { basename, extname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import {
+  history,
+  nativeSessionId,
+  openAgentPluginLifecycleHost,
+  ref,
+} from './fixtures/agent-plugin-lifecycle-host.mjs';
 
 const web = fileURLToPath(new URL('../../', import.meta.url));
 const publicRoot = join(web, 'public');
 const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve('vitest/package.json'))('vite');
-const pluginId = 'fixture.native-agent';
-const ref = `plugin:${pluginId}/native`;
-const label = 'Fixture native client';
-const history = 'Fixture imported session preview';
+const catId = 'codex';
 const origin = 'https://agent-plugin-lifecycle.test';
 
 test(
   'disable and uninstall remove Agent choices and history without breaking the conversation',
-  { timeout: 120_000 },
+  { timeout: 180_000 },
   async (t) => {
     const apiRequire = createRequire(new URL('../../../api/package.json', import.meta.url));
     t.after(apiRequire('tsx/esm/api').register());
@@ -57,19 +60,30 @@ test(
     const browser = await chromium.launch({ headless: true });
     try {
       for (const finalState of ['disabled', 'uninstalled']) {
-        const context = await browser.newContext();
-        try {
-          let lifecycle = 'enabled';
+        await t.test(finalState, async (scenario) => {
+          const host = await openAgentPluginLifecycleHost(scenario, catId);
+          const context = await browser.newContext();
+          scenario.after(() => context.close());
+          let retired = false;
           const errors = [];
           const retiredRequests = [];
           const notFound = [];
           await context.addInitScript(
-            ({ ref, pluginId, label }) => {
+            ({ ref }) => {
               let fixture;
+              window.addEventListener('cat-cafe:plugin-operation-changed', (event) => {
+                window.clowderChat.emit(event.type, event.detail);
+              });
               async function api(path, body) {
                 const response = await fetch(
                   path,
-                  body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) },
+                  body === undefined
+                    ? {}
+                    : {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(body),
+                      },
                 );
                 if (!response.ok) throw new Error(`${response.status} ${path}`);
                 return response.json();
@@ -81,20 +95,20 @@ test(
                   Object.assign(port.data.chat.cats[0], {
                     agentProvider: ref,
                     carrier: 'cli',
-                    clientId: 'openai',
+                    clientId: 'kimi',
                     configurationSource: 'native_tool',
                   });
                   const originalGet = port.get;
                   port.get = (path, params) =>
-                    path.startsWith('/api/local-sessions') ? api(path) : originalGet(path, params);
+                    /^\/api\/(?:local-sessions|plugin-manager)(?:\/|$)/.test(path)
+                      ? api(path)
+                      : originalGet(path, params);
                   const originalAction = port.action;
                   port.action = async (name, args) => {
-                    if (name === 'memberRuntimeModels') return api('/api/cats/runtime-models', JSON.parse(args.value));
-                    if (name === 'settingsPluginsRead') return [];
+                    if (name === 'memberRuntimeModels') return api('/api/agent-providers/models', { ref });
+                    if (name === 'settingsPluginsRead') return api('/api/plugin-manager/plugins');
                     if (name !== 'membersRead') return originalAction(name, args);
-                    const { state } = await api('/api/fixture/agent');
-                    const installed = state !== 'uninstalled';
-                    const available = state === 'enabled';
+                    const { libraries, implicitBindings } = await api('/api/agent-providers');
                     const form = chatRead('memberSettings').cats[0].form;
                     return {
                       blank: form,
@@ -102,19 +116,29 @@ test(
                       strategies: [],
                       templates: [],
                       accounts: [],
-                      clients: [{ id: 'openai', label: 'CLI', carriers: [['cli', 'CLI']], accounts: [] }],
-                      libraries: installed ? [{ pluginId, clients: [{ ref, available }] }] : [],
-                      runtimes: available
-                        ? [{ id: ref, label, clientId: 'openai', installed: true, memberCarriers: ['cli'], form }]
-                        : [],
-                      implicitBindings: [],
+                      clients: [{ id: 'kimi', label: 'Kimi', carriers: [['cli', 'CLI']], accounts: [] }],
+                      libraries,
+                      runtimes: libraries.flatMap(({ clients }) =>
+                        clients
+                          .filter((entry) => entry.available)
+                          .map((entry) => ({
+                            id: entry.ref,
+                            label: entry.name,
+                            clientId: entry.clientId,
+                            installed: true,
+                            memberCarriers: entry.carriers,
+                            isFirstParty: entry.isFirstParty,
+                            form,
+                          })),
+                      ),
+                      implicitBindings,
                       dshMembers: [],
                     };
                   };
                 },
               });
             },
-            { ref, pluginId, label },
+            { ref },
           );
           await context.route('**/*', async (route) => {
             const request = route.request();
@@ -128,16 +152,18 @@ test(
               return route.fulfill({
                 path: join(publicRoot, 'pdl/themes/default/assets', basename(decodeURIComponent(pathname))),
               });
-            if (pathname === '/api/fixture/agent') return route.fulfill({ json: { state: lifecycle } });
-            if (pathname === '/api/local-sessions')
-              return route.fulfill({ json: { catIds: lifecycle === 'enabled' ? ['codex'] : [] } });
-            if (pathname === '/api/cats/runtime-models' || pathname.startsWith('/api/local-sessions/codex')) {
-              if (lifecycle !== 'enabled') {
+            if (/^\/api\/(?:agent-providers|local-sessions|plugin-manager)(?:\/|$)/.test(pathname)) {
+              if (
+                retired &&
+                (pathname === '/api/agent-providers/models' || pathname.startsWith(`/api/local-sessions/${catId}`))
+              )
                 retiredRequests.push(pathname);
-                return route.fulfill({ status: 404, json: { error: 'Fixture adapter is unavailable' } });
-              }
-              if (pathname === '/api/cats/runtime-models') return route.fulfill({ json: { models: [] } });
-              return route.fulfill({ json: { sessions: [{ sessionId: 'fixture-session', firstPrompt: history }] } });
+              const response = await host.inject({
+                url: pathname + new URL(request.url()).search,
+                method: request.method(),
+                payload: request.postDataJSON() ?? undefined,
+              });
+              return route.fulfill({ status: response.statusCode, json: response.json() });
             }
             const path = join(publicRoot, pathname);
             if (!(await stat(path).catch(() => null))?.isFile()) return route.fulfill({ status: 404 });
@@ -149,7 +175,7 @@ test(
           const [memberPage, chatPage] = await Promise.all([context.newPage(), context.newPage()]);
           for (const page of [memberPage, chatPage]) {
             page.setDefaultTimeout(10_000);
-            page.on('pageerror', (error) => errors.push(error.message));
+            page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
             page.on('response', (response) => {
               if (response.status() === 404) notFound.push(new URL(response.url()).pathname);
             });
@@ -158,32 +184,31 @@ test(
             assert.equal(await page.evaluate('window.themeError'), undefined);
           }
           await memberPage.evaluate("go('member-codex')");
-          await memberPage.waitForFunction('VM.member()?.form?.hasPluginRuntimes === true');
-          await memberPage.getByText(ref, { exact: true }).waitFor();
+          await memberPage.waitForFunction('VM.member()?.form?.preferences?.catalogRead === true');
           await chatPage.evaluate("go('home')");
           await chatPage.locator('[data-act="modal"][data-v="import"]').click();
           await chatPage.getByText(history, { exact: true }).waitFor();
 
-          lifecycle = finalState;
+          const changed = await host.change(finalState);
+          retired = true;
           for (const page of [memberPage, chatPage])
             await page.evaluate(
-              (pluginId) => window.clowderChat.emit('cat-cafe:plugin-operation-changed', { pluginId }),
-              pluginId,
+              (detail) => window.dispatchEvent(new CustomEvent('cat-cafe:plugin-operation-changed', { detail })),
+              changed,
             );
-          await memberPage.getByText(ref, { exact: true }).waitFor({ state: 'hidden' });
+          await memberPage.waitForFunction('VM.member()?.form?.preferences?.catalogRead === false');
+          await memberPage.locator('#f-runtime').waitFor({ state: 'hidden' });
           await memberPage.locator('[data-view="page.member"]').waitFor();
           assert.equal(await memberPage.evaluate('VM.member().form.runtimeChoice'), ref);
           await chatPage.getByText(history, { exact: true }).waitFor({ state: 'hidden' });
-          await chatPage.evaluate("A.cafeImVerify({ v: 'fixture-session' })");
+          await chatPage.evaluate((id) => A.cafeImVerify({ v: id }), nativeSessionId);
           await chatPage.evaluate("CS.modal = null; go('chat-pdl-test'); render(true)");
           await chatPage.locator('#chat-input').waitFor();
           await chatPage.locator('#stream').getByText('消息已接入', { exact: true }).waitFor();
           assert.deepEqual(errors, [], finalState);
           assert.deepEqual(retiredRequests, [], finalState);
           assert.deepEqual(notFound, [], finalState);
-        } finally {
-          await context.close();
-        }
+        });
       }
     } finally {
       await browser.close();

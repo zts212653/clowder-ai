@@ -30,6 +30,7 @@ export async function openBundledAgentRuntime({
   projectRoot,
   pluginIds,
   signal = new AbortController().signal,
+  pluginOperationChanged,
   grantAgentAdapterNativeRuntime,
   resolveAgentAdapterV2Transport,
 }) {
@@ -53,6 +54,7 @@ export async function openBundledAgentRuntime({
       runtime,
       catalogProvider: catalog,
       catalogManifests: OFFICIAL_BUNDLED_MANIFESTS,
+      pluginOperationChanged,
     });
     const prepared = await prepareHostInitialPlugins({
       hostListening: Promise.resolve(),
