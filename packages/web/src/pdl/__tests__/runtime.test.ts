@@ -52,7 +52,11 @@ function declaredMenu(w: any, action: string, scope = '') {
   return w.eval('S.menu.items');
 }
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
-vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
+vi.mock('@/utils/api-client', () => ({
+  apiFetch: vi.fn(),
+  readApiSessionCapability: vi.fn(async () => undefined),
+  API_URL: 'https://api.test',
+}));
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
   themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];

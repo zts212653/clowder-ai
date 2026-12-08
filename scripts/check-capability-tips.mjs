@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
@@ -384,11 +384,19 @@ function parseArgs(argv) {
 
 function main() {
   const { repoRoot, changedFiles } = parseArgs(process.argv.slice(2));
-  const baseRef = process.env.CAT_CAFE_GATE_BASE_SHA?.trim() || undefined;
-  if (baseRef && !/^[a-f0-9]{40}$/.test(baseRef)) {
-    console.error('FAIL check-capability-tips: CAT_CAFE_GATE_BASE_SHA must be one exact Git SHA');
-    process.exitCode = 1;
-    return;
+  const baseRevision = process.env.CAT_CAFE_GATE_BASE_SHA?.trim();
+  let baseRef;
+  if (baseRevision) {
+    const resolved = spawnSync('git', ['rev-parse', '--verify', '--end-of-options', `${baseRevision}^{commit}`], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    });
+    if (resolved.status !== 0) {
+      console.error(`FAIL check-capability-tips: CAT_CAFE_GATE_BASE_SHA does not resolve to a commit: ${baseRevision}`);
+      process.exitCode = 1;
+      return;
+    }
+    baseRef = resolved.stdout.trim();
   }
   const result = checkCapabilityTipsForRepo(repoRoot, { changedFiles, baseRef });
   if (result.warnings?.length > 0) {

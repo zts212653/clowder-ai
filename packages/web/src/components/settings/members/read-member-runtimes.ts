@@ -1,8 +1,10 @@
-import { apiFetch } from '@/utils/api-client';
+import { apiFetch, readApiSessionCapability } from '@/utils/api-client';
 import type { RuntimeChoice } from './member-runtime-draft';
 
-export async function readMemberRuntimes(agentAccessDetectionAvailable?: boolean): Promise<RuntimeChoice[]> {
-  if (agentAccessDetectionAvailable !== false) {
+export async function readMemberRuntimes(): Promise<RuntimeChoice[]> {
+  // Keep this fallback until the minimum supported Host declares discovery in /api/session and legacy upgrade tests pass.
+  // #2286 tracks removal before the first Host Stage 2 plugin migration merges.
+  if ((await readApiSessionCapability('memberRuntimeDiscovery')) !== 'native') {
     const detection = await apiFetch('/api/agent-access/v1/detect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -13,7 +15,6 @@ export async function readMemberRuntimes(agentAccessDetectionAvailable?: boolean
       if (result.readiness.state !== 'ready') throw Error('dsh_setup_custom_startup');
       return result.candidates;
     }
-    // An older Host can omit the route status. Preserve its fallback for a missing route.
     if (detection.status !== 404) throw Error('dsh_setup_custom_startup');
   }
   const native = await apiFetch('/api/cats/native-runtimes');

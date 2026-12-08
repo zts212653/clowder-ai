@@ -37,7 +37,7 @@ export const TASK_SUBJECT_ALREADY_EXISTS = 'TASK_SUBJECT_ALREADY_EXISTS' as cons
 export const TASK_SUBJECT_NAMESPACE_RESERVED = 'TASK_SUBJECT_NAMESPACE_RESERVED' as const;
 export const TASK_SUBJECT_SNAPSHOT_CONFLICT = 'TASK_SUBJECT_SNAPSHOT_CONFLICT' as const;
 
-/** The cutover excludes typed custody, tracking and namespaced producers such as F266. */
+/** The cutover excludes typed custody, tracking, and namespaced producers. */
 export function isOrdinaryImplementTask(task: {
   readonly kind?: TaskItem['kind'];
   readonly subjectKey?: string | null;

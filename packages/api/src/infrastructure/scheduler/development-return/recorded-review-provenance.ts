@@ -1,3 +1,6 @@
+// Temporary read-only bridge for existing Development Return review receipts (slimming white paper §4.2 #3, #2286).
+// Remove this reader once every in-flight reviewed return is terminal or has verified provenance in the new owner.
+// Complete the cutover before the first Host Stage 2 plugin migration PR merges. Retain the historical records.
 import { createHash } from 'node:crypto';
 import { exactAssetVersionRefV1Schema, ownerTruthRefV1Schema, reviewSubjectRefSchema } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
@@ -68,35 +71,10 @@ const useRecorded = z
   })
   .strict();
 
-const historicalReviewReceiptEvent = z
-  .discriminatedUnion('type', [useReserved, useDispatchBound, useRecorded])
-  .superRefine((event, context) => {
-    if (event.type === 'use_dispatch_bound') {
-      const hasVersion = event.deliveredAssetVersionRef !== undefined;
-      const hasPackage = event.deliveredPackageRevision !== undefined;
-      if (hasVersion !== hasPackage || (event.deliveryStatus === 'attested' && !hasVersion)) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          message:
-            'attested delivery requires exact asset/package revisions; optional unconfirmed delivery refs move together',
-        });
-      }
-      return;
-    }
-    if (event.type === 'use_recorded') {
-      const validDismissal = event.use === 'dismissed' && event.dismissalReason && !event.reviewMessageId;
-      const validReview = event.use !== 'dismissed' && event.reviewMessageId && !event.dismissalReason;
-      if (validDismissal || validReview) return;
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'dismissed use requires only dismissalReason; applied/unconfirmed use requires only reviewMessageId',
-      });
-    }
-  });
+// Keep the original event fields and normalization for already persisted provenance digests.
+const historicalReviewReceiptEvent = z.discriminatedUnion('type', [useReserved, useDispatchBound, useRecorded]);
 
 type RequestReviewUseReservationEvent = z.infer<typeof useReserved>;
-
-const receiptEventTypes = new Set(['use_reserved', 'use_dispatch_bound', 'use_recorded']);
 
 export interface RecordedReviewQuery {
   userId: string;
@@ -154,26 +132,33 @@ export async function readRecordedRequestReview(
   // Only review reservation, binding and terminal receipt events are decoded here.
   const rows = await redis.lrange('capability-evolution:f100:request-review-owner:events', 0, -1);
   const events = rows.flatMap((row) => {
-    const event: unknown = JSON.parse(row);
-    return event &&
-      typeof event === 'object' &&
-      'type' in event &&
-      typeof event.type === 'string' &&
-      receiptEventTypes.has(event.type)
-      ? [historicalReviewReceiptEvent.parse(event)]
-      : [];
+    let event: unknown;
+    try {
+      event = JSON.parse(row);
+    } catch {
+      return [];
+    }
+    const receipt = historicalReviewReceiptEvent.safeParse(event);
+    return receipt.success ? [receipt.data] : [];
   });
   for (const recorded of events) {
-    if (recorded.type !== 'use_recorded' || recorded.use === 'dismissed' || recorded.reviewMessageId !== review.id)
+    if (
+      recorded.type !== 'use_recorded' ||
+      recorded.use === 'dismissed' ||
+      recorded.dismissalReason !== undefined ||
+      recorded.reviewMessageId !== review.id
+    )
       continue;
     const reservation = events.find(
       (event): event is RequestReviewUseReservationEvent =>
         event.type === 'use_reserved' && event.reservationId === recorded.reservationId,
     );
-    const binding = events.find(
-      (event): event is z.infer<typeof useDispatchBound> =>
-        event.type === 'use_dispatch_bound' && event.reservationId === recorded.reservationId,
-    );
+    const binding = events.find((event): event is z.infer<typeof useDispatchBound> => {
+      if (event.type !== 'use_dispatch_bound' || event.reservationId !== recorded.reservationId) return false;
+      const hasAssetVersion = event.deliveredAssetVersionRef !== undefined;
+      const hasPackageRevision = event.deliveredPackageRevision !== undefined;
+      return hasAssetVersion === hasPackageRevision && (event.deliveryStatus !== 'attested' || hasAssetVersion);
+    });
     if (
       !reservation ||
       !binding ||
@@ -194,10 +179,10 @@ export async function readRecordedRequestReview(
       !original(request, query) ||
       request.catId !== query.authorCatId ||
       invocation(request) !== reservation.invocationId ||
-      ![...request.mentions, ...(request.extra?.targetCats ?? [])].includes(reservation.reviewerCatId)
+      ![...request.mentions, ...(request.extra?.targetCats ?? [])].includes(reservation.reviewerCatId) ||
+      !matchesRequestPacket(request, reservation)
     )
       continue;
-    if (!matchesRequestPacket(request, reservation)) continue;
     const order = [
       Date.parse(reservation.occurredAt),
       request.timestamp,

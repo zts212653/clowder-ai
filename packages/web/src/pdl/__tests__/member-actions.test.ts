@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initialState, type StrategyFormState } from '@/components/hub-cat-editor.model';
 import { refreshCatsNow, saveCatOrder } from '@/hooks/useCatData';
 import { primeCoCreatorConfigCache } from '@/hooks/useCoCreatorConfig';
-import { apiFetch } from '@/utils/api-client';
+import { apiFetch, readApiSessionCapability } from '@/utils/api-client';
 import {
   createNativeMember,
   type MemberSaveUpdate,
@@ -22,7 +22,11 @@ import {
 } from '../member-actions';
 import { fixtureData } from './chat-fixture';
 
-vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
+vi.mock('@/utils/api-client', () => ({
+  apiFetch: vi.fn(),
+  readApiSessionCapability: vi.fn(),
+  API_URL: 'https://api.test',
+}));
 vi.mock('@/utils/member-save-trace', () => ({
   beginMemberSave: () => ({
     phase: (_name: string, operation: () => Promise<unknown>) => operation(),
@@ -79,6 +83,7 @@ beforeEach(() => {
   sessionStorage.clear();
   writes = [];
   rejectWrite = false;
+  vi.mocked(readApiSessionCapability).mockResolvedValue('native');
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     const url = String(path);
     if (url === '/api/agent-access/v1/detect') return new Response(null, { status: 404 });
@@ -140,6 +145,7 @@ it('removes a member through its actual DELETE owner and refreshes cats only aft
 it('projects actual strategy capability and native launch choices without turning unknown login into configured', async () => {
   const adapter = 'plugin:official.agent-dsh/dsh';
   const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(readApiSessionCapability).mockResolvedValue(undefined);
   vi.mocked(apiFetch).mockImplementation(async (path, init) => {
     if (path === '/api/config/session-strategy')
       return Response.json({
@@ -154,7 +160,6 @@ it('projects actual strategy capability and native launch choices without turnin
           },
         ],
       });
-    if (path === '/api/agent-providers') return Response.json({ libraries: [], agentAccessDetectionAvailable: true });
     if (path === '/api/agent-access/v1/detect')
       return Response.json({
         readiness: { state: 'ready' },
@@ -202,20 +207,36 @@ it('projects actual strategy capability and native launch choices without turnin
   });
 });
 
-it('reads native runtimes directly when the Host advertises that aggregate detection is absent', async () => {
+it('starts native discovery while the library catalog is pending and never probes the old route', async () => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
-  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
-    if (path === '/api/agent-providers') return Response.json({ libraries: [], agentAccessDetectionAvailable: false });
-    return base(path, init);
-  });
+  const libraries = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch).mockImplementation((path, init) =>
+    path === '/api/agent-providers' ? libraries.promise : base(path, init),
+  );
+  const settings = readMemberSettings();
+  try {
+    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/cats/native-runtimes'));
+    expect(readApiSessionCapability).toHaveBeenCalledWith('memberRuntimeDiscovery');
+    expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).not.toContain('/api/agent-access/v1/detect');
+  } finally {
+    libraries.resolve(Response.json({ libraries: [] }));
+  }
+  expect(await settings).toMatchObject({ accounts: profiles, templates: [template] });
+});
+
+it('falls back to native discovery for an old Host only after its aggregate route returns 404', async () => {
+  vi.mocked(readApiSessionCapability).mockResolvedValue(undefined);
   expect(await readMemberSettings()).toMatchObject({ accounts: profiles, templates: [template] });
   const paths = vi.mocked(apiFetch).mock.calls.map(([path]) => path);
-  expect(paths).toContain('/api/cats/native-runtimes');
-  expect(paths).not.toContain('/api/agent-access/v1/detect');
+  expect(paths.filter((path) => /native-runtimes|agent-access/.test(path))).toEqual([
+    '/api/agent-access/v1/detect',
+    '/api/cats/native-runtimes',
+  ]);
 });
 
 it('keeps the member settings readable without borrowing a native source when Agent Access is unavailable', async () => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(readApiSessionCapability).mockResolvedValue(undefined);
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>
     path === '/api/agent-access/v1/detect' ? new Response(null, { status: 503 }) : base(path, init),
   );

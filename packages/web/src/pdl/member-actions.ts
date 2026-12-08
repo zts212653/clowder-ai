@@ -170,18 +170,13 @@ export async function readVoiceChoices() {
 }
 
 export async function readMemberSettings() {
-  const agentProviders = request<{ libraries: AgentClientLibrary[]; agentAccessDetectionAvailable?: boolean }>(
-    '/api/agent-providers',
-  );
   const [accounts, templates, snapshot, strategies, discovered, libraries, l0] = await Promise.all([
     request<AccountsResponse>('/api/accounts'),
     request<{ templates: TemplateCard[] }>('/api/cat-templates'),
     request<{ config: ConfigData }>('/api/config'),
     request<{ cats: CatStrategyEntry[] }>('/api/config/session-strategy'),
-    agentProviders
-      .then(({ agentAccessDetectionAvailable }) => readMemberRuntimes(agentAccessDetectionAvailable))
-      .catch(() => []),
-    agentProviders,
+    readMemberRuntimes().catch(() => []),
+    request<{ libraries: AgentClientLibrary[] }>('/api/agent-providers'),
     // The fixed-prompt (L0) estimate may be unavailable (503): the page then shows no estimate.
     request<{ referenceTokens: number; members: { catId: string; tokens: number }[] }>('/api/cats/l0-budget').catch(
       () => null,

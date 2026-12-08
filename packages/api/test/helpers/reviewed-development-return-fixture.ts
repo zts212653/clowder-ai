@@ -41,13 +41,13 @@ export async function reviewedExecution(
       consumerRef: receiptRef,
     },
   ];
-  const ledger = { read: async () => rows };
+  const ledger = { read: async () => rows, rawRows: [] as string[] };
   f.service.deps.readReviewProvenance = (query) =>
     readRecordedRequestReview(
       {
         async lrange(key, start, stop) {
           assert.deepEqual([key, start, stop], ['capability-evolution:f100:request-review-owner:events', 0, -1]);
-          return (await ledger.read()).map((row) => JSON.stringify(row));
+          return [...ledger.rawRows, ...(await ledger.read()).map((row) => JSON.stringify(row))];
         },
       },
       f.messages,
