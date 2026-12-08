@@ -1578,15 +1578,15 @@
     {
       "packageName": "@clowder-ai/agent-dsh",
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.9",
-      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.9.tgz",
-      "sha256": "80d440bd504161117b14df5387d574920261ff6324500a7bfcc4545322c09c70",
-      "sri": "sha512-xs5HMtFpSJT3GBiKVn+KsOyws88AsKfPm9tgaiSO/So50xkw9TLq0D+3LAgPhsw73AcWvvkzdGMZ7Oy6YtizRA==",
-      "contentSri": "sha512-OCeWSjdlTzQQuKx6A86Sn5kD2zOkDM9pH7MtkY4cEN9JNet+v7+EAzGm1lwzNine3Y4LF43DdHf0KpL/P8u6zg==",
-      "size": 85147,
+      "version": "0.2.0-alpha.10",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.10.tgz",
+      "sha256": "ba971620e91a65842f8742e49dc5898ebc4ccbfc099c8fbba2f0e8e0589e4365",
+      "sri": "sha512-bCjMF2XLTmHUGUc5rmEAqSnwzkvICxS0p9jrXbv9GhKfqm2DqjogkHpuYOtufXp3yWQKEOuz6HoPRJV1+duLOA==",
+      "contentSri": "sha512-+6RUvoDhOWh1b7Dxsdl05GTBGqf/91bVAygF6DOnGNYskB4kxBPoRMRErDHAUbC6iiNDA34nWBQzszJQ8mhE+Q==",
+      "size": 83093,
       "manifest": {
         "pluginId": "official.agent-dsh",
-        "version": "0.2.0-alpha.9",
+        "version": "0.2.0-alpha.10",
         "contractVersion": "0.4.0-candidate.2",
         "name": "DeepSeek Harness",
         "icon": {
@@ -1844,15 +1844,15 @@
     {
       "packageName": "@clowder-ai/agent-kimi",
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.9",
-      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.9.tgz",
-      "sha256": "c10ff41c4c2fc5ce60daee0efb4360ac8d4de9d315ce504b65e956aeaf06a5ad",
-      "sri": "sha512-5jaIEqbWkN9YMx9tj00PLuzC5r9DhosODfT2fVVCWZtxJVxSEPHQ70DPjNqAOFRkRRAfJehMsgR5Z4VR7BrYfw==",
-      "contentSri": "sha512-PiToEx+D7Z6Ind7FH/CjPmNlB4b2WoyXaFt7WEaGK+l+5oIxm5q+aCOihdQ13K5tWKJbiZckPtQ25KsKoJkKcQ==",
-      "size": 218491,
+      "version": "0.2.0-alpha.10",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.10.tgz",
+      "sha256": "a0fe39bb42b9a44dad35d06520b7ff123f62ccfcf469f6affd5f46e697725dab",
+      "sri": "sha512-keMPLxTW5EQKIiO1S7IPUnfOUiAIZDmXp/gfUZb1mkUTVMroMEvuo6oC1LTHuWY9JpQ5/4TTcGxZbfhrjUeJEw==",
+      "contentSri": "sha512-d6E6zr5ifHsLH9NgoiBpMTI1nq9SgekzTcnW/zK+Ehh+tj1Cs9E4BSHHWV2K1zSRanTGts/Z6DRVpim6kw1Mnw==",
+      "size": 219707,
       "manifest": {
         "pluginId": "official.agent-kimi",
-        "version": "0.2.0-alpha.9",
+        "version": "0.2.0-alpha.10",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Kimi Code",
         "icon": {
@@ -2390,6 +2390,7 @@
               "fork"
             ],
             "capabilities": {
+              "staleIdentityRequiresHistory": true,
               "mcp": {
                 "schemaDelivery": "native-deferred"
               }
