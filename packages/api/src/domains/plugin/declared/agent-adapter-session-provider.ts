@@ -173,11 +173,7 @@ export type AgentAdapterV2HostContext = Pick<
   nativeMcp?: Pick<
     HostOptions,
     'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'
-  > & {
-    workspaceLayers?: readonly { path: string; cwd: string }[];
-    workspaceEnabled?: boolean;
-    protectedConfigDirectory?: string;
-  };
+  > & {};
   nativePreferences?: Pick<
     HostOptions,
     'executionPreferences' | 'reasoningEffortOverride' | 'requiredTools' | 'nativeSessionBinding'
@@ -679,13 +675,7 @@ export function createAgentAdapterSessionProvider(
                 instructions: effectiveInstructions,
                 nativeMcp: {
                   callbackEnv: hostOptions?.callbackEnv,
-                  frozenNativeMcpConfig:
-                    hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
-                  workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
-                  protectedConfigDirectory: hostOptions?.frozenKimiMcpConfig?.nativeDirectory,
-                  workspaceEnabled: hostOptions?.frozenKimiMcpConfig
-                    ? !!hostOptions.frozenKimiMcpConfig.mcpConfig
-                    : undefined,
+                  frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
                   frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
                   frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
                 },
@@ -1006,13 +996,7 @@ export function createAgentAdapterSessionProvider(
               instructions: binding.scope.instructions,
               nativeMcp: {
                 callbackEnv: hostOptions?.callbackEnv,
-                frozenNativeMcpConfig:
-                  hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
-                workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
-                protectedConfigDirectory: hostOptions?.frozenKimiMcpConfig?.nativeDirectory,
-                workspaceEnabled: hostOptions?.frozenKimiMcpConfig
-                  ? !!hostOptions.frozenKimiMcpConfig.mcpConfig
-                  : undefined,
+                frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
                 frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
                 frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
               },

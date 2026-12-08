@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
-import { prepareKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import { prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
 import { nativeLoaders, nativeSchemas } from './helpers/kimi-native-contract.js';
 import { kimiNativeFixture, managedCapability } from './helpers/kimi-native-fixture.js';
@@ -37,7 +37,7 @@ for (const injectionDisabled of [false, true]) {
     }
     member.mcpSupport = false;
     const lease = injectionDisabled
-      ? await prepareKimiMcpConfig({
+      ? await prepareKimiMcpFixture({
           workingDirectory: f.cwd,
           mcpServerPath: '',
           callbackEnv: { CAT_CAFE_CAT_ID: 'kimi', KIMI_CODE_HOME: f.native },
@@ -274,7 +274,7 @@ test('Kimi native parsers accept private shared HTTP headers for the five manage
     ),
   });
   const mcpServerPath = new URL('../../mcp-server/dist/index.js', import.meta.url).pathname;
-  const lease = await prepareKimiMcpConfig({
+  const lease = await prepareKimiMcpFixture({
     workingDirectory: f.cwd,
     mcpServerPath,
     callbackEnv: {

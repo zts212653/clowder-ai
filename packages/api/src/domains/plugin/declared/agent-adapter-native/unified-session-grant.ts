@@ -1,4 +1,4 @@
-import { catRegistry, createCatId } from '@cat-cafe/shared';
+import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterNativeRuntime, AgentAdapterOperation } from '@clowder-ai/agent-contract';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
@@ -15,7 +15,6 @@ import {
   type AgentAdapterSessionScope,
   createAgentAdapterSessionProvider,
 } from '../agent-adapter-session-provider.js';
-import { kimiNativeMemberPreparation } from '../../../cats/services/agents/session-contract/kimi-member-preparation.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 
@@ -92,11 +91,6 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     restoreHistoryOnIdentityChange: true,
     requiresReopenForExecutionPreferences(previous, next) {
       return previous?.carrier !== next?.carrier;
-    },
-    captureOptions(catId, input) {
-      return catRegistry.tryGet(catId)?.config.carrier === 'cli'
-        ? kimiNativeMemberPreparation(createCatId(catId)).nativePreparation.captureInvocationOptions(input)
-        : freezeAcpInvocationOptions(catId, input);
     },
   },
   opencode: { captureOptions: freezeAcpInvocationOptions },

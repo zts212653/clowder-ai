@@ -66,13 +66,19 @@ test('a qualified Kimi member follows CLI defaults and collects ACP tools after 
     ref,
     pluginInstanceId: 'kimi-fixture-approved',
     lifetime: activation.signal,
+    packageRoot: root,
   });
-  const service = new RegisteredSessionAgentService({ catId, ref, registry, ...kimiNativeMemberPreparation(catId) });
+  const service = new RegisteredSessionAgentService({
+    catId,
+    ref,
+    registry,
+    ...kimiNativeMemberPreparation(catId),
+  });
   const callbackEnv = { KIMI_CODE_HOME: nativeHome, CAT_CAFE_CAT_ID: catId };
   const input = { accountEnv: callbackEnv, workingDirectory: cwd, mcpSupport: false };
   const captured = await service.forInvocation().captureInvocationOptions(input);
-  assert.ok(captured.frozenKimiMcpConfig, 'CLI must keep frozen native MCP and home preparation');
-  assert.equal(await realpath(captured.frozenKimiMcpConfig.nativeDirectory), await realpath(nativeHome));
+  assert.ok(captured.frozenNativeMcpConfig, 'CLI must keep frozen native MCP and home preparation');
+  assert.equal(await realpath(captured.frozenNativeMcpConfig.workspace.nativeDirectory), await realpath(nativeHome));
   assert.equal(captured.frozenAcpMcpServers, undefined);
 
   catRegistry.reset();
@@ -80,5 +86,5 @@ test('a qualified Kimi member follows CLI defaults and collects ACP tools after 
   const acp = await service.forInvocation().captureInvocationOptions(input);
   assert.deepEqual(acp.frozenAcpMcpServers, []);
   assert.deepEqual(acp.frozenAcpMcpCurrentness, []);
-  assert.equal(acp.frozenKimiMcpConfig, undefined);
+  assert.equal(acp.frozenNativeMcpConfig, undefined);
 });

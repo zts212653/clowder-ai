@@ -18,7 +18,7 @@ import {
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../dist/config/capabilities/capability-orchestrator.js';
-import { prepareKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import { prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { LimbRegistry } from '../dist/domains/limb/LimbRegistry.js';
@@ -396,7 +396,7 @@ for (const phase of ['package replacement', 'restart recovery']) {
       ).CLOWDER_PLUGIN_ACTION_TOKEN;
       assert.ok(currentToken);
       assert.ok(upstream.env.CLOWDER_PLUGIN_ACTION_TOKEN === currentToken);
-      const lease = await prepareKimiMcpConfig({
+      const lease = await prepareKimiMcpFixture({
         workingDirectory: consumer,
         mcpServerPath: join(projectRoot, 'packages/mcp-server/dist/index.js'),
         callbackEnv: { CAT_CAFE_CAT_ID: 'codex' },

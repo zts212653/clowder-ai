@@ -7,7 +7,6 @@ import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import { readKimiNativeAccount } from '../../src/config/native-accounts/kimi-account.js';
 import { inspectKimiNativeLaunch } from '../../src/config/native-accounts/kimi-installation.js';
 import { freezeExecutionAccountBinding } from '../../src/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { ensureKimiSecretHooks } from '../../src/domains/cats/services/agents/providers/kimi-secret-hooks.js';
 import { SessionImplementationRegistry } from '../../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { kimiScopedAcpMemberPreparation } from '../../src/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { RegisteredSessionAgentService } from '../../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
@@ -65,7 +64,16 @@ async function fixture(t: TestContext, scoped = true) {
     configPath,
     'default_model = "kimi-code/k3.1-pro"\n[providers."managed:kimi-code"]\ntype = "kimi"\n[providers."managed:kimi-code".oauth]\nstorage = "file"\nkey = "oauth/kimi-code"\n[models."kimi-code/k3.1-pro"]\nprovider = "managed:kimi-code"\nmodel = "k3.1-pro"\n',
   );
-  await ensureKimiSecretHooks({ KIMI_CODE_HOME: home });
+  const configWithHooks = [
+    readFileSync(configPath, 'utf8'),
+    '[[hooks]]',
+    'event = "PreToolUse"',
+    'matcher = "Shell"',
+    'command = "node /fixture/dist/runtime/scripts/secret-kimi-hook.mjs"',
+    'timeout = 30',
+    '',
+  ].join('\n');
+  writeFileSync(configPath, configWithHooks);
   const native = inspectKimiNativeLaunch({
     command,
     args,

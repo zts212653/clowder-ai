@@ -18,7 +18,7 @@ import {
   codexConfigObjectFromArgs,
   codexMcpThreadConfigFromSources,
 } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
-import { resolveKimiMcpSurface } from '../dist/domains/cats/services/agents/providers/kimi-mcp-surface.js';
+import { resolveKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 
 const PLAYWRIGHT = {
@@ -67,7 +67,7 @@ test('Claude/AGY and Kimi resolve playwright to the shared route under the share
   assert.equal(claude.playwright.headers['x-invocation-id'], 'inv-1');
   const nativeDirectory = mkdtempSync(join(tmpdir(), 'f333-kimi-native-'));
   t.after(() => rmSync(nativeDirectory, { recursive: true, force: true }));
-  const kimi = await resolveKimiMcpSurface({
+  const kimi = await resolveKimiMcpFixture({
     workingDirectory: project,
     mcpServerPath,
     callbackEnv: shared,

@@ -6,8 +6,6 @@ import {
 } from '../../../../../config/native-accounts/kimi-installation.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
-import { captureKimiMcpConfig } from '../providers/kimi-mcp-config.js';
-import { assertKimiMemberAccount } from '../providers/kimi-scoped-native.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
 
 const isKimiNativeL0ChannelAvailable = () => resolveCliCommand('kimi') !== null;
@@ -17,16 +15,9 @@ export function kimiNativeMemberPreparation(catId: CatId) {
     injectsL0Natively: isKimiNativeL0ChannelAvailable,
     supportsToolExecutionPolicy: (policy) =>
       policy.mode === 'plugin_native' && Boolean(policy.memberSession) && isKimiNativeL0ChannelAvailable(),
-    assertScopedMemberAccount: assertKimiMemberAccount,
-    async captureInvocationOptions(input) {
-      return {
-        frozenKimiMcpConfig: await captureKimiMcpConfig({
-          callbackEnv: { CAT_CAFE_CAT_ID: catId, ...input.accountEnv },
-          workingDirectory: input.workingDirectory,
-          mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH,
-          mcpSupport: input.mcpSupport,
-        }),
-      };
+    assertScopedMemberAccount(account) {
+      if (!account) throw new Error('kimi_scoped_account_required');
+      if (account.authType !== 'api_key') throw new Error('kimi_scoped_oauth_unavailable');
     },
     freshnessCarrierCapability: () => ({
       provider: 'kimi',
@@ -36,11 +27,7 @@ export function kimiNativeMemberPreparation(catId: CatId) {
     }),
   } satisfies Pick<
     AgentService,
-    | 'injectsL0Natively'
-    | 'captureInvocationOptions'
-    | 'freshnessCarrierCapability'
-    | 'supportsToolExecutionPolicy'
-    | 'assertScopedMemberAccount'
+    'injectsL0Natively' | 'freshnessCarrierCapability' | 'supportsToolExecutionPolicy' | 'assertScopedMemberAccount'
   >;
   return {
     nativePreparation,

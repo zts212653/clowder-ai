@@ -44,6 +44,7 @@ import {
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
 import { projectOriginalPreferences } from './agent-original-preferences.js';
 import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
+import { captureDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
 import {
   boundCatalogProbe,
   createDeclaredCatalogReader,
@@ -803,10 +804,27 @@ export function createAgentAdapterV2Access(
                 if (capture || mcpPlan?.executable.source !== 'packageNode') return capture;
                 const nativeInput = mcpPlan.executable.nativeInput;
                 if (nativeInput?.acpMcpConfiguration) return (input) => freezeAcpInvocationOptions(catId, input);
-                const provider = nativeInput?.mcpConfiguration;
-                return async ({ mcpSupport, signal, toolExecutionPolicy, workingDirectory }) => {
-                  if (mcpSupport === false || toolExecutionPolicy?.mode === 'read_only') return {};
+                const provider =
+                  typeof nativeInput?.mcpConfiguration === 'string' ? nativeInput.mcpConfiguration : undefined;
+                return async ({ accountEnv, mcpSupport, signal, toolExecutionPolicy, workingDirectory }) => {
+                  if (toolExecutionPolicy?.mode === 'read_only') return {};
                   signal?.throwIfAborted();
+                  const callbackEnv = { CAT_CAFE_CAT_ID: catId, ...accountEnv };
+                  if (nativeInput?.workspaceMcpFile && nativeInput.nativeConfiguration)
+                    return {
+                      frozenNativeMcpConfig: await captureDeclaredWorkspaceMcp(
+                        {
+                          callbackEnv,
+                          workingDirectory,
+                          mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH ?? resolveDefaultMcpServerPath(),
+                          mcpSupport,
+                          provider,
+                        },
+                        { ...nativeInput.nativeConfiguration, workspaceFile: nativeInput.workspaceMcpFile },
+                        signal,
+                      ),
+                    };
+                  if (mcpSupport === false) return {};
                   const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath();
                   if (!mcpServerPath) return {};
                   return {
@@ -814,7 +832,7 @@ export function createAgentAdapterV2Access(
                       callbackEnv: { CAT_CAFE_CAT_ID: catId },
                       workingDirectory,
                       mcpServerPath,
-                      provider: typeof provider === 'string' ? provider : undefined,
+                      provider,
                     }),
                   };
                 };

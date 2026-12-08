@@ -62,7 +62,7 @@ import {
 } from './agent-launch-gatekeeper.js';
 import { readAgentOriginalPreferences } from './agent-original-preferences.js';
 import { captureAgentSessionFileAppend } from './agent-session-file-append.js';
-import { lendAgentWorkspaceConfig, maskUnapprovedWorkspaceMcp } from './agent-workspace-config-lease.js';
+import { captureDeclaredWorkspaceMcp, stageDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
 import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 
 type Invoke = (
@@ -649,7 +649,7 @@ export function createAgentLaunchTransport({
                 !isPrivateDirectorySecure([directory]))
             )
               throw new HostProviderLaunchRejected('Agent file account directory is unsafe');
-            const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
+            const { callbackEnv } = context.nativeMcp ?? {};
             const recordCompactionCarrier =
               context.action === 'startTurn' && mode !== 'read_only' ? context.recordCompactionCarrier : undefined;
             const hook =
@@ -661,9 +661,25 @@ export function createAgentLaunchTransport({
                     productName: deploymentDefaults.brand.name,
                   }
                 : undefined;
+            const frozenNativeMcpConfig =
+              context.nativeMcp?.frozenNativeMcpConfig ??
+              (workspaceMcpFile && configuration && callbackEnv
+                ? await captureDeclaredWorkspaceMcp(
+                    {
+                      callbackEnv: { ...callbackEnv, ...context.accountEnv },
+                      workingDirectory: workspace,
+                      mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH ?? resolveDefaultMcpServerPath(),
+                      mcpSupport: role?.mcpSupport,
+                      provider: typeof mcpConfiguration === 'string' ? mcpConfiguration : undefined,
+                    },
+                    { ...configuration, workspaceFile: workspaceMcpFile },
+                    processSignal,
+                  )
+                : undefined);
             let servers: Readonly<Record<string, Record<string, unknown>>> | undefined;
             let credentialFile: string | undefined;
-            const workspaceMcpStaged = Boolean(workspaceMcpFile && context.nativeMcp?.workspaceEnabled !== false);
+            const workspaceMcp = frozenNativeMcpConfig?.workspace;
+            const workspaceMcpStaged = Boolean(workspaceMcpFile && workspaceMcp?.enabled !== false);
             let suppressedServers: Record<string, { url?: string }> | undefined;
             let fileBackedCallback: Record<string, string> | undefined;
             if (
@@ -1051,31 +1067,12 @@ export function createAgentLaunchTransport({
                 };
               }
               if (workspaceMcpFile && workspaceMcpStaged && context.action === 'startTurn') {
-                const protectedDirectory = context.nativeMcp?.protectedConfigDirectory ?? nativeConfigurationHome;
-                if (protectedDirectory && pathsEqual(dirname(join(workspace, workspaceMcpFile)), protectedDirectory))
-                  throw new HostProviderLaunchRejected(
-                    'Agent workspace configuration cannot replace the native configuration',
-                  );
-                const approved = Object.fromEntries(
-                  Object.entries(servers ?? {}).map(([name, descriptor]) => {
-                    const server = descriptor as { enabled?: boolean; deferred?: boolean };
-                    return [
-                      name,
-                      server.enabled === false || server.deferred !== undefined
-                        ? server
-                        : { ...server, deferred: true },
-                    ];
-                  }),
-                );
-                const masked = await maskUnapprovedWorkspaceMcp(
-                  approved,
-                  context.nativeMcp?.workspaceLayers ?? [],
-                  processSignal,
-                );
-                releaseWorkspace = await lendAgentWorkspaceConfig(
+                releaseWorkspace = await stageDeclaredWorkspaceMcp(
                   workspace,
                   workspaceMcpFile,
-                  JSON.stringify({ mcpServers: masked }, null, 2) + '\n',
+                  workspaceMcp,
+                  servers ?? {},
+                  processSignal,
                 );
               }
               const approval =

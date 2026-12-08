@@ -42,6 +42,12 @@ import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../../../b
 const log = createModuleLogger('provider-mcp-config');
 
 export interface ProviderMcpConfigPlan {
+  readonly workspace?: {
+    readonly enabled: boolean;
+    readonly nativeDirectory: string;
+    readonly projectRoot: string;
+    readonly layers: readonly { path: string; cwd: string }[];
+  };
   readonly servers: Record<string, Record<string, unknown>>;
   readonly suppressed?: Record<string, { url?: string }>;
   readonly source: 'capabilities.json' | 'fallback';

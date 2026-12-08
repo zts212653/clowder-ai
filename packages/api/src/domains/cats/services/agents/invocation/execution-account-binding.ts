@@ -70,7 +70,6 @@ export interface FrozenExecutionBinding {
       | 'frozenAcpMcpIssues'
       | 'frozenAcpMcpCurrentness'
       | 'frozenNativeMcpConfig'
-      | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
       | 'codexOrdinaryNativeProfile'
     >

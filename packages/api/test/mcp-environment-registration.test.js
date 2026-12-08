@@ -10,7 +10,7 @@ import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
 } from '../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
-import { resolveKimiMcpSurface } from '../dist/domains/cats/services/agents/providers/kimi-mcp-surface.js';
+import { resolveKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { probeMcpCapability } from '../dist/routes/mcp-probe.js';
 import { resolveEnvReferences } from '../dist/utils/env-references.js';
@@ -153,7 +153,7 @@ test('client config adapters expand env references before ACP session callback m
   assert.equal(sharedContract.launchEnv.CUSTOM, 'prefix:current-value');
   assert.equal(sharedContract.upstream.command, entry.mcpServer.command);
   assert.deepEqual(sharedContract.upstream.args, entry.mcpServer.args);
-  const kimi = await resolveKimiMcpSurface({
+  const kimi = await resolveKimiMcpFixture({
     workingDirectory: project,
     mcpServerPath,
     callbackEnv,

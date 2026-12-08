@@ -5,10 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { readKimiModelMetadata } from '../../../dist/utils/kimi-model-metadata.js';
-import {
-  captureKimiMcpConfig,
-  prepareKimiMcpConfig,
-} from '../../../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import { captureKimiMcpFixture, prepareKimiMcpFixture } from '../../helpers/kimi-native-fixture.js';
 import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
 import { nativeKimiLoginCommand } from '../../../dist/routes/native-kimi-login.js';
 import { resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
@@ -99,12 +96,12 @@ test('account HOME overrides callback HOME for prepared Kimi model observation a
   const callbackEnv = { CAT_CAFE_CAT_ID: 'fixture', KIMI_CODE_HOME: legacy };
   const accountEnv = { KIMI_CODE_HOME: modern };
   const merged = { ...callbackEnv, ...accountEnv };
-  const frozenKimiMcpConfig = await captureKimiMcpConfig({
+  const frozenNativeMcpConfig = await captureKimiMcpFixture({
     callbackEnv: merged,
     workingDirectory: root,
     mcpServerPath: '',
   });
-  const lease = await prepareKimiMcpConfig({ callbackEnv, workingDirectory: root, frozenKimiMcpConfig });
+  const lease = await prepareKimiMcpFixture({ callbackEnv, workingDirectory: root, frozenNativeMcpConfig });
   try {
     assert.equal(lease.env.KIMI_CODE_HOME, modern);
     assert.equal(readKimiModelMetadata(resolveKimiRuntimePaths(lease.env).configPath)?.defaultModel, 'fixture-v2');

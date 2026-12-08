@@ -9,6 +9,7 @@ import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { freezeKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { captureProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
@@ -102,6 +103,7 @@ for (const { client, change } of cases) {
             };
           },
         }),
+        ...(client === 'kimi' && { captureInvocationOptions: freezeKimiMcpFixture(catId, mcpServerPath) }),
         openSession() {
           assert.fail('invocation admission must not launch the synthetic provider');
         },
@@ -138,7 +140,7 @@ for (const { client, change } of cases) {
     else if (client === 'claude')
       assert.deepEqual(next.providerOptions.frozenNativeMcpConfig.servers.userSource.args, ['--after']);
     else {
-      const servers = next.providerOptions.frozenKimiMcpConfig.mcpConfig.servers;
+      const servers = next.providerOptions.frozenNativeMcpConfig.servers;
       if (change === 'native-home') assert.equal(servers.native_after.enabled, false);
       else assert.deepEqual(servers.userSource.args, ['--after']);
     }

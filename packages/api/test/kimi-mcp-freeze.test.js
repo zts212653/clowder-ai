@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { prepareKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import { freezeKimiMcpFixture, prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 
 for (const scenario of [
@@ -107,7 +107,10 @@ for (const scenario of [
     if (scenario === 'nested-optional-malformed') writeFileSync(join(workingDirectory, '.mcp.json'), '{malformed');
     const configuredPath = scenario === 'injection-disabled' ? '' : mcpServerPath;
     process.env.CAT_CAFE_MCP_SERVER_PATH = configuredPath;
-    const service = kimiNativeMemberPreparation(id).nativePreparation;
+    const service = {
+      ...kimiNativeMemberPreparation(id).nativePreparation,
+      captureInvocationOptions: freezeKimiMcpFixture(id, configuredPath),
+    };
     const binding = await prepareInvocationExecutionBinding(
       {
         apiUrl: 'http://127.0.0.1:13004',
@@ -121,7 +124,7 @@ for (const scenario of [
       },
     );
     if (scenario === 'prototype-native-before') {
-      const servers = binding.providerOptions.frozenKimiMcpConfig.mcpConfig.servers;
+      const servers = binding.providerOptions.frozenNativeMcpConfig.servers;
       assert.ok(Object.hasOwn(servers, '__proto__'), 'capture must preserve native denial names as own properties');
       assert.equal(servers.__proto__.enabled, false);
     }
@@ -147,7 +150,7 @@ for (const scenario of [
         }),
       );
     const prepare = () =>
-      prepareKimiMcpConfig({
+      prepareKimiMcpFixture({
         ...binding.providerOptions,
         workingDirectory,
         mcpServerPath: configuredPath,
