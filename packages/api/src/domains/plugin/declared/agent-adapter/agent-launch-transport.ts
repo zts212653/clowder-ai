@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -15,6 +15,7 @@ import type {
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
+import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { findGitBashPath } from '../../../../utils/cli-spawn-win.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
@@ -33,7 +34,7 @@ import {
 } from '../../../cats/services/agents/verified-message-image-input.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { hardenPrivateDirectory, isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
+import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { startAgentApprovalBridge } from './agent-approval-bridge.js';
 import { createAgentFilePorts, ensureAgentProfileDirectory } from './agent-file-resources.js';
 import {
@@ -223,11 +224,14 @@ export function createAgentLaunchTransport({
             if (error.code !== 'ENOENT') throw error;
             return undefined;
           });
-          const home = await ensureAgentProfileDirectory(root, name + '/' + directory);
-          if (!present) hardenPrivateDirectory(home);
-          if (!isPrivateDirectorySecure([home]))
+          await ensureAgentProfileDirectory(root, [name, ...directory.split('/').slice(0, -1)].join('/'));
+          if (!present) {
+            if (process.platform === 'win32') createWin32PrivateDirectory(candidate);
+            else await mkdir(candidate, { mode: 0o700 });
+          }
+          if (!pathsEqual(candidate, await realpath(candidate)) || !isPrivateDirectorySecure([candidate]))
             throw new HostProviderLaunchRejected('Configured agent profile is not private');
-          return home;
+          return candidate;
         })();
       } else if (accountLayout) {
         const identity = {

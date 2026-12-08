@@ -3,8 +3,7 @@ import { join } from 'node:path';
 import type { AgyProfileConfig } from '@cat-cafe/shared';
 import { materializeAgyNativeSkills } from '../../agy-native/agy-native-skills.js';
 import { isolatedOAuthEnv } from '../../agy-native/launch/agy-native-launch-env.js';
-import { resolveAgyProfile } from '../../agy-profile-manager.js';
-import type { AgyAcpConfig } from './agy-acp-session.js';
+import { resolveAgyProfileHome } from '../../../../../../../config/native-accounts/agy-profile-home.js';
 
 function directory(path: string, existingOnly = false): void {
   const previous = lstatSync(path, { throwIfNoEntry: false });
@@ -23,19 +22,12 @@ export async function prepareAgyAcpProfile(input: {
   projectRoot: string;
   profile: AgyProfileConfig;
   existingOnly?: boolean;
-}): Promise<{ antigravity: AgyAcpConfig; env: Record<string, string> }> {
+}): Promise<{ antigravity: { profile: AgyProfileConfig; profileHome: string }; env: Record<string, string> }> {
   if (input.profile.carrier !== 'acp' || input.profile.enabled !== true || input.profile.model !== input.model)
     throw new Error('AGY ACP requires an enabled matching isolated profile');
-  const base = resolveAgyProfile({
-    materializeSettings: false,
-    existingOnly: input.existingOnly,
-    catId: input.catId,
-    expectedModel: input.model,
-    workingDirectory: input.projectRoot,
-    config: input.profile,
-  });
+  const base = resolveAgyProfileHome(input.catId, input.profile, input.existingOnly);
   if (!base) throw new Error('AGY ACP profile is disabled');
-  const home = join(realpathSync(base.homePath), 'acp');
+  const home = join(realpathSync(base), 'acp');
   directory(home, input.existingOnly);
   directory(join(home, '.gemini'), input.existingOnly);
   directory(join(home, '.gemini', 'config'), input.existingOnly);

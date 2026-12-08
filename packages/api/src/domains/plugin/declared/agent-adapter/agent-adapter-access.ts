@@ -500,6 +500,11 @@ export function createAgentAdapterV2Access(
                 historyTransport = {
                   transport: (method, input, signal) => invokeModule(method, input, signal, { localSessions }),
                 };
+              } else if (plannedTransport && nativeSession) {
+                historyTransport = {
+                  transport: (method, input, signal) =>
+                    invokeModule(method, input, signal, nativeSession.grant(lifetime, method, { catId, localSession: historyScope })),
+                };
               }
               return invoke(ref, action, params, {
                 lifetime,
