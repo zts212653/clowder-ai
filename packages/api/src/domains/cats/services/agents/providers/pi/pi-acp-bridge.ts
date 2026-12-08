@@ -3,10 +3,32 @@ import { StringDecoder } from 'node:string_decoder';
 import { pathToFileURL } from 'node:url';
 import { resolveCatCafeDataRoot } from '../../../../../../utils/cli-process-ownership.js';
 import { PiAcpSession } from './pi-acp-session.js';
-import { encodePiAcpRecord, PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR } from './pi-bridge-contract.js';
+import {
+  encodePiAcpRecord,
+  PI_BRIDGE_NAME,
+  PI_SESSION_BINDING_ERROR,
+  type PiSessionBindingReason,
+  piSessionBindingData,
+} from './pi-bridge-contract.js';
 import { piErrorExcerpt } from './pi-rpc-diagnostics.js';
 import { type PiRecord, record } from './pi-rpc-process.js';
-import { type PiSessionSlot, type PiSessionStorage, PiSessionStore, piDigest } from './pi-session-store.js';
+import { PI_HISTORY_UNAVAILABLE_MARKER } from './pi-session-integrity.js';
+import {
+  PiSessionBindingChangedError,
+  PiSessionHistoryUnavailableError,
+  type PiSessionSlot,
+  type PiSessionStorage,
+  PiSessionStore,
+  piDigest,
+} from './pi-session-store.js';
+
+function piSessionBindingReason(error: unknown): PiSessionBindingReason | undefined {
+  if (error instanceof PiSessionBindingChangedError) return 'binding_drift';
+  if (error instanceof PiSessionHistoryUnavailableError) return 'history_unavailable';
+  // The persistent writer validates history in its own process, so its verdict arrives as text.
+  if (error instanceof Error && error.message.includes(PI_HISTORY_UNAVAILABLE_MARKER)) return 'history_unavailable';
+  return undefined;
+}
 
 /** A small ACP adapter around an already installed Pi. It never installs a package or logs credentials. */
 export class PiAcpBridge {
@@ -80,15 +102,21 @@ export class PiAcpBridge {
             });
       }
     } catch (error) {
-      if (request.id !== undefined)
+      if (request.id !== undefined) {
+        const reason = piSessionBindingReason(error);
         this.write({
           jsonrpc: '2.0',
           id: request.id,
           error: {
-            code: request.method === 'session/load' ? PI_SESSION_BINDING_ERROR : -32603,
+            // Only a load of an existing session can be a binding verdict. `binding_drift`
+            // and `history_unavailable` are recoverable; anything else keeps its own code so
+            // configuration faults (restricted policy, relative cwd) are never healed over.
+            code: request.method === 'session/load' && reason ? PI_SESSION_BINDING_ERROR : -32603,
             message: error instanceof Error ? piErrorExcerpt(error.message, 1500) : 'Pi bridge request failed',
+            ...(request.method === 'session/load' && reason ? { data: piSessionBindingData(reason) } : {}),
           },
         });
+      }
     }
   }
 

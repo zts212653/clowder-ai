@@ -1,12 +1,20 @@
 import type { AcpMcpServer, AcpNewSessionResult } from './types.js';
 
-/** The persisted native binding no longer matches: cwd, MCP set or liveness changed. */
+/** Whether the persisted native binding can be replaced this turn, or the fault is terminal. */
 export type AcpSessionBindingRejection = 'binding_mismatch' | 'resume_unsupported';
+/** Why the binding was refused; only meaningful for 'binding_mismatch'. */
+export type AcpSessionBindingCause = 'binding_drift' | 'history_unavailable';
 
+/**
+ * `rejection` has no default on purpose: a new throw site must state whether going fresh is
+ * safe, otherwise it silently inherits "recoverable" — the same fail-open that would make a
+ * capability gap look like drift.
+ */
 export class AcpSessionBindingError extends Error {
   constructor(
     message: string,
-    readonly rejection: AcpSessionBindingRejection = 'binding_mismatch',
+    readonly rejection: AcpSessionBindingRejection,
+    override readonly cause: AcpSessionBindingCause = 'binding_drift',
   ) {
     super(message);
     this.name = 'AcpSessionBindingError';
@@ -51,6 +59,7 @@ export class ActiveSessionCache {
       throw new AcpSessionBindingError(
         'ACP 活跃会话的工作目录、MCP 或运行状态已改变；原历史已保留。可在会话面板封存当前会话后继续。',
         'binding_mismatch',
+        'binding_drift',
       );
     }
     return entry.result;

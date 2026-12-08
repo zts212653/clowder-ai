@@ -77,3 +77,50 @@ test('actual load failure can still create and configure a replacement session',
     false,
   );
 });
+
+test('#1091 zero-event resume announces its replacement instead of swapping silently', async () => {
+  const calls = [];
+  const client = {
+    recentCapacitySignal: null,
+    onCapacity() {},
+    offCapacity() {},
+    clearRecentCapacitySignal() {},
+    cancelSession() {},
+    async loadSession(sessionId) {
+      calls.push('load');
+      return { sessionId, configOptions: effortOptions };
+    },
+    async newSession() {
+      calls.push('new');
+      return { sessionId: 'fresh-after-silence', configOptions: effortOptions };
+    },
+    async setSessionConfigOption() {
+      calls.push('config');
+      return { configOptions: [{ ...effortOptions[0], currentValue: 'low' }] };
+    },
+    async *promptStream(sessionId) {
+      calls.push(`prompt:${sessionId}`);
+      // The resumed session acknowledges the turn but produces nothing at all.
+      if (sessionId !== 'fresh-after-silence') return;
+      yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'reply' } } };
+    },
+  };
+  const service = new AcpAgentService({
+    catId: 'native-resume-test',
+    pool: { async acquire() { return { client, release() {} }; } },
+    poolKey: { projectPath: '/tmp', providerProfile: 'native' },
+    projectRoot: '/tmp',
+    providerName: 'dsh',
+    modelName: '',
+  });
+  const messages = [];
+  for await (const message of service.invoke('continue', { sessionId: 'silent-resume' })) messages.push(message);
+  const notice = messages.find((m) => m.type === 'system_info' && m.content?.includes('session_rollover_lifecycle'));
+  assert.ok(notice, 'the replacement is announced, not silent');
+  assert.equal(JSON.parse(notice.content).status, 'succeeded');
+  assert.equal(JSON.parse(notice.content).reason, 'resume_rejected');
+  assert.match(notice.semanticEvent.message, /没有产生任何输出/);
+  const init = messages.filter((m) => m.type === 'session_init').map((m) => m.sessionId);
+  assert.deepEqual(init, ['silent-resume', 'fresh-after-silence']);
+  assert.ok(messages.indexOf(notice) > messages.indexOf(messages.filter((m) => m.type === 'session_init')[1]));
+});

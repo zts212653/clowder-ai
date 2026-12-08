@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -16,8 +16,8 @@ const relay = fileURLToPath(new URL('./helpers/pi-bridge-test-relay.mjs', import
 async function fixture(run) {
   const root = mkdtempSync(join(tmpdir(), 'pi-host-recovery-'));
   const clients = [];
-  const make = () => {
-    const client = new AcpClient({ command: process.execPath, args: [relay, root], cwd: root });
+  const make = (args = [relay, root]) => {
+    const client = new AcpClient({ command: process.execPath, args, cwd: root });
     clients.push(client);
     return client;
   };
@@ -77,11 +77,15 @@ test('real ACP Host replaces a rejected Pi native binding instead of welding the
     );
     assert.equal(rollover.semanticEvent?.category, 'warning');
     assert.match(rollover.semanticEvent.message, /旧历史已保留/);
-    // The notice must precede the new id so no reader sees a dead id as current.
+    // Announce after the commit, never before it: the Host's session_init handler is what
+    // seals + rebinds, and it can throw. Pre-announcing would claim success prematurely.
+    assert.equal(JSON.parse(rollover.content).status, 'succeeded');
     assert.ok(
-      messages.indexOf(rollover) < messages.indexOf(init),
-      'rollover notice precedes the replacement session_init',
+      messages.indexOf(rollover) > messages.indexOf(init),
+      'rollover notice follows the replacement session_init (and its commit)',
     );
+    // The cause is named from the carrier's structured reason, not guessed from -32004.
+    assert.match(rollover.semanticEvent.message, /工作目录或 MCP 配置|原生历史已无法打开/);
     assert.equal(existsSync(join(root, 'seen-history.json')), true, 'the replacement prompt reaches native Pi');
   }));
 
@@ -168,6 +172,19 @@ test('a native writer without bridge state blocks recovery until the actual writ
     }
   }));
 
+test('an unclassified -32004 is never guessed into a binding drift', () =>
+  fixture(async ({ root, make }) => {
+    const client = make([relay, root, 'legacy-binding-code']);
+    await client.initialize();
+    // A bridge that predates structured reasons cannot say why it refused. Treating the
+    // bare code as drift would resurrect the fail-open the classification exists to close.
+    await assert.rejects(client.loadSession('old-native-id', root, []), (err) => {
+      assert.equal(err.name, 'AcpProtocolError');
+      assert.equal(err.code, -32004);
+      return true;
+    });
+  }));
+
 test('a changed MCP set reseals the old Pi session and next turn resumes the replacement', () =>
   fixture(async ({ root, make }) => {
     const client = make();
@@ -214,3 +231,37 @@ test('a changed MCP set reseals the old Pi session and next turn resumes the rep
     );
     assert.equal(third.find((m) => m.type === 'session_init')?.sessionId, replacementId);
   }));
+
+test('unusable Pi history is announced with its own cause, not blamed on the MCP set', () =>
+  fixture(async ({ root, make }) => {
+    const client = make();
+    await client.initialize();
+    const service = serviceFor(client, root);
+    const first = await collect(service, 'write history', { workingDirectory: root });
+    const id = first.find((m) => m.type === 'session_init')?.sessionId;
+    assert.ok(id);
+    await client.close();
+
+    // Two candidate histories: the store refuses to pick one, and says so. The Host must
+    // still not weld the thread, but the notice may not claim the binding drifted.
+    const slot = new PiSessionStore({ root, scope: 'd'.repeat(64) }).load(id, root, []);
+    for (const name of ['second.jsonl', 'third.jsonl']) writeFileSync(join(slot.directory, name), '');
+
+    const revived = make();
+    await revived.initialize();
+    const second = await collect(serviceFor(revived, root), 'next', { workingDirectory: root, sessionId: id });
+    assert.equal(
+      second.find((m) => m.type === 'error'),
+      undefined,
+    );
+    const replacement = second.find((m) => m.type === 'session_init');
+    assert.notEqual(replacement?.sessionId, id);
+    const notice = second.find(
+      (m) => m.type === 'system_info' && m.content?.includes('session_rollover_lifecycle'),
+    );
+    assert.ok(notice);
+    assert.equal(JSON.parse(notice.content).reason, 'resume_rejected');
+    assert.match(notice.semanticEvent.message, /原生历史已无法打开/);
+    assert.doesNotMatch(notice.semanticEvent.message, /工作目录或 MCP 配置/);
+  }));
+

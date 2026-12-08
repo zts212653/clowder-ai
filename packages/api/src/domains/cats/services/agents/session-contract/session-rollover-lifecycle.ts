@@ -38,3 +38,33 @@ export function buildSessionRolloverLifecycleMessage(input: {
     timestamp: Date.now(),
   };
 }
+
+/**
+ * A user-visible companion to the lifecycle envelope: the lifecycle record is machine
+ * bookkeeping (and is intentionally dropped from the persisted warning list), so a carrier
+ * that swaps a session must also say so in the transcript. Never emit it before the
+ * replacement is committed — the claim is "this turn continues on the new session".
+ */
+export function buildSessionRolloverNotice(input: {
+  catId: CatId;
+  rolloverId: string;
+  status: SessionRolloverStatus;
+  reason: SessionRolloverReason;
+  provider: string;
+  nativeType: string;
+  message: string;
+}): AgentMessage {
+  return {
+    ...buildSessionRolloverLifecycleMessage(input),
+    semanticEvent: {
+      v: 1,
+      id: input.rolloverId,
+      kind: 'warning',
+      occurredAt: Date.now(),
+      provenance: { provider: input.provider, carrier: 'unknown', nativeType: input.nativeType },
+      category: 'warning',
+      severity: 'info',
+      message: input.message,
+    },
+  };
+}

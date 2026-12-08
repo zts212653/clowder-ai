@@ -26,6 +26,20 @@ export interface PiSessionSlot {
   runtimeBinding?: string;
   file?: string;
 }
+/** The persisted native session no longer matches the requested binding (cwd / MCP set / liveness). */
+export class PiSessionBindingChangedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PiSessionBindingChangedError';
+  }
+}
+/** The persisted history itself cannot be opened (missing, ambiguous, corrupt, wrong identity). */
+export class PiSessionHistoryUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PiSessionHistoryUnavailableError';
+  }
+}
 const ID = /^clowder-pi-v1-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const piDigest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
@@ -111,34 +125,42 @@ export class PiSessionStore {
       slot.binding !== binding(slot.cwd, servers) ||
       (slot.runtimeBinding && slot.runtimeBinding !== runtimeBinding(slot.cwd, servers))
     )
-      throw new Error(
+      throw new PiSessionBindingChangedError(
         'Pi 会话的原生绑定已改变（工作目录或 MCP 配置）；原历史已保留。可在会话面板封存当前会话，下一轮会自动新建并继续。',
       );
   }
   load(id: unknown, cwd: unknown, servers: unknown): PiSessionSlot {
     if (typeof id !== 'string' || !ID.test(id))
-      throw new Error(
+      throw new PiSessionHistoryUnavailableError(
         '旧版 Pi 内置桥未保存可恢复的原生会话；原聊天记录已保留。可在会话面板封存当前会话，下一轮会自动新建并继续。',
       );
     const path = join(this.scopeDirectory(), id);
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (!stat) throw new Error('Pi 原生会话文件缺失或不属于当前成员/profile；原历史已保留。');
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Pi session directory must not redirect');
+    if (!stat)
+      throw new PiSessionHistoryUnavailableError('Pi 原生会话文件缺失或不属于当前成员/profile；原历史已保留。');
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw new PiSessionHistoryUnavailableError('Pi session directory must not redirect');
     const metadata = join(path, 'binding.json');
     regularFile(metadata);
-    if (lstatSync(metadata).size > 8192) throw new Error('Invalid Pi session binding');
+    if (lstatSync(metadata).size > 8192) throw new PiSessionHistoryUnavailableError('Invalid Pi session binding');
     const value = JSON.parse(readFileSync(metadata, 'utf8')) as Record<string, unknown>;
     if (value.v !== 1 || value.id !== id || typeof value.cwd !== 'string' || typeof value.binding !== 'string')
-      throw new Error('Invalid Pi session binding');
+      throw new PiSessionHistoryUnavailableError('Invalid Pi session binding');
     const slot: PiSessionSlot = { id, directory: path, cwd: value.cwd, binding: value.binding };
     this.assertBinding(slot, cwd, servers);
     slot.runtimeBinding = runtimeBinding(slot.cwd, servers);
     const files = readdirSync(path).filter((name) => name.endsWith('.jsonl'));
-    if (files.length !== 1) throw new Error('Pi 原生会话历史缺失或存在多个候选；不会自动新建会话。');
+    // Whether to open a replacement is the caller's decision: this layer only refuses to
+    // pick one of several candidates. The old claim ("不会自动新建会话") became false once
+    // the ACP carrier started recovering from this, so it must not promise it any more.
+    if (files.length !== 1)
+      throw new PiSessionHistoryUnavailableError('Pi 原生会话历史缺失或存在多个候选；原文件已保留。');
     slot.file = join(path, files[0] as string);
     const first = header(slot.file);
     if (first.type !== 'session' || first.version !== 3 || first.id !== id || first.cwd !== slot.cwd)
-      throw new Error('Pi history identity, working directory or format does not match; history preserved');
+      throw new PiSessionHistoryUnavailableError(
+        'Pi history identity, working directory or format does not match; history preserved',
+      );
     return slot;
   }
 }

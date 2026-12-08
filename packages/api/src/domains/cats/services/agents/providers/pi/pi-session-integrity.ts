@@ -1,5 +1,14 @@
 import { createReadStream, lstatSync, type ReadStream } from 'node:fs';
-import type { PiSessionSlot } from './pi-session-store.js';
+import { PiSessionHistoryUnavailableError, type PiSessionSlot } from './pi-session-store.js';
+
+/**
+ * The integrity verdict is produced inside the persistent-writer child process, so it can only
+ * cross the process boundary as text. The bridge recognises this exact message to tag the load
+ * failure as `history_unavailable`; keep both sides on this one constant.
+ */
+export const PI_HISTORY_UNAVAILABLE_MESSAGE = 'Pi 原生会话历史损坏或格式不支持；原文件已保留。';
+/** Match this, not the full message: stderr is NFKC-sanitized on the way out (`；` becomes `;`). */
+export const PI_HISTORY_UNAVAILABLE_MARKER = 'Pi 原生会话历史损坏';
 
 function parseEntry(line: string): Record<string, unknown> {
   const entry: unknown = JSON.parse(line);
@@ -41,7 +50,7 @@ export async function assertPiHistoryIntegrity(slot: PiSessionSlot): Promise<voi
     }
     if (first) throw new Error('Empty native history');
   } catch {
-    throw new Error('Pi 原生会话历史损坏或格式不支持；原文件已保留，不会自动新建会话。');
+    throw new PiSessionHistoryUnavailableError(PI_HISTORY_UNAVAILABLE_MESSAGE);
   } finally {
     input.destroy();
   }

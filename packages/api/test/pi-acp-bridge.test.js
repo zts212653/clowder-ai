@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -32,7 +32,7 @@ async function fixture(run, { shim = false, unknownModel = false } = {}) {
     return outputs.find((item) => item.id === id);
   };
   try {
-    await run({ root, outputs, bridge, request });
+    await run({ root, state, outputs, bridge, request });
   } finally {
     await bridge.close();
     rmSync(root, { recursive: true, force: true });
@@ -306,4 +306,35 @@ test('Pi local bridge failures remain prompt failures through the real ACP host 
     const error = messages.find((message) => message.type === 'error');
     assert.equal(error.errorCode, 'prompt_failure');
     assert.doesNotMatch(error.error, /容量不足/);
+  }));
+
+test('Pi adapter separates binding drift from unusable history so the client never guesses', () =>
+  fixture(async ({ root, state, request }) => {
+    const created = await request('new', 'session/new', { cwd: root, mcpServers: [] });
+    const id = created.result.sessionId;
+    // Drop the live session so the next load reads persisted state instead of the cache.
+    await request('close', 'session/close', { sessionId: id });
+
+    // Same history, different MCP set: drift, and the caller may open a replacement.
+    const drift = await request('drift', 'session/load', {
+      sessionId: id,
+      cwd: root,
+      mcpServers: [{ name: 'late', command: process.execPath, args: [], env: [] }],
+    });
+    assert.equal(drift.error.code, -32004);
+    assert.deepEqual(drift.error.data, { reason: 'binding_drift' });
+
+    // Two candidate histories: no replacement is chosen here, and the reason says so.
+    const slotDirectory = join(state, 'native-sessions', 'pi', 'v1', 'c'.repeat(64), id);
+    assert.ok(existsSync(join(slotDirectory, 'binding.json')), 'the created session is persisted by id');
+    writeFileSync(join(slotDirectory, 'second.jsonl'), '');
+    writeFileSync(join(slotDirectory, 'third.jsonl'), '');
+    const history = await request('history', 'session/load', { sessionId: id, cwd: root, mcpServers: [] });
+    assert.equal(history.error.code, -32004);
+    assert.deepEqual(history.error.data, { reason: 'history_unavailable' });
+
+    // A relative cwd is a caller bug, not a binding verdict: it must keep its own code.
+    const policy = await request('policy', 'session/load', { sessionId: id, cwd: 'relative/path' });
+    assert.notEqual(policy.error.code, -32004);
+    assert.equal(policy.error.data, undefined);
   }));

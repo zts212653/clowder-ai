@@ -195,6 +195,8 @@ test('Pi refuses a damaged history body before the native loader can skip or rep
       const reply = await make().request('session/load', { sessionId: id, cwd: root, mcpServers: [] });
       assert.ok(reply.error, 'damaged history must fail explicitly');
       assert.equal(reply.error.code, -32004);
+      // The verdict carries its own reason: a damaged body is not "the binding drifted".
+      assert.deepEqual(reply.error.data, { reason: 'history_unavailable' });
       assert.equal(readFileSync(file, 'utf8'), damaged, 'neither repair nor replacement is allowed');
       assert.equal(readFileSync(join(root, 'started'), 'utf8'), nativePid, 'native loader must not run');
     }

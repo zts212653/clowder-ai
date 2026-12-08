@@ -37,7 +37,7 @@ import type {
   MessageMetadata,
   PreparedProviderRequestV1,
 } from '../../../types.js';
-import { buildSessionRolloverLifecycleMessage } from '../../session-contract/session-rollover-lifecycle.js';
+import { buildSessionRolloverNotice } from '../../session-contract/session-rollover-lifecycle.js';
 import {
   type AcpCapacitySignal,
   type AcpPermissionHandler,
@@ -62,7 +62,7 @@ import {
   materializeIcodeSessionMcpServers,
   materializeSessionMcpServers,
 } from './acp-session-env.js';
-import { AcpSessionBindingError } from './active-session-cache.js';
+import { type AcpSessionBindingCause, AcpSessionBindingError } from './active-session-cache.js';
 import { createAgyAcpPermissionHandler } from './agy/agy-acp-permission.js';
 import { type AgyAcpConfig, prepareAgyAcpSession, selectAgyAcpModel } from './agy/agy-acp-session.js';
 import { type AcpRequestInputBridge, createAcpRequestInputBridge } from './icode/runtime-interaction-adapter.js';
@@ -123,6 +123,16 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
     }, ms);
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+/** Say what actually changed. `-32004` also covers unusable history, so the copy must not
+ *  blame the working directory or MCP set unless the carrier said so. */
+function bindingRolloverNotice(cause: AcpSessionBindingCause | undefined): string {
+  const reason =
+    cause === 'history_unavailable'
+      ? '上一轮会话的原生历史已无法打开（文件缺失、损坏或存在多个候选）'
+      : '上一轮会话的原生绑定已变化（工作目录或 MCP 配置）';
+  return `${reason}，旧历史已保留；本轮已自动接上新会话并带上历史继续。`;
 }
 
 type ResumeDisposition =
@@ -648,6 +658,8 @@ export class AcpAgentService implements AgentService {
       // Session reuse: if options.sessionId is provided (from session chain), try to
       // reuse the existing ACP session for multi-turn memory. The agent keeps conversation
       // history server-side, so reusing the session avoids "amnesia" across turns.
+      /** Only set when the carrier refused the persisted binding, not on a plain load failure. */
+      let bindingMismatchCause: AcpSessionBindingCause | undefined;
       let resumeDisposition: ResumeDisposition = options?.sessionId
         ? lease.canResumeRequestedSession === false
           ? 'sealed_fresh'
@@ -758,6 +770,7 @@ export class AcpAgentService implements AgentService {
           // going fresh every turn would lose memory silently, so keep that terminal.
           if (err instanceof AcpSessionBindingError && err.rejection === 'resume_unsupported') throw err;
           const bindingMismatch = err instanceof AcpSessionBindingError;
+          bindingMismatchCause = bindingMismatch ? err.cause : undefined;
           resumeDisposition = bindingMismatch ? 'load_failed_binding_mismatch' : 'load_failed_fresh';
           const errorMsg = err instanceof Error ? err.message : String(err);
           log.warn(
@@ -878,39 +891,6 @@ export class AcpAgentService implements AgentService {
         return;
       }
 
-      // The rejected binding must be told apart from a plain load failure: the user kept
-      // a conversation that no longer resumes, so silence here is the "静默换 session"
-      // #1704 forbids. Emit before `session_init` so the notice precedes the new id.
-      // Status stays 'pending': the seal + rebind commit happens Host-side *after* this
-      // yield, and the provider cannot claim 'succeeded' for work it does not own.
-      if (resumeDisposition === 'load_failed_binding_mismatch') {
-        const occurrenceId = `${invocationId ?? 'acp'}:binding-rollover`;
-        yield {
-          ...buildSessionRolloverLifecycleMessage({
-            catId: this.catId,
-            rolloverId: occurrenceId,
-            status: 'pending',
-            reason: 'resume_rejected',
-          }),
-          metadata,
-          semanticEvent: {
-            v: 1,
-            id: occurrenceId,
-            kind: 'warning',
-            occurredAt: Date.now(),
-            provenance: {
-              provider: this.providerName,
-              carrier: 'unknown',
-              nativeType: 'acp_session_binding_rejected',
-            },
-            category: 'warning',
-            severity: 'info',
-            message:
-              '上一轮会话的原生绑定已变化（工作目录或 MCP 配置），旧历史已保留；本轮已自动接上新会话并带上历史继续。',
-          },
-        } satisfies AgentMessage;
-      }
-
       yield {
         type: 'session_init',
         catId: this.catId,
@@ -925,6 +905,28 @@ export class AcpAgentService implements AgentService {
       if (options?.signal?.aborted) {
         yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
         return;
+      }
+
+      // The rejected binding must be told apart from a plain load failure: the user kept a
+      // conversation that no longer resumes, so silence here is the "静默换 session" #1704
+      // forbids. Announce *after* `session_init`, because the seal + rebind commit happens in
+      // the consumer's handler for that message and can still throw — announcing first would
+      // promise "this turn already continued on a new session" before it was true. By the
+      // time the generator resumes here, the consumer has awaited the commit, so 'succeeded'
+      // is a fact and the record reaches a terminal state without extra Host machinery.
+      if (resumeDisposition === 'load_failed_binding_mismatch') {
+        yield {
+          ...buildSessionRolloverNotice({
+            catId: this.catId,
+            rolloverId: `${invocationId ?? 'acp'}:binding-rollover`,
+            status: 'succeeded',
+            reason: 'resume_rejected',
+            provider: this.providerName,
+            nativeType: 'acp_session_binding_rejected',
+            message: bindingRolloverNotice(bindingMismatchCause),
+          }),
+          metadata,
+        } satisfies AgentMessage;
       }
 
       // Prepend system prompt (ACP agents have no system prompt flag).
@@ -1183,6 +1185,22 @@ export class AcpAgentService implements AgentService {
             yield { type: 'done', catId: this.catId, metadata, timestamp: Date.now() };
             return;
           }
+
+          // Same contract as the binding-rejected path: a replaced session is announced,
+          // never swapped silently. Emitted after the yield above because that yield is
+          // what commits seal + rebind downstream.
+          yield {
+            ...buildSessionRolloverNotice({
+              catId: this.catId,
+              rolloverId: `${invocationId ?? 'acp'}:empty-resume-rollover`,
+              status: 'succeeded',
+              reason: 'resume_rejected',
+              provider: this.providerName,
+              nativeType: 'acp_resumed_session_produced_no_events',
+              message: '上一轮会话恢复后没有产生任何输出，已自动换用新会话并带上历史继续；旧历史已保留。',
+            }),
+            metadata,
+          } satisfies AgentMessage;
 
           // Build effective prompt with system prompt (fresh session has no memory)
           const retryPrompt = options?.systemPrompt
