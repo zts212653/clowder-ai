@@ -37,6 +37,9 @@
   },
   "chat": {
     "sidebar": {
+      "searchFailed": "Could not search earlier conversations",
+      "grouping": { "unnamed": "Unnamed group" },
+      "tags": { "search": "Search tags" },
       "menu": {
         "label": "Let cats classify ({0} unclassified)",
         "classifyManually": "Classify manually in bulk…",

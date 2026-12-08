@@ -147,12 +147,24 @@ function rtChrome(r) {
   const b = REGION_TABS[r], ts = navTabs(r), c = rtCfg(r), home = c.home, atHome = home && navTabCur(r) === home.key, tabs = rtShownTabs(r), notes = c.notes || {};
   const homeChip = home ? '<span class="ws-chip" role="tab" aria-selected="' + atHome + '"><button type="button" class="ws-chip-t" data-act="tab" data-op="show" data-r="' + r + '" data-k="' + home.key + '" aria-label="' + h(home.label) + '" data-tip="' + h(home.label) + '">' + icon(home.icon, 14) + '</button></span>' : '';
   const vm = rtVM(r);
-  /* 标签条是横向滚动的一行（组件库的 .scroll-x，两端渐隐），不估算放得下几个；当前标签由浏览器滚进视野（scroll-initial-target）。
+  /* 标签条是横向滚动的一行（组件库的 .scroll-x，两端渐隐），不估算放得下几个。
      有标签时末尾一个“全部标签”菜单，列出所有标签（放不下的也能从这里找到） */
   return '<div class="panel-head ws-head"' + rtToolsAttr(r) + '><div class="ws-tabs" role="tablist" aria-label="' + h(tc('frame.openTabs')) + '"' + (atHome && notes.tabs ? ' data-note="' + notes.tabs + '"' : '') + '><div class="ws-strip scroll-x" data-ocontainer="tabs.' + r + '" data-order-act="tab" data-op="order" data-r="' + r + '">' + homeChip + tabs.map(function (t) { return rtChip(r, t); }).join('') + '</div>' +
     (tabs.length ? '<span class="ws-more">' + btn(tc('frame.overflowTabs'), { iconOnly: true, sm: true, icon: 'down', act: 'tab', data: ' data-op="menu" data-r="' + r + '" aria-expanded="' + !!ts.menu + '"' }) + (tabs.some(function (t) { return b.badge(t.k); }) ? badge(true, { corner: true }) : '') + '</span>' : '') + '</div>' +
     '<span class="ws-headacts"' + (atHome && notes.actions ? ' data-note="' + notes.actions + '"' : '') + '>' + pvControls(c.actions || [], vm, vm) + '</span></div>';
 }
+/* 只在首次显示或切换时滚到当前标签，保留用户自己滚过的位置。 */
+let rtSelectedTabs = new Map();
+onRender(function () {
+  const selected = new Map();
+  document.querySelectorAll('.ws-strip > .ws-chip[aria-selected="true"]').forEach(function (el) {
+    if (el.closest('.layer-covered')) return;
+    const strip = el.parentElement.dataset.ocontainer, key = el.dataset.okey;
+    if (!rtSelectedTabs.has(strip) || rtSelectedTabs.get(strip) !== key) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    selected.set(strip, key);
+  });
+  rtSelectedTabs = selected;
+});
 /* ───────── 标签式容器组件自己的状态和操作─────────
    引擎只有通用的标签栈（frame.js：打开、显示、关、固定、恢复、排序，每项自己的栈）；全部标签、并排、批量关闭、菜单 / 菜单条 / 把手是这个组件的事，
    登记进同一个动作 tab（TAB_OPS）。变化本身就是反馈，不弹提示；能撤回的给撤销提示 */
@@ -229,7 +241,7 @@ function rtMenuPinBtn(r) { const on = rtMenuPinned(r); return btn(tc(on ? 'frame
 function rtVM(r) { const b = REGION_TABS[r]; return Object.assign({ menuPinned: rtMenuPinned(r), closed: rtClosed(r), narrow: !!VIEWPORT.narrow, inSpace: space() === panelSpace() }, b && b.chromeVM ? b.chromeVM() : {}); }
 function rtWhen(d, r) { if (!d) return false; const vm = rtVM(r); return pvOk(d.when, vm, vm); }
 function rtStripe(r) {
-  const b = REGION_TABS[r], sc = rtCfg(r).stripe; if (!rtWhen(sc, r)) return '';
+  const b = REGION_TABS[r], sc = rtCfg(r).stripe; if (CT_DRAW[r]?.open?.() || !rtClosed(r) || !rtWhen(sc, r)) return '';
   const ks = rtMenuItems(r); if (!ks.length) return '';
   return '<nav class="rt-stripe" aria-label="' + h(sc.label) + '"' + rtToolsAttr(r) + ' data-okey="stripe.' + r + '" style="--u-dy:' + ((S.stripeDy || {})[r] || 0) + 'px"><div class="scroll float-body">' + ks.map(function (k) {
     const t = b.title(k);

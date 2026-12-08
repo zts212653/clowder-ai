@@ -52,7 +52,11 @@ const PDL_ROLES = {   /* 每个角色的含义（组件目录显示的那句话�
     'cycle',   /* 点一下换到下一个状态的圆形标记（任务状态） */
     'title',   /* 可点的标题（点了改名） */
     'drawer',   /* 打开侧栏抽屉（只在侧栏收成抽屉时出现） */
-    'reveal'   /* 把收起的侧栏放回来（侧栏是抽屉时没有它） */
+    'reveal',   /* 把收起的侧栏放回来（侧栏是抽屉时没有它） */
+    'panel-toggle'   /* 打开或收起侧栏、工作台的顶栏按钮 */
+  ],
+  picker: [
+    'workspace-root'   /* 切换文件浏览器的项目目录 */
   ],
   check: [
     'row'   /* 列表行前面的选择框（名字只给读屏） */
@@ -129,7 +133,7 @@ Object.assign(PDL_SCHEMA, {
   more: { args: 1, items: 1, k: 1, label: 1, menu: 1, size: ['s', 'm'], variant: R('more'), when: 1 },   /* items：菜单项在这里声明（pvMenu）；menu：老的按名字登记的菜单 */
   notice: { action: 1, each: 1, from: 1, items: 1, note: 1, num: 1, parts: 1, strong: 1, text: 1, tone: ['$', 'info', 'ok', 'warn', 'danger'], when: 1 },
   ordered: { blocks: 1, order: 1, when: 1 },
-  picker: { act: 1, args: 1, items: 1, auto: 1, autoTip: 1, check: 1, disabled: 1, icon: 1, keepValue: 1, label: 1, parts: 1, prefix: 1, tip: 1, when: 1, who: 1 },
+  picker: { act: 1, args: 1, items: 1, auto: 1, autoTip: 1, check: 1, disabled: 1, icon: 1, keepValue: 1, label: 1, parts: 1, prefix: 1, tip: 1, variant: R('picker'), when: 1, who: 1 },
   pre: { annotations: 1, rows: 1, text: 1, when: 1 },
   pop: { blocks: 1, page: 1, pos: 1, view: 1, label: 1, variant: R('pop'), when: 1 },
   opts: { empty: 1, from: 1, when: 1 },
@@ -169,8 +173,8 @@ Object.assign(PDL_SCHEMA, {
 PDL_REPLACE_LEGACY_OMISSIONS.picker = ['keepValue'];
 
 const RESULT_TONE = { approved: 'ok', rejected: 'danger' };
-/* 按钮的两个外壳角色（PDL_ROLES.button）：drawer = 打开侧栏抽屉（只在侧栏收成抽屉时出现）；reveal = 把收起的侧栏放回来（侧栏是抽屉时没有它）。出不出现由组件库的样式按容器决定 */
-const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand' };   /* 决定结果的状态 → 色调（组件自己的表） */
+/* 按钮的外壳角色（PDL_ROLES.button）：drawer 和 reveal 是随容器变化的侧栏入口；panel-toggle 常驻顶栏。 */
+const BTN_ROLE_CLS = { drawer: 'nav-toggle', reveal: 'cafe-expand', 'panel-toggle': 'panel-toggle' };   /* 决定结果的状态 → 色调（组件自己的表） */
 /* 组件目录的登记（和契约放在一起，只有这一份）：每个块 / 控件属于哪一组（g），示例是 PDL（ex，和页面写法一样，数据来自目录的样例视图模型 /api/catalog/sample）。
    tones：带严重度的组件按四档（info / ok / warn / danger）各画一次，示例里的 %tone 换成那一档。目录（catalog.js）从这里和 PDL_SCHEMA 枚举，不另写一份清单 */
 const PDL_CATALOG = {
@@ -370,7 +374,7 @@ function pvControl(c, sc, root) {
       const lead = c.who ? whoAva(P(c.who), { size: 'sm', tip: false }) : icon(c.icon, 14), dis = c.disabled != null && !!P(c.disabled);
       if (c.check != null) { const on = !!P(c.check); return '<button type="button" class="target" role="checkbox" aria-checked="' + on + '" data-act="' + c.act + '"' + data + (dis ? ' disabled' : '') + '>' + checkInd(on) + (c.prefix ? '<span class="hide-sm">' + h(c.prefix) + '</span>' : '') + pvText(c.label, sc, root) + '</button>'; }
       const valueClass = c.who ? (P(c.keepValue) ? 'picker-value' : 'hide-sm picker-value') : 'cafe-ellip';
-      return '<button type="button" class="target" data-act="' + c.act + '"' + data + ' data-tip="' + pvText(c.tip, sc, root) + '"' + (dis ? ' disabled' : '') + '>' + (c.prefix ? '<span class="hide-sm">' + h(c.prefix) + '</span> ' : '') + lead + '<span class="' + valueClass + '">' + pvJoin(c.parts || [{ text: c.label }], sc, root, ' ') + '</span>' + icon('down', c.who ? 14 : 12) + (P(c.auto) ? '<span class="c auto-tag" data-tip="' + h(c.autoTip || '') + '">' + h(tc('modeThumb.label.system')) + '</span>' : '') + '</button>';
+      return '<button type="button" class="target' + (c.variant === 'workspace-root' ? ' workspace-root' : '') + '" data-act="' + c.act + '"' + data + ' data-tip="' + pvText(c.tip, sc, root) + '"' + (dis ? ' disabled' : '') + '>' + (c.prefix ? '<span class="hide-sm">' + h(c.prefix) + '</span> ' : '') + lead + '<span class="' + valueClass + '">' + pvJoin(c.parts || [{ text: c.label }], sc, root, ' ') + '</span>' + icon('down', c.who ? 14 : 12) + (P(c.auto) ? '<span class="c auto-tag" data-tip="' + h(c.autoTip || '') + '">' + h(tc('modeThumb.label.system')) + '</span>' : '') + '</button>';
     }
     case 'send': {   /* 发送 / 停止 */
       if (P(c.stop)) return P(c.stopping) ? ('<button type="button" class="send stop" disabled aria-label="' + h(tc('composer.stopping')) + '" data-tip="' + h(tc('composer.stopping')) + '">') + icon('stop', 14) + '</button>' : ('<button type="button" class="send stop" data-act="stop" aria-label="' + h(tc('composer.stop')) + '" data-tip="' + h(tc('composer.stop')) + '">') + icon('stop', 14) + '</button>';

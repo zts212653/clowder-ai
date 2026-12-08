@@ -21,9 +21,10 @@ const FOLD_LINES = { s: 3, m: 5, l: 8 };   /* 折叠档位 = 收起时完整显�
 /* 折叠开关（组件库，唯一一个）：折叠块、排队“还有 N 条”都用它；label 可带文字 */
 /* 图标（同一族无杆尖角）：bottom 收着 ⌄、展开 ⌃；middle 收着 ⌃⌄（上下都能展开）、展开 ⌄⌃（向里收） */
 /* 折叠开关：字形按展开方向定义——往下展开的（bottom）收着是 ⌄、开着是 ⌃；往上展开的（up：输入框上沿的队列）收着是 ⌃、开着是 ⌄；中间折叠是一对 */
-function foldTg(open, act, data, label, tip, shape) {
+function foldTg(open, act, data, labelHtml, tip, shape) {
+  const accessibleLabel = h(tip || tc(open ? 'common.collapse' : 'common.expand'));
   const ic = shape === 'middle' ? (open ? 'chevin' : 'chevboth') : shape === 'up' ? (open ? 'down' : 'chevup') : (open ? 'chevup' : 'down');
-  return '<button type="button" class="fold-tg" data-act="' + act + '"' + (data || '') + ' aria-expanded="' + open + '" aria-label="' + h(tip || label || tc(open ? 'common.collapse' : 'common.expand')) + '" data-tip="' + h(tip || tc(open ? 'common.collapse' : 'common.expand')) + '">' + icon(ic, 14) + (label ? '<span>' + label + '</span>' : '') + '</button>';
+  return '<button type="button" class="fold-tg" data-act="' + act + '"' + (data || '') + ' aria-expanded="' + open + '" aria-label="' + accessibleLabel + '" data-tip="' + accessibleLabel + '">' + icon(ic, 14) + (labelHtml ? '<span>' + labelHtml + '</span>' : '') + '</button>';
 }
 /* 查看更多（折叠的 more）：数据说后面还有（全文还没读、还有下一批……）时，开关一直在，写“查看更多”；展开时执行声明的读取。读到了数据就不再说有更多，回到普通的折叠 */
 const FOLD_MORE = {};

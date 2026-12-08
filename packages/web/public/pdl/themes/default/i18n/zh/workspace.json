@@ -1661,6 +1661,9 @@
     }
   },
   "wsFiles": {
+    "addFolder": "添加 / 浏览其他文件夹…",
+    "removeFolder": "移除已连接文件夹",
+    "folderName": "文件夹名称",
     "create": {
       "uploadFile": "上传文件",
       "fields": {

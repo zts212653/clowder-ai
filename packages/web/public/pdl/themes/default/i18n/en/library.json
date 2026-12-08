@@ -102,10 +102,9 @@
     }
   },
   "sidebarHistory": {
-    "earlier": "Expand earlier conversations",
-    "collapsed": "{0} earlier conversations are hidden",
-    "expandAll": "Expand all history",
-    "loading": "Loading…",
+    "earlier": "Show earlier conversations",
+    "showCount": "Show {0} earlier conversations",
+    "loading": "Loading earlier conversations…",
     "markAllRead": "Mark all as read",
     "failed": "Could not load conversations.",
     "empty": "No conversations yet.",

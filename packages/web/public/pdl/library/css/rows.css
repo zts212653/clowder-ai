@@ -107,12 +107,18 @@
 .lr-pin { display: grid; place-items: center; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
 .lr-pin[aria-pressed="false"] { color: var(--fg-muted); opacity: 0; }
 .lr:hover .lr-pin, .lr:focus-within .lr-pin, .lr-pin:focus-visible { opacity: 1; }
-.lr-aside { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; }
+.lr-aside { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-xs); }
 .lr-head:has(.lr-sub) > .lr-aside { align-items: flex-start; }   /* 提示总和标题同一行：两行时在上面一行，选中多出副行也不跳 */
 .lr-aside-d { display: flex; align-items: center; justify-content: flex-end; column-gap: var(--sp-xs); min-height: 1lh; }
-.lr-aside-b { display: flex; align-items: center; max-width: var(--col-state); }   /* 状态有上限：长的省略（悬停看全文），不挤标题 */
+.lr-aside-b { flex: none; display: flex; align-items: center; max-width: var(--col-state); }   /* 状态有上限：长的省略（悬停看全文），不挤标题 */
+.lr-aside > .lr-aside-b { max-width: none; }
 .lr-aside-t { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lr-aside > .lr-acts.swap { right: 0; top: 0; transform: none; height: 100%; align-items: flex-start; padding-top: var(--sp-hair); }
+.lr-aside-swap { display: grid; align-items: center; justify-items: end; min-height: 1lh; }
+.lr-aside-swap > :is(.lr-aside-t, .lr-acts.swap) { grid-area: 1 / 1; }
+.lr-aside-swap > .lr-acts.swap { position: static; transform: none; }
+.nav .cafe-trow > .lr-head { min-height: var(--row-h); padding-block: var(--sp-hair); }
+.nav .cafe-trow > .lr-head > .lr-main { min-width: 0; padding-inline-end: 0; }
+.nav .cafe-trow .lr-sub { font-size: var(--fs-s); line-height: 1.35; }
 .lr:has(> .lr-head[aria-selected="true"]) { background: var(--bg-hover); }
 .color-wrap { display: inline-flex; align-items: center; gap: var(--sp-s); }
 .color-name { color: var(--sw); font-weight: var(--fw-strong, 600); }   /* 取色旁边的预览：名字用选中的颜色（固定值，原样） */

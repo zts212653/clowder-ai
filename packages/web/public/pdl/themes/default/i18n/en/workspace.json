@@ -1186,6 +1186,9 @@
     }
   },
   "wsFiles": {
+    "addFolder": "Add or browse for another folder…",
+    "removeFolder": "Remove linked folder",
+    "folderName": "Folder name",
     "create": {
       "uploadFile": "Upload file",
       "fields": {
