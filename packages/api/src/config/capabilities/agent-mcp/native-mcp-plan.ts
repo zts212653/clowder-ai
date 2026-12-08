@@ -10,13 +10,23 @@ import {
 } from '../capability-orchestrator.js';
 import { observeInvocationMcpSource, readInvocationMcpFile } from '../invoke-mcp-config.js';
 import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from '../managed-mcp-config.js';
-import { isRetiredHostMcpDescriptor } from '../mcp-constants.js';
+import { isRetiredHostMcpDescriptor, MCP_SESSION_ENV_KEYS } from '../mcp-constants.js';
 import { captureMcpEnvironment } from '../mcp-environment-capture.js';
 import { bindPluginMcpEnvironment } from '../plugin-mcp-environment.js';
 import { isRetiredGithubMcpConfigEntry } from '../retired-github-mcp.js';
 import { resolveMemberMcp } from './resolved-member-mcp.js';
 
 const log = createModuleLogger('provider-mcp-config');
+const clearedHostAuthority = Object.fromEntries(
+  [
+    ...MCP_CALLBACK_ENV_KEYS,
+    ...MCP_SESSION_ENV_KEYS,
+    'CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE',
+    'CAT_CAFE_NATIVE_CONNECTION_ID',
+    'CAT_CAFE_DATA_DIR',
+    'ALLOWED_WORKSPACE_DIRS',
+  ].map((key) => [key, '']),
+);
 
 export interface ProviderMcpConfigPlan {
   readonly workspace?: {
@@ -169,11 +179,14 @@ export async function materializeProviderMcpConfig(
     servers: await materializeNativeMcpHttp(
       Object.fromEntries(
         Object.entries(plan.servers).map(([name, server]) => {
+          const declaredEnvironment = server.env as Record<string, string> | undefined;
           const configured = plan.pluginMcpServerNames.includes(name)
-            ? { ...server, env: bindPluginMcpEnvironment(server.env as Record<string, string>, callback) }
+            ? { ...server, env: bindPluginMcpEnvironment(declaredEnvironment ?? {}, callback) }
             : plan.catCafeMcpServerNames.includes(name)
-              ? { ...server, env: catCafeEnvironment(input, server.env as Record<string, string>) }
-              : server;
+              ? { ...server, env: catCafeEnvironment(input, declaredEnvironment ?? {}) }
+              : typeof server.command === 'string'
+                ? { ...server, env: { ...declaredEnvironment, ...clearedHostAuthority } }
+                : server;
           return [
             name,
             input.callbackEnv.CAT_CAFE_MCP_TRANSPORT === 'shared'
