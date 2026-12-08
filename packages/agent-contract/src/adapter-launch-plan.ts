@@ -36,7 +36,7 @@ const frozenInputTemplate = z
 export const agentAdapterLaunchPlanSchema = z
   .strictObject({
     id: planId,
-    action: z.enum(['openSession', 'startTurn', 'fork', 'compact']),
+    action: z.enum(['openSession', 'startTurn', 'fork', 'compact', 'listLocalSessions', 'inspectLocalSession']),
     carrier: z.enum(CAT_CARRIERS).optional(),
     configurationSource: z.enum(['managed_account', 'native_tool']).optional(),
     carrierFallback: z.literal(true).optional(),
@@ -55,28 +55,37 @@ export const agentAdapterLaunchPlanSchema = z
             historyAppend: z
               .strictObject({ directory: packagePath, suffix: z.string().regex(/^\.[a-z0-9]{1,16}$/) })
               .optional(),
+            registeredAcp: z
+              .strictObject({
+                homeEnvironment: credentialName.regex(/_HOME$/).optional(),
+              })
+              .optional(),
             accountSlots: z
               .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
               .optional(),
             accountModels: z.literal(true).optional(),
             nativeSettings: z.literal(true).optional(),
             scopedWorkspaceRead: z.literal(true).optional(),
-            existingProfile: z.strictObject({
-              homeEnvironment: credentialName,
-              homeDirectory: packagePath,
-              profileFiles: z.array(packagePath).max(8),
-              userFiles: z.array(packagePath).max(8),
-              workspaceConfigDirectory: packagePath,
-              workspaceFiles: z.array(packagePath).max(8),
-              stateDirectory: planId,
-              allowLocalReader: z.literal(true).optional(),
-            }).optional(),
+            existingProfile: z
+              .strictObject({
+                homeEnvironment: credentialName,
+                homeDirectory: packagePath,
+                profileFiles: z.array(packagePath).max(8),
+                userFiles: z.array(packagePath).max(8),
+                workspaceConfigDirectory: packagePath,
+                workspaceFiles: z.array(packagePath).max(8),
+                stateDirectory: planId,
+                allowLocalReader: z.literal(true).optional(),
+              })
+              .optional(),
             fileAccount: z.literal(true).optional(),
             mcpConfiguration: z.union([z.literal(true), planId]).optional(),
             workspaceMcpFile: packagePath.optional(),
             messageImages: z.literal(true).optional(),
             workspaceInstructions: packagePath.optional(),
-            secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-(?:plugin|hook)\.mjs$/.test(path)).optional(),
+            secretHookAsset: packagePath
+              .refine((path) => /^secret-[a-z0-9-]+-(?:plugin|hook)\.mjs$/.test(path))
+              .optional(),
             nativeConfiguration: z
               .strictObject({
                 defaultDirectory: packagePath,
@@ -85,7 +94,13 @@ export const agentAdapterLaunchPlanSchema = z
               })
               .optional(),
             accountStorage: z
-              .strictObject({ homeEnvironment: credentialName, lockFile: z.string().regex(/^\.[a-z0-9][a-z0-9._-]{0,95}$/i).optional() })
+              .strictObject({
+                homeEnvironment: credentialName,
+                lockFile: z
+                  .string()
+                  .regex(/^\.[a-z0-9][a-z0-9._-]{0,95}$/i)
+                  .optional(),
+              })
               .optional(),
             nativePathEnvironment: z
               .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^PROGRAMDATA$/))
@@ -194,9 +209,19 @@ export const agentAdapterLaunchPlanSchema = z
       .strictObject({
         input: z.enum(['prompt', 'instructions']),
         jsonLine: frozenInputTemplate,
+        controlMethods: z
+          .array(z.enum(['input', 'inspectInput', 'readConfiguration', 'setConfiguration', 'cancel']))
+          .min(1)
+          .max(5)
+          .optional(),
       })
       .optional(),
   })
+  .refine(
+    ({ executable, frozenStdin }) =>
+      !frozenStdin?.controlMethods || (executable.source === 'packageNode' && !!executable.nativeInput),
+    'Frozen input controls require a declared native helper',
+  )
   .refine(({ cwd, privateCwd }) => !privateCwd || cwd === 'privateHome', 'A private cwd must belong to the profile')
   .refine(
     ({ action, executable, frozenStdin }) =>

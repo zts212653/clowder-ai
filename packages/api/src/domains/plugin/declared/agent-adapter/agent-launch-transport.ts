@@ -14,12 +14,14 @@ import type {
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
+import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { findGitBashPath } from '../../../../utils/cli-spawn-win.js';
+import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
+import { findGitBashPath, resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
@@ -32,6 +34,10 @@ import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
 } from '../../../cats/services/agents/providers/provider-mcp-config.js';
+import {
+  resolveAcpBootstrap,
+  verifyAcpBootstrap,
+} from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
 import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import {
@@ -53,6 +59,7 @@ import {
   readAgentAssetPaths,
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
+import { readAgentOriginalPreferences } from './agent-original-preferences.js';
 import { captureAgentSessionFileAppend } from './agent-session-file-append.js';
 import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 import { lendAgentWorkspaceConfig, maskUnapprovedWorkspaceMcp } from './agent-workspace-config-lease.js';
@@ -86,6 +93,7 @@ export function createAgentLaunchTransport({
   nativeAssets,
   managedProfile,
   protectedNativeReadRoots,
+  originalPreferenceDirectory,
   readAuthority,
   assertMember,
   invoke,
@@ -104,6 +112,7 @@ export function createAgentLaunchTransport({
     legacyAccount?: Extract<AgentAdapterEntry, { clientId: string }>['legacyAccountProfiles'];
   };
   protectedNativeReadRoots?: readonly string[];
+  originalPreferenceDirectory?: string;
   readAuthority: () => Promise<LaunchAuthority | undefined>;
   assertMember: (context?: AgentAdapterV2HostContext) => void;
   invoke: Invoke;
@@ -149,7 +158,11 @@ export function createAgentLaunchTransport({
   ) => {
     const { sessionId } = params;
     const control = (action === 'fork' || action === 'compact') && context?.action === action;
-    if (action !== 'openSession' && action !== 'startTurn' && !control) {
+    const history =
+      (action === 'listLocalSessions' || action === 'inspectLocalSession') &&
+      context?.action === action &&
+      plans.some((plan) => plan.action === action);
+    if (action !== 'openSession' && action !== 'startTurn' && !control && !history) {
       try {
         return await invoke(action, params, signal, undefined, context);
       } finally {
@@ -200,7 +213,72 @@ export function createAgentLaunchTransport({
       await context?.assertSessionBindingCurrent?.();
     }
     if (useFrozenAccount) context.nativeAccountHome?.assertCurrent?.();
-    const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
+    const { executionAccount, profileProjectRoot, profileOwner, roleId, registeredAcpLaunch } = context;
+    const registeredAcp = configured?.source === 'packageNode' ? configured.nativeInput?.registeredAcp : undefined;
+    const savedAcp =
+      registeredAcp &&
+      (await (async () => {
+        if (
+          !registeredAcpLaunch ||
+          !roleId ||
+          registeredAcpLaunch.config.transport === 'httpstream' ||
+          registeredAcpLaunch.config.protocolAdapter ||
+          !isDeepStrictEqual(
+            registeredAcpLaunch.config,
+            getRegisteredAcpConfig(roleId, registeredAcpLaunch.projectRoot, { persistMigrations: false }),
+          )
+        )
+          throw new HostProviderLaunchRejected('The registered ACP launcher is unavailable');
+        const { config, environment, projectRoot, executionApproval } = registeredAcpLaunch;
+        const boot = resolveAcpBootstrap(projectRoot, roleId, config, context.model ?? '');
+        const command = resolveCliCommand(boot.command);
+        if (!command || !isAbsolute(command))
+          throw new HostProviderLaunchRejected('The registered ACP CLI is unavailable');
+        const launch =
+          process.platform === 'win32'
+            ? resolveWindowsSpawnPlan(command, boot.args)
+            : { command, args: boot.args, shell: undefined, env: undefined };
+        if (launch.shell || !isAbsolute(launch.command))
+          throw new HostProviderLaunchRejected('The registered ACP CLI is not direct');
+        const homeKey = registeredAcp.homeEnvironment;
+        const home = homeKey && environment?.[homeKey];
+        if (
+          home &&
+          (!isAbsolute(home) ||
+            !pathsEqual(home, await realpath(home)) ||
+            !(await lstat(home)).isDirectory() ||
+            !isPrivateDirectorySecure([home]))
+        )
+          throw new HostProviderLaunchRejected('The registered ACP profile is unsafe');
+        const safeEnvironment = { ...launch.env, ...(home && homeKey ? { [homeKey]: home } : {}) };
+        const startupEnv = {
+          ...safeEnvironment,
+          SystemRoot: process.env.SystemRoot,
+          WINDIR: process.env.WINDIR,
+          PATH: process.env.PATH,
+        };
+        const selected = await realpath(launch.command);
+        const verified = verifyAcpBootstrap(
+          boot,
+          roleId,
+          config.bootstrapRoot,
+          undefined,
+          config.bootstrapRoot !== undefined,
+          {
+            command: selected,
+            args: launch.args,
+            env: startupEnv,
+          },
+        );
+        return {
+          command: selected,
+          args: launch.args,
+          cwd: verified.cwd,
+          environment: safeEnvironment,
+          executionApproval,
+          permissionPolicy: config.permissionPolicy,
+        };
+      })());
     const accountRef = 'controlAccountRef' in context ? context.controlAccountRef : executionAccount?.accountRef;
     const usesSavedAccount =
       useFrozenAccount ||
@@ -412,7 +490,11 @@ export function createAgentLaunchTransport({
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
             ...(scopedPlans[0]?.carrier ? { carrier: scopedPlans[0].carrier } : {}),
             nativeSessionId:
-              context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
+              context.action === 'openSession'
+                ? context.requestedNativeSessionId
+                : 'nativeSessionId' in context
+                  ? context.nativeSessionId
+                  : undefined,
           };
         },
       } satisfies AgentAdapterNativeRuntime);
@@ -449,7 +531,12 @@ export function createAgentLaunchTransport({
       workspace,
       sessionId,
       invocationId: context.invocationId,
-      resumeSessionId: context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
+      resumeSessionId:
+        context.action === 'openSession'
+          ? context.requestedNativeSessionId
+          : 'nativeSessionId' in context
+            ? context.nativeSessionId
+            : undefined,
       model: context.model || role?.defaultModel || (typeof params.model === 'string' ? params.model : undefined),
       role: context.roleId,
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
@@ -460,6 +547,7 @@ export function createAgentLaunchTransport({
         savedAccount?.authType === 'api_key'
           ? { apiKey: savedAccount.apiKey, endpoint: savedAccount.baseUrl }
           : undefined,
+      registeredAcpLaunch: savedAcp || undefined,
       callbackToken: managedProfile ? context.nativeMcp?.callbackEnv?.CAT_CAFE_CALLBACK_TOKEN : undefined,
       diagnosticEnv: diagnostics?.env,
       observeStderr: diagnostics,
@@ -727,6 +815,23 @@ export function createAgentLaunchTransport({
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
               executionPreferences: context.nativePreferences?.executionPreferences,
+              ...('localSession' in context && {
+                localSession:
+                  'limit' in context.localSession
+                    ? { limit: context.localSession.limit }
+                    : { sessionId: context.localSession.sessionId },
+              }),
+              ...(originalPreferenceDirectory &&
+                context.action === 'startTurn' &&
+                context.nativeSessionId &&
+                roleId &&
+                profileOwner?.userId && {
+                  originalPreferences: await readAgentOriginalPreferences(
+                    join(resolveCatCafeDataRoot(), originalPreferenceDirectory),
+                    [roleId, roleId, workspace, profileOwner.userId, accountRef, context.nativeSessionId],
+                    processSignal,
+                  ),
+                }),
               reasoningEffortOverride: context.nativePreferences?.reasoningEffortOverride,
               ...(resumeBinding
                 ? {
@@ -755,6 +860,7 @@ export function createAgentLaunchTransport({
               accountHome,
               workspaceMcpStaged,
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
+              ...(nativeAssets && { nativeAssets: await readAgentAssetPaths(nativeAssets, packageRoot) }),
               ...(skillMount && {
                 skillMounts:
                   buildSkillMountTargets(workspace, hostHome, mountRules).find(({ id }) => id === skillMount)
@@ -987,7 +1093,7 @@ export function createAgentLaunchTransport({
       await child?.terminate();
       throw error;
     } finally {
-      if (control) await retireSession(sessionId, true);
+      if (history || control) await retireSession(sessionId, true);
     }
   };
 }

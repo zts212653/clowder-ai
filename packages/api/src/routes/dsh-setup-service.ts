@@ -7,7 +7,6 @@ import {
   type AcpClientConfig,
   AcpProtocolError,
 } from '../domains/cats/services/agents/providers/acp/AcpClient.js';
-import { extractMissingCredential } from '../domains/cats/services/agents/providers/acp/dsh/credential-error.js';
 import { applySessionConfiguration } from '../domains/cats/services/agents/providers/acp/session-configuration.js';
 import { prepareDshSecretPatch } from '../domains/cats/services/agents/providers/dsh-secret-patch.js';
 import { type prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
@@ -152,7 +151,10 @@ export const runDshSetupConnection: RunDshConnection = async (config, cwd, prefe
     const detail = error instanceof AcpProtocolError ? JSON.stringify(error.data) : '';
     if (/dsh_desktop_auth_read_only|Credential store modify failed/.test(`${message}\n${detail ?? ''}`))
       throw Error('dsh_setup_auth_refresh_required');
-    if (extractMissingCredential(message)) throw Error('dsh_setup_credential_missing');
+    if (
+      /llm-pi-ai:\s*no credential for provider route\s+"[^"]+"[\s\S]*?resolves\s+[A-Za-z_][A-Za-z0-9_]*\s*,\s*which is not set/i.test(message) ||
+      /llm-deepseek:\s*no API key for provider route\s+"[^"]+"[\s\S]*?store\s+[A-Za-z_][A-Za-z0-9_]*\s+through the credentials service/i.test(message)
+    ) throw Error('dsh_setup_credential_missing');
     throw Error(initialized ? 'dsh_setup_test_failed' : 'dsh_setup_start_failed');
   } finally {
     await client.close();

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { catRegistry } from '@cat-cafe/shared';
 import {
@@ -9,7 +10,9 @@ import {
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
+import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
+import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import { captureProviderMcpConfig } from '../../../cats/services/agents/providers/provider-mcp-config.js';
 import {
   type HostSessionImplementation,
@@ -334,7 +337,8 @@ export function createAgentAdapterV2Access(
           entry.operations.some(
             (operation) => operation === 'listLocalSessions' || operation === 'inspectLocalSession',
           ) &&
-          !('localSessionHistory' in entry && entry.localSessionHistory);
+          !('localSessionHistory' in entry && entry.localSessionHistory) &&
+          !declaredPlans?.some(({ action }) => action === 'listLocalSessions' || action === 'inspectLocalSession');
         const nativeSession =
           nativeTransport || !(hasNativeCarrier || hasLegacyHistory)
             ? undefined
@@ -461,6 +465,7 @@ export function createAgentAdapterV2Access(
                   packageRoot,
                   plans: memberPlans,
                   protectedNativeReadRoots,
+                  originalPreferenceDirectory,
                   managedProfile: profileScope
                     ? {
                         scope: profileScope,
@@ -526,6 +531,21 @@ export function createAgentAdapterV2Access(
                 historyTransport = {
                   transport: (method, input, signal) => invokeModule(method, input, signal, { localSessions }),
                 };
+              } else if (plannedTransport && memberPlans?.some((plan) => plan.action === action)) {
+                const projectRoot = resolveActiveProjectRoot();
+                const config = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
+                return invoke(ref, action, { sessionId: randomUUID(), ...params }, {
+                  lifetime,
+                  transportFor: () => sessionTransport,
+                  hostContext: {
+                    action,
+                    cwd: scope.cwd,
+                    roleId: catId,
+                    profileProjectRoot: projectRoot,
+                    localSession: historyScope,
+                    registeredAcpLaunch: config && { config, projectRoot, environment: role?.env },
+                  },
+                });
               } else if (plannedTransport && nativeSession) {
                 historyTransport = {
                   transport: (method, input, signal) =>

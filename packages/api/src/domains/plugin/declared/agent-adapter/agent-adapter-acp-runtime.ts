@@ -1,10 +1,8 @@
 import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
-import { PassThrough } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
-import { type AgentAdapterNativeRuntime, agentAdapterTurnBridgeFrameKind } from '@clowder-ai/agent-contract';
+import { type AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
-import { mergeStreams } from '../../../cats/services/agents/invocation/stream-merge.js';
 import {
   type AcpClient,
   AcpProtocolError,
@@ -13,7 +11,6 @@ import {
 } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
-import { deferred } from '../../external-runtime/runtime-execution.js';
 import { watchAgentSessionFile } from './agent-acp-terminal-ledger.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
@@ -21,7 +18,6 @@ const log = createModuleLogger('plugin/agent-adapter-acp');
 type AcpRuntime = NonNullable<AgentAdapterNativeRuntime['acp']>;
 type AcpFrame = Awaited<ReturnType<AcpRuntime['prompt']>> extends AsyncIterable<infer Frame> ? Frame : never;
 type PromptFailure = Pick<Extract<AcpFrame, { kind: 'terminal' }>, 'errorCode' | 'errorMessage'>;
-type TurnBridge = Pick<AcpClient, 'probeTurnBridge' | 'onTurnBridgeEvent' | 'steerTurn' | 'inspectTurnInput'>;
 type NativeClient = Pick<
   AcpClient,
   | 'newSession'
@@ -46,8 +42,6 @@ type Session = {
   configurationScope?: string;
   configOptions?: unknown;
   mcpServers?: readonly AcpMcpServer[];
-  turnBridge?: TurnBridge;
-  nativeTurnId?: number;
 };
 
 type ExactMcpRefresh = { nativeSessionId: string; mcpServers: readonly AcpMcpServer[] };
@@ -59,7 +53,6 @@ export function createAgentAdapterAcpRuntime(
     signal: AbortSignal,
   ) => Promise<{
     client: NativeClient;
-    turnBridge?: TurnBridge;
     cwd: string;
     configurationScope?: string;
     mcpServers?: readonly AcpMcpServer[];
@@ -94,7 +87,7 @@ export function createAgentAdapterAcpRuntime(
     const scope = AbortSignal.any([activation, signal]);
     scope.throwIfAborted();
     if (sessions.has(input.hostSessionId)) return { ok: false, code: 'failed' };
-    const { client, turnBridge, cwd, openSession, configurationScope, mcpServers } = await createClient(input, scope);
+    const { client, cwd, openSession, configurationScope, mcpServers } = await createClient(input, scope);
     const close = addAbortListener(scope, () => {
       void client.close().catch(() => {});
     });
@@ -110,9 +103,6 @@ export function createAgentAdapterAcpRuntime(
       scope.throwIfAborted();
       if (!native.sessionId || (input.resumeNativeSessionId && native.sessionId !== input.resumeNativeSessionId))
         return { ok: false, code: input.resumeNativeSessionId ? 'resume_unavailable' : 'failed' };
-      const capability = await turnBridge?.probeTurnBridge();
-      scope.throwIfAborted();
-      const inputAvailable = capability?.steer === true && capability.nativeTurns;
       sessions.set(input.hostSessionId, {
         client,
         nativeId: native.sessionId,
@@ -121,10 +111,9 @@ export function createAgentAdapterAcpRuntime(
         configurationScope,
         configOptions: native.configOptions,
         mcpServers,
-        turnBridge: inputAvailable ? turnBridge : undefined,
       });
       opened = true;
-      return { ok: true, nativeSessionId: native.sessionId, ...(turnBridge ? { inputAvailable } : {}) };
+      return { ok: true, nativeSessionId: native.sessionId };
     } catch (error) {
       scope.throwIfAborted();
       if (input.resumeNativeSessionId && error instanceof AcpProtocolError) {
@@ -223,25 +212,12 @@ export function createAgentAdapterAcpRuntime(
       const scope = AbortSignal.any([activation, signal]);
       return (async function* () {
         const session = await ready(hostSessionId, scope, refresh);
-        const { client, nativeId, turnBridge } = session;
+        const { client, nativeId } = session;
         const ledger = input.declaredLedger;
-        const readTerminal = ledger && client.spawnContext
-          ? await watchAgentSessionFile(ledger, client.spawnContext.env, session.cwd, nativeId, scope)
-          : undefined;
-        const receipts = turnBridge ? new PassThrough({ objectMode: true }) : undefined;
-        const turnEnded = turnBridge ? deferred<void>() : undefined;
-        let observedTurnId: number | undefined;
-        const unsubscribe = turnBridge?.onTurnBridgeEvent((event) => {
-          if (event.sessionId !== nativeId || !receipts || receipts.writableEnded || receipts.destroyed) return;
-          if (event.type === 'turn_started' && observedTurnId === undefined) {
-            observedTurnId = session.nativeTurnId = event.nativeTurnId;
-          } else if (event.nativeTurnId !== observedTurnId) return;
-          receipts.write({ kind: agentAdapterTurnBridgeFrameKind, event } satisfies AcpFrame);
-          if (event.type === 'turn_ended') {
-            session.nativeTurnId = undefined;
-            turnEnded?.resolve();
-          }
-        });
+        const readTerminal =
+          ledger && client.spawnContext
+            ? await watchAgentSessionFile(ledger, client.spawnContext.env, session.cwd, nativeId, scope)
+            : undefined;
         let usage: Readonly<Record<string, number>> | undefined;
         let failure: PromptFailure | undefined;
         const stream = client.promptStream(nativeId, hostPrompt ?? input.prompt, {
@@ -250,50 +226,29 @@ export function createAgentAdapterAcpRuntime(
           },
         });
         const abort = addAbortListener(scope, () => {
-          turnEnded?.resolve();
           client.cancelSession(nativeId, true);
         });
-        let terminal: AcpFrame | undefined;
-        const updates = (async function* (): AsyncGenerator<AcpFrame> {
-          try {
-            while (true) {
-              const next = await stream.next().catch((error: unknown) => {
-                if (error instanceof AcpSessionCancelledError) signal.throwIfAborted();
-                // The matching prompt RPC still proves that the provider finished the turn.
-                if (!(error instanceof AcpProtocolError) || !client.hasPromptFinalResponse(nativeId)) throw error;
-                if (!scope.aborted) failure = describePromptFailure?.(error);
-                return { done: true, value: 'refusal' } as const;
-              });
-              if (next.done) {
-                if (turnEnded && observedTurnId !== undefined && next.value === 'end_turn' && !scope.aborted) {
-                  const timer = setTimeout(turnEnded.resolve, 2_000);
-                  await turnEnded.promise;
-                  clearTimeout(timer);
-                }
-                terminal = {
-                  kind: 'terminal',
-                  stopReason: next.value,
-                  finalResponse: client.hasPromptFinalResponse(nativeId),
-                  ...(usage ? { usage } : {}),
-                  ...failure,
-                };
-                return;
-              }
-              yield { kind: 'update', update: next.value };
-            }
-          } finally {
-            receipts?.end();
-          }
-        })();
         try {
-          if (receipts)
-            yield* mergeStreams<AcpFrame>([updates, receipts], (_index, error) => {
-              throw error;
+          while (true) {
+            const next = await stream.next().catch((error: unknown) => {
+              if (error instanceof AcpSessionCancelledError) signal.throwIfAborted();
+              if (!(error instanceof AcpProtocolError) || !client.hasPromptFinalResponse(nativeId)) throw error;
+              if (!scope.aborted) failure = describePromptFailure?.(error);
+              return { done: true, value: 'refusal' } as const;
             });
-          else yield* updates;
-          if (terminal?.kind === 'terminal') {
-            const terminalLedger = !scope.aborted && terminal.stopReason === 'end_turn' ? await readTerminal?.() : undefined;
-            yield terminalLedger ? { ...terminal, terminalLedger } : terminal;
+            if (next.done) {
+              const terminalLedger = !scope.aborted && next.value === 'end_turn' ? await readTerminal?.() : undefined;
+              yield {
+                kind: 'terminal',
+                stopReason: next.value,
+                finalResponse: client.hasPromptFinalResponse(nativeId),
+                ...(usage ? { usage } : {}),
+                ...failure,
+                ...(terminalLedger && { terminalLedger }),
+              } satisfies AcpFrame;
+              return;
+            }
+            yield { kind: 'update', update: next.value } satisfies AcpFrame;
           }
         } catch (error) {
           if (!onSettledIdle || !(error instanceof AcpStreamIdleError) || scope.aborted) throw error;
@@ -302,38 +257,11 @@ export function createAgentAdapterAcpRuntime(
           onSettledIdle(hostSessionId, error);
           yield { kind: 'terminal', stopReason: 'refusal', finalResponse: false } satisfies AcpFrame;
         } finally {
-          unsubscribe?.();
-          session.nativeTurnId = undefined;
-          receipts?.destroy();
           abort[Symbol.dispose]();
           if (!client.hasPromptFinalResponse(nativeId)) client.cancelSession(nativeId, true);
           await stream.return('cancelled');
         }
       })();
-    },
-    async input({ hostSessionId, nativeTurnId, deliveryId, text }, signal) {
-      const scope = AbortSignal.any([activation, signal]);
-      scope.throwIfAborted();
-      const session = sessions.get(hostSessionId);
-      if (!session?.turnBridge) return undefined;
-      if (session.nativeTurnId === undefined) return { accepted: false, reason: 'no_active_turn' };
-      if (session.nativeTurnId !== nativeTurnId) return { accepted: false, reason: 'turn_mismatch' };
-      const result = await session.turnBridge.steerTurn({
-        sessionId: session.nativeId,
-        expectedTurn: nativeTurnId,
-        deliveryId,
-        text,
-      });
-      scope.throwIfAborted();
-      return result;
-    },
-    async inspectInput({ hostSessionId, deliveryId }, signal) {
-      const scope = AbortSignal.any([activation, signal]);
-      scope.throwIfAborted();
-      const session = sessions.get(hostSessionId);
-      const result = await session?.turnBridge?.inspectTurnInput(session.nativeId, deliveryId);
-      scope.throwIfAborted();
-      return result;
     },
     async cancel(hostSessionId) {
       const session = sessions.get(hostSessionId);

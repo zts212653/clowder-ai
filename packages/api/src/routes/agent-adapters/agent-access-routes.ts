@@ -13,7 +13,7 @@ import { sessionImplementationKey } from '../../domains/cats/services/agents/ses
 import { parsePluginAgentRef } from '../../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { findDshAdapterDesktop } from '../../domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
+import { findDshAdapterDesktop } from '../../utils/dsh-desktop-launch.js';
 import {
   dshDesktopAdapterRef,
   matchesOfficialAgentCatalog,

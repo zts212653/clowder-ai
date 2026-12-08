@@ -1,68 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AcpProtocolError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { describeDshResumeFailure } from '../../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
 import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
 import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
-
-test('the ACP broker relays a negotiated session turn, input and completion evidence', async (t) => {
-  const waitForInput = Promise.withResolvers();
-  t.after(() => waitForInput.resolve());
-  let emit;
-  const client = {
-    isSafeForSingleFlightReuse: true,
-    newSession: async () => ({ sessionId: 'native-session' }),
-    close: async () => {},
-    hasPromptFinalResponse: () => true,
-    async *promptStream() {
-      emit({ type: 'turn_started', sessionId: 'unrelated-session', nativeTurnId: 99 });
-      emit({ type: 'turn_started', sessionId: 'native-session', nativeTurnId: 7 });
-      await waitForInput.promise;
-      emit({ type: 'turn_ended', sessionId: 'native-session', nativeTurnId: 7, reason: 'completed' });
-      return 'end_turn';
-    },
-  };
-  const turnBridge = {
-    probeTurnBridge: async () => ({ steer: true, nativeTurns: true }),
-    onTurnBridgeEvent(callback) {
-      emit = callback;
-      return () => {
-        emit = undefined;
-      };
-    },
-    async steerTurn(input) {
-      assert.equal(input.sessionId, 'native-session');
-      assert.equal(input.expectedTurn, 7);
-      emit({ type: 'input_read', sessionId: input.sessionId, nativeTurnId: 7, deliveryId: input.deliveryId });
-      waitForInput.resolve();
-      return { accepted: true, nativeTurnId: 7, deliveryId: input.deliveryId };
-    },
-    async inspectTurnInput(sessionId, deliveryId) {
-      assert.deepEqual([sessionId, deliveryId], ['native-session', 'delivery']);
-      return { state: 'read', nativeTurnId: 7 };
-    },
-  };
-  const runtime = createAgentAdapterAcpRuntime(async () => ({ cwd: process.cwd(), client, turnBridge }), t.signal);
-  const request = { hostSessionId: 'host-session' };
-  assert.equal((await runtime.open(request, t.signal)).inputAvailable, true);
-  const stream = (await runtime.prompt({ ...request, prompt: 'initial' }, t.signal))[Symbol.asyncIterator]();
-  assert.equal((await stream.next()).value.event.nativeTurnId, 7);
-  assert.equal(
-    (await runtime.input({ ...request, nativeTurnId: 6, deliveryId: 'delivery', text: 'input' }, t.signal)).reason,
-    'turn_mismatch',
-  );
-  assert.equal(
-    (await runtime.input({ ...request, nativeTurnId: 7, deliveryId: 'delivery', text: 'input' }, t.signal)).accepted,
-    true,
-  );
-  assert.equal((await runtime.inspectInput({ ...request, deliveryId: 'delivery' }, t.signal)).state, 'read');
-  const rest = await Array.fromAsync({ [Symbol.asyncIterator]: () => stream });
-  assert.deepEqual(
-    rest.map((frame) => frame.event?.type ?? frame.kind),
-    ['input_read', 'turn_ended', 'terminal'],
-  );
-  assert.equal(emit, undefined);
-});
 
 test(
   'an acknowledged ACP session close allows a new process to resume while the old process exits',
@@ -151,7 +91,7 @@ test('an ACP adapter can report a resume failure that keeps the old binding inst
       },
     }),
     signal,
-    (error) => (error.code === -32603 ? describeDshResumeFailure(error.data) : undefined),
+    (error) => (error.code === -32603 ? 'dsh_resume_mcp_startup: 恢复会话时工具服务启动失败，已保留原历史。' : undefined),
   );
   const provider = createAgentAdapterSessionProvider(async (_, input) => {
     const result = await runtime.open(

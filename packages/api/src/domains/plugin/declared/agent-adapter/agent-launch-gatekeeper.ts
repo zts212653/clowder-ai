@@ -84,6 +84,14 @@ type LaunchScope = {
   sessionHome?: string;
   accountEnv?: Readonly<Record<string, string | null>>;
   accountSlots?: { apiKey?: string; endpoint?: string };
+  registeredAcpLaunch?: {
+    command: string;
+    args: readonly string[];
+    cwd: string;
+    environment: Readonly<Record<string, string>>;
+    executionApproval?: 'auto' | 'ask_user';
+    permissionPolicy?: string;
+  };
   callbackToken?: string;
   diagnosticEnv?: Readonly<Record<string, string>>;
   observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
@@ -285,7 +293,7 @@ export function createAgentLaunchInspection(
 /** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
 export async function captureAgentLaunchInput(
   plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, role, resumeSessionId, prompt, instructions, sessionHome }: LaunchScope,
+  { packageRoot, workspace, sessionId, model, role, resumeSessionId, prompt, instructions, sessionHome, registeredAcpLaunch }: LaunchScope,
 ) {
   if (plan.requiresNativeProfile && !sessionHome) refuse('Agent launch requires a scoped native profile');
   const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
@@ -295,7 +303,13 @@ export async function captureAgentLaunchInput(
   const candidate = await verifyPlanExecutable(plan.executable, packageRoot);
   if (!candidate) refuse('Agent launch executable is unavailable');
   const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
-  const helperCommand = nativeInput && (await verifyPlanExecutable({ source: 'path', command: nativeInput.command }));
+  const helperCommand = !nativeInput ? undefined :
+    nativeInput.registeredAcp
+      ? registeredAcpLaunch && {
+          executable: await physicalFile(registeredAcpLaunch.command),
+          script: undefined,
+        }
+      : await verifyPlanExecutable({ source: 'path', command: nativeInput.command });
   if (nativeInput && !helperCommand) refuse('Agent helper native executable is unavailable');
   const { declared, executable, script } = candidate;
   const args = materializeAgentLaunchArguments(plan, {
@@ -320,6 +334,7 @@ export async function captureAgentLaunchInput(
         executable,
         script,
         helperCommand,
+        registeredAcpLaunch,
         directory,
         String(directoryIdentity.dev),
         String(directoryIdentity.ino),
@@ -502,7 +517,15 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           JSON.stringify({
             ...preparedHelper.metadata,
             command: frozen.helperCommand.executable.path,
-            args: frozen.helperCommand.script ? [frozen.helperCommand.script.path] : [],
+            args: scope.registeredAcpLaunch?.args ?? (frozen.helperCommand.script ? [frozen.helperCommand.script.path] : []),
+            ...(scope.registeredAcpLaunch && {
+              registeredAcp: {
+                cwd: scope.registeredAcpLaunch.cwd,
+                environment: scope.registeredAcpLaunch.environment,
+                executionApproval: scope.registeredAcpLaunch.executionApproval,
+                permissionPolicy: scope.registeredAcpLaunch.permissionPolicy,
+              },
+            }),
             model: scope.model,
             role: scope.role,
             workspace: frozen.workspace,
@@ -594,8 +617,15 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
             signal.throwIfAborted();
             await child.write(Buffer.from(stdin + '\n'));
           },
-          async write() {
-            refuse('Agent launch process accepts only its frozen input');
+          async write(chunk) {
+            const methods = plan.frozenStdin?.controlMethods;
+            if (!methods) refuse('Agent launch process accepts only its frozen input');
+            const control = JSON.parse(Buffer.from(chunk).toString('utf8')) as
+              { id?: number; method?: string; params?: unknown } | null;
+            if (!control || !Number.isSafeInteger(control.id) || !methods.some((method) => method === control.method))
+              refuse('Agent launch control method is unavailable');
+            signal.throwIfAborted();
+            await child.write(Buffer.from(JSON.stringify({ id: control.id, method: control.method, params: control.params }) + '\n'));
           },
         }),
         exit: (async function* () {

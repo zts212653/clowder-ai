@@ -165,3 +165,16 @@ export async function resolveDshDesktopHome(command: string) {
   const nativeHome = realpathSync(candidate);
   return { nativeHome, nativeCwd: join(nativeHome, 'profiles/desktop') };
 }
+
+export async function findDshAdapterDesktop() {
+  if (process.platform !== 'win32') return { state: { status: 'unavailable', reason: 'dsh_windows_only' } as const };
+  const commands = await findDshDesktopCommands();
+  const [command] = commands;
+  if (!command) return { state: { status: 'not-installed' } as const };
+  if (commands.length > 1) return { state: { status: 'unavailable', reason: 'dsh_setup_desktop_ambiguous' } as const };
+  const startupArgs = ['--profile', 'acp'];
+  const compatibility = dshDesktopL0Compatibility(command, startupArgs);
+  if (!compatibility?.supported)
+    return { state: { status: 'unavailable', reason: 'dsh_desktop_version_unsupported' } as const };
+  return { command, startupArgs, state: { status: 'ready', version: compatibility.desktopVersion } as const };
+}

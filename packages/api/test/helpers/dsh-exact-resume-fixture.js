@@ -12,7 +12,6 @@ import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/
 import { InvocationRecordStore } from '../../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
-import { assertDshDesktopTextInput } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
 import { bundledAgentRegistry } from './bundled-agent-registry.js';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './message-from-fixtures.js';
 import { routingJourneyDeps } from './routing-journey-deps.js';
@@ -139,7 +138,8 @@ export function fixture(
         return;
       }
       const { hostSession } = request;
-      assertDshDesktopTextInput(hostSession.hostOptions?.contentBlocks);
+      if (hostSession.hostOptions?.contentBlocks?.some((block) => block.type !== 'text'))
+        throw new Error('DeepSeek Harness Desktop ACP only accepts text input');
       return {
         acp: {
           open(input, signal) {

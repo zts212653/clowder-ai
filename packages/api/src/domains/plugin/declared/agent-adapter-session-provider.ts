@@ -157,6 +157,7 @@ export type AgentAdapterV2HostContext = Pick<
   | 'nativeFileAccount'
   | 'nativeAccountHome'
   | 'assertSessionBindingCurrent'
+  | 'registeredAcpLaunch'
 > & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
   legacyScope?: AgentAdapterSessionScope;
@@ -679,6 +680,7 @@ export function createAgentAdapterSessionProvider(
                   nativeSessionBinding: hostOptions?.nativeSessionBinding,
                 },
                 nativeAcpRegistration: nativeAcpFacts(hostOptions),
+                registeredAcpLaunch: hostOptions?.registeredAcpLaunch,
                 ...(hostOptions?.agyAcpRecovery
                   ? {
                       nativeHistory: {
@@ -1013,6 +1015,7 @@ export function createAgentAdapterSessionProvider(
                 accountWorkspaceId: hostOptions?.codexAccountLaunch?.identity?.workspaceId,
               },
               nativeAcpRegistration: nativeAcpFacts(hostOptions),
+              registeredAcpLaunch: hostOptions?.registeredAcpLaunch,
               ...(hostOptions?.agyAcpRecovery
                 ? {
                     nativeHistory: { authority: hostOptions.agyAcpRecovery, hostSessionId: hostOptions.hostSessionId },

@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { verifyAcpBootstrap } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
 import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
 import { prepareDshSecretPatch } from '../../dist/domains/cats/services/agents/providers/dsh-secret-patch.js';
-import { inspectStandaloneDsh } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-acp-client.js';
-
+import { inspectDshNativeLaunch } from '../../dist/config/native-accounts/dsh-installation.js';
+import { resolveWindowsSpawnPlan } from '../../dist/utils/cli-spawn-win.js';
 const windows = { skip: process.platform !== 'win32' };
 const bridge = fileURLToPath(
   new URL('../../dist/domains/cats/services/agents/providers/pi/pi-acp-bridge.js', import.meta.url),
@@ -178,7 +178,10 @@ test(
     const env = { ...cleanEnv, DSH_HOME: home };
     const args = ['--profile', 'acp'];
     const command = join(installation, 'dsh.cmd');
-    const discover = () => inspectStandaloneDsh({ command, args, projectRoot: root, poolKey: { projectPath: root } });
+    const discover = () => {
+      const selected = resolveWindowsSpawnPlan(command, args, { refresh: true });
+      return inspectDshNativeLaunch({ command: selected.command, args: selected.args, projectRoot: root, env: {} });
+    };
     const classify = (entry) => auditedWindowsAcpStartup(process.execPath, [entry, ...args], env);
     try {
       mkdirSync(installation);

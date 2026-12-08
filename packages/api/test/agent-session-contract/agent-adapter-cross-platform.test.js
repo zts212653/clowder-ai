@@ -12,7 +12,7 @@ import {
   launchPlatformAgentAdapterProcess,
 } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { inspectAgentExistingProfile } from '../../dist/domains/plugin/declared/agent-adapter/agent-existing-profile-acl.js';
-import { findDshAdapterDesktop } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
+import { findDshAdapterDesktop } from '../../dist/utils/dsh-desktop-launch.js';
 import { makePrivateAgentTestDirectory } from '../helpers/private-agent-test-directory.js';
 
 test('agentAdapterDetection schema accepts optional reason field', () => {

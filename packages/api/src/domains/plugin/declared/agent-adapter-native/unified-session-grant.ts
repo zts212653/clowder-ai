@@ -3,7 +3,6 @@ import type { AgentAdapterEntry, AgentAdapterNativeRuntime, AgentAdapterOperatio
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
-import { dshDesktopL0Compatibility } from '../../../../utils/dsh-desktop-launch.js';
 import { captureClaudeMcpConfig } from '../../../cats/services/agents/providers/claude-mcp-config.js';
 import { captureCodexMcpInput } from '../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
@@ -99,21 +98,7 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
       return { frozenCodexMcpInput: await captureCodexMcpInput(catId, input.workingDirectory) };
     },
   },
-  dsh: {
-    requireExactSavedResume: 'registered-acp',
-    captureOptions: freezeAcpInvocationOptions,
-    configureStdio: true,
-    windowsProviderHostForTurn(options) {
-      const saved = options.registeredAcpLaunch;
-      return Boolean(
-        process.platform === 'win32' &&
-          saved &&
-          !options.executionAccount &&
-          saved.config.transport !== 'httpstream' &&
-          dshDesktopL0Compatibility(saved.config.command, saved.config.startupArgs)?.supported,
-      );
-    },
-  },
+  dsh: {},
   kimi: {
     restoreHistoryOnIdentityChange: true,
     requiresReopenForExecutionPreferences(previous, next) {
