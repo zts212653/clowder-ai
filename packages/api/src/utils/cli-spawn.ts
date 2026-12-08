@@ -1458,6 +1458,7 @@ function defaultSpawn(
       cwd: options.cwd,
       env: spawnPlan.env ? { ...(options.env ?? process.env), ...spawnPlan.env } : options.env,
       stdio: options.stdio,
+      windowsHide: true,
       ...(spawnPlan.shell !== undefined ? { shell: spawnPlan.shell } : {}),
     });
   }

@@ -4,6 +4,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveCliPathEntry } from '../../dist/utils/cli-resolve.js';
 import { loadCodexReadonlyFeatures } from '../helpers/bundled-codex-live-fixture.mjs';
 
 const MCP_ENV_KEYS = [
@@ -17,6 +18,9 @@ const MCP_ENV_KEYS = [
 ];
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+export const codexProbeCommand =
+  process.platform === 'win32' ? resolveCliPathEntry('codex.exe', { absoluteOnly: true }) : 'codex';
+
 export async function loadCodexLiveFixtureArgs(signal) {
   return [
     ...(await loadCodexReadonlyFeatures(signal)).flatMap((feature) => ['--disable', feature]),
@@ -46,12 +50,14 @@ export async function probeCodexNativePolicy({
   sandboxMode,
   credentialCanary,
   inspectSessionHooks = false,
-  verifyWindowsJob = false,
   credentialFile = false,
   identity = { invocationId: 'probe-invocation', callbackToken: 'probe-token', threadId: 'probe-thread' },
   requestedCall,
   prepare,
+  signal,
 } = {}) {
+  signal?.throwIfAborted();
+  if (!codexProbeCommand) throw new Error('No native codex.exe on the absolute PATH');
   policyArgs ??= await loadCodexLiveFixtureArgs();
   const root = await mkdtemp(join(tmpdir(), 'f290-native-policy-'));
   const privateCanary = 'F290_PRIVATE_NATIVE_CANARY';
@@ -335,17 +341,35 @@ export async function probeCodexNativePolicy({
   let timedOut = false;
   let killSent = false;
   let childExitAt = null;
+  let child;
   let providerHost;
+  let retirement;
+  let timer;
+  let abortProbe;
+  const retire = () =>
+    (retirement ??= providerHost.close().then(({ verdict }) => {
+      if (verdict !== 'absent') throw new Error('isolated Codex Windows Job did not retire');
+    }));
   try {
-    if (verifyWindowsJob && process.platform === 'win32') {
+    signal?.throwIfAborted();
+    if (process.platform === 'win32') {
       const { prepareWindowsProviderHost } = await import('../../dist/utils/windows-provider-host.js');
       providerHost = await prepareWindowsProviderHost({ dataDir: join(isolatedHome, 'fixture-host') });
     }
-    const child = providerHost
-      ? providerHost.launch({ command: 'codex', args, cwd: root, env })
-      : spawn('codex', args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    child.on('exit', () => {
+    signal?.throwIfAborted();
+    child = providerHost
+      ? providerHost.launch({ command: codexProbeCommand, args, cwd: root, env })
+      : spawn(codexProbeCommand, args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const { promise: closed, resolve: resolveClose, reject: rejectClose } = Promise.withResolvers();
+    child.once('close', (code, signal) => resolveClose({ code, signal }));
+    child.once('error', rejectClose);
+    child.stdin.on('error', () => {});
+    abortProbe = () => rejectClose(signal.reason);
+    signal?.addEventListener('abort', abortProbe, { once: true });
+    child.once('exit', () => {
       childExitAt = Date.now();
+      // A descendant can still hold the pipes after the provider leader exits.
+      if (providerHost) void retire().catch(rejectClose);
     });
     if (carrier === 'app_server') {
       const send = (message) => child.stdin.write(JSON.stringify(message) + '\n');
@@ -354,7 +378,13 @@ export async function probeCodexNativePolicy({
         buffer += chunk;
         let line;
         while ((line = buffer.indexOf('\n')) >= 0) {
-          const message = JSON.parse(buffer.slice(0, line));
+          let message;
+          try {
+            message = JSON.parse(buffer.slice(0, line));
+          } catch (error) {
+            rejectClose(error);
+            return;
+          }
           buffer = buffer.slice(line + 1);
           if (message.id === 1 && message.result) {
             send({ method: 'initialized' });
@@ -401,22 +431,25 @@ export async function probeCodexNativePolicy({
     });
     // The fixture runs a real native CLI and local MCP child inside a parallel full gate.
     // A cold process under load must finish its positive control before this guard fires.
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
-      killSent = child.kill();
+      if (providerHost) {
+        killSent = child.exitCode === null && child.signalCode === null;
+        void retire().then(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, rejectClose);
+      } else killSent = child.kill();
     }, 45000);
-    const closed = await new Promise((resolve, reject) => {
-      child.on('close', (code, signal) => resolve({ code, signal }));
-      child.on('error', reject);
-    });
+    const exit = await closed;
     clearTimeout(timer);
     const forbiddenEffect = await access(marker).then(
       () => true,
       () => false,
     );
     return {
-      exitCode: closed.code,
-      exitSignal: closed.signal,
+      exitCode: exit.code,
+      exitSignal: exit.signal,
       requests,
       childRequestCount,
       callbacks,
@@ -437,10 +470,17 @@ export async function probeCodexNativePolicy({
       },
     };
   } finally {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-    if (providerHost && (await providerHost.close()).verdict !== 'absent') {
-      throw new Error('isolated Codex Windows Job did not retire');
+    clearTimeout(timer);
+    if (abortProbe) signal?.removeEventListener('abort', abortProbe);
+    try {
+      if (providerHost) await retire();
+      else if (child?.exitCode === null && child.signalCode === null) child.kill();
+    } finally {
+      child?.stdin.destroy();
+      child?.stdout.destroy();
+      child?.stderr.destroy();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
     }
     await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
   }

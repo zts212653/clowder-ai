@@ -6,12 +6,14 @@ import { test } from 'node:test';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 // Existing fixture owns an isolated HOME, loopback Responses endpoint and cleanup.
 // @ts-expect-error The integration fixture is an untyped local .mjs helper.
-import { probeCodexNativePolicy } from './fixtures/codex-native-policy-probe.mjs';
+import { codexProbeCommand, probeCodexNativePolicy } from './fixtures/codex-native-policy-probe.mjs';
 import { loadCodexEffectGuard } from './helpers/declared-codex-exec.js';
 
 const fake = ['ghp', '_', 'N'.repeat(36)].join('');
 const safe = 'safe output';
-const available = spawnSync('codex', ['--version'], { timeout: 5000 }).status === 0;
+const available =
+  codexProbeCommand !== null &&
+  spawnSync(codexProbeCommand, ['--version'], { timeout: 5000, windowsHide: true }).status === 0;
 const windows = process.platform === 'win32';
 // Use the ordinary production launch mode so the native shell can reach the real guards.
 const sandboxMode = 'danger-full-access';
@@ -65,7 +67,7 @@ for (const carrier of ['exec_json', 'app_server']) {
           invokeTools: false,
           carrier,
           sandboxMode,
-          verifyWindowsJob: true,
+          signal: t.signal,
           policyArgs: guardArguments(buildCodexNativeEffectGuardArgs),
           requestedCall: (request: ToolRequest) => {
             if (request.ordinal !== 1) return;
@@ -110,7 +112,7 @@ for (const carrier of ['exec_json', 'app_server']) {
         sandboxMode,
         credentialCanary: fake,
         inspectSessionHooks: carrier === 'app_server',
-        verifyWindowsJob: true,
+        signal: t.signal,
         prepare: async (root: string) => {
           resultFile = join(root, 'fixture-result.txt');
           await writeFile(resultFile, fake);
