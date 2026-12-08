@@ -238,7 +238,7 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
   try {
     validateAgyNativeAccountMcp(home, findMonorepoRoot(process.cwd()));
     // Transport overrides own their synthetic process/authentication boundary.
-    const account = options?.agyAccount;
+    const account = options?.nativeFileAccount;
     if (account) {
       const status = inspectAgyLogin(account.credentialHome);
       if (status !== 'ready' && status !== 'refreshable')

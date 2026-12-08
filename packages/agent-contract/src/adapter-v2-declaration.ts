@@ -1,7 +1,7 @@
 import { CAT_CARRIERS } from '@cat-cafe/shared';
 import { z } from 'zod';
 import { AGENT_ADAPTER_OPTIONAL_OPERATIONS, agentAdapterMcpSchema } from './adapter-declaration.js';
-import { agentAdapterLaunchPlanSchema } from './adapter-launch-plan.js';
+import { agentAdapterLaunchPlanSchema, agentAdapterProfileFieldSchema } from './adapter-launch-plan.js';
 import { agentAdapterLegacyAcpSchema } from './adapter-legacy-acp.js';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
@@ -133,6 +133,7 @@ export type DeclaredLocalSessionHistory = z.infer<typeof localSessionHistory>;
 const legacyProfile = z.strictObject({
   directory: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
   profileDirectory: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+  profileNameField: agentAdapterProfileFieldSchema.optional(),
   key: z
     .array(
       z.enum([
@@ -240,12 +241,23 @@ const adapterEntry = z
     'A private profile requires declared launch plans',
   )
   .refine(
+    (declaration) => !declaration.launchPlan?.some(({ carrier }) => carrier && !declaration.carriers.includes(carrier)),
+    'Each launch plan carrier must be declared by its adapter',
+  )
+  .refine(
     (declaration) => !declaration.legacyProfile || declaration.profileScope,
     'A legacy profile layout requires a declared private profile',
   )
   .refine(
     (declaration) => !declaration.nativeAssets || declaration.profileScope,
     'Native assets require a declared private profile',
+  )
+  .refine(
+    (declaration) =>
+      !declaration.launchPlan?.some(
+        ({ executable }) => executable.source === 'packageNode' && executable.nativeInput,
+      ) || declaration.profileScope,
+    'Native helper input requires a declared private profile',
   )
   .refine(
     (declaration) =>

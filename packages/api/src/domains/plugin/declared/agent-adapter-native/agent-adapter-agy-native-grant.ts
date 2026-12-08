@@ -56,7 +56,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
   const opts = scope.hostOptions;
   const toolPolicy = opts?.toolExecutionPolicy;
   const project = opts?.executionAccountProjectRoot;
-  const selected = opts?.agyAccount;
+  const selected = opts?.nativeFileAccount;
   const model = opts?.executionPreferences?.model ?? scope.model;
   const isFirstPartyCli =
     opts?.executionPreferences?.clientId === 'google' &&
@@ -251,7 +251,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
               ? { reasoningEffortOverride: opts.reasoningEffortOverride }
               : {}),
             ...(opts.frozenL0Input ? { frozenL0Input: opts.frozenL0Input } : {}),
-            ...(state.managedAccount && selected ? { agyAccount: selected } : {}),
+            ...(state.managedAccount && selected ? { nativeFileAccount: selected } : {}),
             sessionId: state.native?.cliSessionId ?? scope.nativeSessionId,
             nativeSessionBinding: state.native,
             ...(state.readOnly

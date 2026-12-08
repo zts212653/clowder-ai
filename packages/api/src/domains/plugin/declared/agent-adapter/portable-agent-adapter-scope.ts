@@ -36,7 +36,8 @@ export function assertPortableMemberAccess(
   if (
     context?.nativeLaunch ||
     (context?.toolExecutionPolicy && !(profile?.readOnly && context.toolExecutionPolicy.mode === 'read_only')) ||
-    (!profile && (context?.executionAccount || Object.keys(context?.accountEnv ?? {}).length))
+    (!profile &&
+      (context?.executionAccount || context?.nativeFileAccount || Object.keys(context?.accountEnv ?? {}).length))
   )
     throw new HostProviderLaunchRejected('此 Agent 插件未获准使用成员的原生启动、账号或工具策略。');
 }

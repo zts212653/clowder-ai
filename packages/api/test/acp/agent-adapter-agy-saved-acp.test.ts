@@ -179,7 +179,7 @@ test(
           ...scope,
           hostOptions: {
             executionAccountProjectRoot: root,
-            agyAccount: { storage: 'cli_file', credentialHome: root },
+            nativeFileAccount: { storage: 'cli_file', credentialHome: root },
           },
         },
       })?.prepare,

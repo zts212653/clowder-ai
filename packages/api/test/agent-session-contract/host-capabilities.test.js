@@ -103,7 +103,10 @@ test('only the selected Host transport publishes V2 invocation capabilities', as
       };
       const access = createAgentAdapterV2Access({}, runtime, () => Object.assign(runtime.invoke, policy));
       access.registerSession(
-        { instance: { pluginId: ref.pluginId, pluginInstanceId: 'fixture', packageDigest: 'fixture' } },
+        {
+          instance: { pluginId: ref.pluginId, pluginInstanceId: 'fixture', packageDigest: 'fixture' },
+          packageRecord: { pluginId: ref.pluginId, packageDigest: 'fixture', packageState: 'installed' },
+        },
         registry,
       );
       assert.equal(registry.has(ref), true);

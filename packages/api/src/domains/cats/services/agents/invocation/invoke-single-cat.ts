@@ -4664,7 +4664,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(requestedServiceTier ? { requestedServiceTier } : {}),
       ...(accountEnv ? { accountEnv } : {}),
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
-      ...(resolvedAccount?.agy ? { agyAccount: resolvedAccount.agy } : {}),
+      ...(resolvedAccount?.agy ? { nativeFileAccount: resolvedAccount.agy } : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
       ...(service.usesSessionInstructions && params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
       ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),

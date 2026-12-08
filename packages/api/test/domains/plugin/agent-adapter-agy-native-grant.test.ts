@@ -31,7 +31,7 @@ const scope = {
   },
   hostOptions: {
     executionAccountProjectRoot: resolve('project'),
-    agyAccount: { storage: 'cli_file' as const, credentialHome: resolve('fixture-account') },
+    nativeFileAccount: { storage: 'cli_file' as const, credentialHome: resolve('fixture-account') },
   },
 };
 const request = {
@@ -260,7 +260,7 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
     catId: createCatId('agy-test'),
     invocationId: 'fixture-turn',
   };
-  const options = { executionAccountProjectRoot: project, agyAccount: agy, auditContext };
+  const options = { executionAccountProjectRoot: project, nativeFileAccount: agy, auditContext };
   const session = { ...scope, cwd, executionAccount: frozen.executionAccount, hostOptions: options };
   const initial = { ...request, activationSignal: activation.signal, hostSession: session };
   const operationSignal = () => AbortSignal.any([t.signal, AbortSignal.timeout(45_000)]);
@@ -478,7 +478,7 @@ test('managed OAuth through a fixture CLI opens, binds, resumes and cancels with
       executionAccountProjectRoot: project,
       executionAccount: frozen.executionAccount,
       executionPreferences: frozen.executionPreferences,
-      agyAccount: agy,
+      nativeFileAccount: agy,
       auditContext,
       signal: workerTest.signal,
     };

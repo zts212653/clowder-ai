@@ -57,6 +57,7 @@ export {
   agentAdapterActiveWorkContinuationSchema,
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
+  agentAdapterPreparedInputSchema,
   agentAdapterProfileFileSchema,
   agentAdapterTurnBridgeFrameKind,
 } from './adapter-native-runtime.js';

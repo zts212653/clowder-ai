@@ -6,10 +6,25 @@ import type {
   AgentAdapterOperation,
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
+import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
+import { lstat, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname } from 'node:path';
+import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
+import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
+import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
+import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
+import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
+import {
+  materializeProviderMcpConfig,
+  resolveProviderMcpConfig,
+} from '../../../cats/services/agents/providers/provider-mcp-config.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { createAgentFilePorts } from './agent-file-resources.js';
 import {
   createAgentLaunchHome,
@@ -29,6 +44,14 @@ type LaunchAuthority = {
   instance: Pick<PluginInstanceRecord, 'packageDigest' | 'lifecycleRevision'>;
   lifetime: AbortSignal;
 };
+
+function readAgentRoleSetting(role: unknown, field: string): unknown {
+  return field.split('.').reduce<unknown>((value, segment) => {
+    if (value && typeof value === 'object' && Object.hasOwn(value, segment))
+      return (value as Record<string, unknown>)[segment];
+    return undefined;
+  }, role);
+}
 
 export function createAgentLaunchTransport({
   activation,
@@ -118,16 +141,26 @@ export function createAgentLaunchTransport({
     const workspace = await validateProjectPath(context.cwd);
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
+    const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
     async function assertCurrent() {
       if ((await currentRevision()) !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
       assertMember(context);
+      await context?.assertSessionBindingCurrent?.();
     }
     let profile = profiles.get(sessionId);
     if (hasProfile && !profile) {
       const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
       const layout = managedProfile?.legacy;
       if (layout && roleId) {
+        const selected = layout.profileNameField ? readAgentRoleSetting(role, layout.profileNameField) : undefined;
+        const profileName =
+          typeof selected === 'string'
+            ? selected
+                .trim()
+                .replace(/[^A-Za-z0-9._-]/g, '-')
+                .replace(/^-+|-+$/g, '')
+            : roleId;
         const identity = {
           instance: managedProfile?.instanceId,
           role: roleId,
@@ -140,7 +173,7 @@ export function createAgentLaunchTransport({
         };
         profile = openAgentNativeProfile(
           layout.key.map((field) => identity[field]),
-          { ...layout, role: roleId },
+          { ...layout, role: profileName },
         );
       } else if (managedProfile && !layout) {
         profile = openAgentNativeProfile([
@@ -199,6 +232,13 @@ export function createAgentLaunchTransport({
         },
       } satisfies AgentAdapterNativeRuntime);
     if (!canLaunch) return invoke(action, params, signal, coordinates);
+    const needsRecord = scopedPlans.some(
+      ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.recordPreparedInput,
+    );
+    const record = context.action === 'startTurn' ? context.recordPreparedWorkerTurn : undefined;
+    if (needsRecord && !record) throw new HostProviderLaunchRejected('Agent native input recorder is unavailable');
+    let startedRecording = false;
+    let recorded = false;
     let child: AgentAdapterProcess | undefined;
     const open = createAgentLaunchProcess({
       plans: scopedPlans,
@@ -210,10 +250,81 @@ export function createAgentLaunchTransport({
       model: context.model ?? (typeof params.model === 'string' ? params.model : undefined),
       role: context.roleId,
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
-      instructions:
-        action === 'openSession' && typeof params.instructions === 'string' ? params.instructions : undefined,
+      instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
       sessionHome,
       accountEnv: managedProfile ? context.accountEnv : undefined,
+      prepareHelperInput: managedProfile
+        ? async ({ fileAccount, mcpConfiguration, profileFields, effectGuard, skillMount }) => {
+            const directory = fileAccount ? context.nativeFileAccount?.credentialHome : undefined;
+            if (
+              directory &&
+              (!(await lstat(directory)).isDirectory() ||
+                !pathsEqual(directory, await realpath(directory)) ||
+                !isPrivateDirectorySecure([directory]))
+            )
+              throw new HostProviderLaunchRejected('Agent file account directory is unsafe');
+            const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
+            let servers: Readonly<Record<string, unknown>> | undefined;
+            if (mcpConfiguration && callbackEnv) {
+              if (frozenNativeMcpConfig) {
+                ({ servers } = await materializeProviderMcpConfig(frozenNativeMcpConfig, { callbackEnv }));
+              } else {
+                const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath();
+                if (!mcpServerPath) throw new HostProviderLaunchRejected('Agent MCP runtime is unavailable');
+                servers = await resolveProviderMcpConfig({
+                  mcpServerPath,
+                  callbackEnv,
+                  workingDirectory: workspace,
+                  projectMcpRoot: context.profileProjectRoot,
+                });
+              }
+            }
+            const hostHome = homedir();
+            const hostRuntimeRoot = findMonorepoRoot();
+            const mountRules = skillMount
+              ? await readEffectiveMountRules(workspace, await resolveInvokeCapabilityRoot(hostRuntimeRoot))
+              : undefined;
+            return {
+              readOnly: mode === 'read_only',
+              invocationId: context.invocationId,
+              ...context.nativePreferences,
+              brand: { name: deploymentDefaults.brand.name, displayName: deploymentDefaults.brand.displayName },
+              hostHome,
+              hostRuntimeRoot,
+              ...(skillMount && {
+                skillMounts:
+                  buildSkillMountTargets(workspace, hostHome, mountRules).find(({ id }) => id === skillMount)
+                    ?.candidates ?? [],
+              }),
+              ...(profileFields && {
+                profileSettings: Object.fromEntries(
+                  profileFields.flatMap((field) => {
+                    const value = readAgentRoleSetting(role, field);
+                    return typeof value === 'string' ||
+                      typeof value === 'boolean' ||
+                      typeof value === 'number' ||
+                      (Array.isArray(value) && value.every((part) => typeof part === 'string'))
+                      ? [[field, value]]
+                      : [];
+                  }),
+                ),
+              }),
+              ...(effectGuard &&
+                (await readAgentAssetPaths(
+                  [{ id: 'effectGuard', path: 'native-effect-target-guard.mjs' }],
+                  dirname(secretRuntimeScript('native-effect-target-guard.mjs')),
+                ))),
+              ...(directory && {
+                fileAccount: {
+                  directory,
+                  accountRevision: context.executionAccount?.accountRevision,
+                  credentialVersion: context.executionAccount?.credentialVersion,
+                },
+              }),
+              ...(servers && { mcpConfiguration: { mcpServers: servers } }),
+            };
+          }
+        : undefined,
       activation,
       assertCurrent,
       onRetired() {
@@ -226,12 +337,35 @@ export function createAgentLaunchTransport({
     try {
       return await invoke(action, params, signal, {
         ...coordinates,
+        ...(needsRecord &&
+          record && {
+            async recordPreparedInput({ nativeInstructions }, requested) {
+              if (!child || startedRecording)
+                throw new HostProviderLaunchRejected('Agent native input is outside its admitted recording action');
+              startedRecording = true;
+              requested.throwIfAborted();
+              await assertCurrent();
+              await record(nativeInstructions);
+              await assertCurrent();
+              requested.throwIfAborted();
+              recorded = true;
+            },
+          }),
         async openProcess(input, requested) {
           child = await open(input, requested);
           const active = processes.get(sessionId) ?? new Set<AgentAdapterProcess>();
           active.add(child);
           processes.set(sessionId, active);
-          return child;
+          const writeFrozenInput = child.writeFrozenInput;
+          return needsRecord && writeFrozenInput
+            ? {
+                ...child,
+                async writeFrozenInput() {
+                  if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
+                  await writeFrozenInput();
+                },
+              }
+            : child;
         },
       });
     } catch (error) {

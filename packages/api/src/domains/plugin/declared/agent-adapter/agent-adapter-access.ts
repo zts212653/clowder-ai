@@ -1,4 +1,5 @@
 import { addAbortListener } from 'node:events';
+import { catRegistry } from '@cat-cafe/shared';
 import {
   type AgentAdapterEntry,
   type AgentAdapterNativeRuntime,
@@ -312,8 +313,12 @@ export function createAgentAdapterV2Access(
             ? resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule)
             : undefined;
         const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
+        const hasNativeCarrier =
+          !declaredPlans ||
+          ('carriers' in entry &&
+            entry.carriers.some((carrier) => !declaredPlans.some((plan) => !plan.carrier || plan.carrier === carrier)));
         const nativeSession =
-          nativeTransport || declaredPlans ? undefined : createNativeSession?.({ admission, entry, packageRoot });
+          nativeTransport || !hasNativeCarrier ? undefined : createNativeSession?.({ admission, entry, packageRoot });
         return {
           entry,
           ref,
@@ -390,12 +395,6 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, HostSessionImplementation>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
-        const managed = profileScope
-          ? {
-              readOnly:
-                launchPlans?.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only') === true,
-            }
-          : undefined;
         const originalPreferenceDirectory =
           shipped && 'legacyAcpPreferenceDirectory' in entry ? entry.legacyAcpPreferenceDirectory : undefined;
         const unregister = registry.register(
@@ -403,27 +402,33 @@ export function createAgentAdapterV2Access(
           ({ catId }) => {
             const registered = providers.get(catId);
             if (registered) return registered;
-            const plannedTransport =
-              launchPlans &&
-              createAgentLaunchTransport({
-                activation: lifetime,
-                packageDigest: instance.packageDigest,
-                packageRoot,
-                plans: launchPlans,
-                managedProfile: profileScope
-                  ? {
-                      scope: profileScope,
-                      implementation: key,
-                      instanceId: instance.pluginInstanceId,
-                      legacy: 'legacyProfile' in entry ? entry.legacyProfile : undefined,
-                    }
-                  : undefined,
-                fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
-                nativeAssets: shipped && 'nativeAssets' in entry ? entry.nativeAssets : undefined,
-                readAuthority: () => active(ref),
-                assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
-                invoke: invokeModule,
-              });
+            const carrier = catRegistry.tryGet(catId)?.config.carrier;
+            const memberPlans = launchPlans?.filter((plan) => plan.carrier === undefined || plan.carrier === carrier);
+            const managed =
+              profileScope && memberPlans?.length
+                ? { readOnly: memberPlans.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only') }
+                : undefined;
+            const plannedTransport = memberPlans?.length
+              ? createAgentLaunchTransport({
+                  activation: lifetime,
+                  packageDigest: instance.packageDigest,
+                  packageRoot,
+                  plans: memberPlans,
+                  managedProfile: profileScope
+                    ? {
+                        scope: profileScope,
+                        implementation: key,
+                        instanceId: instance.pluginInstanceId,
+                        legacy: 'legacyProfile' in entry ? entry.legacyProfile : undefined,
+                      }
+                    : undefined,
+                  fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
+                  nativeAssets: shipped && 'nativeAssets' in entry ? entry.nativeAssets : undefined,
+                  readAuthority: () => active(ref),
+                  assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
+                  invoke: invokeModule,
+                })
+              : undefined;
             const sessionTransport: SelectedTransport = {
               transport:
                 nativeTransport ??
@@ -431,8 +436,11 @@ export function createAgentAdapterV2Access(
                 ((action, params, signal, context) => {
                   if (
                     ['openSession', 'startTurn', 'input', 'inspectInput', 'inspectSessionContinuity'].includes(action)
-                  )
+                  ) {
+                    if (launchPlans?.length)
+                      throw new HostProviderLaunchRejected('This member has no admitted launch plan');
                     assertPortableMemberAccess(catId, ref, context);
+                  }
                   return transport(action, params, signal, nativeIdentity ? context : undefined);
                 }),
             };
@@ -467,7 +475,8 @@ export function createAgentAdapterV2Access(
                   : {}),
               });
             };
-            const provider: HostSessionImplementation = nativeSession?.createProvider(
+            const legacyCarrier = plannedTransport ? undefined : nativeSession;
+            const provider: HostSessionImplementation = legacyCarrier?.createProvider(
               catId,
               lifetime,
               (action, params, signal, hostSession) =>
@@ -476,8 +485,8 @@ export function createAgentAdapterV2Access(
                   lifetime,
                   transportFor: () => ({
                     transport(method, input, actionSignal) {
-                      const ports = nativeSession.grant(lifetime, method, { catId, hostSession });
-                      const prepared = nativeSession.prepareParameters(method, input, ports, hostSession);
+                      const ports = legacyCarrier.grant(lifetime, method, { catId, hostSession });
+                      const prepared = legacyCarrier.prepareParameters(method, input, ports, hostSession);
                       return invokeModule(
                         method,
                         prepared,
@@ -525,6 +534,24 @@ export function createAgentAdapterV2Access(
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
                   acceptsNativeImages: nativeTransport?.acceptsNativeImages === true,
+                  recordsPreparedInput: (mode) =>
+                    managed !== undefined &&
+                    memberPlans?.some(
+                      ({ action, mode: planMode, executable }) =>
+                        action === 'startTurn' &&
+                        (planMode ?? 'normal') === mode &&
+                        executable.source === 'packageNode' &&
+                        executable.nativeInput?.recordPreparedInput === true,
+                    ) === true,
+                  recordsPreparedInput: (mode) =>
+                    managed !== undefined &&
+                    memberPlans?.some(
+                      ({ action, mode: planMode, executable }) =>
+                        action === 'startTurn' &&
+                        (planMode ?? 'normal') === mode &&
+                        executable.source === 'packageNode' &&
+                        executable.nativeInput?.recordPreparedInput === true,
+                    ) === true,
                 },
                 lifetime,
                 {

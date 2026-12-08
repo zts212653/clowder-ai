@@ -65,7 +65,7 @@ function fixture(t: TestContext) {
       options: {
         invocationId: id,
         signal: controller.signal,
-        agyAccount: { storage: 'cli_file', credentialHome },
+        nativeFileAccount: { storage: 'cli_file', credentialHome },
       },
     }).then((plan) => {
       plans.push(plan);

@@ -114,8 +114,14 @@ export type AgentAdapterSessionInvocation = (
 
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
-export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
+export type AgentAdapterV2HostContext = Pick<
+  HostOptions,
+  'executionAccount' | 'accountEnv' | 'toolExecutionPolicy' | 'nativeFileAccount' | 'assertSessionBindingCurrent'
+> & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+  instructions?: string;
+  nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig'>;
+  nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride'>;
   profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
   profileProjectRoot?: string;
   roleId?: string;
@@ -133,6 +139,8 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         invocationId: TurnInput['invocation']['invocationId'];
         nativeSessionId?: string;
         prepareWorkerTurn?: () => Promise<unknown>;
+        recordPreparedWorkerTurn?: (nativeInstructions: string) => Promise<unknown>;
+        onNativeBound?: (binding: (nativeSessionId: string) => Promise<void>) => void;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
         recordNativeExitDetail?: (detail: NativeExitDetail) => void;
@@ -175,6 +183,7 @@ interface PortableSessionTransport {
   readonly declaresResumeFallbackInstructions?: boolean;
   readonly acceptsNativeFileEvidence?: boolean;
   readonly acceptsNativeImages?: boolean;
+  readonly recordsPreparedInput?: (mode: 'normal' | 'read_only') => boolean;
 }
 
 function protocolError(): never {
@@ -237,6 +246,7 @@ export function createAgentAdapterSessionProvider(
       initialReceipt?: { deliveryId: string; acknowledge: () => void };
       takeAcpResumeFallback?: (from: string, to: string) => boolean;
       acpStopUnconfirmed?: () => boolean;
+      nativeBinding?: (nativeSessionId: string) => Promise<void>;
     },
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
@@ -313,6 +323,7 @@ export function createAgentAdapterSessionProvider(
         )
           protocolError();
         prior.nativeId = event.nativeSessionId;
+        await terminal.nativeBinding?.(event.nativeSessionId);
         yield {
           ...event,
           ...(verified ? { nativeSessionBinding: verified } : {}),
@@ -506,6 +517,17 @@ export function createAgentAdapterSessionProvider(
                 accountEnv: hostOptions?.accountEnv,
                 profileOwner: hostOptions?.auditContext,
                 profileProjectRoot: hostOptions?.executionAccountProjectRoot,
+                nativeFileAccount: hostOptions?.nativeFileAccount,
+                assertSessionBindingCurrent: hostOptions?.assertSessionBindingCurrent,
+                instructions: effectiveInstructions,
+                nativeMcp: {
+                  callbackEnv: hostOptions?.callbackEnv,
+                  frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
+                },
+                nativePreferences: {
+                  executionPreferences: hostOptions?.executionPreferences,
+                  reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
+                },
                 toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
                 ...(nativeLaunch ? { nativeLaunch } : {}),
               },
@@ -649,6 +671,29 @@ export function createAgentAdapterSessionProvider(
       const prepare = hostOptions?.beforeProviderLaunch;
       const openedEffort = binding.scope.config?.effort;
       const portableRef = portable?.portableRef;
+      let onNativeBound: ((nativeSessionId: string) => Promise<void>) | undefined;
+      const workerTurn =
+        portableRef && prepare
+          ? (nativeInstructions: string | undefined) =>
+              prepare({
+                v: 1,
+                message: { body: prompt },
+                nativeInstructions: nativeInstructions ? [{ body: nativeInstructions }] : [],
+                runtime: {
+                  provider: portableRef,
+                  carrier: 'worker',
+                  protocol: 'agent-adapter-v2',
+                  model: (liveModel ? preferences?.model : binding.scope.model) || undefined,
+                  reasoningEffort:
+                    (liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined,
+                },
+                tools: { finalSurface: 'unknown' },
+                providerNativeVisibility: 'unsupported',
+              })
+          : undefined;
+      const staged = portable?.recordsPreparedInput?.(
+        input.invocation.toolExecutionPolicy?.mode === 'read_only' ? 'read_only' : 'normal',
+      );
       const anchor = hostOptions?.recoveryAnchor;
       const audit = hostOptions?.auditContext;
       const nativeSessionId = binding.nativeId;
@@ -708,33 +753,30 @@ export function createAgentAdapterSessionProvider(
                     onRemoteExecutionDispatched: hostOptions?.onRemoteExecutionDispatched,
                   }
                 : {}),
-              ...(portableRef && prepare
-                ? {
-                    prepareWorkerTurn: () =>
-                      prepare({
-                        v: 1,
-                        message: { body: prompt },
-                        nativeInstructions: binding.scope.instructions ? [{ body: binding.scope.instructions }] : [],
-                        runtime: {
-                          provider: portableRef,
-                          carrier: 'worker',
-                          protocol: 'agent-adapter-v2',
-                          model: (liveModel ? preferences?.model : binding.scope.model) || undefined,
-                          reasoningEffort:
-                            (liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) ||
-                            undefined,
-                        },
-                        tools: { finalSurface: 'unknown' },
-                        providerNativeVisibility: 'unsupported',
-                      }),
-                  }
-                : {}),
+              ...(workerTurn &&
+                (staged
+                  ? { recordPreparedWorkerTurn: workerTurn }
+                  : { prepareWorkerTurn: () => workerTurn(binding.scope.instructions) })),
+              onNativeBound(listener) {
+                onNativeBound = listener;
+              },
               cwd: hostOptions?.workingDirectory,
               invocationId: turn.invocationId,
               executionAccount: hostOptions?.executionAccount,
               accountEnv: hostOptions?.accountEnv,
               profileOwner: hostOptions?.auditContext,
               profileProjectRoot: hostOptions?.executionAccountProjectRoot,
+              nativeFileAccount: hostOptions?.nativeFileAccount,
+              assertSessionBindingCurrent: hostOptions?.assertSessionBindingCurrent,
+              instructions: binding.scope.instructions,
+              nativeMcp: {
+                callbackEnv: hostOptions?.callbackEnv,
+                frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
+              },
+              nativePreferences: {
+                executionPreferences: hostOptions?.executionPreferences,
+                reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
+              },
               toolExecutionPolicy: input.invocation.toolExecutionPolicy,
               recordNativeServedModel(facts) {
                 nativeServedModel = facts;
@@ -807,6 +849,7 @@ export function createAgentAdapterSessionProvider(
         () => (signal?.aborted ? undefined : nativeExitDiagnostic),
         () => (signal?.aborted ? undefined : nativeExitDetail),
         {
+          nativeBinding: onNativeBound,
           ...(hostAcpCompatibility
             ? {
                 takeAcpResumeFallback(from: string, to: string) {

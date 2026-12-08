@@ -70,7 +70,7 @@ describe('F325 AGY Work Parity Slice 1', () => {
         command: process.execPath,
         options: {
           invocationId: 'inv-settings-1',
-          agyAccount: { storage: 'cli_file', credentialHome },
+          nativeFileAccount: { storage: 'cli_file', credentialHome },
         },
       });
       try {

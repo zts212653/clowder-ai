@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CAT_CARRIERS } from '@cat-cafe/shared';
 
 const planId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const packagePath = z
@@ -11,6 +12,11 @@ const positionalInput = z.enum(['sessionId', 'resumeSessionId', 'model', 'worksp
 const flaggedInput = z.enum(['resumeSessionId', 'model', 'messageImagePaths']);
 const credentialName = z.string().regex(/^[A-Z][A-Z0-9_]{0,95}$/);
 const option = z.string().regex(/^--?[a-zA-Z][\w-]{0,62}$/);
+const pathCommand = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
+export const agentAdapterProfileFieldSchema = z
+  .string()
+  .regex(/^[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*){0,5}$/)
+  .max(160);
 const inputToken = '{{input}}';
 const frozenInputTemplate = z
   .string()
@@ -31,11 +37,31 @@ export const agentAdapterLaunchPlanSchema = z
   .strictObject({
     id: planId,
     action: z.enum(['openSession', 'startTurn']),
+    carrier: z.enum(CAT_CARRIERS).optional(),
     mode: z.enum(['normal', 'read_only']).optional(),
     requiresNativeProfile: z.literal(true).optional(),
     executable: z.discriminatedUnion('source', [
-      z.strictObject({ source: z.literal('path'), command: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/) }),
+      z.strictObject({ source: z.literal('path'), command: pathCommand }),
       z.strictObject({ source: z.literal('package'), command: packagePath }),
+      z.strictObject({
+        source: z.literal('packageNode'),
+        command: packagePath.refine((path) => /\.[cm]js$/.test(path)),
+        nativeInput: z
+          .strictObject({
+            command: pathCommand,
+            fileAccount: z.literal(true).optional(),
+            mcpConfiguration: z.literal(true).optional(),
+            profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),
+            runDirectory: packagePath.optional(),
+            effectGuard: z.literal(true).optional(),
+            skillMount: z
+              .string()
+              .regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)
+              .optional(),
+            recordPreparedInput: z.literal(true).optional(),
+          })
+          .optional(),
+      }),
     ]),
     args: z
       .array(
@@ -104,7 +130,14 @@ export const agentAdapterLaunchPlanSchema = z
       })
       .optional(),
   })
-  .refine(({ cwd, privateCwd }) => !privateCwd || cwd === 'privateHome', 'A private cwd must belong to the profile');
+  .refine(({ cwd, privateCwd }) => !privateCwd || cwd === 'privateHome', 'A private cwd must belong to the profile')
+  .refine(
+    ({ action, executable, frozenStdin }) =>
+      executable.source !== 'packageNode' ||
+      !executable.nativeInput?.recordPreparedInput ||
+      (action === 'startTurn' && frozenStdin?.input === 'prompt'),
+    'Recording native input requires a frozen turn prompt',
+  );
 
 export type AgentAdapterLaunchPlan = z.infer<typeof agentAdapterLaunchPlanSchema>;
 

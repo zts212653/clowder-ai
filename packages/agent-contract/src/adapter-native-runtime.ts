@@ -7,6 +7,12 @@ import type { AgentAdapterReviewSnapshot } from './adapter-native-review.js';
 import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
 export const agentAdapterTurnBridgeFrameKind = 'dsh_turn';
+export const agentAdapterPreparedInputSchema = z.strictObject({
+  nativeInstructions: z
+    .string()
+    .min(1)
+    .max(256 * 1024),
+});
 
 export type AgentAdapterOriginalPreferences =
   | { provenance: 'verified_native_defaults'; model: string }
@@ -258,6 +264,7 @@ export interface AgentAdapterNativeRuntime {
   ): Promise<{ ok: true }>;
   /** Persist the bounded follow-up before emitting it on the already admitted process. */
   recordContinuation?(input: z.infer<typeof agentAdapterContinuationRequestSchema>, signal: AbortSignal): Promise<void>;
+  recordPreparedInput?(input: z.infer<typeof agentAdapterPreparedInputSchema>, signal: AbortSignal): Promise<void>;
   prepareActiveWorkContinuation?(
     input: z.infer<typeof agentAdapterActiveWorkContinuationSchema>,
     signal: AbortSignal,

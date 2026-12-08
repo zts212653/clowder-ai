@@ -5,6 +5,7 @@ import {
   agentAdapterActiveWorkContinuationSchema,
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
+  agentAdapterPreparedInputSchema,
   agentAdapterProfileFileSchema,
 } from '@clowder-ai/agent-contract';
 
@@ -107,6 +108,10 @@ export function projectAgentAdapterPorts(
     if (record)
       ports.recordContinuation = (input, requested) =>
         record(agentAdapterContinuationRequestSchema.parse(input), scopedSignal(requested));
+    const recordPrepared = native.recordPreparedInput?.bind(native);
+    if (recordPrepared)
+      ports.recordPreparedInput = (input, requested) =>
+        recordPrepared(agentAdapterPreparedInputSchema.parse(input), scopedSignal(requested));
     const requestJson = native.requestJson?.bind(native);
     if (requestJson && capability?.remoteHttp) {
       ports.requestJson = (input, requested) => requestJson(input, scopedSignal(requested));

@@ -251,7 +251,7 @@ export const grantSavedAgyAcp: AgentAdapterRuntimeGrant = (request) => {
       saved.agyProfile.model !== model ||
       !isAbsolute(scope.cwd) ||
       scope.executionAccount?.authType !== 'oauth' ||
-      options.agyAccount ||
+      options.nativeFileAccount ||
       options.pluginNativeLaunch ||
       options.boundedWatcher ||
       options.liveCompanion ||
@@ -412,7 +412,7 @@ export const grantSavedAgyStdio: AgentAdapterRuntimeGrant = (request) => {
     saved.agyProfile.model !== model ||
     !isAbsolute(scope.cwd) ||
     scope.executionAccount?.authType !== 'oauth' ||
-    options.agyAccount ||
+    options.nativeFileAccount ||
     options.pluginNativeLaunch ||
     options.boundedWatcher ||
     options.liveCompanion ||

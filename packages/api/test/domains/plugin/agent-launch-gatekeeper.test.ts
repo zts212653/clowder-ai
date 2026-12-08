@@ -383,20 +383,44 @@ test(
     await Promise.all([mkdir(workspace), mkdir(packageRoot)]);
     const hookPath = join(packageRoot, 'hook.mjs');
     await writeFile(hookPath, '');
+    await writeFile(
+      join(packageRoot, 'agent.mjs'),
+      [
+        'import { createHash } from "node:crypto";',
+        'import { readFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'const launch = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE, "utf8"));',
+        'process.stdin.once("data", input => {',
+        '  const hash = createHash("sha256").update(process.argv[3]).digest("hex").slice(0, 16);',
+        '  const credential = process.env.FIXTURE_CREDENTIAL;',
+        '  process.stdout.write(input);',
+        '  process.stdout.write(credential.slice(0, 5));',
+        '  setTimeout(() => process.stdout.write(credential.slice(5) + "\\n"), 30);',
+        '  console.error(credential);',
+        '  const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned"',
+        '    && process.cwd() === join(process.env.HOME, "child", hash)',
+        '    && process.argv[2] === "--profile=" + join(process.env.HOME, "settings")',
+        '    && launch.prompt === JSON.parse(input).text && launch.workspace === process.argv[3]',
+        '    && launch.command === process.execPath && launch.args.length === 0 && launch.role === "member"',
+        '    && Object.keys(launch.mcpConfiguration.mcpServers).length === 0;',
+        '  process.exitCode = pass ? 0 : 1;',
+        '  process.stdin.destroy();',
+        '});',
+      ].join('\n'),
+    );
     const plan = agentAdapterLaunchPlanSchema.parse({
       ...node,
       action: 'startTurn',
+      executable: {
+        source: 'packageNode',
+        command: 'agent.mjs',
+        nativeInput: { command: basename(process.execPath), mcpConfiguration: true, recordPreparedInput: true },
+      },
       requiresNativeProfile: true,
       cwd: 'privateHome',
       privateCwd: { directory: 'child', suffix: 'workspaceHash' },
       env: { FIXTURE_MODE: 'planned' },
-      args: [
-        '-e',
-        'process.stdin.once("data", input => { const path = require("node:path"); const crypto = require("node:crypto"); const hash = crypto.createHash("sha256").update(process.argv[2]).digest("hex").slice(0, 16); const credential = process.env.FIXTURE_CREDENTIAL; process.stdout.write(input); process.stdout.write(credential.slice(0, 5)); setTimeout(() => process.stdout.write(credential.slice(5) + "\\n"), 30); console.error(credential); const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned" && process.cwd() === path.join(process.env.HOME, "child", hash) && process.argv[1] === "--profile=" + path.join(process.env.HOME, "settings"); process.exitCode = pass ? 0 : 1; process.stdin.destroy(); });',
-        '--',
-        { input: 'privateHome', path: 'settings', prefix: '--profile=' },
-        { input: 'workspace' },
-      ],
+      args: [{ input: 'privateHome', path: 'settings', prefix: '--profile=' }, { input: 'workspace' }],
       credentialEnv: ['FIXTURE_CREDENTIAL'],
       frozenStdin: { input: 'prompt', jsonLine: '{"text":{{input}}}' },
     });
@@ -458,6 +482,13 @@ test(
         assert.ok(child?.writeFrozenInput);
         t.after(() => child.terminate());
         await assert.rejects(child.write(Buffer.from('unchecked')), /only its frozen input/);
+        await assert.rejects(child.writeFrozenInput(), /prepared native input is not recorded/);
+        assert.ok(ports?.recordPreparedInput);
+        await ports.recordPreparedInput({ nativeInstructions: 'exact native instructions' }, signal);
+        await assert.rejects(
+          ports.recordPreparedInput({ nativeInstructions: 'another draft' }, signal),
+          /outside its admitted recording action/,
+        );
         await child.writeFrozenInput();
         await assert.rejects(child.writeFrozenInput(), /already been consumed/);
         const chunks = async (stream: AsyncIterable<Uint8Array>) => {
@@ -485,6 +516,18 @@ test(
       profileProjectRoot: root,
       profileOwner: { userId: 'owner', threadId: 'thread' },
       accountEnv: { FIXTURE_CREDENTIAL: 'exact-fixture-secret', FIXTURE_UNUSED: 'unused' },
+      nativeMcp: {
+        callbackEnv: {},
+        frozenNativeMcpConfig: {
+          servers: {},
+          source: 'fallback',
+          pluginMcpServerNames: [],
+          catCafeMcpServerNames: [],
+        },
+      },
+      async recordPreparedWorkerTurn(instructions: string) {
+        assert.equal(instructions, 'exact native instructions');
+      },
     } as const;
     await assert.rejects(
       transport('startTurn', { sessionId: 'first', prompt: 'unused' }, lifetime, {

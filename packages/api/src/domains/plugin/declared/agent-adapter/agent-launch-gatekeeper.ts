@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -75,6 +75,9 @@ type LaunchScope = {
   instructions?: string;
   sessionHome?: string;
   accountEnv?: Readonly<Record<string, string>>;
+  prepareHelperInput?: (
+    input: NonNullable<Extract<AgentAdapterLaunchPlan['executable'], { source: 'packageNode' }>['nativeInput']>,
+  ) => Promise<Readonly<Record<string, unknown>>>;
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
@@ -84,8 +87,8 @@ function refuse(reason: string): never {
   throw new HostProviderLaunchRejected(reason);
 }
 
-export async function createAgentLaunchHome(): Promise<string> {
-  const root = await realpath(tmpdir());
+export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
+  const root = await realpath(base);
   if (process.platform !== 'win32') return mkdtemp(resolve(root, 'agent-launch-'));
   const home = resolve(root, `agent-launch-${randomUUID()}`);
   createWin32PrivateDirectory(home);
@@ -100,7 +103,8 @@ export async function openAgentNativeProfile(
   await mkdir(dataRoot, { recursive: true });
   if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
   const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-  if (legacy && !/^[\w-][\w.-]{0,191}$/.test(legacy.role)) refuse('Agent profile role path is invalid');
+  if (legacy && (!/^[\w.-]{1,255}$/.test(legacy.role) || legacy.role === '.' || legacy.role.includes('..')))
+    refuse('Agent profile role path is invalid');
   const root = await ensureAgentProfileDirectory(
     dataRoot,
     legacy ? `${legacy.directory}/${digest}/${legacy.profileDirectory}` : 'agent-runtime-profiles',
@@ -113,8 +117,8 @@ export async function openAgentNativeProfile(
   return path;
 }
 
-export async function releaseAgentLaunchHome(home: string): Promise<void> {
-  const root = await realpath(tmpdir());
+export async function releaseAgentLaunchHome(home: string, base = tmpdir()): Promise<void> {
+  const root = await realpath(base);
   const physical = await realpath(home).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
   });
@@ -157,13 +161,17 @@ export async function readAgentAssetPaths(
   return Object.fromEntries(entries);
 }
 
-async function verifyPlanExecutable(plan: AgentAdapterLaunchPlan, packageRoot?: string) {
-  const candidate = await resolvePlanExecutable(plan.executable, packageRoot);
+async function verifyPlanExecutable(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
+  const candidate = await resolvePlanExecutable(selection, packageRoot);
   if (!candidate) return;
   const declared = await physicalFile(candidate);
+  if (selection.source === 'packageNode') {
+    const executable = await physicalFile(process.execPath);
+    return { declared, executable, script: declared };
+  }
   const windows = process.platform === 'win32';
   const shimPath =
-    windows && plan.executable.source === 'path' && /\.cmd$/i.test(declared.path) ? parseShimFile(declared.path) : null;
+    windows && selection.source === 'path' && /\.cmd$/i.test(declared.path) ? parseShimFile(declared.path) : null;
   const shim = shimPath ? await physicalFile(shimPath) : undefined;
   const script = shim && !/\.exe$/i.test(shim.path) ? shim : undefined;
   const node = script ? resolveCliPathEntry('node.exe', { absoluteOnly: true }) : undefined;
@@ -180,7 +188,14 @@ export function createAgentLaunchInspection(
   return async (signal) => {
     signal.throwIfAborted();
     try {
-      const resolved = await Promise.all(plans.map((plan) => verifyPlanExecutable(plan, packageRoot)));
+      const executables = plans.flatMap(({ executable }): AgentAdapterLaunchPlan['executable'][] =>
+        executable.source === 'packageNode' && executable.nativeInput
+          ? [executable, { source: 'path', command: executable.nativeInput.command }]
+          : [executable],
+      );
+      const resolved = await Promise.all(
+        executables.map((executable) => verifyPlanExecutable(executable, packageRoot)),
+      );
       signal.throwIfAborted();
       return { status: resolved.every(Boolean) ? 'ready' : 'not-installed' };
     } catch {
@@ -200,8 +215,11 @@ export async function captureAgentLaunchInput(
   if (!directory || !pathsEqual(workspace, directory)) refuse('Agent launch workspace is outside its admitted scope');
   const directoryIdentity = await lstat(directory, { bigint: true });
   if (!directoryIdentity.isDirectory()) refuse('Agent launch workspace is outside its admitted scope');
-  const candidate = await verifyPlanExecutable(plan, packageRoot);
+  const candidate = await verifyPlanExecutable(plan.executable, packageRoot);
   if (!candidate) refuse('Agent launch executable is unavailable');
+  const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
+  const helperCommand = nativeInput && (await verifyPlanExecutable({ source: 'path', command: nativeInput.command }));
+  if (nativeInput && !helperCommand) refuse('Agent helper native executable is unavailable');
   const { declared, executable, script } = candidate;
   const args = materializeAgentLaunchArguments(plan, {
     sessionId,
@@ -224,6 +242,7 @@ export async function captureAgentLaunchInput(
         declared,
         executable,
         script,
+        helperCommand,
         directory,
         String(directoryIdentity.dev),
         String(directoryIdentity.ino),
@@ -232,7 +251,15 @@ export async function captureAgentLaunchInput(
       ]),
     )
     .digest('hex');
-  return { executable: executable.path, script: script?.path, workspace: directory, args, stdin, fingerprint };
+  return {
+    executable: executable.path,
+    script: script?.path,
+    workspace: directory,
+    args,
+    stdin,
+    fingerprint,
+    helperCommand,
+  };
 }
 
 type PrivateArgument = { input: 'privateHome'; path?: string; prefix?: string };
@@ -278,7 +305,7 @@ export function materializeAgentLaunchArguments(
 
 const systemKeys = ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'ComSpec', 'LANG', 'LC_ALL'] as const;
 const controlEnv =
-  /^(?:CAT_CAFE_|NODE_|NPM_|LD_|DYLD_|PYTHON|GIT_|BASH_|PSMODULEPATH$|PATH$|PATHEXT$|SYSTEMROOT$|WINDIR$|COMSPEC$|HOME$|USERPROFILE$|APPDATA$|LOCALAPPDATA$|XDG_|TEMP$|TMP$|TMPDIR$|PWD$|INIT_CWD$)/i;
+  /^(?:AGENT_ADAPTER_|CAT_CAFE_|NODE_|NPM_|LD_|DYLD_|PYTHON|GIT_|BASH_|PSMODULEPATH$|PATH$|PATHEXT$|SYSTEMROOT$|WINDIR$|COMSPEC$|HOME$|USERPROFILE$|APPDATA$|LOCALAPPDATA$|XDG_|TEMP$|TMP$|TMPDIR$|PWD$|INIT_CWD$)/i;
 
 function redactAgentCredentialOutput(secrets: readonly string[]) {
   const values = [...new Set(secrets.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]))].sort(
@@ -337,10 +364,13 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
     const windows = process.platform === 'win32';
     const home = scope.sessionHome ?? (await createAgentLaunchHome());
     let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
+    let helperHome: string | undefined;
+    let helperBase: string | undefined;
     let retired: Promise<void> | undefined;
     const retire = () =>
       (retired ??= (async () => {
         if (host) await confirmProviderRetired(host, 'Agent launch');
+        if (helperHome) await releaseAgentLaunchHome(helperHome, helperBase);
         if (!scope.sessionHome) await releaseAgentLaunchHome(home);
         scope.onRetired?.();
       })().catch((error) => {
@@ -379,6 +409,33 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         }),
       );
       if (frozen.script) args.unshift(frozen.script);
+      let inputFile: string | undefined;
+      const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
+      if (nativeInput && frozen.helperCommand && scope.prepareHelperInput) {
+        helperBase = nativeInput.runDirectory
+          ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory)
+          : undefined;
+        helperHome = await createAgentLaunchHome(helperBase);
+        inputFile = resolve(helperHome, 'input.json');
+        const metadata = await scope.prepareHelperInput(nativeInput);
+        await writeFile(
+          inputFile,
+          JSON.stringify({
+            ...metadata,
+            command: frozen.helperCommand.executable.path,
+            args: frozen.helperCommand.script ? [frozen.helperCommand.script.path] : [],
+            model: scope.model,
+            role: scope.role,
+            workspace: frozen.workspace,
+            profileHome: home,
+            runHome: helperHome,
+            nativeSessionId: scope.resumeSessionId,
+            prompt: scope.prompt,
+            instructions: scope.instructions,
+          }),
+          { flag: 'wx', mode: 0o600 },
+        );
+      } else if (nativeInput) refuse('Agent helper input is unavailable');
       host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
       if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
       if ((await captureAgentLaunchInput(plan, scope)).fingerprint !== frozen.fingerprint)
@@ -402,6 +459,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           ...plan.env,
           ...accountEnv,
           GIT_TERMINAL_PROMPT: '0',
+          ...(inputFile ? { AGENT_ADAPTER_INPUT_FILE: inputFile } : {}),
           HOME: home,
           USERPROFILE: home,
           APPDATA: home,
