@@ -722,6 +722,7 @@ export function createAgentAdapterV2Access(
                           executable.source === 'packageNode' && executable.nativeInput?.messageImages === true,
                       ) === true),
                   ignoresNativeCliConfig: managed?.frozenAccount === true,
+                  hasNativeLaunchPlan: managed?.nativeLaunch === true,
                   ...(preparedCarrier && {
                     preparedInputRuntime: { ...preparedCarrier, protocol: preparedCarrier.carrier },
                   }),

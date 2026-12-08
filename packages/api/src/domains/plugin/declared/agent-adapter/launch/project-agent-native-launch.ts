@@ -9,9 +9,9 @@ export function projectNativeLaunch(
   acceptsNativeImages = false,
   acceptsScopedMemberMcp = false,
   ignoresNativeCliConfig = false,
+  hasNativeLaunchPlan = false,
 ) {
   if (!options) return;
-  const clientId = options.executionPreferences?.clientId;
   const images = acceptsNativeImages ? options.contentBlocks?.filter((block) => block.type === 'image') : undefined;
   const mode = options.toolExecutionPolicy?.mode;
   const live = options.liveCompanion
@@ -53,7 +53,7 @@ export function projectNativeLaunch(
     !options.codexAccountLaunch &&
     !options.codexOrdinaryNativeProfile &&
     !images?.length &&
-    clientId !== 'opencode'
+    !hasNativeLaunchPlan
   )
     return;
   return {

@@ -275,6 +275,7 @@ interface PortableSessionTransport {
   readonly acceptsNativeImages?: boolean;
   readonly acceptsScopedMemberMcp?: boolean;
   readonly ignoresNativeCliConfig?: boolean;
+  readonly hasNativeLaunchPlan?: boolean;
   readonly preparedInputRuntime?: { provider: string; carrier: string; protocol: string };
   readonly recordsPreparedInput?: (mode: 'normal' | 'read_only') => boolean;
   readonly acceptsNativeGoals?: boolean;
@@ -665,6 +666,7 @@ export function createAgentAdapterSessionProvider(
             portable.acceptsNativeImages,
             portable.acceptsScopedMemberMcp,
             portable.ignoresNativeCliConfig,
+            portable.hasNativeLaunchPlan,
           );
         const reply = portable
           ? await portable.invoke(
@@ -972,6 +974,7 @@ export function createAgentAdapterSessionProvider(
           portable.acceptsNativeImages,
           portable.acceptsScopedMemberMcp,
           portable.ignoresNativeCliConfig,
+          portable.hasNativeLaunchPlan,
         );
       const stream = await (portable
         ? portable.invoke(
