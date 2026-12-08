@@ -210,6 +210,13 @@ test(
       symlinkSync(outsideProfiles, redirectedProfiles, 'junction');
       try {
         assert.equal(classify(entry), undefined);
+        assert.equal(
+          auditedWindowsAcpStartup(process.execPath, [entry, ...args], {
+            ...env,
+            DSH_HOME: join(redirectedProfiles, 'missing-home'),
+          }),
+          undefined,
+        );
       } finally {
         rmSync(redirectedProfiles);
       }

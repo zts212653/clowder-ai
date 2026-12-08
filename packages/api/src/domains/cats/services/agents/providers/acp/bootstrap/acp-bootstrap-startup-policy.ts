@@ -256,6 +256,15 @@ export function auditedWindowsAcpStartup(
     if (!configuredHome && userProfile && resolve(userProfile).toLowerCase() !== homedir().toLowerCase())
       return undefined;
     const home = resolve(configuredHome || join(homedir(), '.dsh'));
+    // The CLI may initialize a missing home, so check the first directory it can write through.
+    for (let ancestor = home; ; ancestor = dirname(ancestor)) {
+      const info = lstatSync(ancestor, { throwIfNoEntry: false });
+      if (info) {
+        if (!info.isDirectory() || realpathSync(ancestor).toLowerCase() !== ancestor.toLowerCase()) return undefined;
+        break;
+      }
+      if (dirname(ancestor) === ancestor) return undefined;
+    }
     const profiles = join(home, 'profiles');
     const profile = join(profiles, 'acp');
     if (![home, profiles, profile].every((path) => hasDirectPathOrIsAbsent(path, true))) return undefined;
