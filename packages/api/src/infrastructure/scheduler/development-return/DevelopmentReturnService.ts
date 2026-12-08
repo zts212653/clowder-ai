@@ -12,10 +12,6 @@ import { deriveGrowingSourceMessageRevision } from '../../../domains/cats/servic
 import type { IProposalStore } from '../../../domains/cats/services/stores/ports/ProposalStore.js';
 import type { ITaskStore } from '../../../domains/cats/services/stores/ports/TaskStoreContract.js';
 import type { IThreadStore } from '../../../domains/cats/services/stores/ports/ThreadStore.js';
-import type {
-  RecordedReviewProof,
-  RecordedReviewQuery,
-} from '../../capability-evolution/adapters/request-review/request-review-provenance.js';
 import type { DynamicTaskStore } from '../DynamicTaskStore.js';
 import type { TaskRunnerV2 } from '../TaskRunnerV2.js';
 import { createDevelopmentReturnTemplate } from '../templates/development-return.js';
@@ -31,6 +27,7 @@ import {
 } from './DevelopmentReturnReportSource.js';
 import { publishDevelopmentReturnRetirement } from './DevelopmentReturnRetirement.js';
 import { parseDevelopmentReturnActionLeaseRef, sameDevelopmentReturnSource } from './DevelopmentReturnSource.js';
+import type { RecordedReviewProof, RecordedReviewQuery } from './recorded-review-provenance.js';
 
 export interface DevelopmentReturnDeps {
   emit: (ownerUserId: string, event: string, data: unknown) => void;

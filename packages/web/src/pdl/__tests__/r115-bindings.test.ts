@@ -1,10 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { assetReviewFixture } from '@/components/capability-evolution/__tests__/evolution-asset-fixtures';
-import { assetRef, PROGRAM_ID, programFixture } from '@/components/capability-evolution/__tests__/evolution-fixtures';
-import type { EvolutionProgramProjection } from '@/components/capability-evolution/evolution-program-projection';
-import { useEvolutionProgressRequests } from '@/components/capability-evolution/journey/evolution-progress-request';
 import { apiFetch } from '@/utils/api-client';
-import { useEvolutionBindings } from '../useEvolutionBindings';
 import { useOpsBindings } from '../useOpsBindings';
 import { fixtureData } from './chat-fixture';
 import { act, cleanup, renderHook, waitFor } from './hook-host';
@@ -28,67 +23,6 @@ const opsUi = () => ({
   rescueSel: {} as Record<string, boolean>,
 });
 afterEach(cleanup);
-
-it('reads exact asset history and receipts without adopting the selected version or borrowing another owner', async () => {
-  const owner = programFixture();
-  owner.program.currentAssetVersionRefs = [assetRef('v2')];
-  const paths: string[] = [];
-  let mismatch = false;
-  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
-    const p = String(path);
-    paths.push(p);
-    expect(init?.method ?? 'GET').toBe('GET');
-    if (p === '/api/capability-evolution/programs') return response({ programs: [owner] });
-    if (p.includes('/asset-review')) {
-      const selected = new URL(p, 'https://api.test').searchParams.get('selectedVersionRef');
-      const version = selected ? JSON.parse(selected).version : 'v2';
-      const review = assetReviewFixture(version);
-      if (mismatch) review.objectRef = { ...review.objectRef, ownerStateRef: 'different-object' };
-      return response(review);
-    }
-    return response(owner);
-  });
-  const ui = { evoId: null as string | null, evoReading: {} };
-  const { result } = renderHook(() => useEvolutionBindings(ui, true));
-  await act(() => result.current.action('evolutionOpen', { id: PROGRAM_ID }));
-  await waitFor(() =>
-    expect(
-      projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.selected?.uses[0].use,
-    ).toBe('applied'),
-  );
-  expect(
-    projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.versions.find(
-      (v: { adopted: boolean }) => v.adopted,
-    )?.ref.version,
-  ).toBe('v2');
-  await act(() =>
-    result.current.action('evolutionOpen', { id: PROGRAM_ID, versionRef: JSON.stringify(assetRef('v1')) }),
-  );
-  await waitFor(() =>
-    expect(
-      projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.selected?.versionRef.version,
-    ).toBe('v1'),
-  );
-  expect(projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.selected?.uses).toEqual(
-    [],
-  );
-  expect(projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.diff?.summary).toBe(
-    'v1 的人话变化说明',
-  );
-  expect(
-    projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.versions.find(
-      (v: { adopted: boolean }) => v.adopted,
-    )?.ref.version,
-  ).toBe('v2');
-  expect(paths.some((p) => p.includes('selectedVersionRef='))).toBe(true);
-  mismatch = true;
-  await act(() => result.current.action('refresh', { k: 'evolution' }));
-  await waitFor(() =>
-    expect(projectOwner('evolution', result.current, ui, undefined, undefined).cafeWsEvo.load).toBe('error'),
-  );
-  expect(projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.catalog).toBeUndefined();
-  expect(projectOwner('evolution', result.current, ui, undefined, undefined).evolutionAssets.selected).toBeUndefined();
-});
 
 it('reads the opened session independently of filtering, uses owner cursors and resets them per view', async () => {
   const requests: string[] = [];
@@ -354,46 +288,4 @@ it('keeps brake owner state after a failed save and rescues only scanned selecte
       },
     },
   });
-});
-
-it('uses exact evolution reads and shared lifecycle writer, accepts CAS owner state and rejects stale commands', async () => {
-  let owner: EvolutionProgramProjection = programFixture('constituting');
-  const writes: Record<string, unknown>[] = [];
-  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
-    if (String(path).endsWith('/commands')) {
-      const command = JSON.parse(String(init?.body));
-      writes.push(command);
-      owner = { ...owner, program: { ...owner.program, sequence: 2, lifecycle: 'paused' } };
-      return response({ projection: owner }, 409);
-    }
-    if (path === '/api/capability-evolution/programs') return response({ programs: [owner] });
-    return response(owner);
-  });
-  useEvolutionProgressRequests.setState({ records: {}, pending: {}, errors: {} });
-  const ui = { evoId: null as string | null, evoReading: {} };
-  const { result } = renderHook(() => useEvolutionBindings(ui, true));
-  await act(() => result.current.action('evolutionOpen', { id: PROGRAM_ID }));
-  await waitFor(() =>
-    expect(projectOwner('evolution', result.current, ui, undefined, undefined).evolutionOwner?.program.programId).toBe(
-      PROGRAM_ID,
-    ),
-  );
-  await act(async () => {
-    await expect(
-      result.current.action('evoLifecycle', { programId: PROGRAM_ID, expectedRevision: '1', op: 'pause' }),
-    ).rejects.toThrow('最新状态');
-  });
-  expect(writes[0]).toMatchObject({
-    expectedSequence: 1,
-    action: { type: 'pause', reasonRef: { ownerFeatureId: 'F311' } },
-  });
-  expect(projectOwner('evolution', result.current, ui, undefined, undefined).evolutionOwner?.program.lifecycle).toBe(
-    'paused',
-  );
-  await act(async () => {
-    await expect(
-      result.current.action('evoLifecycle', { programId: PROGRAM_ID, expectedRevision: '1', op: 'resume' }),
-    ).rejects.toThrow('已更新');
-  });
-  expect(writes).toHaveLength(1);
 });

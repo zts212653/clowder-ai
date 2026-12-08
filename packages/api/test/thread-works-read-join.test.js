@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { MediaOwnerError } from '../dist/domains/video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../dist/domains/content-owner/media-errors.js';
 import { threadWorksJoinFixture } from './helpers/thread-works-join-fixture.js';
 
 test('admitted thread Works overlaps title and real owner reads while preserving DTO order and admission', async (t) => {

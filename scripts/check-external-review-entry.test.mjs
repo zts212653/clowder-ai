@@ -5,10 +5,7 @@ import { describe, it } from 'node:test';
 import * as reviewGuard from './check-external-review-closure.mjs';
 
 const routingFixture = JSON.parse(
-  readFileSync(
-    resolve(import.meta.dirname, '../packages/api/test/harness-eval/fixtures/review-completion-routing.json'),
-    'utf8',
-  ),
+  readFileSync(resolve(import.meta.dirname, '../scripts/test-helpers/review-completion-routing.json'), 'utf8'),
 );
 
 describe('external review entry mode hard guard', () => {

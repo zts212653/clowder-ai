@@ -1,4 +1,4 @@
-import type { ContentActorV1 } from '../content-owner/types.js';
+import type { ContentActorV1 } from '../../content-owner/types.js';
 
 /** Supplied by an authenticated Host caller, never parsed from a project/document payload. */
 export interface VideoProjectPrincipal {

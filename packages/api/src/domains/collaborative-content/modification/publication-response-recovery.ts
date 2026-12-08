@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import type { ArtifactReviewReturnDispatcher } from '../../growing/ArtifactReviewReturnDispatcher.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import { reviewVersionOperationId } from '../artifact-review/version-response-service.js';
 import type { MediaPublicationBinding } from './media-publication/media-publication-binding.js';

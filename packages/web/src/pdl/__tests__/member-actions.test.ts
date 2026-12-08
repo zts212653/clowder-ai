@@ -201,6 +201,37 @@ it('projects actual strategy capability and native launch choices without turnin
   });
 });
 
+it('starts Agent Access discovery while the library catalog is pending', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const libraries = Promise.withResolvers<Response>();
+  vi.mocked(apiFetch).mockImplementation((path, init) =>
+    path === '/api/agent-providers' ? libraries.promise : base(path, init),
+  );
+  const settings = readMemberSettings();
+  try {
+    await vi.waitFor(() =>
+      expect(apiFetch).toHaveBeenCalledWith('/api/agent-access/v1/detect', expect.objectContaining({ method: 'POST' })),
+    );
+    expect(vi.mocked(apiFetch).mock.calls.map(([path]) => path)).not.toContain('/api/cats/native-runtimes');
+  } finally {
+    libraries.resolve(Response.json({ libraries: [] }));
+  }
+  expect(await settings).toMatchObject({ accounts: profiles, templates: [template] });
+});
+
+it('falls back to native discovery for an old Host only after its aggregate route returns 404', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/detect') return new Response(null, { status: 404 });
+    if (path === '/api/cats/native-runtimes') return Response.json({ runtimes: [] });
+    return base(path, init);
+  });
+  expect(await readMemberSettings()).toMatchObject({ accounts: profiles, templates: [template] });
+  const paths = vi.mocked(apiFetch).mock.calls.map(([path]) => path);
+  const discoveryPaths = ['/api/agent-access/v1/detect', '/api/cats/native-runtimes'];
+  expect(paths.filter((path) => discoveryPaths.includes(path))).toEqual(discoveryPaths);
+});
+
 it('keeps the member settings readable without borrowing a native source when Agent Access is unavailable', async () => {
   const base = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>

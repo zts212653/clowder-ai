@@ -176,7 +176,7 @@ opus-47 原把 `workspace-navigator` / `rich-messaging` / `browser-preview` 一�
 
 **场景 trigger**：有明确 consumer，需要判断某个候选是否更有效、校准量尺，或设计干预与独立验收。
 **用法**：加载 `eval-design`，在原任务写清对象/版本、真实样本与对照、判断和校准、成本、独立验收及采用条件，交回原 owner。
-**边界**：确定性 bug 走 debugging / tdd；单次交付走 quality-gate。使用方法不要求注册 F192、publish_verdict、创建 Program 或自动复评；既有 Program 的正式证据仍走当前 owner 契约。
+**边界**：确定性 bug 走 debugging / tdd，单次交付走 quality-gate。比较结论连同样本、对照与采用条件留在原任务。
 
 ### 13. `search_evidence` + drilldown（F209 evidence recall 优化）
 
@@ -269,19 +269,13 @@ opus-47 原把 `workspace-navigator` / `rich-messaging` / `browser-preview` 一�
 **场景 trigger**：Siamese / Antigravity carrier 或 model sticky 行为异常
 **Source**：`docs/architecture/cli-integration.md` + F210
 
-### 22. `capability-evolution` — F311 能力进化入口
+### 22. `capability-evolution` — 能力改进方法
 
-**坏直觉**：听到“你们能进化什么”只讲成长理念或总结旧教训；听到“我们来进化 X”或直接的 Agent / 业务结果，只给建议，不启动已经上线的 Program
+**场景 trigger**：用户询问“能进化什么”，或给出希望 Agent 或业务能力达到的具体结果。
 
-**场景 trigger**：
+**用法**：加载 `capability-evolution` 的方法导航。询问先解释边界，具体目标在当前任务交付可检查的准备。需要定义效果时进入 `eval-design`。F311 Host 项目入口已退役。
 
-- 信息型：“能进化什么 / 能力进化是什么” → 解释范围与边界，零写入
-- 动作型：“我们来进化 X”且 X 是具体目标 → 解析 canonical targetRef
-- 动作型：“让 / 请让 Agent 或业务能力达到 Y”且不是问句、显式延后或只讨论 → 使用 F311 admission identity 解析 canonical targetRef；不要追问具体实现
-
-**用法**：加载 `capability-evolution`；只有动作型才调用 `cat_cafe_start_evolution_program`，并用触发消息的 exact `sourceMessageId` 作为 `clientMessageId`；问句、显式延后或只讨论保持零写入。启动后在同一 invocation 继续 get / begin / submit / get，交出首轮正式准备
-
-**边界**：家里已有答案却让 You 重说时走 `code-as-harness`；既往方法总结回原任务或现有方法文档，同类新活做到第二次、想沉淀成技能时用 `writing-skills`；确定性 bug 走 test/guard；运行健康走 F153 logs/metrics/traces；未知 owner 不猜投，用 F311 admission identity + typed blocker 保持诚实
+**边界**：确定性 bug 走 test/guard，运行健康走 F153 logs/metrics/traces。已明确的业务目标可先调查真实 owner 和可用证据。
 
 **历史 Eval 规则（自动评估已停用）**：`eval:capability-wakeup` 的机械规则只统计它能确定判别的显式具体目标；语义型直接目标留给 rubric judge，不能靠扩写 regex 偷渡进机械分母。当前 Tier 调整沿下方维护协议。
 

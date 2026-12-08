@@ -6,10 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
-import {
-  parseVideoProbe,
-  probeImmutableMedia,
-} from '../src/domains/video-studio/content-owner/published-media-probe.js';
+import { parseVideoProbe, probeImmutableMedia } from '../src/domains/content-owner/published-media-probe.js';
 
 test('source dimensions come from actual PNG bytes, not the filename or client width', async () => {
   const bytes = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#f5edda' } })

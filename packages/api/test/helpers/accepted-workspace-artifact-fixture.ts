@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
-import type { GlobalArtifactWorkLineageResolverHolder } from '../../src/domains/video-studio/content-owner/global-artifact-work-lineage.js';
+import type { GlobalArtifactWorkLineageResolverHolder } from '../../src/domains/content-owner/global-artifact-work-lineage.js';
 import { signEditToken } from '../../src/domains/workspace/workspace-edit.ts';
 import { registerContentModificationRoutes } from '../../src/routes/content-modification-routes.ts';
 import { threadsRoutes } from '../../src/routes/threads.ts';

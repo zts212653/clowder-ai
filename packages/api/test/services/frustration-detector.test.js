@@ -9,13 +9,12 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
  * - shouldTrigger: cancel burst threshold
  * - isDuplicate / dedup window
  * - buildFrustrationIssueCard: card structure
- * - buildFrustrationIssueInteractive: interactive block structure
  * - evaluate: full pipeline (mock messageStore)
  */
 
 let shouldTrigger, isDuplicate, markTriggered, resetDedup;
 let TRIGGERING_REASON_CODES, CANCEL_BURST_THRESHOLD;
-let buildFrustrationIssueCard, buildFrustrationIssueInteractive;
+let buildFrustrationIssueCard;
 let evaluate;
 
 beforeEach(async () => {
@@ -30,7 +29,6 @@ beforeEach(async () => {
 
   const cardBuilder = await import('../../dist/domains/cats/services/frustration/frustration-card-builder.js');
   buildFrustrationIssueCard = cardBuilder.buildFrustrationIssueCard;
-  buildFrustrationIssueInteractive = cardBuilder.buildFrustrationIssueInteractive;
 
   // Reset dedup state between tests
   resetDedup();
@@ -257,48 +255,6 @@ describe('F222: buildFrustrationIssueCard', () => {
   it('includes error logs in body', () => {
     const card = buildFrustrationIssueCard(mockIssue);
     assert.ok(card.bodyMarkdown.includes('401 Unauthorized'));
-  });
-});
-
-describe('F222: buildFrustrationIssueInteractive', () => {
-  const mockIssue = {
-    issueId: 'fi_test456',
-    status: 'draft',
-    threadId: 'thread_t1',
-    userId: 'user_u1',
-    catId: 'cat-test',
-    signalType: 'cancel_burst',
-    signalDetail: { cancelCount: 3, windowMs: 60000 },
-    context: { recentMessages: [] },
-    createdAt: Date.now(),
-  };
-
-  it('produces interactive block with confirm type', () => {
-    const block = buildFrustrationIssueInteractive(mockIssue);
-    assert.equal(block.kind, 'interactive');
-    assert.equal(block.interactiveType, 'confirm');
-  });
-
-  it('has confirm and skip options', () => {
-    const block = buildFrustrationIssueInteractive(mockIssue);
-    assert.equal(block.options.length, 2);
-    assert.equal(block.options[0].id, 'confirm');
-    assert.equal(block.options[1].id, 'skip');
-  });
-
-  it('confirm option has customInput for user description', () => {
-    const block = buildFrustrationIssueInteractive(mockIssue);
-    assert.equal(block.options[0].customInput, true);
-    assert.ok(block.options[0].customInputPlaceholder);
-  });
-
-  it('options have callback actions with correct endpoints', () => {
-    const block = buildFrustrationIssueInteractive(mockIssue);
-    assert.equal(block.options[0].action.type, 'callback');
-    assert.ok(block.options[0].action.endpoint.includes('fi_test456'));
-    assert.ok(block.options[0].action.endpoint.includes('confirm'));
-    assert.equal(block.options[1].action.type, 'callback');
-    assert.ok(block.options[1].action.endpoint.includes('skip'));
   });
 });
 

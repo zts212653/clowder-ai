@@ -6,14 +6,13 @@ import { readCorrectionResult } from '@/components/memory/page/read-correction-r
 import { readPersonMemorySource } from '@/components/rich/person-memory-proposal-source';
 import { readDomainApprovalResult } from '@/components/rich/read-domain-approval-result';
 import { readDomainApprovalSource } from '@/components/rich/read-domain-approval-source';
-import { readEvalRepairPending, readEvalRepairResult } from '@/components/rich/read-eval-repair';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { useApprovalResult } from '@/lib/use-approval-result';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { write } from './owner-api';
 
 export interface MemoryMessageTarget {
-  feature: 'F193' | 'F221' | 'F260' | 'F266' | 'F321' | 'F276';
+  feature: 'F193' | 'F221' | 'F260' | 'F321' | 'F276';
   id: string;
   threadId: string;
   mid: string;
@@ -21,24 +20,6 @@ export interface MemoryMessageTarget {
 }
 export async function readMemoryMessage(target: MemoryMessageTarget, signal: AbortSignal, fresh = false) {
   const coordinate = { threadId: target.threadId, messageId: target.mid };
-  if (target.feature === 'F266') {
-    const item = await readEvalRepairPending(target.id, coordinate, undefined, target.block, fresh);
-    if (item) return { item, status: 'pending', evidence: item, effect: false };
-    const result = await readEvalRepairResult(target.id, coordinate, undefined, target.block, fresh);
-    return result
-      ? {
-          item: null,
-          status:
-            result.terminal.resolution === 'accepted'
-              ? 'approved'
-              : result.terminal.resolution === 'rejected'
-                ? 'rejected'
-                : 'withdrawn',
-          evidence: result.terminal,
-          effect: !!result.effect,
-        }
-      : null;
-  }
   if (target.feature === 'F276') {
     const source = await readPersonMemorySource(target.id, coordinate, target.block, undefined, undefined, fresh);
     return source

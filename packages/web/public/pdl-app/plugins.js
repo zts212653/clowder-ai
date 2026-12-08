@@ -517,20 +517,7 @@ function bindPluginSpaces() {
       { kind: 'installed', items: rows.filter((p) => p.installed && !p.attentionReason && !p.hasUpdate) },
       { kind: 'available', items: rows.filter((p) => p.artifact === 'absent') },
     ];
-    const companionPlugin =
-      ownerPluginId(navArg('pluginId')) === 'official.companion'
-        ? pluginRows().find((p) => p.pluginId === 'official.companion')
-        : null;
-    const companionConfig = companionPlugin && config(companionPlugin);
-    const companionForm = companionConfig && companionConfig.form;
-    if (companionForm)
-      companionForm.partners = chatRead('memberSettings').cats.map((m) => ({
-        id: m.id,
-        name: m.nickname || m.displayName,
-        on: !m.roster || m.roster.available,
-      }));
     return {
-      companion: companionForm,
       load: load,
       scope: scope,
       counts: {

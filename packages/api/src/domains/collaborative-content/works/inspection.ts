@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 
 /** Snapshot-fenced JSON transport, shared by reads and replayable commit receipts. No field is silently clipped. */
 export function inspectWorkResult(input: { cursor: number; expectedSnapshot?: string }, result: unknown) {

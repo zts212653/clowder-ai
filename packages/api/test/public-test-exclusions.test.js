@@ -29,7 +29,6 @@ const RECONCILED_EXCLUSIONS = [
   'audit-cc-system-prompt\\.test',
   'f188-harness-consistency\\.test',
   'f236-cc-anchor-hook\\.test',
-  'harness-eval/merge-gate-provenance-contract\\.test',
   '^test/f306-native-home-provider-hooks\\.test\\.js$',
 ];
 
@@ -215,19 +214,7 @@ test('independent runtime fixtures stay in the native public selection', async (
   for (const file of [
     'test/memory/f209-recall-fixtures.test.js',
     'test/memory/taste-index-authority.test.js',
-    'test/capability-evolution-evaluation-owner-join.test.js',
-    'test/harness-eval/f311-capability-evolution-wakeup.test.js',
-    'test/harness-eval/f311-e0-eval-repair-owner-provider.test.js',
     'test/memory-cue-invocation-read.test.js',
-    'test/harness-eval/eval-hub-lifecycle-summary-route.test.js',
-    'test/harness-eval/eval-hub-read-model-f248-phase-b2.test.js',
-    'test/harness-eval/eval-hub-read-model.test.js',
-    'test/harness-eval/eval-hub-route.test.js',
-    'test/capability-evolution-exploration-archive-projection.test.js',
-    'test/capability-evolution-exploration-football.test.js',
-    'test/capability-evolution-exploration-integrity.test.js',
-    'test/capability-evolution-exploration-record-failures.test.js',
-    'test/harness-eval/capability-evolution-measurement-binding-resolver.test.js',
   ]) {
     assert.ok(resolved.selectedFiles.includes(file), `${file} must stay selected`);
     assert.ok(!resolved.excludedFiles.includes(file), `${file} must not retain a private-fixture exclusion`);
@@ -238,14 +225,11 @@ test('resolver keeps self-contained public evidence contracts selected', async (
   const { resolvePublicTestFiles } = await import(resolverModuleUrl);
   const resolved = await resolvePublicTestFiles({ packageRoot, configPath: registryPath });
   for (const file of [
-    'test/f254-freshness-replay-provider.test.js',
     'test/f254-provider-native-freshness.test.js',
     'test/capabilities-route.test.js',
     'test/embed-runtime-policy.test.js',
     'test/f254-freshness-instruction-surface.test.js',
-    'test/harness-eval/design-gate-episode-source-provider.test.js',
-    'test/harness-eval/eval-capability-tips-enable-gate.test.js',
-    'test/harness-eval/measurement-bundle-census.test.js',
+    'test/memory/magic-word-detector.test.js',
     'test/system-prompt-builder.test.js',
   ]) {
     assert.ok(resolved.selectedFiles.includes(file), `${file} should remain a public behavior contract`);
@@ -258,11 +242,8 @@ test('focused public selection accepts only explicit files from the live selecte
   );
   const resolved = await resolvePublicTestFiles({ packageRoot, configPath: registryPath });
   assert.deepEqual(
-    selectFocusedPublicTestFiles(
-      resolved,
-      'test/capabilities-route.test.js,test/harness-eval/eval-capability-tips-enable-gate.test.js',
-    ),
-    ['test/capabilities-route.test.js', 'test/harness-eval/eval-capability-tips-enable-gate.test.js'],
+    selectFocusedPublicTestFiles(resolved, 'test/capabilities-route.test.js,test/memory/magic-word-detector.test.js'),
+    ['test/capabilities-route.test.js', 'test/memory/magic-word-detector.test.js'],
   );
   assert.throws(
     () => selectFocusedPublicTestFiles(resolved, 'test/workflow-sop-store.test.js'),
@@ -375,20 +356,6 @@ test('canonical fixture conversions stay selected by the native public manifest'
   const { resolvePublicTestFiles } = await import(resolverModuleUrl);
   const selection = await resolvePublicTestFiles({ packageRoot, configPath: registryPath });
   for (const file of [
-    'test/harness-eval/capability-evolution-measurement-issuer-security.test.js',
-    'test/harness-eval/capability-evolution-measurement-issuer.test.js',
-    'test/harness-eval/capability-evolution-measurement-source-store.test.js',
-    'test/harness-eval/measurement-decision-proof-resolver.test.js',
-    'test/harness-eval/measurement-decision-proof.test.js',
-    'test/harness-eval/publish-verdict-capability-wakeup-owner-scope.test.js',
-    'test/harness-eval/publish-verdict-capability-wakeup.test.js',
-    'test/harness-eval/publish-verdict-freshness.test.js',
-    'test/harness-eval/publish-verdict-friction.test.js',
-    'test/harness-eval/publish-verdict-measurement-validity-gate.test.js',
-    'test/harness-eval/publish-verdict-memory.test.js',
-    'test/harness-eval/publish-verdict-pipeline.test.js',
-    'test/harness-eval/publish-verdict-task-outcome-writeback-guard.test.js',
-    'test/harness-eval/publish-verdict-task-outcome.test.js',
     'test/memory/cat-cafe-scanner-recall.test.js',
     'test/memory/entity-seeds.test.js',
     'test/memory/f287-billing-only-journey.test.js',

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import sharp from 'sharp';
-import { probeImmutableMedia } from '../src/domains/video-studio/content-owner/published-media-probe.js';
+import { probeImmutableMedia } from '../src/domains/content-owner/published-media-probe.js';
 import { WorkspaceContentSourceService } from '../src/domains/workspace/workspace-content-source.js';
 import { registerPublishedContentRoutes } from '../src/routes/published-content-routes.js';
 import { createReviewFixture, reviewHuman } from './helpers/artifact-review-fixture.js';

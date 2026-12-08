@@ -1,6 +1,6 @@
 import { type VideoProjectSelfReview, videoProjectSelfReviewSchema } from '@cat-cafe/shared';
-import { ContentOwnerIdempotencyError } from '../content-owner/service.js';
-import type { ContentSettlementReceiptV1 } from '../content-owner/types.js';
+import { ContentOwnerIdempotencyError } from '../../content-owner/service.js';
+import type { ContentSettlementReceiptV1 } from '../../content-owner/types.js';
 import type { VideoProjectPrincipal } from './access.js';
 import { projectValueDigest, sameProjectValue } from './document-mutations.js';
 import type { VideoProjectReadPort } from './types.js';

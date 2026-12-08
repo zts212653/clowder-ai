@@ -13,7 +13,7 @@ import {
 } from '@cat-cafe/shared';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
-import { digestBytes } from '../../video-studio/content-owner/store.js';
+import { digestBytes } from '../../content-owner/store.js';
 
 const entrySchema = z
   .object({

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import sharp from 'sharp';
-import { PublishedMediaSource } from '../src/domains/video-studio/content-owner/published-media-source.js';
+import { PublishedMediaSource } from '../src/domains/content-owner/published-media-source.js';
 import { WorkspaceContentSourceService } from '../src/domains/workspace/workspace-content-source.js';
 import { createLiveReviewFixture } from './helpers/artifact-review-live-fixture.js';
 

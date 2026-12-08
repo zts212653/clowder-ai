@@ -16,7 +16,7 @@ import {
   inspectPublicationMessageReview,
   type PublicationReviewReadDeps,
 } from '../domains/collaborative-content/workspace-review/publication-message-read.js';
-import type { MediaReviewPrincipal } from '../domains/video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../domains/content-owner/published-media-access.js';
 import { replyArtifactReviewError } from './artifact-review-route-errors.js';
 import {
   type AgentKeyAuthRegistry,

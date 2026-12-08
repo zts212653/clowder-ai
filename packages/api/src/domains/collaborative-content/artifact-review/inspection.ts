@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
 import { type LeafRecord, leafRecords, pageRecords } from '../inspection-records.js';
 import type { ModificationSourceDiscussions } from '../modification/source-discussions.js';
 import { ArtifactReviewError } from './errors.js';

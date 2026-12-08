@@ -335,52 +335,6 @@
       "sites": ["packages/api/src/domains/workspace/workspace-file-watcher.ts#startFileMonitor.startPolling.poller"]
     },
     {
-      "id": "exempt:infrastructure/harness-eval/domain/eval-domain-daily.ts",
-      "owner": "packages/api/src/infrastructure/harness-eval/domain/eval-domain-daily.ts",
-      "state": "exempt",
-      "reason": "Retired automatic evaluation scheduler identities; no work dispatch or recovery of pending work.",
-      "sites": [
-        "packages/api/src/infrastructure/harness-eval/domain/eval-domain-daily.ts#createEvalDomainDailySpec.trigger:cron",
-        "packages/api/src/infrastructure/harness-eval/domain/eval-domain-daily.ts#createEvalDomainWeeklySpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:infrastructure/harness-eval/domain/eval-domain-nday.ts",
-      "owner": "packages/api/src/infrastructure/harness-eval/domain/eval-domain-nday.ts",
-      "state": "exempt",
-      "reason": "Retired automatic evaluation scheduler identity; no work dispatch or recovery of pending work.",
-      "sites": [
-        "packages/api/src/infrastructure/harness-eval/domain/eval-domain-nday.ts#createEvalDomainNDaySpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:infrastructure/harness-eval/paw-feel-disposition/duty-task-spec.ts",
-      "owner": "packages/api/src/infrastructure/harness-eval/paw-feel-disposition/duty-task-spec.ts",
-      "state": "exempt",
-      "reason": "Paw-feel daily triage creates owner-routed work; no wake lifecycle recovery.",
-      "sites": [
-        "packages/api/src/infrastructure/harness-eval/paw-feel-disposition/duty-task-spec.ts#createPawFeelDutyTaskSpec.trigger:cron"
-      ]
-    },
-    {
-      "id": "exempt:infrastructure/harness-eval/paw-feel-disposition/reconciliation-task-spec.ts",
-      "owner": "packages/api/src/infrastructure/harness-eval/paw-feel-disposition/reconciliation-task-spec.ts",
-      "state": "exempt",
-      "reason": "Paw-feel disposition reconciliation remains with its harness-eval owner outside #1843.",
-      "sites": [
-        "packages/api/src/infrastructure/harness-eval/paw-feel-disposition/reconciliation-task-spec.ts#createPawFeelReconciliationTaskSpec.trigger:interval"
-      ]
-    },
-    {
-      "id": "exempt:infrastructure/harness-eval/reeval-closure-task-spec.ts",
-      "owner": "packages/api/src/infrastructure/harness-eval/reeval-closure-task-spec.ts",
-      "state": "exempt",
-      "reason": "Retired automatic closure scheduler identity; retained lifecycle APIs remain owned by harness-eval.",
-      "sites": [
-        "packages/api/src/infrastructure/harness-eval/reeval-closure-task-spec.ts#createReevalClosureTaskSpec.trigger:interval"
-      ]
-    },
-    {
       "id": "exempt:infrastructure/scheduler/TaskRunnerV2.ts",
       "owner": "packages/api/src/infrastructure/scheduler/TaskRunnerV2.ts",
       "state": "exempt",
@@ -555,7 +509,7 @@
       "id": "memory-event-outbox",
       "owner": "memory",
       "state": "indexed",
-      "reason": "The Host scheduler database owns durable pending event intents. The attempted-at index yields a bounded batch, and the plugin and episode stores accept replay by the original coordinate.",
+      "reason": "The Host scheduler database owns durable pending event intents. The attempted-at index yields a bounded batch, and memory writers accept replay by the original coordinate.",
       "sites": ["packages/api/src/domains/memory/memory-event-outbox.ts#MemoryEventOutbox.start.#timer"],
       "storeAudit": ["packages/api/test/memory/memory-event-outbox.test.js"]
     },

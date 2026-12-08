@@ -1,8 +1,8 @@
 import type { ArtifactReview } from '@cat-cafe/shared';
 import { type ArtifactReviewService, reviewRetainsArtifact } from '../collaborative-content/artifact-review/service.js';
 import type { ArtifactReviewStore } from '../collaborative-content/artifact-review/storage/store.js';
-import { MediaOwnerError } from '../video-studio/content-owner/media-errors.js';
-import type { MediaReviewPrincipal } from '../video-studio/content-owner/published-media-access.js';
+import { MediaOwnerError } from '../content-owner/media-errors.js';
+import type { MediaReviewPrincipal } from '../content-owner/published-media-access.js';
 import type { PreparedArtifactReader, PreparedArtifactReadInput } from './EntrustedWorkOwnerReadService.js';
 
 /** F138 retained publications join F310 through the original Task; F232 continues to own other Artifact reads. */

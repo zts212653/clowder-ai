@@ -150,6 +150,8 @@ test('real once timer retries a rejected queue and retires after one durable own
   assert.equal(f.runner.getRegisteredTasks().includes(state.registrationId), false);
   assert.equal(f.definitions.getById(state.registrationId).enabled, false);
   assert.equal(f.tasks.get(f.input.taskId).status, 'todo');
+  f.runner.stop();
+  t.mock.timers.reset();
 });
 
 test('exhausted timer retries retain failure evidence and do not claim work cancellation or completion', async (t) => {

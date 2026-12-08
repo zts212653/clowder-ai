@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CollectiveMarkdownOwner } from '../src/domains/collaborative-content/collective-artifact/markdown-owner.js';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { custodyAuthority, custodyTransfer, emptyCustodyOwner } from './collective-custody-transfer.fixture.js';
 import { baseConstraint, fixture, scope, text } from './collective-markdown.fixture.js';
 

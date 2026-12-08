@@ -9,8 +9,8 @@ import {
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
   ProjectContentOwnerService,
-} from '../src/domains/video-studio/content-owner/service.js';
-import { digestBytes, ProjectContentOwnerStore } from '../src/domains/video-studio/content-owner/store.js';
+} from '../src/domains/content-owner/service.js';
+import { digestBytes, ProjectContentOwnerStore } from '../src/domains/content-owner/store.js';
 
 const actor = { kind: 'human', actorId: 'operator' } as const;
 const publicationScope = { ownerUserId: 'operator', threadId: 'thread-cover', taskId: 'task-cover' };

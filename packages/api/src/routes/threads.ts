@@ -72,8 +72,8 @@ import {
   readIndependentThreadWorks,
   withIndependentWorksRead,
 } from '../domains/collaborative-content/works/catalogue.js';
+import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/content-owner/global-artifact-work-lineage.js';
 import { projectThreadRelations } from '../domains/thread-navigation/thread-relation-projection.js';
-import type { GlobalArtifactWorkLineageResolverHolder } from '../domains/video-studio/content-owner/global-artifact-work-lineage.js';
 import { createWorkspaceLinkArtifactReader } from '../domains/workspace/workspace-link-artifacts.js';
 import { createModuleLogger } from '../infrastructure/logger.js';
 import { visibilityCursorUnresolvedRepair } from '../infrastructure/telemetry/instruments.js';

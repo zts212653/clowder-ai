@@ -1,0 +1,68 @@
+{
+  "resource": {
+    "kind": "family",
+    "resourceFamily": "eval-feedback"
+  },
+  "retiredNames": [
+    "cat_cafe_capture_paw_feel",
+    "cat_cafe_census_legacy_paw_feel_blockers",
+    "cat_cafe_link_paw_feel_repair_outcome",
+    "cat_cafe_list_paw_feel_inbox",
+    "cat_cafe_propose_eval_repair",
+    "cat_cafe_publish_verdict",
+    "cat_cafe_record_eval_lifecycle",
+    "cat_cafe_scan_paw_feel_inbox",
+    "cat_cafe_triage_paw_feel"
+  ],
+  "canonicalNames": [],
+  "expectedProfiles": {},
+  "rollbackRevision": "f756380b4edd5e5bae88182a39a8e35684151ff9",
+  "layers": {
+    "mcp-definition": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/src/tools/index.ts", "packages/mcp-server/src/canonical-server-tools.ts"]
+    },
+    "runtime-catalog-profile": {
+      "status": "covered",
+      "consumers": [
+        "packages/mcp-server/src/canonical-server-tools.ts",
+        "packages/mcp-server/governance/mcp-surface-baseline.json"
+      ]
+    },
+    "fixture-test": {
+      "status": "covered",
+      "consumers": ["packages/mcp-server/test/tool-registration.test.js"]
+    },
+    "eval": {
+      "status": "covered",
+      "consumers": ["packages/api/src/infrastructure/harness-eval", "packages/api/test/harness-eval"]
+    },
+    "observability": {
+      "status": "covered",
+      "consumers": ["packages/api/src/index.ts", "packages/api/src/infrastructure/recovery/registry.json"]
+    },
+    "prompt-l0": {
+      "status": "not-applicable",
+      "rationale": "No exact tool identifier in the governed system prompt or prompt-template sources.",
+      "absenceEvidence": [
+        "cat_cafe_capture_paw_feel",
+        "cat_cafe_census_legacy_paw_feel_blockers",
+        "cat_cafe_link_paw_feel_repair_outcome",
+        "cat_cafe_list_paw_feel_inbox",
+        "cat_cafe_propose_eval_repair",
+        "cat_cafe_publish_verdict",
+        "cat_cafe_record_eval_lifecycle",
+        "cat_cafe_scan_paw_feel_inbox",
+        "cat_cafe_triage_paw_feel"
+      ]
+    },
+    "skill-convention": {
+      "status": "covered",
+      "consumers": [
+        "cat-cafe-skills/cross-thread-sync/SKILL.md",
+        "cat-cafe-skills/code-as-harness/paw-feel.md",
+        "cat-cafe-skills/paw-feel-daily/SKILL.md"
+      ]
+    }
+  }
+}

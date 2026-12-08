@@ -6,9 +6,9 @@ import {
   isDelivered,
   type StoredMessage,
 } from '../../cats/services/stores/ports/MessageStore.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { PublicationTaskGrantPort } from '../../content-owner/published-media-access.js';
 import { EntrustedWorkLifecycleError } from '../../growing/EntrustedWorkLifecycleService.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { PublicationTaskGrantPort } from '../../video-studio/content-owner/published-media-access.js';
 import { assertDirectAdmissionSourceCustody } from './entrusted-work-source-custody.js';
 import {
   type ContentModificationJournal,

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { MessageKeys } from '../dist/domains/cats/services/stores/redis-keys/message-keys.js';
-import { GlobalArtifactWorkLineageResolver } from '../dist/domains/video-studio/content-owner/global-artifact-work-lineage.js';
-import { PublishedMediaSource } from '../dist/domains/video-studio/content-owner/published-media-source.js';
+import { GlobalArtifactWorkLineageResolver } from '../dist/domains/content-owner/global-artifact-work-lineage.js';
+import { PublishedMediaSource } from '../dist/domains/content-owner/published-media-source.js';
 
 const principal = { userId: 'projection-owner', actor: { kind: 'human', actorId: 'projection-owner' } };
 const source = {

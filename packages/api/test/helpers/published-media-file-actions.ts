@@ -6,7 +6,7 @@ import type { TestContext } from 'node:test';
 import type { ReviewedMediaAsset } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import Fastify from 'fastify';
-import type { PublishedMediaService } from '../../src/domains/video-studio/content-owner/published-media-service.js';
+import type { PublishedMediaService } from '../../src/domains/content-owner/published-media-service.js';
 import {
   type ArtifactReviewRoutesDeps,
   registerArtifactReviewRoutes,

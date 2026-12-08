@@ -9,7 +9,6 @@ import {
 import { FreshnessAttentionEventLog } from '../dist/domains/cats/services/freshness/FreshnessAttentionEventLog.js';
 import { kimiNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { buildTmuxAgentCarrierPaneCommand } from '../dist/domains/terminal/tmux-agent-carrier-session.js';
-import { buildProviderNativeFreshnessCoverage } from '../dist/infrastructure/harness-eval/freshness/provider-native-freshness-coverage.js';
 
 class AsyncInbox {
   #values = [];
@@ -252,69 +251,6 @@ describe('F254 D2 provider-native freshness truth', () => {
       events.map((event) => event.kind),
       ['provider_notice_delivered', 'provider_notice_seen', 'provider_notice_handled'],
     );
-  });
-
-  it('keeps MCP-only evidence partial in provider by tool-surface eval', () => {
-    const base = {
-      threadId: 'thread-1',
-      catId: 'codex-sol',
-      invocationId: 'inv-1',
-      timestamp: 100,
-      noticeId: 'notice-1',
-      frontier: 'message-1',
-      provider: 'anthropic',
-      carrier: 'mcp_result_piggyback',
-      deliverySemantics: 'mcp_result_piggyback',
-      toolSurface: 'mcp_tool_call',
-      expectedTurnId: 'turn-1',
-    };
-    const report = buildProviderNativeFreshnessCoverage([
-      { ...base, kind: 'provider_notice_opportunity' },
-      { ...base, kind: 'provider_notice_delivered', acceptedTurnId: 'turn-1' },
-      { ...base, kind: 'provider_notice_seen', seenMessageIds: ['message-1'], evidenceKind: 'queue_exact_read' },
-    ]);
-    assert.equal(report.verdict, 'partial');
-    assert.equal(report.carriers[0].allToolCoverage, false);
-    assert.deepEqual(report.carriers[0].missingSurfaces.sort(), [
-      'command_execution',
-      'dynamic_tool_call',
-      'file_change',
-    ]);
-  });
-
-  it('puts explicit unsupported and unknown completed items in the coverage denominator', () => {
-    const capability = {
-      threadId: 'thread-1',
-      catId: 'kimi',
-      invocationId: 'inv-kimi',
-      timestamp: 100,
-      kind: 'provider_carrier_capability_declared',
-      provider: 'kimi',
-      carrier: 'kimi_stream_json',
-      deliverySemantics: 'unsupported',
-    };
-    const unknown = {
-      threadId: 'thread-1',
-      catId: 'codex-sol',
-      invocationId: 'inv-codex',
-      timestamp: 101,
-      kind: 'provider_protocol_item_observed',
-      provider: 'openai_codex',
-      carrier: 'codex_app_server',
-      deliverySemantics: 'exact_active_turn',
-      toolSurface: 'unknown',
-      itemType: 'unknown',
-      boundedUnknownSample: 'futureTool',
-      status: 'completed',
-      classification: 'unknown',
-    };
-    const report = buildProviderNativeFreshnessCoverage([capability, unknown]);
-
-    assert.equal(report.verdict, 'partial');
-    assert.equal(report.carriers.find((row) => row.provider === 'kimi').dataStatus, 'no_data');
-    assert.equal(report.carriers.find((row) => row.provider === 'kimi').allToolCoverage, false);
-    assert.equal(report.carriers.find((row) => row.provider === 'openai_codex').unknownItemCount, 1);
-    assert.equal(report.cells.find((cell) => cell.toolSurface === 'unknown').observedCount, 1);
   });
 
   it('ignores retired freshness hooks at native tool completion without steering', async () => {

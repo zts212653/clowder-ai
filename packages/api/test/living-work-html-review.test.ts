@@ -4,8 +4,8 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { isHtmlWorkSource, openHtmlWorkSource } from '../src/domains/collaborative-content/works/html-source.js';
 import { LivingWorkService } from '../src/domains/collaborative-content/works/service.js';
-import { validateContentPublication } from '../src/domains/video-studio/content-owner/publication.js';
-import type { WorkPublicationScopeV1 } from '../src/domains/video-studio/content-owner/types.js';
+import { validateContentPublication } from '../src/domains/content-owner/publication.js';
+import type { WorkPublicationScopeV1 } from '../src/domains/content-owner/types.js';
 import { htmlCreate, htmlFixture } from './helpers/living-work-html-fixture.js';
 
 const scope: WorkPublicationScopeV1 = {

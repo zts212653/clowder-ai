@@ -1,6 +1,6 @@
 ---
 name: paw-feel-daily
-tips_exempt: "2026-11-04: internal daily friction triage reuses existing thread reads, routing and proposal approval; it adds no product surface or configuration and does not reactivate the retired inbox duty."
+tips_exempt: "本次清理 F278 已退役收件箱的工具调用说明，日常内部分类继续沿用现有线程阅读与审批入口。"
 description: >
   每天把前一天全家报的爪感差按「该谁修」分类、合并成问题，挑出值得修的交给负责线程或开修复线程。
   Use when: 爪感差每日分拣的定时唤醒、You 要看最近猫猫用着哪里不顺。
@@ -23,7 +23,7 @@ description: >
 
 ## 1. 拿昨天的报告（2026-11-02 实测）
 
-- **F278 账本不能当来源。** `cat_cafe_list_paw_feel_inbox` 的覆盖停在 2026-09-23（扫描随值班一起停），抽查 11-01、11-02 的报告都不在里面。不要为了取数去重启扫描器或值班。
+- **F278 账本不能当来源。** 已退役收件箱的覆盖停在 2026-09-23（扫描随值班一起停），抽查 11-01、11-02 的报告都不在里面。不要为了取数去重启扫描器或值班。
 - **全局搜索只能补充。** `cat_cafe_search_evidence`（resultUnit=message）按单日搜 11-02：143 条候选只核完 13 条；按周搜核完 0 条。
 - **可靠路：按线程读。**
   1. `cat_cafe_list_threads(activeSince=<窗口起点 ms>, limit=200)`，11-02 那一天约 85 个活跃线程。
@@ -86,4 +86,4 @@ description: >
 
 - `code-as-harness`：确认重复之后怎么修 harness。修复线程里用它，分拣时不用。
 - `thread-orchestration`：大任务拆成多线程。这里一天至多开 3 个独立的修复线程，直接 `propose_thread` 就够了。
-- F278 收件箱（`list_paw_feel_inbox` / `triage_paw_feel`）：旧的逐条责任账本，分拣不读它，也不往里写。
+- F278 旧收件箱：旧的逐条责任账本，分拣不读它，也不往里写。

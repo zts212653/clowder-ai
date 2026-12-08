@@ -5,8 +5,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { readIndependentThreadWorks, WorkCatalogue } from '../dist/domains/collaborative-content/works/catalogue.js';
-import { workPublicationContentRef } from '../dist/domains/video-studio/content-owner/publication.js';
-import { ProjectContentOwnerService } from '../dist/domains/video-studio/content-owner/service.js';
+import { workPublicationContentRef } from '../dist/domains/content-owner/publication.js';
+import { ProjectContentOwnerService } from '../dist/domains/content-owner/service.js';
 import { workCatalogueFixture } from './helpers/work-catalogue-fixture.js';
 
 function freshPublication(scope, operationId) {

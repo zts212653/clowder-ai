@@ -1121,10 +1121,7 @@ describe('outbound sync runtime closure', { skip: !isHomeRepo && 'sync manifest 
   it('keeps public magic-word tests on exported governance, independent of private staging', () => {
     const stagingRef = 'cat-cafe-skills/refs/l0-staging-content.md';
     const sharedRulesRef = 'cat-cafe-skills/refs/shared-rules.md';
-    const magicWordTest = readFileSync(
-      resolve(ROOT, 'packages/api/test/harness-eval/task-outcome-magic-word-detector.test.js'),
-      'utf8',
-    );
+    const magicWordTest = readFileSync(resolve(ROOT, 'packages/api/test/memory/magic-word-detector.test.js'), 'utf8');
     const eventsRouteTest = readFileSync(resolve(ROOT, 'packages/api/test/events-route.test.js'), 'utf8');
 
     assert.ok(excluded.has(stagingRef), 'raw L0 staging content must remain private in public exports');

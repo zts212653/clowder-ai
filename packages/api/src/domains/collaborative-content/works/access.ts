@@ -1,11 +1,8 @@
 import type { InvocationRecord } from '../../cats/services/agents/invocation/InvocationRegistry.js';
 import { toolExecutionPolicyDenial } from '../../cats/services/agents/invocation/tool-execution-policy.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import { workPublicationContentRef } from '../../video-studio/content-owner/publication.js';
-import type {
-  MediaReviewPrincipal,
-  PublishedMediaAccess,
-} from '../../video-studio/content-owner/published-media-access.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import { workPublicationContentRef } from '../../content-owner/publication.js';
+import type { MediaReviewPrincipal, PublishedMediaAccess } from '../../content-owner/published-media-access.js';
 import type { WorkAuthorizationInput, WorkPrincipal } from './service.js';
 
 export function workMediaPrincipal(principal: WorkPrincipal): MediaReviewPrincipal {

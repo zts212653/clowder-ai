@@ -19,7 +19,6 @@ import {
 import {
   createEntrustedReturnFromRef,
   isRealSurfaceOwnerAvailable,
-  resolveEvolutionProgramId,
   resolveWorkspaceDestinationTarget,
 } from './real-surface-adapters';
 import { workspaceChromeCopy } from './workspace-chrome.shell-copy';
@@ -225,8 +224,8 @@ export const useF307ExperienceWorkbenchStore = create<ExperienceWorkbenchStore>(
         surface !== undefined &&
         (presentation.kind === 'overlay' ||
           (presentation.kind === 'chat-workspace' &&
-            ((target?.destinationRef === 'mode:product-schedule' && target.threadId === presentation.threadId) ||
-              resolveEvolutionProgramId(surface) !== null)));
+            target?.destinationRef === 'mode:product-schedule' &&
+            target.threadId === presentation.threadId));
       return {
         mainAreaAttentionSurfaceId: admitted ? surfaceId : null,
         mainAreaAttentionPresentation: admitted ? presentation : { kind: 'overlay' },

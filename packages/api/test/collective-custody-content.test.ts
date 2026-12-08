@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { fixture, scope, text } from './collective-markdown.fixture.js';
 
 test('scoped content transfer preserves full owner revisions, exact receipts and operation fingerprints', async (t) => {

@@ -1,7 +1,7 @@
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import { withContentTask } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import { withContentTask } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import { currentReviewModification } from '../artifact-review/modification-request-reference.js';
 import { isLineageLinked } from '../artifact-review/review-authority.js';

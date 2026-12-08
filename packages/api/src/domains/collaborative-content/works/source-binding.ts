@@ -1,5 +1,5 @@
 import type { WorkReference, WorkVideoContext } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { VideoProjectScreeningService } from '../../video-studio/project/screening-service.js';
 import type { VideoProjectReadPort, VideoProjectSnapshot } from '../../video-studio/project/types.js';
 import type { VideoProjectReviewService } from '../workspace-review/video-project-review-service.js';

@@ -1,6 +1,6 @@
 import type { ContentModificationRequest, ReviewedMediaAsset } from '@cat-cafe/shared';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../../video-studio/content-owner/published-media-service.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../../content-owner/published-media-service.js';
 import { ArtifactReviewError } from '../../artifact-review/errors.js';
 import { evolutionContentRef } from '../../workspace-review/evolution-review-source.js';
 import type { WorkspaceContentReviewService } from '../../workspace-review/service.js';

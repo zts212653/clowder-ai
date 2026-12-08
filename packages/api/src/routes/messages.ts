@@ -198,7 +198,7 @@ async function tryDetectMagicWords(
     return;
   }
   try {
-    const { detectMagicWords } = await import('../infrastructure/harness-eval/task-outcome/magic-word-detector.js');
+    const { detectMagicWords } = await import('../domains/memory/event/magic-word-detector.js');
     const hits = detectMagicWords(content);
     if (hits.length > 0) {
       // 砚砚 (non-blocking): pass a short excerpt of the triggering message so the
@@ -740,7 +740,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
       if (opts.atomicMemoryEvents) {
-        const { detectMagicWords } = await import('../infrastructure/harness-eval/task-outcome/magic-word-detector.js');
+        const { detectMagicWords } = await import('../domains/memory/event/magic-word-detector.js');
         sourceMessageInput.memoryEventWords = detectMagicWords(content).map(({ word }) => word);
       }
       return observeMessageSend(

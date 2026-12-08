@@ -1,5 +1,5 @@
 import type { ArtifactReview, WorkCommand } from '@cat-cafe/shared';
-import type { ContentSettlementReceiptV1 } from '../../video-studio/content-owner/types.js';
+import type { ContentSettlementReceiptV1 } from '../../content-owner/types.js';
 import { ArtifactReviewError } from '../artifact-review/errors.js';
 import type { ArtifactReviewStore } from '../artifact-review/storage/store.js';
 import { receiptReference } from '../artifact-review/storage/store-support.js';

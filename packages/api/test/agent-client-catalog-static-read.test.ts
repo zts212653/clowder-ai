@@ -104,6 +104,16 @@ async function fixture(t: TestContext, { count = 1, files = 0, declaration = fal
   };
 }
 
+test('the owner catalog does not probe an aggregate detection route', async (t) => {
+  const h = await fixture(t, { count: 0 });
+  h.app.post('/api/agent-access/v1/detect', async () => ({ readiness: { state: 'ready' }, candidates: [] }));
+  const routeProbe = t.mock.method(h.app, 'hasRoute');
+  const response = await h.read();
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(response.json().libraries, []);
+  assert.equal(routeProbe.mock.callCount(), 0);
+});
+
 test('identical local adapter metadata cannot claim a trusted implicit role', async (t) => {
   const { packages, registry } = await fixture(t, { count: 0 });
   const inventory = new MemoryPluginInventoryStore();

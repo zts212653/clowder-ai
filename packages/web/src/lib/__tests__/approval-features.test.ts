@@ -10,7 +10,7 @@ describe('Approval Hub feature registry', () => {
       'F193',
       'F231',
       'F260',
-      'F266',
+
       'F221',
       'F321',
       'F276',

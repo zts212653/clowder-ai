@@ -113,7 +113,6 @@ import { RedisApprovalLifecycleEpochAuthority } from './domains/approval-hub/App
 import {
   ApprovalProducerRegistry,
   bindLegacyApprovalProducer,
-  bindV1ApprovalProducer,
 } from './domains/approval-hub/ApprovalProducerRegistry.js';
 import { F128ApprovalAdapter } from './domains/approval-hub/adapters/F128ApprovalAdapter.js';
 import { F139ApprovalAdapter } from './domains/approval-hub/adapters/F139ApprovalAdapter.js';
@@ -122,7 +121,6 @@ import { F221ApprovalAdapter } from './domains/approval-hub/adapters/F221Approva
 import { F225ApprovalAdapter } from './domains/approval-hub/adapters/F225ApprovalAdapter.js';
 import { F231ApprovalAdapter } from './domains/approval-hub/adapters/F231ApprovalAdapter.js';
 import { F260ApprovalAdapter } from './domains/approval-hub/adapters/F260ApprovalAdapter.js';
-import { F266ApprovalAdapter } from './domains/approval-hub/adapters/F266ApprovalAdapter.js';
 import { F276ApprovalAdapter } from './domains/approval-hub/adapters/F276ApprovalAdapter.js';
 import { F306ApprovalAdapter } from './domains/approval-hub/adapters/F306ApprovalAdapter.js';
 import { F321ApprovalAdapter } from './domains/approval-hub/adapters/F321ApprovalAdapter.js';
@@ -368,101 +366,8 @@ import { AgentPaneRegistry } from './domains/terminal/agent-pane-registry.js';
 import { TmuxGateway } from './domains/terminal/tmux-gateway.js';
 import { probeGitWorkTree } from './domains/workspace/git-worktree-probe.js';
 import { createApiServer } from './infrastructure/api-server.js';
-import { createDuckCapabilityPublicAdapter } from './infrastructure/capability-evolution/adapters/microduck-exploration/duck-capability-public-adapter.js';
-import {
-  createMicroduckApprovalResolver,
-  createMicroduckProposalResolver,
-} from './infrastructure/capability-evolution/adapters/microduck-governance-resolvers.js';
-import { registerMicroduckLocalOwnerRuntime } from './infrastructure/capability-evolution/adapters/microduck-local-owner.js';
-import { createMicroduckRuntimeAdapter } from './infrastructure/capability-evolution/adapters/microduck-owner-runtime.js';
-import { ProgramAdapterRegistry } from './infrastructure/capability-evolution/adapters/program-adapter-registry.js';
-import { createHarnessHistoryGitSource } from './infrastructure/capability-evolution/adapters/request-review/harness-history-git-source.js';
-import { HarnessHistoryPublicationOwner } from './infrastructure/capability-evolution/adapters/request-review/harness-history-publication-owner.js';
-import { RedisHarnessHistoryPublicationStore } from './infrastructure/capability-evolution/adapters/request-review/harness-history-publication-redis.js';
-import { HarnessHistoryPublicationService } from './infrastructure/capability-evolution/adapters/request-review/harness-history-publication-service.js';
-import { createRequestReviewOwnerAdapter } from './infrastructure/capability-evolution/adapters/request-review/request-review-owner-adapter.js';
-import { RedisRequestReviewOwnerLedger } from './infrastructure/capability-evolution/adapters/request-review/request-review-owner-ledger.js';
-import {
-  createRequestReviewCurrentVersionReader,
-  createRequestReviewOwnerPort,
-} from './infrastructure/capability-evolution/adapters/request-review/request-review-owner-port.js';
-import { RequestReviewUseReceiptService } from './infrastructure/capability-evolution/adapters/request-review/request-review-use-receipt.js';
-import {
-  createRequestReviewVersionAttestor,
-  requestReviewMountPointForClient,
-} from './infrastructure/capability-evolution/adapters/request-review/request-review-version-attestor.js';
-import { registerF311E0EvalRepairOwnerRuntime } from './infrastructure/capability-evolution/change/f311-e0-eval-repair-owner-runtime-registration.js';
-import { registerMicroduckEvalRepairOwnerRuntime } from './infrastructure/capability-evolution/change/microduck-eval-repair-owner-runtime-registration.js';
-import type { EvolutionChangeOwnerPort } from './infrastructure/capability-evolution/change/program-change-owner-contract.js';
-import { RequestReviewCanonicalRepairDispatcher } from './infrastructure/capability-evolution/change/request-review-canonical-dispatcher.js';
-import { createRequestReviewDecisionOwner } from './infrastructure/capability-evolution/change/request-review-decision-owner.js';
-import { loadRequestReviewEvalRepairOwnerBinding } from './infrastructure/capability-evolution/change/request-review-eval-repair-owner-binding.js';
-import {
-  createRequestReviewEvalRepairOwnerBindingProvider,
-  resolveRequestReviewCurrentOwnerSnapshot,
-} from './infrastructure/capability-evolution/change/request-review-eval-repair-owner-provider.js';
-import { RequestReviewLineageBindingResolver } from './infrastructure/capability-evolution/change/request-review-lineage-binding-resolver.js';
-import { createRequestReviewOwnerActions } from './infrastructure/capability-evolution/change/request-review-owner-actions.js';
-import { RequestReviewOwnerFactAuthority } from './infrastructure/capability-evolution/change/request-review-owner-fact-authority.js';
-import { RequestReviewOwnerReceiptService } from './infrastructure/capability-evolution/change/request-review-owner-receipts.js';
-import { createRequestReviewCommitVersionVerifier } from './infrastructure/capability-evolution/change/request-review-owner-version-verifier.js';
 import { CommandRegistry } from './infrastructure/commands/CommandRegistry.js';
 import { parseManifestSlashCommands } from './infrastructure/commands/manifest-commands.js';
-import type { EvalDomainId } from './infrastructure/harness-eval/domain/eval-domain-registry.js';
-import { EvalRepairCaseActionResolver } from './infrastructure/harness-eval/eval-repair-case-action-resolver.js';
-import type { EvalRepairOutcomeService } from './infrastructure/harness-eval/eval-repair-outcome.js';
-import {
-  createEvalRepairOwnerRuntime,
-  evalRepairOwnerRuntimeRegistration,
-} from './infrastructure/harness-eval/eval-repair-owner-runtime.js';
-import { ensureEvalDomainThreads } from './infrastructure/harness-eval/hub/eval-hub-thread-ensure.js';
-import { PawFeelBlockerReconciler } from './infrastructure/harness-eval/paw-feel-disposition/blocker-recovery/blocker-reconciler.js';
-import {
-  LegacyPawFeelBlockerCensusService,
-  loadOrCreateLegacyPawFeelBlockerCensusCursorSigner,
-} from './infrastructure/harness-eval/paw-feel-disposition/blocker-recovery/legacy-blocker-census.js';
-import { PawFeelCanonicalResumeConditionResolver } from './infrastructure/harness-eval/paw-feel-disposition/blocker-recovery/resume-condition-owner.js';
-import { loadOrCreatePawFeelBundleSnapshotSigner } from './infrastructure/harness-eval/paw-feel-disposition/bundle-snapshot.js';
-import { PawFeelContinuingResponsibilityResolver } from './infrastructure/harness-eval/paw-feel-disposition/continuation/follow-up-resolver.js';
-import { PawFeelSourceCaseActionResolver } from './infrastructure/harness-eval/paw-feel-disposition/continuation/source-case-action-resolver.js';
-import { RedisPawFeelReconciliationCoverageStore } from './infrastructure/harness-eval/paw-feel-disposition/coverage-store.js';
-import { PawFeelDirectRepairBindingVerifier } from './infrastructure/harness-eval/paw-feel-disposition/direct-repair/direct-repair-binding-verifier.js';
-import { PawFeelDirectRepairFederation } from './infrastructure/harness-eval/paw-feel-disposition/direct-repair/direct-repair-federation.js';
-import { PawFeelDirectRepairOutcomeResolver } from './infrastructure/harness-eval/paw-feel-disposition/direct-repair/direct-repair-outcome-resolver.js';
-import { PawFeelDirectRepairResolver } from './infrastructure/harness-eval/paw-feel-disposition/direct-repair/direct-repair-resolver.js';
-import {
-  defaultPawFeelSourceToolClassifier,
-  PawFeelDirectRepairSourceVerifier,
-} from './infrastructure/harness-eval/paw-feel-disposition/direct-repair/direct-repair-source.js';
-import { RedisPawFeelDutyConfigStore } from './infrastructure/harness-eval/paw-feel-disposition/duty-config-store.js';
-import { RedisPawFeelDutyNoticeWatermarkStore } from './infrastructure/harness-eval/paw-feel-disposition/duty-notice.js';
-import { PawFeelDutyReceiptService } from './infrastructure/harness-eval/paw-feel-disposition/duty-receipt.js';
-import { createPawFeelDutyTaskSpec } from './infrastructure/harness-eval/paw-feel-disposition/duty-task-spec.js';
-import { RedisPawFeelDispositionEventLog } from './infrastructure/harness-eval/paw-feel-disposition/event-log.js';
-import {
-  captureAppendedPawFeelMessage,
-  PawFeelCaptureIntentSidecar,
-  PawFeelCaptureService,
-} from './infrastructure/harness-eval/paw-feel-disposition/hot-intake.js';
-import {
-  loadOrCreatePawFeelInboxAuditCursorSigner,
-  PawFeelInboxAuditScanService,
-} from './infrastructure/harness-eval/paw-feel-disposition/inbox-audit-scan.js';
-import { createMemoryCuePawFeelGitTruth } from './infrastructure/harness-eval/paw-feel-disposition/providers/memory-cue-git-truth.js';
-import {
-  MEMORY_CUE_PAW_FEEL_PROVIDER_ROUTE,
-  MemoryCuePawFeelDirectRepairOwnerProvider,
-} from './infrastructure/harness-eval/paw-feel-disposition/providers/memory-cue-owner-provider.js';
-import { createTaskWorkflowPawFeelGitTruth } from './infrastructure/harness-eval/paw-feel-disposition/providers/task-workflow-git-truth.js';
-import {
-  TASK_WORKFLOW_PAW_FEEL_PROVIDER_ROUTE,
-  TaskWorkflowPawFeelDirectRepairOwnerProvider,
-} from './infrastructure/harness-eval/paw-feel-disposition/providers/task-workflow-owner-provider.js';
-import { PawFeelDispositionReadModel } from './infrastructure/harness-eval/paw-feel-disposition/read-model.js';
-import { PawFeelDispositionReconciler } from './infrastructure/harness-eval/paw-feel-disposition/reconciler.js';
-import { createPawFeelReconciliationTaskSpec } from './infrastructure/harness-eval/paw-feel-disposition/reconciliation-task-spec.js';
-import { PawFeelFixEvidenceResolver } from './infrastructure/harness-eval/paw-feel-disposition/route-evidence-resolver.js';
-import { PawFeelDispositionService } from './infrastructure/harness-eval/paw-feel-disposition/service.js';
 import { registerMessageReadDiagnostics } from './infrastructure/message-read-diagnostics-plugin.js';
 import { runSchedulerReplyUserIdBackfill } from './infrastructure/scheduler/scheduler-reply-userid-backfill.js';
 import { securityHeadersPlugin } from './infrastructure/security-headers.js';
@@ -497,11 +402,8 @@ import { dispatchProposalRoutes } from './routes/dispatch-proposal-routes.js';
 import { entityMemoryOwnerRoutes } from './routes/entity-memory-owner.js';
 import { readEntityMemorySource } from './routes/entity-memory-source.js';
 import { buildEntityRecord, registerEntityProposalDecisionRoutes } from './routes/entity-proposal-decision-routes.js';
-import { evalRepairApprovalRoutes } from './routes/eval-repair-approval-routes.js';
-import { evalRepairOutcomeRoutes } from './routes/eval-repair-outcome-routes.js';
 import { registerEventMemoryCorrectionDecisionRoutes } from './routes/event-memory-correction-decision-routes.js';
 import { readEventMemorySource } from './routes/event-memory-source.js';
-import { harnessHistoryRoutes } from './routes/harness-history-routes.js';
 import { registerHumanDispositionFeedbackRoutes } from './routes/human-disposition-feedback-routes.js';
 import {
   accountsRoutes,
@@ -514,7 +416,6 @@ import {
   brakeRoutes,
   callbacksRoutes,
   capabilitiesRoutes,
-  capabilityEvolutionProgramRoutes,
   capabilitySnapshotRoutes,
   catsRoutes,
   claudeRescueRoutes,
@@ -548,9 +449,6 @@ import {
   messageBundleRoutes,
   messagesRoutes,
   mkdirRoute,
-  pawFeelDispositionRoutes,
-  pawFeelInboxAuditScanRoutes,
-  pawFeelLegacyCensusRoutes,
   perspectiveRoutes,
   projectSetupRoute,
   projectsBootstrapRoutes,
@@ -3884,9 +3782,7 @@ async function initializeApi(
   {
     const { UnavailableTipEventSink, RedisTipEventSink } = await import('./routes/tip-telemetry.js');
     const tipSink = redis ? new RedisTipEventSink(redis) : new UnavailableTipEventSink();
-    const { CapabilityTipsUsageAdapter } = await import(
-      './infrastructure/harness-eval/capability-tips/capability-tips-usage-adapter.js'
-    );
+    const { CapabilityTipsUsageAdapter } = await import('./routes/capability-tips-usage-adapter.js');
     const tipUsage = redis ? new CapabilityTipsUsageAdapter(redis) : undefined;
     await app.register(tipTelemetryRoutes, {
       sink: tipSink,
@@ -4012,217 +3908,6 @@ async function initializeApi(
     checkReadiness,
     groundingSampleStore: getGroundingSampleStore(),
   });
-  // F192 Phase E-hub: harness eval verdict lifecycle surface.
-  // F192 OQ-21: late-bound holder for the persisted Queue delivery port — eval-hub routes
-  // register before invokeTrigger is created (line ~2600). Manual trigger route
-  // resolves the live trigger at request time via this holder, so the provider
-  // returns null until index.ts wires it after invokeTrigger construction.
-  const invokeTriggerHolder: {
-    current:
-      | import('./domains/cats/services/agents/invocation/PersistedQueueDelivery.js').PersistedQueueDeliveryPort
-      | null;
-    get():
-      | import('./domains/cats/services/agents/invocation/PersistedQueueDelivery.js').PersistedQueueDeliveryPort
-      | null;
-  } = {
-    current: null,
-    get() {
-      return this.current;
-    },
-  };
-
-  const { evalHubRoutes } = await import('./routes/eval-hub.js');
-  const { evalVerdictLifecycleRoutes } = await import('./routes/eval-verdict-lifecycle.js');
-
-  const evalHarnessFeedbackRoot = resolve(repoRoot, 'docs', 'harness-feedback');
-  const reevalClosureEventLog = redis
-    ? new (await import('./infrastructure/harness-eval/reeval-closure-event-log.js')).RedisReevalClosureEventLog(redis)
-    : undefined;
-  // F278: one durable disposition ledger shared by every projection and writer.
-  // Without Redis, the routes remain visible but fail closed with 503 instead
-  // of acknowledging non-durable review state.
-  const pawFeelDispositionEventLog = redis ? new RedisPawFeelDispositionEventLog(redis) : undefined;
-  const pawFeelReconciliationCoverageStore = redis ? new RedisPawFeelReconciliationCoverageStore(redis) : undefined;
-  const pawFeelDutyConfigStore = redis ? new RedisPawFeelDutyConfigStore(redis) : undefined;
-  const pawFeelDutyNoticeWatermarkStore = redis ? new RedisPawFeelDutyNoticeWatermarkStore(redis) : undefined;
-  const pawFeelBundleSnapshotSigner = redis ? await loadOrCreatePawFeelBundleSnapshotSigner(redis) : undefined;
-  const pawFeelLegacyCensusCursorSigner = redis
-    ? await loadOrCreateLegacyPawFeelBlockerCensusCursorSigner(redis)
-    : undefined;
-  const pawFeelInboxAuditCursorSigner = redis ? await loadOrCreatePawFeelInboxAuditCursorSigner(redis) : undefined;
-  const pawFeelFixResolver = new PawFeelFixEvidenceResolver({ leaseStore: actionSuccessorLeaseStore, taskStore });
-  const pawFeelSourceVerifier = new PawFeelDirectRepairSourceVerifier({
-    ownerUserId: privateUserId,
-    messageStore,
-    classifyTool: defaultPawFeelSourceToolClassifier,
-  });
-  // F313 D7: the first concrete route is exact and owner-backed. F287 rereads
-  // the immutable operator authorization, its append-only outcome event, and Git
-  // load truth; Task/F167 remains executable custody only.
-  const memoryCuePawFeelDirectRepairRoute = MEMORY_CUE_PAW_FEEL_PROVIDER_ROUTE;
-  const memoryCuePawFeelDirectRepairProvider = new MemoryCuePawFeelDirectRepairOwnerProvider({
-    messageStore,
-    episodeStore: memoryCueEpisodeStore,
-    ownerUserId: privateUserId,
-    loadedAtMs: PROCESS_START_AT,
-    gitTruth: createMemoryCuePawFeelGitTruth({ repoRoot, loadedRevision: runtimeDeploymentRevision }),
-  });
-  const taskWorkflowPawFeelDirectRepairRoute = TASK_WORKFLOW_PAW_FEEL_PROVIDER_ROUTE;
-  const taskWorkflowPawFeelDirectRepairProvider = new TaskWorkflowPawFeelDirectRepairOwnerProvider({
-    messageStore,
-    taskStore,
-    threadStore,
-    ownerUserId: privateUserId,
-    gitTruth: createTaskWorkflowPawFeelGitTruth({ repoRoot, loadedRevision: runtimeDeploymentRevision }),
-  });
-  const pawFeelDirectRepairFederation = new PawFeelDirectRepairFederation([
-    {
-      route: memoryCuePawFeelDirectRepairRoute,
-      provider: memoryCuePawFeelDirectRepairProvider,
-    },
-    {
-      route: taskWorkflowPawFeelDirectRepairRoute,
-      provider: taskWorkflowPawFeelDirectRepairProvider,
-    },
-  ]);
-  const pawFeelDirectRepairBindingVerifier = new PawFeelDirectRepairBindingVerifier({
-    sourceVerifier: pawFeelSourceVerifier,
-    federation: pawFeelDirectRepairFederation,
-  });
-  const pawFeelSourceCaseActionResolver = reevalClosureEventLog
-    ? new PawFeelSourceCaseActionResolver({
-        harnessFeedbackRoot: evalHarnessFeedbackRoot,
-        eventLog: reevalClosureEventLog,
-        sourceVerifier: pawFeelSourceVerifier,
-      })
-    : undefined;
-  const pawFeelDirectRepairResolver =
-    pawFeelFixResolver && pawFeelSourceCaseActionResolver
-      ? new PawFeelDirectRepairResolver({
-          sourceVerifier: pawFeelSourceVerifier,
-          federation: pawFeelDirectRepairFederation,
-          custodyResolver: pawFeelFixResolver,
-          approvalContinuationResolver: pawFeelSourceCaseActionResolver,
-        })
-      : undefined;
-  const pawFeelDirectRepairOutcomeResolver = pawFeelFixResolver
-    ? new PawFeelDirectRepairOutcomeResolver({
-        bindingVerifier: pawFeelDirectRepairBindingVerifier,
-        terminalResolver: {
-          resolve: (projection, binding) => pawFeelFixResolver.resolveTerminal(projection, binding),
-        },
-      })
-    : undefined;
-  const pawFeelFollowUpResolver = new PawFeelContinuingResponsibilityResolver({
-    ...(pawFeelFixResolver
-      ? { repairProgressResolver: { resolve: (projection) => pawFeelFixResolver.resolveProgress(projection) } }
-      : {}),
-    directRepairBindingResolver: pawFeelDirectRepairBindingVerifier,
-    ...(pawFeelSourceCaseActionResolver ? { sourceCaseResolver: pawFeelSourceCaseActionResolver } : {}),
-  });
-  const pawFeelResumeConditionResolver = new PawFeelCanonicalResumeConditionResolver(taskStore);
-  const pawFeelDispositionReadModel =
-    pawFeelDispositionEventLog && pawFeelReconciliationCoverageStore && pawFeelBundleSnapshotSigner
-      ? new PawFeelDispositionReadModel({
-          eventLog: pawFeelDispositionEventLog,
-          messageStore,
-          coverageStore: pawFeelReconciliationCoverageStore,
-          bundleSnapshotSigner: pawFeelBundleSnapshotSigner,
-          proposalStatusResolver: {
-            isPending: async (proposalId) => (await proposalStore.get(proposalId))?.status === 'pending',
-          },
-          ...(pawFeelFixResolver ? { repairBindingResolver: pawFeelFixResolver } : {}),
-          followUpResolver: pawFeelFollowUpResolver,
-          semanticDegraded: () => memoryServices.embeddingService?.isReady() !== true,
-        })
-      : undefined;
-  const pawFeelDispositionService = pawFeelDispositionEventLog
-    ? new PawFeelDispositionService({
-        eventLog: pawFeelDispositionEventLog,
-        ...(pawFeelFixResolver ? { fixResolver: pawFeelFixResolver } : {}),
-        ...(pawFeelDirectRepairResolver ? { directRepairResolver: pawFeelDirectRepairResolver } : {}),
-        ...(pawFeelDirectRepairOutcomeResolver ? { repairOutcomeResolver: pawFeelDirectRepairOutcomeResolver } : {}),
-        resumeConditionResolver: pawFeelResumeConditionResolver,
-        ...(pawFeelDispositionReadModel ? { bundleMembershipResolver: pawFeelDispositionReadModel } : {}),
-      })
-    : undefined;
-  const pawFeelInboxAuditScanService =
-    pawFeelDispositionEventLog && pawFeelDispositionReadModel && pawFeelInboxAuditCursorSigner
-      ? new PawFeelInboxAuditScanService({
-          eventLog: pawFeelDispositionEventLog,
-          readModel: pawFeelDispositionReadModel,
-          signer: pawFeelInboxAuditCursorSigner,
-        })
-      : undefined;
-  const pawFeelBlockerReconciler = pawFeelDispositionService
-    ? new PawFeelBlockerReconciler({ service: pawFeelDispositionService })
-    : undefined;
-  const pawFeelLegacyCensusService =
-    pawFeelDispositionService && pawFeelLegacyCensusCursorSigner
-      ? new LegacyPawFeelBlockerCensusService({
-          service: pawFeelDispositionService,
-          signer: pawFeelLegacyCensusCursorSigner,
-        })
-      : undefined;
-  const pawFeelCaptureService = pawFeelDispositionService
-    ? new PawFeelCaptureService({ messageStore, dispositionService: pawFeelDispositionService })
-    : undefined;
-  const pawFeelCaptureIntentSidecar = pawFeelDispositionService
-    ? new PawFeelCaptureIntentSidecar({ dispositionService: pawFeelDispositionService })
-    : undefined;
-  const pawFeelDutyReceiptService =
-    pawFeelDutyNoticeWatermarkStore && pawFeelDispositionReadModel
-      ? new PawFeelDutyReceiptService({
-          watermarkStore: pawFeelDutyNoticeWatermarkStore,
-          readResponsibilities: (signalIds) => pawFeelDispositionReadModel.readResponsibilities(signalIds),
-          updateReceipt: async (messageId, rich) => {
-            const updated = await messageStore.updateExtra(messageId, { rich });
-            if (!updated) throw new Error(`paw-feel duty notice ${messageId} is unavailable for receipt update`);
-          },
-        })
-      : undefined;
-  if (pawFeelCaptureIntentSidecar && pawFeelDispositionService) {
-    const previousAppendListener = appendListener;
-    appendListener = (message) => {
-      previousAppendListener?.(message);
-      void captureAppendedPawFeelMessage(message, pawFeelCaptureIntentSidecar, pawFeelDispositionService).catch(
-        (error) => {
-          app.log.error(
-            {
-              err: error,
-              sourceMessageId: message.id,
-              turnInvocationId: message.extra?.stream?.turnInvocationId,
-            },
-            '[F278] paw-feel post-persist capture failed',
-          );
-        },
-      );
-    };
-  }
-  const pawFeelDispositionReconciler =
-    pawFeelDispositionService && pawFeelReconciliationCoverageStore
-      ? new PawFeelDispositionReconciler({
-          messageStore,
-          coverageStore: pawFeelReconciliationCoverageStore,
-          dispositionService: pawFeelDispositionService,
-        })
-      : undefined;
-  const { createA2aGeneratorAdapter } = await import(
-    './infrastructure/harness-eval/publish-verdict/a2a-generator-adapter.js'
-  );
-  const { createTaskOutcomeGeneratorAdapter } = await import(
-    './infrastructure/harness-eval/publish-verdict/task-outcome-generator-adapter.js'
-  );
-  const { createSopGeneratorAdapter } = await import(
-    './infrastructure/harness-eval/publish-verdict/sop-generator-adapter.js'
-  );
-
-  // F192 Phase G: Task Outcome Episode store (SQLite). Constructed BEFORE the
-  // verdictGenerators map because the F245 friction provider's CancelAdapter reads
-  // it (listSignalsInWindow) — construction-ordering, F245 PR1b Decision 4.
-  const { TaskOutcomeEpisodeStore } = await import('./infrastructure/harness-eval/task-outcome/task-outcome-store.js');
-  const taskOutcomeDbPath = process.env.TASK_OUTCOME_DB ?? resolve(repoRoot, 'task-outcome-episodes.sqlite');
-  const taskOutcomeStore = new TaskOutcomeEpisodeStore(taskOutcomeDbPath);
   memoryEventOutbox.start(async (intent) => {
     if (intent.kind === 'recall') {
       if (!memoryProvider.canUseHostMemory()) return memoryProvider.persistRecallEvents(...intent.arguments);
@@ -4252,604 +3937,8 @@ async function initializeApi(
     )
       return;
     const summary = message.content.length > 200 ? `${message.content.slice(0, 200)}…` : message.content;
-    const marked = await eventMemoryStore.markEvent({ ...event, summary }, owner);
-    if (!marked.suppressed) {
-      appendMagicWordRefToEpisode(taskOutcomeStore, {
-        eventId: marked.event.eventId,
-        word: event.type,
-        threadId: event.threadId,
-        catId: event.cat,
-      });
-    }
+    await eventMemoryStore.markEvent({ ...event, summary }, owner);
   });
-
-  // F192 Phase H 收尾 PR-2 (砚砚 R1 P1 + Q5): capability-wakeup generator wires a real
-  // CapabilityWakeupTrialProviderImpl with all 4 required ports (sessionStore /
-  // transcriptReader / toolEventLog / skillLoadEventLog). Constructor fail-closed —
-  // if Redis-backed ports are unavailable (no Redis client), skip cw wire entirely
-  // (eval-cat-invocation domain instructions filtering will degrade gracefully:
-  // cw cats see base instructions without publish section, handler returns 501).
-  const { createQcGeneratorAdapter } = await import(
-    './infrastructure/harness-eval/publish-verdict/qc-generator-adapter.js'
-  );
-  const verdictGenerators: Partial<Record<EvalDomainId, ReturnType<typeof createA2aGeneratorAdapter>>> = {
-    'eval:a2a': createA2aGeneratorAdapter(),
-    'eval:external-case-closure': createA2aGeneratorAdapter(),
-    'eval:sop': createSopGeneratorAdapter(),
-    'eval:task-outcome': createTaskOutcomeGeneratorAdapter(),
-    'eval:qc': createQcGeneratorAdapter(),
-  };
-  let designGateEpisodeSourceProvider:
-    | import('./infrastructure/harness-eval/design-gate/design-gate-episode-source-provider.js').DesignGateEpisodeSourceProviderImpl
-    | undefined;
-  {
-    const { createDesignGateGeneratorAdapter } = await import(
-      './infrastructure/harness-eval/publish-verdict/design-gate-generator-adapter.js'
-    );
-    const { DesignGateEpisodeSourceProviderImpl } = await import(
-      './infrastructure/harness-eval/design-gate/design-gate-episode-source-provider.js'
-    );
-    const { GitDesignGateTruth } = await import('./infrastructure/harness-eval/design-gate/design-gate-git-truth.js');
-    designGateEpisodeSourceProvider = new DesignGateEpisodeSourceProviderImpl({
-      repoRoot,
-      reviewMessageReader: messageStore,
-      gitTruth: new GitDesignGateTruth(repoRoot),
-    });
-    verdictGenerators['eval:design-gate'] = createDesignGateGeneratorAdapter(designGateEpisodeSourceProvider);
-  }
-  {
-    const [
-      { createTrajectoryInspectorGeneratorAdapter },
-      { TrajectoryInspectorSourceProviderImpl },
-      { GitTrajectoryInspectorArtifactTruth, RepoTrajectoryInspectorEvidenceSource },
-      { resolveCanonicalInvocationTrajectory },
-    ] = await Promise.all([
-      import('./infrastructure/harness-eval/trajectory-inspector/trajectory-inspector-generator-adapter.js'),
-      import('./infrastructure/harness-eval/trajectory-inspector/trajectory-inspector-source-provider.js'),
-      import('./infrastructure/harness-eval/trajectory-inspector/trajectory-inspector-repo-evidence-source.js'),
-      import('./domains/cats/services/session/CanonicalInvocationTrajectoryResolver.js'),
-    ]);
-    const trajectoryInspectorProvider = new TrajectoryInspectorSourceProviderImpl({
-      threadStore,
-      sessionChainStore,
-      transcriptReader,
-      externalEvidenceSource: new RepoTrajectoryInspectorEvidenceSource({
-        harnessFeedbackRoot: evalHarnessFeedbackRoot,
-        artifactTruth: new GitTrajectoryInspectorArtifactTruth(repoRoot),
-      }),
-      candidateLocator: async ({ invocationId, ownerUserId }) => {
-        const execution = await turnExecutionStore.get(invocationId);
-        return execution && execution.userId === ownerUserId
-          ? { threadId: execution.threadId, catId: execution.catId }
-          : undefined;
-      },
-      canonicalResolver: (input) =>
-        resolveCanonicalInvocationTrajectory(input, {
-          invocationRecordStore,
-          turnExecutionStore,
-          sessionChainStore,
-          threadStore,
-          readInvocationEvents: async (sessions, invocationId, signal) => {
-            const owned = sessions.filter((session) => session.userId === input.userId);
-            if (input.invocationEventsBySession) {
-              return new Map(
-                owned.map((session) => [
-                  session.id,
-                  (input.invocationEventsBySession?.get(session.id) ?? []).filter(
-                    (event) => event.invocationId === invocationId,
-                  ),
-                ]),
-              );
-            }
-            return transcriptReader.readInvocationEventsForSessions(owned, invocationId, signal);
-          },
-        }),
-    });
-    verdictGenerators['eval:trajectory-inspector'] =
-      createTrajectoryInspectorGeneratorAdapter(trajectoryInspectorProvider);
-  }
-  {
-    const { createFreshnessGeneratorAdapter } = await import(
-      './infrastructure/harness-eval/publish-verdict/freshness-generator-adapter.js'
-    );
-    const { FreshnessReplayProviderImpl } = await import(
-      './infrastructure/harness-eval/freshness/freshness-replay-provider.js'
-    );
-    verdictGenerators['eval:freshness'] = createFreshnessGeneratorAdapter(
-      new FreshnessReplayProviderImpl({
-        fixtureRoot: resolve(repoRoot, 'docs', 'harness-feedback', 'fixtures', 'f254'),
-        queueLifecycleSource: invocationQueue,
-        ...(freshnessEventLog ? { attentionEventLog: freshnessEventLog } : {}),
-      }),
-    );
-  }
-  if (toolEventLog && skillLoadEventLog) {
-    const { createCapabilityWakeupGeneratorAdapter } = await import(
-      './infrastructure/harness-eval/publish-verdict/capability-wakeup-generator-adapter.js'
-    );
-    const { CapabilityWakeupTrialProviderImpl } = await import(
-      './infrastructure/harness-eval/capability-wakeup/capability-wakeup-trial-provider-impl.js'
-    );
-    const [{ createCapabilityWakeupRuntimeSessionEnumerator }, { projectInvocationPromptInput }] = await Promise.all([
-      import('./infrastructure/harness-eval/capability-wakeup/capability-wakeup-session-enumerator.js'),
-      import('./domains/cats/services/session/InvocationPromptInputProjector.js'),
-    ]);
-    const cwProvider = new CapabilityWakeupTrialProviderImpl({
-      sessionStore: sessionChainStore,
-      transcriptReader,
-      promptReader: {
-        read: async ({ threadId, catId, userId, invocationId }) => {
-          const projection = await projectInvocationPromptInput(
-            { messageStore, turnExecutionStore },
-            { threadId, catId },
-            invocationId,
-            userId,
-          );
-          if (projection.status !== 'available') {
-            if (projection.reason === 'prompt_message_ids_unavailable') {
-              return {
-                status: 'historical_unavailable' as const,
-                reason: projection.reason,
-              };
-            }
-            return {
-              status: 'rejected' as const,
-              reason: projection.reason,
-            };
-          }
-          const prompt = projection.messages.find(
-            (message) => message.status === 'available' && message.author === 'user',
-          );
-          if (prompt?.status === 'available') {
-            return {
-              status: 'available' as const,
-              sourceMessageId: prompt.messageId,
-              content: prompt.excerpt,
-            };
-          }
-          const first = projection.messages[0];
-          return {
-            status: 'rejected' as const,
-            reason: first && first.status !== 'available' ? first.status : 'non_user_prompt',
-          };
-        },
-      },
-      toolEventLog,
-      skillLoadEventLog,
-      sessionEnumerator: createCapabilityWakeupRuntimeSessionEnumerator({
-        runtimeSessionStore,
-        getFamilyForCat: (catId) => catRegistry.tryGet(catId)?.config.breedId,
-      }),
-    });
-    verdictGenerators['eval:capability-wakeup'] = createCapabilityWakeupGeneratorAdapter(cwProvider);
-  }
-
-  // F192 publish_verdict eval:memory wire-up — wires MemoryMetricsProvider
-  // backed by RecallMetricsComputer + computeLibraryHealth against live
-  // evidenceDb + markerQueue. Constructor is cheap (pure ctor), so unconditional.
-  if (memoryServices.markerQueue) {
-    const { createMemoryGeneratorAdapter } = await import(
-      './infrastructure/harness-eval/publish-verdict/memory-generator-adapter.js'
-    );
-    const { MemoryMetricsProviderImpl } = await import(
-      './infrastructure/harness-eval/memory/memory-metrics-provider-impl.js'
-    );
-    const memProvider = new MemoryMetricsProviderImpl({
-      evidenceDb: memoryServices.store.getDb(),
-      markersProvider: memoryServices.markerQueue,
-      repoRoot,
-      docsRoot,
-    });
-    verdictGenerators['eval:memory'] = createMemoryGeneratorAdapter(memProvider);
-  }
-
-  // F245 Phase C PR1b — friction live sink. Composes the 4 read-only channel
-  // adapters (paw-feel / cancel / user-feedback / eval-domain) over live stores.
-  // Pure ctor (cheap), so unconditional; embeddingService optional (clusterer
-  // fail-opens to rule-only + degraded when absent/not-ready). KD-4: zero writeback.
-  {
-    const { createFrictionGeneratorAdapter } = await import(
-      './infrastructure/harness-eval/publish-verdict/friction-generator-adapter.js'
-    );
-    const { FrictionMetricsProviderImpl } = await import(
-      './infrastructure/harness-eval/friction/friction-metrics-provider-impl.js'
-    );
-    const { createFrictionRepairTargetResolver } = await import(
-      './infrastructure/harness-eval/friction/friction-repair-target-resolver.js'
-    );
-    const frictionProvider = new FrictionMetricsProviderImpl({
-      messageStore,
-      taskOutcomeStore,
-      frustrationIssueStore,
-      harnessFeedbackRoot: resolve(repoRoot, 'docs', 'harness-feedback'),
-      getLegacyEmbeddingService: () => memoryServices.legacyEmbeddingService,
-    });
-    verdictGenerators['eval:friction'] = createFrictionGeneratorAdapter(
-      frictionProvider,
-      createFrictionRepairTargetResolver({ threadStore, backlogStore, logger: app.log }),
-    );
-  }
-
-  // F236 Track-2 — anchor-first eval domain. Pure ctor (no store deps), unconditional.
-  // Provider wraps in-memory getAnchorTelemetryRollup(); generator writes rollup bundle.
-  {
-    const { createAnchorTelemetryGeneratorAdapter } = await import(
-      './infrastructure/harness-eval/publish-verdict/anchor-telemetry-generator-adapter.js'
-    );
-    const { AnchorTelemetryProviderImpl } = await import(
-      './infrastructure/harness-eval/anchor-first/anchor-telemetry-provider-impl.js'
-    );
-    const anchorProvider = new AnchorTelemetryProviderImpl();
-    verdictGenerators['eval:anchor-first'] = createAnchorTelemetryGeneratorAdapter(anchorProvider);
-  }
-
-  // F192 Phase H AC-H4: real GitPublisher (git worktree + gh) + per-domain generators
-  const { createGitWorktreePublisher } = await import(
-    './infrastructure/harness-eval/publish-verdict/git-worktree-publisher.js'
-  );
-  const verdictRepoFullName =
-    process.env.CAT_CAFE_VERDICT_REPO_FULL_NAME ??
-    process.env.CAT_CAFE_REPO_FULL_NAME ??
-    deploymentDefaults.repositoryFullName;
-  const harnessGitPublisher = createGitWorktreePublisher({
-    repoRoot,
-    expectedRepoFullName: verdictRepoFullName,
-  });
-  const capabilityEvolutionMeasurementGitPublisher = createGitWorktreePublisher({
-    repoRoot,
-    expectedRepoFullName: verdictRepoFullName,
-    stageScope: 'capability-evolution-measurement',
-  });
-
-  await app.register(evalHubRoutes, {
-    harnessFeedbackRoot: evalHarnessFeedbackRoot,
-    threadStore,
-    redis: redisClient ?? undefined,
-    invokeTriggerProvider: invokeTriggerHolder,
-    gitPublisher: harnessGitPublisher,
-    verdictGenerators,
-    // 砚砚 R4 P1 + cloud R4 P1: register CallbackAuthRegistry for MCP route auth.
-    callbackRegistry: registry,
-    // 砚砚 R9 P1: shared-MCP (Antigravity) agent-key publish path needs this.
-    agentKeyRegistry,
-    lifecycleEventLog: reevalClosureEventLog,
-    taskOutcomeDbPath,
-    eventMemoryDbPath: memoryServices.eventMemoryDbPath,
-  });
-  const { createEvalReleaseTruthResolver } = await import(
-    './infrastructure/harness-eval/eval-release-truth-resolver.js'
-  );
-  const evalReleaseTruth = createEvalReleaseTruthResolver({ repoRoot: findMonorepoRoot(process.cwd()) });
-  await app.register(evalVerdictLifecycleRoutes, {
-    harnessFeedbackRoot: evalHarnessFeedbackRoot,
-    eventLog: reevalClosureEventLog,
-    redis: redisClient ?? undefined,
-    callbackRegistry: registry,
-    agentKeyRegistry,
-    releaseTruth: evalReleaseTruth,
-  });
-  let evolutionRoundDispatch:
-    | ((context: { programId: string }) => Promise<{ outcome: string; dedupeKey: string }>)
-    | undefined;
-  let evolutionObservationDispatch:
-    | ((input: {
-        programEventId: string;
-        previousConnectedOwnerSurfaces: number;
-        currentConnectedOwnerSurfaces: number;
-      }) => Promise<unknown>)
-    | undefined;
-  // The Program is composed before F266/F313. This holder keeps Phase 4 dormant now while allowing
-  // the later canonical owner composition to activate the existing service without reconstruction.
-  let evolutionChangeOwner: EvolutionChangeOwnerPort | undefined;
-  let evalRepairOutcomeService: EvalRepairOutcomeService | undefined;
-  registerMicroduckLocalOwnerRuntime({ repoRoot: findMonorepoRoot(process.cwd()) });
-  const evolutionProgramAdapterRegistry = new ProgramAdapterRegistry();
-  const microduckRuntimeAdapter = createMicroduckRuntimeAdapter({
-    proposalResolver: createMicroduckProposalResolver(reevalClosureEventLog),
-    approvalResolver: createMicroduckApprovalResolver(reevalClosureEventLog),
-  });
-  evolutionProgramAdapterRegistry.register(microduckRuntimeAdapter);
-  evolutionProgramAdapterRegistry.register(
-    createDuckCapabilityPublicAdapter({ repoRoot: findMonorepoRoot(process.cwd()) }),
-  );
-  const requestReviewRepoRoot = findMonorepoRoot(process.cwd());
-  const requestReviewOwnerPort = createRequestReviewOwnerPort({ repoRoot: requestReviewRepoRoot });
-  const harnessHistoryOwner = redis
-    ? new HarnessHistoryPublicationOwner({
-        store: new RedisHarnessHistoryPublicationStore(redis),
-        source: createHarnessHistoryGitSource({ repoRoot: requestReviewRepoRoot }),
-      })
-    : undefined;
-  const catCafeSkillsSource = await resolveCatCafeSkillsSource();
-  const requestReviewOwnerLedger = redis ? new RedisRequestReviewOwnerLedger(redis) : undefined;
-  const requestReviewVersionReader = createRequestReviewCurrentVersionReader(requestReviewOwnerPort);
-  const f266CaseActionResolver = reevalClosureEventLog
-    ? new EvalRepairCaseActionResolver(evalHarnessFeedbackRoot, reevalClosureEventLog)
-    : undefined;
-  const requestReviewLineage = f266CaseActionResolver
-    ? new RequestReviewLineageBindingResolver({
-        readBindings: async () => (await loadRequestReviewEvalRepairOwnerBinding(repoRoot)).lineageBindings,
-        resolveCaseAction: f266CaseActionResolver.resolve.bind(f266CaseActionResolver),
-        versionReader: requestReviewVersionReader,
-      })
-    : undefined;
-  const requestReviewUseReceipts = requestReviewOwnerLedger
-    ? new RequestReviewUseReceiptService({
-        ledger: requestReviewOwnerLedger,
-        messageStore,
-        invocationRegistry: registry,
-        versionAttestor: createRequestReviewVersionAttestor({
-          async resolveMount(invocationId) {
-            const invocation = await registry.peekRecord(invocationId);
-            if (!invocation) return null;
-            const clientId = catRegistry.tryGet(invocation.catId)?.config.clientId;
-            const mountPoint = clientId ? requestReviewMountPointForClient(clientId) : null;
-            if (!mountPoint) return null;
-            const thread = await threadStore.get(invocation.threadId);
-            const projectRoot = thread?.projectPath ?? requestReviewRepoRoot;
-            const mountRules = await readMountRules(projectRoot, requestReviewRepoRoot);
-            const target = buildSkillMountTargets(projectRoot, homedir(), mountRules).find(
-              (candidate) => candidate.id === mountPoint,
-            );
-            if (!target) return null;
-            return {
-              mountRoots: target.candidates,
-              expectedSkillsRoot: join(projectRoot, 'cat-cafe-skills'),
-              fallbackSkillsRoot: catCafeSkillsSource,
-            };
-          },
-        }),
-      })
-    : undefined;
-  const requestReviewOwnerReceipts =
-    requestReviewOwnerLedger && reevalClosureEventLog && requestReviewLineage
-      ? new RequestReviewOwnerReceiptService({
-          eventLog: reevalClosureEventLog,
-          ledger: requestReviewOwnerLedger,
-          lineageBindingResolver: requestReviewLineage,
-          versionVerifier: createRequestReviewCommitVersionVerifier(requestReviewOwnerPort),
-          releaseTruth: evalReleaseTruth,
-        })
-      : undefined;
-  const requestReviewOwnerFactAuthority =
-    reevalClosureEventLog && actionSuccessorLeaseStore && requestReviewLineage
-      ? new RequestReviewOwnerFactAuthority({
-          eventLog: reevalClosureEventLog,
-          taskStore,
-          leaseStore: actionSuccessorLeaseStore,
-          invocationRegistry: registry,
-          lineageBindingResolver: requestReviewLineage,
-        })
-      : undefined;
-  let requestReviewOwnerActions: ReturnType<typeof createRequestReviewOwnerActions> | undefined;
-  const requestReviewOwnerAdapter = createRequestReviewOwnerAdapter({
-    port: requestReviewOwnerPort,
-    ...(harnessHistoryOwner ? { historyReader: harnessHistoryOwner.read.bind(harnessHistoryOwner) } : {}),
-    ...(requestReviewOwnerLedger ? { ledger: requestReviewOwnerLedger } : {}),
-    resolveActions: () => requestReviewOwnerActions,
-  });
-  evolutionProgramAdapterRegistry.register(requestReviewOwnerAdapter);
-  const evolutionProgramService = redis
-    ? await (async () => {
-        const [
-          { EvolutionProgramService },
-          { RedisEvolutionProgramEventLog },
-          { ProgramJoinValidator },
-          { createProgramEvidenceProofResolver },
-          { createProgramEvaluationOwnerResolver },
-          { createFileMeasurementDecisionProofResolver },
-          { createGitCapabilityEvolutionMeasurementBindingResolver },
-          { createEvolutionOwnerSurfaceResolvers },
-          { createEvolutionProgramTriggerRegistrationProvider },
-          { resolveCanonicalInvocationTrajectory },
-        ] = await Promise.all([
-          import('./infrastructure/capability-evolution/program-service.js'),
-          import('./infrastructure/capability-evolution/program-event-log.js'),
-          import('./infrastructure/capability-evolution/program-join-validator.js'),
-          import('./infrastructure/capability-evolution/program-evidence-proof-resolver.js'),
-          import('./infrastructure/capability-evolution/program-evaluation-owner-resolver.js'),
-          import('./infrastructure/harness-eval/measurement/measurement-decision-proof-resolver.js'),
-          import(
-            './infrastructure/harness-eval/measurement/capability-evolution/capability-evolution-measurement-binding-resolver.js'
-          ),
-          import('./infrastructure/capability-evolution/program-owner-surface-resolvers.js'),
-          import('./infrastructure/capability-evolution/program-trigger-bridge.js'),
-          import('./domains/cats/services/session/CanonicalInvocationTrajectoryResolver.js'),
-        ]);
-        const decisionProofResolver = createFileMeasurementDecisionProofResolver({
-          repoRoot: findMonorepoRoot(process.cwd()),
-        });
-        const joinValidator = new ProgramJoinValidator({
-          trajectoryResolver: async ({ ownerUserId, invocationId }) => {
-            const result = await resolveCanonicalInvocationTrajectory(
-              { userId: ownerUserId, invocationId },
-              {
-                invocationRecordStore,
-                turnExecutionStore,
-                sessionChainStore,
-                threadStore,
-                readInvocationEvents: (sessions, targetInvocationId, signal) =>
-                  transcriptReader.readInvocationEventsForSessions(sessions, targetInvocationId, signal),
-              },
-            );
-            return result.status === 200
-              ? { status: 'resolved' as const, ...result.body }
-              : { status: 'missing' as const };
-          },
-          sourceResolvers: createEvolutionOwnerSurfaceResolvers({
-            pawFeelEventLog: pawFeelDispositionEventLog,
-            humanDispositionLedger: humanDispositionLedger ?? undefined,
-            messageStore,
-            threadStore,
-          }),
-          evidenceProofResolver: createProgramEvidenceProofResolver({
-            decisionProofResolver,
-          }),
-        });
-        const triggerRegistration = createEvolutionProgramTriggerRegistrationProvider({
-          harnessFeedbackRoot: evalHarnessFeedbackRoot,
-        });
-        return new EvolutionProgramService({
-          eventLog: new RedisEvolutionProgramEventLog(redis),
-          joinValidator,
-          // Phase 3 evaluation reads owner truth from the same canonical F267 decision proofs.
-          evaluationOwnerResolver: createProgramEvaluationOwnerResolver({ decisionProofResolver }),
-          measurementConstitutionResolver: createGitCapabilityEvolutionMeasurementBindingResolver({
-            repoRoot: findMonorepoRoot(process.cwd()),
-          }),
-          resolveChangeOwner: () => evolutionChangeOwner,
-          triggerRegistration: () => (evolutionObservationDispatch ? triggerRegistration() : undefined),
-          dispatchObservationTrigger: (input) => {
-            if (!evolutionObservationDispatch) {
-              throw new Error('F192 capability-evolution threshold dispatch is unavailable');
-            }
-            return evolutionObservationDispatch(input);
-          },
-          // A round opens only if F192 says it opened. The Program must never start one on its own
-          // authority, so an unwired dispatcher reports `unavailable` rather than pretending.
-          dispatchEvaluationTrigger: async (context: { programId: string }) => {
-            if (!evolutionRoundDispatch) return { outcome: 'unavailable', dedupeKey: '' };
-            return evolutionRoundDispatch(context);
-          },
-        });
-      })()
-    : undefined;
-  if (evolutionProgramService) {
-    registerMicroduckEvalRepairOwnerRuntime({
-      registration: evalRepairOwnerRuntimeRegistration,
-      ownerUserId: privateUserId,
-      programReader: evolutionProgramService,
-      invocationRegistry: registry,
-      adapter: microduckRuntimeAdapter,
-    });
-    registerF311E0EvalRepairOwnerRuntime({
-      registration: evalRepairOwnerRuntimeRegistration,
-      repoRoot: findMonorepoRoot(process.cwd()),
-      ownerUserId: privateUserId,
-      programReader: evolutionProgramService,
-      invocationRegistry: registry,
-      connectEvolutionOwner(owner) {
-        evolutionChangeOwner = owner;
-      },
-      connectOutcomeService(service) {
-        evalRepairOutcomeService = service;
-      },
-    });
-  }
-  const capabilityEvolutionMeasurementIssuer = evolutionProgramService
-    ? (
-        await import(
-          './infrastructure/harness-eval/measurement/capability-evolution/capability-evolution-measurement-issuer.js'
-        )
-      ).createCapabilityEvolutionMeasurementIssuer({
-        repoRoot,
-        programReader: evolutionProgramService,
-        gitPublisher: capabilityEvolutionMeasurementGitPublisher,
-      })
-    : undefined;
-  const evolutionProgramPreparationService =
-    redis && evolutionProgramService
-      ? new (
-          await import('./infrastructure/capability-evolution/program-preparation-service.js')
-        ).EvolutionProgramPreparationService({
-          projectProgram: (events) => evolutionProgramService.project(events),
-          eventLog: new (
-            await import('./infrastructure/capability-evolution/program-event-log.js')
-          ).RedisEvolutionProgramEventLog(redis),
-          dependencies: {
-            messageStore,
-            threadStore,
-            invocationReader: registry,
-            publishMessage: (message) => {
-              const invocationId = message.extra?.stream?.invocationId;
-              if (!message.catId || !invocationId || !socketManager) return;
-              socketManager.broadcastAgentMessage(
-                {
-                  type: 'text',
-                  catId: message.catId,
-                  content: message.content,
-                  origin: 'callback',
-                  messageId: message.id,
-                  invocationId,
-                  turnInvocationId: message.extra?.stream?.turnInvocationId ?? invocationId,
-                  extra: {
-                    isExplicitPost: true,
-                    ...(message.extra?.causal ? { causal: message.extra.causal } : {}),
-                  },
-                  ...(message.replyTo ? { replyTo: message.replyTo } : {}),
-                  timestamp: message.timestamp,
-                },
-                message.threadId,
-              );
-            },
-          },
-        })
-      : undefined;
-  await app.register(harnessHistoryRoutes, {
-    service:
-      harnessHistoryOwner && evolutionProgramService
-        ? new HarnessHistoryPublicationService({
-            owner: harnessHistoryOwner,
-            service: evolutionProgramService,
-            adapterRegistry: evolutionProgramAdapterRegistry,
-            dependencies: { threadStore, invocationReader: registry },
-          })
-        : undefined,
-    callbackRegistry: registry,
-    agentKeyRegistry,
-  });
-  await app.register(capabilityEvolutionProgramRoutes, {
-    service: evolutionProgramService,
-    preparationService: evolutionProgramPreparationService,
-    measurementIssuer: capabilityEvolutionMeasurementIssuer,
-    callbackRegistry: registry,
-    agentKeyRegistry,
-    adapterRegistry: evolutionProgramAdapterRegistry,
-    resolveOrigin: redis
-      ? (
-          await import('./infrastructure/capability-evolution/read-model/program-origin.js')
-        ).createEvolutionProgramOriginResolver({
-          eventLog: new (
-            await import('./infrastructure/capability-evolution/program-event-log.js')
-          ).RedisEvolutionProgramEventLog(redis),
-          threadStore,
-        })
-      : undefined,
-  });
-  if (evalReleaseTruth.loadedRuntimeHead) {
-    app.log.info(`[api] F266: release truth frozen at runtime HEAD ${evalReleaseTruth.loadedRuntimeHead}`);
-  } else {
-    app.log.warn('[api] F266: Git release truth unavailable; release-fact writes will fail closed');
-  }
-  await app.register(pawFeelDispositionRoutes, {
-    ...(pawFeelDispositionReadModel ? { readModel: pawFeelDispositionReadModel } : {}),
-    ...(pawFeelDispositionService ? { dispositionService: pawFeelDispositionService } : {}),
-    ...(pawFeelCaptureService ? { captureService: pawFeelCaptureService } : {}),
-    ...(pawFeelCaptureIntentSidecar ? { captureIntentSidecar: pawFeelCaptureIntentSidecar } : {}),
-    ...(pawFeelDutyConfigStore ? { dutyConfigStore: pawFeelDutyConfigStore } : {}),
-    ...(pawFeelDutyReceiptService ? { dutyReceiptService: pawFeelDutyReceiptService } : {}),
-    callbackRegistry: registry,
-    agentKeyRegistry,
-  });
-  await app.register(pawFeelInboxAuditScanRoutes, {
-    ...(pawFeelInboxAuditScanService ? { auditScanService: pawFeelInboxAuditScanService } : {}),
-    callbackRegistry: registry,
-    agentKeyRegistry,
-  });
-  await app.register(pawFeelLegacyCensusRoutes, {
-    ...(pawFeelLegacyCensusService ? { censusService: pawFeelLegacyCensusService } : {}),
-    callbackRegistry: registry,
-    agentKeyRegistry,
-  });
-  // AC-G13: Cancel burst detector (in-memory, per-process)
-  const { buildProposalRejectSignal } = await import(
-    './infrastructure/harness-eval/task-outcome/task-outcome-signal-builder.js'
-  );
-  const { appendMagicWordRefToEpisode, appendPrLifecycleEvidenceToEpisode } = await import(
-    './infrastructure/harness-eval/task-outcome/task-outcome-signal-wiring.js'
-  );
-  const { taskOutcomeRoutes } = await import('./routes/task-outcome.js');
-  await app.register(taskOutcomeRoutes, { store: taskOutcomeStore });
 
   // F153: Prompt X-Ray debug routes
   const { promptCaptureRoutes } = await import('./routes/prompt-captures.js');
@@ -5064,7 +4153,7 @@ async function initializeApi(
       socketManager?.emitToUser(ownerUserId, 'entrusted_work_projection_invalidated', { ownerUserId }),
   });
   let homeHub: import('./domains/concierge/live/host/home/home-hub-delivery.js').HomeHubDelivery | undefined;
-  const artifactWorkLineageHolder: import('./domains/video-studio/content-owner/global-artifact-work-lineage.js').GlobalArtifactWorkLineageResolverHolder =
+  const artifactWorkLineageHolder: import('./domains/content-owner/global-artifact-work-lineage.js').GlobalArtifactWorkLineageResolverHolder =
     {};
   const acceptedWorkspaceArtifactsHolder: import('./domains/collaborative-content/modification/accepted-workspace-artifacts.js').AcceptedWorkspaceArtifactReaderHolder =
     {};
@@ -5330,6 +4419,7 @@ async function initializeApi(
   const callbackAuthNotifier = new CallbackAuthSystemMessageNotifier({ messageStore, socketManager });
 
   const namedCatContentHolder: import('./routes/callback-content-editor-routes.js').NamedCatContentHolder = {};
+  const catCafeSkillsSource = await resolveCatCafeSkillsSource();
   const skillConsumptionReceipts = new SkillConsumptionReceiptService({
     skillSourceRoot: catCafeSkillsSource,
     auditLog: getEventAuditLog(),
@@ -5423,18 +4513,7 @@ async function initializeApi(
     matterRouteProvider,
     skillConsumptionDeps: {
       receipts: skillConsumptionReceipts,
-      ...(requestReviewUseReceipts ? { requestReviewReceipts: requestReviewUseReceipts } : {}),
     },
-    ...(requestReviewOwnerReceipts && requestReviewOwnerFactAuthority
-      ? {
-          requestReviewOwnerDeps: {
-            ownerUserId: privateUserId,
-            receipts: requestReviewOwnerReceipts,
-            factAuthority: requestReviewOwnerFactAuthority,
-            resolveOutcomeService: () => evalRepairOutcomeService,
-          },
-        }
-      : {}),
     approvalIngress,
     profileRepository,
     profileMemory,
@@ -5609,35 +4688,6 @@ async function initializeApi(
   await app.register(threadMemberStrategyRoutes, { threadStore }); // #921
   await app.register(threadMemberEffortRoutes, { threadStore }); // F262
   await app.register(threadMemberSpeedRoutes, { threadStore }); // F291
-  // F192: Shared callback — record proposal rejection as task outcome A2 signal.
-  // Covers both F128 (thread proposal) and F225 (session handoff proposal) rejections.
-  const onProposalReject = (input: {
-    proposalId: string;
-    proposalType: 'thread' | 'session_handoff';
-    catId: string;
-    threadId: string;
-    proposalTitle?: string;
-    rejectionReason?: string;
-  }) => {
-    try {
-      const record = buildProposalRejectSignal(input);
-      const episode =
-        taskOutcomeStore.getActiveEpisodeByAttribution({
-          attribution: 'unmanaged_not_applicable',
-          threadId: input.threadId,
-        }) ??
-        taskOutcomeStore.createEpisode({
-          trigger: 'cat_initiated',
-          threadId: input.threadId,
-          participants: input.catId ? [input.catId] : [],
-          attribution: 'unmanaged_not_applicable',
-        });
-      taskOutcomeStore.appendSignal(episode.episodeId, { category: 'a2', record });
-    } catch {
-      // Best-effort: eval signal recording must not break the rejection flow
-    }
-  };
-
   await app.register(proposalRoutes, {
     projectRoot: resolveActiveProjectRoot(),
     proposalStore,
@@ -5646,7 +4696,6 @@ async function initializeApi(
     socketManager,
     router,
     invocationQueue,
-    onProposalReject: (input) => onProposalReject({ ...input, proposalType: 'thread' }),
   });
   // F231 Phase C: profile-update approve/reject (user-auth; locked critical section in service)
   registerProfileUpdateDecisionRoutes(app, {
@@ -5675,7 +4724,6 @@ async function initializeApi(
     invocationQueue,
     queueProcessor,
     socketManager,
-    onProposalReject: (input) => onProposalReject({ ...input, proposalType: 'session_handoff' }),
   });
   // Shared generic binding index: plugin thread lookup, thread cats and the legacy connector path
   // must observe one truth while the legacy path still exists during cutover.
@@ -6461,82 +5509,6 @@ async function initializeApi(
   const { pluginWebhookForwardingRoutes } = await import('./routes/plugin/plugin-webhook-forwarding-routes.js');
   await app.register(pluginWebhookForwardingRoutes, { webhooks: pluginRuntime.supervisor });
 
-  // F246/F313: one registry and one renderer projection. The F266 writer stays
-  // fenced until an owner-backed resolver/dispatcher and a v1_active epoch are
-  // supplied by an explicit production migration.
-  const f266ApprovalAdapter = new F266ApprovalAdapter(reevalClosureEventLog);
-  const f266EpochAuthority = redis ? new RedisApprovalLifecycleEpochAuthority(redis) : undefined;
-  if (
-    evolutionProgramService &&
-    reevalClosureEventLog &&
-    requestReviewOwnerLedger &&
-    requestReviewOwnerReceipts &&
-    actionSuccessorLeaseStore &&
-    f266CaseActionResolver &&
-    requestReviewLineage
-  ) {
-    const ownerTruthOptions = {
-      programReader: evolutionProgramService,
-      versionReader: requestReviewVersionReader,
-    };
-    const requestReviewDispatcher = new RequestReviewCanonicalRepairDispatcher({
-      eventLog: reevalClosureEventLog,
-      ledger: requestReviewOwnerLedger,
-      taskStore,
-      leaseStore: actionSuccessorLeaseStore,
-      lineageBindingResolver: requestReviewLineage,
-      resolveCurrentSnapshot: () => resolveRequestReviewCurrentOwnerSnapshot(ownerTruthOptions),
-    });
-    requestReviewOwnerActions = createRequestReviewOwnerActions({
-      resolveCurrentSnapshot: () => resolveRequestReviewCurrentOwnerSnapshot(ownerTruthOptions),
-      dispatcher: requestReviewDispatcher,
-      versionVerifier: createRequestReviewCommitVersionVerifier(requestReviewOwnerPort),
-      receipts: requestReviewOwnerReceipts,
-    });
-    evalRepairOwnerRuntimeRegistration.registerBindingProvider(
-      createRequestReviewEvalRepairOwnerBindingProvider({
-        ownerUserId: privateUserId,
-        ...ownerTruthOptions,
-        invocationRegistry: registry,
-        lineageBindingResolver: requestReviewLineage,
-        canonicalRepairDispatcher: requestReviewDispatcher,
-        interventionReceiptOwner: {
-          resolve: requestReviewOwnerReceipts.resolveIntervention.bind(requestReviewOwnerReceipts),
-        },
-        freshOutcomeOwner: {
-          resolve: requestReviewOwnerReceipts.resolveFreshOutcome.bind(requestReviewOwnerReceipts),
-        },
-        decisionOwner: createRequestReviewDecisionOwner({
-          eventLog: reevalClosureEventLog,
-          ledger: requestReviewOwnerLedger,
-          lineageBindingResolver: requestReviewLineage,
-        }),
-      }),
-    );
-  }
-  const f266OwnerRuntime = await createEvalRepairOwnerRuntime({
-    lifecycleVersion: 1,
-    loaderVersion: 1,
-    routeVersion: 1,
-    materializerVersion: 1,
-    ...(reevalClosureEventLog ? { eventLog: reevalClosureEventLog } : {}),
-    approvalIngress,
-    approvalAdapter: f266ApprovalAdapter,
-    ...(f266EpochAuthority ? { epochAuthority: f266EpochAuthority } : {}),
-    ...(f266CaseActionResolver
-      ? { caseActionResolver: f266CaseActionResolver.resolve.bind(f266CaseActionResolver) }
-      : {}),
-    releaseTruth: evalReleaseTruth,
-    registration: evalRepairOwnerRuntimeRegistration,
-  });
-  const f266Cutover = f266OwnerRuntime.status === 'active' ? f266OwnerRuntime.cutover : f266OwnerRuntime;
-  if (f266OwnerRuntime.status === 'dormant') {
-    app.log.info(
-      { missing: f266OwnerRuntime.missing },
-      '[api] F313 Phase D: eval repair owner runtime remains fail-closed',
-    );
-  }
-
   // F246: Approval Hub — unified operator approval center.
   const approvalProducerRegistry = new ApprovalProducerRegistry({
     F128: bindLegacyApprovalProducer(new F128ApprovalAdapter(proposalStore, (id) => threadStore.get(id))),
@@ -6569,7 +5541,6 @@ async function initializeApi(
           ) ?? null,
       ),
     ),
-    F266: bindV1ApprovalProducer(f266ApprovalAdapter),
   });
   approvalDecisionReceipts = new ApprovalDecisionReceiptService({
     registry: approvalProducerRegistry,
@@ -6579,9 +5550,6 @@ async function initializeApi(
     logger: app.log,
   });
   const { createArtifactReviewIntegration } = await import('./domains/growing/artifact-review-composition.js');
-  const { createProgramContentMediaPort } = await import(
-    './infrastructure/capability-evolution/read-model/program-content-media-port.js'
-  );
   const { registerArtifactReviewRoutes } = await import('./routes/artifact-review-routes.js');
   const { registerCallbackArtifactReviewRoutes } = await import('./routes/callback-artifact-review-routes.js');
   const artifactReview = createArtifactReviewIntegration({
@@ -6600,14 +5568,6 @@ async function initializeApi(
     projectMessageAuthority,
     publications: preparedArtifactReader,
     workspace: workspaceContentReviews.source,
-    ...(evolutionProgramService
-      ? {
-          evolution: createProgramContentMediaPort({
-            service: evolutionProgramService,
-            adapterRegistry: evolutionProgramAdapterRegistry,
-          }),
-        }
-      : {}),
     ...(routingContextRuntime ? { routing: routingContextRuntime.dispatchPreflight } : {}),
     tasks: taskStore,
     threads: threadStore,
@@ -6678,9 +5638,7 @@ async function initializeApi(
   const { createWorkResponseAuthority } = await import(
     './domains/collaborative-content/works/review-response-authority.js'
   );
-  const { withContentTask: withWorkResponseTask } = await import(
-    './domains/video-studio/content-owner/published-media-access.js'
-  );
+  const { withContentTask: withWorkResponseTask } = await import('./domains/content-owner/published-media-access.js');
   const workResponses = new WorkReviewResponseService({
     owner: collaborativeContent.owner,
     store: artifactReview.store,
@@ -6774,7 +5732,7 @@ async function initializeApi(
   const { VideoProjectAssetIndex } = await import('./domains/video-studio/project/asset-index.js');
   const { resolveWorkspaceContentRoot } = await import('./domains/workspace/workspace-content-source-factory.js');
   const canonAssetIndex = new VideoProjectAssetIndex({ resolveRoot: resolveWorkspaceContentRoot });
-  const { MediaOwnerError } = await import('./domains/video-studio/content-owner/media-errors.js');
+  const { MediaOwnerError } = await import('./domains/content-owner/media-errors.js');
   const { AssetCanonService } = await import('./domains/collaborative-content/asset-canon/service.js');
   const { MemberCanonService } = await import('./domains/collaborative-content/asset-canon/member-service.js');
   const { getResolvedCats } = await import('./config/resolved-cats.js');
@@ -6837,7 +5795,9 @@ async function initializeApi(
   memberCanonService = new MemberCanonService(assetCanonService, privateUserId);
   const { WorkCoverService } = await import('./domains/collaborative-content/works/cover/cover-service.js');
   const { locateUploadedFile } = await import('./domains/collaborative-content/works/cover/cover-upload-locator.js');
-  const { readPublishedMessageItem } = await import('./domains/video-studio/content-owner/published-message-media.js');
+  const { readPublishedMessageItem } = await import(
+    './domains/content-owner/published-media/published-message-media.js'
+  );
   const { listWorktrees: listCoverRoots } = await import('./domains/workspace/workspace-security.js');
   // A person's card has no thread of its own; the owner checks the work's original thread instead.
   type CoverPrincipal = import('./domains/collaborative-content/works/types.js').WorkPrincipal;
@@ -7087,7 +6047,7 @@ async function initializeApi(
     './infrastructure/scheduler/development-return/DevelopmentReturnService.js'
   );
   const { readRecordedRequestReview } = await import(
-    './infrastructure/capability-evolution/adapters/request-review/request-review-provenance.js'
+    './infrastructure/scheduler/development-return/recorded-review-provenance.js'
   );
   const { registerCallbackDevelopmentReturnRoutes } = await import('./routes/callback-development-return-routes.js');
   const developmentReturns = new DevelopmentReturnService({
@@ -7104,11 +6064,7 @@ async function initializeApi(
     messages: messageStore,
     proposals: proposalStore,
     ...(actionSuccessorLeaseStore ? { actionSuccessors: actionSuccessorLeaseStore } : {}),
-    ...(requestReviewOwnerLedger
-      ? {
-          readReviewProvenance: (query) => readRecordedRequestReview(requestReviewOwnerLedger, messageStore, query),
-        }
-      : {}),
+    ...(redis ? { readReviewProvenance: (query) => readRecordedRequestReview(redis, messageStore, query) } : {}),
   });
   templateRegistry.register(developmentReturns.template);
   const { createAlphaBrowserTemplate, supportsAlphaBrowserVerification } = await import(
@@ -7218,15 +6174,6 @@ async function initializeApi(
   });
   await app.register(approvalHubRoutes, {
     registry: approvalProducerRegistry,
-  });
-  await app.register(evalRepairApprovalRoutes, {
-    callbackRegistry: registry,
-    ...(f266Cutover.status === 'active' ? { service: f266Cutover.service } : {}),
-  });
-  await app.register(evalRepairOutcomeRoutes, {
-    callbackRegistry: registry,
-    ownerUserId: privateUserId,
-    ...(evalRepairOutcomeService ? { service: evalRepairOutcomeService } : {}),
   });
   if (personMemoryStore) {
     registerPersonMemoryDecisionRoutes(app, { store: personMemoryStore, socketManager });
@@ -7455,7 +6402,7 @@ async function initializeApi(
     : new InMemoryFeatTrajectoryStore();
   // Cloud round 3 P2 fix: pass callback auth registry so MCP / callback paths
   // get request.callbackPrincipal populated (Fastify encapsulation: sibling
-  // plugin hooks don't reach us; events.ts / eval-hub / schedule all follow
+  // plugin hooks don't reach us; events.ts and schedule all follow
   // this same pattern).
   await app.register(featTrajectoryRoutes, {
     featTrajectoryStore,
@@ -8883,13 +7830,6 @@ async function initializeApi(
 
   // F139 Phase 4b: late-bind invokeTrigger so templates can wake cats
 
-  // F192 OQ-21: late-bind invokeTrigger for manual eval trigger endpoint.
-  // eval-hub routes registered at line ~1543 (before invokeTrigger existed);
-  // the holder pattern lets `POST /api/eval-domains/:domainId/trigger-now`
-  // resolve the live trigger at request time. Without this bind, the route
-  // returns 503 instead of waking the eval cat.
-  invokeTriggerHolder.current = persistedQueueDelivery;
-
   // F167 Phase M: late-bind busy checker for pre-fire defer (hold_ball activation).
   // Same thread-busy signal as delivery-batch-done (messages.ts:1822 /
   // When a hold wake fires while the cat is mid-work, the scheduler re-arms the
@@ -8985,96 +7925,6 @@ async function initializeApi(
   const hydrated = taskRunnerV2.hydrateDynamic(dynamicTaskStore, templateRegistry);
   if (hydrated > 0) app.log.info(`[api] F139: hydrated ${hydrated} dynamic task(s)`);
 
-  // Retired automatic task identities remain visible in the schedule overview.
-  const { createEvalDomainDailySpec, createEvalDomainWeeklySpec } = await import(
-    './infrastructure/harness-eval/domain/eval-domain-daily.js'
-  );
-  // N-day factory is in its own module (split from eval-domain-daily for file-size limit)
-  const { createEvalDomainNDaySpec } = await import('./infrastructure/harness-eval/domain/eval-domain-nday.js');
-  const { getOwnerUserId } = await import('./config/cat-config-loader.js');
-  // cloud R6 P2 (PR-2) + memory wire-up: mirror the same wired set the
-  // eval-hub.ts route computes (Object.keys(verdictGenerators)). Bootstrap-time
-  // invariant:
-  //   eval:a2a always wired;
-  //   eval:capability-wakeup wired iff toolEventLog + skillLoadEventLog exist;
-  //   eval:memory wired iff memoryServices.markerQueue exists (always-present in
-  //     production but gated for parity with test/edge configs).
-  // Gate retained F311 on-demand publish instructions on actual runtime support,
-  // matching the eval-hub route's generators. Automatic evaluation is retired.
-  const wiredPublishDomains = new Set<EvalDomainId>(['eval:a2a']);
-  wiredPublishDomains.add('eval:external-case-closure');
-  wiredPublishDomains.add('eval:task-outcome');
-  // eval:sop has no runtime dependencies (unlike cw needing toolEventLog or memory
-  // needing markerQueue) — unconditionally wired like eval:a2a and eval:task-outcome.
-  wiredPublishDomains.add('eval:sop');
-  // F245 PR1b: eval:friction provider is unconditionally wired (pure ctor; embedding
-  // optional). Mirror task-outcome — unconditional add (must match the verdictGenerators
-  // map above, else an on-demand invocation could advertise an unavailable generator).
-  wiredPublishDomains.add('eval:friction');
-  // F236 Track-2: eval:anchor-first provider is unconditionally wired (pure ctor,
-  // no store deps — wraps in-memory getAnchorTelemetryRollup). Same rationale as friction.
-  wiredPublishDomains.add('eval:anchor-first');
-  // F253 Phase C: eval:qc provider is unconditionally wired (pure ctor, zero-baseline
-  // metrics, no runtime deps). Phase C bootstrap → keep_observe verdicts.
-  wiredPublishDomains.add('eval:qc');
-  wiredPublishDomains.add('eval:design-gate');
-  wiredPublishDomains.add('eval:trajectory-inspector');
-  wiredPublishDomains.add('eval:freshness');
-  if (toolEventLog && skillLoadEventLog) {
-    wiredPublishDomains.add('eval:capability-wakeup');
-  }
-  if (memoryServices.markerQueue) {
-    wiredPublishDomains.add('eval:memory');
-  }
-  const evalScheduleOpts = {
-    harnessFeedbackRoot: resolve(repoRoot, 'docs', 'harness-feedback'),
-    defaultUserId: getOwnerUserId(),
-    triggerStore: redisClient
-      ? new (
-          await import('./infrastructure/harness-eval/domain/eval-domain-trigger-store.js')
-        ).RedisEvalDomainTriggerStore(redisClient)
-      : undefined,
-  };
-  taskRunnerV2.register(createEvalDomainDailySpec(evalScheduleOpts));
-  taskRunnerV2.register(createEvalDomainWeeklySpec(evalScheduleOpts));
-  // F245 PR2: N-day cadence — eval:friction runs every-3d (not weekly)
-  taskRunnerV2.register(createEvalDomainNDaySpec(evalScheduleOpts));
-
-  // Preserve F311 explicit round delivery during migration; threshold events return retired.
-  const evalDomainTriggerStore = evalScheduleOpts.triggerStore;
-  if (evalDomainTriggerStore) {
-    const { dispatchEvolutionProgramThresholdTrigger } = await import(
-      './infrastructure/capability-evolution/program-trigger-bridge.js'
-    );
-    const { dispatchEvolutionProgramRoundTrigger } = await import(
-      './infrastructure/capability-evolution/program-trigger-bridge.js'
-    );
-    evolutionRoundDispatch = (context) =>
-      dispatchEvolutionProgramRoundTrigger({
-        harnessFeedbackRoot: evalScheduleOpts.harnessFeedbackRoot,
-        programId: context.programId,
-        store: evalDomainTriggerStore,
-        deliver: schedulerDeliver,
-        defaultUserId: evalScheduleOpts.defaultUserId,
-        wiredPublishDomains,
-      });
-    evolutionObservationDispatch = (input) =>
-      dispatchEvolutionProgramThresholdTrigger({
-        harnessFeedbackRoot: evalScheduleOpts.harnessFeedbackRoot,
-        ...input,
-        store: evalDomainTriggerStore,
-        deliver: schedulerDeliver,
-        defaultUserId: evalScheduleOpts.defaultUserId,
-        wiredPublishDomains,
-      });
-  }
-  // F192 automatic source-map observation/startup replay is retired.
-
-  // Keep the retired scheduler identity visible without composing automatic repair dispatchers.
-  const { createReevalClosureTaskSpec } = await import('./infrastructure/harness-eval/reeval-closure-task-spec.js');
-  taskRunnerV2.register(createReevalClosureTaskSpec());
-  app.log.info('[api] F192/F266: automatic evaluation and closure reconciliation retired');
-
   if (deferredPersonMemoryReceiptStore) {
     const { ensureMemoryOperationsThread } = await import('./domains/memory/MemoryOperationsThread.js');
     taskRunnerV2.register(
@@ -9116,52 +7966,9 @@ async function initializeApi(
     app.log.info('[api] F276: deferred known-person delta daily clerk registered');
   }
 
-  // F278: completeness scan and duty review share the same durable event log
-  // and register before TaskRunnerV2 starts. Clustering is not consulted by
-  // either task, so degraded semantic health can never hide an inbox item.
-  if (
-    pawFeelDispositionReconciler &&
-    pawFeelDispositionReadModel &&
-    pawFeelBlockerReconciler &&
-    pawFeelDutyConfigStore &&
-    pawFeelDutyNoticeWatermarkStore &&
-    pawFeelDutyReceiptService
-  ) {
-    taskRunnerV2.register(
-      createPawFeelReconciliationTaskSpec({
-        reconciler: pawFeelDispositionReconciler,
-        blockerReconciler: pawFeelBlockerReconciler,
-        log: { info: app.log.info.bind(app.log), warn: app.log.warn.bind(app.log) },
-      }),
-    );
-    taskRunnerV2.register(
-      createPawFeelDutyTaskSpec({
-        loadUndispositioned: () => pawFeelDispositionReadModel.listUndispositioned(),
-        loadDutyConfig: () => pawFeelDutyConfigStore.read(),
-        watermarkStore: pawFeelDutyNoticeWatermarkStore,
-        receiptReconciler: pawFeelDutyReceiptService,
-        ownerUserId: privateUserId,
-        inboxHref: 'Workspace → 评估',
-        ensureSystemThread: async () => {
-          await ensureEvalDomainThreads(
-            threadStore,
-            [
-              {
-                domainId: 'eval:friction',
-                systemThreadId: 'thread_eval_friction',
-                displayName: 'Friction Signal Eval',
-              },
-            ],
-            privateUserId,
-          );
-        },
-      }),
-    );
-    app.log.info('[api] F278: paw-feel reconciliation and duty schedulers registered');
-  }
-
   // F233 PR4: realtime blocked-task probe. Side effects live here, not in projector/rebuild.
   if (ballCustodyIngest && ballCustodyProjectionStore) {
+    const { getOwnerUserId } = await import('./config/cat-config-loader.js');
     const [
       { BallCustodyProbeScheduler },
       { DefaultBallCustodyProbeEvaluator },

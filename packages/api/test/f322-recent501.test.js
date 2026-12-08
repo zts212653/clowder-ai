@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { WorkCatalogue } from '../dist/domains/collaborative-content/works/catalogue.js';
-import { MediaOwnerError } from '../dist/domains/video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../dist/domains/content-owner/media-errors.js';
 import { threadsRoutes } from '../dist/routes/threads.js';
 import { workCatalogueFixture } from './helpers/work-catalogue-fixture.js';
 

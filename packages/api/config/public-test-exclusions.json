@@ -299,23 +299,6 @@
       }
     },
     {
-      "id": "harness-eval-merge-gate-provenance-contract",
-      "match": "harness-eval/merge-gate-provenance-contract\\.test",
-      "category": "source_only",
-      "reason": "This is the home governance provenance fixture and literal source-rule contract, absent or transformed in the public distribution.",
-      "owner": "@zts212653",
-      "introducedBy": "bd8823b99",
-      "expiresOn": "2027-12-31",
-      "audit": {
-        "reviewedOn": "2026-10-02",
-        "sourceHead": "9663e789484fbf7569f1159c9779f1c9ab89375e",
-        "publicHead": "b1fe2966fa0a97d1e3cd2e174ed59fd1477b4fc4",
-        "status": "source_dependency_failure",
-        "matchedFileCount": 1,
-        "matchedFilesHash": "3e730c3767c5de435fa700a4a4926f3b75c3de1fc13d1b691c5fe62d488c9d0c"
-      }
-    },
-    {
       "id": "alpha-browser-source-runtime",
       "match": "^test/alpha-browser-template-source\\.test\\.js$",
       "category": "source_only",

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { CollectiveMarkdownOwner } from './markdown-owner.js';
 import { createCollectiveMessageAttachmentOwner } from './message-attachment-owner.js';
 import type { CollectiveAudioTranscriber } from './message-model-av.js';

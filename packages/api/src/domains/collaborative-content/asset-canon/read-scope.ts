@@ -1,5 +1,5 @@
 import type { WorkContextRecord, WorkReference } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import { workContextCacheKey } from '../works/context-store.js';
 import type { WorkPrincipal } from '../works/types.js';
 import type { WorkVideoContextService } from '../works/video-context.js';

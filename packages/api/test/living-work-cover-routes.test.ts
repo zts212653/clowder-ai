@@ -15,7 +15,7 @@ import { locateUploadedFile } from '../src/domains/collaborative-content/works/c
 import { LivingWorkService } from '../src/domains/collaborative-content/works/service.js';
 import { WorkVideoContextService } from '../src/domains/collaborative-content/works/video-context.js';
 import { createWorkWorkspaceSource } from '../src/domains/collaborative-content/works/workspace-source.js';
-import { readPublishedMessageItem } from '../src/domains/video-studio/content-owner/published-message-media.js';
+import { readPublishedMessageItem } from '../src/domains/content-owner/published-media/published-message-media.js';
 import { VideoProjectAssetIndex } from '../src/domains/video-studio/project/asset-index.js';
 import { registerLivingWorkRoutes } from '../src/routes/living-work-routes.js';
 import { registerPublishedContentRoutes } from '../src/routes/published-content-routes.js';

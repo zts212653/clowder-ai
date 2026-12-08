@@ -7,13 +7,13 @@ import { CodexNativeImageEvidenceReader } from '../../cats/services/agents/provi
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../cats/services/stores/ports/TaskStore.js';
 import type { TurnExecutionSourceReadPort } from '../../cats/services/stores/ports/TurnExecutionStore.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
 import type { createArtifactReviewIntegration } from '../../growing/artifact-review-composition.js';
 import {
   type EntrustedWorkChangeReason,
   EntrustedWorkLifecycleService,
 } from '../../growing/EntrustedWorkLifecycleService.js';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
 import type { VideoProjectReadPort } from '../../video-studio/project/types.js';
 import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
 import { WorkspaceWritebackService } from '../../workspace/writeback/service.js';

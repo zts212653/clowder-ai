@@ -2,7 +2,6 @@ import type { ApprovalHubItem, UnifiedAttentionItemV1 } from '@cat-cafe/shared';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { readCorrectionMemory, readPublishedCorrection } from '@/components/memory/page/read-correction-approval';
 import { readDomainApprovalSource } from '@/components/rich/read-domain-approval-source';
-import { readEvalRepairPending, readEvalRepairResult } from '@/components/rich/read-eval-repair';
 import { readApprovalProducerBody } from '@/lib/approval-producer-read';
 import { useApprovalHubStore } from '@/stores/approvalHubStore';
 import { apiFetch } from '@/utils/api-client';
@@ -25,10 +24,6 @@ vi.mock('@/components/rich/read-domain-approval-source', async (original) => ({
   readDomainApprovalSource: vi.fn(),
 }));
 vi.mock('@/lib/approval-producer-read', () => ({ readApprovalProducerBody: vi.fn() }));
-vi.mock('@/components/rich/read-eval-repair', () => ({
-  readEvalRepairPending: vi.fn(),
-  readEvalRepairResult: vi.fn(),
-}));
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 it.each([
@@ -139,49 +134,6 @@ it.each([
   acknowledge(Response.json({ proposalId: 'entity-1', entityId: 'concept:new' }));
   await pending;
   expect(refresh).toHaveBeenCalledOnce();
-});
-it('reads an evaluation repair from its exact publication and shows a result only after the canonical result owner confirms it', async () => {
-  const data = fixtureData(),
-    id = 'repair-1';
-  data.messages[1].extra = {
-    rich: {
-      v: 1,
-      blocks: [
-        {
-          v: 1,
-          kind: 'card',
-          id: 'eval-repair-proposal-' + id,
-          title: 'Repair',
-          meta: { approval: { producerId: 'F266', canonicalProposalId: id } },
-          actions: [
-            { label: '批准', action: 'eval-repair:approve', payload: { proposalId: id } },
-            { label: '拒绝', action: 'eval-repair:reject', payload: { proposalId: id } },
-          ],
-        },
-      ],
-    },
-  };
-  const target = messageCards(data.messages, data.threadId, 'memory')[0].target;
-  vi.mocked(readEvalRepairPending).mockResolvedValue(null);
-  vi.mocked(readEvalRepairResult).mockResolvedValue(null);
-  expect(await readMemoryMessage(target, new AbortController().signal)).toBeNull();
-  vi.mocked(readEvalRepairResult).mockResolvedValue({
-    ownerUserId: 'owner',
-    terminal: { resolution: 'accepted' },
-    effect: 'repair-started',
-  });
-  const read = await readMemoryMessage(target, new AbortController().signal, true);
-  expect(memoryMessageView({ target, read, current: true, refresh: vi.fn() })).toMatchObject({
-    decided: true,
-    result: { status: 'approved', reason: 'approved' },
-  });
-  expect(readEvalRepairPending).toHaveBeenLastCalledWith(
-    id,
-    { threadId: data.threadId, messageId: 'reply-1' },
-    undefined,
-    target.block,
-    true,
-  );
 });
 it('uses the original dispatch writer and retains its exact delivery witness for the subsequent canonical result read', async () => {
   const data = fixtureData();

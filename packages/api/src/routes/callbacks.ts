@@ -235,10 +235,6 @@ import { registerCallbackQuestRoutes } from './callback-quest-routes.js';
 import { type CallbackReadProfileDeps, registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
 import { registerCallbackRecordProactiveMemoryAbstentionRoutes } from './callback-record-proactive-memory-abstention-routes.js';
 import { registerCallbackRememberRoutes } from './callback-remember-routes.js';
-import {
-  type CallbackRequestReviewOwnerDeps,
-  registerCallbackRequestReviewOwnerRoutes,
-} from './callback-request-review-owner-routes.js';
 import { registerCallbackRuntimeSessionRoutes } from './callback-runtime-session-routes.js';
 import {
   deriveCallbackActor,
@@ -907,8 +903,6 @@ export interface CallbackRoutesOptions {
   memoryCueDeps?: CallbackMemoryCueDeps;
   /** Revision-bound applied/dismissed receipts for declared skill consumers. */
   skillConsumptionDeps?: CallbackSkillConsumptionDeps;
-  /** F100 owner facts linked to the canonical F266 outcome lifecycle. */
-  requestReviewOwnerDeps?: CallbackRequestReviewOwnerDeps;
   /** F246 Phase I: canonical runtime ingress for all approval producers. */
   approvalIngress?: ApprovalIngress;
   /** F231 KD-19: canonical user/persona profile repository. */
@@ -6195,10 +6189,6 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
 
   if (opts.skillConsumptionDeps) {
     registerCallbackSkillConsumptionRoutes(app, opts.skillConsumptionDeps);
-  }
-
-  if (opts.requestReviewOwnerDeps) {
-    registerCallbackRequestReviewOwnerRoutes(app, opts.requestReviewOwnerDeps);
   }
 
   if (opts.profileRepository) {

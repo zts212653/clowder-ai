@@ -1,5 +1,5 @@
 import type { GlobalArtifactDTO, ThreadArtifactDTO } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkListReader } from './catalogue-read.js';
 import type { WorkCatalogueReadObserver } from './catalogue-read-timing.js';
 import type { WorkContextStore } from './context-store.js';
