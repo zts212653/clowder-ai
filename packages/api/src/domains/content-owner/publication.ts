@@ -5,7 +5,7 @@ import {
   type WorkspaceMediaSnapshotSource,
 } from '@cat-cafe/shared';
 import { validateActor } from './input-validation.js';
-import { evolutionSnapshotPublication } from './published-evolution-media.js';
+import { evolutionSnapshotPublication } from './published-media/published-evolution-media.js';
 import {
   type ContentPublicationScopeV1,
   type ContentSourcePublicationV1,

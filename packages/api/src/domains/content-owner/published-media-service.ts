@@ -8,14 +8,17 @@ import {
 import { MediaOwnerError } from './media-errors.js';
 import { findMessagePublicationLanding } from './message-publication-landing.js';
 import { publishedMediaContentRef, samePublicationScope } from './publication.js';
-import { type PublishedAnchorEvidenceVerifier, verifyPublishedAnchorEvidence } from './published-anchor-evidence.js';
+import {
+  type PublishedAnchorEvidenceVerifier,
+  verifyPublishedAnchorEvidence,
+} from './published-media/published-anchor-evidence.js';
+import { listRetainedPublishedMedia } from './published-media/published-media-catalogue.js';
+import { PublishedMediaFileExports } from './published-media/published-media-file-exports.js';
+import { importPreparedPublication, preparePublishedSource } from './published-media/published-media-preparation.js';
+import { type PublishedMediaVersionInput, publishMediaVersion } from './published-media/published-media-version.js';
 import { type MediaReviewPrincipal, PublishedMediaAccess, withContentTask } from './published-media-access.js';
-import { listRetainedPublishedMedia } from './published-media-catalogue.js';
-import { PublishedMediaFileExports } from './published-media-file-exports.js';
-import { importPreparedPublication, preparePublishedSource } from './published-media-preparation.js';
 import { probeImmutableMedia, probeImmutableVideoFile } from './published-media-probe.js';
 import type { PublishedMediaSource } from './published-media-source.js';
-import { type PublishedMediaVersionInput, publishMediaVersion } from './published-media-version.js';
 import { ContentOwnerNotFoundError, type ProjectContentOwnerService } from './service.js';
 import { type ContentPublicationScopeV1, isTaskPublicationScope } from './types.js';
 

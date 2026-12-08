@@ -5,11 +5,11 @@ import {
   messageMediaItemKey,
   type ReviewedMediaType,
 } from '@cat-cafe/shared';
-import { aggregateThreadArtifacts } from '../cats/services/agents/routing/thread-artifacts-aggregator.js';
-import type { IMessageStore, StoredMessage } from '../cats/services/stores/ports/MessageStore.js';
-import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../cats/services/stores/visibility.js';
-import { MediaOwnerError } from './media-errors.js';
-import type { MediaReviewPrincipal } from './published-media-access.js';
+import { aggregateThreadArtifacts } from '../../cats/services/agents/routing/thread-artifacts-aggregator.js';
+import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
+import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../../cats/services/stores/visibility.js';
+import { MediaOwnerError } from '../media-errors.js';
+import type { MediaReviewPrincipal } from '../published-media-access.js';
 
 function messageItemUrl(message: StoredMessage, source: MessageMediaPublicationSource): string | undefined {
   const selector = source.item;

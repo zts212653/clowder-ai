@@ -1,7 +1,7 @@
 import { type BigIntStats, constants } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
-import { digestWorkspaceFile } from '../workspace/workspace-content-source-utils.js';
-import { MAX_STREAM_CONTENT_BYTES } from './stream-content.js';
+import { digestWorkspaceFile } from '../../workspace/workspace-content-source-utils.js';
+import { MAX_STREAM_CONTENT_BYTES } from '../stream-content.js';
 
 function identity(path: string, info: BigIntStats) {
   return [path, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');

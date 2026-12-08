@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ImmutableMedia } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { MediaOwnerError } from './media-errors.js';
+import { MediaOwnerError } from '../media-errors.js';
 
 /** Original bytes remain F311-owned. Normalization produces a separately identified, explicit derivative only. */
 export async function normalizeEvolutionSnapshot(

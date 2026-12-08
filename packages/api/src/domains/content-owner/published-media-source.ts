@@ -13,22 +13,22 @@ import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.j
 import { isDurableOwnerReadEvidence, resolveVisibleReplyParent } from '../cats/services/stores/visibility.js';
 import type { EvolutionMediaReadPort } from '../collaborative-content/workspace-review/evolution-review-source.js';
 import type { PreparedArtifactReader } from '../growing/EntrustedWorkOwnerReadService.js';
-import { LocalMediaFileDigest } from './local-media-file-digest.js';
 import { MediaOwnerError } from './media-errors.js';
 import { publishedMediaContentRef, workPublicationContentRef, workspaceSnapshotSourceRef } from './publication.js';
+import { LocalMediaFileDigest } from './published-media/local-media-file-digest.js';
 import {
   evolutionSnapshotPublication,
   readEvolutionSnapshotSource,
   resolveEvolutionSnapshot,
-} from './published-evolution-media.js';
-import type { MediaReviewPrincipal, PublishedMediaAccess } from './published-media-access.js';
-import { mediaFileExtensionMatches } from './published-media-file-exports.js';
-import { publishedUploadMediaType, readPublishedMessageItem } from './published-message-media.js';
+} from './published-media/published-evolution-media.js';
+import { mediaFileExtensionMatches } from './published-media/published-media-file-exports.js';
+import { publishedUploadMediaType, readPublishedMessageItem } from './published-media/published-message-media.js';
 import {
   assertWorkspaceSnapshotVisible,
   resolveWorkspaceSnapshot,
   type WorkspaceMediaSourcePort,
-} from './published-workspace-media.js';
+} from './published-media/published-workspace-media.js';
+import type { MediaReviewPrincipal, PublishedMediaAccess } from './published-media-access.js';
 import {
   type ContentPublicationScopeV1,
   type ContentSourcePublicationV1,

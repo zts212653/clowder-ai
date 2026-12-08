@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type FileHandle, lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { MAX_STREAM_CONTENT_BYTES } from '../stream-content.js';
 import { LocalMediaFileDigest } from './local-media-file-digest.js';
-import { MAX_STREAM_CONTENT_BYTES } from './stream-content.js';
 
 const extensions: Readonly<Record<string, string>> = {
   'image/png': 'png',

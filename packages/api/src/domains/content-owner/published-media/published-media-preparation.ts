@@ -1,15 +1,15 @@
 import type { ReviewedMediaAsset } from '@cat-cafe/shared';
-import { MediaOwnerError } from './media-errors.js';
-import { findMessagePublicationLanding, MessagePublicationChoiceRequired } from './message-publication-landing.js';
-import { publishedMediaContentRef, samePublicationScope } from './publication.js';
-import type { MediaReviewPrincipal, PublishedMediaAccess } from './published-media-access.js';
-import { probeImmutableMedia } from './published-media-probe.js';
-import type { PublishedMediaService, SourcePublicationInput } from './published-media-service.js';
-import type { PublishedMediaSource } from './published-media-source.js';
+import { MediaOwnerError } from '../media-errors.js';
+import { findMessagePublicationLanding, MessagePublicationChoiceRequired } from '../message-publication-landing.js';
+import { publishedMediaContentRef, samePublicationScope } from '../publication.js';
+import type { MediaReviewPrincipal, PublishedMediaAccess } from '../published-media-access.js';
+import { probeImmutableMedia } from '../published-media-probe.js';
+import type { PublishedMediaService, SourcePublicationInput } from '../published-media-service.js';
+import type { PublishedMediaSource } from '../published-media-source.js';
+import { ContentOwnerConflictError, type ProjectContentOwnerService } from '../service.js';
+import { digestBytes } from '../store.js';
+import type { ContentPublicationScopeV1, ContentSourcePublicationV1 } from '../types.js';
 import { retainPublishedVideo } from './published-video-stream.js';
-import { ContentOwnerConflictError, type ProjectContentOwnerService } from './service.js';
-import { digestBytes } from './store.js';
-import type { ContentPublicationScopeV1, ContentSourcePublicationV1 } from './types.js';
 
 interface PublicationDependencies {
   owner: ProjectContentOwnerService;

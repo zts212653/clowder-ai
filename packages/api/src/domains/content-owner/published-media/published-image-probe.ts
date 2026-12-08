@@ -1,8 +1,8 @@
 import { type ImmutableMedia, immutableMediaSchema, type ReviewedMediaType } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { probeSvgImage } from '../../utils/svg-image.js';
-import { inspectGifImage } from './gif-image.js';
-import { MediaOwnerError } from './media-errors.js';
+import { probeSvgImage } from '../../../utils/svg-image.js';
+import { inspectGifImage } from '../gif-image.js';
+import { MediaOwnerError } from '../media-errors.js';
 
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 

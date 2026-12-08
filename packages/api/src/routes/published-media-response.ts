@@ -3,7 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { gifFirstFrame, gifFrameAtlas, MAX_GIF_BYTES } from '../domains/content-owner/gif-image.js';
 import { MediaOwnerError } from '../domains/content-owner/media-errors.js';
-import { probeImmutableImage } from '../domains/content-owner/published-image-probe.js';
+import { probeImmutableImage } from '../domains/content-owner/published-media/published-image-probe.js';
 import type { PublishedMediaService } from '../domains/content-owner/published-media-service.js';
 import { parseMediaByteRange } from './media-byte-range.js';
 

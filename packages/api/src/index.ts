@@ -5743,7 +5743,9 @@ async function initializeApi(
   memberCanonService = new MemberCanonService(assetCanonService, privateUserId);
   const { WorkCoverService } = await import('./domains/collaborative-content/works/cover/cover-service.js');
   const { locateUploadedFile } = await import('./domains/collaborative-content/works/cover/cover-upload-locator.js');
-  const { readPublishedMessageItem } = await import('./domains/content-owner/published-message-media.js');
+  const { readPublishedMessageItem } = await import(
+    './domains/content-owner/published-media/published-message-media.js'
+  );
   const { listWorktrees: listCoverRoots } = await import('./domains/workspace/workspace-security.js');
   // A person's card has no thread of its own; the owner checks the work's original thread instead.
   type CoverPrincipal = import('./domains/collaborative-content/works/types.js').WorkPrincipal;

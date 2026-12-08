@@ -3,12 +3,12 @@ import {
   type ReviewedMediaAsset,
   reviewedMediaAssetSchema,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from './media-errors.js';
-import { type MediaReviewPrincipal, type PublishedMediaAccess, withContentTask } from './published-media-access.js';
-import { probeImmutableMedia } from './published-media-probe.js';
-import type { PublishedMediaSource } from './published-media-source.js';
-import type { ProjectContentOwnerService } from './service.js';
-import { isTaskPublicationScope } from './types.js';
+import { MediaOwnerError } from '../media-errors.js';
+import { type MediaReviewPrincipal, type PublishedMediaAccess, withContentTask } from '../published-media-access.js';
+import { probeImmutableMedia } from '../published-media-probe.js';
+import type { PublishedMediaSource } from '../published-media-source.js';
+import type { ProjectContentOwnerService } from '../service.js';
+import { isTaskPublicationScope } from '../types.js';
 
 export interface PublishedMediaVersionInput {
   taskId: string;

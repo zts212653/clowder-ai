@@ -4,8 +4,8 @@ import { open } from 'node:fs/promises';
 import { type ImmutableMedia, immutableMediaSchema, type ReviewedMediaType } from '@cat-cafe/shared';
 import { z } from 'zod';
 import { MediaOwnerError } from './media-errors.js';
-import { probeImmutableImage } from './published-image-probe.js';
-import { verifiedVideoFrameRate } from './published-media-frame-rate.js';
+import { probeImmutableImage } from './published-media/published-image-probe.js';
+import { verifiedVideoFrameRate } from './published-media/published-media-frame-rate.js';
 
 const videoStreamSchema = z.object({
   index: z.number().int().min(0).max(64),

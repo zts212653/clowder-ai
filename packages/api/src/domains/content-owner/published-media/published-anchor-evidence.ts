@@ -1,7 +1,7 @@
 import type { ArtifactReviewAnchor } from '@cat-cafe/shared';
-import { MediaOwnerError } from './media-errors.js';
-import type { MediaReviewPrincipal } from './published-media-access.js';
-import type { PublishedMediaService } from './published-media-service.js';
+import { MediaOwnerError } from '../media-errors.js';
+import type { MediaReviewPrincipal } from '../published-media-access.js';
+import type { PublishedMediaService } from '../published-media-service.js';
 
 export type PublishedAnchorEvidenceVerifier = (
   reference: { contentRef: string; ownerRevision: number },

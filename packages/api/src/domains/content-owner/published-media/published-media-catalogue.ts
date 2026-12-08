@@ -1,8 +1,8 @@
 import { type ReviewedMediaAsset, type ReviewedMediaType, reviewedMediaTypeSchema } from '@cat-cafe/shared';
-import { MediaOwnerError } from './media-errors.js';
-import type { MediaReviewPrincipal } from './published-media-access.js';
-import type { PublishedMediaService } from './published-media-service.js';
-import type { ProjectContentOwnerService } from './service.js';
+import { MediaOwnerError } from '../media-errors.js';
+import type { MediaReviewPrincipal } from '../published-media-access.js';
+import type { PublishedMediaService } from '../published-media-service.js';
+import type { ProjectContentOwnerService } from '../service.js';
 
 /** An authorized discovery projection; owner revisions and source scope remain authoritative. */
 export async function listRetainedPublishedMedia(
