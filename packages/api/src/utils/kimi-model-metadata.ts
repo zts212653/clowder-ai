@@ -16,9 +16,9 @@ const metadataSchema = z.object({
 });
 
 /** One read boundary for Kimi's declared tiers. Credentials and provider config are stripped. */
-export function readKimiModelMetadata(configPath: string) {
+export function parseKimiModelMetadata(text: string) {
   try {
-    const result = metadataSchema.safeParse(parse(readFileSync(configPath, 'utf8')));
+    const result = metadataSchema.safeParse(parse(text));
     if (!result.success) return undefined;
     const config = result.data;
     const thinkingEnabled = config.thinking?.enabled ?? config.default_thinking;
@@ -39,6 +39,14 @@ export function readKimiModelMetadata(configPath: string) {
         };
       }),
     };
+  } catch {
+    return undefined;
+  }
+}
+
+export function readKimiModelMetadata(configPath: string) {
+  try {
+    return parseKimiModelMetadata(readFileSync(configPath, 'utf8'));
   } catch {
     return undefined;
   }

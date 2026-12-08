@@ -9,6 +9,8 @@ import { watcherWindow } from './context/watcher-window.js';
 import { runWatcherRetirement } from './retirement/watcher-retirement-run.js';
 import { ensureWatcherRetirement, watcherRetirementPending } from './retirement/watcher-retirement-state.js';
 import {
+  capturePluginWatcherOptions,
+  invokeWatcherProvider,
   loadWatcherInvocationSession,
   watcherInvocationAuthority,
   watcherProviderLaunch,
@@ -200,68 +202,91 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
     }
     if (!run.state.toolSchemaHash)
       run.state = await saveWatcherState(owners.sessions, run.session.id, run.state, { toolSchemaHash: schemaHash });
-    const { workspace, binding, callbackEnv } = await watcherProviderLaunch(
+    const launch = await watcherProviderLaunch(
       owners.threads,
       run.session.catId,
       source,
       scopeEnv,
       signal,
+      service.codexWatcherModes?.bounded ? { requiresAppServerWorkspace: true } : undefined,
     );
-    await owners.executions.markProviderStarted(auth.invocationId, Date.now());
-    for await (const message of service.invoke(prompt, {
-      invocationId: auth.invocationId,
-      hostSessionId: run.session.id,
-      sessionId: run.session.cliSessionId,
-      requireExactResume: Boolean(run.session.cliSessionId),
-      nativeSessionBinding: run.session.nativeSessionBinding,
-      workingDirectory: workspace.workingDirectory,
-      callbackEnv,
-      ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
-      ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
+    const { workspace, binding, callbackEnv } = launch;
+    const pluginOptions = await capturePluginWatcherOptions(
+      service,
+      launch,
+      owners.sessions,
+      () => run.session,
+      configuredSurface.policy,
       signal,
-      toolExecutionPolicy: configuredSurface.policy,
-      requiredTools: configuredSurface.requiredTools,
-      auditContext: {
+    );
+    for await (const message of invokeWatcherProvider(
+      owners.executions,
+      service,
+      prompt,
+      {
+        ...pluginOptions,
+        systemPrompt: instructions,
         invocationId: auth.invocationId,
-        executionId: parentInvocationId,
-        threadId: source.threadId,
-        userId: source.userId,
-        catId: run.session.catId,
-      },
-      beforeProviderLaunch: async (prepared) => {
-        if (!('body' in prepared.message)) throw new Error('watcher_request_body_unknown');
-        run.prefixTokens = estimateTokens(
-          JSON.stringify({
-            body: prepared.message.body,
-            instructions: prepared.nativeInstructions,
-            schemas: actualSchemas,
-          }),
-        );
-        if (run.prefixTokens + WATCHER_TURN_RESERVE_TOKENS > 30_000) throw new Error('watcher_context_budget_exceeded');
-        run.generation = await recorder.recordPrepared(
-          {
-            ...prepared,
-            tools: { ...prepared.tools, finalSurface: 'exact', declaredServerNames: [], catCafeSchemas: actualSchemas },
-          },
-          { attempt: 1 },
-        );
-        return run.generation!;
-      },
-      boundedWatcher: watcherNativePort({
-        owners,
-        run,
-        bridge,
-        surface: configuredSurface,
-        instructions,
+        hostSessionId: run.session.id,
+        sessionId: run.session.cliSessionId,
+        requireExactResume: Boolean(run.session.cliSessionId),
+        nativeSessionBinding: run.session.nativeSessionBinding,
+        workingDirectory: workspace.workingDirectory,
+        callbackEnv,
+        ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
+        ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
         signal,
-        recovery,
-        recoveryOnly: input.recoveryOnly === true,
-        accepted,
-        acceptToolCalls,
-        abort: (error) => abort.abort(error),
-        recorder,
-      }),
-    })) {
+        toolExecutionPolicy: configuredSurface.policy,
+        requiredTools: configuredSurface.requiredTools,
+        auditContext: {
+          invocationId: auth.invocationId,
+          executionId: parentInvocationId,
+          threadId: source.threadId,
+          userId: source.userId,
+          catId: run.session.catId,
+        },
+        beforeProviderLaunch: async (prepared) => {
+          if (!('body' in prepared.message)) throw new Error('watcher_request_body_unknown');
+          run.prefixTokens = estimateTokens(
+            JSON.stringify({
+              body: prepared.message.body,
+              instructions: prepared.nativeInstructions,
+              schemas: actualSchemas,
+            }),
+          );
+          if (run.prefixTokens + WATCHER_TURN_RESERVE_TOKENS > 30_000)
+            throw new Error('watcher_context_budget_exceeded');
+          run.generation = await recorder.recordPrepared(
+            {
+              ...prepared,
+              tools: {
+                ...prepared.tools,
+                finalSurface: 'exact',
+                declaredServerNames: [],
+                catCafeSchemas: actualSchemas,
+              },
+            },
+            { attempt: 1 },
+          );
+          return run.generation!;
+        },
+        boundedWatcher: watcherNativePort({
+          owners,
+          run,
+          bridge,
+          surface: configuredSurface,
+          instructions,
+          signal,
+          recovery,
+          recoveryOnly: input.recoveryOnly === true,
+          accepted,
+          acceptToolCalls,
+          abort: (error) => abort.abort(error),
+          recorder,
+        }),
+      },
+      input.recoveryOnly,
+    )) {
       if (message.type === 'session_init' && message.sessionId) {
         const bound =
           run.session.cliSessionId === message.sessionId
@@ -304,7 +329,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
           run.committed ? undefined : 'watcher_checkpoint_not_committed',
         )
         .catch(() => undefined);
-    if (!recovery || run.nativeTurnAdmitted || run.recoveredIdle)
+    if (!service.codexWatcherModes?.bounded && (!recovery || run.nativeTurnAdmitted || run.recoveredIdle))
       await Promise.resolve(owners.executions.recordProviderTeardown(auth.invocationId, Date.now())).catch(
         () => undefined,
       );
@@ -328,7 +353,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
         status: 'canceled',
         endedAt: Date.now(),
         terminalReason: 'watcher_control_stopped',
-        providerTeardownAt: Date.now(),
+        ...(!service.codexWatcherModes?.bounded ? { providerTeardownAt: Date.now() } : {}),
       });
       await owners.executions.markResponseSettled(auth.invocationId, {
         kind: 'no_response',

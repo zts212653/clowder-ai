@@ -1,3 +1,4 @@
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -17,7 +18,11 @@ test('the production settings route saves and reads the independent opt-in witho
   const app = Fastify();
   t.after(() => app.close());
   const threadService = new ConciergeThreadService({ threadStore: new ThreadStore() });
-  await app.register(conciergeRoutes, { conciergeConfigStore: store, conciergeThreadService: threadService });
+  await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
+    conciergeConfigStore: store,
+    conciergeThreadService: threadService,
+  });
   const original = await store.get('fixture-owner');
   for (const enabled of [true, false]) {
     const response = await app.inject({

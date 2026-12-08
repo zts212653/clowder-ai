@@ -4,6 +4,7 @@
 // Every call ends with exactly one `done`, and nothing follows it.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { resolveResponseTerminal } from '../../dist/domains/cats/services/agents/routing/response-terminal.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { collect, createFakeProvider } from './fake-provider.js';
 
@@ -79,6 +80,7 @@ test('[7] done error codes follow the agreed defaults', async () => {
     { event: { outcome: 'cancelled' }, expected: 'cancelled' },
     { event: { outcome: 'failed' }, expected: 'failed' },
     { event: { outcome: 'failed', errorCode: 'provider_specific' }, expected: 'provider_specific' },
+    { event: { outcome: 'failed', errorCode: 'cancelled' }, expected: 'cancelled' },
     { event: { outcome: 'cancelled', errorCode: 'provider_specific' }, expected: 'provider_specific' },
     { event: { outcome: 'completed' }, expected: undefined },
   ];
@@ -97,6 +99,20 @@ test('[7] done error codes follow the agreed defaults', async () => {
       ['done'],
       `done only for ${JSON.stringify(event)}`,
     );
-    assert.equal(messages[0].errorCode, expected, `errorCode for ${JSON.stringify(event)}`);
+    const [done] = messages;
+    assert.equal(done.errorCode, expected, `errorCode for ${JSON.stringify(event)}`);
+    const status = { completed: 'completed', cancelled: 'interrupted', failed: 'failed' }[event.outcome];
+    const input = {
+      aborted: false,
+      abortReason: undefined,
+      providerOutcome: done.providerOutcome,
+      errorCode: done.errorCode,
+    };
+    for (const failed of [false, done.errorCode !== undefined]) {
+      assert.deepEqual(resolveResponseTerminal({ ...input, failed }), {
+        status,
+        ...(done.errorCode === undefined ? {} : { reason: done.errorCode }),
+      });
+    }
   }
 });

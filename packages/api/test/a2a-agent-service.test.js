@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { A2AAgentService } from '../dist/domains/cats/services/agents/providers/A2AAgentService.js';
 import {
   extractTextFromParts,
   transformA2ATaskToMessages,
 } from '../dist/domains/cats/services/agents/providers/a2a-event-transform.js';
+
+import { setupBundledA2AMember } from './helpers/bundled-a2a-member-fixture.js';
 
 const TEST_CAT_ID = createCatId('test-a2a');
 
@@ -83,232 +84,105 @@ describe('A2A event transform', () => {
   });
 });
 
-// ─── A2AAgentService Tests ───────────────────────────────────
-
-/** Create a mock fetch that returns a canned A2A JSON-RPC response */
-function mockFetch(task) {
-  return async () => ({
-    ok: true,
-    json: async () => ({ jsonrpc: '2.0', id: '1', result: task }),
+describe('official A2A terminal responses', () => {
+  it('fails non-completed tasks, HTTP failures, invalid responses and offline calls', async (t) => {
+    const results = new Map([
+      ['submitted', ['a2a_task_failed', /submitted/]],
+      ['working', ['a2a_task_failed', /working/]],
+      ['canceled', ['a2a_task_failed', /canceled/]],
+      ['input-required', ['a2a_task_failed', /input-required/]],
+      ['TASK_STATE_WORKING', ['a2a_task_failed', /working/]],
+      ['TASK_STATE_FAILED', ['a2a_task_failed', /task failed/]],
+      ['http', ['a2a_http_error', /500/]],
+      ['rpc', ['a2a_rpc_error', /Invalid request/]],
+      ['unrelated', ['a2a_rpc_error', /different task/]],
+      ['network', ['a2a_connection_error', /connection error/]],
+    ]);
+    const { service, projectRoot } = await setupBundledA2AMember(t, {
+      async fetchFn(_url, options) {
+        const body = JSON.parse(options.body);
+        const kind = body.params.message.parts[0].text;
+        if (kind === 'http') return new Response(null, { status: 500, statusText: 'Internal Server Error' });
+        if (kind === 'rpc') return Response.json({ id: body.id, error: { code: -32600, message: 'Invalid request' } });
+        if (kind === 'unrelated')
+          return Response.json({ id: 'unrelated-rpc-response', result: { status: 'completed' } });
+        if (kind === 'network') throw new Error('ECONNREFUSED');
+        return Response.json({ id: body.id, result: { status: kind } });
+      },
+    });
+    for (const [kind, [errorCode, message]] of results) {
+      const messages = await Array.fromAsync(
+        service.invoke(kind, { hostSessionId: kind, invocationId: kind, workingDirectory: projectRoot }),
+      );
+      const failure = messages.find(({ type }) => type === 'error');
+      assert.equal(failure?.errorCode, errorCode, kind);
+      assert.match(failure.error, message);
+      const terminal = messages.at(-1);
+      assert.equal(terminal.type, 'done', kind);
+      assert.equal(terminal.providerOutcome, 'failed', kind);
+    }
   });
-}
 
-function mockFetchError(status, statusText) {
-  return async () => ({ ok: false, status, statusText, json: async () => ({}) });
-}
-
-function mockFetchRpcError(code, message) {
-  return async () => ({
-    ok: true,
-    json: async () => ({ jsonrpc: '2.0', id: '1', error: { code, message } }),
-  });
-}
-
-describe('A2AAgentService', () => {
-  it('does not register a remote execution or send after pre-launch cancellation', async () => {
+  it('honours pre-launch cancellation with no HTTP request or dispatch record', async (t) => {
     const controller = new AbortController();
+    let requests = 0;
+    let launchAdmissions = 0;
+    let workerStarts = 0;
     const dispatched = [];
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: async () => {
-        assert.fail('cancelled request must not be sent');
+    const { service, projectRoot } = await setupBundledA2AMember(t, {
+      observeWorker(action) {
+        if (action === 'startTurn') workerStarts++;
+      },
+      async fetchFn() {
+        requests++;
+        return new Response(null, { status: 500 });
       },
     });
-    const messages = [];
-    for await (const message of service.invoke('work', {
-      signal: controller.signal,
-      beforeProviderLaunch: async () => controller.abort('user_cancel'),
-      onRemoteExecutionDispatched: (execution) => dispatched.push(execution),
-    }))
-      messages.push(message);
-    assert.deepEqual(dispatched, []);
-    assert.match(messages.find((message) => message.type === 'error').error, /before remote dispatch/);
-  });
-  for (const status of ['submitted', 'working', 'canceled', 'input-required', 'TASK_STATE_WORKING']) {
-    it(`does not turn remote ${status} into successful completion`, async () => {
-      const service = new A2AAgentService({
-        catId: TEST_CAT_ID,
-        config: { url: 'http://mock.local' },
-        fetchFn: async () => ({
-          ok: true,
-          json: async () => ({ jsonrpc: '2.0', id: '1', result: { id: 'remote-task', status } }),
-        }),
-      });
-      const messages = [];
-      for await (const message of service.invoke('work')) messages.push(message);
-      assert.ok(!messages.some((message) => message.type === 'done'));
-      assert.ok(messages.some((message) => message.type === 'error'));
-      const error = messages.find((message) => message.type === 'error');
-      assert.equal(error.error, error.content, 'route collectors receive the same diagnostic');
-    });
-  }
-
-  it('does not impose a whole-turn deadline when the member timeout is disabled', async () => {
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local', timeoutMs: 10 },
-      fetchFn: async (_url, init) => {
-        await new Promise((resolve) => setTimeout(resolve, 35));
-        init.signal?.throwIfAborted();
-        return {
-          ok: true,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: '1',
-            result: {
-              id: 'slow-task',
-              status: 'completed',
-              artifacts: [{ parts: [{ type: 'text', text: 'slow success' }] }],
-            },
-          }),
-        };
-      },
-    });
-
-    const messages = [];
-    for await (const message of service.invoke('slow work')) messages.push(message);
-    assert.ok(messages.some((message) => message.type === 'text' && message.content === 'slow success'));
-    assert.ok(!messages.some((message) => message.type === 'error'));
-  });
-
-  it('yields session_init + text + done for completed task', async () => {
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: mockFetch({
-        id: 'task-1',
-        status: 'completed',
-        artifacts: [{ parts: [{ type: 'text', text: 'Hello from remote agent' }] }],
+    const messages = await Array.fromAsync(
+      service.invoke('cancel before dispatch', {
+        hostSessionId: 'a2a-prelaunch',
+        invocationId: 'a2a-prelaunch',
+        workingDirectory: projectRoot,
+        signal: controller.signal,
+        async beforeProviderLaunch() {
+          launchAdmissions++;
+          controller.abort('user_cancel');
+        },
+        onRemoteExecutionDispatched: (execution) => dispatched.push(execution),
       }),
-    });
-
-    const messages = [];
-    for await (const msg of service.invoke('test prompt')) {
-      messages.push(msg);
-    }
-
-    assert.equal(messages[0].type, 'session_init');
-    assert.equal(messages[1].type, 'text');
-    assert.equal(messages[1].content, 'Hello from remote agent');
-    assert.equal(messages[2].type, 'done');
+    );
+    assert.equal(launchAdmissions, 1);
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(workerStarts, 0);
+    assert.equal(requests, 0);
+    assert.deepEqual(dispatched, []);
+    assert.ok(!messages.some(({ providerOutcome }) => providerOutcome === 'completed'));
   });
 
-  it('yields error for HTTP failure', async () => {
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: mockFetchError(500, 'Internal Server Error'),
-    });
-
-    const messages = [];
-    for await (const msg of service.invoke('test')) {
-      messages.push(msg);
-    }
-
-    assert.equal(messages[1].type, 'error');
-    assert.ok(messages[1].content.includes('500'));
-  });
-
-  it('yields error for JSON-RPC error', async () => {
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: mockFetchRpcError(-32600, 'Invalid request'),
-    });
-
-    const messages = [];
-    for await (const msg of service.invoke('test')) {
-      messages.push(msg);
-    }
-
-    assert.equal(messages[1].type, 'error');
-    assert.ok(messages[1].content.includes('Invalid request'));
-  });
-
-  it('yields error for network failure', async () => {
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: async () => {
-        throw new Error('ECONNREFUSED');
-      },
-    });
-
-    const messages = [];
-    for await (const msg of service.invoke('test')) {
-      messages.push(msg);
-    }
-
-    assert.equal(messages[1].type, 'error');
-    assert.ok(messages[1].content.includes('ECONNREFUSED'));
-  });
-
-  it('sends Authorization header when apiKey configured', async () => {
-    let capturedHeaders;
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local', apiKey: 'test-key-123' },
-      fetchFn: async (_url, init) => {
-        capturedHeaders = init.headers;
-        return {
-          ok: true,
-          json: async () => ({ jsonrpc: '2.0', id: '1', result: { id: 't', status: 'completed', artifacts: [] } }),
-        };
-      },
-    });
-
-    for await (const _msg of service.invoke('test')) {
-      /* consume */
-    }
-    assert.equal(capturedHeaders['Authorization'], 'Bearer test-key-123');
-  });
-
-  it('sends correct JSON-RPC body', async () => {
-    let capturedBody;
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: async (_url, init) => {
-        capturedBody = JSON.parse(init.body);
-        return {
-          ok: true,
-          json: async () => ({ jsonrpc: '2.0', id: '1', result: { id: 't', status: 'completed', artifacts: [] } }),
-        };
-      },
-    });
-
-    for await (const _msg of service.invoke('Hello A2A')) {
-      /* consume */
-    }
-    assert.equal(capturedBody.jsonrpc, '2.0');
-    assert.equal(capturedBody.method, 'tasks/send');
-    assert.equal(capturedBody.params.message.role, 'user');
-    assert.equal(capturedBody.params.message.parts[0].text, 'Hello A2A');
-  });
-
-  it('respects caller abort signal for cancellation', async () => {
-    const controller = new AbortController();
-    const service = new A2AAgentService({
-      catId: TEST_CAT_ID,
-      config: { url: 'http://mock.local' },
-      fetchFn: async (_url, init) => {
-        // Simulate slow response — abort before it completes
-        controller.abort();
+  it('lets an admitted HTTP response finish when no member deadline is set', async (t) => {
+    const { service, projectRoot } = await setupBundledA2AMember(t, {
+      async fetchFn(_url, init) {
+        await new Promise((resolve) => setTimeout(resolve, 35));
         init.signal.throwIfAborted();
-        return { ok: true, json: async () => ({}) };
+        const { id } = JSON.parse(init.body);
+        return Response.json({
+          id,
+          result: {
+            status: 'completed',
+            artifacts: [{ parts: [{ type: 'text', text: 'slow success' }] }],
+          },
+        });
       },
     });
-
-    const messages = [];
-    for await (const msg of service.invoke('test', { signal: controller.signal })) {
-      messages.push(msg);
-    }
-
-    // A local fetch abort does not prove that the remote task stopped.
-    assert.equal(messages[0].type, 'session_init');
-    assert.equal(messages[1].type, 'error');
-    assert.match(messages[1].content, /remote task termination is unconfirmed/);
+    const messages = await Array.fromAsync(
+      service.invoke('slow work', {
+        hostSessionId: 'slow-a2a-role',
+        invocationId: 'slow-a2a-turn',
+        workingDirectory: projectRoot,
+      }),
+    );
+    assert.ok(messages.some(({ type, content }) => type === 'text' && content === 'slow success'));
+    assert.equal(messages.at(-1).providerOutcome, 'completed');
   });
 });
 

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyWatcherConfigPatch, parseWatcherConfig } from '@cat-cafe/shared';
+import { fileURLToPath } from 'node:url';
+import { applyWatcherConfigPatch, catRegistry, createCatId, parseWatcherConfig } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { loadResolvedCatConfig, toAllCatConfigs } from '../dist/config/cat-config-loader.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import {
   parseToolExecutionPolicy,
@@ -13,6 +15,7 @@ import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores
 import { ThreadStore } from '../dist/domains/cats/services/stores/ports/ThreadStore.js';
 import { MemoryConciergeConfigStore } from '../dist/domains/concierge/ConciergeConfigStore.js';
 import { InMemoryWatcherPanelLedger } from '../dist/domains/concierge/watcher/panel/watcher-panel-ledger.js';
+import { watcherPanelMemberSupported } from '../dist/domains/concierge/watcher/panel/watcher-panel-member.js';
 import {
   WATCHER_PANEL_CALLBACK_ROUTES,
   watcherPanelToolPolicy,
@@ -76,7 +79,7 @@ test('every fenced route names a real callback route', () => {
       else if (path.endsWith('.ts')) files.push(readFileSync(path, 'utf8'));
     }
   };
-  walk(new URL('../src', import.meta.url).pathname);
+  walk(fileURLToPath(new URL('../src', import.meta.url)));
   const source = files.join('\n');
   for (const route of WATCHER_PANEL_CALLBACK_ROUTES) {
     const path = route.split(' ')[1];
@@ -192,9 +195,24 @@ async function ownerApp(register) {
 }
 const ownerHeaders = { host: 'localhost', origin: 'http://localhost:3171' };
 
-test('settings accept only local Codex members and restart from now when the panel switches', async () => {
+test('settings accept only members with an approved panel transport and restart from now when the panel switches', async () => {
   const turns = new InMemoryTurnExecutionStore();
   const configStore = new MemoryConciergeConfigStore();
+  const templatePath = fileURLToPath(new URL('../../../cat-template.json', import.meta.url));
+  const role = toAllCatConfigs(loadResolvedCatConfig(templatePath, { persistMigrations: false })).codex;
+  const approvedCats = [createCatId('watcher-panel-approved-a'), createCatId('watcher-panel-approved-b')];
+  const unapprovedCatId = createCatId('watcher-panel-unapproved-codex');
+  const cloudCatId = createCatId('watcher-panel-cloud-codex');
+  const claudeCatId = createCatId('watcher-panel-claude');
+  for (const catId of [...approvedCats, unapprovedCatId])
+    catRegistry.register(catId, {
+      ...role,
+      id: catId,
+      ...(catId === approvedCats[1] ? { clientId: 'anthropic' } : {}),
+    });
+  catRegistry.register(cloudCatId, { ...role, id: cloudCatId, provider: 'openai-chatgpt-pro' });
+  catRegistry.register(claudeCatId, { ...role, id: claudeCatId, clientId: 'anthropic' });
+  const panelService = { watcherPanel: true };
   const app = await ownerApp((app) =>
     app.register(watcherRoutes, {
       turnExecutionStore: turns,
@@ -202,22 +220,26 @@ test('settings accept only local Codex members and restart from now when the pan
       configStore,
       labelStore: { list: async () => [] },
       capability: () => ({ supported: false, reason: 'no model in test' }),
+      panelCapability: (catId) =>
+        watcherPanelMemberSupported(catId, approvedCats.includes(catId) ? panelService : undefined),
     }),
   );
   try {
     const settings = (await app.inject({ url: '/api/watcher/config', headers: ownerHeaders })).json();
     assert.equal(settings.config.panel, undefined);
     assert.equal(settings.panelDefaults.enabled, false);
-    assert.equal(settings.members.find((member) => member.catId === 'gpt52').panelSupported, true);
-    assert.equal(settings.members.find((member) => member.catId === 'opus').panelSupported, false);
-    assert.equal(settings.members.find((member) => member.catId === 'gpt-pro').panelSupported, false);
+    for (const catId of approvedCats)
+      assert.equal(settings.members.find((member) => member.catId === catId).panelSupported, true);
+    assert.equal(settings.members.find((member) => member.catId === unapprovedCatId).panelSupported, false);
+    assert.equal(settings.members.find((member) => member.catId === claudeCatId).panelSupported, false);
+    assert.equal(settings.members.find((member) => member.catId === cloudCatId).panelSupported, false);
     const rejected = await app.inject({
       method: 'PUT',
       url: '/api/watcher/config',
       headers: ownerHeaders,
       payload: {
         expectedRevision: settings.config.revision,
-        panel: { enabled: true, members: [{ catId: 'opus' }], maxConcurrentRuns: 3 },
+        panel: { enabled: true, members: [{ catId: unapprovedCatId }], maxConcurrentRuns: 3 },
       },
     });
     assert.equal(rejected.statusCode, 422);
@@ -227,7 +249,7 @@ test('settings accept only local Codex members and restart from now when the pan
       headers: ownerHeaders,
       payload: {
         expectedRevision: settings.config.revision,
-        panel: { enabled: true, members: [{ catId: 'gpt52' }, { catId: 'spark' }], maxConcurrentRuns: 3 },
+        panel: { enabled: true, members: approvedCats.map((catId) => ({ catId })), maxConcurrentRuns: 3 },
       },
     });
     assert.equal(accepted.statusCode, 200);

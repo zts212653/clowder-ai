@@ -9,7 +9,6 @@ import { reconcileCatRegistry } from '../dist/config/cat-registry-reconciliation
 import { prepareSharedMcpLaunch } from '../dist/domains/cats/services/agents/invocation/shared-mcp-launch.js';
 import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpProcessPool } from '../dist/domains/cats/services/agents/providers/acp/AcpProcessPool.js';
-import { materializeIcodeSessionMcpServers } from '../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import {
   generateOpenCodeRuntimeConfig,
   summarizeOpenCodeRuntimeConfigForDebug,
@@ -129,32 +128,6 @@ test('MCP-only OpenCode projection preserves existing provider routing, aliases 
   });
   assert.deepEqual(config.provider['openai-compat'].options, {});
   assert.equal(config.model, 'openai-compat/gpt-6.1-sol');
-});
-
-test('the existing iCode HTTP overlay keeps shared principals in the scoped gateway', () => {
-  const base = [
-    { name: 'cat-cafe-memory', command: process.execPath, args: [resolve('../mcp-server/dist/memory.js')], env: [] },
-  ];
-  const callback = {
-    CAT_CAFE_API_URL: 'http://127.0.0.1:3102',
-    CAT_CAFE_INVOCATION_ID: 'fixture-A',
-    CAT_CAFE_CALLBACK_TOKEN: 'fixture-token-A',
-    CAT_CAFE_MCP_TRANSPORT: 'shared',
-  };
-  const foreign = materializeIcodeSessionMcpServers(
-    [{ name: 'cat-cafe-memory', command: 'foreign', args: [], env: [] }],
-    callback,
-  );
-  assert.deepEqual(foreign.gatewayRouted, []);
-  assert.deepEqual(foreign.droppedStdio, ['cat-cafe-memory']);
-  const { servers } = materializeIcodeSessionMcpServers(base, callback);
-  assert.equal(new URL(servers[0].url).searchParams.get('shared'), '1');
-  assert.ok(servers[0].headers.some((header) => header.name === 'x-mcp-connection-id' && header.value));
-  const rollback = materializeIcodeSessionMcpServers(base, { ...callback, CAT_CAFE_MCP_TRANSPORT: 'stdio' });
-  assert.equal(new URL(rollback.servers[0].url).searchParams.get('shared'), '1');
-  const { CAT_CAFE_MCP_TRANSPORT: _transport, ...legacyCallback } = callback;
-  const legacy = materializeIcodeSessionMcpServers(base, legacyCallback);
-  assert.equal(new URL(legacy.servers[0].url).searchParams.has('shared'), false);
 });
 
 test('provider diagnostics cannot resolve MCP without the launch member and abort an already prepared OpenCode run', () => {

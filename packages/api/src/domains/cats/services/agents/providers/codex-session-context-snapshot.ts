@@ -140,7 +140,10 @@ function parseRateLimitsSnapshot(
   };
 }
 
-function toCandidateSnapshot(payload: Record<string, unknown>, rowTimestamp?: unknown): CandidateSnapshot | null {
+export function toCandidateSnapshot(
+  payload: Record<string, unknown>,
+  rowTimestamp?: unknown,
+): CandidateSnapshot | null {
   if (payload.type !== 'token_count') return null;
 
   const info = asRecord(payload.info);
@@ -195,7 +198,7 @@ async function readTailBufferSlice(filePath: string, maxBytes: number): Promise<
   }
 }
 
-function parseRolloutRecordLine(
+export function parseRolloutRecordLine(
   lineText: string,
   lineByteStart: number,
   lineByteEnd: number,
@@ -217,7 +220,7 @@ function parseRolloutRecordLine(
   }
 }
 
-function parseTailLines(slice: TailBufferSlice): ParsedRolloutLine[] {
+export function parseTailLines(slice: TailBufferSlice): ParsedRolloutLine[] {
   const out: ParsedRolloutLine[] = [];
   let cursor = 0;
   while (cursor < slice.buffer.length) {
@@ -306,7 +309,12 @@ function selectTurnScopedRateLimits(
   return undefined;
 }
 
-async function locateRolloutFile(sessionId: string, selectedRoot: string): Promise<string | null> {
+export async function locateRolloutFile(
+  sessionId: string,
+  selectedRoot: string,
+  exact = false,
+): Promise<string | null> {
+  let matched: string | null = null;
   const stack: string[] = [selectedRoot];
   while (stack.length > 0) {
     const dir = stack.pop();
@@ -325,12 +333,15 @@ async function locateRolloutFile(sessionId: string, selectedRoot: string): Promi
         stack.push(abs);
         continue;
       }
-      if (entry.isFile() && entry.name.endsWith('.jsonl') && entry.name.includes(sessionId)) {
-        return abs;
+      if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+      if (!exact && entry.name.includes(sessionId)) return abs;
+      if (exact && entry.name.toLowerCase().endsWith(`-${sessionId.toLowerCase()}.jsonl`)) {
+        if (matched) return null;
+        matched = abs;
       }
     }
   }
-  return null;
+  return matched;
 }
 
 /** Measure existing rollout byte length at turn boundaries so outside bytes cannot contaminate quota. */

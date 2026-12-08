@@ -1,7 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { catRegistry, getCliEffortOptionsForProvider, inferGoogleModelEffort, isDshLauncher } from '@cat-cafe/shared';
+import {
+  catRegistry,
+  getCliEffortOptionsForProvider,
+  inferGoogleModelEffort,
+  resolveNativeToolKey,
+} from '@cat-cafe/shared';
+import { isDshLauncher } from '@cat-cafe/shared/dsh-launcher';
+import type { AgentAccessDetectionContext } from '@clowder-ai/agent-contract';
 import { parse } from 'smol-toml';
 import { AGY_NATIVE_KNOWN_MODELS } from '../config/agy-gemini-models.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
@@ -40,7 +47,10 @@ export function safeNativeStartup(command: string, startupArgs: readonly string[
   );
 }
 /** Discovery is read-only. No auth files, full agent launches, prompts or login probes. */
-export async function discoverNativeRuntimes(projectRoot: string, commandFor = resolveCliCommand) {
+async function scanNativeRuntimes(
+  { projectRoot, members, omitDshDesktopOnboarding }: AgentAccessDetectionContext,
+  commandFor = resolveCliCommand,
+) {
   const home = homedir();
   const codex = metadata(join(process.env.CODEX_HOME || join(home, '.codex'), 'config.toml'), true);
   const claude = metadata(join(process.env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json'));
@@ -59,7 +69,7 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
     );
     const models = new Set<string>();
     if (configuredModel) models.add(configuredModel);
-    for (const entry of Object.values(catRegistry.getAllConfigs())) {
+    for (const entry of members) {
       if (entry.clientId === clientId && entry.defaultModel) models.add(entry.defaultModel);
     }
     return {
@@ -75,9 +85,11 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
       transport: id === 'codex' ? 'app_server' : 'stream_json',
     };
   });
-  const acp = Object.values(catRegistry.getAllConfigs()).flatMap((cat) => {
-    const config = getRegisteredAcpConfig(cat.id, projectRoot);
+  const acp = members.flatMap((cat) => {
+    const config = cat.acp;
     if (!config || (cat.agentProvider !== undefined ? cat.agentProvider : config.agentProvider)) return [];
+    if (config.protocolAdapter === 'icode' || resolveNativeToolKey({ clientId: 'acp', acp: config }) === 'pi')
+      return [];
     const command = isAbsolute(config.command) ? config.command : commandFor(config.command);
     const agy = cat.clientId === 'google' && cat.agyProfile?.carrier === 'acp';
     const entry = config.startupArgs.find((arg) => /(?:\.m?js|\.cjs)$/.test(arg));
@@ -118,8 +130,8 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
       },
     ];
   });
-  const dsh = await discoverDshRuntimes();
-  const configuredAgyModels = Object.values(catRegistry.getAllConfigs())
+  const dsh = omitDshDesktopOnboarding ? [] : await discoverDshRuntimes();
+  const configuredAgyModels = members
     .filter((cat) => cat.clientId === 'google' && cat.agyProfile?.enabled)
     .flatMap((cat) => (cat.agyProfile?.model ? [cat.agyProfile.model] : []));
   const agyKnownLabels = new Map(AGY_NATIVE_KNOWN_MODELS.map((entry) => [entry.id, entry.label]));
@@ -157,9 +169,42 @@ export async function discoverNativeRuntimes(projectRoot: string, commandFor = r
     };
   });
   return {
-    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(home, commandFor)],
+    runtimes: [...builtins, ...acp, ...dsh, ...agy, ...discoverAdditionalRuntimes(commandFor)],
     authenticationStatus: 'not_checked',
   };
+}
+
+export function nativeRuntimeDetectionContext(projectRoot: string, redactStartup = false): AgentAccessDetectionContext {
+  return {
+    projectRoot,
+    members: Object.values(catRegistry.getAllConfigs()).map((cat) => {
+      const acp = getRegisteredAcpConfig(cat.id, projectRoot, { persistMigrations: false });
+      return {
+        id: cat.id,
+        clientId: cat.clientId,
+        displayName: cat.displayName,
+        defaultModel: cat.defaultModel,
+        agentProvider: cat.agentProvider,
+        agyProfile: cat.agyProfile && {
+          carrier: cat.agyProfile.carrier,
+          enabled: cat.agyProfile.enabled,
+          model: cat.agyProfile.model,
+        },
+        env: cat.env?.DSH_HOME ? { DSH_HOME: cat.env.DSH_HOME } : undefined,
+        acp: acp && {
+          command: redactStartup && !safeNativeStartup(acp.command, []) ? '' : acp.command,
+          startupArgs: !redactStartup || safeNativeStartup(acp.command, acp.startupArgs) ? acp.startupArgs : ['token'],
+          agentProvider: acp.agentProvider,
+          transport: acp.transport,
+          protocolAdapter: acp.protocolAdapter,
+        },
+      };
+    }),
+  };
+}
+
+export function discoverNativeRuntimes(projectRoot: string, commandFor = resolveCliCommand) {
+  return scanNativeRuntimes(nativeRuntimeDetectionContext(projectRoot), commandFor);
 }
 
 /** Bounded native login checks, without prompts, model requests, or refreshing credentials. */

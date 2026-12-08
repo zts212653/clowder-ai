@@ -92,6 +92,8 @@ export function createTurnBridgeState({ notify }) {
         agent: undefined,
         messageId: undefined,
         initialReadSent: false,
+        usage: {},
+        meteredSteps: new Set(),
       };
       state.deliveries.clear();
       state.rejected.clear();
@@ -128,6 +130,31 @@ export function createTurnBridgeState({ notify }) {
       const sessionId = session?.header?.id;
       const state = typeof sessionId === 'string' ? sessions.get(sessionId) : undefined;
       if (!state?.prompt) return null;
+      const prompt = state.prompt;
+      if (event?.type === 'assistant/message' && prompt.turn !== undefined && event.data?.turn === prompt.turn) {
+        const { step, usage } = event.data;
+        if (!usage || !Number.isSafeInteger(step) || prompt.meteredSteps.has(step)) return null;
+        prompt.meteredSteps.add(step);
+        const token = (count) => Number.isSafeInteger(count) && count >= 0;
+        const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens, costUsd } = usage;
+        // DSH records uncached input separately. Host input includes fresh plus cached tokens.
+        const input = token(inputTokens)
+          ? inputTokens +
+            (token(cacheReadTokens) ? cacheReadTokens : 0) +
+            (token(cacheWriteTokens) ? cacheWriteTokens : 0)
+          : undefined;
+        for (const [key, count] of Object.entries({
+          inputTokens: input,
+          outputTokens,
+          totalTokens,
+          cacheReadTokens,
+          cacheCreationTokens: cacheWriteTokens,
+        })) {
+          if (token(count)) prompt.usage[key] = (prompt.usage[key] ?? 0) + count;
+        }
+        if (Number.isFinite(costUsd) && costUsd >= 0) prompt.usage.costUsd = (prompt.usage.costUsd ?? 0) + costUsd;
+        return null;
+      }
       // Installed 0.2.2-rc.1 session events carry the UserMessage directly in
       // event.data (keys: role,id,content,source), not under data.message.
       if (event?.type === 'user/message') {
@@ -148,6 +175,8 @@ export function createTurnBridgeState({ notify }) {
       }
       if (event?.type === 'turn/end' && state.prompt.turn !== undefined && event.data?.turn === state.prompt.turn) {
         const reason = typeof event.data?.reason?.kind === 'string' ? event.data.reason.kind : 'unknown';
+        if (Object.keys(prompt.usage).length)
+          emit({ sessionId, type: 'usage', nativeTurnId: prompt.turn, usage: prompt.usage });
         emit({ sessionId, type: 'turn_ended', nativeTurnId: state.prompt.turn, reason });
         state.prompt.turn = undefined;
         state.prompt.inFlight = false;

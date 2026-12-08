@@ -12,10 +12,17 @@ import {
   type RequestGenerationSchemaDeliveryV1,
   type ToolSurfaceClientV1,
 } from '@cat-cafe/shared';
+import type { AgentAdapterMcpSchemaDelivery } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 
 const nonEmpty = z.string().trim().min(1);
 const publicDigest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+
+export function resolveMemberMcpToolSurface(schemaDelivery?: AgentAdapterMcpSchemaDelivery, requestedFamily?: string) {
+  if (process.env.CAT_CAFE_MEMBER_TOOL_SURFACE === 'core') return 'core';
+  if (requestedFamily) return 'family';
+  return schemaDelivery === 'host-core' ? 'core' : 'default';
+}
 
 export const MCP_SCHEMA_DELIVERY_DISCOVERY_SURFACES = [
   'provider-tool-search',

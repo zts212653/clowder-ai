@@ -55,6 +55,7 @@ export function createAgyAcpPermissionHandler(input: {
   delegateApprovalToHost?: boolean;
   readOnly: boolean;
   mcpServers: readonly string[];
+  workspaceFileTools?: readonly string[];
   isActive(): boolean;
 }): AcpPermissionHandler {
   return async (request: AcpAgentRequest, respond) => {
@@ -74,6 +75,7 @@ export function createAgyAcpPermissionHandler(input: {
           typeof mcp.server === 'string' && input.mcpServers.includes(mcp.server) && typeof mcp.tool === 'string';
       } else {
         const name = call.kind === 'execute' ? 'run_command' : call.title.replace(/^Run /, '').replace(/\?$/, '');
+        if (input.workspaceFileTools && !input.workspaceFileTools.includes(name)) return deny();
         const normalized = {
           ...args,
           ...(call.kind === 'execute'
@@ -84,11 +86,17 @@ export function createAgyAcpPermissionHandler(input: {
         const guard = (await import(
           pathToFileURL(realpathSync(secretRuntimeScript('agy-native-effect-guard.mjs'))).href
         )) as {
+          isPhysicalTargetWithinWorkspace(target: string, cwd: string, workspaceRoot: string): boolean;
           decideAgyNativeHookPayload(
             payload: unknown,
             options: { profileHome: string; readOnly: boolean },
           ): { decision: string };
         };
+        if (input.workspaceFileTools) {
+          const target = oneString(args, FILE_TARGET_KEYS);
+          if (!target || !guard.isPhysicalTargetWithinWorkspace(target, input.workspace, input.workspace))
+            return deny();
+        }
         const nativeName = ['write_file', 'create_file'].includes(name)
           ? 'write_to_file'
           : name === 'edit_file'

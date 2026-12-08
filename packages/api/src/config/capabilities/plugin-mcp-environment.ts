@@ -1,7 +1,7 @@
 import { resolveEnvReferences } from '../../utils/env-references.js';
 
 /** Invocation credentials belong to the native MCP transport, never its tool arguments. */
-const TRANSPORT_KEYS = [
+export const INVOCATION_TRANSPORT_ENV_KEYS = [
   'CAT_CAFE_API_URL',
   'CAT_CAFE_INVOCATION_ID',
   'CAT_CAFE_CALLBACK_TOKEN',
@@ -25,7 +25,7 @@ export function bindPluginMcpEnvironment(
   invocationEnvironment: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const env = { ...environment };
-  for (const key of TRANSPORT_KEYS) {
+  for (const key of INVOCATION_TRANSPORT_ENV_KEYS) {
     delete env[key];
     const value = invocationEnvironment[key];
     if (value) env[key] = value;

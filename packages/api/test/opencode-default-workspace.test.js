@@ -1,6 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -331,3 +331,152 @@ for (const provider of providers)
       });
     }
   });
+
+test('ordinary plugin App Server freezes the owned default project before capturing native options', async () => {
+  const store = new ThreadStore();
+  const owner = 'user-1';
+  const thread = store.create(owner, 'default');
+  const catId = 'plugin-codex-default-fixture';
+  const ref = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  catRegistry.register(catId, {
+    ...catRegistry.tryGet(fixtureCatId('opencode')).config,
+    id: catId,
+    clientId: 'openai',
+    provider: 'openai',
+    carrier: 'app_server',
+    agentProvider: ref,
+    defaultModel: 'gpt-6.2-sol',
+  });
+  const capture = (userId, key = ref) =>
+    prepareInvocationExecutionBinding(
+      { threadStore: store, apiUrl: 'http://127.0.0.1:1' },
+      {
+        userId,
+        threadId: thread.id,
+        catId,
+        service: {
+          implementationSnapshot: () => ({ key, generation: 'fixture' }),
+          captureInvocationOptions: ({ workingDirectory, usesDefaultWorkspace }) => ({
+            capturedDirectory: workingDirectory,
+            usesDefaultWorkspace,
+          }),
+        },
+      },
+    );
+  const binding = await capture(owner);
+  assert.equal(binding.workspace.workingDirectory, workspace);
+  assert.equal(binding.providerOptions.capturedDirectory, workspace);
+  assert.equal(binding.providerOptions.usesDefaultWorkspace, true);
+  assert.equal(binding.workspace.usesDefaultWorkspace, true);
+  assert.equal(store.get(thread.id).projectPath, 'default');
+  await assert.rejects(() => capture('other-owner'), /workspace|projectPath/i);
+  assert.equal((await capture(owner, 'builtin:openai/app_server')).workspace.workingDirectory, undefined);
+});
+
+test('first-party plugin adapters resolve the default workspace on uncategorized default threads', async (t) => {
+  const store = new ThreadStore();
+  const owner = 'user-1';
+  const thread = store.create(owner, 'default');
+  const savedAgyTemplate = join(root, 'cat-template.json');
+  const base = JSON.parse(await readFile(process.env.CAT_TEMPLATE_PATH, 'utf8'));
+  const codex = base.breeds.find((breed) => breed.catId === 'codex');
+  assert.ok(codex);
+  const originalConfigRoot = process.env.CAT_CAFE_CONFIG_ROOT;
+  process.env.CAT_CAFE_CONFIG_ROOT = root;
+  t.after(() => {
+    if (originalConfigRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+    else process.env.CAT_CAFE_CONFIG_ROOT = originalConfigRoot;
+  });
+  const { getRegisteredAcpConfig } = await import('../dist/config/cat-config-loader.js');
+  const { resolveByAccountRef } = await import('../dist/config/account-resolver.js');
+  await mkdir(join(root, '.cat-cafe'), { recursive: true });
+  await writeFile(
+    join(root, '.cat-cafe/accounts.json'),
+    JSON.stringify({
+      gemini: { clientId: 'google', authType: 'oauth' },
+    }),
+  );
+  await writeFile(
+    savedAgyTemplate,
+    JSON.stringify({
+      ...base,
+      breeds: [
+        ...base.breeds,
+        {
+          ...codex,
+          id: 'fixture-agy',
+          catId: 'plugin-default-google-acp',
+          mentionPatterns: ['@fixture-agy'],
+          defaultVariantId: 'saved',
+          variants: [
+            {
+              id: 'saved',
+              clientId: 'google',
+              carrier: 'acp',
+              defaultModel: 'model-fixture',
+              agentProvider: 'plugin:official.agent-agy/agy',
+              acp: { command: 'agy', startupArgs: ['acp'], transport: 'stdio' },
+              mcpSupport: false,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const cases = [
+    ['anthropic', 'sdk', 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk'],
+    ['anthropic', 'cli', 'plugin:official.agent-claude-code/claude-code'],
+    ['openai', 'cli', 'plugin:official.agent-codex/codex'],
+    ['openai', 'app_server', 'plugin:local.agent-codex-app-server-candidate/codex-app-server'],
+    ['kimi', 'cli', 'plugin:official.agent-kimi/kimi'],
+    ['kimi', 'acp', 'plugin:official.agent-kimi/kimi'],
+    ['google', 'cli', 'plugin:official.agent-agy/agy'],
+    ['google', 'acp', 'plugin:official.agent-agy/agy'],
+    ['opencode', 'cli', 'plugin:local.agent-opencode-run-json-candidate/opencode-run-json'],
+    ['opencode', 'acp', 'plugin:official.agent-opencode/opencode'],
+    ['acp', 'acp', 'plugin:official.agent-dsh/dsh'],
+  ];
+  for (const [clientId, carrier, ref] of cases) {
+    const catId = `plugin-default-${clientId}-${carrier}`;
+    const savedAgy = clientId === 'google' && carrier === 'acp';
+    catRegistry.register(catId, {
+      ...catRegistry.tryGet(fixtureCatId('opencode')).config,
+      id: catId,
+      clientId,
+      provider: clientId,
+      carrier,
+      agentProvider: ref,
+      defaultModel: 'model-fixture',
+      ...(savedAgy
+        ? {
+            configurationSource: 'managed_account',
+            configurationTemplatePath: savedAgyTemplate,
+            accountBindingMode: 'override',
+            accountRef: 'gemini',
+            agyProfile: { enabled: true, carrier: 'acp', model: 'model-fixture', profileId: 'personal' },
+          }
+        : {}),
+    });
+    if (savedAgy) {
+      assert.equal(getRegisteredAcpConfig(catId, root, { persistMigrations: false })?.command, 'agy');
+      assert.equal(resolveByAccountRef(root, 'gemini')?.syntheticNative, undefined);
+    }
+    const binding = await prepareInvocationExecutionBinding(
+      { threadStore: store, apiUrl: 'http://127.0.0.1:1' },
+      {
+        userId: owner,
+        threadId: thread.id,
+        catId,
+        service: {
+          implementationSnapshot: () => ({ key: ref, generation: 'fixture' }),
+        },
+      },
+    );
+    assert.equal(binding.workspace.workingDirectory, workspace, `${clientId}/${carrier} missing default workspace`);
+    assert.equal(binding.workspace.usesDefaultWorkspace, true);
+    if (savedAgy) {
+      assert.equal(binding.registeredAcpLaunch.agyProfile.profileId, 'personal');
+      assert.ok(binding.frozenL0Input && Object.isFrozen(binding.frozenL0Input));
+    }
+  }
+});

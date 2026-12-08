@@ -1,9 +1,12 @@
-import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 let createScope;
 globalThis.windowsProviderTerminalFixture = (options) => createScope(options);
 const windowsHostUrl = new URL('../../dist/utils/windows-provider-host.js', import.meta.url);
+const unixHostUrl = new URL(
+  '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js',
+  import.meta.url,
+);
 const hostFixtureSource = [
   'export { bindWindowsProviderHostScope, waitForWindowsProviderFinalization } from ' +
     JSON.stringify(windowsHostUrl.href) +
@@ -11,24 +14,18 @@ const hostFixtureSource = [
   'export const createWindowsProviderHostScope = (options) => globalThis.windowsProviderTerminalFixture(options);',
 ].join('\n');
 const hostFixtureUrl = 'data:text/javascript,' + encodeURIComponent(hostFixtureSource);
-// Exercise the Windows branch on any CI host while replacing only the native Job scope.
+const unixFixtureUrl =
+  'data:text/javascript,' +
+  encodeURIComponent('export const createUnixProviderHostScope = globalThis.windowsProviderTerminalFixture;');
+// Keep platform selection in production and substitute only the process ownership factories.
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     const resolved = nextResolve(specifier, context);
-    if (context.parentURL?.endsWith('/invocation/invoke-single-cat.js') && resolved.url === windowsHostUrl.href) {
-      return { url: hostFixtureUrl, shortCircuit: true };
+    if (context.parentURL?.endsWith('/invocation/invoke-single-cat.js')) {
+      if (resolved.url === windowsHostUrl.href) return { url: hostFixtureUrl, shortCircuit: true };
+      if (resolved.url === unixHostUrl.href) return { url: unixFixtureUrl, shortCircuit: true };
     }
     return resolved;
-  },
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context);
-    if (url.endsWith('/invocation/invoke-single-cat.js')) {
-      const source = loaded.source?.toString();
-      const guard = /process\.platform === 'win32' &&(\s+)service\.windowsProviderHosts/;
-      assert.match(source, guard);
-      return { ...loaded, source: source.replace(guard, 'true &&$1service.windowsProviderHosts') };
-    }
-    return loaded;
   },
 });
 export const { invokeSingleCat } = await import(

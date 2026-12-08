@@ -73,6 +73,12 @@ async function claudeLogin(command: string, cwd: string): Promise<unknown> {
     );
   });
 }
+export async function inspectNativeLogin(client: 'codex' | 'claude', command: string, cwd: string): Promise<unknown> {
+  if (client === 'codex') return probeCodexLogin(command, cwd);
+  const result = record(await claudeLogin(command, cwd));
+  return typeof result.loggedIn === 'boolean' ? { loggedIn: result.loggedIn } : null;
+}
+
 const cache = new Map<string, { at: number; value: NativeReadiness }>();
 const pending = new Map<string, Promise<NativeReadiness>>();
 export async function nativeRuntimeReadiness(target: Target, cwd: string, refresh = false): Promise<NativeReadiness> {

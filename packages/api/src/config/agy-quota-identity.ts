@@ -210,7 +210,10 @@ async function resolveNativeProfileOwner(
   return { credentialVersion, target: primaryTarget };
 }
 
-function buildCliFileOwner(profile: RuntimeProviderProfile, rawHome: string): AgyQuotaExecutionOwner | null {
+export function resolveAgyFileAccountOwner(
+  profile: RuntimeProviderProfile,
+  rawHome: string,
+): AgyQuotaExecutionOwner | null {
   let canonicalHome: string;
   try {
     canonicalHome = realpathSync(rawHome);
@@ -258,7 +261,7 @@ export async function resolveAgyQuotaExecutionOwner(
   if (!profile || profile.client !== 'google' || profile.authType !== 'oauth' || profile.baseUrl) {
     return null;
   }
-  if (profile.agy) return buildCliFileOwner(profile, profile.agy.credentialHome);
+  if (profile.agy) return resolveAgyFileAccountOwner(profile, profile.agy.credentialHome);
 
   const defaultGoogleRef = builtinAccountIdForClient('google') ?? 'gemini';
   if (accountRef !== defaultGoogleRef) return null;

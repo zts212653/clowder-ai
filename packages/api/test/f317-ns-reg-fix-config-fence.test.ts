@@ -21,6 +21,7 @@ import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompani
 import { requiresLiveConfigStop } from '../src/domains/concierge/live/live-config-transition.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
+import { fixtureSupportsLiveCarrier } from './helpers/companion-configuration-fixture.js';
 
 const OWNER = 'ns-reg-config-owner';
 
@@ -42,6 +43,7 @@ async function fixture() {
   await MemoryConciergeConfigStore.prototype.put.call(config, OWNER, { ...CONCIERGE_CONFIG_DEFAULTS });
   const sessions = new LiveCompanionSessions();
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: config,
     conciergeThreadService: new ConciergeThreadService({ threadStore: new ThreadStore() }),
     conciergeRelayStore: new MemoryConciergeRelayStore(),

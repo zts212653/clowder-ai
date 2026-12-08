@@ -2,6 +2,9 @@ export const LOCAL_SESSION_IMPORT_TOOLS = [
   { clientId: 'anthropic', label: 'Claude Code', recentSessions: true },
   { clientId: 'openai', label: 'Codex', recentSessions: true },
   { clientId: 'opencode', label: 'OpenCode', recentSessions: true },
+  { clientId: 'google', label: 'Antigravity', recentSessions: true, requiresAdapter: true },
+  { clientId: 'acp', label: 'ACP', recentSessions: true, requiresAdapter: true },
+  { clientId: 'kimi', label: 'Kimi', recentSessions: true, requiresAdapter: true },
 ] as const;
 
 export type LocalSessionClientId = (typeof LOCAL_SESSION_IMPORT_TOOLS)[number]['clientId'];
@@ -36,16 +39,21 @@ export function isCatCafeSessionInput(value: string): boolean {
   return /^(?:<runtime-routing-context>|>\s*L0 Staging Layer\b|Identity:|\[Context Continuity\])/.test(text);
 }
 
-export function localSessionImportTool(member: { clientId: string; id?: string; provider?: string; cli?: unknown }) {
-  if (!member.cli || member.id === 'gpt-pro' || member.provider === 'openai-chatgpt-pro') return undefined;
-  return LOCAL_SESSION_IMPORT_TOOLS.find((tool) => tool.clientId === member.clientId);
+export function localSessionImportTool(
+  member: { clientId: string; id?: string; provider?: string; cli?: unknown },
+  supportsAdapter = false,
+) {
+  if (member.id === 'gpt-pro' || member.provider === 'openai-chatgpt-pro') return undefined;
+  return LOCAL_SESSION_IMPORT_TOOLS.find(
+    (tool) => tool.clientId === member.clientId && ('requiresAdapter' in tool ? supportsAdapter : member.cli),
+  );
 }
 
 export function isLocalSessionId(clientId: string, value: string): boolean {
-  return clientId === 'opencode'
-    ? /^ses_[A-Za-z0-9]{1,196}$/.test(value)
-    : ['openai', 'anthropic'].includes(clientId) &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  if (clientId === 'opencode') return /^ses_[A-Za-z0-9]{1,196}$/.test(value);
+  if (clientId === 'kimi') return /^session_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+  if (clientId === 'google' || clientId === 'acp') return /^[a-z0-9][a-z0-9_-]{0,199}$/i.test(value);
+  return ['openai', 'anthropic'].includes(clientId) && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 }
 
 /** Only strip recognized leading envelopes. A clipped index is not evidence of a human request. */

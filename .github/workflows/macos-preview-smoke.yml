@@ -3,6 +3,27 @@ name: macOS Preview Lifecycle
 on:
   pull_request:
     branches: [main, next, develop]
+    paths:
+      - 'packages/api/**'
+      - 'packages/shared/**'
+      - 'desktop/**'
+      - 'scripts/*preview*'
+      - 'scripts/*daemon*'
+      - 'scripts/alpha-worktree.sh'
+      - 'scripts/start-dev.sh'
+      - 'scripts/download-source-overrides.sh'
+      - 'scripts/worktree-finish*'
+      - 'scripts/worktree-new.mjs'
+      - 'scripts/worktree-reaper.mjs'
+      - 'scripts/cleanup-stale-dev-processes*'
+      - 'scripts/redis-backup-retention.mjs'
+      - 'scripts/read-deployment-default.mjs'
+      - 'scripts/native-effect-*.mjs'
+      - 'scripts/lib/**'
+      - '.gitignore'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/macos-preview-smoke.yml'
   workflow_dispatch:
 
 permissions:

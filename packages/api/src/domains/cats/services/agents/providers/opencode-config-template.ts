@@ -68,6 +68,9 @@ export function generateOpenCodeConfig(options: OpenCodeConfigOptions): OpenCode
 export const OC_API_KEY_ENV = 'CAT_CAFE_OC_API_KEY';
 export const OC_BASE_URL_ENV = 'CAT_CAFE_OC_BASE_URL';
 
+/** F203 Phase I: env var signaling that OPENCODE_CONFIG is instructions-only (no custom provider). */
+export const OC_INSTRUCTIONS_ONLY_ENV = 'CAT_CAFE_OC_INSTRUCTIONS_ONLY';
+
 /**
  * We deliberately emit no `limit` block at all.
  *

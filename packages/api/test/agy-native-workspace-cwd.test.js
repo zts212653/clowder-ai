@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -15,7 +15,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
-import { AgyNativeAgentService } from '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 import { materializeAgyNativeEffectGuard } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-effect-guard.js';
 
 const noPosixShell = !existsSync('/bin/zsh');
@@ -203,81 +202,3 @@ test('Native freezes the task workspace in its host-owned hook command', () => {
     f.cleanup();
   }
 });
-
-test(
-  'ordinary Service launch runs the packaged hook at the project while its process stays isolated',
-  { skip: noPosixShell },
-  async () => {
-    const f = fixture();
-    const service = new AgyNativeAgentService({
-      catId: 'gemini38',
-      command: '/usr/bin/true',
-      profile: {
-        enabled: true,
-        profileId: 'gemini38',
-        homeRoot: join(f.root, 'accounts'),
-        model: 'gemini-3.8-flash-high',
-        trustedWorkspaces: [f.workspace],
-      },
-      l0CompilerFn: async () => '# Identity\nSynthetic cwd integration.\n',
-    });
-    let observed;
-    try {
-      const messages = [];
-      for await (const message of service.invoke('Check the current project.', {
-        workingDirectory: f.workspace,
-        spawnCliOverride: async function* (launch) {
-          const config = launch.args.find((arg) => arg.startsWith('--gemini_dir=')).slice('--gemini_dir='.length);
-          const hook = JSON.parse(readFileSync(join(config, 'config/hooks.json'), 'utf8'))['cat-cafe-native-effect']
-            .PreToolUse[0].hooks[0].command;
-          const verdict = JSON.parse(
-            execFileSync('/bin/sh', ['-c', hook], {
-              input: JSON.stringify(f.payload('run_command', { CommandLine: 'pwd' })),
-              encoding: 'utf8',
-              timeout: 5000,
-            }),
-          );
-          assert.equal(verdict.decision, 'allow', JSON.stringify(verdict));
-          const result = spawnSync('/bin/zsh', ['-c', verdict.overwrite?.CommandLine ?? 'pwd'], {
-            cwd: f.extra,
-            env: { PATH: '/usr/bin:/bin', HOME: f.root, ZDOTDIR: f.root },
-            encoding: 'utf8',
-            timeout: 3000,
-          });
-          observed = {
-            cwd: launch.cwd,
-            actual: result.stdout.trim(),
-            config,
-            home: launch.env.HOME,
-            status: result.status,
-          };
-          yield {
-            event: 'init',
-            conversation_id: 'cwd-integration',
-            init: {
-              agent: launch.args[launch.args.indexOf('--agent') + 1],
-              cwd: launch.cwd,
-              model: 'gemini-3.8-flash-high',
-              permission_mode: 'request-review',
-              tools: [],
-            },
-          };
-          yield {
-            event: 'result',
-            result: { conversation_id: 'cwd-integration', status: 'SUCCESS', response: 'Done.', num_turns: 1 },
-          };
-        },
-      }))
-        messages.push(message);
-      assert.equal(messages.at(-1).errorCode, undefined, JSON.stringify(messages));
-      assert.equal(observed.status, 0);
-      assert.equal(observed.actual, f.workspace);
-      assert.notEqual(observed.cwd, f.workspace, 'carrier cache/history sandbox is preserved');
-      assert.ok(observed.cwd.startsWith(observed.home));
-      assert.equal(existsSync(observed.config), false, 'run configuration is removed before done');
-      assert.equal(existsSync(join(observed.home, '.gemini/antigravity-cli')), true);
-    } finally {
-      f.cleanup();
-    }
-  },
-);

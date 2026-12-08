@@ -5,7 +5,7 @@ import type {
   ProviderNativeThreadFork,
 } from '../../types.js';
 import { asCodexAppServerRecord } from './CodexAppServerEventMapper.js';
-import { runCodexAppServerNativeRpc } from './CodexAppServerNativeRpc.js';
+import { type CodexAppServerNativeRpcClient, runCodexAppServerNativeRpc } from './CodexAppServerNativeRpc.js';
 
 const THREAD_STATUSES = new Set(['notLoaded', 'idle', 'systemError', 'active']);
 const ACCOUNT_KINDS = new Set(['apiKey', 'chatgpt', 'amazonBedrock']);
@@ -21,28 +21,38 @@ export async function requestCodexAppServerStatus(input: {
     wire: input.wire,
     threadId: input.threadId,
     timeoutMs: input.timeoutMs,
-    run: async (client, resumed) => {
-      const settled = await Promise.allSettled([
-        client.request('thread/read', { threadId: input.threadId, includeTurns: false }),
-        client.request('modelProvider/capabilities/read', {}),
-        client.request('permissionProfile/list', { ...(input.cwd ? { cwd: input.cwd } : {}) }),
-        client.request('account/read', { refreshToken: false }),
-        client.request('account/rateLimits/read', {}),
-        client.request('thread/list', { limit: 100, useStateDbOnly: true }),
-      ]);
-      return {
-        runtimeSessionId: input.threadId,
-        source: 'codex_app_server',
-        observedAt: input.observedAt ?? Date.now(),
-        thread: projectSettled(settled[0], projectThread),
-        capabilities: projectSettled(settled[1], projectCapabilities),
-        permissionProfiles: projectSettled(settled[2], (value) => projectProfiles(value, resumed)),
-        account: projectSettled(settled[3], projectAccount),
-        rateLimits: projectSettled(settled[4], projectRateLimits),
-        nativeThreadList: projectSettled(settled[5], (value) => projectThreadList(value, input.threadId)),
-      };
-    },
+    run: (client, resumed) => readCodexNativeStatus(client, { ...input, resumed }),
   });
+}
+
+export async function readCodexNativeStatus(
+  client: CodexAppServerNativeRpcClient,
+  input: { threadId: string; cwd?: string; observedAt?: number; resumed?: unknown },
+): Promise<ProviderNativeStatus> {
+  const settled = await Promise.allSettled([
+    client.request('thread/read', { threadId: input.threadId, includeTurns: false }),
+    client.request('modelProvider/capabilities/read', {}),
+    client.request('permissionProfile/list', { ...(input.cwd ? { cwd: input.cwd } : {}) }),
+    client.request('account/read', { refreshToken: false }),
+    client.request('account/rateLimits/read', {}),
+    client.request('thread/list', { limit: 100, useStateDbOnly: true }),
+  ]);
+  if (!('resumed' in input)) {
+    const response = settled[0].status === 'fulfilled' ? asCodexAppServerRecord(settled[0].value) : undefined;
+    if (asCodexAppServerRecord(response?.thread)?.id !== input.threadId)
+      throw new Error('native_status_session_unavailable');
+  }
+  return {
+    runtimeSessionId: input.threadId,
+    source: 'codex_app_server',
+    observedAt: input.observedAt ?? Date.now(),
+    thread: projectSettled(settled[0], projectThread),
+    capabilities: projectSettled(settled[1], projectCapabilities),
+    permissionProfiles: projectSettled(settled[2], (value) => projectProfiles(value, input.resumed)),
+    account: projectSettled(settled[3], projectAccount),
+    rateLimits: projectSettled(settled[4], projectRateLimits),
+    nativeThreadList: projectSettled(settled[5], (value) => projectThreadList(value, input.threadId)),
+  };
 }
 
 export async function requestCodexAppServerFork(input: {
@@ -55,6 +65,7 @@ export async function requestCodexAppServerFork(input: {
     wire: input.wire,
     threadId: input.threadId,
     timeoutMs: input.timeoutMs,
+    capabilities: { experimentalApi: true },
     run: async (client) => {
       const response = asCodexAppServerRecord(
         await client.request('thread/fork', {

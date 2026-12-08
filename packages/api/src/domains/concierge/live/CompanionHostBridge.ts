@@ -39,12 +39,17 @@ import {
   type CompanionDecisionDestination,
   CompanionUnifiedDecisions,
 } from './host/unified/companion-unified-decisions.js';
-import { LiveCompanionSelectionError, resolveLiveCompanionSelection } from './live-companion-selection.js';
+import {
+  LiveCompanionSelectionError,
+  resolveLiveCompanionSelection,
+  type SupportsLiveCarrier,
+} from './live-companion-selection.js';
 import type { LivePresentationObservation, LivePresentationReply } from './live-presentation-observations.js';
 
 type Options = ConstructorParameters<typeof CompanionOwnerClient>[0] & {
   /** Exact published archive admission from the installed package digest. */
   readonly publicCompanionV2: boolean;
+  readonly supportsLiveCarrier: SupportsLiveCarrier;
   readonly companionContract?: CompanionArchiveContract['contract'];
   readonly messages?: IMessageStore;
   readonly verifyConversationThread?: (threadId: string) => Promise<boolean>;
@@ -344,7 +349,11 @@ export class CompanionHostBridge {
   }
   private async state(): Promise<HostCompanionState> {
     const { config, behaviorEnabled } = await this.configSource();
-    const selection = resolveLiveCompanionSelection(config, Object.values(catRegistry.getAllConfigs()));
+    const selection = resolveLiveCompanionSelection(
+      config,
+      Object.values(catRegistry.getAllConfigs()),
+      this.options.supportsLiveCarrier,
+    );
     let phase: CompanionState['phase'] = 'idle';
     let toolsReady = false;
     let nativeActivity: CompanionState['nativeActivity'] = 'none';

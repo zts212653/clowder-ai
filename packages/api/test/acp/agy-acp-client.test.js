@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
@@ -227,4 +230,51 @@ test('AGY permission normalizes documented file aliases and rejects conflicting 
   assert.deepEqual(await decide({ TargetFile: '/tmp/f325-permission.md', FilePath: '/tmp/other.md' }), {
     optionId: 'no',
   });
+});
+
+test('AGY scoped file approval checks the session, physical workspace and admitted tool', async (t) => {
+  const parent = await realpath(tmpdir());
+  const root = await mkdtemp(join(parent, 'agy-scoped-permission-'));
+  t.after(async () => {
+    assert.equal(dirname(root), parent);
+    await rm(root, { recursive: true, force: true });
+  });
+  const workspace = join(root, 'workspace');
+  const profileHome = join(root, 'profile');
+  await Promise.all([mkdir(workspace), mkdir(profileHome)]);
+  const decide = createAgyAcpPermissionHandler({
+    sessionId: 'active-session',
+    workspace,
+    profileHome,
+    autoApprove: true,
+    readOnly: false,
+    mcpServers: [],
+    workspaceFileTools: ['write_to_file'],
+    isActive: () => true,
+  });
+  const inside = join(workspace, 'notes.md');
+  for (const [sessionId, title, target, expected] of [
+    ['active-session', 'write_to_file', inside, 'allow'],
+    ['active-session', 'write_to_file', join(root, 'outside.md'), 'deny'],
+    ['active-session', 'replace_file_content', inside, 'deny'],
+    ['other-session', 'write_to_file', inside, 'deny'],
+  ]) {
+    let reply;
+    await decide(
+      {
+        params: {
+          sessionId,
+          toolCall: { title, kind: 'edit', rawInput: { TargetFile: target } },
+          options: [
+            { kind: 'allow_once', optionId: 'allow' },
+            { kind: 'reject_once', optionId: 'deny' },
+          ],
+        },
+      },
+      (value) => {
+        reply = value;
+      },
+    );
+    assert.deepEqual(reply, { optionId: expected });
+  }
 });

@@ -15,7 +15,6 @@ import { resolveThreadAccess } from '../domains/cats/services/session/thread-acc
 import type { ILabelStore, IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../domains/cats/services/stores/ports/TurnExecutionStore.js';
 import type { IConciergeConfigStore } from '../domains/concierge/ConciergeConfigStore.js';
-import { watcherPanelMemberSupported } from '../domains/concierge/watcher/panel/watcher-panel-member.js';
 import { effectiveWatcherState, readWatcherPreferences } from '../domains/concierge/watcher/watcher-controls.js';
 import { watcherDailyRows } from '../domains/concierge/watcher/watcher-daily.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
@@ -27,6 +26,7 @@ interface WatcherRouteOptions {
   labelStore: ILabelStore;
   turnExecutionStore: ITurnExecutionStore;
   capability(catId: string): WatcherCapability | Promise<WatcherCapability>;
+  panelCapability?(catId: string): boolean;
   controlChanged?(threadId?: string): void;
   runtimeReady?(): boolean;
 }
@@ -60,17 +60,17 @@ function panelAccounts(): Array<{ id: string; label: string }> {
   }
 }
 
-function panelProblem(panel: WatcherPanelConfig): string | null {
+function panelProblem(panel: WatcherPanelConfig, supports: (catId: string) => boolean): string | null {
   const accounts = new Set(panelAccounts().map((account) => account.id));
   for (const member of panel.members) {
-    if (!catRegistry.tryGet(member.catId) || !watcherPanelMemberSupported(member.catId))
-      return `${member.catId} 不能担任多只守望（目前只支持 Codex 成员）`;
+    if (panel.enabled && !supports(member.catId)) return `${member.catId} 未启用支持多只守望的 Codex 插件`;
     if (member.accountRef && !accounts.has(member.accountRef)) return `账号 ${member.accountRef} 不可用`;
   }
   return null;
 }
 
 export const watcherRoutes: FastifyPluginAsync<WatcherRouteOptions> = async (app, deps) => {
+  const supportsPanel = (catId: string) => deps.panelCapability?.(catId) === true;
   app.get('/api/watcher/daily', async (request, reply) => {
     const userId = watcherOwner(request, reply, false);
     if (!userId) return;
@@ -146,7 +146,7 @@ export const watcherRoutes: FastifyPluginAsync<WatcherRouteOptions> = async (app
                 })
               : catId,
             capability: await deps.capability(catId),
-            panelSupported: watcherPanelMemberSupported(catId),
+            panelSupported: supportsPanel(catId),
           };
         }),
       ),
@@ -166,7 +166,7 @@ export const watcherRoutes: FastifyPluginAsync<WatcherRouteOptions> = async (app
     const { expectedRevision, ...patch } = parsed.data;
     if (patch.memberCatId && !(await deps.capability(patch.memberCatId)).supported)
       return reply.code(422).send({ code: 'WATCHER_SESSION_UNSUPPORTED', error: '此成员暂不支持守望会话' });
-    const problem = patch.panel ? panelProblem(patch.panel) : null;
+    const problem = patch.panel ? panelProblem(patch.panel, supportsPanel) : null;
     if (problem) return reply.code(422).send({ code: 'WATCHER_PANEL_INVALID', error: problem });
     if (patch.doNotDisturbLabelIds) {
       const allowed = new Set((await deps.labelStore.list(userId)).map((label) => label.id));

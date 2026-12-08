@@ -8,8 +8,8 @@ import type { PluginAgentClientMetadata } from '../host-inventory/agent-client-m
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import { LEGACY_BUNDLED_MANIFESTS } from '../legacy-bundled-manifests.js';
 import { bundledManifestDigest } from '../official-catalog.js';
+import { readDeclaration } from './agent-adapter/read-agent-provider-declaration.js';
 import { resolvePackageFile } from './declared-resource-paths.js';
-import { readDeclaration } from './read-agent-provider-declaration.js';
 
 /** Installation already holds this verified tree after capability admission.
  * Legacy declaration errors remain visible without granting launch rights. */

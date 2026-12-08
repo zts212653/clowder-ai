@@ -5,8 +5,9 @@ import {
   type WatcherPanelMemberEntry,
   type WatcherPanelRound,
 } from '@cat-cafe/shared';
+import { renderFrozenL0Input } from '@cat-cafe/shared/l0-input';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
-import { captureCodexLaunchPolicy } from '../../../../config/codex-cli.js';
+import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import type { InvocationRegistry } from '../../../cats/services/agents/invocation/InvocationRegistry.js';
 import { classifyResumeFailure } from '../../../cats/services/agents/invocation/invoke-helpers.js';
@@ -21,11 +22,12 @@ import type { ISessionChainStore } from '../../../cats/services/stores/ports/Ses
 import type { IThreadStore } from '../../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService } from '../../../cats/services/types.js';
-import { watcherProviderLaunch } from '../watcher-authority.js';
+import { capturePluginWatcherOptions, invokeWatcherProvider, watcherProviderLaunch } from '../watcher-authority.js';
 import { watcherPanelContext } from './watcher-panel-context.js';
 import { watcherPanelTerminalOutcome } from './watcher-panel-outcomes.js';
 import { watcherPanelToolPolicy } from './watcher-panel-policy.js';
 import { type WatcherPanelGuidance, watcherPanelPrompt } from './watcher-panel-prompt.js';
+import { openWatcherPanelTools } from './watcher-panel-tools.js';
 
 export interface WatcherPanelMemberOwners {
   registry: InvocationRegistry;
@@ -66,11 +68,9 @@ const fail = (failure: string, extra: Partial<WatcherPanelMemberResult> = {}): W
   failure: failure.slice(0, 500),
 });
 
-/** Panel members are Codex sessions: read-only sandbox, ordinary L0, ordinary MCP behind the panel route fence. */
-export function watcherPanelMemberSupported(catId: string): boolean {
-  const config = catRegistry.tryGet(catId)?.config;
-  // A cloud-only member has no local CLI session to resume.
-  return config?.clientId === 'openai' && config.provider !== 'openai-chatgpt-pro';
+/** Both settings and dispatch require an enabled member with an admitted panel transport. */
+export function watcherPanelMemberSupported(catId: string, service: AgentService | undefined): boolean {
+  return Boolean(catRegistry.tryGet(catId)) && isCatAvailable(catId) && service?.watcherPanel === true;
 }
 
 /** Proposals, desk deliveries and memory writes are counted from successful tool results, not self-report. */
@@ -91,13 +91,15 @@ export async function runWatcherPanelMember(
 ): Promise<WatcherPanelMemberResult> {
   const { round, source, catId } = input;
   const catConfig = catRegistry.tryGet(catId)?.config;
-  if (!catConfig || !watcherPanelMemberSupported(catId)) return fail('watcher_panel_member_unsupported');
   const base = owners.service(catId);
-  if (!base) return fail('watcher_panel_member_service_unavailable');
-  const service = base.forInvocation?.() ?? base;
+  const service = base?.forInvocation?.() ?? base;
+  if (!catConfig || !service || !watcherPanelMemberSupported(catId, service))
+    return fail('watcher_panel_member_unsupported');
+  const toolExecutionPolicy = watcherPanelToolPolicy();
   let session: SessionRecord | undefined;
   let invocationId: string | undefined;
   let outcome: WatcherPanelMemberResult | undefined;
+  let panelTools: Awaited<ReturnType<typeof openWatcherPanelTools>> | undefined;
   try {
     let accountSelection: { accountRef: string; authType: 'oauth' | 'api_key' } | undefined;
     if (input.accountRef) {
@@ -139,7 +141,7 @@ export async function runWatcherPanelMember(
       round.threadId,
       parentInvocationId,
       undefined,
-      watcherPanelToolPolicy(),
+      toolExecutionPolicy,
       input.cutoff.id,
       sourceAuth?.ownerAuthProvenance ?? 'unknown',
     );
@@ -171,13 +173,18 @@ export async function runWatcherPanelMember(
       CAT_CAFE_CAT_ID: catId,
       CAT_CAFE_THREAD_ID: round.threadId,
     };
-    const { workspace, binding, callbackEnv } = await watcherProviderLaunch(
-      owners.threads,
-      catConfig.id,
-      source,
-      scopeEnv,
-      input.signal,
+    const launch = await watcherProviderLaunch(owners.threads, catConfig.id, source, scopeEnv, input.signal, {
       accountSelection,
+      panel: true,
+    });
+    const { workspace, binding, callbackEnv } = launch;
+    const pluginOptions = await capturePluginWatcherOptions(
+      service,
+      launch,
+      owners.sessions,
+      () => session,
+      toolExecutionPolicy,
+      input.signal,
     );
     const frozenL0Input = captureInvocationL0Input({
       catId,
@@ -195,10 +202,23 @@ export async function runWatcherPanelMember(
       ...(round.quiet ? { quiet: round.quiet } : {}),
       guidance: input.guidance,
     });
-    await owners.executions.markProviderStarted(invocationId, Date.now());
+    panelTools = await openWatcherPanelTools({
+      invocationId,
+      callbackToken: auth.callbackToken,
+      apiUrl: owners.apiUrl,
+      catId,
+      userId: round.userId,
+      threadId: round.threadId,
+      authorizeTool: async () => {
+        input.signal.throwIfAborted();
+        const current = await owners.registry.verifyLatest(auth.invocationId, auth.callbackToken);
+        if (!current.ok || current.record.toolExecutionPolicy?.mode !== 'watcher_panel')
+          throw new Error('Watcher panel invocation is no longer authorized');
+      },
+    });
     const actions = { proposed: 0, broughtToDesk: 0, remembered: 0 };
     const pending = new Map<string, keyof typeof actions>();
-    for await (const message of service.invoke(prompt, {
+    for await (const message of invokeWatcherProvider(owners.executions, service, prompt, {
       invocationId,
       hostSessionId: session.id,
       ...(resume ? { sessionId: resume } : {}),
@@ -206,9 +226,12 @@ export async function runWatcherPanelMember(
       workingDirectory: workspace.workingDirectory,
       callbackEnv,
       frozenL0Input,
-      codexLaunchPolicy: { ...captureCodexLaunchPolicy(), sandboxMode: 'read-only', approvalPolicy: 'never' },
+      systemPrompt: renderFrozenL0Input(frozenL0Input),
+      toolExecutionPolicy,
+      panelWatcher: panelTools.port,
       ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
       ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
+      ...pluginOptions,
       signal: input.signal,
       auditContext: {
         invocationId,
@@ -258,8 +281,14 @@ export async function runWatcherPanelMember(
       await Promise.resolve(owners.sessions.update(session.id, { status: 'sealed' })).catch(() => undefined);
     outcome = input.signal.aborted ? { status: 'interrupted', failure: message.slice(0, 500) } : fail(message);
   } finally {
+    await panelTools?.close().catch(() => undefined);
     if (invocationId) {
-      const record = await settleWatcherPanelExecution(owners.executions, invocationId, outcome?.status);
+      const record = await settleWatcherPanelExecution(
+        owners.executions,
+        invocationId,
+        outcome?.status,
+        process.platform === 'win32' && service.windowsProviderHosts === true,
+      );
       const terminal = record ? watcherPanelTerminalOutcome(record) : undefined;
       if (terminal)
         outcome = {
@@ -281,14 +310,17 @@ export async function settleWatcherPanelExecution(
   executions: ITurnExecutionStore,
   invocationId: string,
   status: WatcherPanelMemberResult['status'] | undefined,
+  verificationRequired = false,
 ): Promise<TurnExecutionRecord | undefined> {
   const now = Date.now();
-  await Promise.resolve(executions.recordProviderTeardown(invocationId, now)).catch(() => undefined);
+  const teardownAt = verificationRequired ? (await executions.get(invocationId))?.providerTeardownAt : now;
+  if (!verificationRequired)
+    await Promise.resolve(executions.recordProviderTeardown(invocationId, now)).catch(() => undefined);
   const terminal = await executions.transitionTerminal(invocationId, {
     status: status === 'quiet' ? 'succeeded' : status === 'interrupted' ? 'canceled' : 'failed',
     endedAt: now,
     terminalReason: `watcher_panel_${status ?? 'failed'}`,
-    providerTeardownAt: now,
+    ...(teardownAt !== undefined ? { providerTeardownAt: teardownAt } : {}),
   });
   if (terminal.record)
     await executions.markResponseSettled(

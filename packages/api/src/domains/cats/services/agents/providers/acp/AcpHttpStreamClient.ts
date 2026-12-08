@@ -43,6 +43,7 @@ import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
 import { shutdownAcpChild } from './lifecycle/acp-child-shutdown.js';
 import { observeAcpStderr } from './lifecycle/acp-stderr.js';
+import { createAcpWireRedactor } from './lifecycle/acp-wire-redaction.js';
 import { respondToAcpPermission } from './permissions/acp-permission-response.js';
 import type {
   AcpAgentRequest,
@@ -103,9 +104,11 @@ export class AcpHttpStreamClient {
   private _recentCapacitySignal: AcpCapacitySignal | null = null;
   /** #1203: Directory identity captured at spawn. */
   private readonly cwdIdentityTracker: AcpCwdIdentityTracker;
+  private readonly wireRedactor: ReturnType<typeof createAcpWireRedactor>;
 
   constructor(private readonly config: AcpHttpStreamClientConfig) {
     this.cwdIdentityTracker = new AcpCwdIdentityTracker(this.config.cwd);
+    this.wireRedactor = createAcpWireRedactor({ ...process.env, ...config.preparedEnv, ...config.env });
   }
 
   setSessionPermissionHandler(sessionId: string, handler?: AcpPermissionHandler): void {
@@ -379,10 +382,13 @@ export class AcpHttpStreamClient {
     };
 
     const enqueueSessionUpdate = (params: AcpSessionUpdate | Record<string, unknown>) => {
-      this.liveSessions.notify(params);
+      const safeParams = this.wireRedactor.redact(params);
+      if (!safeParams) return;
+      const safeUpdate = { ...safeParams, sessionId: params.sessionId };
+      this.liveSessions.notify(safeUpdate);
       if (params.sessionId !== sessionId) return;
 
-      queue.push(params as AcpSessionUpdate);
+      queue.push(safeUpdate as AcpSessionUpdate);
       eventCount++;
       lastEventAt = Date.now();
       idleWarningFired = false;
@@ -494,7 +500,7 @@ export class AcpHttpStreamClient {
           signal: controller.signal,
         });
         if (!resp.ok) {
-          throw new Error(`ACP HTTP ${resp.status}: ${await resp.text()}`);
+          throw new Error(`ACP HTTP ${resp.status}: ${this.wireRedactor.text(await resp.text())}`);
         }
         if (!resp.body) throw new Error('ACP HTTP: no response body');
 
@@ -519,7 +525,7 @@ export class AcpHttpStreamClient {
             try {
               msg = JSON.parse(trimmed) as Record<string, unknown>;
             } catch {
-              log.warn('ACP HTTP non-JSON line: %s', trimmed.slice(0, 120));
+              log.warn('ACP HTTP non-JSON line: %s', this.wireRedactor.text(trimmed).slice(0, 120));
               continue;
             }
 
@@ -534,7 +540,8 @@ export class AcpHttpStreamClient {
               this.promptFinalResponses.add(sessionId);
               const resp = msg as unknown as AcpResponse;
               if (resp.error) {
-                promptError = new AcpProtocolError(resp.error.code, resp.error.message, resp.error.data);
+                const { code, message, data } = this.wireRedactor.error(resp.error);
+                promptError = new AcpProtocolError(code, message, data);
               } else {
                 const result = resp.result as unknown as AcpPromptResult;
                 stopReason = result.stopReason;
@@ -572,7 +579,8 @@ export class AcpHttpStreamClient {
               this.promptFinalResponses.add(sessionId);
               const resp = msg as unknown as AcpResponse;
               if (resp.error) {
-                promptError = new AcpProtocolError(resp.error.code, resp.error.message, resp.error.data);
+                const { code, message, data } = this.wireRedactor.error(resp.error);
+                promptError = new AcpProtocolError(code, message, data);
               } else {
                 const result = resp.result as unknown as AcpPromptResult;
                 stopReason = result.stopReason;
@@ -630,6 +638,7 @@ export class AcpHttpStreamClient {
    * reuse so the pool retires non-multiplexed clients after lease release.
    */
   cancelSession(sessionId: string): void {
+    this.setSessionPermissionHandler(sessionId, (_request, respond) => respond({ cancelled: true }));
     const cb = this.sessionCancelCallbacks.get(sessionId);
 
     if (this.port && !this.closed && !this.exited) {
@@ -782,7 +791,7 @@ export class AcpHttpStreamClient {
 
       if (!resp.ok) {
         const text = await resp.text();
-        throw new Error(`ACP HTTP ${resp.status}: ${text}`);
+        throw new Error(`ACP HTTP ${resp.status}: ${this.wireRedactor.text(text)}`);
       }
 
       // For non-streaming requests, response is a single JSON object
@@ -791,7 +800,8 @@ export class AcpHttpStreamClient {
       log.info({ method, id, durationMs: Date.now() - t0, hasError: !!result.error }, 'ACP HTTP response');
 
       if (result.error) {
-        throw new AcpProtocolError(result.error.code, result.error.message, result.error.data);
+        const { code, message, data } = this.wireRedactor.error(result.error);
+        throw new AcpProtocolError(code, message, data);
       }
       return result;
     } catch (err) {
@@ -813,12 +823,19 @@ export class AcpHttpStreamClient {
 
     if (req.method === ACP_METHODS.requestPermission) {
       const sessionId = typeof req.params.sessionId === 'string' ? req.params.sessionId : '';
+      const handler = this.sessionPermissionHandlers.get(sessionId);
       await respondToAcpPermission({
         request: req,
-        handler: this.sessionPermissionHandlers.get(sessionId) ?? this.config.permissionHandler,
+        handler: handler ?? this.config.permissionHandler,
         defaultDecision: this.config.defaultPermissionDecision,
         signal: options.signal,
-        write: (response) => this.sendAgentResponse(response, responseOptions),
+        write: (response) =>
+          this.sendAgentResponse(
+            this.sessionPermissionHandlers.get(sessionId) === handler
+              ? response
+              : { jsonrpc: '2.0', id: req.id, result: { outcome: { outcome: 'cancelled' } } },
+            responseOptions,
+          ),
       });
       return;
     }
@@ -868,9 +885,8 @@ export class AcpHttpStreamClient {
             });
             resp.on('end', () => {
               if ((resp.statusCode ?? 0) < 200 || (resp.statusCode ?? 0) >= 300) {
-                reject(
-                  new Error(`ACP HTTP agent response ${resp.statusCode ?? 0}: ${Buffer.concat(chunks).toString()}`),
-                );
+                const detail = this.wireRedactor.text(Buffer.concat(chunks).toString());
+                reject(new Error(`ACP HTTP agent response ${resp.statusCode ?? 0}: ${detail}`));
                 return;
               }
               resolve();

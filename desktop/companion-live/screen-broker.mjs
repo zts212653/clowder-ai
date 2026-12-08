@@ -1,12 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-/** Current-frame transport only. Pixels remain in memory; the socket is owner-only. */
+/** Current-frame transport only. An authenticated native turn must request pixels on its local endpoint. */
 export async function createScreenBroker(readFrame, authorize) {
-  const folder = await mkdtemp(join(tmpdir(), 'f317-screen-'));
-  const path = join(folder, 'frame.sock');
+  const folder = process.platform === 'win32' ? undefined : await mkdtemp(join(tmpdir(), 'f317-screen-'));
+  // Node uses an OS named pipe for IPC on Windows. Every request still carries the exact turn's credential.
+  const path = folder ? join(folder, 'frame.sock') : '\\\\.\\pipe\\clowder-live-screen-' + randomUUID();
   const server = createServer((socket) => {
     socket.setTimeout(2000, () => socket.destroy());
     let input = '';
@@ -29,17 +31,17 @@ export async function createScreenBroker(readFrame, authorize) {
       server.once('error', reject);
       server.listen(path, resolve);
     });
-    await chmod(path, 0o600);
+    if (folder) await chmod(path, 0o600);
   } catch (error) {
     server.close();
-    await rm(folder, { recursive: true, force: true });
+    if (folder) await rm(folder, { recursive: true, force: true });
     throw error;
   }
   return {
     path,
     close: async () => {
       await new Promise((resolve) => server.close(resolve));
-      await rm(folder, { recursive: true, force: true });
+      if (folder) await rm(folder, { recursive: true, force: true });
     },
   };
 }

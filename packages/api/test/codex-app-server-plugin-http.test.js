@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
-import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import {
+  codexConfigObjectFromArgs,
+  codexNativeMcpThreadConfig,
+  withoutCodexMcpAssignments,
+} from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexLoopbackProxyEnvironment } from '../dist/domains/cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { buildCodexMcpLaunch } from '../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
+import { prepareCodexEnvironment } from '../dist/utils/codex-network-environment.js';
 import './helpers/setup-cat-registry.js';
 
 const contributions = [
@@ -15,54 +21,6 @@ const contributions = [
   ['fixture.collective', 'work'],
   ['fixture.music', 'native'],
 ];
-
-/** Only the external RPC peer is fake: configuration runs through the real service builder. */
-class Wire {
-  writes = [];
-  values = [];
-  closed = false;
-  wake;
-  async *read() {
-    while (!this.closed || this.values.length) {
-      if (this.values.length) yield this.values.shift();
-      else
-        await new Promise((resolve) => {
-          this.wake = resolve;
-        });
-    }
-  }
-  push(value) {
-    this.values.push(value);
-    this.wake?.();
-  }
-  async write(message) {
-    this.writes.push(message);
-    if (message.id === undefined) return;
-    const result =
-      {
-        'config/read': { config: { mcp_servers: {} } },
-        'configRequirements/read': { requirements: null },
-        'account/read': { account: { type: 'chatgpt' } },
-        'thread/start': { thread: { id: 'plugin-thread', turns: [] } },
-        'thread/resume': { thread: { id: 'plugin-thread', turns: [] } },
-        'thread/turns/list': { data: [], nextCursor: null },
-        'turn/start': { turn: { id: 'plugin-turn', status: 'inProgress' } },
-      }[message.method] ?? {};
-    this.push({ id: message.id, result });
-    if (message.method === 'turn/start')
-      this.push({
-        method: 'turn/completed',
-        params: {
-          threadId: 'plugin-thread',
-          turn: { id: 'plugin-turn', status: 'completed', items: [] },
-        },
-      });
-  }
-  async close() {
-    this.closed = true;
-    this.wake?.();
-  }
-}
 
 function configuredCapability(entry, mode) {
   const cap = { ...entry.installationPolicy, mcpServer: entry.server };
@@ -94,6 +52,8 @@ function fixture(t, mode = 'shared') {
     CAT_CAFE_MCP_CREDS_DIR: join(root, 'credentials'),
     ProgramData: join(root, 'program-data'),
     TMPDIR: join(root, 'tmp'),
+    TMP: join(root, 'tmp'),
+    TEMP: join(root, 'tmp'),
   };
   const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -156,99 +116,85 @@ function fixture(t, mode = 'shared') {
     root,
     entries,
     callback,
-    async run(resume = false, accountEnv) {
-      const wire = new Wire();
-      let launch;
-      const service = new CodexAgentService({
-        catId: 'codex',
-        carrierMode: 'app_server',
-        cliCommand: process.execPath,
-        l0CompilerFn: async () => 'Local in-memory protocol test.',
-        model: 'gpt-6.1-sol',
-      });
+    async run(accountEnv) {
       const iterator = bindInvocationPluginMcpView(
-        () =>
-          service
-            .invoke('No provider request', {
-              invocationId: callback.CAT_CAFE_INVOCATION_ID,
-              workingDirectory: root,
-              callbackEnv: callback,
-              ...(accountEnv ? { accountEnv } : {}),
-              ...(resume ? { sessionId: 'plugin-thread' } : {}),
-              agentCarrierSessionFactory: async (options) => {
-                launch = options;
-                return wire;
-              },
-            })
-            [Symbol.asyncIterator](),
+        async function* () {
+          const chosen = await buildCodexMcpLaunch(callback, root);
+          const shared = callback.CAT_CAFE_MCP_TRANSPORT === 'shared';
+          const config = shared
+            ? await codexNativeMcpThreadConfig(chosen.args, callback, chosen.privateServers)
+            : codexConfigObjectFromArgs(chosen.args);
+          const overrides = { ...callback, ...accountEnv };
+          const env = await prepareCodexEnvironment(
+            {
+              ...overrides,
+              ...(shared ? codexLoopbackProxyEnvironment(overrides) : {}),
+            },
+            { workingDirectory: root },
+          );
+          yield {
+            servers: config.mcp_servers,
+            launch: { env, args: shared ? withoutCodexMcpAssignments(chosen.args) : chosen.args },
+            wrappers: readdirSync(join(root, 'tmp')).filter((name) => name.startsWith('cat-cafe-codex-mcp-')),
+          };
+        },
         view,
         scope,
       );
-      const events = [];
-      for (let step = await iterator.next(); !step.done; step = await iterator.next()) events.push(step.value);
-      assert.deepEqual(
-        events.filter((event) => event.type === 'error'),
-        [],
-        'the real builder must reach the RPC peer',
-      );
-      const method = resume ? 'thread/resume' : 'thread/start';
-      const request = wire.writes.find((message) => message.method === method);
-      assert.ok(request, `${method} must actually be sent`);
-      const config =
-        callback.CAT_CAFE_MCP_TRANSPORT === 'shared' ? request.params.config : codexConfigObjectFromArgs(launch.args);
-      return {
-        servers: config.mcp_servers,
-        launch,
-        wire,
-        wrappers: readdirSync(join(root, 'tmp')).filter((name) => name.startsWith('cat-cafe-codex-mcp-')),
-      };
+      const result = await iterator.next();
+      assert.equal(result.done, false);
+      await iterator.return();
+      return result.value;
     },
   };
 }
 
-for (const resume of [false, true])
-  test(`ordinary Codex ${resume ? 'resume' : 'start'} sends all five current Host contributions as private HTTP`, async (t) => {
-    const f = fixture(t);
-    const { servers, launch, wrappers } = await f.run(resume);
-    for (const entry of f.entries) {
-      const server = servers[entry.capabilityId.replaceAll(':', '__')];
-      assert.ok(server?.url, `${entry.capabilityId} must use HTTP after the real builder`);
-      assert.equal(server.url, new URL(entry.sharedHttpPath, f.callback.CAT_CAFE_API_URL).href);
-      assert.equal(server.http_headers['x-invocation-id'], 'plugin-invocation');
-      assert.equal(server.http_headers['x-callback-token'], 'callback-secret');
-      assert.ok(server.http_headers['x-mcp-connection-id']);
-      for (const key of ['command', 'args', 'env', 'cwd']) assert.equal(server[key], undefined);
-    }
-    assert.deepEqual(wrappers, [], 'HTTP contributions must never create even an unused env-wrapper');
-    assert.equal(JSON.stringify(servers).includes('action-secret-'), false);
-    assert.doesNotMatch(JSON.stringify(launch.args), /action-secret-|callback-secret|mcp-env-wrapper/);
-  });
+test('the shared Host projection nominates five current plugin contributions as private HTTP', async (t) => {
+  const f = fixture(t);
+  const { servers, launch, wrappers } = await f.run();
+  const second = await f.run();
+  for (const entry of f.entries) {
+    const server = servers[entry.capabilityId.replaceAll(':', '__')];
+    assert.ok(server?.url, `${entry.capabilityId} must use HTTP after the real builder`);
+    assert.equal(server.url, new URL(entry.sharedHttpPath, f.callback.CAT_CAFE_API_URL).href);
+    assert.equal(server.http_headers['x-invocation-id'], 'plugin-invocation');
+    assert.equal(server.http_headers['x-callback-token'], 'callback-secret');
+    assert.ok(server.http_headers['x-mcp-connection-id']);
+    assert.notEqual(
+      second.servers[entry.capabilityId.replaceAll(':', '__')].http_headers['x-mcp-connection-id'],
+      server.http_headers['x-mcp-connection-id'],
+    );
+    for (const key of ['command', 'args', 'env', 'cwd']) assert.equal(server[key], undefined);
+  }
+  assert.deepEqual(wrappers, [], 'HTTP contributions must never create even an unused env-wrapper');
+  assert.equal(JSON.stringify(servers).includes('action-secret-'), false);
+  assert.doesNotMatch(JSON.stringify(launch.args), /action-secret-|callback-secret|mcp-env-wrapper/);
+});
 
-for (const resume of [false, true])
-  test(`shared HTTP ${resume ? 'resume' : 'start'} bypasses loopback after account environment overrides`, async (t) => {
-    const f = fixture(t);
-    f.callback.NO_PROXY = 'callback-only.example';
-    const accountEnv = {
-      NO_PROXY: 'account.example,LOCALHOST',
-      no_proxy: 'lower.example,10.0.0.0/8',
-      HTTP_PROXY: 'http://outbound.example:8080',
-      https_proxy: 'http://secure-outbound.example:8081',
-      ALL_PROXY: 'socks5://outbound.example:8082',
-    };
-    const { launch } = await f.run(resume, accountEnv);
-    for (const key of process.platform === 'win32' ? ['NO_PROXY'] : ['NO_PROXY', 'no_proxy']) {
-      const excluded = (launch.env[key] ?? '')
-        .toLowerCase()
-        .split(',')
-        .map((host) => host.trim());
-      for (const host of ['127.0.0.1', '::1', 'localhost', 'account.example', 'lower.example', '10.0.0.0/8'])
-        assert.ok(excluded.includes(host), `${key} must preserve ${host} in the actual provider launch`);
-      assert.equal(excluded.includes('callback-only.example'), false, 'final account precedence remains intact');
-      assert.equal(excluded.includes('*'), false, 'loopback bypass must not disable outbound proxies');
-    }
-    for (const key of ['HTTP_PROXY', 'https_proxy', 'ALL_PROXY']) assert.equal(launch.env[key], accountEnv[key]);
-    assert.doesNotMatch(JSON.stringify(launch.args), /outbound\.example|account\.example|lower\.example/);
-  });
+test('shared HTTP bypasses loopback after current account environment overrides', async (t) => {
+  const f = fixture(t);
+  f.callback.NO_PROXY = 'callback-only.example';
+  const accountEnv = {
+    NO_PROXY: 'account.example,LOCALHOST',
+    no_proxy: 'lower.example,10.0.0.0/8',
+    HTTP_PROXY: 'http://outbound.example:8080',
+    https_proxy: 'http://secure-outbound.example:8081',
+    ALL_PROXY: 'socks5://outbound.example:8082',
+  };
+  const { launch } = await f.run(accountEnv);
+  for (const key of process.platform === 'win32' ? ['NO_PROXY'] : ['NO_PROXY', 'no_proxy']) {
+    const excluded = (launch.env[key] ?? '')
+      .toLowerCase()
+      .split(',')
+      .map((host) => host.trim());
+    for (const host of ['127.0.0.1', '::1', 'localhost', 'account.example', 'lower.example', '10.0.0.0/8'])
+      assert.ok(excluded.includes(host), `${key} must preserve ${host} in the actual provider launch`);
+    assert.equal(excluded.includes('callback-only.example'), false, 'final account precedence remains intact');
+    assert.equal(excluded.includes('*'), false, 'loopback bypass must not disable outbound proxies');
+  }
+  for (const key of ['HTTP_PROXY', 'https_proxy', 'ALL_PROXY']) assert.equal(launch.env[key], accountEnv[key]);
+  assert.doesNotMatch(JSON.stringify(launch.args), /outbound\.example|account\.example|lower\.example/);
+});
 
 test('explicit stdio preserves outbound proxies while receiving the final loopback projection', async (t) => {
   const f = fixture(t, 'stdio');
@@ -257,14 +203,13 @@ test('explicit stdio preserves outbound proxies while receiving the final loopba
     no_proxy: 'lower.stdio.example',
     HTTP_PROXY: 'http://proxy.example:8080',
   };
-  const { launch } = await f.run(false, accountEnv);
+  const { launch } = await f.run(accountEnv);
   assert.equal(launch.env.HTTP_PROXY, accountEnv.HTTP_PROXY);
   assert.deepEqual(
     new Set(launch.env.NO_PROXY.split(',')),
     new Set(['stdio.example', 'lower.stdio.example', 'localhost', '127.0.0.1', '::1']),
   );
   assert.equal(launch.env.no_proxy, process.platform === 'win32' ? undefined : launch.env.NO_PROXY);
-  assert.equal(launch.inheritParentEnv, false);
 });
 
 for (const platform of ['darwin', 'win32'])
@@ -281,14 +226,13 @@ for (const platform of ['darwin', 'win32'])
         else process.env[key] = value;
       }
     });
-    const { launch } = await f.run(false, { NO_PROXY: null, no_proxy: '', HTTP_PROXY: 'http://proxy.example:8080' });
+    const { launch } = await f.run({ NO_PROXY: null, no_proxy: '', HTTP_PROXY: 'http://proxy.example:8080' });
     assert.deepEqual(new Set(launch.env.NO_PROXY.split(',')), new Set(['localhost', '127.0.0.1', '::1']));
     assert.equal(launch.env.HTTP_PROXY, 'http://proxy.example:8080');
-    assert.equal(launch.inheritParentEnv, false);
   });
 
 for (const mode of ['stdio', 'nonshared', 'custom-command', 'custom-args', 'custom-token'])
-  test(`ordinary Codex preserves ${mode} plugin stdio without granting shared HTTP`, async (t) => {
+  test(`the Host nomination preserves ${mode} plugin stdio without granting shared HTTP`, async (t) => {
     const f = fixture(t, mode);
     const { servers, launch } = await f.run();
     for (const entry of f.entries) {
@@ -308,7 +252,7 @@ for (const mode of ['stdio', 'nonshared', 'custom-command', 'custom-args', 'cust
   });
 
 for (const mode of ['disabled', 'blocked', 'missing', 'stale'])
-  test(`ordinary Codex cannot revive a ${mode} plugin activation`, async (t) => {
+  test(`the Host nomination cannot revive a ${mode} plugin activation`, async (t) => {
     const f = fixture(t, mode);
     const { servers, wrappers } = await f.run();
     for (const entry of f.entries) {

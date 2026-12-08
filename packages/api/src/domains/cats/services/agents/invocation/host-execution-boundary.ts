@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { SessionRecord } from '@cat-cafe/shared';
+import {
+  matchesRuntimeOfficialAgentProvider,
+  officialAgentBindings,
+} from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { FrozenExecutionBinding } from './execution-account-binding.js';
 
 type Boundary = NonNullable<SessionRecord['hostExecutionBoundary']>;
@@ -42,6 +46,31 @@ export function captureHostExecutionBoundary(
 export function changedHostExecutionBoundary(previous: Boundary | undefined, next: Boundary): string[] {
   if (!previous) return ['unknown'];
   return (Object.keys(next) as (keyof Boundary)[]).filter((key) => previous[key] !== next[key]);
+}
+
+export function resolveCodexImportedHistory(
+  record: Pick<SessionRecord, 'externalImport' | 'hostExecutionBoundary'> | null | undefined,
+  boundary: Boundary | undefined,
+  nativeSessionId: string | undefined,
+) {
+  const legacy = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+  if (
+    !nativeSessionId ||
+    record?.externalImport?.cliSessionId !== nativeSessionId ||
+    record.externalImport.clientId !== 'openai' ||
+    !boundary ||
+    !matchesRuntimeOfficialAgentProvider(boundary.implementationKey, legacy)
+  )
+    return;
+  const previous = record.hostExecutionBoundary;
+  return {
+    nativeSessionId,
+    published:
+      changedHostExecutionBoundary(
+        previous && officialAgentBindings.normalizeHistory(previous),
+        officialAgentBindings.normalizeHistory(boundary),
+      ).length === 0,
+  };
 }
 
 /** Private append-only audit reference; boundary values stay in the SessionRecord only. */

@@ -25,10 +25,12 @@ test(
     const before = {
       DSH_HOME: process.env.DSH_HOME,
       CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
+      DEFAULT_OWNER_USER_ID: process.env.DEFAULT_OWNER_USER_ID,
       DSH_SETUP_FIXTURE_KEY: process.env.DSH_SETUP_FIXTURE_KEY,
     };
     process.env.DSH_HOME = home;
     process.env.CAT_CAFE_CONFIG_ROOT = host;
+    process.env.DEFAULT_OWNER_USER_ID = 'fixture-owner';
     process.env.DSH_SETUP_FIXTURE_KEY = 'local-fixture-only';
     t.after(() => {
       for (const [key, value] of Object.entries(before)) {
@@ -105,7 +107,9 @@ test(
     const app = Fastify();
     const audit: string[] = [];
     app.decorateRequest('sessionUserId', 'fixture-owner');
+    let generation = 'dsh-native-fixture:1';
     registerDshSetupRoutes(app, {
+      readConnectionGeneration: async () => generation,
       resolveLaunch: (id) => {
         assert.equal(id, 'dsh');
         return launch;
@@ -115,19 +119,29 @@ test(
       },
     });
     t.after(() => app.close());
-    const preparedResponse = await app.inject({
-      method: 'POST',
-      url: '/api/cats/dsh-setup/prepare',
-      payload: {
-        runtimeId: 'dsh',
-        sourceProfile: 'desktop',
-        revision: inspection.view.revision,
-        provider: 'custom-only',
-        model: 'only-custom-model',
-      },
-    });
-    assert.equal(preparedResponse.statusCode, 200, preparedResponse.body);
-    const prepared = preparedResponse.json() as { id: string; startupArgs: string[] };
+    const prepare = async () => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/cats/dsh-setup/prepare',
+        payload: {
+          runtimeId: 'dsh',
+          sourceProfile: 'desktop',
+          revision: inspection.view.revision,
+          provider: 'custom-only',
+          model: 'only-custom-model',
+        },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json() as { id: string; startupArgs: string[] };
+    };
+    const verify = (id: string) => app.inject({ method: 'POST', url: '/api/cats/dsh-setup/test', payload: { id } });
+    const stale = await prepare();
+    generation = 'dsh-native-fixture:2';
+    const rejected = await verify(stale.id);
+    assert.equal(rejected.statusCode, 409, rejected.body);
+    assert.deepEqual(rejected.json(), { error: 'dsh_setup_changed' });
+    assert.equal(requests.length, 0, 'an old setup receipt must not launch the current generation');
+    const prepared = await prepare();
     assert.equal(requests.length, 0, 'preparation must not call any provider');
     assert.equal(readFileSync(desktopPatch, 'utf8'), nativeSource);
     assert.equal(
@@ -136,18 +150,16 @@ test(
       'reading/preparing must not initialize the native ACP profile',
     );
     assert.equal(readFileSync(join(home, 'profiles/desktop/cordis.yml'), 'utf8'), '[]\n');
-    const verified = await app.inject({
-      method: 'POST',
-      url: '/api/cats/dsh-setup/test',
-      payload: { id: prepared.id },
-    });
+    const verified = await verify(prepared.id);
     assert.equal(verified.statusCode, 200, verified.body);
-    assert.deepEqual(audit, ['dsh-acp-preparation', 'dsh-acp-connection-test']);
+    assert.deepEqual(audit, ['dsh-acp-preparation', 'dsh-acp-preparation', 'dsh-acp-connection-test']);
     const target = dshSetupBootstrap({ ...launch, args: prepared.startupArgs });
     const client = new AcpClient({
       command: target.command,
       args: target.args,
       cwd: target.verifyCwd(),
+      env: launch.env,
+      ...(process.platform === 'win32' ? { verifyBootstrapCwd: target.verifyCwd } : {}),
       permissionHandler: (_req, respond) => respond({ cancelled: true }),
     });
     try {

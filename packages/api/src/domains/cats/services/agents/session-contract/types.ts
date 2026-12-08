@@ -1,6 +1,8 @@
 /** Internal / unstable session contract (#1647). */
-import type { ProviderOutputMessage } from '@cat-cafe/shared';
+import type { ProviderOutputMessage, RichMediaGalleryBlock } from '@cat-cafe/shared';
+import type { AgentAdapterExtendedEvent } from '@clowder-ai/agent-contract';
 import type * as Service from '../../types.js';
+import type { CodexServedModelFacts } from '../providers/codex-served-model.js';
 export type Support = 'supported' | 'unsupported';
 export interface McpServerDescriptor {
   name: string;
@@ -10,11 +12,16 @@ export interface McpServerDescriptor {
 export type HostSessionId = string;
 
 export type HostInvocationId = string;
-type ExecutionPreferences = Pick<NonNullable<Service.AgentServiceOptions['executionPreferences']>, 'model' | 'effort'>;
+type ExecutionPreferences = Pick<
+  NonNullable<Service.AgentServiceOptions['executionPreferences']>,
+  'model' | 'effort' | 'carrier' | 'workspaceWriteApproval'
+>;
 
 export interface AgentSessionCapabilities {
   input: Support;
+  steer?: Support;
   inputReadReceipt: Support;
+  inputCompletionReceipt?: Support;
   inspectInput: Support;
   cancelTurn: Support;
   compact: Support;
@@ -24,6 +31,12 @@ export interface AgentSessionCapabilities {
 }
 
 export interface AgentSessionProvider {
+  readonly revalidateInstructions?: boolean;
+  readonly restoresHistoryOnIdentityChange?: boolean;
+  /** A Host adapter can load and verify the requested exact session before sending any input. */
+  readonly checksExactResumeBeforeInput?: boolean;
+  requiresExactSavedResume?(options: Service.AgentServiceOptions): boolean;
+  readonly usesSessionInstructions?: boolean;
   readonly usesExecutionPreferences?: boolean;
   requiresReopenForExecutionPreferences?(
     previous: ExecutionPreferences | undefined,
@@ -42,12 +55,15 @@ export interface AgentSessionProvider {
   release(
     sessionId: HostSessionId,
     reason: string,
-  ): Promise<{ ok: true } | { ok: false; code: 'failed'; reason: string }>;
+  ): Promise<{ ok: true } | { ok: false; code: 'unsupported' | 'failed'; reason: string }>;
   capabilities(sessionId: HostSessionId): AgentSessionCapabilities;
 }
 
 export interface OpenSessionInput {
+  /** Host-admitted account snapshot. It is never a Worker parameter. */
+  executionAccount?: Service.AgentServiceOptions['executionAccount'];
   sessionId: HostSessionId;
+  hostOptions?: Service.AgentServiceOptions;
   resume?: { nativeSessionId: string; onUnavailable: 'fail' | 'start_new' };
   instructions: string;
   model?: string;
@@ -56,8 +72,12 @@ export interface OpenSessionInput {
 }
 
 export type OpenSessionResult =
-  | { ok: true; binding: NativeBinding }
-  | { ok: false; code: 'resume_unavailable' | 'failed'; reason: string };
+  | {
+      ok: true;
+      binding: NativeBinding;
+      resumeFallback?: { previousSessionId: string; reason: 'stale' | 'unverifiable' | 'unavailable' };
+    }
+  | { ok: false; code: 'resume_unavailable' | 'resume_requires_history' | 'failed'; reason: string };
 
 export type NativeBinding = { state: 'bound'; nativeSessionId: string } | { state: 'pending_first_input' };
 
@@ -85,12 +105,25 @@ export interface TurnInput {
 
 export type PromptSource =
   | { kind: 'frozen'; text: string }
-  | { kind: 'deferred'; settle: Service.ProviderContinuityPreflight['settle'] };
+  | ({ kind: 'deferred' } & Service.ProviderContinuityPreflight);
 
 export type PreSendFacts = Parameters<Service.ProviderContinuityPreflight['settle']>[0];
 
+/** A Host session failure whose code and public message survive the bridge. */
+export class SessionFailure extends Error {
+  constructor(
+    readonly code: string,
+    reason?: string,
+  ) {
+    super(reason ?? code);
+  }
+}
+
+/** Host proof that the exact turn can no longer launch its native provider. */
+export class HostProviderLaunchRejected extends Error {}
+
 export type StartTurnResult =
-  | { ok: true; turn: TurnRef; events: AsyncIterable<AgentSessionEvent> }
+  | { ok: true; turn: TurnRef; events: AsyncIterable<AgentSessionEvent>; initialInputRead?: Promise<number> }
   | { ok: false; code: 'busy' | 'session_unavailable' | 'failed'; reason?: string };
 
 export interface SupplementInput {
@@ -99,6 +132,7 @@ export interface SupplementInput {
   messageIds: readonly string[];
 
   deliveryId: string;
+  force?: true;
 }
 
 export type InputResult =
@@ -167,6 +201,8 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
       source?: Service.AgentMessage['toolSource'];
       rawPayload?: Service.AgentMessage['toolRawPayload'];
     }
+  | { type: 'provider_summary'; text: string }
+  | { type: 'native_generated_image'; block: RichMediaGalleryBlock }
   | { type: 'status'; phase?: string; detail?: string }
   | { type: 'system_info' | 'provider_signal' | 'liveness_signal' | 'agent_loop'; content?: string }
   | {
@@ -176,6 +212,8 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
       routing?: Service.AgentMessage['routing'];
     }
   | { type: 'input_read'; deliveryId: string }
+  | { type: 'input_completion'; deliveryId: string; completed: boolean }
+  | Exclude<AgentAdapterExtendedEvent, { type: 'compaction_observed' }>
   | { type: 'error'; code: string; message: string; disposition: 'transient' | 'terminal' }
   | {
       type: 'done';
@@ -188,4 +226,6 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
 export type AgentSessionEvent = (SessionEvent | TurnEvent) & {
   /** Usage belongs to this emitted message, never to the cached session context. */
   messageUsage?: Service.TokenUsage;
+  /** Terminal facts issued by the trusted native Host, never accepted from Worker wire. */
+  nativeServedModel?: CodexServedModelFacts;
 };

@@ -18,7 +18,7 @@ describe('ACP pool spawn signature', () => {
     };
     assert.notEqual(
       createAcpPoolSpawnSignature(base),
-      createAcpPoolSpawnSignature({ ...base, bootstrapIsolation: 'builtin-pi' }),
+      createAcpPoolSpawnSignature({ ...base, bootstrapIsolation: 'dsh-0.2.0-rc.2' }),
     );
   });
   test('changes when supportsMultiplexing changes', async () => {

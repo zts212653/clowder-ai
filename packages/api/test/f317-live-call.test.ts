@@ -7,6 +7,7 @@ import { createCatId } from '@cat-cafe/shared';
 import type { CodexAppServerJsonObject } from '../src/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveCompanionCall } from '../src/domains/concierge/live/LiveCompanionCall.js';
+import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
 
 test('a crashed desktop expires the Host call without needing another user message', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -28,6 +29,35 @@ test('a crashed desktop expires the Host call without needing another user messa
   assert.equal(call.status().state, 'failed');
 });
 
+test('revokes the claimed Live surface when the provider never acknowledges native readiness', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sessions = new LiveCompanionSessions();
+  t.after(() => sessions.close());
+  const binding = { userId: 'owner', threadId: 'home', catId: createCatId('codex-astra'), callId: 'unready' };
+  const options = {
+    binding,
+    messageStore: new MessageStore(),
+    mcpDistDir: fileURLToPath(new URL('../../mcp-server/dist/', import.meta.url)),
+    allowedDirectories: [resolve('../../docs')],
+    verifyNativeBinding: async () => true,
+    publish() {},
+  };
+  const call = await sessions.prepare(options);
+  assert.equal(await sessions.claim(call.id, binding.userId, binding.threadId, [binding.catId]), call);
+  const failed = assert.rejects(call.start('offer'), /Live operation timed out/);
+  t.mock.timers.tick(60_001);
+  await failed;
+  assert.equal(call.status().state, 'failed');
+  assert.equal(call.startupSignal.aborted, true);
+  await assert.rejects(call.finished, /Live operation timed out/);
+  assert.equal(sessions.get(call.id, binding.userId), undefined);
+  await assert.rejects(
+    call.ready('late-native-binding', { request: async () => ({}), submitText: async () => 'unused' }),
+    /Live native binding unavailable/,
+  );
+  const next = await sessions.prepare({ ...options, binding: { ...binding, callId: 'replacement' } });
+  assert.equal(next.status().state, 'preparing');
+});
 test('voice-only startup tells the fast cat that household tools are not authorized', async () => {
   const call = await LiveCompanionCall.create({
     binding: { userId: 'owner', threadId: 'home', catId: createCatId('codex-astra'), callId: 'voice-only' },

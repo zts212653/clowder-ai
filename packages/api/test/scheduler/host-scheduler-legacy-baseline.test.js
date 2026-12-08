@@ -63,7 +63,7 @@ test('an early split can restore with a verified legacy snapshot and preserve bo
   await assert.rejects(openHostSchedulerDatabase(evidencePath), /no verified baseline/);
   assert.throws(() => restoreLegacySchedulerDatabase(evidencePath), /no verified baseline/);
 
-  const script = fileURLToPath(new URL('../../dist/scripts/restore-legacy-scheduler.js', import.meta.url));
+  const script = fileURLToPath(new URL('../../dist/scripts/scheduler/restore-legacy-scheduler.js', import.meta.url));
   const restore = (baseline) =>
     spawnSync(
       process.execPath,

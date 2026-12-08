@@ -1,7 +1,13 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
+import { CodexAppServerClient } from '../src/domains/cats/services/agents/providers/CodexAppServerClient.js';
+import {
+  CODEX_ACTIVE_WORK_CONTEXT_DECISION,
+  CODEX_COMPACTION_CONTINUATION_TRIGGER,
+  codexActiveWorkContext,
+} from '../src/domains/cats/services/agents/providers/codex-active-work-context.js';
+import { transformCodexEvent } from '../src/domains/cats/services/agents/providers/codex-event-transform.js';
 import type { PreparedProviderRequestV1 } from '../src/domains/cats/services/types.js';
 import { CodexStartupWire } from './helpers/codex-startup-wire.js';
 
@@ -67,32 +73,45 @@ class CompactionWire extends CodexStartupWire {
   }
 }
 
-async function run(wire: CodexStartupWire, record?: (request: PreparedProviderRequestV1) => void) {
+async function run(wire: CodexStartupWire, record?: (request: PreparedProviderRequestV1) => void, source = true) {
   const anchor = { threadId: 'cafe-thread', invocationId: 'cafe-invocation', promptMessageIds: [] as string[] };
-  const service = new CodexAgentService({
-    carrierMode: 'app_server',
-    model: 'gpt-test',
-    l0CompilerFn: async () => 'IDENTITY_ONLY',
+  const request = (body: string): PreparedProviderRequestV1 => ({
+    v: 1,
+    message: { body },
+    nativeInstructions: [{ body: 'IDENTITY_ONLY' }],
+    runtime: { provider: 'openai', carrier: 'app_server', protocol: 'json_rpc' },
+    tools: { finalSurface: 'declared_only', declaredServerNames: [] },
+    providerNativeVisibility: 'unknown',
   });
   const events = [];
-  for await (const event of service.invokeWithContinuityPreflight(
-    {
+  for await (const raw of new CodexAppServerClient({ wire }).run({
+    thread: { kind: 'start' },
+    prompt: {
+      kind: 'preflight',
       settle: async () => {
-        anchor.promptMessageIds.push(sourceId);
+        if (source) anchor.promptMessageIds.push(sourceId);
         return { prompt: 'TASK_BODY_MUST_REMAIN_USER_INPUT' };
       },
     },
-    {
-      invocationId: anchor.invocationId,
-      recoveryAnchor: anchor,
-      agentCarrierSessionFactory: async () => wire,
-      beforeProviderLaunch: async (request) => {
-        record?.(request);
-        return { requestGenerationId: 'generation', generationOrdinal: 1, sessionId: 'session' };
-      },
+    prepareRequest: request,
+    prepareCompactionRequest: () => {
+      const instruction = codexActiveWorkContext(anchor);
+      if (!instruction) return;
+      return {
+        ...request(CODEX_COMPACTION_CONTINUATION_TRIGGER),
+        message: { body: CODEX_COMPACTION_CONTINUATION_TRIGGER, injectionDecision: CODEX_ACTIVE_WORK_CONTEXT_DECISION },
+        nativeInstructions: [instruction],
+        boundaryReason: 'provider_continuation',
+      };
     },
-  ))
-    events.push(event);
+    beforeProviderLaunch: async (prepared) => {
+      record?.(prepared);
+      return { requestGenerationId: 'generation', generationOrdinal: 1, sessionId: 'session' };
+    },
+  })) {
+    const mapped = transformCodexEvent(raw, 'codex');
+    if (mapped) events.push(...(Array.isArray(mapped) ? mapped : [mapped]));
+  }
   return events;
 }
 
@@ -149,14 +168,7 @@ for (const foreign of ['thread', 'turn'] as const) {
 
 test('an invocation without authoritative source coordinates does not invent an active task', async () => {
   const wire = new CompactionWire();
-  const service = new CodexAgentService({
-    carrierMode: 'app_server',
-    model: 'gpt-test',
-    l0CompilerFn: async () => 'IDENTITY_ONLY',
-  });
-  for await (const _ of service.invoke('ordinary conversation', { agentCarrierSessionFactory: async () => wire })) {
-    // No Task/authority may be inferred from prose.
-  }
+  await run(wire, undefined, false);
   const params = wire.writes.find((message) => message.method === 'turn/start')?.params as Record<string, unknown>;
   assert.equal((params.additionalContext as Record<string, unknown> | undefined)?.[key], undefined);
   assert.equal(

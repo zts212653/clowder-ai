@@ -2,7 +2,7 @@
  * F212 Phase H — AST ownership shape check (Sol R7 P1 + Sol R8 P1-A hardening).
  *
  * Contract: any `IfStatement.condition` inside a **Codex provider file**
- * (currently `CodexAgentService.ts`) that mentions BOTH `exitCode === 1`
+ * (inside the official Codex transport) that mentions BOTH `exitCode === 1`
  * AND `signal === null` is a violation — regardless of body shape. The
  * canonical spawn layer owns exit-1/signal-null decision; the provider is
  * not allowed to gate on that condition at all.
@@ -29,8 +29,7 @@ import { basename, join } from 'node:path';
 
 /**
  * Codex-owned provider file predicate (Sol R8 P1-A scope narrowing).
- * Matches any `.ts`/`.tsx` file whose basename starts with `Codex` (e.g.
- * `CodexAgentService.ts`). This keeps the guard scoped to Codex-only —
+ * Matches Codex adapter modules and the isolated guard canaries. This keeps the guard scoped to Codex-only —
  * sibling providers (Gemini/OpenCode/etc.) can legitimately gate on
  * `exitCode === 1 && signal === null` without being cross-feature-gated
  * by Phase H. The prefix pattern also lets test canaries use disposable
@@ -38,10 +37,10 @@ import { basename, join } from 'node:path';
  * real production file.
  */
 export function isCodexProviderFile(filename) {
-  return /^Codex.*\.tsx?$/.test(filename);
+  return /^(?:Codex|(?:agent-adapter-)?codex-).*\.tsx?$/.test(filename);
 }
 
-const PROVIDERS_DIR = 'packages/api/src/domains/cats/services/agents/providers';
+const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
 
 /** Load the TypeScript compiler; throw on failure so we can fail-CLOSED. */
 export function loadTypescript() {

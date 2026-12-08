@@ -25,22 +25,28 @@ export function createStderrTail(options: {
   maxChars: number;
   maxLineChars?: number;
   onLine?: (line: string) => void;
+  retainLine?: (line: string) => boolean;
 }): StderrTail {
-  const { maxChars, onLine } = options;
+  const { maxChars, onLine, retainLine } = options;
+  const visitLines = onLine || retainLine;
   const maxLineChars = options.maxLineChars ?? DEFAULT_STDERR_MAX_LINE_CHARS;
   let tail = '';
   let carry = '';
   let discardingOversizedLine = false;
-  const deliver = (line: string): void => {
+  const capture = (chunk: string): void => {
+    tail = (tail + chunk).slice(-maxChars);
+  };
+  const deliver = (line: string, newline = ''): void => {
     if (line.length > maxLineChars) return;
-    onLine?.(line.endsWith('\r') ? line.slice(0, -1) : line);
+    const content = line.endsWith('\r') ? line.slice(0, -1) : line;
+    onLine?.(content);
+    if (retainLine?.(content)) capture(line + newline);
   };
   return {
     append(text) {
       if (!text) return;
-      tail += text;
-      if (tail.length > maxChars) tail = tail.slice(-maxChars);
-      if (!onLine) return;
+      if (!retainLine) capture(text);
+      if (!visitLines) return;
       let rest = text;
       while (rest.length > 0) {
         const newline = rest.indexOf('\n');
@@ -61,11 +67,11 @@ export function createStderrTail(options: {
         }
         const line = carry + segment;
         carry = '';
-        deliver(line);
+        deliver(line, '\n');
       }
     },
     flush() {
-      if (!onLine) return;
+      if (!visitLines) return;
       if (discardingOversizedLine) {
         discardingOversizedLine = false;
         carry = '';

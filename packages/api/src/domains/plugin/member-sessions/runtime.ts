@@ -23,7 +23,7 @@ export interface MemberRuntimeFrame {
  * grant's account, independently of changes to the member's outside default. */
 export function createMemberRuntime(deps: {
   config(catId: string): CatConfig;
-  service(catId: string, config: CatConfig): AgentService;
+  service(catId: string, config: CatConfig): AgentService | Promise<AgentService>;
   workspace(
     input: PrepareMemberSession,
     scope: MemberSessionScope,
@@ -36,7 +36,7 @@ export function createMemberRuntime(deps: {
     const services = new InvocationServiceScope();
     try {
       await scope.assertCurrent();
-      const service = services.pin(deps.service(input.catId, config));
+      const service = services.pin(await deps.service(input.catId, config));
       const policy = {
         mode: 'plugin_native' as const,
         pluginInstanceId: scope.pluginInstanceId,

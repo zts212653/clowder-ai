@@ -7,9 +7,11 @@
  */
 
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withCatCliProcessContext } from './cli-process-environment.js';
 import {
+  CLI_EXECUTION_OWNER_BINDING_ENV,
   CLI_PROCESS_OWNER_ENV,
   CLI_SUPERVISOR_SOCKET_DIR_ENV,
   type CliProcessOwnerHandle,
@@ -17,6 +19,7 @@ import {
   completeCliProcessOwnerCleanup,
   createCliProcessOwnerManifest,
   findOwnedUnixProcesses,
+  parseCliExecutionOwnerRef,
   readUnixProcessSnapshotSync,
   recordCliProcessOwnerRoot,
   signalOwnedUnixProcesses,
@@ -63,6 +66,22 @@ interface OwnedSnapshot {
   targets: UnixProcessIdentity[];
 }
 
+function readScopedOwner(raw: string) {
+  const binding: unknown = JSON.parse(raw);
+  if (
+    !binding ||
+    typeof binding !== 'object' ||
+    !('execution' in binding) ||
+    !('dataDir' in binding) ||
+    typeof binding.dataDir !== 'string' ||
+    !isAbsolute(binding.dataDir)
+  )
+    throw new Error('invalid scoped owner storage');
+  const execution = parseCliExecutionOwnerRef(binding.execution);
+  if (!execution) throw new Error('invalid scoped execution owner');
+  return { dataDir: binding.dataDir, execution };
+}
+
 async function main(): Promise<void> {
   const sep = process.argv.indexOf('--');
   const command = sep >= 0 ? process.argv[sep + 1] : undefined;
@@ -75,18 +94,21 @@ async function main(): Promise<void> {
   const parentPid = parsePositiveInt(process.env.CAT_CAFE_SUPERVISOR_PARENT_PID, 0);
   const pollMs = parsePositiveInt(process.env.CAT_CAFE_SUPERVISOR_POLL_MS, DEFAULT_POLL_MS);
   const killGraceMs = parsePositiveInt(process.env.CAT_CAFE_SUPERVISOR_KILL_GRACE_MS, DEFAULT_KILL_GRACE_MS);
+  const ownerBinding = process.env[CLI_EXECUTION_OWNER_BINDING_ENV];
+  const scopedOwner = ownerBinding?.startsWith('{') ? ownerBinding : undefined;
   let owner: CliProcessOwnerHandle | undefined;
-  if (!IS_WINDOWS) {
-    try {
+  try {
+    const binding = scopedOwner
+      ? readScopedOwner(scopedOwner)
+      : { dataDir: process.env.CAT_CAFE_DATA_DIR, execution: cliExecutionOwnerRefFromEnvironment(process.env) };
+    if (!IS_WINDOWS)
       owner = createCliProcessOwnerManifest({
-        dataDir: process.env.CAT_CAFE_DATA_DIR,
+        ...binding,
         socketDirectory: process.env[CLI_SUPERVISOR_SOCKET_DIR_ENV],
-        execution: cliExecutionOwnerRefFromEnvironment(process.env),
       });
-    } catch (error) {
-      console.error(`[cat-cafe-cli-supervisor] owner manifest failed: ${String(error)}`);
-      process.exit(1);
-    }
+  } catch (error) {
+    console.error(`[cat-cafe-cli-supervisor] owner manifest failed: ${String(error)}`);
+    process.exit(1);
   }
 
   let child: ChildProcessWithoutNullStreams | undefined;
@@ -213,6 +235,7 @@ async function main(): Promise<void> {
   const childEnv = withCatCliProcessContext({ ...process.env });
   if (owner) childEnv[CLI_PROCESS_OWNER_ENV] = owner.manifest.ownerId;
   delete childEnv[CLI_SUPERVISOR_SOCKET_DIR_ENV];
+  if (scopedOwner) delete childEnv[CLI_EXECUTION_OWNER_BINDING_ENV];
   delete childEnv.NODE_CHANNEL_FD;
   delete childEnv.NODE_CHANNEL_SERIALIZATION_MODE;
   child = spawn(command, args, {

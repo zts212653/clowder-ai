@@ -15,7 +15,9 @@ for (const width of [1440, 390]) {
     const { page, context, state } = await scene(width);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.route('**/api/cats/native-runtimes*', (route) => route.fulfill({ json: { runtimes: [] } }));
+    await page.route('**/api/agent-access/v1/detect*', (route) =>
+      route.fulfill({ json: { readiness: { state: 'ready' }, candidates: [] } }),
+    );
     await page.route('**/api/agent-providers', (route) => route.fulfill({ json: { libraries: [] } }));
     Object.assign(state.cats[0], {
       displayName: '成员页验收样本',

@@ -1,7 +1,9 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fetchOfficialPackageArchive, registeredBundledArchive } from './bundled-package-source.js';
+import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { isStaticContentProviderType, staticContentProviderContributions } from './content-editor-runtime/admission.js';
+import { preflightAgentAdapterActivation } from './declared/agent-adapter/agent-adapter-activation-preflight.js';
 import { readAgentClientMetadata } from './declared/agent-client-metadata.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { FilesystemVerifiedPluginPackageLocator, type VerifiedPluginPackage } from './external-runtime/index.js';
@@ -173,23 +175,27 @@ export class OfficialPluginPackageInstaller {
 
     // The Manager's replacement callback shares rollback with local admission, but
     // official releases still obey inventory-backed continuity after Host restart.
-    if (admitVerified) await this.assertNewerReplacement(entry);
+    const replacing = admitVerified !== undefined && (await this.assertNewerReplacement(entry));
     try {
-      return await this.withVerifiedPackage(entry, async (candidate) => {
-        if (admitVerified) return admitVerified(candidate);
-        try {
-          return await this.options.inventory.installPackage(candidate);
-        } catch (error) {
-          if (error instanceof PluginInventoryError && error.code === 'PACKAGE_ALREADY_INSTALLED') {
-            const raced = await this.existingExactInstall(entry);
-            if (raced) return raced;
+      return await this.withVerifiedPackage(
+        entry,
+        async (candidate) => {
+          if (admitVerified) return admitVerified(candidate);
+          try {
+            return await this.options.inventory.installPackage(candidate);
+          } catch (error) {
+            if (error instanceof PluginInventoryError && error.code === 'PACKAGE_ALREADY_INSTALLED') {
+              const raced = await this.existingExactInstall(entry);
+              if (raced) return raced;
+            }
+            throwDataDirectoryConflict(error);
+            throw new OfficialPluginInstallError('INVENTORY_REJECTED', 'official package inventory admission failed', {
+              cause: error,
+            });
           }
-          throwDataDirectoryConflict(error);
-          throw new OfficialPluginInstallError('INVENTORY_REJECTED', 'official package inventory admission failed', {
-            cause: error,
-          });
-        }
-      });
+        },
+        replacing,
+      );
     } catch (error) {
       await this.recordQuarantine(entry, error);
       throw error;
@@ -340,6 +346,7 @@ export class OfficialPluginPackageInstaller {
   private async withVerifiedPackage<T>(
     entry: OfficialPluginCatalogEntry,
     accept: (candidate: PackageAdmissionCandidate) => Promise<T>,
+    replacing = false,
   ): Promise<T> {
     if (entry.distribution === 'bundled' && entry.bundledFormat !== 'archive') {
       return this.withBundledPackage(entry, accept);
@@ -381,6 +388,31 @@ export class OfficialPluginPackageInstaller {
       }
       const rejection = await readPackageCapabilityRejection(located.manifest, located.rootDir);
       if (rejection) throw new OfficialPluginInstallError('UNSUPPORTED_TRANSPORT', rejection);
+      if (
+        replacing &&
+        entry.distribution === 'registry' &&
+        BUNDLED_AGENT_DEFINITIONS.some(
+          ({ catalogId, manifest, producer }) =>
+            catalogId === entry.catalogId &&
+            manifest.pluginId === entry.pluginId &&
+            producer.packageName === entry.packageName,
+        )
+      ) {
+        await preflightAgentAdapterActivation(located, {
+          pluginId: entry.pluginId,
+          version: entry.version,
+          packageDigest: entry.packageDigest,
+          provenance: { kind: 'catalog', catalogId: entry.catalogId, packageName: entry.packageName },
+        }).catch((error) => {
+          throw new OfficialPluginInstallError(
+            'UNSUPPORTED_TRANSPORT',
+            'Agent adapter runtime action preflight failed',
+            {
+              cause: error,
+            },
+          );
+        });
+      }
       const staticProviders = staticContentProviderContributions(located.manifest);
       const declaresStaticProvider =
         located.manifest.contributions?.some((item) => isStaticContentProviderType(item.type)) === true ||
@@ -474,7 +506,7 @@ export class OfficialPluginPackageInstaller {
     });
   }
 
-  private async assertNewerReplacement(entry: OfficialPluginCatalogEntry): Promise<void> {
+  private async assertNewerReplacement(entry: OfficialPluginCatalogEntry): Promise<boolean> {
     const snapshot = await this.options.inventory.store.snapshot({
       pluginId: entry.pluginId,
       packageDigests: [entry.packageDigest],
@@ -484,7 +516,7 @@ export class OfficialPluginPackageInstaller {
     const instance = snapshot.instances.find(
       (candidate) => candidate.pluginId === entry.pluginId && candidate.lifecycleState === 'installed',
     );
-    if (!instance) return;
+    if (!instance) return false;
     const installed = snapshot.packages.find((record) => record.packageDigest === instance.packageDigest);
     const comparison = installed ? compareOfficialPluginVersions(entry.version, installed.version) : undefined;
     if (comparison === undefined || comparison <= 0) {
@@ -493,6 +525,7 @@ export class OfficialPluginPackageInstaller {
         'official catalog release is not newer than the installed package',
       );
     }
+    return true;
   }
 
   private async existingExactInstall(entry: OfficialPluginCatalogEntry) {
