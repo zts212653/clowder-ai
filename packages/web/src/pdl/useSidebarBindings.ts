@@ -26,6 +26,8 @@ export interface SidebarOwner {
 export interface SidebarSource {
   owner: SidebarOwner | null;
   hasOlderThreads?: boolean;
+  olderThreadCount?: number;
+  loadingEarlier?: boolean;
   readState?: 'loading' | 'error' | 'empty' | 'ready' | 'refreshing' | 'stale';
   classification: {
     phase: string;
@@ -40,6 +42,8 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
   const sidebarDemanded = Boolean(needed);
   const projection = useSidebarProjectionStore((s) => s.rows);
   const hasOlderThreads = useSidebarProjectionStore((s) => s.hasOlderThreads);
+  const olderThreadCount = useSidebarProjectionStore((s) => s.olderThreadCount);
+  const loadingEarlier = useSidebarProjectionStore((s) => s.loadingEarlier);
   const readState = useSidebarProjectionStore((s) => {
     if (!s.hasCanonicalSnapshot) {
       if (s.hasDirectorySnapshot) return s.readFailed ? 'stale' : 'refreshing';
@@ -78,7 +82,13 @@ export function useSidebarBindings(data: ChatData, needed: boolean | number = fa
     [projection, data.threadId, data.messages],
   );
   if (source.current.attention !== attention) source.current = { ...source.current, attention };
-  if (source.current.hasOlderThreads !== hasOlderThreads) source.current = { ...source.current, hasOlderThreads };
+  if (
+    source.current.hasOlderThreads !== hasOlderThreads ||
+    source.current.olderThreadCount !== olderThreadCount ||
+    source.current.loadingEarlier !== loadingEarlier
+  ) {
+    source.current = { ...source.current, hasOlderThreads, olderThreadCount, loadingEarlier };
+  }
   if (source.current.readState !== readState) source.current = { ...source.current, readState };
   const publish = () => {
     source.current = { ...source.current, owner: read.current.owner };

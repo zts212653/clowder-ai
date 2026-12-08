@@ -12,7 +12,7 @@ import { fixtureData, fixtureInput, fixtureSidebar, fixtureUi } from './chat-fix
 
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
-async function bootTheme(themeId: 'default' | 'v2') {
+async function bootTheme() {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', {
     url: 'https://pdl.test/',
     runScripts: 'outside-only',
@@ -78,7 +78,7 @@ async function bootTheme(themeId: 'default' | 'v2') {
   const ui = fixtureUi();
   const sidebar = fixtureSidebar(data);
   const staticGet: Record<string, unknown> = {
-    '/api/config/console-themes': { themes: { active: themeId === 'v2' ? 'pkg:v2' : 'sys:1', customs: [] } },
+    '/api/config/console-themes': { themes: { active: 'sys:1', customs: [] } },
     '/api/config/chat-background': { threads: {} },
     '/api/config/chat-background/images': { images: [] },
     '/api/plugin-manager/plugins': { plugins: [] },
@@ -115,11 +115,7 @@ async function bootTheme(themeId: 'default' | 'v2') {
   } as unknown as ChatPort;
 
   await w.clowderChat.start(port, chatModels);
-  if (themeId === 'v2') {
-    await vi.waitFor(() => expect(w.document.documentElement.getAttribute('data-shell')).toBe('v2'), {
-      timeout: 5000,
-    });
-  }
+
   return { w, evalIn, triggerResize, port, data };
 }
 
@@ -129,8 +125,6 @@ describe('generic page: full layout contract across all PDL containers', () => {
     const workbenchCss = readFileSync(path.join(pub, 'library/css/workbench.css'), 'utf8');
     const blocksCss = readFileSync(path.join(pub, 'library/css/blocks.css'), 'utf8');
     const pageCss = readFileSync(path.join(pub, 'library/css/page.css'), 'utf8');
-    const v2Css = readFileSync(path.join(pub, 'themes/v2/components/v2/v2.css'), 'utf8');
-    const v2bCss = readFileSync(path.join(pub, 'themes/v2/components/v2/v2b.css'), 'utf8');
 
     expect(workbenchCss).toContain('.split.wide .panel-body > :not(.vw-page-split, .vw-page-full,');
     expect(workbenchCss).toContain('.pdl-inpanel:has(> .vw-page-full))');
@@ -160,28 +154,12 @@ describe('generic page: full layout contract across all PDL containers', () => {
     expect(blocksCss).toContain(
       '.vw-page-full.page :is(.vw-widget, .frame.tall) { flex: 1 1 0; min-height: 0; height: auto; border-radius: 0; }',
     );
-
-    expect(v2Css).toContain('.v2-shell .split.wide > .v2-workbench { position:absolute; inset:0; border-left:0; }');
-    expect(v2Css).toContain(
-      ':root[data-shell="v2"] .vw-page-full.page .v2-frame { flex:1 1 0; min-height:0; height:auto; width:100%; border-radius:0; }',
-    );
-    expect(v2Css).toContain(':root[data-shell="v2"] .layer-covered { display:block; position:absolute; inset:0; }');
-
-    // Preserve #2170 v2 fill/full/viewport dialog sizing and narrow-screen preview guard
-    expect(v2bCss).toContain(
-      '[data-shell="v2"] .v2-confirm-dialog.v2-dialog-fill, [data-shell="v2"] .v2-confirm-dialog.v2-dialog-full { display:flex; flex-direction:column; width:calc(100vw - 48px);',
-    );
-    expect(v2bCss).toContain('@media (min-width: 1024px)');
-    expect(v2bCss).toContain(
-      '[data-shell="v2"] .v2-confirm-dialog:has(> .v2-dialog-body > .vw-page-full.page) { display:flex; flex-direction:column; padding-bottom:0; }',
-    );
-    expect(v2bCss).not.toMatch(/:has\(> \.v2-dialog-body > \.vw-page-full\.page\)\s*\{[^}]*(?:width|height)\s*:/);
   });
 
-  for (const themeId of ['default', 'v2'] as const) {
+  for (const themeId of ['default'] as const) {
     it(`mounts a page: full view across workbench, main window, cover, float, and dialog (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
-      const frameSel = themeId === 'v2' ? 'iframe.v2-frame' : 'iframe.vw-widget';
+      const { w, evalIn } = await bootTheme();
+      const frameSel = 'iframe.vw-widget';
       evalIn(`
         VM.testFullTab = () => ({});
         PDL_VIEWS['test.wb.full'] = {
@@ -266,8 +244,8 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`unifies page: full head toolbar and back-head into a draggable floating capsule with persisted position (${themeId})`, async () => {
-      const { w, evalIn, triggerResize } = await bootTheme(themeId);
-      const frameSel = themeId === 'v2' ? 'iframe.v2-frame' : 'iframe.vw-widget';
+      const { w, evalIn, triggerResize } = await bootTheme();
+      const frameSel = 'iframe.vw-widget';
       evalIn(`
         VM.testFullFloat = () => ({});
         PDL_VIEWS['test.wb.fullHead'] = {
@@ -400,7 +378,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`stacks multiple visible head toolbars with independent persisted keys and keeps scrollbar clicks unblocked (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       evalIn(`
         VM.testMultiHead = () => ({});
         PDL_VIEWS['test.wb.multiHead'] = {
@@ -485,7 +463,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`hands off an active drag when a conditional head toolbar is replaced by .back-head (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       evalIn(`
         S.testCondHeadVisible = true;
         VM.testCondHead = () => ({ showHead: S.testCondHeadVisible });
@@ -528,7 +506,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`preserves stable per-toolbar persisted positions across conditional removal via clowderChat.update (${themeId})`, async () => {
-      const { w, evalIn, port, data } = await bootTheme(themeId);
+      const { w, evalIn, port, data } = await bootTheme();
       const pushVote = async (active: boolean) => {
         const project = (port.data.project ?? {}) as Record<string, unknown>;
         port.data = {
@@ -612,7 +590,7 @@ describe('generic page: full layout contract across all PDL containers', () => {
       'cover',
       'main and cover',
     ])(`keeps the drag on the foreground .back-head when all toolbars disappear (mounted in %s, ${themeId})`, async (mounts) => {
-      const { w, evalIn, port, data } = await bootTheme(themeId);
+      const { w, evalIn, port, data } = await bootTheme();
       const pushVote = async (active: boolean) => {
         const project = (port.data.project ?? {}) as Record<string, unknown>;
         port.data = {
@@ -697,18 +675,14 @@ describe('generic page: full layout contract across all PDL containers', () => {
     });
 
     it(`ignores untrusted declaration props for data-head-slot and never splices raw attributes into toolbar HTML (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       const html = evalIn(`
         VM.testSlotInject = () => ({});
         PDL_VIEWS['test.wb.slotInject'] = {
           vm: 'testSlotInject',
           page: 'full',
           blocks: [
-            ${
-              themeId === 'v2'
-                ? `{ type: 'component', use: 'v2Toolbar', props: { role: 'head', id: 'compHead', _headSlotAttr: ' data-injected="1" onclick="evil()"', _headSlot: 7, headSlot: 9, items: [{ type: 'button', label: 'Comp', act: 'noop' }] } },`
-                : ''
-            }
+            ${''}
             { type: 'toolbar', variant: 'head', id: 'declHead', _headSlotAttr: ' data-injected="2" onmouseover="evil()"', _headSlot: 5, items: [{ type: 'button', label: 'Decl', act: 'noop' }] },
           ],
         };
@@ -726,17 +700,10 @@ describe('generic page: full layout contract across all PDL containers', () => {
       expect(declEl).not.toBeNull();
       expect(declEl?.hasAttribute('data-injected')).toBe(false);
       expect(declEl?.hasAttribute('data-head-slot')).toBe(false);
-      if (themeId === 'v2') {
-        const compEl = container.querySelector('#compHead');
-        expect(compEl).not.toBeNull();
-        expect(compEl?.hasAttribute('data-injected')).toBe(false);
-        expect(compEl?.hasAttribute('onclick')).toBe(false);
-        expect(compEl?.hasAttribute('data-head-slot')).toBe(false);
-      }
     });
 
     it(`scrolls stacked full-page head toolbars as a group when multiple rows exceed a short container (${themeId})`, async () => {
-      const { w, evalIn } = await bootTheme(themeId);
+      const { w, evalIn } = await bootTheme();
       evalIn(`
         VM.testStackScroll = () => ({});
         PDL_VIEWS['test.wb.stackScroll'] = {

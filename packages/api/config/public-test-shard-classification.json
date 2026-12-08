@@ -16,5 +16,17 @@
         "source": "test/f320-quota-proxy.test.js and test/helpers/quota-proxy-fixture.js: official chatgpt.com URL and CONNECT authority, but a generated test certificate, two loopback servers, synthetic credentials and a DNS stub that blocks direct official network access; no real provider or account is exercised."
       }
     }
+  ],
+  "serialInLane": [
+    {
+      "id": "memory-entity-projection-liveness-disk-io",
+      "match": "^test/memory/entity-projection-liveness\\.test\\.js$",
+      "reason": "Asserts real-disk SQLite WAL writer latency (<100ms) while generating ~185 MiB of WAL and dozens of PASSIVE checkpoints; overlapping sibling worker disk I/O in a concurrent distributable shard stalls fdatasync(wal) past the 100ms contract without indicating a product regression. Retains kernel no-egress isolation while running exclusively inside its distributable lane."
+    },
+    {
+      "id": "memory-index-builder-liveness-disk-io",
+      "match": "^test/memory/index-builder-liveness-contract\\.test\\.js$",
+      "reason": "Asserts real-disk SQLite WAL writer latency (<100ms) during a full 12k-passage rebuild with background PASSIVE checkpoints; overlapping sibling worker disk I/O in a concurrent distributable shard stalls fdatasync(wal) past the 100ms contract. Retains kernel no-egress isolation while running exclusively inside its distributable lane."
+    }
   ]
 }

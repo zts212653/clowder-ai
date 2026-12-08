@@ -1,11 +1,167 @@
 {
-  "nativeSetup": {"title":"Detect available clients","detect":"Detect again","create":"Create selected members","created":"Created","ready":"Available","adjust":"Adjust","createFailed":"Could not create {0} ({1}):","conflict":"A member with this name already exists","dshAuto":"Installed · Configured automatically when added","loginRequired":"Sign-in required","copyLogin":"Copy sign-in command","unsupported":"Unsupported","needsConfig":"Configuration required","partialFailure":"Detection failed","partialFailureCount":"{0} candidates failed detection","readiness":{"missing":"The agent-access plugin is not installed","disabled":"The agent-access plugin is disabled","starting":"The agent-access plugin is starting","failed":"The agent-access plugin failed to load","incompatible":"The agent-access plugin version is incompatible","install":"Install","enable":"Enable","retry":"Retry","repair":"Repair"}},"memberForm":{"fields":{"pluginClient":"Plugin client","choosePluginRuntime": "Choose another plugin", "pluginClientNone":"No plugin client"},"runtime":{"savedModel": "Saved model", "claudeNativeApproval": "Native tool approval", "claudeNativeApprovalHelp": "Native Claude SDK automatically approves tool operations within the runtime permissions, including file edits and command execution. Choose automatic approval and save to confirm.", "claudeNativeApprovalChoose": "Choose an approval mode", "claudeNativeApprovalAuto": "Approve native tools automatically", "claudeReadApproval":"Workspace file access","claudeReadApprovalHelp":"Applies in eligible workspaces when the plugin version supports Read and MCP is off.","claudeReadUnset":"Not set (no automatic reads)","claudeReadAuto":"Allow automatic reads","claudeReadOff":"Disable automatic reads"}},"pluginEntries":{"loading":"Loading plugin entries…","failed":"Could not load plugin entries."},
-  "accounts": {"kimi": {"title":"Kimi Code · OAuth"}, "nativeLogin": {"copy":"Copy login command","command":"Official login command","help":"Run this command in PowerShell on Windows or in a terminal on macOS/Linux. Finish sign-in on the official page. To cancel, press Ctrl+C. To try again, run the same command, then refresh here.","noCommand":"The official CLI or the bundled login launcher is unavailable.","refresh":"Refresh login status"},
-    "sources": {"kind":{"native":"Local default sign-in","managed":"Managed sign-in"},"count":"{0} sign-in sources","unconfirmed":"Identity unconfirmed","use":"Use this sign-in for cats","observed":"Reading time","lastReading":"Last successful reading","identityChanged":"Sign-in identity changed","notPrepared":"Not signed in","unknown":"Sign-in status unknown"},
-    "googleCloud": "Google Cloud (Vertex AI · {0})",
-    "form": {
-      "codexLoginHelp": "Creating the account runs official codex login and opens the browser. Complete authorization yourself; if the browser did not open, use Open login terminal on the account row."
+  "member": {
+    "availability": {
+      "label": {
+        "available": "Available for tasks",
+        "limited": "Runtime restricted",
+        "unknown": "Status unverified"
+      }
     },
+    "title": "Member"
+  },
+  "cbauth": {
+    "reasons": {
+      "expired": "expired · Token expired",
+      "invalid_token": "invalid_token · Token mismatch",
+      "unknown_invocation": "unknown_invocation · Record cleared",
+      "stale_invocation": "stale_invocation · Replaced by a newer invocation",
+      "missing_creds": "missing_creds · Missing credentials"
+    }
+  },
+  "theme": {
+    "calculator": "Theme calculator",
+    "reset": "Reset to default",
+    "inUse": "In use",
+    "tokens": {
+      "rail": "Rail"
+    }
+  },
+  "rules": {
+    "edit": {
+      "text": "{0} does not exist. Fix its path or delete this rule from ⋯.",
+      "title": "Edit {0}",
+      "meta": "Takes effect in the next session after saving",
+      "label": "Rule content"
+    },
+    "previewMeta": {
+      "meta": "{0} lines · Read-only"
+    },
+    "loadError": "Could not read rules.",
+    "l0Title": "L0 system prompt template"
+  },
+  "members": {
+    "avatarCorrection": {
+      "open": "Canonical avatar",
+      "upload": "Upload new version"
+    },
+    "ownerForm": {
+      "placeholder": "Owner display name",
+      "addAlias": "Add alias",
+      "help": "Keep at least one name for cats to @mention you.",
+      "addHandle": "Add @ name"
+    },
+    "routing": {
+      "unavailable": "Unavailable",
+      "quotaTight": "Quota running low"
+    },
+    "menu": {
+      "label": "View in member status",
+      "protectedMember": "Protected members cannot be deleted."
+    },
+    "delete": {
+      "title": "Delete {0} {1}?",
+      "text": "Its configuration will be deleted; conversation history is preserved. This cannot be undone. Disable it if you only want to stop using it temporarily.",
+      "ok": "Delete member"
+    },
+    "defaults": "(default:",
+    "carriers": "Connection type",
+    "add": "Add member"
+  },
+  "settings": {
+    "quotaLeft": "{0}% left",
+    "quotaOut": "Exhausted",
+    "notifications": {
+      "pushSaved": "Push configuration saved; key input cleared."
+    }
+  },
+  "accounts": {
+    "quotaFailure": {
+      "renewal_required": "Renewal required",
+      "signin_required": "Sign in required",
+      "service_unreachable": "Unavailable",
+      "owner_unknown": "Sign-in unverified",
+      "stale": "Last reading"
+    },
+    "detail": {
+      "label": "Cats using this account",
+      "loginIdentity": "Login identity",
+      "endpoint": "Address",
+      "loginDirectory": "Login directory"
+    },
+    "form": {
+      "label": "Account login",
+      "oauth": "Create and start login",
+      "noteName": "Note name",
+      "help": "Optional.",
+      "vendor": "Provider",
+      "codexLoginHelp": "Creating the account runs official codex login and opens the browser. Complete authorization yourself; if the browser did not open, use Open login terminal on the account row.",
+      "accountName": "Account name",
+      "apiKeyOwnership": "API key provider",
+      "apiEndpoint": "API endpoint",
+      "availableModels": "Available models",
+      "addModel": "Add model",
+      "empty": "No models yet",
+      "environmentHelp": "Environment variables injected into the child process at startup. The CAT_CAFE_ prefix is reserved."
+    },
+    "token": {
+      "title": "Claude · Long-lived token",
+      "ok": "Save token",
+      "label": "Account note",
+      "longLivedToken": "Long-lived token",
+      "help": "Run claude setup-token in your own terminal and complete the official login. Paste the token here, never in chat.",
+      "officialDocs": "Official instructions"
+    },
+    "create": {
+      "group": "Sign in with an official tool (OAuth)",
+      "label": "Codex · Sign in to another account",
+      "addClaudeToken": "Claude · Add a long-lived token",
+      "enterApiKey": "Add an API key",
+      "localLoginHelp": "The default local login does not need to be added"
+    },
+    "codex": {
+      "group": "Use as the active Codex account"
+    },
+    "menu": {
+      "group": "This account is managed by the official tool",
+      "label": "Sign out or switch accounts in the original tool",
+      "editNote": "Rename note",
+      "loginAgain": "Sign in again",
+      "updateToken": "Replace token",
+      "deleteUsedRegistration": "Remove registration ({0} cats still use it)"
+    },
+    "switch": {
+      "toast": "“{0}” is already the active account"
+    },
+    "delete": {
+      "toast": "Still used by {0} cats",
+      "title": "Delete {0}",
+      "text": "Removes only this registration; the official account remains.",
+      "ok": "Remove registration"
+    },
+    "add": "Add account",
+    "editNote": "Edit account note",
+    "quota": "Quota",
+    "switchTo": "Switch to this",
+    "switchAway": "Switch",
+    "resolve": "Resolve",
+    "deleteEntry": "Delete this entry",
+    "keep": "Keep for now",
+    "confirmSwitch": "Confirm switch",
+    "sources": {
+      "kind": {
+        "native": "Local default sign-in",
+        "managed": "Managed sign-in"
+      },
+      "count": "{0} sign-in sources",
+      "unconfirmed": "Identity unconfirmed",
+      "use": "Use this sign-in for cats",
+      "observed": "Reading time",
+      "lastReading": "Last successful reading",
+      "identityChanged": "Sign-in identity changed",
+      "notPrepared": "Not signed in",
+      "unknown": "Sign-in status unknown"
+    },
+    "googleCloud": "Google Cloud (Vertex AI · {0})",
     "awaitBrowser": "Waiting for browser authorization. If it did not open, choose Open login terminal.",
     "preparingLogin": "Preparing official login",
     "reviewLogin": "Confirm the identity from this login",
@@ -21,17 +177,843 @@
       "refresh": "Refresh login status",
       "unavailable": "Requires AGY Native and a ready login file"
     },
-    "quotaFailure": {
-      "owner_unknown": "Sign-in unverified",
-      "stale": "Last reading"
-    },
     "quotaItem": "{0} {1}% left",
     "quotaWindow": {
       "five_hour": "5 hours",
       "seven_day": "Week (all models)",
       "fable": "Week (Fable)"
     },
-    "quotaResets": "Resets {0}", "quotaRefreshAll": "Refresh all usage"
+    "quotaResets": "Resets {0}",
+    "quotaRefreshAll": "Refresh all usage",
+    "kimi": {
+      "title": "Kimi Code · OAuth"
+    },
+    "nativeLogin": {
+      "copy": "Copy login command",
+      "command": "Official login command",
+      "help": "Run this command in PowerShell on Windows or in a terminal on macOS/Linux. Finish sign-in on the official page. To cancel, press Ctrl+C. To try again, run the same command, then refresh here.",
+      "noCommand": "The official CLI or the bundled login launcher is unavailable.",
+      "refresh": "Refresh login status"
+    }
+  },
+  "memberForm": {
+    "contextPolicy": {
+      "japanese": "Japanese (ja)",
+      "ctxStrat": "Hand off to a new session",
+      "compressInPlace": "Compress in place",
+      "compressThenHandoff": "Compress, then hand off",
+      "speed": "Inherit Codex settings",
+      "sandbox": "Read-only",
+      "writableWorkspace": "Workspace write (workspace-write)",
+      "fullAccess": "Full access (danger-full-access)",
+      "approval": "Ask for untrusted commands (untrusted)",
+      "approvalOnFailure": "Ask after a failure (on-failure)",
+      "approvalOnRequest": "Ask when needed (on-request)",
+      "approvalNever": "Never ask (never)",
+      "agyPerm": "Approve by workspace",
+      "fullTrust": "Full trust",
+      "englishUs": "English（en-us）",
+      "speedStandard": "Standard",
+      "speedFast": "Fast"
+    },
+    "access": {
+      "text": "This field is required"
+    },
+    "fields": {
+      "strong": "Cloud identity protected",
+      "text": "Managed by the Personal ChatGPT Pro plugin",
+      "value": "ChatGPT Pro cloud",
+      "modelIdentity": "Model identity",
+      "returnTool": "Return tool",
+      "remoteMcpEnabled": "Remote MCP enabled",
+      "manageInPlugin": "Manage in plugin",
+      "client": "Clients",
+      "help": "Changing clients resets the connection method, reasoning effort and provider.",
+      "acpExperimental": "ACP experimental",
+      "account": "Account",
+      "err": "Choose an account",
+      "followCodexAccount": "Follow the active Codex account",
+      "dedicatedAccount": "Assign this account only to this cat",
+      "foot": "Follow the household account",
+      "addOrLoginAccount": "Add or sign in to an account",
+      "providerName": "Provider name",
+      "providerProtocolHelp": "Determines the protocol type.",
+      "nativeChannelHelp": "Turning this off pauses this cat's native channel.",
+      "isolatedProfileId": "Isolated Profile ID",
+      "profileRoot": "Profile root directory",
+      "approvedWorkspaces": "Approved workspaces",
+      "absolutePath": "Absolute path",
+      "launchArguments": "Launch arguments",
+      "argumentSyntaxHelp": "Separate with spaces, for example acp --pure. Quote values containing spaces.",
+      "maxProcesses": "Maximum processes",
+      "idleTimeout": "Idle timeout",
+      "post": "minutes",
+      "collaborationTools": "Collaboration tools",
+      "collaborationHelp": "Messaging, memory search and more. When disabled, this cat can reply but cannot collaborate with other cats.",
+      "noAccounts": "No accounts available",
+      "newOrLoginAccount": "Create or sign in",
+      "memberId": "Member ID",
+      "nickname": "Nickname",
+      "displaySuffix": "Display suffix",
+      "suffixPlaceholder": "Suffix",
+      "roleDescription": "Role",
+      "rolePlaceholder": "Role",
+      "avatarPath": "Avatar path",
+      "identityColor": "Identity color",
+      "identityColorHelp": "Used only for the avatar; automatically adapts to light and dark themes.",
+      "specialties": "Strengths",
+      "specialtiesPlaceholder": "Specialties",
+      "personality": "Personality",
+      "precautions": "Notes",
+      "specialtyTags": "Strength tags",
+      "addSpecialty": "Add specialty tag",
+      "handleHelp": "Use these names to address this member in chat; they must be unique.",
+      "handleRequired": "Add at least one @ name.",
+      "noHandles": "No @ names yet",
+      "language": "Language",
+      "voice": "Voice",
+      "speechRate": "Speed",
+      "referenceAudio": "Reference audio",
+      "referenceUploaded": "Reference audio uploaded",
+      "referenceTranscript": "Reference transcript",
+      "referenceTranscriptPlaceholder": "Reference audio transcript",
+      "voiceInstructions": "Style instruction",
+      "voiceInstructionsPlaceholder": "Tone",
+      "voiceVariation": "Variation",
+      "contextWindow": "Context window",
+      "contextWindowHelp": "Enter a positive integer for the context window; leave empty or use 0 for runtime detection.",
+      "contextFullPolicy": "When context is full",
+      "reminderThreshold": "Warning line",
+      "reminderThresholdHelp": "Remind the cat to wrap up when usage reaches this threshold.",
+      "maxCompressions": "Max compressions",
+      "maxCompressionsHelp": "Switch to a handoff after this many compactions.",
+      "executionStatus": "Run status: ",
+      "pendingSettings": "Draft unconfirmed; takes effect after saving",
+      "savedSettings": "Uses the saved settings",
+      "reasoningEffort": "Reasoning effort",
+      "clientDefault": "Client default",
+      "extraCliArguments": "Extra CLI arguments",
+      "extraCliArgumentsHelp": "Appended at startup; the fields above take precedence over duplicates.",
+      "noExtraArguments": "No extra arguments",
+      "sandbox": "Sandbox",
+      "approvalMode": "Approval policy",
+      "unsavedChanges": "{0} unsaved changes",
+      "enableNative": "Enable Native",
+      "clientOwn": "Use the current {0} configuration",
+      "pluginClient": "Plugin client",
+      "pluginClientNone": "No plugin client",
+      "choosePluginRuntime": "Choose another plugin"
+    },
+    "modelAccess": "Model & connection",
+    "handle": "@ Names",
+    "identity": "Identity",
+    "voiceHelp": "Install and enable the voice service in Voice settings before configuring a member's voice.",
+    "context": "Context",
+    "advanced": "Advanced",
+    "route": "Routing",
+    "routeError": "Could not read routing records.",
+    "routeEmpty": "No routing records for this member yet.",
+    "viewInStatus": "View in member status",
+    "recordId": "Record ID: ",
+    "basis": "Evidence: ",
+    "clientShared": "Shared settings for {0}",
+    "clientSharedTip": "Affects all members using {0}; saved with the member profile",
+    "save": {
+      "saving": "Saving…",
+      "checking": "Checking the previous save…",
+      "continue": "Check and continue saving",
+      "recoveredDraft": "Recovered the previously saved member. Your new draft is preserved; review it and save again.",
+      "changed": "Member configuration changed. Your draft is preserved; please review it.",
+      "unconfirmed": "The previous save is unconfirmed. Your draft is preserved.",
+      "unavailable": "The save service is temporarily unavailable. Your draft is preserved.",
+      "idChanged": "The previous creation is unconfirmed. Check the original member ID first.",
+      "missing": "This member no longer exists. Your draft is preserved."
+    },
+    "runtime": {
+      "source": {
+        "member": "Member settings",
+        "client_report": "Client report",
+        "tool_config": "Local configuration",
+        "account_config": "Connection configuration"
+      },
+      "follow": "Follow tool settings",
+      "inherited": "{0}：{1}",
+      "invalidEffort": "The current model does not support this effort level. Choose another level or follow the tool.",
+      "executionApproval": "ACP execution approval",
+      "auto": "Automatic (default)",
+      "ask_user": "Ask user",
+      "executionApprovalHelp": "When asking the user, client permission requests appear as approval cards in chat. Existing denials, isolation and native permission limits still apply.",
+      "restoreIdentity": "Restore built-in cloud identity",
+      "identitySources": "Identity sources and activation timing",
+      "suppressed": "Disabled content that could override the current identity:",
+      "preferenceRequired": "Choose a model and an available reasoning effort level first.",
+      "identitySource": {
+        "variant": "Current member configuration",
+        "breed": "Breed inheritance",
+        "dossier": "Legacy dossier"
+      },
+      "savedModel": "Saved model",
+      "claudeReadApproval": "Workspace file access",
+      "claudeReadApprovalHelp": "Applies in eligible workspaces when the plugin version supports Read and MCP is off.",
+      "claudeReadUnset": "Not set (no automatic reads)",
+      "claudeReadAuto": "Allow automatic reads",
+      "claudeReadOff": "Disable automatic reads",
+      "claudeNativeApproval": "Native tool approval",
+      "claudeNativeApprovalHelp": "Native Claude SDK automatically approves tool operations within the runtime permissions, including file edits and command execution. Choose automatic approval and save to confirm.",
+      "claudeNativeApprovalChoose": "Choose an approval mode",
+      "claudeNativeApprovalAuto": "Approve native tools automatically"
+    },
+    "catalogRefresh": "Refresh model list",
+    "catalogUnsupported": "This connection method cannot retrieve model lists",
+    "voicePick": {
+      "label": "Voice",
+      "error": "Couldn't read the voice list",
+      "none": "No candidate voices yet; you can fill one in below.",
+      "defaultVoice": "No voice of your own is set; speech uses the default voice."
+    }
+  },
+  "memberNew": {
+    "notifications": {
+      "title": "Start from scratch"
+    },
+    "desc": "Start with a cat from our family: bring their name, personality and colors, then make them your own.",
+    "templatesError": "Couldn't load templates",
+    "fromHome": "Template:",
+    "avatar": "Avatar"
+  },
+  "profiles": {
+    "segment": {
+      "copy": {
+        "text": "{0} lines · {1} characters"
+      }
+    },
+    "compiled": {
+      "title": "Injected content received by {0}",
+      "label": "Timing",
+      "firstMessage": "First message",
+      "laterTurns": "Later turns",
+      "afterHandoff": "After handoff",
+      "position": "Position",
+      "systemPrompt": "System prompt",
+      "userMessage": "User message"
+    },
+    "observation": {
+      "title": "Add an observation for {0} {1}",
+      "placeholder": "Observing",
+      "help": "Written to the profile only after review."
+    }
+  },
+  "env": {
+    "form": {
+      "title": "Edit environment variable",
+      "ok": "Write to .env"
+    },
+    "system": {
+      "count": "{0}"
+    },
+    "envVars": "Environment variables"
+  },
+  "voice": {
+    "options": {
+      "tip": "Installation failed",
+      "installing": "Installing"
+    },
+    "installation": {
+      "kv": "System",
+      "memory": "Memory:",
+      "availableDisk": "Available disk:",
+      "nativeArchitecture": "{0} (native)",
+      "help": "Leave empty to use the available port found by the scan. {0}",
+      "foot": "Available port {0}",
+      "offlineGuide": "Offline installation guide"
+    },
+    "uninstall": {
+      "title": "Uninstall {0}",
+      "text": "Deletes the model and virtual environment (about {0}). Voice input or speech using it will stop working."
+    },
+    "loadError": "Could not read voice service.",
+    "langZh": "Chinese (zh)",
+    "techDetails": "Technical details",
+    "title": "Voice"
+  },
+  "entryLayout": {
+    "slot": {
+      "conversationSidebar": "Conversation sidebar"
+    },
+    "rowSlot": {
+      "quoteInChat": "Reference in chat"
+    },
+    "shell": {
+      "labelWindow": "Window",
+      "labelShell": "Shell",
+      "labelBody": "Body",
+      "sidebar": "Sidebar",
+      "mainWindow": "Main window",
+      "collapseWorkbench": "Collapse workbench"
+    }
+  },
+  "structure": {
+    "whyNoKids": "This container contains built-in content and cannot contain additional containers",
+    "tab": "Structure",
+    "tabColors": "Colors",
+    "surface": {
+      "label": "Surface",
+      "relative": "Relative overlay",
+      "absolute": "Absolute value",
+      "help": "A relative overlay of 0% uses the parent container’s opacity. Higher values add another layer. Absolute values are independent of the parent. These controls affect surfaces; text and controls keep their appearance."
+    },
+    "add": "Add child container",
+    "props": "Properties",
+    "name": "@ Names",
+    "dir": "Direction",
+    "span": "Share",
+    "spanOptions": {
+      "1": "1×",
+      "2": "2×",
+      "3": "3×",
+      "fit": "Fit"
+    },
+    "dirRow": "Horizontal",
+    "dirCol": "Vertical",
+    "hideEmpty": "Hide when empty",
+    "openTo": "Open in",
+    "whyForced": "The parent container sets a shared destination",
+    "openPolicy": "Open policy",
+    "openUnset": "Unspecified (main window)",
+    "force": "Force",
+    "followContainer": "Follow container"
+  },
+  "themeCalc": {
+    "readouts": {
+      "noticeable": "Distinct",
+      "tooClose": "Too close",
+      "largeText": "Large text",
+      "insufficient": "Insufficient"
+    },
+    "controls": {
+      "switchDark": "Switch to dark",
+      "switchLight": "Switch to light"
+    }
+  },
+  "market": {
+    "installed": "Installed",
+    "trustLevel": {
+      "official": "Official",
+      "verified": "Verified"
+    },
+    "detail": {
+      "launchCommand": "Launch command"
+    }
+  },
+  "system": {
+    "loadError": "Could not read system configuration.",
+    "pushDiag": "Push diagnostics",
+    "serverPort": "Service port",
+    "days7": "7 days",
+    "systemDefault": "System default",
+    "owner": "Owner",
+    "pushConfiguration": {
+      "pushService": "Push service",
+      "boundDevices": "Linked devices",
+      "lastDelivery": "Last delivery:",
+      "serviceConfig": "Service configuration",
+      "deliveryTime": "Delivery time",
+      "listLabel": "VAPID push keys",
+      "privateKeyHelp": "Leave empty to keep the current value; saved to .env.",
+      "pushPrivateKey": "Push private key",
+      "contactInfo": "Contact information",
+      "generateKey": "Generate new key",
+      "subscribe": "Subscribe",
+      "unsubscribe": "Unsubscribe",
+      "generated": "Generated · Not saved",
+      "permission": {
+        "granted": "Granted",
+        "default": "Not chosen"
+      },
+      "service": {
+        "true": "Enabled",
+        "false": "Disabled"
+      },
+      "configured": {
+        "true": "Configured"
+      },
+      "delivery": {
+        "ok": "Succeeded",
+        "not_attempted": "Not tested"
+      },
+      "hints": {
+        "push_vapid_key_missing": "Missing VAPID public key",
+        "push_not_configured": "Push service not configured",
+        "push_subscription_missing": "No subscribed devices",
+        "push_last_delivery_failed": "Latest delivery failed"
+      },
+      "permissionLabel": "Notification permission",
+      "sendTest": "Send test notification"
+    },
+    "config": {
+      "milliseconds": "{0}ms"
+    }
+  },
+  "themeBackground": {
+    "image": "Background",
+    "pickImage": "Add background",
+    "none": "No background",
+    "readFailed": "Could not read this image. Choose another.",
+    "unsupportedImage": "The browser cannot display this image. Choose a supported format.",
+    "saveFailed": "Could not save the image locally in the browser. Choose a smaller image.",
+    "opacity": "Opacity",
+    "limit": "Add up to 20 custom images.",
+    "tooLarge": "Each image must be no larger than 20 MB. Choose another.",
+    "preset": {
+      "duskCafe": "Cat cafe · Dusk",
+      "nightCafe": "Cat cafe · Night"
+    }
+  },
+  "capabilities": {
+    "drift": {
+      "details": {
+        "count": "{0} issues",
+        "tip": "Project has custom configuration",
+        "emptyState": "No issues; {0} match their sources.",
+        "allProjects": "all projects",
+        "syncUnavailable": "Cannot sync",
+        "currentProject": "this project"
+      },
+      "sync": {
+        "text": "These MCP servers no longer exist globally and will be removed from the project during sync: {0}.",
+        "title": "Sync will remove {0} MCP servers",
+        "ok": "Remove and sync"
+      },
+      "kind": {
+        "conflict": "Conflict",
+        "stale_mount": "Stale mount",
+        "unregistered": "Unregistered",
+        "mount_missing": "Missing mount",
+        "new_config": "New configuration",
+        "config_residue": "Leftover configuration",
+        "ghost": "Ghost",
+        "global_added": "Added globally",
+        "config_mismatch": "Configuration mismatch",
+        "residual_config": "Residual configuration",
+        "detect_failed": "Check failed"
+      }
+    },
+    "skill": {
+      "mark": "Mount point disabled",
+      "text": "Mount issue",
+      "mountSw": {
+        "true": "Disable {0} mount",
+        "false": "Enable {0} mount"
+      }
+    },
+    "notifications": {
+      "sub": "No configuration found",
+      "unverifiedLocalFile": "{0} · Local file, not verified by the catalog. Confirm the source is trusted before installing.",
+      "provides": "Provides",
+      "push": "Copied from the capability center",
+      "importSummary": "Found {0} · Added {1} · Skipped {2}"
+    },
+    "mcp": {
+      "manageInExtensions": "Manage in extensions"
+    },
+    "fileError": {
+      "label": "Plugin package",
+      "help": ".tar.gz or .tgz"
+    },
+    "issue": {
+      "label": {
+        "xproj": "{0} projects not synced"
+      }
+    },
+    "ov": {
+      "reset": {
+        "project": "Restore inheritance",
+        "default": "Restore built-in"
+      }
+    },
+    "connectionIssue": {
+      "deps": "Missing dependencies · {0} MCP servers",
+      "disconnected": "Not connected"
+    }
+  },
+  "mcp": {
+    "uninstall": {
+      "text": "Uninstall MCP {0}? Its configuration will be removed from all projects and CLI configurations. This cannot be undone.",
+      "title": "Uninstall MCP"
+    },
+    "systemSync": {
+      "title": "Sync from system configuration",
+      "ok": "Start sync"
+    },
+    "scope": "Scope"
+  },
+  "skills": {
+    "mount": {
+      "sw": {
+        "true": "Disable the {0} mount point",
+        "false": "Enable the {0} mount point"
+      }
+    },
+    "mountRules": {
+      "heading": {
+        "global": "Global default mount rules",
+        "project": "Mount rules · {0}"
+      },
+      "hint": {
+        "global": "Default for all projects; individual projects can override it.",
+        "project": "Skill sync directory for this project."
+      }
+    },
+    "mountList": {
+      "text": "Mount points for this skill."
+    },
+    "customName": "Custom path name",
+    "customPath": "Custom path",
+    "clearFilter": "Clear filters"
+  },
+  "mcpForm": {
+    "fields": {
+      "add": "Add argument"
+    }
+  },
+  "pluginPage": {
+    "detail": {
+      "blocked": "{0} is required before enabling. Complete and save the configuration below."
+    },
+    "toggle": {
+      "title": "Enable {0}"
+    },
+    "desc": "A plugin-provided interface. Disabling the plugin in Settings › Extensions removes this entry.",
+    "settings": "Plugin settings"
+  },
+  "pdlDoc": {
+    "sysName": "System theme {0}",
+    "editing": "Edit layout",
+    "copyUnique": "Copy locator (unique)",
+    "copyPlain": "Copy locator (all matching names)",
+    "inUse": "In use",
+    "dup": "Duplicate as new theme",
+    "hiddenNotShown": "Not shown in the current theme",
+    "archivedTitle": "Old layout (based on v{0})",
+    "archivedSub": "This layout could not merge into the current version. Select it to retry.",
+    "archivedFails": "Still cannot apply: the layout is incomplete or contains unknown entries",
+    "sysSub": "Updates with releases",
+    "skipReason": {
+      "missing": "This position is absent from the current theme",
+      "host": "Plugins cannot modify built-in host content",
+      "depth": "Plugin UI exceeds 256 levels and was not loaded",
+      "nodes": "Plugin UI exceeds 65536 nodes and was not loaded"
+    }
+  },
+  "pcf": {
+    "failed": "The operation failed.",
+    "noRows": "No content yet",
+    "checking": "Checking authorization…",
+    "choose": "Please select",
+    "unset": "Not set"
+  },
+  "ext": {
+    "installing": "Installing",
+    "version": "Version",
+    "settings": "Settings ›",
+    "testConn": "Test connection",
+    "discard": "Discard changes",
+    "saveConfig": "Save configuration",
+    "connection": "Connection",
+    "offlineInstall": "Offline installation",
+    "unsaved": "Unsaved configuration",
+    "need": {
+      "config": "Incomplete configuration",
+      "update": "Update available"
+    },
+    "needAct": {
+      "update": "Update"
+    },
+    "address": {
+      "title": "In conversations",
+      "help": "Use @alias to address this plugin in chat. Its avatar appears on messages and recipients. Changes apply immediately without restarting; sent and queued messages still reach it.",
+      "alias": "Aliases",
+      "icon": "Avatar",
+      "iconReset": "Restore plugin icon",
+      "off": "Plugin disabled. @{0} remains reserved for it; enable it to receive messages."
+    }
+  },
+  "skill": {
+    "file": "File",
+    "content": "Text"
+  },
+  "nativeSetup": {
+    "title": "Detect available clients",
+    "detect": "Detect again",
+    "create": "Create selected members",
+    "created": "Created",
+    "ready": "Available",
+    "adjust": "Adjust",
+    "createFailed": "Could not create {0} ({1}):",
+    "conflict": "A member with this name already exists",
+    "dshAuto": "Installed · Configured automatically when added",
+    "loginRequired": "Sign-in required",
+    "copyLogin": "Copy sign-in command",
+    "unsupported": "Unsupported",
+    "needsConfig": "Configuration required",
+    "partialFailure": "Detection failed",
+    "partialFailureCount": "{0} candidates failed detection",
+    "readiness": {
+      "missing": "The agent-access plugin is not installed",
+      "disabled": "The agent-access plugin is disabled",
+      "starting": "The agent-access plugin is starting",
+      "failed": "The agent-access plugin failed to load",
+      "incompatible": "The agent-access plugin version is incompatible",
+      "install": "Install",
+      "enable": "Enable",
+      "retry": "Retry",
+      "repair": "Repair"
+    }
+  },
+  "mcpPreview": {
+    "start": "Start"
+  },
+  "settingsUi": {
+    "mcp": {
+      "probeError": {
+        "auth_required": "Connection error: 401; sign in again",
+        "command_not_found": "Connection error: executable not found",
+        "missing_target": "Enter a command or URL first"
+      },
+      "switch": {
+        "true": "Disable {0}"
+      },
+      "issueLabel": {
+        "xproj": "{1} projects not synced"
+      },
+      "tag": {
+        "builtin": "Built-in",
+        "readonly": "Read only",
+        "default": "Built-in modified",
+        "project": "Configured for this project"
+      },
+      "importText": {
+        "default": "Scan project and user configurations for each CLI and import only new IDs. Existing MCP servers are neither updated nor deleted. Imported entries are written back to each CLI.",
+        "project": "Scan project and user configurations for each CLI and import only new IDs. Existing MCP servers are neither updated nor deleted. Imported entries are written back to each CLI. Project configuration is read from {0}."
+      },
+      "importTitle": {
+        "true": "Synced {0} MCP servers",
+        "false": "No new MCP servers found"
+      },
+      "importResultText": {
+        "true": "Added: {0}. Existing entries are unchanged.",
+        "false": "All MCP servers in system configuration are already listed. Existing entries are not updated."
+      }
+    },
+    "plugin": {
+      "uninstallTitle": "Uninstall {0}",
+      "uninstallEffect": {
+        "caps_entry": "Its skills and MCP servers will also be removed. The “{0}” entry on the left will disappear.",
+        "caps": "Its skills and MCP servers will also be removed.",
+        "entry": "The “{0}” entry on the left will disappear.",
+        "none": "Its settings will be deleted."
+      },
+      "connectorValue": {
+        "true": "Message channels and sender identity",
+        "false": "1 MCP server"
+      }
+    },
+    "member": {
+      "clientName": {
+        "plugin": "{0} · {1}",
+        "legacy": "Antigravity IDE (retired)"
+      },
+      "clientWhy": {
+        "absent": "{0} is not installed",
+        "off": "{0} is disabled"
+      },
+      "accountName": {
+        "builtin": "{0} · Built-in login",
+        "oauth": "{0} · Account login (OAuth)",
+        "token": "{0} · Long-lived token",
+        "key": "{0} · API key"
+      },
+      "modelPh": {
+        "": "Model ID"
+      },
+      "ctxLine": {
+        "compress": "Log line",
+        "hybrid": "Hand-off line"
+      },
+      "ctxHelp": {
+        "compress": "Record key details at this threshold, then compact in place.",
+        "hybrid": "Hand off to a new session at this threshold and archive the old one."
+      },
+      "speedHelp": {
+        "true": "This model does not support Fast."
+      },
+      "last": {
+        "null": "—",
+        "undefined": "—",
+        "": "—"
+      },
+      "routing": {
+        "true": "Last dispatched {0}",
+        "false": "Disabled; will not receive tasks"
+      },
+      "missingLead": "{0} more items required to add:",
+      "hooks": {
+        "unsupported": "Unsupported"
+      }
+    },
+    "system": {
+      "pushLabel": {
+        "vapid": "Push public key",
+        "http": "HTTP",
+        "error": "Error"
+      }
+    },
+    "theme": {
+      "source": {
+        "custom": "Based on v{1}"
+      }
+    },
+    "account": {
+      "defaults": {
+        "loginName": "Codex account {0}",
+        "customVendor": "Custom endpoint"
+      },
+      "dialogTitle": {
+        "true": "Edit account"
+      },
+      "vendor": {
+        "true": "{0} · In use"
+      },
+      "usersTip": {
+        "true": "Used by {0} cats",
+        "false": "Not used by any cats"
+      },
+      "normal": {
+        "ok": "Signed in",
+        "key": "Key entered",
+        "token": "Token saved",
+        "none": "No login detected",
+        "nokey": "No key saved",
+        "cancelled": "Login cancelled",
+        "cliManaged": "CLI-managed sign-in"
+      },
+      "exception": {
+        "none": "No login detected · Used by cats",
+        "nokey": "No key entered · Used by cats",
+        "expired": "Token expired",
+        "login": "The terminal is open. Complete authorization there.",
+        "cancelled": "This login was canceled",
+        "conflict": "Confirm the identity from this login"
+      },
+      "actionsLabel": {
+        "true": "Managed by the official tool. Sign out or switch accounts there.",
+        "false": "Actions"
+      },
+      "quotaLabel": {
+        "true": "Querying…",
+        "false": "Query"
+      },
+      "switchLabel": {
+        "true": "{0} · {1} cats (in use)",
+        "false": "{0} · {1} cats"
+      }
+    },
+    "canon": {
+      "version": {
+        "true": "{0} · Superseded: {1}"
+      }
+    },
+    "env": {
+      "help": {
+        "port": "{0} An integer from 1 to 65535.",
+        "enum": "{0} Allowed values: {1}.",
+        "json": "{0} JSON, usually written automatically by the Appearance page.",
+        "cats": "{0} Comma-separated member IDs, for example opus,sol.",
+        "secret": "{0} Leave empty to keep the current value."
+      },
+      "foot": {
+        "true": "Takes effect immediately after saving",
+        "false": "Restart the relevant services after saving"
+      },
+      "secretPlaceholder": {
+        "true": "Set (leave blank to keep)",
+        "false": "Enter secret"
+      }
+    },
+    "capGroup": {
+      "recommended": "Suggested"
+    },
+    "contribution": {
+      "kind": {
+        "events": "Events"
+      }
+    },
+    "drift": {
+      "itemText": "{0} · {1}",
+      "title": {
+        "false": "All projects · {1}"
+      },
+      "kind": {
+        "skill": "Skill issues",
+        "mcp": "MCP issues"
+      },
+      "ok": {
+        "true": "Sync now",
+        "false": "Sync all"
+      }
+    },
+    "rules": {
+      "segmentMeta": {
+        "true": "Variables: {{catName}}, {{catId}}, {{teammates}} · Takes effect in the next session after saving",
+        "false": "Variables: {{catName}}, {{catId}}, {{teammates}} · Read-only"
+      },
+      "resetAction": {
+        "true": "Restore previous version"
+      }
+    },
+    "voice": {
+      "installTitle": {
+        "true": "Reconfigure {0}",
+        "false": "Install {0}"
+      },
+      "installHelp": {
+        "true": "Changes do not rebuild the virtual environment. Port changes apply at the next start. Changing models downloads the model again without reinstalling dependencies."
+      },
+      "installOk": {
+        "true": "Save changes",
+        "false": "Start installation"
+      },
+      "installFoot": {
+        "false": "Estimated 3–8 minutes"
+      },
+      "modelSub": {
+        "custom": "Custom model"
+      }
+    },
+    "project": {
+      "label": {
+        "true": "{0} · {1}"
+      },
+      "scope": {
+        "true": "Global (default for all projects)"
+      }
+    },
+    "confirm": {
+      "fileOverwrite": {
+        "title": "Overwrite file?",
+        "text": "{0} already exists. Overwrite it?"
+      },
+      "routingPreferenceRetire": "Disable collaboration preference?"
+    }
+  },
+  "modeThumb": {
+    "label": {
+      "system": "Automatic"
+    }
+  },
+  "pluginEntries": {
+    "loading": "Loading plugin entries…",
+    "failed": "Could not load plugin entries."
   },
   "pluginFrameClose": {
     "title": "Close plugin panel",
@@ -42,12 +1024,5 @@
     "discardText": "The plugin has not finished saving. The latest unsaved changes in this window may be lost when it closes.",
     "discard": "Discard and close",
     "wait": "Keep waiting"
-  },
-  "settingsUi": {
-    "account": {
-      "normal": {
-        "cliManaged": "CLI-managed sign-in"
-      }
-    }
   }
 }

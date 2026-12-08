@@ -3,9 +3,9 @@
 // Custom themes are kept in the owner's preferences on the host, so clearing the browser keeps them.
 THEME_DOCS = {
   read: function (options) {
-    // Nothing saved yet: start on 简约经典 (the v2 package), which is how the console looked before themes.
+    // First use selects the bundled default; saved owner choices keep their identity.
     return api.get('/api/config/console-themes', undefined, options).then(function (r) {
-      return r.themes || { active: 'pkg:v2', customs: [] };
+      return r.themes || { active: 'sys:1', customs: [] };
     });
   },
   write: function (themes) {

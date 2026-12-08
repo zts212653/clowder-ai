@@ -509,7 +509,8 @@ function bindSidebar() {
     };
   };
   VM.cafeNavEarlier = function () {
-    return sidebarData().hasOlderThreads;
+    const { hasOlderThreads, olderThreadCount, loadingEarlier } = sidebarData();
+    return hasOlderThreads ? { olderThreadCount, loadingEarlier } : null;
   };
   A.sidebarRetry = function () {
     return chatAction('sidebarRetry');

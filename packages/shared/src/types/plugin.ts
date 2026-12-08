@@ -389,6 +389,8 @@ export interface PluginManagerListItem {
   availableVersion: string | null;
   installedVersion: string | null;
   packageDigest: string | null;
+  /** Console availability from a verified installed package read. */
+  consolePdl?: 'present' | 'none' | 'unknown';
   artifact: PluginManagerArtifactState;
   config: PluginManagerConfigState;
   auth: PluginManagerAuthState;

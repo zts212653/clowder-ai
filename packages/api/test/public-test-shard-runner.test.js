@@ -252,49 +252,6 @@ describe('F308 public-test shard runner', () => {
     assert.equal(report.status, 'succeeded');
   });
 
-  it('runs the entity ledger timing sentinel before starting other files in its distributable lane', async () => {
-    const sentinel = 'test/memory/entity-projection-liveness.test.js';
-    const timingPlan = structuredClone(plan);
-    timingPlan.selectedFiles = [sentinel, ...selectedFiles];
-    timingPlan.selectionHash = publicTestSelectionHash(timingPlan.selectedFiles);
-    timingPlan.distributableShards[0].files.unshift(sentinel);
-    timingPlan.assignments[sentinel] = timingPlan.assignments['test/pure-alpha.test.js'];
-    delete timingPlan.planFingerprint;
-    timingPlan.planFingerprint = createHash('sha256')
-      .update(JSON.stringify(stable(timingPlan)))
-      .digest('hex');
-
-    const events = [];
-    const report = await runPublicTestLane({
-      plan: timingPlan,
-      lane: 'distributable-1',
-      packageRoot: process.cwd(),
-      manifest: { ...manifest, selectedFiles: timingPlan.selectedFiles, selectionHash: timingPlan.selectionHash },
-      isolationProbe: verifiedBoundaryProbe,
-      resolveProvenance,
-      concurrency: 2,
-      executeFile: async ({ file, resourceScope }) => {
-        assert.equal(resourceScope, 'distributable');
-        events.push(['start', file]);
-        await new Promise((resolveTurn) => setImmediate(resolveTurn));
-        events.push(['finish', file]);
-        return { file, status: 'passed' };
-      },
-    });
-
-    assert.equal(report.status, 'succeeded');
-    assert.deepEqual(events, [
-      ['start', sentinel],
-      ['finish', sentinel],
-      ['start', 'test/pure-alpha.test.js'],
-      ['finish', 'test/pure-alpha.test.js'],
-    ]);
-    assert.deepEqual(
-      report.files.map(({ file }) => file),
-      timingPlan.distributableShards[0].files,
-    );
-  });
-
   it('stops dispatching queued files after a hard failure under concurrency', async () => {
     const threeFilePlan = structuredClone(plan);
     threeFilePlan.distributableShards[0].files = [
@@ -343,6 +300,193 @@ describe('F308 public-test shard runner', () => {
     assert.equal(report.status, 'failed');
     assert.equal(report.firstHardFailure.code, 'test_failure');
     assert.equal(report.firstHardFailure.message, 'test/pure-alpha.test.js failed');
+  });
+
+  it('runs serialInLane files exclusively after parallel files drain while preserving deterministic report order', async () => {
+    const fourFiles = [
+      'test/pure-alpha.test.js',
+      'test/liveness-one.test.js',
+      'test/pure-beta.test.js',
+      'test/liveness-two.test.js',
+    ];
+    const fourManifest = {
+      ...manifest,
+      selectedFiles: fourFiles,
+      selectionHash: publicTestSelectionHash(fourFiles),
+    };
+    const mixedPlan = {
+      ...structuredClone(plan),
+      selectedFiles: fourFiles,
+      selectionHash: fourManifest.selectionHash,
+      distributableShards: [
+        { id: 'distributable-1', files: fourFiles, estimatedDurationMs: 20 },
+        { id: 'distributable-2', files: [], estimatedDurationMs: 0 },
+        { id: 'distributable-3', files: [], estimatedDurationMs: 0 },
+        { id: 'distributable-4', files: [], estimatedDurationMs: 0 },
+        { id: 'distributable-5', files: [], estimatedDurationMs: 0 },
+        { id: 'distributable-6', files: [], estimatedDurationMs: 0 },
+      ],
+      assignments: {
+        'test/liveness-one.test.js': {
+          lane: 'distributable-1',
+          ruleId: 'runtime-isolated-default',
+          estimatedDurationMs: 5,
+          isolationEvidence: { kind: 'kernel-no-egress-plus-runtime-guard' },
+          serialInLane: true,
+          serialInLaneRuleId: 'disk-liveness',
+          serialInLaneReason: 'strict disk latency budget',
+        },
+        'test/liveness-two.test.js': {
+          lane: 'distributable-1',
+          ruleId: 'runtime-isolated-default',
+          estimatedDurationMs: 5,
+          isolationEvidence: { kind: 'kernel-no-egress-plus-runtime-guard' },
+          serialInLane: true,
+          serialInLaneRuleId: 'disk-liveness',
+          serialInLaneReason: 'strict disk latency budget',
+        },
+        'test/pure-alpha.test.js': {
+          lane: 'distributable-1',
+          ruleId: 'runtime-isolated-default',
+          estimatedDurationMs: 5,
+          isolationEvidence: { kind: 'kernel-no-egress-plus-runtime-guard' },
+        },
+        'test/pure-beta.test.js': {
+          lane: 'distributable-1',
+          ruleId: 'runtime-isolated-default',
+          estimatedDurationMs: 5,
+          isolationEvidence: { kind: 'kernel-no-egress-plus-runtime-guard' },
+        },
+      },
+    };
+    delete mixedPlan.planFingerprint;
+    mixedPlan.planFingerprint = createHash('sha256')
+      .update(JSON.stringify(stable(mixedPlan)))
+      .digest('hex');
+
+    let inFlight = 0;
+    let peakParallelInFlight = 0;
+    let peakInFlightDuringSerial = 0;
+    const executionOrder = [];
+    const report = await runPublicTestLane({
+      plan: mixedPlan,
+      lane: 'distributable-1',
+      packageRoot: process.cwd(),
+      manifest: fourManifest,
+      isolationProbe: verifiedBoundaryProbe,
+      resolveProvenance,
+      concurrency: 2,
+      executeFile: async ({ file }) => {
+        executionOrder.push(file);
+        inFlight += 1;
+        const isSerial = file.includes('liveness');
+        if (isSerial) peakInFlightDuringSerial = Math.max(peakInFlightDuringSerial, inFlight);
+        else peakParallelInFlight = Math.max(peakParallelInFlight, inFlight);
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+        if (isSerial) peakInFlightDuringSerial = Math.max(peakInFlightDuringSerial, inFlight);
+        inFlight -= 1;
+        return {
+          file,
+          status: 'passed',
+          exitCode: 0,
+          signal: null,
+          durationMs: 20,
+          startedAt: '2026-08-27T00:00:00.000Z',
+          finishedAt: '2026-08-27T00:00:00.020Z',
+          outputHash: 'd'.repeat(64),
+          failureCategory: 'passed',
+        };
+      },
+    });
+
+    assert.equal(report.status, 'succeeded');
+    assert.equal(peakParallelInFlight, 2, 'non-serial files should still run concurrently');
+    assert.equal(peakInFlightDuringSerial, 1, 'serialInLane files must never overlap with any sibling file');
+    assert.deepEqual(executionOrder.slice(2), ['test/liveness-one.test.js', 'test/liveness-two.test.js']);
+    assert.deepEqual(
+      report.files.map((entry) => entry.file),
+      fourFiles,
+    );
+  });
+
+  it('skips serialInLane files after a parallel failure and stops after the first serialInLane failure', async () => {
+    const threeFilePlan = structuredClone(plan);
+    threeFilePlan.distributableShards[0].files = [
+      'test/pure-alpha.test.js',
+      'test/pure-beta.test.js',
+      'test/serial-redis.test.js',
+    ];
+    threeFilePlan.distributableShards[1].files = [];
+    threeFilePlan.distributableShards[2].files = [];
+    threeFilePlan.assignments['test/pure-beta.test.js'].lane = 'distributable-1';
+    threeFilePlan.assignments['test/pure-beta.test.js'].serialInLane = true;
+    threeFilePlan.assignments['test/pure-beta.test.js'].serialInLaneRuleId = 'disk-liveness';
+    threeFilePlan.assignments['test/pure-beta.test.js'].serialInLaneReason = 'strict disk latency budget';
+    threeFilePlan.assignments['test/serial-redis.test.js'].lane = 'distributable-1';
+    threeFilePlan.assignments['test/serial-redis.test.js'].serialInLane = true;
+    threeFilePlan.assignments['test/serial-redis.test.js'].serialInLaneRuleId = 'disk-liveness';
+    threeFilePlan.assignments['test/serial-redis.test.js'].serialInLaneReason = 'strict disk latency budget';
+    const unsigned = { ...threeFilePlan };
+    delete unsigned.planFingerprint;
+    threeFilePlan.planFingerprint = createHash('sha256')
+      .update(JSON.stringify(stable(unsigned)))
+      .digest('hex');
+
+    const startedOnParallelFail = [];
+    const parallelFailReport = await runPublicTestLane({
+      plan: threeFilePlan,
+      lane: 'distributable-1',
+      packageRoot: process.cwd(),
+      manifest,
+      isolationProbe: verifiedBoundaryProbe,
+      resolveProvenance,
+      concurrency: 2,
+      executeFile: async ({ file }) => {
+        startedOnParallelFail.push(file);
+        return {
+          file,
+          status: 'failed',
+          exitCode: 1,
+          signal: null,
+          durationMs: 5,
+          startedAt: '2026-08-27T00:00:00.000Z',
+          finishedAt: '2026-08-27T00:00:00.005Z',
+          outputHash: 'e'.repeat(64),
+          failureCategory: 'test_failure',
+        };
+      },
+    });
+    assert.deepEqual(startedOnParallelFail, ['test/pure-alpha.test.js']);
+    assert.equal(parallelFailReport.status, 'failed');
+
+    const startedOnSerialFail = [];
+    const serialFailReport = await runPublicTestLane({
+      plan: threeFilePlan,
+      lane: 'distributable-1',
+      packageRoot: process.cwd(),
+      manifest,
+      isolationProbe: verifiedBoundaryProbe,
+      resolveProvenance,
+      concurrency: 2,
+      executeFile: async ({ file }) => {
+        startedOnSerialFail.push(file);
+        const failed = file === 'test/pure-beta.test.js';
+        return {
+          file,
+          status: failed ? 'failed' : 'passed',
+          exitCode: failed ? 1 : 0,
+          signal: null,
+          durationMs: 5,
+          startedAt: '2026-08-27T00:00:00.000Z',
+          finishedAt: '2026-08-27T00:00:00.005Z',
+          outputHash: 'f'.repeat(64),
+          failureCategory: failed ? 'test_failure' : 'passed',
+        };
+      },
+    });
+    assert.deepEqual(startedOnSerialFail, ['test/pure-alpha.test.js', 'test/pure-beta.test.js']);
+    assert.equal(serialFailReport.status, 'failed');
+    assert.equal(serialFailReport.firstHardFailure.message, 'test/pure-beta.test.js failed');
   });
 
   it('rejects concurrency above 1 on the shared-resource lane', async () => {

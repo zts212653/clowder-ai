@@ -1183,6 +1183,7 @@ export function createPluginManagerRuntimeComposition(
   const manager = new PluginManagerService({
     addressedTargets,
     consoleFiles: (pluginId, stage) => assets.readConsole(pluginId, stage),
+    consolePdl: (digest) => assets.readConsolePdl(digest),
     delivery: options.runtime.supervisor,
     ...(options.pluginOperationChanged ? { operationChanged: options.pluginOperationChanged } : {}),
     catalog,

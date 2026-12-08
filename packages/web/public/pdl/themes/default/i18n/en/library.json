@@ -1,49 +1,184 @@
 {
- "sidebarHistory": {
-  "markAllRead": "Mark all as read",
-  "earlier": "Show earlier conversations",
-  "failed": "Could not load conversations.",
-  "empty": "No conversations yet.",
-  "refreshing": "Updating conversations…",
-  "stale": "Could not refresh conversations. Showing the last results."
- },
- "fold": {
-  "viewMore": "View more",
-  "moreHtml": "{0} more"
- },
- "threadRow": {
-  "groupAttention": "{0} to see",
-  "meta": {
-   "finalizing": "{0} is finalizing",
-   "pending": "Needs decision",
-   "repliedGeneric": "Replied"
+  "format": {
+    "duration": {
+      "seconds": "{0}s"
+    },
+    "today": "Today"
+  },
+  "inbox": {
+    "historyMenu": {
+      "label": "Ignored · {0}",
+      "ignoreTimeSpan": "Ignore all messages mentioning you in this time range"
+    },
+    "tabs": {
+      "recover": "Restore",
+      "count": "{0} items in this scope",
+      "returnToPending": "Return to to-do",
+      "handled": "Processed",
+      "pending": "Pending approvals",
+      "approvalHistory": "Approval history",
+      "acceptLabel": "Approve {0} items",
+      "origin": "Original trigger",
+      "viewNamed": "View {0}",
+      "approvalCard": "Approval card"
+    },
+    "error": {
+      "partial": "Some sources are temporarily unavailable"
+    },
+    "submitAnswer": "Submit answer",
+    "viewSchedule": "View schedule",
+    "title": "To-do",
+    "decide": "To decide",
+    "review": "To review",
+    "decideEmpty": "Nothing is waiting for your decision.",
+    "mentionEmpty": "No messages mentioned {0} in this time range.",
+    "other": "Other pending work",
+    "ignored": "Ignored",
+    "ignoredHelp": "Ignored items stop notifying you and do not count toward the badge. Cats may still mention them in chat. Restoring returns them to their original list.",
+    "ignoredEmpty": "No ignored items yet",
+    "handledMentions": "Handled mentions",
+    "handledEmpty": "No handled mentions.",
+    "approvals": "Approval records",
+    "approvalsEmpty": "No approvals awaiting your action.",
+    "batchReject": "Reject selected",
+    "allTypes": "All types",
+    "writePerm": "Write permission",
+    "newThread": "New conversation",
+    "runCommand": "Run command",
+    "noMatch": "No matching records.",
+    "span": {
+      "week": "Past seven days"
+    }
+  },
+  "composer": {
+    "actions": {
+      "silentMinutes": "No activity for {0} min"
+    },
+    "sendMode": {
+      "queue": "Queue"
+    },
+    "stopping": "Stopping",
+    "cancelQuote": "Cancel reference",
+    "pin": "Pinned",
+    "forward": "Forward"
+  },
+  "queue": {
+    "preparing": "Preparing to send",
+    "handoff": {
+      "waiting": "Checking for the previous execution to exit · {0} still owns the task",
+      "active": "Previous execution still running · Auto-check paused · {0} still owns the task",
+      "blocked": "Exit unconfirmed · Auto-check paused · {0} still owns the task",
+      "check": "Check whether the previous execution exited",
+      "withdraw": "Withdraw handoff and keep the task and message"
+    },
+    "send": {
+      "title": "Send this now?",
+      "steerReply": "Steer current reply",
+      "sub": "Join the reply {0} is writing",
+      "interruptAndSend": "Interrupt and send",
+      "interruptHelp": "Stop this turn and start a new one immediately",
+      "ok": "Send"
+    },
+    "targets": {
+      "title": "Change recipients"
+    }
+  },
+  "delivery": {
+    "delivered": "Delivered",
+    "unknown": "Delivery result unknown",
+    "received": "Received",
+    "read": "Read",
+    "recovery": {
+      "openSettings": "Open settings",
+      "pluginDisabled": "The current client plugin {0} is disabled. Enable it in plugin settings, then send a new message.",
+      "pluginCheck": "Check that the current client plugin {0} is ready in plugin settings, then send a new message.",
+      "agy_profile_busy": "AGY could not start because a native conversation or preparation held this profile. After that work finishes, send a new message.",
+      "scoped_account_required": "This scoped Kimi request requires a dedicated API key account. Select that account in member settings, then send a new message.",
+      "repeat": "Send again",
+      "jump": "Jump to reply",
+      "noReply": "No reply yet",
+      "repeated": "Sent again",
+      "unavailable": "Unavailable"
+    }
+  },
+  "sidebarHistory": {
+    "earlier": "Expand earlier conversations",
+    "collapsed": "{0} earlier conversations are hidden",
+    "expandAll": "Expand all history",
+    "loading": "Loading…",
+    "markAllRead": "Mark all as read",
+    "failed": "Could not load conversations.",
+    "empty": "No conversations yet.",
+    "refreshing": "Updating conversations…",
+    "stale": "Could not refresh conversations. Showing the last results."
+  },
+  "frame": {
+    "rail": "Global",
+    "focusSuffix": "· Focus",
+    "exitFocus": "Exit focus",
+    "exitWide": "Exit full window",
+    "chooseSplit": "Choose tabs to show side by side",
+    "workbench": "Workbench",
+    "loadError": "Temporarily unavailable",
+    "reload": "Read again",
+    "pinRail": "Pin to rail",
+    "unpinRail": "Unpin from the rail",
+    "pinNamed": "Pin {0}",
+    "unpinNamed": "Unpin {0}",
+    "closeNamed": "Close {0}",
+    "backTo": "Back to {0}",
+    "menuStripe": "Workbench menu",
+    "speak": "Read aloud",
+    "stopRecording": "Stop recording",
+    "toolTodo": "This tool is not available yet."
+  },
+  "list": {
+    "noDesc": "No description"
+  },
+  "reply": {
+    "jump": "Jump to original"
+  },
+  "threadRow": {
+    "name": "Conversation name",
+    "section": {
+      "pinned": "Pinned",
+      "favorites": "Starred"
+    },
+    "groupAttention": "{0} to see",
+    "meta": {
+      "finalizing": "{0} is finalizing",
+      "pending": "Needs decision",
+      "repliedGeneric": "Replied"
+    }
+  },
+  "chip": {
+    "empty": "None yet"
+  },
+  "kv": {
+    "value": "Value",
+    "hide": "Hide value",
+    "show": "Show value"
+  },
+  "control": {
+    "color": "Color",
+    "upload": "Upload",
+    "avatarUploaded": "Avatar uploaded",
+    "envToggle": "Advanced settings (optional)",
+    "reveal": "Reveal in Finder",
+    "enable": "Enable"
+  },
+  "notice": {
+    "dismiss": "Dismiss this item"
+  },
+  "player": {
+    "pause": "Paused",
+    "play": "Play"
+  },
+  "mediaMarks": {
+    "located": "Located"
+  },
+  "fold": {
+    "viewMore": "View more",
+    "moreHtml": "{0} more"
   }
- },
- "queue": {
-   "preparing": "Preparing to send",
-   "handoff": {
-     "waiting": "Checking for the previous execution to exit · {0} still owns the task",
-     "active": "Previous execution still running · Auto-check paused · {0} still owns the task",
-     "blocked": "Exit unconfirmed · Auto-check paused · {0} still owns the task",
-     "check": "Check whether the previous execution exited",
-     "withdraw": "Withdraw handoff and keep the task and message"
-   },
-  "targets": {
-   "title": "Change recipients"
-  }
- },
- "delivery": {
-  "recovery": {
-   "openSettings": "Open settings",
-   "pluginDisabled": "The current client plugin {0} is disabled. Enable it in plugin settings, then send a new message.",
-   "pluginCheck": "Check that the current client plugin {0} is ready in plugin settings, then send a new message.",
-   "agy_profile_busy": "AGY could not start because a native conversation or preparation held this profile. After that work finishes, send a new message.",
-   "scoped_account_required": "This scoped Kimi request requires a dedicated API key account. Select that account in member settings, then send a new message.",
-   "repeat": "Send again",
-   "jump": "Jump to reply",
-   "noReply": "No reply yet",
-   "repeated": "Sent again",
-   "unavailable": "Unavailable"
-  }
- }
 }
