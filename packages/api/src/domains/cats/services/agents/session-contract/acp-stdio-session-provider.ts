@@ -375,6 +375,8 @@ export function createAcpStdioSessionProvider({
             lastPromptSession = undefined;
             await delay(backoff, undefined, { signal: active });
           } finally {
+            // Cancel abandoned prompts before the wire drops its active request.
+            abort();
             inPrompt = false;
             await stream.return('cancelled');
           }
