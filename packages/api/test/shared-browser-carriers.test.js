@@ -16,7 +16,6 @@ import {
 } from '../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import { codexNativeMcpThreadConfig } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
 import { resolveKimiMcpSurface } from '../dist/domains/cats/services/agents/providers/kimi-mcp-surface.js';
-import { buildOpenCodeMcpSync } from '../dist/domains/cats/services/agents/providers/opencode-mcp-injection.js';
 import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 
 const PLAYWRIGHT = {
@@ -167,7 +166,7 @@ test(
 );
 
 test('carriers that stay on stdio get the pinned isolated fallback, never npx or the shared profile', async (t) => {
-  const { host, project, shared, mcpServerPath } = fixture(t);
+  const { project, shared, mcpServerPath } = fixture(t);
   const scoped = await resolveProviderMcpConfig({
     workingDirectory: project,
     mcpServerPath,
@@ -175,7 +174,4 @@ test('carriers that stay on stdio get the pinned isolated fallback, never npx or
   });
   assert.deepEqual(scoped.playwright.args, sharedBrowserStdioServer().args);
   assert.ok(scoped.playwright.args.includes('--isolated'));
-  const openCode = buildOpenCodeMcpSync(mcpServerPath, 'opus55', host, project);
-  assert.ok(openCode.playwright.command.includes('--isolated'), 'opencode falls back to isolated');
-  assert.ok(!openCode.playwright.command.some((part) => String(part).includes('@latest')));
 });

@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { RuntimeInteractionPort } from '../../../runtime-interaction/ports/RuntimeInteractionPort.js';
 import type { AuditContext } from '../../../cats/services/types.js';
+import type { RuntimeInteractionPort } from '../../../runtime-interaction/ports/RuntimeInteractionPort.js';
 
 const decisions = [
   { id: 'allow_once', label: '允许本次执行', outcome: 'accept' },
@@ -131,9 +131,10 @@ export async function startAgentApprovalBridge(input: {
         },
         { signal },
       );
-      const decision = response.kind === 'decision' && !signal.aborted
-        ? available.find(({ id }) => id === response.decisionId)
-        : undefined;
+      const decision =
+        response.kind === 'decision' && !signal.aborted
+          ? available.find(({ id }) => id === response.decisionId)
+          : undefined;
       const approved = decision?.outcome === 'accept';
       reply(200, {
         approved,

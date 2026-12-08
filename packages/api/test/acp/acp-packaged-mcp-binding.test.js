@@ -15,8 +15,6 @@ import {
 import { resolveBuiltinCatCafeServer } from '../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import { materializeSessionMcpServers } from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import { captureCodexMcpInput } from '../../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
-import { buildOpenCodeMcpSync } from '../../dist/domains/cats/services/agents/providers/opencode-mcp-injection.js';
-import { withOpenCodeSecretGuard } from '../../dist/domains/cats/services/agents/providers/opencode-secret-config.js';
 import { resolveProviderMcpConfig } from '../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 
 test('packaged first-party entrypoints retain callback binding across two ACP sessions and a resume', async (t) => {
@@ -124,7 +122,7 @@ test('packaged first-party entrypoints retain callback binding across two ACP se
   }
 });
 
-for (const provider of ['native', 'codex', 'opencode']) {
+for (const provider of ['native', 'codex']) {
   test(`${provider} resolves trusted packaged MCP from the same package as the callback binder`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'packaged MCP provider '));
     const copy = join(root, 'packages/mcp-server/dist');
@@ -158,16 +156,6 @@ for (const provider of ['native', 'codex', 'opencode']) {
       else process.env.CAT_CAFE_RUNTIME_ROOT = previous;
       rmSync(root, { recursive: true, force: true });
     });
-    if (provider === 'opencode') {
-      const mcp = buildOpenCodeMcpSync(join(copy, 'index.js'), 'codex', root, root);
-      const config = withOpenCodeSecretGuard({ mcp }, { CAT_CAFE_INVOCATION_ID: 'opencode-A' });
-      assert.equal(
-        config.mcp['cat-cafe-collab'].environment?.CAT_CAFE_INVOCATION_ID,
-        'opencode-A',
-        'the OpenCode launch must bind callbacks to the API-imported package',
-      );
-      return;
-    }
     if (provider === 'codex') {
       const plan = await captureCodexMcpInput('codex', root);
       const server = plan.servers.find((entry) => entry.name === 'cat-cafe-collab');

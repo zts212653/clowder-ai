@@ -1,6 +1,5 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterNativeRuntime, AgentAdapterOperation } from '@clowder-ai/agent-contract';
-import { freezeAcpInvocationOptions } from '../agent-adapter/frozen-acp-invocation-options.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
@@ -11,7 +10,7 @@ import type { HostSessionImplementation } from '../../../cats/services/agents/se
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
-import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
+import { freezeAcpInvocationOptions } from '../agent-adapter/frozen-acp-invocation-options.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import {
@@ -23,7 +22,6 @@ import { usesKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiNativeControl } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
-import { grantOpenCodeNativeControl } from './agent-adapter-opencode-acp-grant.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 
 type GrantRequest = Parameters<AgentAdapterRuntimeGrant>[0];
@@ -186,7 +184,6 @@ export function createUnifiedSessionGrant({
       catId: string,
       lifetime: AbortSignal,
       invoke: AgentAdapterSessionInvocation,
-      invokeControl: Parameters<ResolveAgentAdapterV2Transport>[2],
     ): HostSessionImplementation {
       const provider = createAgentAdapterSessionProvider(invoke, lifetime, {
         ...options,
@@ -211,17 +208,11 @@ export function createUnifiedSessionGrant({
         supportsToolExecutionPolicy,
       } = options;
       const member = catRegistry.tryGet(catId)?.config;
-      const nativeControl =
-        member?.carrier === 'acp'
-          ? client.command === 'kimi'
-            ? grantKimiNativeControl(catId, lifetime)
-            : client.command === 'opencode'
-              ? grantOpenCodeNativeControl(catId, instance.pluginInstanceId, lifetime, invokeControl)
-              : undefined
-          : undefined;
       return {
         ...provider,
-        ...(nativeControl ? { nativeControl } : {}),
+        ...(member?.carrier === 'acp' && client.command === 'kimi'
+          ? { nativeControl: grantKimiNativeControl(catId, lifetime) }
+          : {}),
         get contextIdentity() {
           return lifetime.aborted ? undefined : contextIdentity;
         },

@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { withOpenCodeSecretGuard } from '@cat-cafe/mcp-server/dist/secret-opencode-config.js';
 // Exercise the production supervisor without propagating test-only loaders into the isolated client cwd.
 import { AcpClient } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { protectNativeProviderResult } from '../src/domains/cats/services/agents/invocation/secret-provider-result.js';
@@ -13,7 +14,6 @@ import {
   transformAcpEvent,
 } from '../src/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
 import { ensureKimiSecretHooks } from '../src/domains/cats/services/agents/providers/kimi-secret-hooks.js';
-import { withOpenCodeSecretGuard } from '../src/domains/cats/services/agents/providers/opencode-secret-config.js';
 import { startNativeProbeApi } from './helpers/secret-native-api.js';
 
 for (const provider of ['opencode', 'kimi'] as const)

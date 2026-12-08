@@ -7,9 +7,13 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
 import { inspectOpenCodeLocalSession } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
-import { createUnixProviderHostScope } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
-import { resolveOpenCodeExecutable } from '../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
+import {
+  createUnixProviderHostScope,
+  probeCliVersion,
+} from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { sourceSemver } from '../dist/domains/plugin/manager/local-directory-semver.js';
 import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { resolveWindowsSpawnPlan } from '../dist/utils/cli-spawn-win.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
@@ -19,8 +23,20 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   const catId = 'opencode-import-fixture';
   const model = 'localproof/fixture';
   const command = resolveCliCommand('opencode');
-  const executable = await resolveOpenCodeExecutable(command, t.signal);
-  assert.ok(executable, 'An installed compatible OpenCode executable is required');
+  assert.ok(command, 'An installed compatible OpenCode executable is required');
+  const plan = process.platform === 'win32' ? resolveWindowsSpawnPlan(command, []) : { command, shell: false };
+  assert.equal(plan.shell, false);
+  const path = await realpath(plan.command);
+  const version = await probeCliVersion(
+    path,
+    t.signal,
+    (banner) => /^opencode v(\d+\.\d+\.\d+)\s*$/im.exec(banner)?.[1],
+    {
+      isolatedEnv: true,
+    },
+  );
+  assert.ok(version && sourceSemver.satisfies(version, '>=2.4.3'), 'Run JSON requires OpenCode 2.4.3 or later');
+  const executable = { path, version };
   catRegistry.register(catId, {
     id: catId,
     clientId: 'opencode',

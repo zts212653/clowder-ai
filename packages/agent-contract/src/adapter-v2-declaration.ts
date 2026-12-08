@@ -210,9 +210,11 @@ const adapterEntry = z
     localSessionHistory: localSessionHistory.optional(),
     profileScope: z.enum(['session', 'member']).optional(),
     sessionLifetime: z.literal('turn').optional(),
-    nativeControls: z.strictObject({
-      source: z.enum(['codex_app_server', 'claude_sdk', 'opencode_acp', 'kimi_acp', 'agy_cli']),
-    }).optional(),
+    nativeControls: z
+      .strictObject({
+        source: z.enum(['codex_app_server', 'claude_sdk', 'opencode_acp', 'kimi_acp', 'agy_cli']),
+      })
+      .optional(),
     legacyProfile: legacyProfile.optional(),
     legacyAccountProfiles: legacyAccountProfiles.optional(),
     nativeFileResources: z
@@ -270,9 +272,13 @@ const adapterEntry = z
   )
   .refine(
     ({ launchPlan, nativeControls, operations }) =>
-      !launchPlan?.some(({ action, executable }) =>
-        (action === 'fork' || action === 'compact') &&
-        (!nativeControls || !operations.includes(action) || executable.source !== 'packageNode' || !executable.nativeInput),
+      !launchPlan?.some(
+        ({ action, executable }) =>
+          (action === 'fork' || action === 'compact') &&
+          (!nativeControls ||
+            !operations.includes(action) ||
+            executable.source !== 'packageNode' ||
+            !executable.nativeInput),
       ),
     'Native controls require an admitted package helper and a declared operation',
   )

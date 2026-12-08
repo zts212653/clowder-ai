@@ -11,7 +11,6 @@ import {
   materializeSessionMcpServers,
 } from '../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import { resolveKimiMcpSurface } from '../dist/domains/cats/services/agents/providers/kimi-mcp-surface.js';
-import { buildOpenCodeMcpSync } from '../dist/domains/cats/services/agents/providers/opencode-mcp-injection.js';
 import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { probeMcpCapability } from '../dist/routes/mcp-probe.js';
 import { resolveEnvReferences } from '../dist/utils/env-references.js';
@@ -165,10 +164,6 @@ test('client config adapters expand env references before ACP session callback m
   assert.equal(kimiContract.launchEnv.CUSTOM, 'prefix:current-value');
   assert.equal(kimiContract.upstream.command, entry.mcpServer.command);
   assert.deepEqual(kimiContract.upstream.args, entry.mcpServer.args);
-  const openCode = buildOpenCodeMcpSync(mcpServerPath, 'codex', host, project);
-  // This builder returns the upstream descriptor; the runtime config writer decorates it later.
-  assert.equal(openCode.fixture.environment.CUSTOM, 'prefix:current-value');
-  assert.deepEqual(openCode.fixture.command, [entry.mcpServer.command, ...entry.mcpServer.args]);
   const config = readInvocationMcpConfig(host, project).config;
   const acp = await resolveAcpMcpServers(host, ['fixture'], undefined, {
     capabilitiesConfig: config,

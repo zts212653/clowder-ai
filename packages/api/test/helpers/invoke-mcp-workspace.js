@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { namedAlphaEnvironment } from '../../../../scripts/lib/alpha-coordinates.mjs';
 import { resolveClaudeMcpConfig } from '../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
 import { buildCodexMcpLaunch } from '../../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
-import { writeOpenCodeRuntimeConfig } from '../../dist/domains/cats/services/agents/providers/opencode-config-writer.js';
 import { upstreamMcpServersFromArgs } from './direct-mcp-contract.js';
 
 export const memberIds = ['codex', 'opus', 'kimi', 'glm52'];
@@ -104,25 +103,4 @@ export const providers = {
         callbackEnv: { ...callbackFixture, CAT_CAFE_CAT_ID: 'opus' },
       })
     ).servers,
-  opencode: async (f, workingDirectory) => {
-    const path = await writeOpenCodeRuntimeConfig(
-      f.runtime,
-      'glm52',
-      'fixture',
-      {
-        providerName: 'fixture',
-        models: ['fixture'],
-        mcpServerPath: f.mcpServerPath,
-        catId: 'glm52',
-        allowedWorkspaceDirs: f.main,
-      },
-      workingDirectory,
-    );
-    const config = JSON.parse(readFileSync(path, 'utf8')).mcp ?? {};
-    return Object.fromEntries(
-      Object.entries(config)
-        .filter(([, v]) => v.enabled !== false)
-        .map(([name, v]) => [name, { ...v, command: v.command[0], args: v.command.slice(1), env: v.environment }]),
-    );
-  },
 };

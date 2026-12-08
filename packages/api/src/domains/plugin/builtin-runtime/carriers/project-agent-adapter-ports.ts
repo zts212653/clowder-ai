@@ -53,7 +53,8 @@ export function projectAgentAdapterPorts(
       return {
         openProcess: (input, requested) => open(input, scopedSignal(requested)),
         ...(publish && {
-          publishCompaction: (event, requested) => publish(agentAdapterCompactionSchema.parse(event), scopedSignal(requested)),
+          publishCompaction: (event, requested) =>
+            publish(agentAdapterCompactionSchema.parse(event), scopedSignal(requested)),
         }),
       };
     }

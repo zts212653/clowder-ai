@@ -136,13 +136,6 @@ test('an invalid declared workspace cannot silently fall back to runtime capabil
   await assert.rejects(resolveInvokeCapabilityRoot(f.runtime), /persistent global capabilities root/);
 });
 
-test('OpenCode creates no invocation directory when capability resolution is refused', async (t) => {
-  const f = fixture(t);
-  rmSync(capabilityFile(f.main));
-  await assert.rejects(() => providers.opencode(f), /capabilit/i);
-  assert.equal(existsSync(join(f.runtime, '.cat-cafe/oc-config-glm52-fixture')), false);
-});
-
 test('Claude foreign stdio clears inherited Host credentials and preserves explicit user environment', async (t) => {
   const f = fixture(t);
   putConfig(f.main, [

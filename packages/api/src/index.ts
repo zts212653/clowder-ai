@@ -8034,6 +8034,9 @@ async function initializeApi(
     resolveSessionSealLiveness: (threadId, ownerUserId) =>
       activeExecutionService.resolveWorkingPresence(threadId, ownerUserId),
   });
+  const isNativeSessionBusy = (threadId: string, catId: string, userId: string) =>
+    (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
+    queueProcessor.hasPendingForCat(threadId, userId, catId);
   const { nativeSessionControlRoutes } = await import('./routes/native-session-control-routes.js');
   await app.register(nativeSessionControlRoutes, {
     readOpeningCapsule: profileMemory.readOpeningCapsule,
@@ -8043,9 +8046,7 @@ async function initializeApi(
     agentRegistry,
     contextEpochOwner,
     deliveryCursorStore,
-    isSessionBusy: (threadId, catId, userId) =>
-      (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
-      queueProcessor.hasPendingForCat(threadId, userId, catId),
+    isSessionBusy: isNativeSessionBusy,
   });
   const { nativeThreadGoalRoutes } = await import('./routes/native-thread-goal-routes.js');
   await app.register(nativeThreadGoalRoutes, {
@@ -8053,9 +8054,7 @@ async function initializeApi(
     threadStore,
     messageStore,
     agentRegistry,
-    isSessionBusy: (threadId, catId, userId) =>
-      (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
-      queueProcessor.hasPendingForCat(threadId, userId, catId),
+    isSessionBusy: isNativeSessionBusy,
     publishMessage: (threadId, stored) =>
       socketManager?.broadcastToRoom(`thread:${threadId}`, 'connector_message', {
         threadId,
@@ -8076,9 +8075,7 @@ async function initializeApi(
     threadStore,
     messageStore,
     agentRegistry,
-    isSessionBusy: (threadId, catId, userId) =>
-      (invocationTracker.has(threadId, catId) && invocationTracker.getUserId(threadId, catId) === userId) ||
-      queueProcessor.hasPendingForCat(threadId, userId, catId),
+    isSessionBusy: isNativeSessionBusy,
     publishMessage: (threadId, stored) =>
       socketManager?.broadcastToRoom(`thread:${threadId}`, 'connector_message', {
         threadId,
@@ -8098,6 +8095,7 @@ async function initializeApi(
     sessionChainStore,
     threadStore,
     agentRegistry,
+    isSessionBusy: isNativeSessionBusy,
   });
   const [{ nativeRealtimeCompanionRoutes }, { createRealtimeCompanionAudioSource }] = await Promise.all([
     import('./routes/native-realtime-companion-routes.js'),

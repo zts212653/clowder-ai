@@ -509,7 +509,12 @@ export function createAgentAdapterV2Access(
               } else if (plannedTransport && nativeSession) {
                 historyTransport = {
                   transport: (method, input, signal) =>
-                    invokeModule(method, input, signal, nativeSession.grant(lifetime, method, { catId, localSession: historyScope })),
+                    invokeModule(
+                      method,
+                      input,
+                      signal,
+                      nativeSession.grant(lifetime, method, { catId, localSession: historyScope }),
+                    ),
                 };
               }
               return invoke(ref, action, params, {
@@ -561,14 +566,6 @@ export function createAgentAdapterV2Access(
                           : ports,
                       );
                     },
-                  }),
-                }),
-              (action, params, signal, ports) =>
-                invoke(ref, action, params, {
-                  signal,
-                  lifetime,
-                  transportFor: () => ({
-                    transport: (method, input, actionSignal) => invokeModule(method, input, actionSignal, ports),
                   }),
                 }),
             ) ?? {
@@ -716,14 +713,17 @@ export function createAgentAdapterV2Access(
                       source: entry.nativeControls.source,
                       plans: memberPlans,
                       lifetime,
-                      invoke: (action, params, hostContext, signal) => invoke(ref, action, params, {
-                        signal,
-                        lifetime,
-                        transportFor: () => sessionTransport,
-                        hostContext,
-                      }),
+                      invoke: (action, params, hostContext, signal) =>
+                        invoke(ref, action, params, {
+                          signal,
+                          lifetime,
+                          transportFor: () => sessionTransport,
+                          hostContext,
+                        }),
                     })
-                  : undefined) ?? provider.nativeControl ?? transport.nativeControlFor?.(catId),
+                  : undefined) ??
+                  provider.nativeControl ??
+                  transport.nativeControlFor?.(catId),
               ),
               ...(entry.operations.includes('listLocalSessions')
                 ? {

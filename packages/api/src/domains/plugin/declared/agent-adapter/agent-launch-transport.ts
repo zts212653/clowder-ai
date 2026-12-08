@@ -23,7 +23,10 @@ import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
 import { windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
-import { currentAcpMcpServers, materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
+import {
+  currentAcpMcpServers,
+  materializeSessionMcpServers,
+} from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {
   materializeProviderMcpConfig,
   resolveProviderMcpConfig,
@@ -176,7 +179,8 @@ export function createAgentLaunchTransport({
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
     const configured = scopedPlans[0]?.executable;
-    const configuredProfile = configured?.source === 'packageNode' ? configured.nativeInput?.configuredProfile : undefined;
+    const configuredProfile =
+      configured?.source === 'packageNode' ? configured.nativeInput?.configuredProfile : undefined;
     async function assertCurrent() {
       if ((await currentRevision()) !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
@@ -185,13 +189,18 @@ export function createAgentLaunchTransport({
     }
     const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
     const accountRef = 'controlAccountRef' in context ? context.controlAccountRef : executionAccount?.accountRef;
-    const usesSavedAccount = managedProfile?.legacyAccount || scopedPlans.some(
-      ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.accountModels,
-    );
-    const savedAccount = usesSavedAccount && accountRef && profileProjectRoot &&
+    const usesSavedAccount =
+      managedProfile?.legacyAccount ||
+      scopedPlans.some(
+        ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.accountModels,
+      );
+    const savedAccount =
+      usesSavedAccount &&
+      accountRef &&
+      profileProjectRoot &&
       !context.nativePreferences?.executionPreferences?.nativeAuthentication
-      ? resolveByAccountRef(profileProjectRoot, accountRef)
-      : undefined;
+        ? resolveByAccountRef(profileProjectRoot, accountRef)
+        : undefined;
     if (
       managedProfile?.legacyAccount &&
       executionAccount &&
@@ -208,14 +217,26 @@ export function createAgentLaunchTransport({
         const { rootField, rootEnvironment, defaultRoot, nameField, directory } = configuredProfile;
         const baseHome = await realpath(homedir());
         const selectedRoot = readAgentRoleSetting(role, rootField);
-        const rootInput = (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
-          (rootEnvironment ? process.env[rootEnvironment] : undefined) ?? join(baseHome, defaultRoot);
+        const rootInput =
+          (typeof selectedRoot === 'string' ? selectedRoot : undefined) ??
+          (rootEnvironment ? process.env[rootEnvironment] : undefined) ??
+          join(baseHome, defaultRoot);
         const root = resolve(/^~[/\\]/.test(rootInput) ? join(baseHome, rootInput.slice(2)) : rootInput);
         const suffix = readAgentRoleSetting(role, nameField);
-        const name = (typeof suffix === 'string' ? suffix : roleId).trim().replace(/[^A-Za-z0-9._-]/g, '-').replace(/^-+|-+$/g, '');
+        const name = (typeof suffix === 'string' ? suffix : roleId)
+          .trim()
+          .replace(/[^A-Za-z0-9._-]/g, '-')
+          .replace(/^-+|-+$/g, '');
         const candidate = join(root, name, directory);
-        if (!name || name === '.' || name.includes('..') || pathsEqual(root, baseHome) ||
-            pathsEqual(root, parse(root).root) || isPathUnderRoots(candidate, [workspace]) || isPathUnderRoots(workspace, [candidate]))
+        if (
+          !name ||
+          name === '.' ||
+          name.includes('..') ||
+          pathsEqual(root, baseHome) ||
+          pathsEqual(root, parse(root).root) ||
+          isPathUnderRoots(candidate, [workspace]) ||
+          isPathUnderRoots(workspace, [candidate])
+        )
           throw new HostProviderLaunchRejected('Configured agent profile is outside its admitted scope');
         profile = (async () => {
           const physical = await realpath(root).catch((error: NodeJS.ErrnoException) => {
@@ -250,7 +271,10 @@ export function createAgentLaunchTransport({
           accountEndpoint: savedAccount?.baseUrl ?? '',
           durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
         };
-        profile = openAgentNativeProfile(accountLayout.key.map((field) => identity[field]), accountLayout);
+        profile = openAgentNativeProfile(
+          accountLayout.key.map((field) => identity[field]),
+          accountLayout,
+        );
       } else if (layout && roleId) {
         const selected = layout.profileNameField ? readAgentRoleSetting(role, layout.profileNameField) : undefined;
         const profileName =
@@ -438,9 +462,15 @@ export function createAgentLaunchTransport({
                 });
               }
             }
-            const acpMcpServers = acpMcpConfiguration && context.nativeMcp
-              ? await materializeSessionMcpServers(currentAcpMcpServers(context.nativeMcp) ?? [], fileBackedCallback, false, true)
-              : undefined;
+            const acpMcpServers =
+              acpMcpConfiguration && context.nativeMcp
+                ? await materializeSessionMcpServers(
+                    currentAcpMcpServers(context.nativeMcp) ?? [],
+                    fileBackedCallback,
+                    false,
+                    true,
+                  )
+                : undefined;
             let legacyHistoryDirectory: string | undefined;
             if (resumeBinding && context.nativeHistory) {
               const { authority, hostSessionId } = context.nativeHistory;
@@ -448,16 +478,24 @@ export function createAgentLaunchTransport({
               const identity = context.profileOwner;
               const record = hostSessionId ? await authority.store.get(hostSessionId) : undefined;
               if (
-                !identity || record?.status !== 'active' || record.userId !== identity.userId ||
-                record.threadId !== identity.threadId || record.catId !== context.roleId ||
-                record.cliSessionId !== prior?.cliSessionId || !isDeepStrictEqual(record.nativeSessionBinding, prior)
-              ) throw new HostProviderLaunchRejected('Agent history is outside its admitted session');
+                !identity ||
+                record?.status !== 'active' ||
+                record.userId !== identity.userId ||
+                record.threadId !== identity.threadId ||
+                record.catId !== context.roleId ||
+                record.cliSessionId !== prior?.cliSessionId ||
+                !isDeepStrictEqual(record.nativeSessionBinding, prior)
+              )
+                throw new HostProviderLaunchRejected('Agent history is outside its admitted session');
               const source = authority.legacyDataRoot;
               legacyHistoryDirectory = await realpath(source).catch((error: NodeJS.ErrnoException) => {
                 if (error.code !== 'ENOENT') throw error;
                 return undefined;
               });
-              if (legacyHistoryDirectory && (!pathsEqual(source, legacyHistoryDirectory) || !(await lstat(source)).isDirectory()))
+              if (
+                legacyHistoryDirectory &&
+                (!pathsEqual(source, legacyHistoryDirectory) || !(await lstat(source)).isDirectory())
+              )
                 throw new HostProviderLaunchRejected('Agent history directory is unsafe');
             }
             const hostHome = homedir();
@@ -570,24 +608,28 @@ export function createAgentLaunchTransport({
               invocationId: context.invocationId,
               executionPreferences: context.nativePreferences?.executionPreferences,
               reasoningEffortOverride: context.nativePreferences?.reasoningEffortOverride,
-              ...(resumeBinding ? {
-                nativeSessionBinding: context.nativePreferences?.nativeSessionBinding,
-                requiredTools: context.nativePreferences?.requiredTools,
-                acpRegistration: context.nativeAcpRegistration,
-                legacyHistoryDirectory,
-              } : {}),
+              ...(resumeBinding
+                ? {
+                    nativeSessionBinding: context.nativePreferences?.nativeSessionBinding,
+                    requiredTools: context.nativePreferences?.requiredTools,
+                    acpRegistration: context.nativeAcpRegistration,
+                    legacyHistoryDirectory,
+                  }
+                : {}),
               brand: { name: deploymentDefaults.brand.name, displayName: deploymentDefaults.brand.displayName },
               hostHome,
               hostRuntimeRoot,
               ...(managedProfile?.legacyAccount && { accountMode }),
               ...(existingProfileScope && { existingProfile: existingProfileScope }),
-              ...(accountModels && savedAccount && !savedAccount.syntheticNative && {
-                accountModels: {
-                  authType: savedAccount.authType,
-                  models: savedAccount.models,
-                  aliases: savedAccount.modelAliases,
-                },
-              }),
+              ...(accountModels &&
+                savedAccount &&
+                !savedAccount.syntheticNative && {
+                  accountModels: {
+                    authType: savedAccount.authType,
+                    models: savedAccount.models,
+                    aliases: savedAccount.modelAliases,
+                  },
+                }),
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(skillMount && {
                 skillMounts:

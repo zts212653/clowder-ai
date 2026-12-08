@@ -5,6 +5,7 @@ import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveKimiQuotaExecutionOwner } from '../../../../config/kimi-quota-identity.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
+import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import { captureTerminalInteraction } from '../../../terminal/capture-terminal-interaction.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
@@ -12,14 +13,12 @@ import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js'
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { grantAgentAdapterKimiPrint, grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
-import { grantAgentAdapterOpenCodeAcp, grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
 import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
 import { grantDshLocalSessions } from './dsh/agent-adapter-dsh-acp-client.js';
 import { grantAgentAdapterDshCli } from './dsh/agent-adapter-dsh-cli-grant.js';
 import { grantAgentAdapterDshDesktopStdio } from './dsh/agent-adapter-dsh-native-grant.js';
-import { resolveOpenCodeExecutable } from './opencode-run-json-execution.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
 
 export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request) => {
@@ -36,7 +35,7 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
     const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime | undefined>> = {
       claude: () => ({ localSessions: grantClaudeLocalSessions(catId, localSession) }),
       codex: () => grantCodexLocalSessions(catId, localSession),
-      opencode: () => ({ localSessions: grantOpenCodeLocalSessions(catId, localSession) }),
+      opencode: () => ({ localSessions: scopeOpenCodeHistory(localSession) }),
       dsh: () => ({ localSessions: grantDshLocalSessions(request) }),
       agy: () => grantSavedAgyLocalSessions(request),
     };
@@ -46,8 +45,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
 
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
-  if (grant.command === 'opencode' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
-    return grantAgentAdapterOpenCodeAcp(request);
   if (grant.command === 'kimi' && action === 'modelCatalog') return grantKimiCatalog(request.activationSignal);
   if (grant.command === 'kimi' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action)) {
     const workspace = grantKimiWorkspaceAcp(request);
@@ -109,19 +106,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
       signal.throwIfAborted();
       const command = resolveCliCommand(grant.command);
       if (!command) return { status: 'not-installed' };
-      if (process.platform === 'win32' && grant.command === 'opencode') {
-        try {
-          const executable = await resolveOpenCodeExecutable(command, signal);
-          return executable ? { status: 'ready', version: executable.version } : { status: 'not-installed' };
-        } catch (error) {
-          signal.throwIfAborted();
-          const reason =
-            error instanceof Error && error.message === 'OpenCode Run JSON executable path is not verified'
-              ? 'opencode_acp_native_path_unverified'
-              : 'opencode_acp_native_version_unavailable';
-          return { status: 'unavailable', reason };
-        }
-      }
       // Version probes are independent of project and provider accounts.
       const tempRoot = resolve(tmpdir());
       const home = await mkdtemp(join(tempRoot, 'agent-version-probe-'));

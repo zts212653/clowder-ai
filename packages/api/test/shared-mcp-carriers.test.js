@@ -7,10 +7,6 @@ import { catRegistry } from '@cat-cafe/shared';
 import { resolveConfiguredMemberMcpFamilies } from '../dist/config/capabilities/member-mcp-families.js';
 import { reconcileCatRegistry } from '../dist/config/cat-registry-reconciliation.js';
 import { prepareSharedMcpLaunch } from '../dist/domains/cats/services/agents/invocation/shared-mcp-launch.js';
-import {
-  generateOpenCodeRuntimeConfig,
-  summarizeOpenCodeRuntimeConfigForDebug,
-} from '../dist/domains/cats/services/agents/providers/opencode-config-template.js';
 import { createAcpStdioLeases } from '../dist/domains/cats/services/agents/session-contract/acp-stdio-leases.js';
 import { resolveCatCafeDataRoot } from '../dist/utils/cli-process-ownership.js';
 import { buildChildEnv } from '../dist/utils/cli-spawn.js';
@@ -88,41 +84,6 @@ test('shared roots use the existing Host data-root resolver, including its home-
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('MCP-only OpenCode projection preserves existing provider routing, aliases and omitted auth', () => {
-  const config = generateOpenCodeRuntimeConfig({
-    providerName: 'openai',
-    models: ['gpt-6.1-sol'],
-    modelAliases: { 'gpt-6.1-sol': 'fixture-upstream' },
-    defaultModel: 'openai/gpt-6.1-sol',
-    omitProviderAuth: true,
-    mcpOnly: true,
-  });
-  assert.deepEqual(config.provider['openai-compat'].models['gpt-6.1-sol'], {
-    id: 'fixture-upstream',
-    name: 'gpt-6.1-sol',
-  });
-  assert.deepEqual(config.provider['openai-compat'].options, {});
-  assert.equal(config.model, 'openai-compat/gpt-6.1-sol');
-});
-
-test('provider diagnostics cannot resolve MCP without the launch member and abort an already prepared OpenCode run', () => {
-  const root = mkdtempSync(join(tmpdir(), 'shared-opencode-diagnostic-'));
-  const saved = process.env.CAT_CAFE_CONFIG_ROOT;
-  process.env.CAT_CAFE_CONFIG_ROOT = root;
-  try {
-    const summary = summarizeOpenCodeRuntimeConfigForDebug({
-      providerName: 'zhipu',
-      models: ['glm-5.2'],
-      mcpServerPath: resolve('../mcp-server/dist/index.js'),
-    });
-    assert.deepEqual(summary.providerKeys, ['zhipu']);
-  } finally {
-    if (saved === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
-    else process.env.CAT_CAFE_CONFIG_ROOT = saved;
     rmSync(root, { recursive: true, force: true });
   }
 });
