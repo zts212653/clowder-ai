@@ -20,7 +20,7 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
     assert.match(hookConfig, /Bash\|Edit\|Write/);
     assert.match(hookConfig, /native-effect-target-guard\.mjs/);
     assert.match(hookConfig, /trusted_hash="sha256:[a-f0-9]{64}"/);
-    assert.match(hookConfig, new RegExp(CODEX_NATIVE_GUARD_HOOK_KEY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.ok(hookConfig.includes(`${JSON.stringify(CODEX_NATIVE_GUARD_HOOK_KEY)}={enabled=true,trusted_hash=`));
     assert.ok(!args.includes('--dangerously-bypass-hook-trust'));
     assert.equal(
       nativeEffectGuardHookHash("'/usr/bin/node' '/repo/scripts/native-effect-target-guard.mjs'"),
