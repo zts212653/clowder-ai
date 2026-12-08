@@ -13,7 +13,14 @@ function setup() {
   const S = { popOn: { nativeSetup: true }, route: 'chat' };
   const calls = [];
   let beforePaint;
-  const scenario = { detectEmpty: false, noModel: false, rejectSecond: false, followOnly: false, extraRuntimes: [] };
+  const scenario = {
+    detectEmpty: false,
+    noModel: false,
+    requireInitialModel: false,
+    rejectSecond: false,
+    followOnly: false,
+    extraRuntimes: [],
+  };
   const runtime = { id: 'one', label: 'One CLI', selectable: true, installed: true };
   const blocked = {
     id: 'no-auth',
@@ -71,7 +78,9 @@ function setup() {
         if (action === 'nativeDetect') {
           if (scenario.detectEmpty) return { roleSlots: [], detectedRuntimes: [], readiness: { state: 'failed' } };
           return {
-            roleSlots,
+            roleSlots: scenario.requireInitialModel
+              ? roleSlots.map((slot) => ({ ...slot, selected: false, form: { ...slot.form, defaultModel: '' } }))
+              : roleSlots,
             detectedRuntimes: [runtime, blocked, ...scenario.extraRuntimes],
             singleClientReuseMode: !scenario.extraRuntimes.length,
           };
@@ -90,7 +99,12 @@ function setup() {
             ...(model === undefined ? {} : { defaultModel: model }),
           };
           return {
-            slot: { ...slot, runtime, selectable: !scenario.noModel, form },
+            slot: {
+              ...slot,
+              runtime,
+              selectable: !scenario.noModel && (!scenario.requireInitialModel || !!form.defaultModel),
+              form,
+            },
             capabilities: {
               modelOptions: scenario.followOnly
                 ? [{ value: '', label: 'Default' }]
@@ -245,4 +259,21 @@ test('closing the popup keeps the creation receipt available until the request s
   S.popOn.nativeSetup = false;
   beforePaint();
   assert.equal(S.nativeSetup, null);
+});
+
+test('an unchecked role can fill its required model before joining the selection', async () => {
+  const { A, VM, CHANGES, scenario } = setup();
+  scenario.requireInitialModel = true;
+  await A.nativeDetect({ refresh: false });
+  const read = () => VM.nativeSetup().items[0];
+  assert.equal(read().selected, false);
+  assert.equal(read().modelDisabled, false);
+  assert.equal(read().selectionDisabled, true);
+  await CHANGES.nativePreference({ target: { value: 'other', dataset: { id: 'architect', k: 'model' } } });
+  assert.equal(read().form.defaultModel, 'other');
+  assert.equal(read().selected, false);
+  assert.equal(read().selectionDisabled, false);
+  await A.nativeSelect({ id: 'architect' });
+  assert.equal(read().selected, true);
+  assert.equal(VM.nativeSetup().createDisabled, false);
 });

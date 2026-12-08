@@ -116,7 +116,12 @@ function syncChatOwners() {
   if (!onboarding || chatDataEqual(onboarding, chatOnboardingSnapshot)) return;
   chatOnboardingSnapshot = onboarding;
   S.popOn.guide ??= false;
-  if (!S.nativeSetup && !S.popOn.guide && onboarding.entry.autoEligible && ['not_started', 'pending'].includes(onboarding.entry.status))
+  if (
+    !S.nativeSetup &&
+    !S.popOn.guide &&
+    onboarding.entry.autoEligible &&
+    ['not_started', 'pending'].includes(onboarding.entry.status)
+  )
     S.popOn.nativeSetup = true;
 }
 const quickStartPresets = ['cafe', 'focus', 'ideas'];
@@ -130,7 +135,8 @@ async function syncQuickStartPreview(messages) {
     !canOpen() ||
     q.checkingOutput ||
     !messages.some(
-      (message) => message?.type === 'assistant' && !message.isStreaming && q.cats.some((cat) => cat.id === message.catId),
+      (message) =>
+        message?.type === 'assistant' && !message.isStreaming && q.cats.some((cat) => cat.id === message.catId),
     )
   )
     return;
@@ -138,7 +144,13 @@ async function syncQuickStartPreview(messages) {
   try {
     const file = await chatAction('qsFileSource', { project: q.project, path: q.output });
     if (file?.worktreeId && canOpen()) {
-      const opened = await A.wsFile({ p: file.path, w: file.worktreeId, preview: true, renderHtml: true, allowOpen: canOpen });
+      const opened = await A.wsFile({
+        p: file.path,
+        w: file.worktreeId,
+        preview: true,
+        renderHtml: true,
+        allowOpen: canOpen,
+      });
       if (opened && canOpen()) q.autoOpenedPath = file.path;
     }
   } finally {
@@ -199,7 +211,11 @@ function bindQuickStartShowcase() {
     if (d.from !== 'guide' || !d.cats.length) return false;
     const source = projectChatData();
     const projectPath = source.newProjectId || source.threads.find((thread) => thread.id === S.thread)?.projectPath;
-    const threadId = await createThread(d.cats, projectPath === 'default' ? undefined : projectPath, (enterKey ??= crypto.randomUUID()));
+    const threadId = await createThread(
+      d.cats,
+      projectPath === 'default' ? undefined : projectPath,
+      (enterKey ??= crypto.randomUUID()),
+    );
     if (!threadId || !(await A.guideEntryComplete())) {
       toast(tc(prefix + 'error.thread'));
       return false;

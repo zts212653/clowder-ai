@@ -2030,15 +2030,26 @@ function bindMembers() {
                 ? {
                     ...slot,
                     selected: old.slot.selected,
-                    ...(runtime ? { runtime: old.slot.runtime, customModel: old.slot.customModel, serviceTier: old.slot.serviceTier } : {}),
+                    ...(runtime
+                      ? {
+                          runtime: old.slot.runtime,
+                          customModel: old.slot.customModel,
+                          serviceTier: old.slot.serviceTier,
+                        }
+                      : {}),
                     form: runtime
                       ? old.slot.form
                       : {
                           ...slot.form,
                           ...Object.fromEntries(
-                            ['name', 'displayName', 'nickname', 'mentionPatterns', 'roleDescription', 'personality'].map(
-                              (key) => [key, old.slot.form[key]],
-                            ),
+                            [
+                              'name',
+                              'displayName',
+                              'nickname',
+                              'mentionPatterns',
+                              'roleDescription',
+                              'personality',
+                            ].map((key) => [key, old.slot.form[key]]),
                           ),
                         },
                   }
@@ -2053,7 +2064,13 @@ function bindMembers() {
           );
           await Promise.all(
             setup.rows
-              .filter((row) => row.runtime && !row.created && !row.slot.creationForm && row.slot.selected)
+              .filter(
+                (row) =>
+                  row.runtime &&
+                  !row.created &&
+                  !row.slot.creationForm &&
+                  (row.slot.selected || !row.slot.supplemental),
+              )
               .map((row) => nativeRuntimePreferences(row, row.runtime)),
           );
         })
@@ -2083,7 +2100,9 @@ function bindMembers() {
         loginCommand: runtime.readiness?.loginCommand,
       };
     });
-    const runtimeOptions = [{ v: '', label: tc('nativeSetup.chooseClient'), why: tc('nativeSetup.chooseClient') }].concat(
+    const runtimeOptions = [
+      { v: '', label: tc('nativeSetup.chooseClient'), why: tc('nativeSetup.chooseClient') },
+    ].concat(
       detectedRuntimes.map((runtime) => ({
         v: runtime.id,
         label: runtime.label,
@@ -2118,9 +2137,18 @@ function bindMembers() {
       const locked = g.busy || row.loading || !!existingId || !!p.creationForm;
       const disabled = locked || !selectable;
       const fieldIds = Object.fromEntries(
-        ['runtime', 'model', 'effort', 'speed', 'carrier', 'account', 'nickname', 'handle', 'roleDescription', 'personality'].map(
-          (key) => [key, 'native-' + p.id + '-' + key],
-        ),
+        [
+          'runtime',
+          'model',
+          'effort',
+          'speed',
+          'carrier',
+          'account',
+          'nickname',
+          'handle',
+          'roleDescription',
+          'personality',
+        ].map((key) => [key, 'native-' + p.id + '-' + key]),
       );
       const unavailable = tc('nativeSetup.needsConfig');
       const follow = tc('nativeSetup.followNative');
@@ -2162,7 +2190,12 @@ function bindMembers() {
         speedOptions,
         serviceTier: p.serviceTier || '',
         hasExtras: !!(
-          speed || caps?.carrierOptions?.length || accountOptions || caps?.modelRequired || caps?.defaultModelLabel || caps?.defaultEffortLabel
+          speed ||
+          caps?.carrierOptions?.length ||
+          accountOptions ||
+          caps?.modelRequired ||
+          caps?.defaultModelLabel ||
+          caps?.defaultEffortLabel
         ),
         carrier: form.carrier,
         carrierDisabled: locked || !p.runtime?.selectable,
@@ -2203,10 +2236,16 @@ function bindMembers() {
       readyCount: readyRuntimes.filter((runtime) => runtime.readyForQuickStart !== false).length,
       totalCount: g.detectedRuntimes.length,
       singleClientReuseMode: g.singleClientReuseMode,
-      createLabel: tc(hasCreated ? 'nativeSetup.continue' : guide ? 'nativeSetup.createGuide' : 'nativeSetup.create', selected.length),
+      createLabel: tc(
+        hasCreated ? 'nativeSetup.continue' : guide ? 'nativeSetup.createGuide' : 'nativeSetup.create',
+        selected.length,
+      ),
       busy,
       guide,
-      createDisabled: busy || !selected.length || selected.some((row) => !row.selectable || !row.capabilities || row.error || row.aliasConflict),
+      createDisabled:
+        busy ||
+        !selected.length ||
+        selected.some((row) => !row.selectable || !row.capabilities || row.error || row.aliasConflict),
       canEnter: !selected.length && hasCreated,
       submitError: g.submitError,
       failedPartner: g.failedPartner,
@@ -2223,7 +2262,14 @@ function bindMembers() {
   A.nativeSelect = async function (data) {
     const setup = S.nativeSetup;
     const row = setup.rows.find((item) => item.slot.id === data.id);
-    if (setup.busy || row.loading || row.created || row.slot.creationForm || (!row.slot.selected && !row.slot.selectable)) return;
+    if (
+      setup.busy ||
+      row.loading ||
+      row.created ||
+      row.slot.creationForm ||
+      (!row.slot.selected && !row.slot.selectable)
+    )
+      return;
     row.slot.selected = !row.slot.selected;
     if (row.slot.selected && !row.capabilities) {
       const update = nativeRuntimePreferences(row, row.runtime || row.slot.runtime);
@@ -2292,7 +2338,8 @@ function bindMembers() {
     let active;
     try {
       for (const row of setup.rows.filter(
-        ({ slot, created }) => slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
+        ({ slot, created }) =>
+          slot.selected && slot.selectable && !created && !slot.existingId && !slot.identityConflict,
       )) {
         active = row.slot;
         active.creationForm ||= pdlClone(active.form);

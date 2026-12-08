@@ -224,7 +224,9 @@ export function createAgentAdapterV2Discovery({
           {
             signal,
             lifetime: current.lifetime,
-            ...(!input.account ? { transportFor: (lifetime) => discoveryTransport(ref, lifetime) } : {}),
+            ...(!input.account && current.entry.operations.includes('catalog')
+              ? { transportFor: (lifetime) => discoveryTransport(ref, lifetime) }
+              : {}),
           },
         ),
       );

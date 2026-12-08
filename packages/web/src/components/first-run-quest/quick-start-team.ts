@@ -36,7 +36,7 @@ export interface QuickStartRoleSlot {
 }
 
 export function buildQuickStartTeam(
-  candidates: RuntimeChoice[],
+  candidates: (RuntimeChoice & Partial<QuickStartRuntime>)[],
   templates: TemplateCard[],
   cats: CatData[],
   providers: ProfileItem[],
@@ -44,8 +44,7 @@ export function buildQuickStartTeam(
 ) {
   const detectedRuntimes = candidates
     .filter((runtime) => runtime.onboardingEligible !== false)
-    .map((candidate): QuickStartRuntime => {
-      const runtime: RuntimeChoice & Partial<QuickStartRuntime> = candidate;
+    .map((runtime): QuickStartRuntime => {
       const accounts = providers
         .filter(
           (profile) =>
@@ -59,7 +58,14 @@ export function buildQuickStartTeam(
           models: profile.models ?? [],
           requiresModel: profile.authType === 'api_key',
         }));
-      const nativeReady = runtime.installed && !runtime.requiresSetup && runtime.readiness?.status !== 'login_required';
+      const nativeReady =
+        runtime.installed &&
+        runtime.requiresSetup !== true &&
+        runtime.readiness?.status !== 'login_required' &&
+        (runtime.requiresSetup === false ||
+          !!runtime.configurationMode ||
+          runtime.readiness?.status === 'configured' ||
+          runtime.discoveryStatus === 'configured');
       return {
         ...runtime,
         accounts,
@@ -78,6 +84,7 @@ export function buildQuickStartTeam(
     const catId = autoSlug(template.id).slice(0, 20) + '-' + autoSlug(journeyId).slice(0, 12);
     const existing = cats.find((cat) => cat.id === catId);
     const runtime = ready[index % ready.length];
+    const needsModel = runtime?.requiresExplicitModel || (!runtime?.nativeReady && runtime?.accounts[0]?.requiresModel);
     const handle = '@' + (template.nickname || template.name);
     let alias = handle;
     for (let suffix = 2; aliases.has(alias.toLowerCase()); suffix++) alias = handle + '-' + suffix;
@@ -114,7 +121,7 @@ export function buildQuickStartTeam(
       creationRequestKey: id,
       runtime,
       form,
-      selected: !!runtime && !supplemental && !existing,
+      selected: !!runtime && !needsModel && !supplemental && !existing,
       selectable: !!runtime && !existing,
       existingId: existing?.id,
     };
