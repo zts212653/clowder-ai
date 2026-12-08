@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import type { TurnExecutionRecord } from '@cat-cafe/shared';
-import { CliRawArchive } from '../../session/CliRawArchive.js';
+import { CliRawArchive } from '../../../cats/services/session/CliRawArchive.js';
 import {
   type CodexNativeImageOrigin,
   type CodexNativeImageSource,

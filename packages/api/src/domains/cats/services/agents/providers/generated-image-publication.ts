@@ -14,13 +14,20 @@ import {
   saveImageBufferToUploadDir,
 } from '../../../../../utils/image-storage.js';
 import { getDefaultUploadDir } from '../../../../../utils/upload-paths.js';
-import type { CodexNativeImageOrigin } from './codex-native-image-origin.js';
+export interface NativeGeneratedImageOrigin {
+  provider: string;
+  invocationId: string;
+  sessionId: string;
+  turnId: string;
+  itemId: string;
+  blobDigest: `sha256:${string}`;
+}
 
 export interface GeneratedImagePublicationInput {
   sourcePath: string;
   mimeType: SupportedImageMime;
   publicationKey: string;
-  provider: 'codex' | 'antigravity' | 'skill' | 'member';
+  provider: string;
   /** Already-authorized member bytes. sourcePath remains client-reported metadata, never opened. */
   memberBytes?: Buffer;
   toolName: string;
@@ -28,7 +35,7 @@ export interface GeneratedImagePublicationInput {
   uploadDir?: string;
   title?: string;
   alt?: string;
-  nativeOrigin?: CodexNativeImageOrigin;
+  nativeOrigin?: NativeGeneratedImageOrigin;
 }
 
 export interface GeneratedImagePublicationProvenance {
@@ -38,7 +45,7 @@ export interface GeneratedImagePublicationProvenance {
   originalPath: string;
   publishedPath: string;
   publicationKey: string;
-  nativeOrigin?: CodexNativeImageOrigin;
+  nativeOrigin?: NativeGeneratedImageOrigin;
   sourceKind?: 'member-local';
   sourcePathTrust?: 'client-reported';
   blobDigest?: string;

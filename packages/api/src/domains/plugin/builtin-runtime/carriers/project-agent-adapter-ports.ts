@@ -6,6 +6,7 @@ import {
   agentAdapterCompactionSchema,
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
+  agentAdapterGeneratedImageSchema,
   agentAdapterPreparedInputSchema,
   agentAdapterProfileFileSchema,
 } from '@clowder-ai/agent-contract';
@@ -136,6 +137,10 @@ export function projectAgentAdapterPorts(
     ports.acp = native.acp;
   }
   if (!legacy && action === 'startTurn') {
+    const publishImage = native.publishGeneratedImage?.bind(native);
+    if (publishImage)
+      ports.publishGeneratedImage = (input, requested) =>
+        publishImage(agentAdapterGeneratedImageSchema.parse(input), scopedSignal(requested));
     ports.authorizeTurn = native.authorizeTurn?.bind(native);
     const prepareActiveWork = native.prepareActiveWorkContinuation?.bind(native);
     if (prepareActiveWork && capability?.nativeCompaction === true)

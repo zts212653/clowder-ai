@@ -4,8 +4,6 @@ import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { MAX_IMAGE_FILE_SIZE } from '../../../../../utils/image-storage.js';
 import { createStderrTail } from '../../../../../utils/stderr-tail.js';
 import { CodexErrorEvidence } from '../../../../cats/services/agents/providers/codex-error-evidence.js';
-import { scanAndPublishCodexImages } from '../../../../cats/services/agents/providers/codex-image-scanner.js';
-import { codexImageOriginEnvelope } from '../../../../cats/services/agents/providers/codex-native-image-origin.js';
 import type { ServedModelFacts } from '../../../../cats/services/agents/session-contract/served-model.js';
 import { readAgentServedModelObservation } from '../../agent-adapter/agent-served-model-observation.js';
 
@@ -25,7 +23,7 @@ const diagnosticRef = { command: 'codex app-server', signal: null };
 const nativeId = (value: unknown): value is string =>
   typeof value === 'string' && /^[^\s\x00-\x1f]{1,512}$/u.test(value);
 /** The observer belongs to one approved App Server process, never a profile or global registry. */
-export function createCodexAppServerObservation(codexHome?: string) {
+export function createCodexAppServerObservation() {
   let active:
     | {
         threadId: string;
@@ -35,7 +33,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
         completed?: boolean;
         invalid?: boolean;
         servedModel?: ServedModelFacts;
-        imageEnvelopes: unknown[];
         evidence: CodexErrorEvidence;
         upstreamAccepted?: boolean;
         terminalFailure?: CliDiagnostics;
@@ -54,7 +51,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
       if (nativeId(turn?.id) && record.error === undefined && turn.status !== 'failed' && active.turnId === undefined) {
         active.turnId = turn.id;
         active.upstreamAccepted = turn.status === 'inProgress' && Array.isArray(turn.items);
-        if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('inbound', record));
       } else active.invalid = true;
       return;
     }
@@ -71,10 +67,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
         (item.status === 'completed' || item.type === 'agentMessage')
       )
         active.evidence.reset();
-      if (codexHome) {
-        const envelope = codexImageOriginEnvelope('inbound', record);
-        if (envelope) active.imageEnvelopes.push(envelope);
-      }
     }
     if (record.method !== 'turn/completed') return;
     const turn = object(params?.turn);
@@ -103,7 +95,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
       return;
     }
     active.requestId = id;
-    if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('outbound', record));
   }
   return {
     begin(threadId: string, signal: AbortSignal) {
@@ -114,7 +105,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
       active = {
         threadId,
         signal,
-        imageEnvelopes: [],
         evidence: new CodexErrorEvidence(),
       };
     },
@@ -127,7 +117,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
       active.upstreamAccepted = false;
       active.evidence.reset();
       active.servedModel = undefined;
-      active.imageEnvelopes = [];
     },
     snapshotFailure(invocationId: string) {
       if (!active?.upstreamAccepted || active.invalid || active.signal.aborted) return;
@@ -151,28 +140,12 @@ export function createCodexAppServerObservation(codexHome?: string) {
       const result = active.servedModel;
       if (result?.eventType !== 'response.failed') return result;
     },
-    async publishImages(invocationId: string, uploadDir?: string) {
-      if (
-        !codexHome ||
-        !active?.completed ||
-        active.invalid ||
-        active.signal.aborted ||
-        active.imageEnvelopes.length < 3
-      )
-        return [];
-      return scanAndPublishCodexImages({
-        codexHome,
-        codexSessionId: active.threadId,
-        uploadDir,
-        nativeSource: { invocationId, envelopes: active.imageEnvelopes },
-      });
-    },
     wrap(process: AgentAdapterProcess): AgentAdapterProcess {
       const decoder = new StringDecoder();
       const frames = createStderrTail({
         maxChars: 1,
         // Native image bytes are base64 inside an NDJSON envelope.
-        ...(codexHome ? { maxLineChars: Math.ceil(MAX_IMAGE_FILE_SIZE / 3) * 4 + 16_384 } : {}),
+        maxLineChars: Math.ceil(MAX_IMAGE_FILE_SIZE / 3) * 4 + 16_384,
         onLine: observeResponse,
         onDroppedLine() {
           active?.evidence.reset();

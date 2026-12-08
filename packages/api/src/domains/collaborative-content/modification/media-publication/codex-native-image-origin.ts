@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { MAX_IMAGE_FILE_SIZE } from '../../../../../utils/image-storage.js';
+import { MAX_IMAGE_FILE_SIZE } from '../../../../utils/image-storage.js';
 
 export interface CodexNativeImageOrigin {
   provider: 'codex';

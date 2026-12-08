@@ -3,7 +3,7 @@ import type { ContentModificationRecord } from '@cat-cafe/shared';
 import type { TaskSpec_P1 } from '../../../infrastructure/scheduler/types.js';
 import type { InvocationQueue } from '../../cats/services/agents/invocation/InvocationQueue.js';
 import type { PersistedQueueDeliveryPort } from '../../cats/services/agents/invocation/PersistedQueueDelivery.js';
-import { CodexNativeImageEvidenceReader } from '../../cats/services/agents/providers/CodexNativeImageEvidenceReader.js';
+import { CodexNativeImageEvidenceReader } from './media-publication/CodexNativeImageEvidenceReader.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../cats/services/stores/ports/TaskStore.js';
 import type { TurnExecutionSourceReadPort } from '../../cats/services/stores/ports/TurnExecutionStore.js';

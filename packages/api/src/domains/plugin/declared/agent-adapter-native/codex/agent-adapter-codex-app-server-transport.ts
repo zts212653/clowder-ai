@@ -31,6 +31,7 @@ import { createAgentContinuationRecorder } from '../../agent-adapter/agent-conti
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
 import { createAgentOpeningProcess, openDeclaredAgentConnection } from '../../agent-adapter/agent-opening-process.js';
 import { retainAgentDiagnosticLine } from '../../agent-adapter/agent-served-model-observation.js';
+import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
@@ -67,6 +68,7 @@ import {
 const memberRef = codexV2OAuthRoleRef;
 
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
+type GeneratedImageHome = Parameters<typeof createAgentGeneratedImagePort>[0];
 type RegisteredTurns = Map<
   string,
   {
@@ -80,6 +82,7 @@ type RegisteredTurns = Map<
     memoryCuration?: 'summarize' | 'recall';
     serverNames?: readonly string[];
     observation?: ReturnType<typeof createCodexAppServerObservation>;
+    generatedImageHome?: GeneratedImageHome;
   }
 >;
 
@@ -240,6 +243,7 @@ async function openSession(
   const scopeKey = codexV2SessionScopeKey(cwd, gateway);
   const instructions = params.instructions;
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
+  let generatedImageHome: GeneratedImageHome | undefined;
   const waitForActiveWriter =
     context?.action === 'openSession' &&
     Boolean(context.requestedNativeSessionId) &&
@@ -264,8 +268,9 @@ async function openSession(
         rejected('selected account proxy configuration changed');
       await context?.nativeLaunch?.assertSessionBindingCurrent?.();
       if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
-      observation = createCodexAppServerObservation(home);
+      observation = createCodexAppServerObservation();
       if (!declared) rejected('declared App Server connection is unavailable');
+      generatedImageHome = { root: home, plan: declared.plan };
       const process = await openDeclaredAgentConnection(declared, {
         invocationId: sessionId,
         cwd,
@@ -303,6 +308,7 @@ async function openSession(
       gatewayProxyEnv: gateway.proxyEnv,
       nativeId: result.binding.nativeSessionId,
       observation,
+      generatedImageHome,
     });
   }
   return result;
@@ -359,6 +365,7 @@ async function openOAuthSession(
     (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
       'off';
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
+  let generatedImageHome: GeneratedImageHome | undefined;
   let accountScope: string | undefined;
   let accountAuthorized = false;
   const opening = createAgentOpeningProcess({
@@ -392,13 +399,21 @@ async function openOAuthSession(
           ? current.env.CODEX_HOME
           : undefined;
       if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
-        observation = createCodexAppServerObservation(codexHome);
+        observation = createCodexAppServerObservation();
       const env = observeServedModel ? { ...current.env, CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' } : current.env;
       const observeStderr =
         observeServedModel && observation
           ? { onLine: observation.observeStderr, retainLine: retainAgentDiagnosticLine }
           : undefined;
       if (!declared) rejected('declared App Server connection is unavailable');
+      if (codexHome)
+        generatedImageHome = {
+          root: codexHome,
+          sharedStateRoot: context.nativeLaunch?.descriptor?.managed
+            ? context.nativeLaunch.descriptor.stateRoot
+            : undefined,
+          plan: declared.plan,
+        };
       const process = await openDeclaredAgentConnection(declared, {
         invocationId: sessionId,
         cwd: current.cwd,
@@ -505,6 +520,7 @@ async function openOAuthSession(
     live: liveScope?.live.call,
     memoryCuration: context.nativeLaunch?.memoryCuration?.purpose,
     ...(observation ? { observation } : {}),
+    generatedImageHome,
   });
   return result;
 }
@@ -695,11 +711,22 @@ async function startTurn(
           })
         : undefined;
     if (observation && prior.nativeId) observation.begin(prior.nativeId, signal);
+    const publishGeneratedImage = createAgentGeneratedImagePort(
+      prior.generatedImageHome,
+      prior.nativeId,
+      context?.action === 'startTurn' ? context : undefined,
+      async () => {
+        await assertBinding?.();
+        if (admitted.get(sessionId) !== prior) rejected('native image session changed');
+      },
+    );
     const input = paths?.length ? { ...params, nativeImagePaths: paths } : params;
-    if (!question && !observation && !recordContinuation) return invokeModule('startTurn', input, signal);
+    if (!question && !observation && !recordContinuation && !publishGeneratedImage)
+      return invokeModule('startTurn', input, signal);
     const stream = (await invokeModule('startTurn', input, signal, {
       requestInteraction: question?.requestInteraction,
       recordContinuation,
+      publishGeneratedImage,
     }).catch(async (error) => {
       await question?.close();
       throw error;
@@ -715,10 +742,6 @@ async function startTurn(
           if (candidate?.type === 'done' && candidate.outcome === 'completed' && context?.action === 'startTurn') {
             const facts = observeServedModel ? observation?.snapshot() : undefined;
             if (facts) context.recordNativeServedModel?.(facts);
-            if (observation && context.recordNativeGeneratedImage) {
-              const images = await observation.publishImages(context.invocationId, context.generatedImageUploadDir);
-              for (const image of images) context.recordNativeGeneratedImage(image.richBlock);
-            }
           }
           if (candidate?.type === 'done' && candidate.outcome === 'failed' && context?.action === 'startTurn') {
             const cliDiagnostics = observation?.snapshotFailure(context.invocationId);

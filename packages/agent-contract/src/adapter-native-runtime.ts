@@ -216,6 +216,17 @@ export const agentAdapterFileRequestSchema = z.strictObject({
 export const agentAdapterProfileFileSchema = agentAdapterFileRequestSchema
   .pick({ resourceId: true })
   .extend({ text: z.string().max(1024 * 1024) });
+export const agentAdapterGeneratedImageSchema = z.strictObject({
+  path: z
+    .string()
+    .min(1)
+    .max(2048)
+    .refine((path) => !path.includes('\0')),
+  nativeSessionId: z.string().regex(/^[\w-]{1,128}$/),
+  turnId: z.string().min(1).max(512),
+  itemId: z.string().regex(/^[\w-]{1,128}$/),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+});
 
 export type AgentAdapterNativeFrame =
   | { kind: 'record'; value: unknown }
@@ -238,6 +249,7 @@ export interface AgentAdapterNativeRuntime {
   executeControl?(signal: AbortSignal, observe?: AgentAdapterControlObserver): Promise<unknown>;
   /** Run provider protocol on the current action's initialized, Host-owned connection. */
   publishCompaction?(event: z.infer<typeof agentAdapterCompactionSchema>, signal: AbortSignal): Promise<void>;
+  publishGeneratedImage?(image: z.infer<typeof agentAdapterGeneratedImageSchema>, signal: AbortSignal): Promise<void>;
   withControlConnection?<Result>(
     signal: AbortSignal,
     run: (connection: AgentAdapterControlConnection) => Promise<Result>,

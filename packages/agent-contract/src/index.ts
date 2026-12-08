@@ -60,6 +60,7 @@ export {
   agentAdapterActiveWorkContinuationSchema,
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
+  agentAdapterGeneratedImageSchema,
   agentAdapterPreparedInputSchema,
   agentAdapterProfileFileSchema,
   agentAdapterTurnBridgeFrameKind,

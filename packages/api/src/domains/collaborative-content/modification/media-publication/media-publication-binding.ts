@@ -3,9 +3,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ContentModificationRecord, RespondWithMediaVersion, TurnExecutionRecord } from '@cat-cafe/shared';
-import { MAX_IMAGE_FILE_SIZE } from '../../../../utils/image-storage.js';
-import type { CodexNativeImageEvidenceReader } from '../../../cats/services/agents/providers/CodexNativeImageEvidenceReader.js';
-import { CODEX_IMAGE_MIME_BY_EXTENSION } from '../../../cats/services/agents/providers/codex-image-scanner.js';
+import { IMAGE_MIME_BY_EXTENSION, MAX_IMAGE_FILE_SIZE } from '../../../../utils/image-storage.js';
+import type { CodexNativeImageEvidenceReader } from './CodexNativeImageEvidenceReader.js';
 import { generatedImagePublicationLocation } from '../../../cats/services/agents/providers/generated-image-publication.js';
 import {
   deriveGrowingSourceMessageRevision,
@@ -184,7 +183,7 @@ export class MediaPublicationBinding {
     const outputs = await this.deps.nativeImages.read(producer);
     if (outputs.length !== 1 || !isDeepStrictEqual(outputs[0]?.origin, intent.source.nativeOrigin)) return;
     const output = outputs[0]!;
-    const mime = CODEX_IMAGE_MIME_BY_EXTENSION[extname(output.sourcePath).toLowerCase()];
+    const mime = IMAGE_MIME_BY_EXTENSION[extname(output.sourcePath).toLowerCase()];
     if (!mime) return;
     const location = generatedImagePublicationLocation(
       `codex-${output.origin.sessionId}-${basename(output.sourcePath)}`,

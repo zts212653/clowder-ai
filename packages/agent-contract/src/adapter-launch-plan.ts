@@ -111,6 +111,7 @@ export const agentAdapterLaunchPlanSchema = z
             mcpConfiguration: z.union([z.literal(true), planId]).optional(),
             workspaceMcpFile: packagePath.optional(),
             messageImages: z.literal(true).optional(),
+            generatedImages: z.strictObject({ directory: packagePath, provider: planId, tool: planId }).optional(),
             workspaceInstructions: packagePath.optional(),
             secretHookAsset: packagePath
               .refine((path) => /^secret-[a-z0-9-]+-(?:plugin|hook)\.mjs$/.test(path))

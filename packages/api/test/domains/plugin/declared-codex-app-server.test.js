@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import sharp from 'sharp';
+import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentGeneratedImagePort } from '../../../dist/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import {
   createAgentOpeningProcess,
@@ -41,12 +45,15 @@ test(
     process.env.CODEX_HOME = nativeHome;
     const fixture = join(commandHome, windows ? 'app-server.js' : 'codex');
     const thread = 'fac18ec8-8bb0-4145-a80a-441ace6774c0';
+    const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: '#48705b' } })
+      .png()
+      .toBuffer();
     await writeFile(
       fixture,
       [
         ...(windows ? [] : ['#!/usr/bin/env node']),
         "const { createInterface } = await import('node:readline');",
-        "const { writeFile } = await import('node:fs/promises');",
+        "const { mkdir, writeFile } = await import('node:fs/promises');",
         "const { join } = await import('node:path');",
         'const nativeHome = process.env.CODEX_HOME;',
         "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')) };",
@@ -68,6 +75,13 @@ test(
         "  else if (method === 'turn/start') {",
         "    if (params.threadId !== thread || params.input[0].text !== 'frozen App Server prompt') process.exit(24);",
         "    respond({turn:{id:'turn',status:'inProgress',items:[]}});",
+        "    const destination = join(nativeHome, 'generated_images', thread);",
+        '    await mkdir(destination, {recursive: true});',
+        "    const savedPath = join(destination, 'generated-item.png');",
+        `    const image = '${png.toString('base64')}';`,
+        "    await writeFile(savedPath, Buffer.from(image, 'base64'));",
+        "    send({method:'item/completed',params:{threadId:thread,turnId:'stale-turn',item:{type:'imageGeneration',id:'generated-item',status:'completed',savedPath,result:'YQ=='}}});",
+        "    send({method:'item/completed',params:{threadId:thread,turnId:'turn',item:{type:'imageGeneration',id:'generated-item',status:'completed',savedPath,result:image}}});",
         "    console.error('TRACE codex_api::sse::responses: SSE event: ' + JSON.stringify({type:'response.completed',response:{id:'fixture-response',model:'observed-model',prompt_cache_key:thread,private:'unpublished upstream data'}}));",
         "    send({method:'turn/completed',params:{threadId:thread,turn:{id:'turn',status:'completed'}}});",
         "  } else send({id,error:{code:-32601,message:'unexpected fixture method'}});",
@@ -77,7 +91,8 @@ test(
     );
     if (windows) await writeFile(join(commandHome, 'codex.cmd'), '@node "%~dp0\\app-server.js" %*\r\n');
 
-    const plan = manifest.adapters.find(({ id }) => id === 'codex-app-server').launchPlan[0];
+    const adapter = manifest.adapters.find(({ id }) => id === 'codex-app-server');
+    const plan = adapter.launchPlan[0];
     const lease = await new ModuleExecutionWorker().lease('declared-codex-app-server');
     t.after(() => lease.close());
     const worker = await (await lease.call('definition', join(packageRoot, 'src', 'index.mjs'), {})).start();
@@ -122,15 +137,39 @@ test(
       { signal: t.signal, nativeRuntime: { openProcess } },
     ).finally(opening.seal);
     assert.deepEqual(native, { ok: true, binding: { state: 'bound', nativeSessionId: thread } });
+    const published = [];
+    const nativeRuntime = projectAgentAdapterPorts(adapter, 'startTurn', t.signal, {
+      publishGeneratedImage: createAgentGeneratedImagePort(
+        { root: nativeHome, plan },
+        thread,
+        {
+          invocationId,
+          generatedImageUploadDir: join(commandHome, 'uploads'),
+          recordNativeGeneratedImage(block) {
+            published.push(block);
+          },
+        },
+        () => t.signal.throwIfAborted(),
+      ),
+    });
     const stream = await worker.actions['codex-app-server.startTurn'](
       {
         sessionId: invocationId,
         invocationId,
         prompt: 'frozen App Server prompt',
       },
-      { signal: t.signal },
+      { signal: t.signal, nativeRuntime },
     );
     assert.deepEqual((await Array.fromAsync(stream)).at(-1), { type: 'done', outcome: 'completed' });
+    assert.equal(published.length, 1);
+    assert.deepEqual(published[0].provenance.nativeOrigin, {
+      provider: 'codex',
+      invocationId,
+      sessionId: thread,
+      turnId: 'turn',
+      itemId: 'generated-item',
+      blobDigest: 'sha256:' + createHash('sha256').update(png).digest('hex'),
+    });
     await worker.actions['codex-app-server.release']({ sessionId: invocationId }, { signal: t.signal });
     const observed = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.equal(observed.hasKey, true);
