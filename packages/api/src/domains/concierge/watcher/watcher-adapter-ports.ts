@@ -27,10 +27,10 @@ function checkpointClient(threadId: string, history: History): BoundedWatcherNat
 function prepareOnce(authorized: () => boolean, configure: NonNullable<Watcher['prepare']>): Watcher {
   let prepared = false;
   return {
-    async prepare() {
+    async prepare(provider) {
       if (prepared || !authorized()) rejected('watcher provider preparation unavailable');
       prepared = true;
-      const config = await configure();
+      const config = await configure(provider);
       if (!authorized()) rejected('watcher admission expired');
       return config;
     },
@@ -39,12 +39,13 @@ function prepareOnce(authorized: () => boolean, configure: NonNullable<Watcher['
 
 export function watcherOpenPort(
   owner: BoundedWatcherRunPort,
-  provider: Parameters<BoundedWatcherRunPort['configureProvider']>[0],
+  transportEnv: Readonly<Record<string, string>>,
   authorized: () => boolean,
   disabledMcpServers: Record<string, { enabled: false }> = {},
 ): Watcher {
-  return prepareOnce(authorized, async () => {
-    const overrides = await owner.configureProvider(provider);
+  return prepareOnce(authorized, async (provider) => {
+    if (!provider) rejected('watcher provider facts unavailable');
+    const overrides = await owner.configureProvider({ ...provider, transportEnv });
     return {
       instructions: owner.instructions,
       tools: owner.tools,

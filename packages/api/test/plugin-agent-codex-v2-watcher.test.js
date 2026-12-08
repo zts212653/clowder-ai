@@ -85,14 +85,14 @@ test('opening a watcher waits for native account authorization and projects the 
     outputSchema: {},
     async configureProvider(input) {
       configurations++;
-      assert.equal(input, frozen);
+      assert.deepEqual(input, frozen);
       return provider;
     },
   };
-  const port = watcherOpenPort(owner, frozen, () => authorized);
+  const port = watcherOpenPort(owner, frozen.transportEnv, () => authorized);
   await assert.rejects(port.prepare(), /unavailable/);
   authorized = true;
-  const actual = await port.prepare();
+  const actual = await port.prepare({ config: frozen.config, account: frozen.account });
   assert.deepEqual(actual.config, { ...provider, mcp_servers: {} });
   await assert.rejects(port.prepare(), /unavailable/);
   assert.equal(configurations, 1);
@@ -198,11 +198,11 @@ test('opening a watcher preserves disabled ambient native MCP servers in thread 
         return {};
       },
     },
-    { config: {}, account: { type: 'chatgpt' }, transportEnv: {} },
+    {},
     () => true,
     { 'magpie-memory': { enabled: false }, node_repl: { enabled: false } },
   );
-  const actual = await port.prepare();
+  const actual = await port.prepare({ config: {}, account: { type: 'chatgpt' } });
   assert.deepEqual(actual.config.mcp_servers, {
     'magpie-memory': { enabled: false },
     node_repl: { enabled: false },

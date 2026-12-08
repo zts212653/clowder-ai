@@ -83,7 +83,7 @@ async function withSyntheticProcess(run) {
                 ' assertCurrent:async()=>{} });',
                 'export const planCodexV2WatcherProcess = async scope => ({',
                 ' cwd:scope.cwd, args:[], env:{}, nativePolicy:{sandbox:"read-only",approvalPolicy:"never"},',
-                ' mcpPolicy:[], providerInput:{config:{}} });',
+                ' mcpPolicy:[], transportEnv:{} });',
               ].join(''),
           );
         default:
@@ -133,7 +133,7 @@ test('managed first open accepts only the frozen account and workspace proof', w
           await assert.rejects(port.watcher.prepare(), /preparation unavailable/);
           return { ok: false, code: 'failed', reason: 'fixture login rejected' };
         }
-        await port.watcher.prepare();
+        await port.watcher.prepare({ config: {}, account: { type: 'chatgpt' } });
         return { ok: true, binding: { state: 'bound', nativeSessionId: nativeId } };
       });
       const before = receipts.length;

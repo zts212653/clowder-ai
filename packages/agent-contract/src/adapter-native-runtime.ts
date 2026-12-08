@@ -109,7 +109,7 @@ interface AgentAdapterWatcherHistory {
 }
 
 interface AgentAdapterWatcherRuntime {
-  prepare?(): Promise<{
+  prepare?(provider?: { config: Record<string, unknown>; account: Record<string, unknown> | null }): Promise<{
     /** An ordinary panel observer does not grant native history compaction. */
     mode?: 'panel';
     instructions: string;

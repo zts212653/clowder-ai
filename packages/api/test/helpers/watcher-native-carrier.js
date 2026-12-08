@@ -134,12 +134,13 @@ export async function* runWatcherFixtureCarrier(prompt, options, hooks = {}) {
                 model_providers: { [provider]: providerConfig },
                 ...watcher.config,
               },
+              configureProvider: () => watcher.configureProvider({
+                config: { model_provider: provider, model_providers: { [provider]: providerConfig } },
+                account: { type: 'chatgpt' },
+                transportEnv: hooks.proxyEnv ?? {},
+              }),
             },
-            {
-              config: { model_provider: provider, model_providers: { [provider]: providerConfig } },
-              account: { type: 'chatgpt' },
-              transportEnv: hooks.proxyEnv ?? {},
-            },
+            hooks.proxyEnv ?? {},
             () => !signal.aborted,
             hooks.disabledMcpServers,
           ),

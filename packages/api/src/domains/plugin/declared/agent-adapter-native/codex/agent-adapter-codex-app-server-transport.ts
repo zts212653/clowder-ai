@@ -267,7 +267,7 @@ async function openOAuthSession(
             ? {
                 watcher: watcherOpenPort(
                   watcher.bounded,
-                  watcherPlan.providerInput,
+                  watcherPlan.transportEnv,
                   () => binding.authorizedAccount() && !signal.aborted,
                   watcherPlan.disabledMcpServers,
                 ),
