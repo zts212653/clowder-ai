@@ -813,6 +813,7 @@ export function createAgentLaunchTransport({
                 ))),
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
+              ...(registeredAcp && profileOwner && { profileOwner }),
               executionPreferences: context.nativePreferences?.executionPreferences,
               ...('localSession' in context && {
                 localSession:
