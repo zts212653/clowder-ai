@@ -155,12 +155,23 @@ export type AgentAdapterV2HostContext = Pick<
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
   legacyScope?: AgentAdapterSessionScope;
   instructions?: string;
-  nativeSettings?: { systemPrompt?: string; settingsDocument?: string; contextWindowTokens?: number | null; cliConfigArgs?: readonly string[] };
-  nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'> & {
+  nativeSettings?: {
+    systemPrompt?: string;
+    settingsDocument?: string;
+    contextWindowTokens?: number | null;
+    cliConfigArgs?: readonly string[];
+  };
+  nativeMcp?: Pick<
+    HostOptions,
+    'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'
+  > & {
     workspaceLayers?: readonly { path: string; cwd: string }[];
     workspaceEnabled?: boolean;
   };
-  nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride' | 'requiredTools' | 'nativeSessionBinding'>;
+  nativePreferences?: Pick<
+    HostOptions,
+    'executionPreferences' | 'reasoningEffortOverride' | 'requiredTools' | 'nativeSessionBinding'
+  >;
   nativeAcpRegistration?: ReturnType<typeof nativeAcpFacts>;
   nativeHistory?: { authority: NonNullable<HostOptions['agyAcpRecovery']>; hostSessionId?: string };
   nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
@@ -201,6 +212,9 @@ export type AgentAdapterV2HostContext = Pick<
         invocationId: string;
         nativeSessionId: string;
         controlAccountRef?: string;
+        controlSourceSession?: string;
+        controlTarget?: { threadId: string; durableSessionId: string };
+        controlReadOnly?: true;
         publishCompaction?: AgentAdapterNativeRuntime['publishCompaction'];
       }
     | {
@@ -606,12 +620,18 @@ export function createAgentAdapterSessionProvider(
               signal,
               {
                 action: 'openSession',
-                ...(portable.preservesNativeCarrier ? {
-                  legacyScope: {
-                    ...scope, instructions: effectiveInstructions, hostOptions,
-                    ...(request ? { resumeNativeSessionId: request.nativeSessionId, resumePolicy: request.onUnavailable } : {}),
-                  },
-                } : {}),
+                ...(portable.preservesNativeCarrier
+                  ? {
+                      legacyScope: {
+                        ...scope,
+                        instructions: effectiveInstructions,
+                        hostOptions,
+                        ...(request
+                          ? { resumeNativeSessionId: request.nativeSessionId, resumePolicy: request.onUnavailable }
+                          : {}),
+                      },
+                    }
+                  : {}),
                 roleId: portable.catId,
                 model,
                 ...(portable.declaresRemoteHttp ? { roleId: portable.catId } : {}),
@@ -627,9 +647,12 @@ export function createAgentAdapterSessionProvider(
                 instructions: effectiveInstructions,
                 nativeMcp: {
                   callbackEnv: hostOptions?.callbackEnv,
-                  frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
+                  frozenNativeMcpConfig:
+                    hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
                   workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
-                  workspaceEnabled: hostOptions?.frozenKimiMcpConfig ? !!hostOptions.frozenKimiMcpConfig.mcpConfig : undefined,
+                  workspaceEnabled: hostOptions?.frozenKimiMcpConfig
+                    ? !!hostOptions.frozenKimiMcpConfig.mcpConfig
+                    : undefined,
                   frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
                   frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
                 },
@@ -828,7 +851,8 @@ export function createAgentAdapterSessionProvider(
                   protocol: 'agent-adapter-v2',
                   model: facts?.nativeModel ?? ((liveModel ? preferences?.model : binding.scope.model) || undefined),
                   reasoningEffort:
-                    facts?.nativeEffort ?? ((liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined),
+                    facts?.nativeEffort ??
+                    ((liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined),
                   ...(facts?.readOnly || input.invocation.toolExecutionPolicy?.mode === 'read_only'
                     ? { toolExecutionPolicy: 'read_only' as const }
                     : {}),
@@ -894,9 +918,11 @@ export function createAgentAdapterSessionProvider(
             signal,
             {
               action: 'startTurn',
-              ...(portable.preservesNativeCarrier ? {
-                legacyScope: { ...binding.scope, hostOptions, prompt, nativeSessionId: binding.nativeId },
-              } : {}),
+              ...(portable.preservesNativeCarrier
+                ? {
+                    legacyScope: { ...binding.scope, hostOptions, prompt, nativeSessionId: binding.nativeId },
+                  }
+                : {}),
               roleId: portable.catId,
               model: liveModel ? preferences?.model : binding.scope.model,
               nativeSessionId: binding.nativeId,
@@ -926,9 +952,12 @@ export function createAgentAdapterSessionProvider(
               instructions: binding.scope.instructions,
               nativeMcp: {
                 callbackEnv: hostOptions?.callbackEnv,
-                frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
+                frozenNativeMcpConfig:
+                  hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
                 workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
-                workspaceEnabled: hostOptions?.frozenKimiMcpConfig ? !!hostOptions.frozenKimiMcpConfig.mcpConfig : undefined,
+                workspaceEnabled: hostOptions?.frozenKimiMcpConfig
+                  ? !!hostOptions.frozenKimiMcpConfig.mcpConfig
+                  : undefined,
                 frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
                 frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
               },

@@ -11,7 +11,7 @@ import {
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
-import { claudeNativeWorkspaceSettings } from '../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile.js';
+import { inspectAgentExistingProfile } from '../../dist/domains/plugin/declared/agent-adapter/agent-existing-profile-acl.js';
 import { findDshAdapterDesktop } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
 import { makePrivateAgentTestDirectory } from '../helpers/private-agent-test-directory.js';
 
@@ -84,59 +84,62 @@ test('findDshAdapterDesktop reports dsh_windows_only gracefully on non-win32 pla
   }
 });
 
-test(
-  'Windows Claude separates profile ACL verdicts from failed checks',
-  { skip: process.platform !== 'win32' },
-  async (t) => {
-    const replies = [
-      [null, 'profile_not_private'],
-      [null, 'workspace_unsafe'],
-      [Object.assign(new Error('timed out'), { code: null, killed: true, signal: 'SIGTERM' }), ''],
-      [Object.assign(new Error('cannot start'), { code: 'ENOENT' }), ''],
-      [null, 'unrecognized result'],
-    ];
-    const exec = t.mock.method(childProcess, 'execFile', (_command, _args, _options, callback) => {
-      queueMicrotask(() => callback(...replies.shift()));
-      return {};
-    });
-    syncBuiltinESMExports();
-    try {
-      const outcomes = [];
-      while (replies.length) outcomes.push(await claudeNativeWorkspaceSettings('profile', 'workspace', true));
-      assert.deepEqual(outcomes, [
-        'profile_not_private',
-        'workspace_unsafe',
-        'profile_acl_probe_timeout',
-        'profile_acl_probe_failed',
-        'profile_acl_probe_failed',
-      ]);
-    } finally {
-      exec.mock.restore();
-      syncBuiltinESMExports();
-    }
-  },
-);
+function inspectWorkspaceProfile(profile, cwd) {
+  return inspectAgentExistingProfile({
+    profile,
+    profileFiles: [join(profile, 'settings.json'), join(profile, 'login.json')],
+    cwd,
+    workspaceConfigDirectory: '.adapter',
+    workspaceFiles: ['settings.json'],
+    allowLocalReader: true,
+  });
+}
 
-test(
-  'POSIX Claude refuses a linked workspace settings directory',
-  { skip: process.platform === 'win32' },
-  async (t) => {
-    const parent = await realpath(process.env.RUNNER_TEMP ?? tmpdir());
-    const root = await mkdtemp(join(parent, 'claude-profile-owner-'));
-    const previousHome = process.env.HOME;
-    process.env.HOME = root;
-    t.after(() => {
-      if (previousHome === undefined) delete process.env.HOME;
-      else process.env.HOME = previousHome;
-      return rm(root, { recursive: true, force: true });
-    });
-    assert.equal(homedir(), root);
-    const profile = join(root, 'profile');
-    const workspace = join(root, 'workspace');
-    const empty = join(root, 'empty');
-    await Promise.all([mkdir(profile, { mode: 0o700 }), mkdir(workspace), mkdir(empty)]);
-    assert.equal(await claudeNativeWorkspaceSettings(profile, workspace, true), 'user,project,local');
-    await symlink(empty, join(workspace, '.claude'));
-    assert.equal(await claudeNativeWorkspaceSettings(profile, workspace, true), 'workspace_unsafe');
-  },
-);
+test('Windows separates profile ACL verdicts from failed checks', { skip: process.platform !== 'win32' }, async (t) => {
+  const replies = [
+    [null, 'profile_not_private'],
+    [null, 'workspace_unsafe'],
+    [Object.assign(new Error('timed out'), { code: null, killed: true, signal: 'SIGTERM' }), ''],
+    [Object.assign(new Error('cannot start'), { code: 'ENOENT' }), ''],
+    [null, 'unrecognized result'],
+  ];
+  const exec = t.mock.method(childProcess, 'execFile', (_command, _args, _options, callback) => {
+    queueMicrotask(() => callback(...replies.shift()));
+    return {};
+  });
+  syncBuiltinESMExports();
+  try {
+    const outcomes = [];
+    while (replies.length) outcomes.push(await inspectWorkspaceProfile('profile', 'workspace'));
+    assert.deepEqual(outcomes, [
+      'profile_not_private',
+      'workspace_unsafe',
+      'profile_acl_probe_timeout',
+      'profile_acl_probe_failed',
+      'profile_acl_probe_failed',
+    ]);
+  } finally {
+    exec.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('POSIX refuses a linked workspace settings directory', { skip: process.platform === 'win32' }, async (t) => {
+  const parent = await realpath(process.env.RUNNER_TEMP ?? tmpdir());
+  const root = await mkdtemp(join(parent, 'claude-profile-owner-'));
+  const previousHome = process.env.HOME;
+  process.env.HOME = root;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    return rm(root, { recursive: true, force: true });
+  });
+  assert.equal(homedir(), root);
+  const profile = join(root, 'profile');
+  const workspace = join(root, 'workspace');
+  const empty = join(root, 'empty');
+  await Promise.all([mkdir(profile, { mode: 0o700 }), mkdir(workspace), mkdir(empty)]);
+  assert.equal(await inspectWorkspaceProfile(profile, workspace), 'user,project,local');
+  await symlink(empty, join(workspace, '.adapter'));
+  assert.equal(await inspectWorkspaceProfile(profile, workspace), 'workspace_unsafe');
+});

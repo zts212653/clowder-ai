@@ -8,6 +8,8 @@ import {
 } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/l0-compiler.js';
+import { captureInvocationL0Input } from '../../../cats/services/agents/providers/l0-input-capture.js';
 import { ExecutionAdmissionConflict } from '../../../cats/services/agents/registry/AgentServiceUnavailableError.js';
 import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import type { ProviderNativeControlScope, ProviderNativeThreadFork } from '../../../cats/services/types.js';
@@ -37,7 +39,7 @@ export function createDeclaredNativeControls(input: {
     scope: ProviderNativeControlScope | undefined,
     invocationId: string,
     sessionId: string,
-    target?: string,
+    target?: { workingDirectory?: string; threadId: string; durableSessionId: string },
   ) {
     const role = catRegistry.tryGet(input.catId)?.config;
     const boundary = scope?.source.hostExecutionBoundary;
@@ -53,11 +55,13 @@ export function createDeclaredNativeControls(input: {
       (role.accountRef !== undefined && role.accountRef !== boundary.accountRef) ||
       (scope.source.nativeSessionBinding && scope.source.nativeSessionBinding.cliSessionId !== sessionId) ||
       !matchesAgentAdapterSessionId(input.pattern, sessionId) ||
-      (action === 'fork' && !target)
+      (action === 'fork' && !target?.workingDirectory)
     )
       throw new ExecutionAdmissionConflict('Native control session is unavailable');
     const physical = await Promise.all(
-      [cwd, boundary.workspaceRoot, ...(target ? [target] : [])].map((path) => realpath(path)),
+      [cwd, boundary.workspaceRoot, ...(target?.workingDirectory ? [target.workingDirectory] : [])].map((path) =>
+        realpath(path),
+      ),
     );
     if (!physical.every((directory) => pathsEqual(directory, cwd)))
       throw new ExecutionAdmissionConflict('Native control workspace is outside its admitted scope');
@@ -66,10 +70,13 @@ export function createDeclaredNativeControls(input: {
       cwd,
       invocationId,
       roleId: input.catId,
+      model: role.defaultModel,
       nativeSessionId: sessionId,
       profileOwner: { userId: scope.userId, threadId: scope.source.threadId },
       profileProjectRoot: boundary.projectRoot,
       controlAccountRef: boundary.accountRef ?? undefined,
+      controlSourceSession: scope.source.durableSessionId,
+      ...(target && { controlTarget: { threadId: target.threadId, durableSessionId: target.durableSessionId } }),
     } satisfies AgentAdapterV2HostContext;
   }
 
@@ -77,7 +84,7 @@ export function createDeclaredNativeControls(input: {
     ...(input.plans.some(({ action }) => action === 'fork') && {
       async requestNativeFork({ scope, invocationId, sessionId, timeoutMs }) {
         const active = AbortSignal.any([input.lifetime, AbortSignal.timeout(timeoutMs)]);
-        const context = await controlContext('fork', scope, invocationId, sessionId, scope?.target.workingDirectory);
+        const context = await controlContext('fork', scope, invocationId, sessionId, scope?.target);
         const result = forkResult.parse(await input.invoke('fork', { sessionId }, context, active));
         if (
           result.sourceRuntimeSessionId !== sessionId ||
@@ -89,9 +96,28 @@ export function createDeclaredNativeControls(input: {
       },
     }),
     ...(input.plans.some(({ action }) => action === 'compact') && {
-      async requestNativeCompaction({ scope, invocationId, sessionId, timeoutMs, onObserved }) {
+      async requestNativeCompaction({ scope, invocationId, sessionId, timeoutMs, onObserved, frozenL0Input }) {
         const active = AbortSignal.any([input.lifetime, AbortSignal.timeout(timeoutMs)]);
         const context = await controlContext('compact', scope, invocationId, sessionId);
+        const plan = input.plans.find(({ action }) => action === 'compact');
+        const executable = plan?.executable;
+        let instructions: string | undefined;
+        if (executable?.source === 'packageNode' && executable.nativeInput?.nativeSettings) {
+          const role = catRegistry.tryGet(input.catId)?.config;
+          if (!role) throw new ExecutionAdmissionConflict('Native compaction member is unavailable');
+          const userId = context.profileOwner.userId;
+          instructions =
+            (await compileL0ViaSubprocess({
+              frozenInput:
+                frozenL0Input ??
+                captureInvocationL0Input({ catId: role.id, userId, catConfig: role, readOnlyCatalog: true }),
+              requireFrozenInput: true,
+              catId: role.id,
+              userId,
+            })) ?? undefined;
+          if (!instructions) throw new ExecutionAdmissionConflict('Native compaction instructions are unavailable');
+        }
+        active.throwIfAborted();
         let observed: z.infer<typeof agentAdapterCompactionSchema> | undefined;
         const result = agentAdapterCompactionSchema.parse(
           await input.invoke(
@@ -99,6 +125,8 @@ export function createDeclaredNativeControls(input: {
             { sessionId },
             {
               ...context,
+              instructions,
+              ...(plan?.mode === 'read_only' && { controlReadOnly: true as const }),
               async publishCompaction(event: z.infer<typeof agentAdapterCompactionSchema>, signal: AbortSignal) {
                 signal.throwIfAborted();
                 if (event.runtimeSessionId !== sessionId || observed)

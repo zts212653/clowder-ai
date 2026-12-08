@@ -19,6 +19,7 @@ import {
   readAgentAssetPaths,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
+import { createDeclaredNativeControls } from '../../../dist/domains/plugin/declared/agent-adapter/declared-native-controls.js';
 import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
@@ -54,6 +55,74 @@ test('only the catalog admission can grant a declared native process for the cur
   );
 });
 
+test('declared native controls bind an exact workspace, source and target', async (t) => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'declared-rotation-')));
+  const other = await mkdtemp(join(tmpdir(), 'declared-rotation-other-'));
+  t.after(() => Promise.all([workspace, other].map((path) => rm(path, { recursive: true, force: true }))));
+  const role = catRegistry.get('opus').config;
+  const implementationKey = 'plugin:catalog.fixture/agent';
+  const sessionId = 'original';
+  const boundary = {
+    v: 1 as const,
+    clientId: role.clientId,
+    carrier: role.carrier ?? 'undeclared',
+    accountRef: role.accountRef ?? null,
+    workspaceRoot: workspace,
+    projectRoot: workspace,
+    implementationKey,
+    implementationGeneration: 'fixture',
+  };
+  const scope = {
+    userId: 'operator',
+    source: {
+      threadId: 'source',
+      durableSessionId: 'source-durable',
+      workingDirectory: workspace,
+      hostExecutionBoundary: boundary,
+    },
+  };
+  const target = { threadId: 'target', durableSessionId: 'target-durable', workingDirectory: workspace };
+  const owned = { runtimeSessionId: sessionId, eventId: 'manual', evidenceRef: 'evidence' };
+  let observed = { ...owned, runtimeSessionId: 'foreign' };
+  let calls = 0;
+  const controls = createDeclaredNativeControls({
+    catId: role.id,
+    implementationKeys: [implementationKey],
+    pattern: '^[a-z]+$',
+    source: 'opencode_acp',
+    plans: [
+      { ...node, action: 'fork' },
+      { ...node, action: 'compact', mode: 'read_only' },
+    ],
+    lifetime: new AbortController().signal,
+    async invoke(action, params, context, signal) {
+      calls++;
+      assert.equal(params.sessionId, sessionId);
+      assert.equal(context.controlSourceSession, 'source-durable');
+      if (action === 'fork') {
+        assert.deepEqual(context.controlTarget, { threadId: 'target', durableSessionId: 'target-durable' });
+        return { sourceRuntimeSessionId: sessionId, forkedRuntimeSessionId: 'forked' };
+      }
+      assert.equal(context.controlReadOnly, true);
+      await context.publishCompaction?.(observed, signal);
+      return observed;
+    },
+  });
+  const input = { sessionId, invocationId: 'control', timeoutMs: 5000 };
+  await assert.rejects(
+    controls?.requestNativeFork?.({ ...input, scope: { ...scope, target: { ...target, workingDirectory: other } } }),
+    /workspace is outside/,
+  );
+  assert.equal(calls, 0);
+  assert.equal(
+    (await controls?.requestNativeFork?.({ ...input, scope: { ...scope, target } }))?.forkedRuntimeSessionId,
+    'forked',
+  );
+  await assert.rejects(controls?.requestNativeCompaction?.({ ...input, scope }), /outside its admitted session/);
+  observed = owned;
+  assert.deepEqual(await controls?.requestNativeCompaction?.({ ...input, scope }), owned);
+});
+
 test('the process projection accepts a declared selector, not Worker launch authority', async () => {
   const signal = new AbortController().signal;
   const open = projectAgentAdapterProcess(
@@ -78,71 +147,106 @@ test('the process projection accepts a declared selector, not Worker launch auth
   );
 });
 
-test('a configured-profile plan opens the historical member directory for the signed helper', { timeout: 30_000 }, async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-configured-profile-fixture-')));
-  const workspace = join(root, 'workspace');
-  const packageRoot = join(root, 'package');
-  const profileRoot = join(root, 'saved-profiles');
-  const previous = process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT;
-  process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = profileRoot;
-  t.after(async () => {
-    if (previous === undefined) delete process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT;
-    else process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = previous;
-    await rm(root, { recursive: true, force: true });
-  });
-  await Promise.all([mkdir(workspace), mkdir(packageRoot)]);
-  await writeFile(join(packageRoot, 'inspect.mjs'), [
-    'import { readFileSync } from "node:fs";',
-    'const input = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE, "utf8"));',
-    'console.log(JSON.stringify({ profileHome: input.profileHome, saved: input.nativeSessionBinding?.cliSessionId, workspace: input.workspace }));',
-  ].join('\n'));
-  const { signal } = t;
-  const plan = agentAdapterLaunchPlanSchema.parse({
-    ...node, carrier: 'acp', args: [], cwd: 'privateHome',
-    executable: {
-      source: 'packageNode', command: 'inspect.mjs',
-      nativeInput: {
-        command: basename(process.execPath),
-        configuredProfile: {
-          rootField: 'profile.root', rootEnvironment: 'CAT_CAFE_FIXTURE_PROFILE_ROOT',
-          defaultRoot: '.cat-cafe/saved-fixture', nameField: 'profile.id', directory: 'acp',
+test(
+  'a configured-profile plan opens the historical member directory for the signed helper',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-configured-profile-fixture-')));
+    const workspace = join(root, 'workspace');
+    const packageRoot = join(root, 'package');
+    const profileRoot = join(root, 'saved-profiles');
+    const previous = process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT;
+    process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = profileRoot;
+    t.after(async () => {
+      if (previous === undefined) delete process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT;
+      else process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = previous;
+      await rm(root, { recursive: true, force: true });
+    });
+    await Promise.all([mkdir(workspace), mkdir(packageRoot)]);
+    await writeFile(
+      join(packageRoot, 'inspect.mjs'),
+      [
+        'import { readFileSync } from "node:fs";',
+        'const input = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE, "utf8"));',
+        'console.log(JSON.stringify({ profileHome: input.profileHome, saved: input.nativeSessionBinding?.cliSessionId, workspace: input.workspace }));',
+      ].join('\n'),
+    );
+    const { signal } = t;
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      ...node,
+      carrier: 'acp',
+      args: [],
+      cwd: 'privateHome',
+      executable: {
+        source: 'packageNode',
+        command: 'inspect.mjs',
+        nativeInput: {
+          command: basename(process.execPath),
+          configuredProfile: {
+            rootField: 'profile.root',
+            rootEnvironment: 'CAT_CAFE_FIXTURE_PROFILE_ROOT',
+            defaultRoot: '.cat-cafe/saved-fixture',
+            nameField: 'profile.id',
+            directory: 'acp',
+          },
+          resumeBinding: true,
         },
-        resumeBinding: true,
       },
-    },
-  });
-  const instance = { packageDigest: 'approved-fixture', lifecycleRevision: 1 };
-  const transport = createAgentLaunchTransport({
-    activation: signal, packageDigest: instance.packageDigest, packageRoot, plans: [plan],
-    managedProfile: { scope: 'session', implementation: 'fixture/configured' },
-    readAuthority: async () => ({ instance, lifetime: signal }), assertMember: () => {},
-    async invoke(_action, params, requested, ports) {
-      const hostSessionId = String(params.sessionId);
-      const profile = await ports.prepare({ hostSessionId, instructions: 'Frozen owner L0' }, requested);
-      assert.equal(profile.carrier, 'acp');
-      const process = await ports.openProcess({ hostSessionId, planId: plan.id }, requested);
-      t.after(() => process.terminate());
-      const [stdout, [exit]] = await Promise.all([Array.fromAsync(process.stdout), Array.fromAsync(process.exit)]);
-      assert.equal(exit?.code, 0);
-      return JSON.parse(Buffer.concat(stdout).toString('utf8'));
-    },
-  });
-  const accepted = await transport('openSession', { sessionId: 'saved' }, signal, {
-    action: 'openSession', cwd: workspace, roleId: 'fixture-member',
-    nativePreferences: {
-      nativeSessionBinding: {
-        v: 1, carrier: 'agy_acp', cliSessionId: 'native-saved', model: 'fixture-model',
-        agentName: 'cat-cafe-fixture-member', profileHome: join(profileRoot, 'fixture-member', 'acp'),
-        workspaceRoot: workspace, permissionMode: 'request-review', l0Hash: 'fixture',
+    });
+    const instance = { packageDigest: 'approved-fixture', lifecycleRevision: 1 };
+    const transport = createAgentLaunchTransport({
+      activation: signal,
+      packageDigest: instance.packageDigest,
+      packageRoot,
+      plans: [plan],
+      managedProfile: { scope: 'session', implementation: 'fixture/configured' },
+      readAuthority: async () => ({ instance, lifetime: signal }),
+      assertMember: () => {},
+      async invoke(_action, params, requested, ports) {
+        const hostSessionId = String(params.sessionId);
+        const profile = await ports.prepare({ hostSessionId, instructions: 'Frozen owner L0' }, requested);
+        assert.equal(profile.carrier, 'acp');
+        const process = await ports.openProcess({ hostSessionId, planId: plan.id }, requested);
+        t.after(() => process.terminate());
+        const [stdout, [exit]] = await Promise.all([Array.fromAsync(process.stdout), Array.fromAsync(process.exit)]);
+        assert.equal(exit?.code, 0);
+        return JSON.parse(Buffer.concat(stdout).toString('utf8'));
       },
-    },
-  });
-  assert.deepEqual(accepted, { profileHome: join(profileRoot, 'fixture-member', 'acp'), saved: 'native-saved', workspace });
-  process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = workspace;
-  await assert.rejects(transport('openSession', { sessionId: 'escapes' }, signal, {
-    action: 'openSession', cwd: workspace, roleId: 'fixture-member',
-  }), /outside its admitted scope/);
-});
+    });
+    const accepted = await transport('openSession', { sessionId: 'saved' }, signal, {
+      action: 'openSession',
+      cwd: workspace,
+      roleId: 'fixture-member',
+      nativePreferences: {
+        nativeSessionBinding: {
+          v: 1,
+          carrier: 'agy_acp',
+          cliSessionId: 'native-saved',
+          model: 'fixture-model',
+          agentName: 'cat-cafe-fixture-member',
+          profileHome: join(profileRoot, 'fixture-member', 'acp'),
+          workspaceRoot: workspace,
+          permissionMode: 'request-review',
+          l0Hash: 'fixture',
+        },
+      },
+    });
+    assert.deepEqual(accepted, {
+      profileHome: join(profileRoot, 'fixture-member', 'acp'),
+      saved: 'native-saved',
+      workspace,
+    });
+    process.env.CAT_CAFE_FIXTURE_PROFILE_ROOT = workspace;
+    await assert.rejects(
+      transport('openSession', { sessionId: 'escapes' }, signal, {
+        action: 'openSession',
+        cwd: workspace,
+        roleId: 'fixture-member',
+      }),
+      /outside its admitted scope/,
+    );
+  },
+);
 
 test('declared positional prompts and optional flags expand from Host-owned inputs', () => {
   const plan = agentAdapterLaunchPlanSchema.parse({
@@ -496,118 +600,136 @@ test('a registered shipped plan admits ordinary native inputs and still rejects 
   assert.equal(actions, 1);
 });
 
-test('an existing profile is disclosed only to the owned process and streaming input waits for the prepared record', { timeout: 90_000 }, async (t) => {
-  const data = await createAgentLaunchHome();
-  const profile = await createAgentLaunchHome(data);
-  const workspace = await createAgentLaunchHome(data);
-  const packageRoot = await createAgentLaunchHome(data);
-  const dataBefore = process.env.CAT_CAFE_DATA_DIR;
-  const pathBefore = process.env.PATH;
-  const profileBefore = process.env.FIXTURE_ORIGINAL_PROFILE;
-  process.env.CAT_CAFE_DATA_DIR = data;
-  process.env.FIXTURE_ORIGINAL_PROFILE = profile;
-  process.env.PATH = [dirname(process.execPath), pathBefore].filter(Boolean).join(delimiter);
-  t.after(async () => {
-    if (profileBefore === undefined) delete process.env.FIXTURE_ORIGINAL_PROFILE;
-    else process.env.FIXTURE_ORIGINAL_PROFILE = profileBefore;
-    if (dataBefore === undefined) delete process.env.CAT_CAFE_DATA_DIR;
-    else process.env.CAT_CAFE_DATA_DIR = dataBefore;
-    if (pathBefore === undefined) delete process.env.PATH;
-    else process.env.PATH = pathBefore;
-    await rm(data, { recursive: true, force: true });
-  });
-  await writeFile(join(profile, 'login.json'), '{"fixture":true}', { mode: 0o600 });
-  await writeFile(join(packageRoot, 'agent.mjs'), `
+test(
+  'an existing profile is disclosed only to the owned process and streaming input waits for the prepared record',
+  { timeout: 90_000 },
+  async (t) => {
+    const data = await createAgentLaunchHome();
+    const profile = await createAgentLaunchHome(data);
+    const workspace = await createAgentLaunchHome(data);
+    const packageRoot = await createAgentLaunchHome(data);
+    const dataBefore = process.env.CAT_CAFE_DATA_DIR;
+    const pathBefore = process.env.PATH;
+    const profileBefore = process.env.FIXTURE_ORIGINAL_PROFILE;
+    process.env.CAT_CAFE_DATA_DIR = data;
+    process.env.FIXTURE_ORIGINAL_PROFILE = profile;
+    process.env.PATH = [dirname(process.execPath), pathBefore].filter(Boolean).join(delimiter);
+    t.after(async () => {
+      if (profileBefore === undefined) delete process.env.FIXTURE_ORIGINAL_PROFILE;
+      else process.env.FIXTURE_ORIGINAL_PROFILE = profileBefore;
+      if (dataBefore === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = dataBefore;
+      if (pathBefore === undefined) delete process.env.PATH;
+      else process.env.PATH = pathBefore;
+      await rm(data, { recursive: true, force: true });
+    });
+    await writeFile(join(profile, 'login.json'), '{"fixture":true}', { mode: 0o600 });
+    await writeFile(
+      join(packageRoot, 'agent.mjs'),
+      `
     import { readFileSync } from 'node:fs';
     const metadata = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE, 'utf8'));
     const bytes = Buffer.concat(await Array.fromAsync(process.stdin));
     process.stdout.write(JSON.stringify({ profile: metadata.existingProfile, input: bytes.toString() }));
-  `);
-  const plan = agentAdapterLaunchPlanSchema.parse({
-    id: 'scope',
-    action: 'startTurn',
-    executable: {
-      source: 'packageNode',
-      command: 'agent.mjs',
-      nativeInput: {
-        command: basename(process.execPath),
-        recordPreparedInput: true,
-        existingProfile: {
-          homeEnvironment: 'FIXTURE_ORIGINAL_PROFILE',
-          homeDirectory: '.fixture',
-          profileFiles: ['login.json'],
-          userFiles: [],
-          workspaceConfigDirectory: '.fixture',
-          workspaceFiles: ['settings.json'],
-          stateDirectory: 'ownership',
-          allowLocalReader: true,
+  `,
+    );
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      id: 'scope',
+      action: 'startTurn',
+      executable: {
+        source: 'packageNode',
+        command: 'agent.mjs',
+        nativeInput: {
+          command: basename(process.execPath),
+          recordPreparedInput: true,
+          existingProfile: {
+            homeEnvironment: 'FIXTURE_ORIGINAL_PROFILE',
+            homeDirectory: '.fixture',
+            profileFiles: ['login.json'],
+            userFiles: [],
+            workspaceConfigDirectory: '.fixture',
+            workspaceFiles: ['settings.json'],
+            stateDirectory: 'ownership',
+            allowLocalReader: true,
+          },
         },
       },
-    },
-    args: [],
-    cwd: 'workspace',
-    transport: 'stdio',
-  });
-  const lifetime = new AbortController().signal;
-  const instance = { packageDigest: 'admitted', lifecycleRevision: 1 };
-  const verdict = await inspectAgentExistingProfile({
-    profile, profileFiles: [join(profile, 'login.json')], cwd: workspace,
-    workspaceConfigDirectory: '.fixture', workspaceFiles: ['settings.json'], allowLocalReader: true,
-  });
-  const admitsExisting = ['user', 'user_locked', 'user,project,local'].includes(verdict);
-  assert.equal(plan.executable.source, 'packageNode');
-  const freshPlan = { ...plan, id: 'fresh-stream', executable: {
-    ...plan.executable, nativeInput: { command: basename(process.execPath), recordPreparedInput: true as const },
-  } };
-  const transport = createAgentLaunchTransport({
-    activation: lifetime,
-    packageDigest: instance.packageDigest,
-    packageRoot,
-    plans: [plan, freshPlan],
-    managedProfile: { scope: 'session', implementation: 'fixture/existing-profile' },
-    readAuthority: async () => ({ instance, lifetime }),
-    assertMember: () => {},
-    async invoke(_action, params, signal, ports) {
-      assert.ok(ports?.openProcess && ports.recordPreparedInput);
-      const planId = params.planId === freshPlan.id ? freshPlan.id : plan.id;
-      const child = await ports.openProcess({ hostSessionId: 'session', planId }, signal);
-      t.after(() => child.terminate());
-      await assert.rejects(child.write(Buffer.from('unchecked')), /not recorded/);
-      await ports.recordPreparedInput({ nativeInstructions: 'owned instructions' }, signal);
-      await child.write(Buffer.from('approved streaming input'));
-      await child.endInput();
-      const [bytes, exit] = await Promise.all([Array.fromAsync(child.stdout), Array.fromAsync(child.exit)]);
-      assert.equal(exit[0]?.code, 0);
-      const result = JSON.parse(Buffer.concat(bytes).toString());
-      if (planId === plan.id) {
-        assert.equal(result.profile.path, profile);
-        assert.equal(result.profile.owner, 'operator');
-        assert.equal(result.profile.thread, 'fixture-thread');
-        assert.equal(result.profile.ownership, join(data, 'ownership'));
-      } else assert.equal(result.profile, undefined);
-      assert.equal(result.input, 'approved streaming input');
-    },
-  });
-  const context = {
-    action: 'startTurn' as const,
-    cwd: workspace,
-    invocationId: 'invocation',
-    roleId: 'owner',
-    profileProjectRoot: workspace,
-    profileOwner: { userId: 'operator', threadId: 'fixture-thread' },
-    async recordPreparedWorkerTurn(instructions: string) { assert.equal(instructions, 'owned instructions'); },
-  };
-  if (admitsExisting) {
-    await transport('startTurn', { sessionId: 'session' }, lifetime, context);
-  } else {
-    await assert.rejects(
-      transport('startTurn', { sessionId: 'session' }, lifetime, context),
-      /Agent existing profile inspection rejected launch/,
-    );
-    t.diagnostic(`Existing-profile inspection rejected the fixture (${verdict})`);
-    await transport('startTurn', { sessionId: 'session', planId: freshPlan.id }, lifetime, context);
-  }
-});
+      args: [],
+      cwd: 'workspace',
+      transport: 'stdio',
+    });
+    const lifetime = new AbortController().signal;
+    const instance = { packageDigest: 'admitted', lifecycleRevision: 1 };
+    const verdict = await inspectAgentExistingProfile({
+      profile,
+      profileFiles: [join(profile, 'login.json')],
+      cwd: workspace,
+      workspaceConfigDirectory: '.fixture',
+      workspaceFiles: ['settings.json'],
+      allowLocalReader: true,
+    });
+    const admitsExisting = ['user', 'user_locked', 'user,project,local'].includes(verdict);
+    assert.equal(plan.executable.source, 'packageNode');
+    const freshPlan = {
+      ...plan,
+      id: 'fresh-stream',
+      executable: {
+        ...plan.executable,
+        nativeInput: { command: basename(process.execPath), recordPreparedInput: true as const },
+      },
+    };
+    const transport = createAgentLaunchTransport({
+      activation: lifetime,
+      packageDigest: instance.packageDigest,
+      packageRoot,
+      plans: [plan, freshPlan],
+      managedProfile: { scope: 'session', implementation: 'fixture/existing-profile' },
+      readAuthority: async () => ({ instance, lifetime }),
+      assertMember: () => {},
+      async invoke(_action, params, signal, ports) {
+        assert.ok(ports?.openProcess && ports.recordPreparedInput);
+        const planId = params.planId === freshPlan.id ? freshPlan.id : plan.id;
+        const child = await ports.openProcess({ hostSessionId: 'session', planId }, signal);
+        t.after(() => child.terminate());
+        await assert.rejects(child.write(Buffer.from('unchecked')), /not recorded/);
+        await ports.recordPreparedInput({ nativeInstructions: 'owned instructions' }, signal);
+        await child.write(Buffer.from('approved streaming input'));
+        await child.endInput();
+        const [bytes, exit] = await Promise.all([Array.fromAsync(child.stdout), Array.fromAsync(child.exit)]);
+        assert.equal(exit[0]?.code, 0);
+        const result = JSON.parse(Buffer.concat(bytes).toString());
+        if (planId === plan.id) {
+          assert.equal(result.profile.path, profile);
+          assert.equal(result.profile.owner, 'operator');
+          assert.equal(result.profile.thread, 'fixture-thread');
+          assert.equal(result.profile.ownership, join(data, 'ownership'));
+        } else assert.equal(result.profile, undefined);
+        assert.equal(result.input, 'approved streaming input');
+      },
+    });
+    const context = {
+      action: 'startTurn' as const,
+      cwd: workspace,
+      invocationId: 'invocation',
+      roleId: 'owner',
+      profileProjectRoot: workspace,
+      profileOwner: { userId: 'operator', threadId: 'fixture-thread' },
+      async recordPreparedWorkerTurn(instructions: string) {
+        assert.equal(instructions, 'owned instructions');
+      },
+    };
+    if (admitsExisting) {
+      await transport('startTurn', { sessionId: 'session' }, lifetime, context);
+    } else {
+      await assert.rejects(
+        transport('startTurn', { sessionId: 'session' }, lifetime, context),
+        /Agent existing profile inspection rejected launch/,
+      );
+      t.diagnostic(`Existing-profile inspection rejected the fixture (${verdict})`);
+      await transport('startTurn', { sessionId: 'session', planId: freshPlan.id }, lifetime, context);
+    }
+  },
+);
 
 test('a declared direct process starts in a private HOME and retires before exit is observable', async (t) => {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'launch-process-test-')));

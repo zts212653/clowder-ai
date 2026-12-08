@@ -154,7 +154,10 @@ export function createAgentLaunchTransport({
     }
 
     assertMember(context);
-    const mode = context?.toolExecutionPolicy?.mode === 'read_only' ? 'read_only' : 'normal';
+    const mode =
+      context?.toolExecutionPolicy?.mode === 'read_only' || (control && context.controlReadOnly)
+        ? 'read_only'
+        : 'normal';
     const actionPlans = plans.filter((plan) => plan.action === action);
     const scopedPlans = actionPlans.filter((plan) => (plan.mode ?? 'normal') === mode);
     if (actionPlans.length && scopedPlans.length === 0)
@@ -218,7 +221,8 @@ export function createAgentLaunchTransport({
     let nativeConfigurationRevision: string | undefined;
     if (configuration && accountMode === 'native') {
       const path = process.env[configuration.overrideEnvironment] || join(homedir(), configuration.defaultDirectory);
-      if (!isAbsolute(path)) throw new HostProviderLaunchRejected('Agent native configuration is outside its declared scope');
+      if (!isAbsolute(path))
+        throw new HostProviderLaunchRejected('Agent native configuration is outside its declared scope');
       const home = await realpath(path);
       const file = join(home, configuration.identityFile);
       const stat = await lstat(file, { bigint: true });
@@ -226,7 +230,15 @@ export function createAgentLaunchTransport({
         throw new HostProviderLaunchRejected('Agent native configuration is linked');
       nativeConfigurationHome = home;
       nativeConfigurationRevision = createHash('sha256')
-        .update(JSON.stringify([home, context.model?.trim() ?? '', String(stat.ino), String(stat.size), String(stat.mtimeNs)]))
+        .update(
+          JSON.stringify([
+            home,
+            context.model?.trim() ?? '',
+            String(stat.ino),
+            String(stat.size),
+            String(stat.mtimeNs),
+          ]),
+        )
         .digest('hex');
     }
     let profile = profiles.get(sessionId);
@@ -379,9 +391,11 @@ export function createAgentLaunchTransport({
             profileHome: sessionHome,
             ...(assetPaths ? { nativeAssets: assetPaths } : {}),
             ...(workspaceRead ? { workspaceRead: true as const } : {}),
-            ...(scopedPlans.some(({ executable }) =>
-              executable.source === 'packageNode' && executable.nativeInput?.existingProfile,
-            ) ? { existingProfile: true as const } : {}),
+            ...(scopedPlans.some(
+              ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.existingProfile,
+            )
+              ? { existingProfile: true as const }
+              : {}),
             roleId: context.roleId,
             model: context.model,
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
@@ -444,13 +458,20 @@ export function createAgentLaunchTransport({
             processSignal,
           ) => {
             const directory = fileAccount ? context.nativeFileAccount?.credentialHome : undefined;
-            const accountHome = accountStorage && accountMode === 'oauth'
-              ? savedAccount?.envVars?.[accountStorage.homeEnvironment]
-              : undefined;
-            if (accountStorage && accountMode === 'oauth' && (
-              !accountHome || !isAbsolute(accountHome) || !pathsEqual(accountHome, await realpath(accountHome)) ||
-              !(await lstat(accountHome)).isDirectory() || !isPrivateDirectorySecure([accountHome])
-            )) throw new HostProviderLaunchRejected('Agent account storage is outside its admitted scope');
+            const accountHome =
+              accountStorage && accountMode === 'oauth'
+                ? savedAccount?.envVars?.[accountStorage.homeEnvironment]
+                : undefined;
+            if (
+              accountStorage &&
+              accountMode === 'oauth' &&
+              (!accountHome ||
+                !isAbsolute(accountHome) ||
+                !pathsEqual(accountHome, await realpath(accountHome)) ||
+                !(await lstat(accountHome)).isDirectory() ||
+                !isPrivateDirectorySecure([accountHome]))
+            )
+              throw new HostProviderLaunchRejected('Agent account storage is outside its admitted scope');
             if (
               directory &&
               (!(await lstat(directory)).isDirectory() ||
@@ -463,7 +484,10 @@ export function createAgentLaunchTransport({
             let credentialFile: string | undefined;
             const workspaceMcpStaged = Boolean(workspaceMcpFile && context.nativeMcp?.workspaceEnabled !== false);
             let fileBackedCallback: Record<string, string> | undefined;
-            if (((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) || acpMcpConfiguration) && callbackEnv) {
+            if (
+              ((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) || acpMcpConfiguration) &&
+              callbackEnv
+            ) {
               credentialFile = callbackEnv.CAT_CAFE_CREDENTIAL_FILE;
               if (!credentialFile) {
                 credentialFile = join(runHome, 'credential.json');
@@ -580,27 +604,41 @@ export function createAgentLaunchTransport({
               })());
             let existingProfileScope;
             if (existingProfile) {
-              if (accountMode !== 'native' || !profileProjectRoot || !profileOwner?.userId || !profileOwner.threadId || !roleId)
+              if (
+                accountMode !== 'native' ||
+                !profileProjectRoot ||
+                !profileOwner?.userId ||
+                !profileOwner.threadId ||
+                !roleId
+              )
                 throw new HostProviderLaunchRejected('Agent existing profile has no local owner');
               const selected =
                 context.accountEnv?.[existingProfile.homeEnvironment] ??
                 process.env[existingProfile.homeEnvironment] ??
                 join(hostHome, existingProfile.homeDirectory);
               const project = await validateProjectPath(profileProjectRoot);
-              if (!project || !pathsEqual(project, profileProjectRoot) || !isAbsolute(selected) ||
-                  !(await lstat(selected)).isDirectory() || !pathsEqual(selected, await realpath(selected)))
+              if (
+                !project ||
+                !pathsEqual(project, profileProjectRoot) ||
+                !isAbsolute(selected) ||
+                !(await lstat(selected)).isDirectory() ||
+                !pathsEqual(selected, await realpath(selected))
+              )
                 throw new HostProviderLaunchRejected('Agent existing profile is outside the physical scope');
-              const policy = await inspectAgentExistingProfile({
-                profile: selected,
-                profileFiles: [
-                  ...existingProfile.profileFiles.map((path) => join(selected, path)),
-                  ...existingProfile.userFiles.map((path) => join(hostHome, path)),
-                ],
-                cwd: workspace,
-                workspaceConfigDirectory: existingProfile.workspaceConfigDirectory,
-                workspaceFiles: existingProfile.workspaceFiles,
-                allowLocalReader: existingProfile.allowLocalReader === true,
-              }, processSignal);
+              const policy = await inspectAgentExistingProfile(
+                {
+                  profile: selected,
+                  profileFiles: [
+                    ...existingProfile.profileFiles.map((path) => join(selected, path)),
+                    ...existingProfile.userFiles.map((path) => join(hostHome, path)),
+                  ],
+                  cwd: workspace,
+                  workspaceConfigDirectory: existingProfile.workspaceConfigDirectory,
+                  workspaceFiles: existingProfile.workspaceFiles,
+                  allowLocalReader: existingProfile.allowLocalReader === true,
+                },
+                processSignal,
+              );
               if (policy !== 'user,project,local' && policy !== 'user' && policy !== 'user_locked')
                 throw new HostProviderLaunchRejected(`Agent existing profile inspection rejected launch (${policy})`);
               const stateRoot = await realpath(resolveCatCafeDataRoot());
@@ -610,9 +648,8 @@ export function createAgentLaunchTransport({
               if (!pathsEqual(ownership, await realpath(ownership)) || !isPrivateDirectorySecure([ownership]))
                 throw new HostProviderLaunchRejected('Agent existing profile ownership directory is unsafe');
               const lockedWorkspace = policy === 'user_locked' ? windowsWorkingDirectory(workspace) : undefined;
-              const lockedProject = lockedWorkspace && !pathsEqual(project, workspace)
-                ? windowsWorkingDirectory(project)
-                : undefined;
+              const lockedProject =
+                lockedWorkspace && !pathsEqual(project, workspace) ? windowsWorkingDirectory(project) : undefined;
               existingProfileScope = {
                 path: selected,
                 policy,
@@ -620,7 +657,11 @@ export function createAgentLaunchTransport({
                 owner: profileOwner.userId,
                 thread: profileOwner.threadId,
                 project,
-                durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
+                durableSession:
+                  context.nativeLaunch?.durableSessionId ??
+                  (control ? context.controlSourceSession : undefined) ??
+                  sessionId,
+                ...(control && { target: context.controlTarget }),
                 lockedWorkspace,
                 lockedProject,
               };
@@ -730,12 +771,27 @@ export function createAgentLaunchTransport({
                 };
               }
               if (workspaceMcpFile && workspaceMcpStaged && context.action === 'startTurn') {
-                const approved = Object.fromEntries(Object.entries(servers ?? {}).map(([name, descriptor]) => {
-                  const server = descriptor as { enabled?: boolean; deferred?: boolean };
-                  return [name, server.enabled === false || server.deferred !== undefined ? server : { ...server, deferred: true }];
-                }));
-                const masked = await maskUnapprovedWorkspaceMcp(approved, context.nativeMcp?.workspaceLayers ?? [], processSignal);
-                releaseWorkspace = await lendAgentWorkspaceConfig(workspace, workspaceMcpFile, JSON.stringify({ mcpServers: masked }, null, 2) + '\n');
+                const approved = Object.fromEntries(
+                  Object.entries(servers ?? {}).map(([name, descriptor]) => {
+                    const server = descriptor as { enabled?: boolean; deferred?: boolean };
+                    return [
+                      name,
+                      server.enabled === false || server.deferred !== undefined
+                        ? server
+                        : { ...server, deferred: true },
+                    ];
+                  }),
+                );
+                const masked = await maskUnapprovedWorkspaceMcp(
+                  approved,
+                  context.nativeMcp?.workspaceLayers ?? [],
+                  processSignal,
+                );
+                releaseWorkspace = await lendAgentWorkspaceConfig(
+                  workspace,
+                  workspaceMcpFile,
+                  JSON.stringify({ mcpServers: masked }, null, 2) + '\n',
+                );
               }
               const approval =
                 approvalBridge && mode === 'normal' && auditContext && runtimeInteractionPort
@@ -755,15 +811,27 @@ export function createAgentLaunchTransport({
                   try {
                     await approval?.dispose();
                   } finally {
-                    try { await releaseWorkspace?.(); } finally {
-                      try { await lease?.close(); } finally { await releaseAccount?.(); }
+                    try {
+                      await releaseWorkspace?.();
+                    } finally {
+                      try {
+                        await lease?.close();
+                      } finally {
+                        await releaseAccount?.();
+                      }
                     }
                   }
                 },
               };
             } catch (error) {
-              try { await releaseWorkspace?.(); } finally {
-                try { await lease?.close(); } finally { await releaseAccount?.(); }
+              try {
+                await releaseWorkspace?.();
+              } finally {
+                try {
+                  await lease?.close();
+                } finally {
+                  await releaseAccount?.();
+                }
               }
               throw error;
             }
@@ -779,54 +847,62 @@ export function createAgentLaunchTransport({
       },
     });
     try {
-      return await invoke(action, params, signal, {
-        ...coordinates,
-        ...(control && 'publishCompaction' in context && { publishCompaction: context.publishCompaction }),
-        ...(needsRecord &&
-          record && {
-            async recordPreparedInput({ nativeInstructions, ...facts }, requested) {
-              if (!child || startedRecording)
-                throw new HostProviderLaunchRejected('Agent native input is outside its admitted recording action');
-              if (nativeInstructions === undefined && (context.action !== 'startTurn' || !context.nativeSessionId))
-                throw new HostProviderLaunchRejected('A fresh native session must record its admitted instructions');
-              startedRecording = true;
-              requested.throwIfAborted();
-              await assertCurrent();
-              await record(nativeInstructions, facts);
-              await assertCurrent();
-              requested.throwIfAborted();
-              recorded = true;
-            },
-          }),
-        async openProcess(input, requested) {
-          child = await open(input, requested);
-          const active = processes.get(sessionId) ?? new Set<AgentAdapterProcess>();
-          active.add(child);
-          processes.set(sessionId, active);
-          if (!needsRecord) return child;
-          const writeFrozenInput = child.writeFrozenInput;
-          if (!writeFrozenInput) {
-            const process = child;
+      return await invoke(
+        action,
+        params,
+        signal,
+        {
+          ...coordinates,
+          ...(control && 'publishCompaction' in context && { publishCompaction: context.publishCompaction }),
+          ...(needsRecord &&
+            record && {
+              async recordPreparedInput({ nativeInstructions, ...facts }, requested) {
+                if (!child || startedRecording)
+                  throw new HostProviderLaunchRejected('Agent native input is outside its admitted recording action');
+                if (nativeInstructions === undefined && (context.action !== 'startTurn' || !context.nativeSessionId))
+                  throw new HostProviderLaunchRejected('A fresh native session must record its admitted instructions');
+                startedRecording = true;
+                requested.throwIfAborted();
+                await assertCurrent();
+                await record(nativeInstructions, facts);
+                await assertCurrent();
+                requested.throwIfAborted();
+                recorded = true;
+              },
+            }),
+          async openProcess(input, requested) {
+            child = await open(input, requested);
+            const active = processes.get(sessionId) ?? new Set<AgentAdapterProcess>();
+            active.add(child);
+            processes.set(sessionId, active);
+            if (!needsRecord) return child;
+            const writeFrozenInput = child.writeFrozenInput;
+            if (!writeFrozenInput) {
+              const process = child;
+              return {
+                ...process,
+                async write(chunk) {
+                  if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
+                  await process.write(chunk);
+                },
+              };
+            }
             return {
-              ...process,
-              async write(chunk) {
+              ...child,
+              async writeFrozenInput() {
                 if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
-                await process.write(chunk);
+                await writeFrozenInput();
               },
             };
-          }
-          return {
-            ...child,
-            async writeFrozenInput() {
-              if (!recorded) throw new HostProviderLaunchRejected('Agent prepared native input is not recorded');
-              await writeFrozenInput();
-            },
-          };
+          },
         },
-      }, context);
+        context,
+      );
     } catch (error) {
       await child?.terminate();
       throw error;
+    } finally {
+      if (control) await retireSession(sessionId, true);
     }
   };
 }
