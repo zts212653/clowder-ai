@@ -145,6 +145,7 @@ test('V2 registration takes turn lifetime only from the Host-approved transport'
   };
   const admission = {
     instance: { pluginId: ref.pluginId, pluginInstanceId: 'local-fixture', packageDigest: 'fixture-digest' },
+    packageRecord: { pluginId: ref.pluginId, packageDigest: 'fixture-digest' },
   };
   for (const sessionLifetime of [undefined, 'turn']) {
     const registry = new SessionImplementationRegistry();

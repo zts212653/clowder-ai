@@ -16,7 +16,7 @@ test('actual API display consumers use the selected synthetic deployment brand',
     [
       '--no-warnings',
       '--experimental-loader',
-      fileURLToPath(new URL('../../mcp-server/test/helpers/deployment-brand-loader.mjs', import.meta.url)),
+      new URL('../../mcp-server/test/helpers/deployment-brand-loader.mjs', import.meta.url).href,
       fileURLToPath(new URL('./helpers/deployment-display-probe.mjs', import.meta.url)),
     ],
     {

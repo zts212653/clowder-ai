@@ -369,6 +369,9 @@ export class AgentSessionBridgeService implements Service.AgentService {
         }
         if (next.value.type === 'done') return;
       }
+    } catch (error) {
+      finished = true;
+      throw error;
     } finally {
       signal.removeEventListener('abort', cancel);
       if (!finished) cancel();
