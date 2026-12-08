@@ -153,16 +153,14 @@ export type AgentAdapterV2HostContext = Pick<
   'executionAccount' | 'accountEnv' | 'toolExecutionPolicy' | 'nativeFileAccount' | 'assertSessionBindingCurrent'
 > & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
+  legacyScope?: AgentAdapterSessionScope;
   instructions?: string;
-  nativeSettings?: { systemPrompt?: string; settingsDocument?: string; contextWindowTokens?: number | null };
-  nativeMcp?: Pick<
-    HostOptions,
-    'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'
-  >;
-  nativePreferences?: Pick<
-    HostOptions,
-    'executionPreferences' | 'reasoningEffortOverride' | 'requiredTools' | 'nativeSessionBinding'
-  >;
+  nativeSettings?: { systemPrompt?: string; settingsDocument?: string; contextWindowTokens?: number | null; cliConfigArgs?: readonly string[] };
+  nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'> & {
+    workspaceLayers?: readonly { path: string; cwd: string }[];
+    workspaceEnabled?: boolean;
+  };
+  nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride' | 'requiredTools' | 'nativeSessionBinding'>;
   nativeAcpRegistration?: ReturnType<typeof nativeAcpFacts>;
   nativeHistory?: { authority: NonNullable<HostOptions['agyAcpRecovery']>; hostSessionId?: string };
   nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
@@ -185,7 +183,7 @@ export type AgentAdapterV2HostContext = Pick<
         nativeSessionId?: string;
         prepareWorkerTurn?: () => Promise<unknown>;
         recordPreparedWorkerTurn?: (
-          nativeInstructions: string,
+          nativeInstructions: string | undefined,
           facts?: Omit<PreparedInput, 'nativeInstructions'>,
         ) => Promise<unknown>;
         onNativeBound?: (binding: (nativeSessionId: string) => Promise<void>) => void;
@@ -233,6 +231,7 @@ interface PortableSessionTransport {
   readonly invoke: AgentAdapterPortableInvocation;
   readonly catId: string;
   readonly portableRef?: string;
+  readonly preservesNativeCarrier?: boolean;
   readonly applies?: Description['applies'];
   readonly declaresRemoteHttp?: boolean;
   readonly negotiatesInitialReadReceipt?: boolean;
@@ -607,6 +606,12 @@ export function createAgentAdapterSessionProvider(
               signal,
               {
                 action: 'openSession',
+                ...(portable.preservesNativeCarrier ? {
+                  legacyScope: {
+                    ...scope, instructions: effectiveInstructions, hostOptions,
+                    ...(request ? { resumeNativeSessionId: request.nativeSessionId, resumePolicy: request.onUnavailable } : {}),
+                  },
+                } : {}),
                 roleId: portable.catId,
                 model,
                 ...(portable.declaresRemoteHttp ? { roleId: portable.catId } : {}),
@@ -622,7 +627,9 @@ export function createAgentAdapterSessionProvider(
                 instructions: effectiveInstructions,
                 nativeMcp: {
                   callbackEnv: hostOptions?.callbackEnv,
-                  frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
+                  frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
+                  workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
+                  workspaceEnabled: hostOptions?.frozenKimiMcpConfig ? !!hostOptions.frozenKimiMcpConfig.mcpConfig : undefined,
                   frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
                   frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
                 },
@@ -819,9 +826,9 @@ export function createAgentAdapterSessionProvider(
                   provider: portableRef,
                   carrier: 'worker',
                   protocol: 'agent-adapter-v2',
-                  model: (liveModel ? preferences?.model : binding.scope.model) || undefined,
+                  model: facts?.nativeModel ?? ((liveModel ? preferences?.model : binding.scope.model) || undefined),
                   reasoningEffort:
-                    (liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined,
+                    facts?.nativeEffort ?? ((liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined),
                   ...(facts?.readOnly || input.invocation.toolExecutionPolicy?.mode === 'read_only'
                     ? { toolExecutionPolicy: 'read_only' as const }
                     : {}),
@@ -887,6 +894,9 @@ export function createAgentAdapterSessionProvider(
             signal,
             {
               action: 'startTurn',
+              ...(portable.preservesNativeCarrier ? {
+                legacyScope: { ...binding.scope, hostOptions, prompt, nativeSessionId: binding.nativeId },
+              } : {}),
               roleId: portable.catId,
               model: liveModel ? preferences?.model : binding.scope.model,
               nativeSessionId: binding.nativeId,
@@ -916,7 +926,9 @@ export function createAgentAdapterSessionProvider(
               instructions: binding.scope.instructions,
               nativeMcp: {
                 callbackEnv: hostOptions?.callbackEnv,
-                frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig,
+                frozenNativeMcpConfig: hostOptions?.frozenNativeMcpConfig ?? hostOptions?.frozenKimiMcpConfig?.mcpConfig,
+                workspaceLayers: hostOptions?.frozenKimiMcpConfig?.denialLayers,
+                workspaceEnabled: hostOptions?.frozenKimiMcpConfig ? !!hostOptions.frozenKimiMcpConfig.mcpConfig : undefined,
                 frozenAcpMcpServers: hostOptions?.frozenAcpMcpServers,
                 frozenAcpMcpCurrentness: hostOptions?.frozenAcpMcpCurrentness,
               },
@@ -928,6 +940,7 @@ export function createAgentAdapterSessionProvider(
               },
               nativeSettings: {
                 systemPrompt: hostOptions?.systemPrompt,
+                cliConfigArgs: hostOptions?.cliConfigArgs,
                 settingsDocument: hostOptions?.compactionLaunchPlan?.ready
                   ? hostOptions.compactionLaunchPlan.settingsDocument
                   : undefined,

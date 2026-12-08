@@ -39,6 +39,7 @@ export const agentAdapterLaunchPlanSchema = z
     action: z.enum(['openSession', 'startTurn', 'fork', 'compact']),
     carrier: z.enum(CAT_CARRIERS).optional(),
     configurationSource: z.enum(['managed_account', 'native_tool']).optional(),
+    carrierFallback: z.literal(true).optional(),
     mode: z.enum(['normal', 'read_only']).optional(),
     requiresNativeProfile: z.literal(true).optional(),
     executable: z.discriminatedUnion('source', [
@@ -68,9 +69,20 @@ export const agentAdapterLaunchPlanSchema = z
             }).optional(),
             fileAccount: z.literal(true).optional(),
             mcpConfiguration: z.union([z.literal(true), planId]).optional(),
+            workspaceMcpFile: packagePath.optional(),
             messageImages: z.literal(true).optional(),
             workspaceInstructions: packagePath.optional(),
             secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-(?:plugin|hook)\.mjs$/.test(path)).optional(),
+            nativeConfiguration: z
+              .strictObject({
+                defaultDirectory: packagePath,
+                overrideEnvironment: credentialName,
+                identityFile: packagePath,
+              })
+              .optional(),
+            accountStorage: z
+              .strictObject({ homeEnvironment: credentialName, lockFile: packagePath.optional() })
+              .optional(),
             nativePathEnvironment: z
               .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^PROGRAMDATA$/))
               .max(8)

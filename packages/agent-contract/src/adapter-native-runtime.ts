@@ -9,11 +9,13 @@ import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from '
 
 export const agentAdapterTurnBridgeFrameKind = 'dsh_turn';
 export const agentAdapterPreparedInputSchema = z.strictObject({
-  nativeInstructions: z.string().max(256 * 1024),
+  nativeInstructions: z.string().max(256 * 1024).optional(),
   promptSuffix: z
     .string()
     .max(64 * 1024)
     .optional(),
+  nativeModel: z.string().min(1).max(512).optional(),
+  nativeEffort: z.string().min(1).max(64).optional(),
   appendInstructions: z
     .string()
     .max(256 * 1024)

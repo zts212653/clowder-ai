@@ -11,7 +11,7 @@ import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
 import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
-import { grantAgentAdapterKimiPrint, grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
+import { grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
@@ -47,15 +47,7 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
     return grantAgentAdapterCodexExec(request);
   if (grant.command === 'kimi' && action === 'modelCatalog') return grantKimiCatalog(request.activationSignal);
   if (grant.command === 'kimi' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action)) {
-    const workspace = grantKimiWorkspaceAcp(request);
-    if (!workspace) {
-      const standard = grantKimiStandardAcp(request);
-      if (standard || request.hostSession?.hostOptions?.executionPreferences?.carrier === 'acp') return standard;
-      return grantAgentAdapterKimiPrint(request);
-    }
-    if (workspace.acp && request.action === 'openSession')
-      return { ...grantAgentAdapterKimiPrint(request), acp: workspace.acp };
-    return workspace;
+    return grantKimiWorkspaceAcp(request) ?? grantKimiStandardAcp(request);
   }
 
   if (request.action === 'quota' && request.account && grant.terminalCommand) {

@@ -1,4 +1,5 @@
-import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, open as openFile, readFile, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -52,12 +53,14 @@ import {
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
 import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
+import { lendAgentWorkspaceConfig, maskUnapprovedWorkspaceMcp } from './agent-workspace-config-lease.js';
 
 type Invoke = (
   action: AgentAdapterOperation,
   params: Record<string, unknown>,
   signal: AbortSignal,
   ports?: AgentAdapterNativeRuntime,
+  context?: AgentAdapterV2HostContext,
 ) => Promise<unknown>;
 type LaunchAuthority = {
   instance: Pick<PluginInstanceRecord, 'packageDigest' | 'lifecycleRevision'>;
@@ -143,7 +146,7 @@ export function createAgentLaunchTransport({
     const control = (action === 'fork' || action === 'compact') && context?.action === action;
     if (action !== 'openSession' && action !== 'startTurn' && !control) {
       try {
-        return await invoke(action, params, signal);
+        return await invoke(action, params, signal, undefined, context);
       } finally {
         if ((action === 'cancel' || action === 'release') && typeof sessionId === 'string')
           await retireSession(sessionId, action === 'release');
@@ -209,6 +212,23 @@ export function createAgentLaunchTransport({
     )
       throw new HostProviderLaunchRejected('Agent launch account is unavailable');
     const accountMode = savedAccount && !savedAccount.syntheticNative ? savedAccount.authType : 'native';
+    const operation = scopedPlans[0]?.executable;
+    const configuration = operation?.source === 'packageNode' ? operation.nativeInput?.nativeConfiguration : undefined;
+    let nativeConfigurationHome: string | undefined;
+    let nativeConfigurationRevision: string | undefined;
+    if (configuration && accountMode === 'native') {
+      const path = process.env[configuration.overrideEnvironment] || join(homedir(), configuration.defaultDirectory);
+      if (!isAbsolute(path)) throw new HostProviderLaunchRejected('Agent native configuration is outside its declared scope');
+      const home = await realpath(path);
+      const file = join(home, configuration.identityFile);
+      const stat = await lstat(file, { bigint: true });
+      if (!pathsEqual(path, home) || !stat.isFile() || !pathsEqual(file, await realpath(file)))
+        throw new HostProviderLaunchRejected('Agent native configuration is linked');
+      nativeConfigurationHome = home;
+      nativeConfigurationRevision = createHash('sha256')
+        .update(JSON.stringify([home, context.model?.trim() ?? '', String(stat.ino), String(stat.size), String(stat.mtimeNs)]))
+        .digest('hex');
+    }
     let profile = profiles.get(sessionId);
     if (hasProfile && !profile) {
       const layout = managedProfile?.legacy;
@@ -267,7 +287,7 @@ export function createAgentLaunchTransport({
           role: roleId,
           project: profileProjectRoot,
           workspace,
-          accountRevision: executionAccount?.accountRevision ?? 'native',
+          accountRevision: nativeConfigurationRevision ?? executionAccount?.accountRevision ?? 'native',
           accountEndpoint: savedAccount?.baseUrl ?? '',
           durableSession: context.nativeLaunch?.durableSessionId ?? sessionId,
         };
@@ -404,6 +424,7 @@ export function createAgentLaunchTransport({
               mcpConfiguration,
               acpMcpConfiguration,
               resumeBinding,
+              workspaceMcpFile,
               profileFields,
               messageImages,
               workspaceInstructions: workspaceInstructionsFile,
@@ -416,12 +437,20 @@ export function createAgentLaunchTransport({
               runDirectory,
               nativeSettings,
               existingProfile,
+              accountStorage,
             },
             runHome,
             profileHome,
             processSignal,
           ) => {
             const directory = fileAccount ? context.nativeFileAccount?.credentialHome : undefined;
+            const accountHome = accountStorage && accountMode === 'oauth'
+              ? savedAccount?.envVars?.[accountStorage.homeEnvironment]
+              : undefined;
+            if (accountStorage && accountMode === 'oauth' && (
+              !accountHome || !isAbsolute(accountHome) || !pathsEqual(accountHome, await realpath(accountHome)) ||
+              !(await lstat(accountHome)).isDirectory() || !isPrivateDirectorySecure([accountHome])
+            )) throw new HostProviderLaunchRejected('Agent account storage is outside its admitted scope');
             if (
               directory &&
               (!(await lstat(directory)).isDirectory() ||
@@ -432,8 +461,9 @@ export function createAgentLaunchTransport({
             const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
             let servers: Readonly<Record<string, unknown>> | undefined;
             let credentialFile: string | undefined;
+            const workspaceMcpStaged = Boolean(workspaceMcpFile && context.nativeMcp?.workspaceEnabled !== false);
             let fileBackedCallback: Record<string, string> | undefined;
-            if ((mcpConfiguration || acpMcpConfiguration) && callbackEnv) {
+            if (((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) || acpMcpConfiguration) && callbackEnv) {
               credentialFile = callbackEnv.CAT_CAFE_CREDENTIAL_FILE;
               if (!credentialFile) {
                 credentialFile = join(runHome, 'credential.json');
@@ -630,6 +660,9 @@ export function createAgentLaunchTransport({
                     aliases: savedAccount.modelAliases,
                   },
                 }),
+              nativeConfigurationHome,
+              accountHome,
+              workspaceMcpStaged,
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(skillMount && {
                 skillMounts:
@@ -685,7 +718,25 @@ export function createAgentLaunchTransport({
                   })
                 : undefined;
             const { auditContext, runtimeInteractionPort } = context.nativeInteraction ?? {};
+            let releaseAccount: (() => Promise<void>) | undefined;
+            let releaseWorkspace: (() => Promise<void>) | undefined;
             try {
+              if (accountHome && accountStorage?.lockFile && context.action === 'startTurn') {
+                const lockPath = join(accountHome, accountStorage.lockFile);
+                const lock = await openFile(lockPath, 'wx', 0o600);
+                releaseAccount = async () => {
+                  await lock.close();
+                  await unlink(lockPath);
+                };
+              }
+              if (workspaceMcpFile && workspaceMcpStaged && context.action === 'startTurn') {
+                const approved = Object.fromEntries(Object.entries(servers ?? {}).map(([name, descriptor]) => {
+                  const server = descriptor as { enabled?: boolean; deferred?: boolean };
+                  return [name, server.enabled === false || server.deferred !== undefined ? server : { ...server, deferred: true }];
+                }));
+                const masked = await maskUnapprovedWorkspaceMcp(approved, context.nativeMcp?.workspaceLayers ?? []);
+                releaseWorkspace = await lendAgentWorkspaceConfig(workspace, workspaceMcpFile, JSON.stringify({ mcpServers: masked }, null, 2) + '\n');
+              }
               const approval =
                 approvalBridge && mode === 'normal' && auditContext && runtimeInteractionPort
                   ? await startAgentApprovalBridge({
@@ -704,12 +755,16 @@ export function createAgentLaunchTransport({
                   try {
                     await approval?.dispose();
                   } finally {
-                    await lease?.close();
+                    try { await releaseWorkspace?.(); } finally {
+                      try { await lease?.close(); } finally { await releaseAccount?.(); }
+                    }
                   }
                 },
               };
             } catch (error) {
-              await lease?.close();
+              try { await releaseWorkspace?.(); } finally {
+                try { await lease?.close(); } finally { await releaseAccount?.(); }
+              }
               throw error;
             }
           }
@@ -732,6 +787,8 @@ export function createAgentLaunchTransport({
             async recordPreparedInput({ nativeInstructions, ...facts }, requested) {
               if (!child || startedRecording)
                 throw new HostProviderLaunchRejected('Agent native input is outside its admitted recording action');
+              if (nativeInstructions === undefined && (context.action !== 'startTurn' || !context.nativeSessionId))
+                throw new HostProviderLaunchRejected('A fresh native session must record its admitted instructions');
               startedRecording = true;
               requested.throwIfAborted();
               await assertCurrent();
@@ -766,7 +823,7 @@ export function createAgentLaunchTransport({
             },
           };
         },
-      });
+      }, context);
     } catch (error) {
       await child?.terminate();
       throw error;
