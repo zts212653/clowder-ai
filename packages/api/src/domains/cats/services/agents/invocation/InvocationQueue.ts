@@ -94,6 +94,8 @@ export type QueueSendStage = 'queueAdmissionLookup' | 'queueAdmissionTargets' | 
 type MeasureQueueSend = <T>(stage: QueueSendStage, operation: () => T | Promise<T>) => T | Promise<T>;
 
 export interface QueueEnqueueInput {
+  /** Set by the owner message route. The queue binds it to the committed source and current runtime. */
+  ownerOpening?: boolean;
   /** Server-owned deliberate repeat keeps the originally selected recipient. */
   exactTargets?: boolean;
   /** A public named recipient passed preflight; later unavailability must not choose another member. */
@@ -287,6 +289,7 @@ export function isQueueMessageSelectionEligible(entry: QueueEntry): boolean {
 }
 
 export class InvocationQueue {
+  readonly ownerOpeningGeneration = randomUUID();
   static readonly STALE_PROCESSING_THRESHOLD_MS = 600_000;
 
   private readonly log = createModuleLogger('invocation-queue');
@@ -1014,7 +1017,7 @@ export class InvocationQueue {
             committed || replaySource
               ? input
               : this.resolveAdmissionInput({ ...input, exactTargets: true }, targetKinds);
-          return this.createLedgerRows(
+          const rows = this.createLedgerRows(
             {
               ...(replay ? { ...admissionInput, intent: replay.execution.intent } : admissionInput),
               ...(message.from.kind === 'user' && message.idempotencyKey
@@ -1029,6 +1032,21 @@ export class InvocationQueue {
             reuseProse ? (replay?.payload.requestedTargetCats ?? replaySource.mentions) : requestedTargetCats,
             false,
           );
+          const openingGeneration = replaySource
+            ? replayEntries?.find((entry) => entry.id === queueEntryId(messageId))?.delivery.ownerOpeningGeneration
+            : input.ownerOpening &&
+                input.kind === 'conversation_input' &&
+                !input.sourceCategory &&
+                input.ownerAuthProvenance === 'strict' &&
+                input.from.kind === 'user'
+              ? this.ownerOpeningGeneration
+              : undefined;
+          if (openingGeneration) {
+            rows.forEach((row) => {
+              row.delivery.ownerOpeningGeneration = openingGeneration;
+            });
+          }
+          return rows;
         },
         this.ledgerStore,
         input.from.kind === 'user' ? MAX_QUEUE_DEPTH : undefined,

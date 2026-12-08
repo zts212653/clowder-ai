@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
+import { profileReadFixture } from './helpers/profile-owner-fixture.js';
 
 describe('profile-update mechanical diff in cat return and card readback', () => {
   let dataDir;
@@ -41,6 +42,7 @@ describe('profile-update mechanical diff in cat return and card readback', () =>
       messageStore,
       socketManager,
       repository,
+      profileMemory: profileReadFixture(repository),
     });
     rememberMod.registerCallbackRememberRoutes(app, {
       registry,

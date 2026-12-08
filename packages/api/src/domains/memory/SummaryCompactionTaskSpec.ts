@@ -36,6 +36,8 @@ export function createSummaryCompactionTaskSpec(deps: SummaryCompactionDeps): Ta
     admission: {
       dependsOnThreadActivity: true,
       async gate() {
+        if (!deps.enabled()) return { run: false, reason: 'summary writer unavailable or disabled' };
+        await deps.curation?.prepare?.();
         const candidates = deps.db
           .prepare('SELECT * FROM summary_state WHERE pending_message_count > 0')
           .all() as SummaryStateRow[];

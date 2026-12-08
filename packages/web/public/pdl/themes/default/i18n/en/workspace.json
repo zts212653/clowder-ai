@@ -1316,6 +1316,7 @@
     "nextVersion": "Use in the next version"
   },
   "memory": {
+    "tasteNotPublished": "No published preferences yet.",
     "loadMore": "Read more",
     "confirmSentence": "Confirm this statement",
     "newLibrary": "New collection",

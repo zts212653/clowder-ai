@@ -650,7 +650,7 @@ describe('F287 MemoryCuePlaneService', () => {
   it('records presented only after a whole cue enters the assembled prompt', async () => {
     const appended = [];
     const episodeStore = {
-      append(event) {
+      async appendIsolated(event) {
         appended.push(event);
       },
     };

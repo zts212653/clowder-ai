@@ -1,3 +1,4 @@
+import { PluginArchiveReplacementOfferSchema } from '@cat-cafe/shared';
 import { apiFetch } from '@/utils/api-client';
 
 /** Mark a failed owner read; presentation stays at ProjectDataBinding's model boundary. */
@@ -32,8 +33,15 @@ export async function request<T = Record<string, unknown>>(
       const detail = body && typeof body === 'object' ? body : {},
         error = detail.error;
       const message = typeof error === 'string' ? error : (error?.message ?? error?.code);
+      const replacement =
+        path === '/api/plugin-manager/plugins/install' &&
+        response.status === 409 &&
+        detail.code === 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED'
+          ? PluginArchiveReplacementOfferSchema.safeParse(detail.replacement)
+          : undefined;
       throw Object.assign(new Error(message ?? `请求失败 (${response.status})`), {
         status: response.status,
+        ...(replacement?.success ? { replacement: replacement.data } : {}),
         code: detail.code ?? (error && typeof error === 'object' ? error.code : undefined),
       });
     }

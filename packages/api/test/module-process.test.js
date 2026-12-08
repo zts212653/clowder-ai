@@ -27,10 +27,12 @@ async function startedPid(path) {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
     try {
-      return Number(await readFile(path, 'utf8'));
+      const pid = Number(await readFile(path, 'utf8'));
+      if (Number.isSafeInteger(pid) && pid > 0) return pid;
     } catch {
-      await delay(5);
+      // The child may not have created the PID marker yet.
     }
+    await delay(5);
   }
   throw new Error('isolated operation never entered its native/CPU section');
 }

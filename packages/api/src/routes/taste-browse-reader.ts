@@ -13,17 +13,21 @@ async function browseReader(
   lifecycle?: Pick<TasteMemoryLifecycleStore, 'isReadable'>,
 ) {
   const root = await resolveCanonicalTasteRoot(repository);
-  const snapshot = (await repository.publishedSnapshot?.()) ?? null;
+  const snapshot = await repository.publishedSnapshot?.();
   const reader = new TasteMemoryReader(
-    { canonicalRoot: () => root, approvalLockKey: () => 'read-only', publishedSnapshot: async () => snapshot },
+    {
+      canonicalRoot: () => root,
+      approvalLockKey: () => 'read-only',
+      ...(snapshot !== undefined ? { publishedSnapshot: async () => snapshot } : {}),
+    },
     owner,
     { lifecycle },
   );
   const directories = privateAccess ? ['docs/taste/vignettes', 'private/taste'] : ['docs/taste/vignettes'];
   const paths: string[] = [];
   for (const directory of directories) {
-    if (directory === 'docs/taste/vignettes' && snapshot) {
-      paths.push(...(await snapshot.list()));
+    if (directory === 'docs/taste/vignettes' && snapshot !== undefined) {
+      if (snapshot) paths.push(...(await snapshot.list()));
       continue;
     }
     try {

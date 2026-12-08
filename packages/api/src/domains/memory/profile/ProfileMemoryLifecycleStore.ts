@@ -120,7 +120,7 @@ export class ProfileMemoryLifecycleStore {
   }
 
   lockKey(ownerUserId: string, memoryId: string): string | null {
-    return this.resolveTarget(ownerUserId, memoryId)?.path ?? null;
+    return this.deps.repository.ownerActionLockKey(ownerUserId, memoryId);
   }
 
   commandDigest(command: ProfileMemoryOwnerAction): string {

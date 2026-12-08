@@ -2,10 +2,9 @@
  * F231 Phase C Task3: cat-side propose-profile-update callback route.
  *
  * POST /api/callbacks/propose-profile-update
- *   Cat-auth. Pins the current primer as beforeContent + baseContentHash (the P1-2 optimistic
- *   lock base — approve re-reads and compares before writing). Creates a ProfileUpdateProposal
- *   (status=pending) and appends the confirmation card; does NOT write the primer. Idempotent
- *   via clientRequestId.
+ *   Reads the current profile layer from the admitted memory plugin and pins its content
+ *   and hash for the approval check. Creates a pending proposal and returns its confirmation
+ *   card on retries with the same clientRequestId.
  *
  * targetPath is DERIVED from the authenticated cat's stable persona
  * (`relationship/{relationshipKey}-primer.md`), never
@@ -34,6 +33,7 @@ import { ProfileUpdateReservationLostError } from '../domains/cats/services/stor
 import { profileUpdateProposed } from '../infrastructure/telemetry/instruments.js';
 import type { SocketManager } from '../infrastructure/websocket/index.js';
 import { requireCallbackAuth } from './callback-auth-prehandler.js';
+import type { CallbackReadProfileDeps } from './callback-read-profile-routes.js';
 import { summarizeProfileProposalDiff } from './profile-update-card-block.js';
 import { isEligibleProfileOrigin, profileUpdateInputSchema } from './profile-update-proposal-input.js';
 import {
@@ -47,7 +47,8 @@ export interface ProposeProfileUpdateDeps {
   proposalStore: IProfileUpdateProposalStore;
   messageStore: IMessageStore;
   socketManager: SocketManager;
-  repository: FileProfileRepository;
+  repository: Pick<FileProfileRepository, 'scope'>;
+  profileMemory?: CallbackReadProfileDeps['profileMemory'];
   approvalIngress?: ApprovalIngress;
 }
 
@@ -114,30 +115,26 @@ export function registerCallbackProposeProfileUpdateRoutes(app: FastifyInstance,
 
     // Phase E: derive target identity by layer.
     let targetPath: string;
-    let beforeContent: string;
-    let scope: ReturnType<FileProfileRepository['scope']> | undefined;
-
-    if (targetLayer === 'capsule' || targetLayer === 'corpus') {
+    let memoryId: string = targetLayer;
+    if (targetLayer === 'primer') {
+      // Only the authenticated cat's stable persona can select the relationship document.
       try {
-        targetPath = targetLayer === 'capsule' ? PROFILE_CAPSULE_RELATIVE_PATH : profileCorpusRelativePath();
-        beforeContent =
-          (targetLayer === 'capsule' ? repository.readCapsule(record.userId) : repository.readCorpus(record.userId))
-            ?.content ?? '';
-      } catch {
-        reply.status(503);
-        return { error: `${targetLayer}_target_unavailable`, detail: 'Profile repository is currently unavailable' };
+        const { relationshipKey } = repository.scope(record.userId, record.catId);
+        targetPath = relationshipPrimerRelativePath(relationshipKey);
+        memoryId = `primer:${relationshipKey}`;
+      } catch (err) {
+        return reply.status(400).send({ error: err instanceof Error ? err.message : 'invalid profile persona' });
       }
     } else {
-      // Target identity is derived from the authenticated cat's stable persona — never user-supplied.
-      try {
-        scope = repository.scope(record.userId, record.catId);
-      } catch (err) {
-        reply.status(400);
-        return { error: err instanceof Error ? err.message : 'invalid profile persona' };
-      }
-      targetPath = relationshipPrimerRelativePath(scope.relationshipKey);
-      beforeContent = repository.readPrimer(scope)?.content ?? '';
+      targetPath = targetLayer === 'capsule' ? PROFILE_CAPSULE_RELATIVE_PATH : profileCorpusRelativePath();
     }
+    const entry = await deps.profileMemory?.get(record.userId, memoryId).catch(() => undefined);
+    if (entry === undefined || (entry && entry.id !== memoryId)) {
+      return reply
+        .status(503)
+        .send({ error: `${targetLayer}_target_unavailable`, detail: 'Profile repository is currently unavailable' });
+    }
+    const beforeContent = entry?.content ?? '';
     const baseContentHash = hashContent(beforeContent);
     if (expectedRevision !== undefined && expectedRevision !== `sha256:${baseContentHash}`) {
       return reply.status(409).send({ error: 'profile_revision_changed', recovery: 'read_profile_then_revise' });

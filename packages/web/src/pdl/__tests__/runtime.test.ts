@@ -4746,6 +4746,118 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
+  it('opens the memory workbench from the official plugin sidebar entry', async () => {
+    const plugin = {
+      pluginId: 'official.memory',
+      displayName: 'Memory',
+      artifact: 'installed',
+      intent: 'enabled',
+      actions: {},
+      source: { kind: 'catalog' },
+    };
+    const fragment = {
+      inserts: [
+        {
+          id: 'workbench',
+          anchor: 'nav.cafe',
+          at: 'inside',
+          part: 'kids',
+          after: 'memory',
+          node: { title: 'Memory Plugin', icon: 'puzzle', open: { page: 'memoryPlugin' } },
+        },
+      ],
+    };
+    const owners = ownerData();
+    const { dom, w, errors } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const original = port.get;
+        port.get = async (path, params) =>
+          path === '/api/plugin-manager/plugins'
+            ? { plugins: [plugin] }
+            : path === '/api/plugin-manager/pdl/' + plugin.pluginId + '/index'
+              ? { fragment }
+              : original(path, params);
+      },
+      {},
+      owners,
+    );
+    try {
+      const conversationHash = w.location.hash;
+      const sidebar = w.document.querySelector('[data-slot="nav.cafe"]');
+      const memoryEntry = sidebar.querySelector('[data-act="open"][data-entry="memory"]');
+      expect(memoryEntry).not.toBeNull();
+      memoryEntry.click();
+      await w.__settled();
+      expect(w.location.hash).toBe(conversationHash);
+      expect(w.document.querySelector('[data-lc="panel/mem"] [data-view="cafe.memory"]')).not.toBeNull();
+      const pluginEntry = w.document.querySelector(
+        '[data-slot="nav.cafe"] [data-act="open"][data-entry="plugin:official.memory/workbench"]',
+      );
+      expect(pluginEntry).not.toBeNull();
+      pluginEntry.click();
+      await w.__settled();
+      expect(w.location.hash).toBe('#memoryPlugin');
+      expect(w.document.querySelector('[data-view="cafe.memory"]')).not.toBeNull();
+      expect(w.document.querySelector('[data-view="page.ext"]')).toBeNull();
+      expect(w.eval("routeSpace('memoryPlugin')")).toBe('cafe');
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it.each(['sys:1', 'pkg:v2'])('shows unpublished Taste on the default theme for theme selection %s', async (theme) => {
+    const owners = ownerData();
+    owners.memory.reads.taste = {
+      data: { entries: [], readStatus: 'ready', publicationStatus: 'not_published' },
+      loading: false,
+      error: false,
+    } as never;
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (path, params) => {
+          if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+          if (path === '/api/accounts') return { providers: [] };
+          if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
+          return get(path, params);
+        };
+      },
+      {},
+      owners,
+    );
+    try {
+      w.eval('go("memory")');
+      await w.__settled();
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      const page = w.document.querySelector('[data-view="cafe.memory"]') ?? w.document.body;
+      expect(page?.textContent).toContain('还没有已发布的偏好。');
+      expect(page?.querySelector('[data-act="cafeMemRetry"]')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+  it('keeps a Taste outage distinct from an event read failure', async () => {
+    const owners = ownerData();
+    owners.memory.reads.taste = { data: null, loading: false, error: true };
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, owners);
+    try {
+      w.eval('go("memory")');
+      await w.__settled();
+      const page = w.document.querySelector('[data-view="cafe.memory"]');
+      expect(page?.textContent).toContain('暂时读不到。');
+      expect(page?.textContent).not.toContain('暂时读不到事件。');
+    } finally {
+      dom.window.close();
+    }
+  });
   it('keeps a profile opening edit in the declared dialog until its actual writer succeeds and shows its rejection there', async () => {
     let finish!: () => void;
     const project = {
@@ -9078,6 +9190,116 @@ it.each([
   }
 });
 
+it(
+  'reviews a retained catalog release before confirming and can cancel without changing the installed version',
+  { timeout: 30_000 },
+  async () => {
+    const version = '1.1.0';
+    const retained = { version: '1.0.0', packageDigest: 'sha512-' + 'A'.repeat(86) + '==' };
+    const plugin = {
+      pluginId: 'dev.owner.retained',
+      displayName: 'Retained fixture',
+      artifact: 'installed',
+      intent: 'enabled',
+      lifecycleRevision: 7,
+      pluginInstanceId: 'instance-7',
+      installedVersion: version,
+      availableVersion: version,
+      packageDigest: 'sha512-' + 'B'.repeat(85) + 'A==',
+      source: { kind: 'catalog', catalogId: 'dev.owner.retained', trust: 'official' },
+      contributions: [],
+      actions: { install: false, uninstall: true, blockingReasons: [] },
+      configFields: [],
+    };
+    const confirmation = {
+      pluginId: plugin.pluginId,
+      pluginInstanceId: plugin.pluginInstanceId,
+      currentPackageDigest: plugin.packageDigest,
+      candidatePackageDigest: retained.packageDigest,
+      expectedLifecycleRevision: plugin.lifecycleRevision,
+    };
+    const offer = {
+      confirmation,
+      currentVersion: version,
+      candidateVersion: retained.version,
+      displayName: plugin.displayName,
+    };
+    const calls: unknown[] = [];
+    let releaseOffer = () => {};
+    const pendingOffer = new Promise<void>((resolve) => {
+      releaseOffer = resolve;
+    });
+    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
+      const original = port.get;
+      port.get = async (path, params) =>
+        path === '/api/plugin-manager/plugins'
+          ? { plugins: [plugin] }
+          : path.endsWith('/dev.owner.retained')
+            ? { plugin: { ...plugin, retainedRollback: plugin.installedVersion === version ? retained : undefined } }
+            : original(path, params);
+      port.post = async (path, _params, body) => {
+        expect(path).toBe('/api/plugin-manager/plugins/install');
+        calls.push(body);
+        const call = calls.length;
+        if (call === 1) await pendingOffer;
+        if ([1, 2, 4].includes(call))
+          throw Object.assign(new Error('Review retained release'), {
+            status: 409,
+            code: 'ARCHIVE_REPLACEMENT_CONFIRMATION_REQUIRED',
+            replacement: offer,
+          });
+        if (calls.length === 3) throw new Error('The installed release changed. Review a new offer.');
+        plugin.installedVersion = retained.version;
+        return { pluginId: plugin.pluginId, pluginInstanceId: plugin.pluginInstanceId };
+      };
+    });
+    try {
+      w.eval("go('extItem','dev.owner.retained')");
+      await w.__settled();
+      const button = () => w.document.querySelector('[data-act="pluginRetainedRollback"]');
+      expect(button()).not.toBeNull();
+      button().click();
+      button().click();
+      releaseOffer();
+      await w.__settled();
+      expect(calls).toHaveLength(1);
+      expect(w.eval('S.dialog.kind')).toBe('pluginRetainedRollback');
+      expect(w.document.querySelector('[role="dialog"]').textContent).toContain(retained.version);
+      expect(w.document.querySelector('[role="dialog"]').textContent).toContain(version);
+      w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await w.__settled();
+      expect(calls).toHaveLength(1);
+      expect(plugin.installedVersion).toBe(version);
+      button().click();
+      await w.__settled();
+      await w.eval('dialogSubmit()');
+      await w.__settled();
+      expect(plugin.installedVersion).toBe(version);
+      expect(w.document.body.textContent).toContain('The installed release changed. Review a new offer.');
+      button().click();
+      await w.__settled();
+      await w.eval('dialogSubmit()');
+      await w.__settled();
+      const request = {
+        source: { kind: 'catalog', catalogId: plugin.pluginId },
+        expectedVersion: retained.version,
+        expectedDigest: retained.packageDigest,
+      };
+      expect(calls).toEqual([
+        { ...request, rollback: {} },
+        { ...request, rollback: {} },
+        { ...request, rollback: { confirmation } },
+        { ...request, rollback: {} },
+        { ...request, rollback: { confirmation } },
+      ]);
+      expect(plugin.installedVersion).toBe(retained.version);
+      expect(button()).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  },
+);
+
 it('waits for plugin update receipts and keeps offline installation inside the existing file dialog', async () => {
   const plugin = {
     pluginId: 'dev.owner.update',
@@ -9090,7 +9312,7 @@ it('waits for plugin update receipts and keeps offline installation inside the e
     contributions: [],
     actions: { install: true, setEnabled: true, uninstall: true, blockingReasons: [] },
     configFields: [],
-    source: { kind: 'local-archive' },
+    source: { kind: 'catalog', catalogId: 'dev.owner.update' },
   };
   const calls: { path: string; body: unknown }[] = [];
   const { dom, w, action, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
@@ -9099,11 +9321,18 @@ it('waits for plugin update receipts and keeps offline installation inside the e
       path === '/api/plugin-manager/plugins'
         ? { plugins: [plugin] }
         : path.endsWith('/dev.owner.update')
-          ? { plugin }
+          ? {
+              plugin: {
+                ...plugin,
+                retainedRollback:
+                  plugin.installedVersion === '2.0.0' ? { version: '1.0.0', packageDigest: 'retained-sri' } : undefined,
+              },
+            }
           : original(path, params);
     port.post = async (path, _params, body) => {
       calls.push({ path, body });
       plugin.lifecycleRevision = 8;
+      plugin.installedVersion = '2.0.0';
       return { plugin };
     };
   });
@@ -9121,6 +9350,7 @@ it('waits for plugin update receipts and keeps offline installation inside the e
         body: { expectedVersion: '2.0.0', expectedRevision: 7 },
       },
     ]);
+    expect(w.document.querySelector('[data-act="pluginRetainedRollback"]')).not.toBeNull();
     w.eval('A.installFile()');
     await w.__settled();
     const input = w.document.getElementById('cap-file');

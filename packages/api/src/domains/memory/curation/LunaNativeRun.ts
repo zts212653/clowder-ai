@@ -1,7 +1,9 @@
 import { DEFAULT_PROFILE_USER_ID } from '@cat-cafe/shared/profile-contract';
 import { captureInvocationL0Input } from '../../cats/services/agents/providers/l0-input-capture.js';
-import type { AgentMessage, AgentServiceOptions, TokenUsage } from '../../cats/services/types.js';
+import type { AgentMessage, AgentServiceOptions, TokenUsage, ToolExecutionPolicy } from '../../cats/services/types.js';
 import type { CurationProvider } from '../LunaCurationClient.js';
+
+export const lunaReadOnlyToolPolicy: ToolExecutionPolicy = { mode: 'read_only', replayDeniedToolNames: [] };
 
 export interface LunaNativeRun {
   text: string;
@@ -35,6 +37,7 @@ export async function runLunaNative(input: {
           catConfig: input.provider.catConfig,
           userId,
           model: input.provider.model,
+          openingCapsule: (await input.provider.readOpeningCapsule?.(userId)) ?? null,
         })
       : undefined);
   const options: AgentServiceOptions = {
@@ -43,7 +46,7 @@ export async function runLunaNative(input: {
     callbackEnv: { ...input.provider.options?.callbackEnv, CAT_CAFE_USER_ID: userId },
     workingDirectory: input.workingDirectory,
     systemPrompt: input.instructions,
-    toolExecutionPolicy: { mode: 'read_only', replayDeniedToolNames: [] },
+    toolExecutionPolicy: lunaReadOnlyToolPolicy,
     ...(input.signal ? { signal: input.signal } : {}),
   };
   // A librarian must never inherit a provider's source-thread session option.

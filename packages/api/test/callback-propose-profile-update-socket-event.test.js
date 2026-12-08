@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
+import { profileReadFixture } from './helpers/profile-owner-fixture.js';
 
 // F246 v2: proposal_created socket event regression (cloud review P2).
 // Ensures F231 emits the generic proposal_created event that the Approval Hub
@@ -88,6 +89,7 @@ describe('F246 v2: proposal_created socket event for F231', () => {
       messageStore,
       socketManager,
       repository,
+      profileMemory: profileReadFixture(repository),
     });
     await app.ready();
   });

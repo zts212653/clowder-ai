@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -59,6 +59,47 @@ describe('F231 Phase E: corpus lifecycle journey (InMemory)', () => {
     });
 
   const deps = (store, lock) => ({ store, lock, repository });
+  const withCorpusWriter = (store, lock) => ({
+    ...deps(store, lock),
+    approveCorpus: async (owner, input) => {
+      const proposal = {
+        ...input,
+        targetPath: corpusPath(),
+        targetLayer: 'corpus',
+        baseContentHash: input.expectedRevision.slice('sha256:'.length),
+      };
+      if (input.step === 'provenance') {
+        writeMod.writeProfileProvenance(proposal, repository.profileDir(owner));
+      } else {
+        try {
+          writeMod.writeProfileTarget(proposal, repository.corpusPath(owner), {
+            allowAlreadyApplied: input.recovering,
+          });
+        } catch (error) {
+          if (error instanceof writeMod.StaleProfileUpdateError) return { outcome: 'stale_revision' };
+          throw error;
+        }
+      }
+      return { outcome: 'written' };
+    },
+  });
+
+  it('keeps a corpus proposal pending and its history intact without an admitted writer', async () => {
+    const store = new StoreMod.InMemoryProfileUpdateProposalStore();
+    const lock = new MutexMod.SessionMutex();
+    const old = 'Historical owner record';
+    const path = repository.corpusPath('operator');
+    writeFileSync(path, old);
+    const proposal = makeCorpusProposal(store, 'New owner record', {
+      beforeContent: old,
+      baseContentHash: writeMod.hashContent(old),
+    });
+    const result = await approveMod.approveProfileUpdate(proposal.proposalId, 'operator', deps(store, lock));
+    assert.equal(readFileSync(path, 'utf8'), old);
+    assert.equal(result.reason, 'provider_unavailable');
+    assert.equal((await store.get(proposal.proposalId)).status, 'pending');
+    assert.equal(existsSync(join(repository.profileDir('operator'), 'provenance')), false);
+  });
 
   it('full corpus lifecycle: propose → approve r1 → read → update r2 → r1 stale → reject no-write', async () => {
     const store = new StoreMod.InMemoryProfileUpdateProposalStore();
@@ -68,7 +109,7 @@ describe('F231 Phase E: corpus lifecycle journey (InMemory)', () => {
     const p1 = makeCorpusProposal(store, 'You birthday: January 1st');
 
     // Step 2: Approve → writes corpus/shared-facts.md
-    const r1 = await approveMod.approveProfileUpdate(p1.proposalId, 'operator', deps(store, lock));
+    const r1 = await approveMod.approveProfileUpdate(p1.proposalId, 'operator', withCorpusWriter(store, lock));
     assert.equal(r1.ok, true);
     assert.equal(r1.targetLayer, 'corpus');
     assert.ok(r1.revision);
@@ -93,7 +134,7 @@ describe('F231 Phase E: corpus lifecycle journey (InMemory)', () => {
       baseContentHash: writeMod.hashContent('You birthday: January 1st'),
     });
 
-    const r2 = await approveMod.approveProfileUpdate(p2.proposalId, 'operator', deps(store, lock));
+    const r2 = await approveMod.approveProfileUpdate(p2.proposalId, 'operator', withCorpusWriter(store, lock));
     assert.equal(r2.ok, true);
     assert.equal(r2.targetLayer, 'corpus');
     assert.notEqual(r2.revision, r1.revision, 'r2 revision must differ from r1');
@@ -104,7 +145,7 @@ describe('F231 Phase E: corpus lifecycle journey (InMemory)', () => {
       baseContentHash: writeMod.hashContent('You birthday: January 1st'),
     });
 
-    const r3 = await approveMod.approveProfileUpdate(p3.proposalId, 'operator', deps(store, lock));
+    const r3 = await approveMod.approveProfileUpdate(p3.proposalId, 'operator', withCorpusWriter(store, lock));
     assert.equal(r3.ok, false);
     assert.equal(r3.reason, 'stale_hash');
     // File unchanged
@@ -118,7 +159,7 @@ describe('F231 Phase E: corpus lifecycle journey (InMemory)', () => {
     store.markRejected(p4.proposalId, 'operator');
 
     // Rejected proposal cannot be approved
-    const r4 = await approveMod.approveProfileUpdate(p4.proposalId, 'operator', deps(store, lock));
+    const r4 = await approveMod.approveProfileUpdate(p4.proposalId, 'operator', withCorpusWriter(store, lock));
     assert.equal(r4.ok, false);
     // File still has the r2 content
     assert.equal(readFileSync(corpusFile, 'utf8'), 'You birthday: February 2nd. Likes cats.');
@@ -129,7 +170,7 @@ describe('F231 Phase E: corpus lifecycle journey (InMemory)', () => {
     const lock = new MutexMod.SessionMutex();
     const p = makeCorpusProposal(store, 'Owner fact');
 
-    const r = await approveMod.approveProfileUpdate(p.proposalId, 'operator', deps(store, lock));
+    const r = await approveMod.approveProfileUpdate(p.proposalId, 'operator', withCorpusWriter(store, lock));
     assert.equal(r.ok, true);
     assert.ok(r.proposal.provenancePath);
     assert.ok(existsSync(r.proposal.provenancePath));

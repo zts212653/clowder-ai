@@ -561,6 +561,14 @@
       ]
     },
     {
+      "id": "memory-event-outbox",
+      "owner": "memory",
+      "state": "indexed",
+      "reason": "The Host scheduler database owns durable pending event intents. The attempted-at index yields a bounded batch, and the plugin and episode stores accept replay by the original coordinate.",
+      "sites": ["packages/api/src/domains/memory/memory-event-outbox.ts#MemoryEventOutbox.start.#timer"],
+      "storeAudit": ["packages/api/test/memory/memory-event-outbox.test.js"]
+    },
+    {
       "id": "managed-command-wake",
       "owner": "action-plane,ball-custody",
       "state": "indexed",

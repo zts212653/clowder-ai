@@ -13,5 +13,6 @@ export function createHostOfficialPluginCatalog(
     loadCatalog,
     validateCatalog: validatePluginCatalog,
     bundledEntries: OFFICIAL_BUNDLED_CATALOG_ENTRIES,
+    registryUpgradeIds: ['official.memory'],
   });
 }

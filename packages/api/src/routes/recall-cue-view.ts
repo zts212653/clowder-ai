@@ -110,7 +110,7 @@ async function readCueMetadata(
   profileMemoryStore?: RecallSourceReaders['profileMemoryStore'],
   ownerMessages: RecallOwnerMessageSources = {},
 ): Promise<RecallCandidateView> {
-  const ownerProfile = readOwnerProfileView(cue, scope.ownerUserId, scope.threadId, profileMemoryStore);
+  const ownerProfile = await readOwnerProfileView(cue, scope.ownerUserId, scope.threadId, profileMemoryStore);
   if (ownerProfile) return ownerProfile;
   const opening = openingProfileMetadata(cue);
   if (opening) return opening;

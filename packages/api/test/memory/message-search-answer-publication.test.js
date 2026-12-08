@@ -3,11 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { writeSearchAnswer } from '@clowder-ai/plugin-memory-contract/search-answer';
 import Database from 'better-sqlite3';
+import { MessageSearchAnswerPublicationService } from '../../dist/domains/memory/MessageSearchAnswerPublicationService.js';
 import { MessageSearchAnswerPublicationStore } from '../../dist/domains/memory/MessageSearchAnswerPublicationStore.js';
 import {
   claimHistoricalOperation,
   fixture,
+  fixturePublicationStore,
   human,
   post,
   producer,
@@ -263,7 +266,7 @@ test('the sole response snapshot survives database reopen without TTL, with no s
     f.db.close();
     const db = new Database(file);
     try {
-      const store = new MessageSearchAnswerPublicationStore(db),
+      const store = fixturePublicationStore(db),
         record = store.get(prepared.publicationRef);
       assert.equal(record.response_digest, digest);
       assert.equal(record.state, 'prepared');
@@ -379,6 +382,35 @@ test('cancellation during final destination admission cannot leave a prepared re
     assert.equal((await f.service.prepare(f.request)).status, 'failed');
     assert.equal(f.searches(), 0);
     assert.equal(f.calls(), 0);
+  } finally {
+    f.db.close();
+  }
+});
+
+test('losing the writer acknowledgement cannot leave a new publication searching after restart', async () => {
+  const f = fixture();
+  let writerReady = true;
+  const store = new MessageSearchAnswerPublicationStore(f.db, {
+    available: () => writerReady,
+    write: async (owner, input) => {
+      assert.ok(writerReady, 'the old writer is no longer accepting work');
+      const result = f.db.transaction(() => writeSearchAnswer(f.db, owner, input)).immediate();
+      if (input.kind === 'claim' && result.status === 'claimed' && result.created) {
+        writerReady = false;
+        throw new Error('writer lost before acknowledging the claim');
+      }
+      return result;
+    },
+  });
+  const service = new MessageSearchAnswerPublicationService(store, f.search, f.messages, f.threadStore);
+  try {
+    await assert.rejects(() => service.prepare(f.request), /writer lost before acknowledging/);
+    assert.equal(store.forOperation('owner', producer, f.request.operationId).state, 'prepared');
+    writerReady = true;
+    const retry = await service.prepare(f.request);
+    assert.equal(retry.status, 'prepared');
+    assert.equal(retry.publicationRef, store.forOperation('owner', producer, f.request.operationId).publication_ref);
+    assert.equal(f.db.prepare('SELECT count(*) FROM message_search_answer_publications').pluck().get(), 1);
   } finally {
     f.db.close();
   }

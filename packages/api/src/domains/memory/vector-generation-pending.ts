@@ -1,7 +1,5 @@
 import type Database from 'better-sqlite3';
 import type { EmbedModelInfo } from './interfaces.js';
-import { type VectorBackend } from './open-vector-generation.js';
-import { parsePassageVectorKey } from './PassageVectorStore.js';
 import { missingVectorSource } from './vector-generation-identity.js';
 import { vectorGenerationTables } from './vector-generation-tables.js';
 import { captureVectorSource, type VectorSourceSnapshot } from './vector-source-binding.js';
@@ -54,38 +52,4 @@ export function readPendingVectorSources(
     .deferred();
 }
 
-/** The original writer rechecks each key: a delayed read must never delete a newly live source. */
-export function deleteStillOrphanedVectors(
-  db: Database.Database,
-  backend: VectorBackend,
-  pending: Pick<PendingVectorSources, 'orphanDocuments' | 'orphanPassages'>,
-): number {
-  let cleaned = 0;
-  db.transaction(() => {
-    for (const key of pending.orphanDocuments) {
-      if (db.prepare('SELECT 1 FROM evidence_docs WHERE anchor=?').get(key)) continue;
-      backend.vectorStore.delete(key);
-      db.prepare(`DELETE FROM ${backend.vectorStore.tables.documentSources} WHERE anchor=?`).run(key);
-      cleaned++;
-    }
-    for (const key of pending.orphanPassages) {
-      let parsed: ReturnType<typeof parsePassageVectorKey> | undefined;
-      try {
-        parsed = parsePassageVectorKey(key);
-      } catch {
-        // Malformed native keys cannot name a canonical passage.
-      }
-      const eligible =
-        parsed &&
-        db
-          .prepare(`SELECT 1 FROM evidence_passages p
-        WHERE p.doc_anchor=? AND p.passage_id=? AND (${ELIGIBLE_VECTOR_PASSAGE})`)
-          .get(parsed.docAnchor, parsed.passageId);
-      if (eligible) continue;
-      backend.passageVectorStore.delete(key);
-      db.prepare(`DELETE FROM ${backend.vectorStore.tables.passageSources} WHERE passage_key=?`).run(key);
-      cleaned++;
-    }
-  })();
-  return cleaned;
-}
+export { deleteStillOrphanedVectors } from '@clowder-ai/plugin-memory-contract/vector-generation-maintenance';

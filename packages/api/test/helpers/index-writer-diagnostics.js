@@ -1,3 +1,5 @@
+import { channel } from 'node:diagnostics_channel';
+import { readFileSync } from 'node:fs';
 import { PerformanceObserver } from 'node:perf_hooks';
 
 const sqliteSource = '2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618';
@@ -22,9 +24,22 @@ function observeGc(callback) {
   return { drain: () => collect(observer.takeRecords()), close: () => observer.disconnect() };
 }
 
+function linuxThreadSchedule() {
+  const [cpuNs, runQueueNs, slices] = readFileSync('/proc/thread-self/schedstat', 'utf8')
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  const status = readFileSync('/proc/thread-self/status', 'utf8');
+  const voluntary = Number(status.match(/^voluntary_ctxt_switches:\s+(\d+)/m)?.[1]);
+  const involuntary = Number(status.match(/^nonvoluntary_ctxt_switches:\s+(\d+)/m)?.[1]);
+  return { cpuNs, runQueueNs, slices, voluntary, involuntary };
+}
+
 /** Test-only: no SQL, filesystem reads, resource sampling or logging inside prepare/run wrappers. */
 export function createIndexWriterDiagnostics(database, options = {}) {
   const now = options.now ?? (() => performance.now());
+  const detailed = options.detailed === true;
+  const threadSchedule = options.threadSchedule ?? (process.platform === 'linux' ? linuxThreadSchedule : undefined);
   let observerErrors = 0;
   const safe = (operation) => {
     try {
@@ -37,6 +52,10 @@ export function createIndexWriterDiagnostics(database, options = {}) {
   const resources = () => ({
     cpu: pick(safe(options.cpuUsage ?? (() => process.cpuUsage())), ['user', 'system']),
     threadCpu: pick(safe(options.threadCpuUsage ?? (() => process.threadCpuUsage?.())), ['user', 'system']),
+    schedule:
+      detailed && threadSchedule
+        ? pick(safe(threadSchedule), ['cpuNs', 'runQueueNs', 'slices', 'voluntary', 'involuntary'])
+        : null,
     io: pick(safe(options.resourceUsage ?? (() => process.resourceUsage())), [
       'fsRead',
       'fsWrite',
@@ -76,6 +95,15 @@ export function createIndexWriterDiagnostics(database, options = {}) {
   let slowWriteCount = 0;
   let worstWrite = null;
   const slowWrites = [];
+  const normalWrites = new Map();
+  const checkpoints = [];
+  const checkpointChannel = channel('cat-cafe.entity-mention-checkpoint');
+  const onCheckpoint = ({ busy, log, checkpointed, durationMs }) => {
+    const endedAt = now();
+    checkpoints.push({ endedAt, durationMs, busy, log, checkpointed });
+    if (checkpoints.length > 256) checkpoints.shift();
+  };
+  if (detailed) checkpointChannel.subscribe(onCheckpoint);
   const gcEntries = [];
   let gcCount = 0;
   let gcMaxMs = 0;
@@ -93,7 +121,7 @@ export function createIndexWriterDiagnostics(database, options = {}) {
       gcMaxMs = Math.max(gcMaxMs, record.durationMs);
       gcEntries.push(record);
       if (gcEntries.length > 256) gcEntries.shift();
-      for (const sample of new Set([worstWrite, ...slowWrites])) {
+      for (const sample of new Set([worstWrite, ...slowWrites, ...normalWrites.values()])) {
         if (sample) sample.gcOverlapMs += overlap(sample, record);
       }
     }),
@@ -126,14 +154,18 @@ export function createIndexWriterDiagnostics(database, options = {}) {
   });
   return {
     database: ledgerDatabase,
-    beforeWrite(passageCount) {
+    beforeWrite(passageCount, readerPinned = false) {
+      const capture = detailed && sampleCount < 2048;
       current = {
+        readerPinned,
+        automatic: capture ? numeric(safe(() => database.pragma('wal_autocheckpoint', { simple: true }))) : null,
+        walBefore: capture ? readWal(phase) : baseline,
+        walBeforeIsImmediate: capture,
         phase,
         passageCount,
         beforeTransaction: Boolean(database.inTransaction),
         stages: { prepareMs: 0, runMs: 0 },
         beforeResources: resources(),
-        walBefore: baseline,
       };
     },
     afterWrite({ startedAt, elapsedMs }) {
@@ -141,16 +173,20 @@ export function createIndexWriterDiagnostics(database, options = {}) {
       const sample = {
         phase: current.phase,
         passageCount: current.passageCount,
+        readerPinned: current.readerPinned,
+        automatic: current.automatic,
         startedAt,
         elapsedMs,
         stages: current.stages,
         beforeTransaction: current.beforeTransaction,
         afterTransaction: Boolean(database.inTransaction),
         walBefore: current.walBefore,
+        walBeforeIsImmediate: current.walBeforeIsImmediate,
         walAfter: null,
         resources: {
           processCpuUs: difference(current.beforeResources.cpu, after.cpu),
           threadCpuUs: difference(current.beforeResources.threadCpu, after.threadCpu),
+          schedule: difference(current.beforeResources.schedule, after.schedule),
           io: difference(current.beforeResources.io, after.io),
         },
         gcOverlapMs: 0,
@@ -166,6 +202,13 @@ export function createIndexWriterDiagnostics(database, options = {}) {
           slowWrites.push(sample);
         }
       }
+      if (detailed && elapsedMs < 100 && normalWrites.size < 8) {
+        const key = [sample.phase, sample.automatic, sample.readerPinned].join('/');
+        if (!normalWrites.has(key)) {
+          sample.walAfter = readWal(phase);
+          normalWrites.set(key, sample);
+        }
+      }
       if (!worstWrite || elapsedMs > worstWrite.elapsedMs) worstWrite = sample;
     },
     phase(next) {
@@ -177,22 +220,34 @@ export function createIndexWriterDiagnostics(database, options = {}) {
     },
     summary() {
       safe(() => gcObserver?.drain());
+      const withCheckpoints = (sample) =>
+        sample && {
+          ...sample,
+          checkpointOverlaps: checkpoints
+            .filter(
+              ({ endedAt, durationMs }) =>
+                endedAt >= sample.startedAt && endedAt - durationMs <= sample.startedAt + sample.elapsedMs,
+            )
+            .slice(0, 4),
+        };
       return {
-        schemaVersion: 1,
+        schemaVersion: detailed ? 2 : 1,
         platform: options.platform ?? process.platform,
         sqlite,
         sampleCount,
         slowWriteCount,
-        worstWrite,
-        slowWrites,
+        worstWrite: detailed ? withCheckpoints(worstWrite) : worstWrite,
+        slowWrites: detailed ? slowWrites.map(withCheckpoints) : slowWrites,
+        ...(detailed ? { normalWrites: [...normalWrites.values()].map(withCheckpoints) } : {}),
         gc: { count: gcCount, maxMs: gcMaxMs, retained: gcEntries.length },
         walSamples,
         observerErrors,
         boundary:
-          'WAL before is a sparse phase baseline, not an immediate pre-write snapshot. NOOP briefly locks; CPU/I/O counters are process-wide and platform-dependent.',
+          'NOOP briefly locks outside the timed write. Checkpoint overlap measures the child request interval. Thread schedstat runQueueNs measures runnable wait when the runner kernel collects it. I/O counters are process-wide.',
       };
     },
     close() {
+      if (detailed) checkpointChannel.unsubscribe(onCheckpoint);
       safe(() => gcObserver?.close());
     },
   };
