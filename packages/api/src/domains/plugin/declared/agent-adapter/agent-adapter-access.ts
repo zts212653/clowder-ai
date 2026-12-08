@@ -190,18 +190,35 @@ export function createAgentAdapterV2Access(
     if (nativeSessionPluginIds.has(ref.pluginId) && !registration)
       throw new ExternalPluginRuntimeError('INSTANCE_NOT_RUNNABLE', 'Official Agent contribution is not registered');
     const nativeLaunch = hostContext?.nativeLaunch;
+    const capabilities = 'capabilities' in current.entry ? current.entry.capabilities : undefined;
     if (
       nativeLaunch?.live &&
-      (!('capabilities' in current.entry && current.entry.capabilities?.liveCompanion) ||
-        registration?.transport.liveCompanionFor?.(nativeLaunch.catId) !== true)
+      (!capabilities?.liveCompanion || registration?.transport.liveCompanionFor?.(nativeLaunch.catId) !== true)
     )
       throw new HostProviderLaunchRejected('Live requires a registered and available native carrier');
     if (
       nativeLaunch?.memoryCuration &&
-      (!('capabilities' in current.entry && current.entry.capabilities?.memoryCuration === true) ||
+      (!capabilities?.memoryCuration ||
+        nativeLaunch.watcher ||
+        hostContext?.toolExecutionPolicy?.mode !== 'read_only' ||
         registration?.transport.memoryCurationFor?.(nativeLaunch.catId) !== true)
     )
       throw new HostProviderLaunchRejected('Memory curation requires a registered and available read-only carrier');
+    const watcher = nativeLaunch?.watcher;
+    if (
+      nativeLaunch &&
+      watcher &&
+      (watcher.mode === 'watcher'
+        ? !capabilities?.watcher ||
+          !watcher.bounded ||
+          watcher.panel ||
+          !registration?.transport.codexWatcherModesFor?.(nativeLaunch.catId)?.bounded
+        : !capabilities?.watcherPanel ||
+          !watcher.panel ||
+          watcher.bounded ||
+          registration?.transport.watcherPanelFor?.(nativeLaunch.catId) !== true)
+    )
+      throw new HostProviderLaunchRejected('Watcher requires a declared carrier and its admitted Host grant');
     const deadline = new AbortController();
     const selection = transportFor?.(current.lifetime);
     const signal = AbortSignal.any(

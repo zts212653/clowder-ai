@@ -65,7 +65,7 @@ test(
       for (const watcher of [{ mode: 'watcher_panel' }, { mode: 'watcher' }])
         await assert.rejects(
           transport('openSession', {}, AbortSignal.timeout(1000), { nativeLaunch: { watcher } }),
-          /Host grant/,
+          /invocation mismatch/,
         );
     }
   },

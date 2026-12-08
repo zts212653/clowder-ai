@@ -50,6 +50,8 @@ import {
   createAgentOpeningProcess,
   finishAgentOpening,
   openDeclaredAgentConnection,
+  type RetainedAgentSessions,
+  retainedAgentInvocation,
 } from '../../agent-adapter/agent-opening-process.js';
 import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
@@ -76,21 +78,15 @@ const memberRef = codexV2OAuthRoleRef;
 
 type ModuleInvoke = Parameters<ResolveAgentAdapterV2Transport>[2];
 type GeneratedImageHome = Parameters<typeof createAgentGeneratedImagePort>[0];
-type RegisteredTurns = Map<
-  string,
-  {
-    instructions: string;
-    scopeKey: string;
-    gatewayProxyEnv?: Readonly<Record<string, string>>;
-    nativeId?: string;
-    exactSavedResume?: boolean;
-    watcherMode?: 'watcher' | 'watcher_panel';
-    live?: LiveRunPort;
-    memoryCuration?: 'summarize' | 'recall';
-    serverNames?: readonly string[];
-    generatedImageHome?: GeneratedImageHome;
-  }
->;
+type RegisteredTurns = RetainedAgentSessions<{
+  instructions: string;
+  scopeKey: string;
+  gatewayProxyEnv?: Readonly<Record<string, string>>;
+  exactSavedResume?: boolean;
+  live?: LiveRunPort;
+  serverNames?: readonly string[];
+  generatedImageHome?: GeneratedImageHome;
+}>;
 
 function codexWatcherModesFor(catId: string) {
   if (ordinaryCodexRole(catId)) return { bounded: true as const };
@@ -202,17 +198,6 @@ export function resolveCodexV2Gateway(context: AgentAdapterV2HostContext | undef
   };
 }
 
-function invocationSessionId(
-  action: 'openSession' | 'startTurn',
-  params: Record<string, unknown>,
-  context: AgentAdapterV2HostContext | undefined,
-) {
-  if (context?.action !== action || !context.invocationId || params.sessionId !== context.invocationId)
-    rejected('invocation mismatch');
-  return context.invocationId;
-}
-
-type FailureHandlers = Map<string, (detail: { code?: string; message: string }) => void>;
 type DeclaredConnection = Parameters<typeof openDeclaredAgentConnection>[0] & {
   files?: readonly AgentAdapterFileResource[];
 };
@@ -234,13 +219,12 @@ async function readCodexOAuthLaunch(
 async function openSession(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
-  failureHandlers: FailureHandlers,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
   declared: DeclaredConnection | undefined,
 ) {
-  const sessionId = invocationSessionId('openSession', params, context);
+  const sessionId = retainedAgentInvocation('openSession', params, context);
   const gateway = resolveCodexV2Gateway(context, params.model);
   const imported = context?.nativeLaunch?.codexImportedHistory;
   if (imported) {
@@ -314,7 +298,7 @@ async function openSession(
           CLOWDER_CODEX_V2_GATEWAY_KEY: current.apiKey,
           ...current.proxyEnv,
         },
-        onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
+        onFailure: (detail) => admitted.get(sessionId)?.onFailure?.(detail),
         assertCurrent,
       });
       return process;
@@ -355,14 +339,13 @@ async function openSession(
 async function openOAuthSession(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
-  failureHandlers: FailureHandlers,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
   ordinary: boolean,
   declared: DeclaredConnection | undefined,
 ) {
-  const sessionId = invocationSessionId('openSession', params, context);
+  const sessionId = retainedAgentInvocation('openSession', params, context);
   if (context?.action !== 'openSession' || typeof params.instructions !== 'string' || admitted.has(sessionId))
     rejected('managed OAuth open is outside the current invocation');
   const job = windowsProviderHostScopeFor(sessionId);
@@ -455,7 +438,7 @@ async function openOAuthSession(
         env,
         credentials: ordinaryPlan?.credentials,
         signal: lifetime,
-        onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
+        onFailure: (detail) => admitted.get(sessionId)?.onFailure?.(detail),
         async assertCurrent() {
           if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
           await context.nativeLaunch?.assertSessionBindingCurrent?.();
@@ -475,6 +458,7 @@ async function openOAuthSession(
           processPlanId: declared?.plan.id,
           instructions,
           planMode: nativeScope?.ordinary.explicitIdeate,
+          inputDisabled: Boolean(context.nativeLaunch?.memoryCuration),
           resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
           waitForActiveWriter:
             Boolean(requested) && !background && !liveScope && !context.nativeLaunch?.codexImportedHistory,
@@ -545,9 +529,7 @@ async function openOAuthSession(
     nativeId: nativeSessionId,
     serverNames,
     exactSavedResume: Boolean(requested && ordinary && !context.nativeLaunch?.codexImportedHistory),
-    watcherMode: watcher?.mode,
     live: liveScope?.live.call,
-    memoryCuration: context.nativeLaunch?.memoryCuration?.purpose,
     generatedImageHome,
   });
   return result;
@@ -556,16 +538,17 @@ async function openOAuthSession(
 async function startTurn(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
-  failureHandlers: FailureHandlers,
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
   usesOAuth: boolean,
   ordinary: boolean,
 ) {
-  const sessionId = invocationSessionId('startTurn', params, context);
-  if (context?.action === 'startTurn' && context.recordNativeExitDetail)
-    failureHandlers.set(sessionId, context.recordNativeExitDetail);
+  const sessionId = retainedAgentInvocation('startTurn', params, context);
+  const prior = admitted.get(sessionId);
+  if (!prior) rejected('turn is not bound to the authorized session');
+  if (context?.action === 'startTurn') prior.onFailure = context.recordNativeExitDetail;
+  const isCurrent = () => admitted.get(sessionId) === prior;
   let scopeKey: string;
   let questionScope:
     | {
@@ -594,17 +577,8 @@ async function startTurn(
     beforeProviderLaunch = gateway.beforeProviderLaunch;
     gatewayProxyEnv = gateway.proxyEnv;
   }
-  const prior = admitted.get(sessionId);
   const prompt = params.prompt;
-  if (
-    !prior ||
-    prior.watcherMode !== watcher?.mode ||
-    prior.live !== live?.call ||
-    prior.memoryCuration !== curation?.purpose ||
-    prior.scopeKey !== scopeKey ||
-    params.invocationId !== sessionId ||
-    typeof prompt !== 'string'
-  )
+  if (prior.live !== live?.call || prior.scopeKey !== scopeKey || typeof prompt !== 'string')
     rejected('turn is not bound to the authorized session');
   if (!usesOAuth && !sameCodexAccountProxyEnvironment(prior.gatewayProxyEnv, gatewayProxyEnv))
     rejected('selected account proxy configuration changed');
@@ -632,12 +606,12 @@ async function startTurn(
     });
   signal.throwIfAborted();
   if (watcher?.mode === 'watcher') {
-    if (!watcher.bounded || !prior.nativeId) rejected('watcher native binding unavailable');
+    if (!watcher.bounded) rejected('watcher native binding unavailable');
     return invokeModule('startTurn', params, signal, {
       watcher: watcherTurnPort(
         watcher.bounded,
         prior.nativeId,
-        () => !signal.aborted && admitted.get(sessionId) === prior,
+        () => !signal.aborted && isCurrent(),
         async () => {
           await prepareTurn();
           await context?.nativeLaunch?.assertSessionBindingCurrent?.();
@@ -646,18 +620,12 @@ async function startTurn(
     });
   }
   if (watcher?.mode === 'watcher_panel') {
-    if (!watcher.panel || !prior.nativeId) rejected('watcher panel native binding unavailable');
+    if (!watcher.panel) rejected('watcher panel native binding unavailable');
     return invokeModule('startTurn', params, signal, {
-      watcher: watcherPanelTurnPort(
-        watcher.panel,
-        prior.nativeId,
-        signal,
-        () => admitted.get(sessionId) === prior,
-        async () => {
-          await prepareTurn();
-          await context?.nativeLaunch?.assertSessionBindingCurrent?.();
-        },
-      ),
+      watcher: watcherPanelTurnPort(watcher.panel, prior.nativeId, signal, isCurrent, async () => {
+        await prepareTurn();
+        await context?.nativeLaunch?.assertSessionBindingCurrent?.();
+      }),
     });
   }
   await prepareTurn();
@@ -667,7 +635,7 @@ async function startTurn(
   )
     rejected('selected account proxy configuration changed');
   signal.throwIfAborted();
-  if (live && prior.nativeId) {
+  if (live) {
     return invokeModule('startTurn', params, signal, {
       live: createLiveCompanionWorkerPort(
         live.call,
@@ -694,7 +662,7 @@ async function startTurn(
             questionTitle: 'Codex 需要你的回答',
             elicitationMethod: 'mcpServer/elicitation/request',
             signal,
-            isCurrent: () => admitted.get(sessionId) === prior,
+            isCurrent,
           })
         : undefined;
     const anchor = context?.nativeLaunch?.recoveryAnchor;
@@ -722,7 +690,7 @@ async function startTurn(
             record,
             async assertCurrent() {
               await assertBinding();
-              if (admitted.get(sessionId) !== prior || windowsProviderHostScopeFor(sessionId) !== job)
+              if (!isCurrent() || windowsProviderHostScopeFor(sessionId) !== job)
                 rejected('capacity continuation lost its admitted session');
             },
           })
@@ -799,7 +767,6 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
         : undefined;
     const catalogProbe = boundCatalogProbe(codexAdapter.pluginId, declaration);
     const admitted: RegisteredTurns = new Map();
-    const failureHandlers: FailureHandlers = new Map();
     const capabilities = 'capabilities' in declaration ? declaration.capabilities : undefined;
     const supportsWatcher = capabilities?.watcher === true;
     const supportsPanel = capabilities?.watcherPanel === true;
@@ -812,61 +779,18 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       context,
     ) => {
       const watcher = context?.nativeLaunch?.watcher;
-      const live = context?.nativeLaunch?.live;
-      if (
-        live &&
-        (!supportsLive || !ordinaryCodexRole(context?.nativeLaunch?.catId) || !context?.nativeLaunch?.codexOrdinary)
-      )
-        rejected('Live requires the approved native Codex contribution and an available role');
-      if (
-        context?.nativeLaunch?.memoryCuration &&
-        (!supportsMemoryCuration ||
-          watcher ||
-          !ordinaryCodexRole(context.nativeLaunch.catId) ||
-          !context.nativeLaunch.codexOrdinary ||
-          context.toolExecutionPolicy?.mode !== 'read_only')
-      )
-        rejected('memory curation requires the approved native Codex package and a read-only Host grant');
-      if (
-        watcher &&
-        (watcher.mode === 'watcher'
-          ? !supportsWatcher || !watcher.bounded || watcher.panel
-          : !supportsPanel || !watcher.panel || watcher.bounded)
-      )
-        rejected('watcher access requires the approved package and Host grant');
       const ordinary =
         context?.nativeLaunch?.codexOrdinary !== undefined ||
         ordinaryCodexRole(context?.nativeLaunch?.catId) !== undefined;
       const usesOAuth = Boolean(watcher) || ordinary || context?.executionAccount?.authType === 'oauth';
       switch (action) {
         case 'openSession':
-          if (usesOAuth)
-            return openOAuthSession(
-              invokeModule,
-              admitted,
-              failureHandlers,
-              params,
-              signal,
-              context,
-              ordinary,
-              declared,
-            );
-          return openSession(invokeModule, admitted, failureHandlers, params, signal, context, declared);
+          if (usesOAuth) return openOAuthSession(invokeModule, admitted, params, signal, context, ordinary, declared);
+          return openSession(invokeModule, admitted, params, signal, context, declared);
         case 'startTurn':
-          return startTurn(invokeModule, admitted, failureHandlers, params, signal, context, usesOAuth, ordinary);
-        case 'input': {
-          const session = typeof params.sessionId === 'string' ? admitted.get(params.sessionId) : undefined;
-          if (session?.watcherMode || session?.memoryCuration || session?.live)
-            return { status: 'rejected', reason: 'invalid_input' };
-          if (Array.isArray(params.images) && params.images.length)
-            return { status: 'rejected', reason: 'invalid_input' };
-          break;
-        }
+          return startTurn(invokeModule, admitted, params, signal, context, usesOAuth, ordinary);
         case 'release':
-          if (typeof params.sessionId === 'string') {
-            admitted.delete(params.sessionId);
-            failureHandlers.delete(params.sessionId);
-          }
+          if (typeof params.sessionId === 'string') admitted.delete(params.sessionId);
           break;
         case 'catalog':
           if (context?.action !== 'catalog' || !catalogProbe)

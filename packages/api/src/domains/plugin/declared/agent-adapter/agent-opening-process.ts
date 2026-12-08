@@ -7,7 +7,29 @@ import {
   agentAdapterOpenResultSchema,
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { createAgentLaunchProcess, readAgentAssetPaths } from './agent-launch-gatekeeper.js';
+
+export type RetainedAgentSessions<State> = Map<
+  string,
+  State & { nativeId: string; onFailure?: (detail: { code?: string; message: string }) => void }
+>;
+
+export function retainedAgentInvocation(
+  action: 'openSession' | 'startTurn',
+  params: Record<string, unknown>,
+  context: AgentAdapterV2HostContext | undefined,
+) {
+  const invocation = context?.invocationId;
+  if (
+    context?.action !== action ||
+    !invocation ||
+    params.sessionId !== invocation ||
+    (action === 'startTurn' && params.invocationId !== invocation)
+  )
+    throw new HostProviderLaunchRejected('Native invocation mismatch');
+  return invocation;
+}
 
 export function createAgentOpeningProcess({
   signal,

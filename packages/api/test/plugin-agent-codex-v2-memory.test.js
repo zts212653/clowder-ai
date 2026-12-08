@@ -156,5 +156,5 @@ test('the memory Job keeps its owner and purpose, disables local tools and keeps
     ),
   );
   active = false;
-  await assert.rejects(scope.assertCurrent(), /selection revoked/);
+  await assert.rejects(read(), /selection revoked/);
 });
