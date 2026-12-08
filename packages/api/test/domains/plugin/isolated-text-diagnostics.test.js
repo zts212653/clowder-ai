@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, mkdtempDisposable, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 function captureHostLogs(args, logDir) {
@@ -71,10 +71,15 @@ test('isolated text failures log only the lifecycle phase and a fixed reason', a
   ]);
 });
 
-test('a real isolated child forwards only its first allowed stderr diagnostic and keeps no stderr tail', async () => {
-  await using root = await mkdtempDisposable(join(tmpdir(), 'isolated-text-child-diagnostics-'));
-  const packageDir = join(root.path, 'package');
-  const logDir = join(root.path, 'logs');
+test('a real isolated child forwards only its first allowed stderr diagnostic and keeps no stderr tail', async (t) => {
+  const tempRoot = resolve(tmpdir());
+  const root = await mkdtemp(join(tempRoot, 'isolated-text-child-diagnostics-'));
+  t.after(async () => {
+    assert.equal(dirname(root), tempRoot);
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const packageDir = join(root, 'package');
+  const logDir = join(root, 'logs');
   await mkdir(packageDir);
   await writeFile(
     join(packageDir, 'adapter.mjs'),
@@ -108,7 +113,7 @@ test('a real isolated child forwards only its first allowed stderr diagnostic an
     import { createIsolatedAgentAdapterLauncher } from ${JSON.stringify(launcherUrl.href)};
     const manifest = { runtime: { entrypoint: './adapter.mjs' } };
     const launcher = createIsolatedAgentAdapterLauncher({
-      dataDir: ${JSON.stringify(root.path)},
+      dataDir: ${JSON.stringify(root)},
       packages: {
         async resolveInstalledPackage() {
           return { rootDir: ${JSON.stringify(packageDir)}, manifest, async verifyIntegrity() {}, async release() {} };
@@ -123,7 +128,7 @@ test('a real isolated child forwards only its first allowed stderr diagnostic an
       assert.equal(result, undefined);
     }
   `;
-  const fixturePath = join(root.path, 'host.mjs');
+  const fixturePath = join(root, 'host.mjs');
   await writeFile(fixturePath, fixture);
   const stdout = captureHostLogs([fixturePath], logDir);
   const entries = stdout
