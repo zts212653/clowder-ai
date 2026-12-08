@@ -32,6 +32,7 @@ import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
+import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
 import { createAgentOpeningProcess } from '../../agent-adapter/agent-opening-process.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
@@ -48,7 +49,6 @@ import {
 } from './agent-adapter-codex-v2-oauth.js';
 import {
   captureOrdinaryCodexOptions,
-  ordinaryCodexQuestionPort,
   ordinaryCodexRole,
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
@@ -636,13 +636,17 @@ async function startTurn(
   const invokeTurn = async (paths?: readonly string[]) => {
     const question =
       questionScope && prior.nativeId
-        ? ordinaryCodexQuestionPort(
-            questionScope.ordinary,
-            questionScope.job.execution,
-            prior.nativeId,
+        ? createAgentInteractionPort({
+            ...questionScope.ordinary,
+            owner: questionScope.job.execution,
+            nativeId: prior.nativeId,
+            providerId: 'openai',
+            questionMethod: 'item/tool/requestUserInput',
+            questionTitle: 'Codex 需要你的回答',
+            elicitationMethod: 'mcpServer/elicitation/request',
             signal,
-            () => admitted.get(sessionId) === prior,
-          )
+            isCurrent: () => admitted.get(sessionId) === prior,
+          })
         : undefined;
     const observation = prior.observation;
     const observeServedModel =

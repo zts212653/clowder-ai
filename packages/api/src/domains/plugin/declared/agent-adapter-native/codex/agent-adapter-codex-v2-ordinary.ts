@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
-import { catRegistry, runtimeProviderInteractionRequestSchema, type SessionRecord } from '@cat-cafe/shared';
+import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
@@ -383,80 +383,4 @@ export async function planOrdinaryCodexProcess(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
   return { args, env: childEnv, nativePolicy, mcpPolicy, assertLegacyCurrent };
-}
-
-/** A pinned native caller can present a question only on its admitted Host invocation and native thread. */
-export function ordinaryCodexQuestionPort(
-  ordinary: Awaited<ReturnType<typeof readOrdinaryCodexScope>>['ordinary'],
-  owner: WindowsProviderHostScope['execution'],
-  nativeId: string,
-  signal: AbortSignal,
-  isCurrent: () => boolean,
-) {
-  const { audit, interactionPort, resolveEntrustedWorkTaskRef } = ordinary;
-  if (
-    !interactionPort ||
-    !audit ||
-    !owner.userId ||
-    !owner.threadId ||
-    audit.userId !== owner.userId ||
-    audit.threadId !== owner.threadId ||
-    audit.catId !== owner.catId ||
-    audit.invocationId !== owner.invocationId
-  )
-    return;
-  const controller = new AbortController();
-  const seen = new Set<number>();
-  return {
-    async requestInteraction(input: unknown, requested: AbortSignal) {
-      const requestSignal = AbortSignal.any([signal, requested, controller.signal]);
-      requestSignal.throwIfAborted();
-      const { provider, questions } = codexConfigRecord(input);
-      const coordinate = codexConfigRecord(provider);
-      const { requestId, turnId, itemId } = coordinate;
-      if (
-        !isCurrent() ||
-        coordinate.providerId !== 'openai' ||
-        coordinate.method !== 'item/tool/requestUserInput' ||
-        coordinate.threadId !== nativeId ||
-        typeof requestId !== 'number' ||
-        !Number.isSafeInteger(requestId) ||
-        typeof turnId !== 'string' ||
-        !turnId ||
-        typeof itemId !== 'string' ||
-        !itemId ||
-        seen.has(requestId)
-      )
-        throw new Error('codex_native_question_not_authorized');
-      const parsed = runtimeProviderInteractionRequestSchema.parse({
-        version: 1,
-        interactionId: randomUUID(),
-        owner: { userId: audit.userId, threadId: audit.threadId, catId: audit.catId, invocationId: audit.invocationId },
-        provider: {
-          providerId: 'openai',
-          method: 'item/tool/requestUserInput',
-          requestId,
-          threadId: nativeId,
-          turnId,
-          itemId,
-        },
-        createdAt: Date.now(),
-        title: 'Codex 需要你的回答',
-        kind: 'question',
-        questions,
-      });
-      seen.add(requestId);
-      const entrustedWorkTaskRef = await resolveEntrustedWorkTaskRef?.().catch(() => undefined);
-      requestSignal.throwIfAborted();
-      if (!isCurrent()) throw new Error('codex_native_question_not_authorized');
-      return interactionPort.request(entrustedWorkTaskRef ? { ...parsed, entrustedWorkTaskRef } : parsed, {
-        signal: requestSignal,
-      });
-    },
-    async close() {
-      const reason = signal.aborted ? 'provider_cancelled' : 'transport_lost';
-      controller.abort(reason);
-      if (seen.size) await interactionPort.invalidateInvocation(audit.invocationId, reason).catch(() => undefined);
-    },
-  };
 }
