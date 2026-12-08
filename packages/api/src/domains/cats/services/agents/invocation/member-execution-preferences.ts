@@ -25,10 +25,7 @@ export function captureMemberExecutionPreferences(catId: string, config: CatConf
       ? { effortSource: explicitEffort ? ('member' as const) : ('platform_default' as const) }
       : {}),
     nativeAuthentication: usesNativeToolConfiguration(config),
-    ...(config.executionApproval === 'ask_user' &&
-    (config.agentProvider === 'plugin:official.agent-kimi/kimi' ||
-      config.agentProvider === 'plugin:official.agent-opencode/opencode' ||
-      config.agentProvider === 'plugin:official.agent-agy/agy')
+    ...(config.executionApproval === 'ask_user' && config.agentProvider
       ? { workspaceWriteApproval: 'ask_user' as const }
       : {}),
   });

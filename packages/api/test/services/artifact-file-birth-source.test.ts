@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { readNativeFileResultEvidence } from '../../src/domains/cats/services/agents/providers/native-file-result-evidence.js';
+import { readNativeFileResultEvidence } from '../../src/domains/cats/services/session/native-file-result-evidence.js';
 import { extractRecentArtifacts } from '../../src/domains/cats/services/agents/routing/artifact-tracking.js';
 import { aggregateThreadArtifacts } from '../../src/domains/cats/services/agents/routing/thread-artifacts-aggregator.js';
 import { TranscriptWriter } from '../../src/domains/cats/services/session/TranscriptWriter.js';

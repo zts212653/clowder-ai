@@ -1,4 +1,4 @@
-import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../live-native-port.js';
 import { isCodexAppServerRpcError } from '../../../cats/services/agents/providers/codex-app-server-rpc-error.js';
 import { companionTextDigest } from '../../../cats/services/stores/companion-submission-state.js';
 import { bounded } from '../live-call-async.js';
@@ -13,7 +13,7 @@ export interface LiveTextDelivery {
 
 export async function sendLiveText(input: {
   options: LiveCompanionCallOptions;
-  client?: CodexLiveNativeClient;
+  client?: LiveNativeClient;
   nativeThreadId?: string;
   isAvailable(): boolean;
   text: string;

@@ -3,8 +3,8 @@ import { validateRuntimeProviderBinding } from '../../../config/account-resolver
 import { usesNativeToolConfiguration } from '../../../config/cat-account-binding.js';
 import { getCatModel } from '../../../config/cat-models.js';
 import { resolveCatRuntimeAccount } from '../../../config/cat-runtime-account.js';
-import { hasSupportedEnvTemplate } from '../../../domains/cats/services/agents/providers/env-map.js';
-import { captureMemberExecutionPreferences } from '../../../domains/cats/services/agents/providers/member-execution-preferences.js';
+import { hasSupportedEnvTemplate } from '../../../config/account-environment-templates.js';
+import { captureMemberExecutionPreferences } from '../../../domains/cats/services/agents/invocation/member-execution-preferences.js';
 import type { AgentServiceOptions } from '../../../domains/cats/services/types.js';
 import { resolveCurationBinding } from '../../../domains/memory/curation-provider.js';
 

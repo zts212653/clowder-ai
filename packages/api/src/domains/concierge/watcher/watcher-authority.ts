@@ -11,7 +11,7 @@ import {
   freezeExecutionAccountBinding,
 } from '../../cats/services/agents/invocation/execution-account-binding.js';
 import { freezeExecutionWorkspace } from '../../cats/services/agents/invocation/execution-workspace.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../../cats/services/agents/providers/env-map.js';
+import { extractUserEnvTemplates, resolveEnvMap } from '../../../config/account-environment-templates.js';
 import { watcherPanelSessionChainKey, watcherSessionChainKey } from '../../cats/services/session/session-scope.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
 import { awaitStoreRead } from '../../cats/services/stores/ports/StoreReadOptions.js';

@@ -1,7 +1,7 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import type { JsonRecord } from '../../../utils/json-record.js';
-import type { CodexLiveNativeClient, CodexLiveRunPort } from '../../cats/services/agents/providers/CodexLiveRunPort.js';
-import { CodexLiveStartupCancelledError } from '../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient, LiveRunPort } from './live-native-port.js';
+import { LiveStartupCancelledError } from './live-native-port.js';
 import type { FreshnessReadableMessage } from '../../cats/services/freshness/freshness-unseen-source.js';
 import type {
   HostTextSubmission,
@@ -41,14 +41,14 @@ import { LiveSharedScreen } from './live-shared-screen.js';
 import { LiveSubexecutionLog } from './live-subexecution-log.js';
 
 export type { LiveCompanionCallOptions } from './live-call-options.js';
-export class LiveCompanionCall implements CodexLiveRunPort {
+export class LiveCompanionCall implements LiveRunPort {
   readonly id: string;
   readonly initialized = deferred<void>();
   readonly finishedState = deferred<void>();
   readonly finished = this.finishedState.promise;
   readonly answer = deferred<string>();
   private readonly idleWaiters = new Set<() => void>();
-  private client?: CodexLiveNativeClient;
+  private client?: LiveNativeClient;
   private nativeThreadId?: string;
   private realtimeSessionId?: string;
   private activeTurnId?: string;
@@ -233,10 +233,10 @@ export class LiveCompanionCall implements CodexLiveRunPort {
   shareScreen(action: LiveScreenAction): void {
     shareLiveScreen(this.screen, action, this.state === 'talking' && !this.startupSignal.aborted);
   }
-  async ready(nativeThreadId: string, client: CodexLiveNativeClient): Promise<void> {
+  async ready(nativeThreadId: string, client: LiveNativeClient): Promise<void> {
     if (this.state !== 'preparing') {
       const reason = this.startupSignal.reason;
-      if (reason instanceof CodexLiveStartupCancelledError) throw reason;
+      if (reason instanceof LiveStartupCancelledError) throw reason;
       throw new Error('Live native binding unavailable');
     }
     this.startupSignal.throwIfAborted();
@@ -434,7 +434,7 @@ export class LiveCompanionCall implements CodexLiveRunPort {
     this.surfaceLease.close();
   }
   stop(): Promise<void> {
-    this.startupController.abort(new CodexLiveStartupCancelledError());
+    this.startupController.abort(new LiveStartupCancelledError());
     this.revokeCarrier('stopped');
     this.stopping ??= this.stopOwnedCall();
     return this.stopping;

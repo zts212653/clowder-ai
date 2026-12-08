@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
+import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/invocation/member-execution-preferences.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { kimiAdapter as ref } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import './helpers/setup-cat-registry.js';
@@ -98,8 +98,13 @@ test(
     assert.equal(authority?.instance?.packageDigest, admission.instance.packageDigest);
     assert.ok(registry.has(ref));
     catRegistry.register(catId, {
-      id: catId, clientId: 'kimi', carrier: 'cli', defaultModel: model, configurationSource: 'native_tool',
-      agentProvider: 'plugin:official.agent-kimi/kimi', executionApproval: 'ask_user',
+      id: catId,
+      clientId: 'kimi',
+      carrier: 'cli',
+      defaultModel: model,
+      configurationSource: 'native_tool',
+      agentProvider: 'plugin:official.agent-kimi/kimi',
+      executionApproval: 'ask_user',
     });
     const member = new RegisteredSessionAgentService({ catId, ref, registry });
     t.after(() => member.releaseAll('test finished'));

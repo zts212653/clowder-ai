@@ -1,5 +1,5 @@
 import { type CatId, createCatId } from '@cat-cafe/shared';
-import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../live-native-port.js';
 import { messageFrom } from '../../../cats/services/stores/message-from.js';
 import type { IMessageStore, StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
 import { canViewMessage } from '../../../cats/services/stores/visibility.js';
@@ -15,7 +15,7 @@ interface Deps {
   available(): boolean;
   epoch(): number;
   verify(): Promise<boolean>;
-  client(): CodexLiveNativeClient | undefined;
+  client(): LiveNativeClient | undefined;
   run<T>(operation: () => Promise<T>): Promise<T>;
   publish(message: StoredMessage): void;
 }

@@ -4,7 +4,6 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { appendLocalImagePathHints } from '../../../dist/domains/cats/services/agents/providers/image-cli-bridge.js';
 import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { resolveKimiCliRuntime } from '../../../dist/utils/kimi-cli-runtime.js';
@@ -42,13 +41,4 @@ test('an obsolete kimi-cli shim alone is not a supported Kimi installation', (t)
   assert.equal(resolveKimiCliRuntime(), null);
   assert.equal(discoverAdditionalRuntimes()[0].installed, false);
   assert.equal(resolveCliCommand('kimi') !== null, false);
-});
-
-test('the prompt image bridge retains original text and adds only specified local image paths', () => {
-  const prompt = 'Synthetic prompt for the native tool';
-  assert.equal(appendLocalImagePathHints(prompt, []), prompt);
-  const result = appendLocalImagePathHints(prompt, ['/fixture/image-a.png', '/fixture/image-b.png']);
-  assert.ok(result.includes(prompt));
-  assert.match(result, /image-a\.png/);
-  assert.match(result, /image-b\.png/);
 });

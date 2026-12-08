@@ -2,7 +2,7 @@ import type { CatConfig } from '@cat-cafe/shared';
 import type { RuntimeProviderProfile } from '../../../../../config/account-resolver.js';
 import { resolveMemberEnvironment } from '../../../../../config/member-environment.js';
 import { prepareAcpProcessEnv } from '../providers/acp/acp-spawn-env.js';
-import { hasSupportedEnvTemplate } from '../providers/env-map.js';
+import { hasSupportedEnvTemplate } from '../../../../../config/account-environment-templates.js';
 
 /** One invocation-local projection; the catalog and selected account remain the authorities. */
 export function captureExecutionEnvironment(

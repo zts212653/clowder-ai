@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { JsonRecord } from '../../../../utils/json-record.js';
-import type { CodexLiveNativeClient } from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../live-native-port.js';
 import type { LiveReturnProjection } from '../../../cats/services/stores/ports/MessageStore.js';
 import { record } from '../live-call-async.js';
 
@@ -27,7 +27,7 @@ export class LiveResultReturn {
   private pendingOpening?: JsonRecord;
   constructor(
     private readonly deps: {
-      client(): CodexLiveNativeClient | undefined;
+      client(): LiveNativeClient | undefined;
       threadId(): string | undefined;
       realtimeSessionId(): string | undefined;
       available(): boolean;
@@ -49,7 +49,7 @@ export class LiveResultReturn {
     return this.speaking;
   }
 
-  bind(client: CodexLiveNativeClient): CodexLiveNativeClient {
+  bind(client: LiveNativeClient): LiveNativeClient {
     const submitContext = client.submitContextAtBoundary?.bind(client);
     const wake = client.wakeBoundary?.bind(client);
     return {
@@ -142,11 +142,7 @@ export class LiveResultReturn {
     // A consumed or retired input replay is a tombstone, not a new qualification.
   }
 
-  private observeVoice(
-    message: JsonRecord,
-    params: Record<string, unknown>,
-    item: Record<string, unknown>,
-  ): void {
+  private observeVoice(message: JsonRecord, params: Record<string, unknown>, item: Record<string, unknown>): void {
     const session = this.deps.realtimeSessionId();
     if (
       message.method === 'thread/realtime/transcript/delta' &&

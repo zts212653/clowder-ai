@@ -4,7 +4,7 @@
 // and the #4922 owner-local-note simulation, without editing either.
 import { resolve } from 'node:path';
 import { type CompanionIdentitySnapshotV1, createCatId, createCompanionIdentitySnapshot } from '@cat-cafe/shared';
-import type { CodexLiveNativeClient } from '../../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../../src/domains/concierge/live/live-native-port.js';
 import { MessageStore, type StoredMessage } from '../../src/domains/cats/services/stores/ports/MessageStore.js';
 import { LiveCompanionCall } from '../../src/domains/concierge/live/LiveCompanionCall.js';
 
@@ -74,7 +74,7 @@ export async function liveHarness(options: HarnessOptions = {}) {
       published.push(message);
     },
   });
-  const client: CodexLiveNativeClient = {
+  const client: LiveNativeClient = {
     submitText: async (text, source) => {
       submitted.push({ text, source });
       return (options.submitText ?? (async () => 'turn-accepted'))(text, source);

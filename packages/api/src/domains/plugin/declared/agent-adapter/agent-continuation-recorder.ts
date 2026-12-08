@@ -1,9 +1,9 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
-  CODEX_ACTIVE_WORK_CONTEXT_DECISION,
-  CODEX_COMPACTION_CONTINUATION_TRIGGER,
-} from '../../../cats/services/agents/providers/codex-active-work-context.js';
+  ACTIVE_WORK_CONTEXT_DECISION,
+  COMPACTION_CONTINUATION_TRIGGER,
+} from '../../../cats/services/agents/invocation/provider-continuation.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type {
   AgentServiceOptions,
@@ -87,8 +87,8 @@ export function createActiveWorkContinuationRecorder({
     const promptMessageIds = [...new Set(anchor.promptMessageIds.filter(exactId))].slice(0, 24);
     if (!exactId(anchor.threadId) || !exactId(anchor.invocationId) || !promptMessageIds.length) return;
     const coordinates = { threadId: anchor.threadId, invocationId: anchor.invocationId, promptMessageIds };
-    const message = CODEX_COMPACTION_CONTINUATION_TRIGGER;
-    const injectionDecision = CODEX_ACTIVE_WORK_CONTEXT_DECISION;
+    const message = COMPACTION_CONTINUATION_TRIGGER;
+    const injectionDecision = ACTIVE_WORK_CONTEXT_DECISION;
     const applicationContext = [
       'This Host invocation already has a request. It may be a conversation, review, or implementation task.',
       'After a native context-window change, recover that exact request and its latest progress before responding.',

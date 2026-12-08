@@ -1,9 +1,6 @@
 import { isProviderSemanticEvent } from '@cat-cafe/shared';
 import type { AgentAdapterLiveRuntime } from '@clowder-ai/agent-contract';
-import {
-  type CodexLiveRunPort,
-  CodexLiveStartupCancelledError,
-} from '../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import { type LiveRunPort, LiveStartupCancelledError } from '../live-native-port.js';
 import type {
   LiveProviderInputOutcome,
   PreparedProviderRequestV1,
@@ -22,7 +19,7 @@ type Evidence = Pick<PreparedProviderRequestV1, 'runtime' | 'tools'> & {
 
 /** An admitted adapter holds its duplex attachment while its Worker owns the call. */
 export function createLiveCompanionWorkerPort(
-  call: CodexLiveRunPort,
+  call: LiveRunPort,
   scope: Scope,
   signal: AbortSignal,
   evidence: Evidence,
@@ -38,7 +35,7 @@ export function createLiveCompanionWorkerPort(
   return {
     async authorizeStart(binding) {
       if (startAuthorized || !matchesBinding(binding)) throw new Error('Live Worker binding unavailable');
-      if (signal.aborted || call.startupSignal?.reason instanceof CodexLiveStartupCancelledError) return false;
+      if (signal.aborted || call.startupSignal?.reason instanceof LiveStartupCancelledError) return false;
       call.startupSignal?.throwIfAborted();
       startAuthorized = true;
       return true;

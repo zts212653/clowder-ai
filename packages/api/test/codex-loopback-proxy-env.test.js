@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { codexLoopbackProxyEnvironment } from '../dist/domains/cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
 
 const loopback = ['localhost', '127.0.0.1', '::1'];
 
@@ -38,9 +38,9 @@ for (const [name, overrides, inherited, expected] of [
   test(name, () => {
     const env = Object.freeze(overrides);
     const parent = Object.freeze(inherited);
-    const result = codexLoopbackProxyEnvironment(env, parent);
+    const result = loopbackProxyEnvironment(env, parent);
     assert.deepEqual(result, { NO_PROXY: expected.join(','), no_proxy: expected.join(',') });
-    assert.deepEqual(codexLoopbackProxyEnvironment(result, parent), result, 'repeat launches are stable');
+    assert.deepEqual(loopbackProxyEnvironment(result, parent), result, 'repeat launches are stable');
   });
 }
 
@@ -55,7 +55,7 @@ test('the normalization produces no proxy endpoint, credential or global environ
     ALL_PROXY: 'socks5://user-proxy.example:1080',
     TOKEN: 'fixture-token',
   });
-  const patch = codexLoopbackProxyEnvironment(input, {});
+  const patch = loopbackProxyEnvironment(input, {});
   assert.deepEqual(Object.keys(patch).sort(), ['NO_PROXY', 'no_proxy']);
   assert.deepEqual({ ...input, ...patch }, { ...input, NO_PROXY: loopback.join(','), no_proxy: loopback.join(',') });
   assert.equal(fingerprint(), before, 'the parent environment must remain unchanged');

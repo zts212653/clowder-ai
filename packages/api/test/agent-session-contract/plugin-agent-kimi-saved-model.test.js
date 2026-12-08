@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { captureMemberExecutionPreferences } from '../../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
+import { captureMemberExecutionPreferences } from '../../dist/domains/cats/services/agents/invocation/member-execution-preferences.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { kimiNativeMemberPreparation } from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';

@@ -1,31 +1,31 @@
 import type { ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
 import type { AgentAdapterControlConnection } from '@clowder-ai/agent-contract';
-import type { JsonRecord } from '../../../../../utils/json-record.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 
 /** Host Stop before the initial request is accepted must not look like a successful run. */
-export class CodexLiveStartupCancelledError extends Error {
+export class LiveStartupCancelledError extends Error {
   readonly code = 'INVOCATION_CANCELLED' as const;
 
   constructor() {
     super('Live call ended before the initial native turn');
-    this.name = 'CodexLiveStartupCancelledError';
+    this.name = 'LiveStartupCancelledError';
   }
 }
 
-export type CodexLiveContextKind =
+export type LiveContextKind =
   | 'meeting_context'
   | 'recovery_context'
   | 'page_action_result'
   | 'owner_voice_context'
   | 'late_result_notice';
 
-export interface CodexLiveNativeClient extends Pick<AgentAdapterControlConnection, 'request'> {
+export interface LiveNativeClient extends Pick<AgentAdapterControlConnection, 'request'> {
   submitText(text: string, sourceMessageId: string): Promise<string>;
   /** Only callable while the native notification loop owns a verified safe boundary. */
   submitContextAtBoundary?(
     text: string,
     sourceRefs: readonly string[],
-    contextKind: CodexLiveContextKind,
+    contextKind: LiveContextKind,
     signal: AbortSignal,
     authorize: () => Promise<boolean>,
     clientUserMessageId?: string,
@@ -34,7 +34,7 @@ export interface CodexLiveNativeClient extends Pick<AgentAdapterControlConnectio
 }
 
 /** Host-owned control port, never constructed from model arguments or raw HTTP config. */
-export interface CodexLiveRunPort {
+export interface LiveRunPort {
   /** Synchronous Host revocation; preparing alone does not abort this lifetime. */
   readonly startupSignal?: AbortSignal;
   /** The surface's existing grant, projected into both sides of the same cat's duty context. */
@@ -52,7 +52,7 @@ export interface CodexLiveRunPort {
   /** Resolve only after Realtime is stopped and its active native turn is terminal. */
   readonly finished: Promise<void>;
   /** The original Host prompt has reached a bound native thread before this callback. */
-  ready(threadId: string, client: CodexLiveNativeClient): Promise<void>;
+  ready(threadId: string, client: LiveNativeClient): Promise<void>;
   /** Exact native events drive credential projections and segment receipts, not a new task ledger. */
   observe(message: JsonRecord): Promise<void>;
   /** Only F306-admitted child facts, never raw child finals through the root event path. */
@@ -64,10 +64,4 @@ export interface CodexLiveRunPort {
   /** A Host-persisted current owner utterance may update active deep work; it cannot start new work. */
   hasPendingOwnerVoiceWake?(): boolean;
   onSafeBoundary?(kind: 'idle' | 'tool_complete' | 'turn_complete'): Promise<void>;
-}
-
-/** Spoken segments are persisted by the Live surface; deep drafts must not also become one giant Chat reply. */
-export function isLiveDraftEvent(event: JsonRecord): boolean {
-  const item = event.item as JsonRecord | undefined;
-  return event.type === 'turn.completed' || item?.type === 'agent_message' || item?.type === 'reasoning';
 }

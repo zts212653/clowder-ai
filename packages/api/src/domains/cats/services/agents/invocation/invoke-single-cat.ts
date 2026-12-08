@@ -197,10 +197,10 @@ import {
   CAT_CAFE_SYSTEM_PROMPT_SOURCE_REF,
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
-import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
+import { isActiveWorkContinuation } from './provider-continuation.js';
+import { extractUserEnvTemplates, resolveEnvMap } from '../../../../../config/account-environment-templates.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
-import { appendTranscriptPathHints } from '../providers/transcript-path-hints.js';
+import { appendTranscriptPathHints } from './transcript-path-hints.js';
 import { servedFactsPayload } from '../session-contract/served-model.js';
 import { applyVerifiedNativeModelToInvocationSnapshot } from './capacity/observed-context-capacity.js';
 import {
@@ -6216,7 +6216,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                   (prepared.boundaryReason === 'provider_capacity_recovery' &&
                     'body' in prepared.message &&
                     prepared.message.body === '') ||
-                  isCodexCompactionContinuation(prepared);
+                  isActiveWorkContinuation(prepared);
                 if (!liveFollowup && !isContextContinuation && !nativeAuthContinuation && presentation) {
                   if (!('body' in prepared.message)) throw new Error('entity_nudge_prepared_prompt_unavailable');
                   if (presentation?.promptContext && !prepared.message.body.includes(presentation.promptContext)) {

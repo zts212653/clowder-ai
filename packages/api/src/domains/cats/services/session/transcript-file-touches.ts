@@ -1,4 +1,4 @@
-import { readNativeFileResultEvidence } from '../agents/providers/native-file-result-evidence.js';
+import { readNativeFileResultEvidence } from './native-file-result-evidence.js';
 
 export interface TranscriptFileTouch {
   path: string;

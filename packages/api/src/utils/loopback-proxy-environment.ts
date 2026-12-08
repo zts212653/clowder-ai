@@ -1,7 +1,7 @@
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'] as const;
 
-/** Process-local exclusions for ordinary Codex shared HTTP MCP, after account overlays. */
-export function codexLoopbackProxyEnvironment(
+/** Process-local exclusions for an admitted local transport, after account overlays. */
+export function loopbackProxyEnvironment(
   overrides: Readonly<Record<string, string | null | undefined>>,
   inherited: Readonly<NodeJS.ProcessEnv> = process.env,
 ): { NO_PROXY: string; no_proxy: string } {

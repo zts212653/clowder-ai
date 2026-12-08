@@ -19,9 +19,9 @@ const hasSourceStagingContent = existsSync(
 import { afterEach, before, beforeEach, describe, it } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import {
-  CODEX_ACTIVE_WORK_CONTEXT_DECISION,
-  CODEX_COMPACTION_CONTINUATION_TRIGGER,
-} from '../dist/domains/cats/services/agents/providers/codex-active-work-context.js';
+  ACTIVE_WORK_CONTEXT_DECISION,
+  COMPACTION_CONTINUATION_TRIGGER,
+} from '../dist/domains/cats/services/agents/invocation/provider-continuation.js';
 import { agentServiceGeneration } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
@@ -7404,15 +7404,15 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
             contextOnly === 'capacity recovery'
               ? prepared('', 'provider_capacity_recovery')
               : {
-                  ...prepared(CODEX_COMPACTION_CONTINUATION_TRIGGER, 'provider_continuation'),
+                  ...prepared(COMPACTION_CONTINUATION_TRIGGER, 'provider_continuation'),
                   message: {
-                    body: CODEX_COMPACTION_CONTINUATION_TRIGGER,
-                    injectionDecision: CODEX_ACTIVE_WORK_CONTEXT_DECISION,
+                    body: COMPACTION_CONTINUATION_TRIGGER,
+                    injectionDecision: ACTIVE_WORK_CONTEXT_DECISION,
                   },
                   nativeInstructions: [
                     {
                       body: 'Fixture active work context',
-                      injectionDecision: CODEX_ACTIVE_WORK_CONTEXT_DECISION,
+                      injectionDecision: ACTIVE_WORK_CONTEXT_DECISION,
                       sourceRefs: [{ owner: 'message', ref: activeRecord.threadId + ':source' }],
                     },
                   ],

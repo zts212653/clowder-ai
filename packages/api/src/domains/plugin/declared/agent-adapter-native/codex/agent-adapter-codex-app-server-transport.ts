@@ -18,7 +18,7 @@ import {
   sameCodexAccountProxyEnvironment,
 } from '../../../../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
-import type { CodexLiveRunPort } from '../../../../cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveRunPort } from '../../../../concierge/live/live-native-port.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
 import {
   launchWithVerifiedMessageImages,
@@ -77,7 +77,7 @@ type RegisteredTurns = Map<
     nativeId?: string;
     exactSavedResume?: boolean;
     watcherMode?: 'watcher' | 'watcher_panel';
-    live?: CodexLiveRunPort;
+    live?: LiveRunPort;
     memoryCuration?: 'summarize' | 'recall';
     serverNames?: readonly string[];
     observation?: ReturnType<typeof createCodexAppServerObservation>;

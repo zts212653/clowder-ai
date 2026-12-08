@@ -13,7 +13,7 @@ import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
 import { codexMcpThreadConfigFromSources } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
-import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import { readAgentAssetPaths } from '../../agent-adapter/agent-launch-gatekeeper.js';
@@ -364,7 +364,7 @@ export async function planOrdinaryCodexProcess(
       ...Object.fromEntries(allowedEnv.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
       ...projected.env,
       ...legacyProjection?.env,
-      ...(active.length ? codexLoopbackProxyEnvironment(inherited, inherited) : {}),
+      ...(active.length ? loopbackProxyEnvironment(inherited, inherited) : {}),
     },
   });
   const childEnv = Object.fromEntries(

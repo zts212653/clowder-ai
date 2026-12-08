@@ -2,7 +2,7 @@ import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-acc
 import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
-import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
+import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
@@ -112,7 +112,7 @@ export async function planCodexV2LiveProcess(
     rpcConfig: accountSettings,
     env: {
       ...Object.fromEntries(envKeys.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
-      ...codexLoopbackProxyEnvironment(inherited, {}),
+      ...loopbackProxyEnvironment(inherited, {}),
     },
   });
   live.call.startupSignal?.throwIfAborted();

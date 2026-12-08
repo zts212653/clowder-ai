@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { CodexLiveNativeClient } from '../src/domains/cats/services/agents/providers/CodexLiveRunPort.js';
+import type { LiveNativeClient } from '../src/domains/concierge/live/live-native-port.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { ConciergeThreadService } from '../src/domains/concierge/ConciergeThreadService.js';
 import { LiveBoundaryContexts } from '../src/domains/concierge/live/host/live-boundary-contexts.js';
@@ -11,7 +11,7 @@ import type { LiveCompanionCallOptions } from '../src/domains/concierge/live/liv
 import { recoveryFixture, scope } from './helpers/f317-recovery-fixture.js';
 
 const binding = { userId: scope.userId, threadId: scope.threadId, catId: scope.catId, callId: scope.callId };
-type NativeContext = NonNullable<CodexLiveNativeClient['submitContextAtBoundary']>;
+type NativeContext = NonNullable<LiveNativeClient['submitContextAtBoundary']>;
 
 function gateFor(submitContextAtBoundary: NativeContext, acceptsInput: () => boolean = () => true): LiveContextGate {
   return new LiveContextGate({

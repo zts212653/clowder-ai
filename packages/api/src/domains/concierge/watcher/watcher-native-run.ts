@@ -2,7 +2,7 @@ import type { createWatcherNativeBridge } from '@cat-cafe/mcp-server/dist/watche
 import { parseWatcherSessionState, type WatcherUsage } from '@cat-cafe/shared';
 import { estimateTokens } from '../../../utils/token-counter.js';
 import type { createRequestGenerationRecorder } from '../../cats/services/agents/invocation/request-generation-recorder.js';
-import type { BoundedWatcherRunPort } from '../../cats/services/agents/providers/BoundedWatcherRunPort.js';
+import type { BoundedWatcherRunPort } from './bounded-watcher-port.js';
 import { asJsonRecord } from '../../../utils/json-record.js';
 import { boundedWatcherResult } from './context/watcher-context-budget.js';
 import {

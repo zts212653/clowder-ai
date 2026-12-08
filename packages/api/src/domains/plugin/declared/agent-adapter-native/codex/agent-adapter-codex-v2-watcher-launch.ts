@@ -4,8 +4,8 @@ import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-acc
 import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-launch.js';
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
-import type { BoundedWatcherRunPort } from '../../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
+import type { BoundedWatcherRunPort } from '../../../../concierge/watcher/bounded-watcher-port.js';
+import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import type { AuditContext } from '../../../../cats/services/types.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
@@ -179,7 +179,7 @@ export async function planCodexV2WatcherProcess(
           },
         );
   const env = Object.fromEntries(
-    Object.entries({ ...accountEnv, ...codexLoopbackProxyEnvironment(accountEnv, {}) }).flatMap(([name, value]) =>
+    Object.entries({ ...accountEnv, ...loopbackProxyEnvironment(accountEnv, {}) }).flatMap(([name, value]) =>
       value == null ? [] : [[name, value]],
     ),
   );

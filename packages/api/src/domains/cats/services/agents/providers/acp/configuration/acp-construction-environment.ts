@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { buildChildEnv } from '../../../../../../../utils/cli-spawn.js';
 import { isNativePluginActionEnvironmentKey } from '../../../../../../plugin/declared/native-plugin-action-environment.js';
-import { BUILTIN_ENV_MAPS } from '../../env-map.js';
+import { BUILTIN_ENV_MAPS } from '../../../../../../../config/account-environment-templates.js';
 
 // Actual launch/auth/config roots and transport inputs. Unknown third-party ambient
 // dependencies keep the first-spawn snapshot; declare member.env to follow changes.

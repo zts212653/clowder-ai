@@ -1,9 +1,6 @@
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { asJsonRecord } from '../../../utils/json-record.js';
-import type {
-  BoundedWatcherNativeClient,
-  BoundedWatcherRunPort,
-} from '../../cats/services/agents/providers/BoundedWatcherRunPort.js';
+import type { BoundedWatcherNativeClient, BoundedWatcherRunPort } from './bounded-watcher-port.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import type { PanelWatcherRunPort } from './panel/watcher-panel-tools.js';
 

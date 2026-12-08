@@ -1,5 +1,5 @@
 import type { WatcherSurfaceRetirement } from '@cat-cafe/shared';
-import type { BoundedWatcherNativeClient } from '../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
+import type { BoundedWatcherNativeClient } from '../bounded-watcher-port.js';
 import { asJsonRecord } from '../../../../utils/json-record.js';
 
 /** Full, positive history proof; missing target, malformed/unknown history and foreign tails are never empty. */

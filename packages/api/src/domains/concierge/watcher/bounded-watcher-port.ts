@@ -1,4 +1,4 @@
-import type { JsonRecord } from '../../../../../utils/json-record.js';
+import type { JsonRecord } from '../../../utils/json-record.js';
 
 /** The port declares the native operation it needs without importing its runtime implementation. */
 export interface BoundedWatcherNativeClient {

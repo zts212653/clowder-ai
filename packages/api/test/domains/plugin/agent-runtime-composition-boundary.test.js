@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 const legacyProviderPrefix = './domains/cats/services/agents/providers/';
 // These L0 and Companion imports do not construct a provider.
-const remainingProviderSupport = new Set(['l0-compiler.js', 'l0-input-capture.js', 'CodexRealtimeFeatureConfig.js']);
+const remainingProviderSupport = new Set(['l0-compiler.js', 'l0-input-capture.js']);
 const fixturePath = /(?:^|\/)(?:__tests__|test|tests|fixtures|test-fixtures)(?:\/|$)/;
 
 function tree(node) {

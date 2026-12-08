@@ -14,8 +14,8 @@ import {
   extractUserEnvTemplates,
   hasSupportedEnvTemplate,
   resolveEnvMap,
-} from '../cats/services/agents/providers/env-map.js';
-import { captureMemberExecutionPreferences } from '../cats/services/agents/providers/member-execution-preferences.js';
+} from '../../config/account-environment-templates.js';
+import { captureMemberExecutionPreferences } from '../cats/services/agents/invocation/member-execution-preferences.js';
 import type { AgentRegistry } from '../cats/services/agents/registry/AgentRegistry.js';
 import { sessionImplementationKey } from '../cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../cats/services/agents/session-contract/registered-session-agent-service.js';
