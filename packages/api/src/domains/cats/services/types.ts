@@ -1140,8 +1140,6 @@ export interface AgentServiceOptions {
   panelWatcher?: import('../../concierge/watcher/panel/watcher-panel-tools.js').PanelWatcherRunPort;
   /** Host-only purpose for the fixed Codex memory plugin. No callback tools are issued. */
   memoryCuration?: 'summarize' | 'recall';
-  /** Host-selected external Claude program; never fall back to the SDK's bundled engine. */
-  claudeSdkRuntime?: import('./agents/providers/claude-sdk-runtime.js').ClaudeSdkRuntime;
   /** Admission-owned MCP descriptors; callback credentials are materialized for the current turn. */
   frozenAcpMcpServers?: import('./agents/providers/acp/types.js').AcpMcpServer[];
   frozenAcpMcpIssues?: import('@cat-cafe/shared').PluginMcpToolIssue[];
@@ -1422,7 +1420,6 @@ export interface AgentService {
       | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
       | 'codexOrdinaryNativeProfile'
-      | 'claudeSdkRuntime'
     >
   >;
   /** Pin one prepared carrier generation before Host policy, L0 and capacity admission. Idempotent on a pinned view. */

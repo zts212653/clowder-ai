@@ -1,4 +1,4 @@
-import './helpers/setup-cat-registry.js';
+import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,10 +6,10 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
-import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { compileL0ViaSubprocess } from '../dist/domains/cats/services/agents/providers/l0-compiler.js';
-import { FileProfileRepository } from '../dist/domains/cats/services/profile/ProfileRepository.js';
-import { promptInjectionPreviewRoutes } from '../dist/routes/prompt-injection-preview.js';
+import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
+import { compileL0ViaSubprocess } from '../../dist/domains/cats/services/agents/providers/l0-compiler.js';
+import { FileProfileRepository } from '../../dist/domains/cats/services/profile/ProfileRepository.js';
+import { promptInjectionPreviewRoutes } from '../../dist/routes/prompt-injection-preview.js';
 
 function fixture(t) {
   const all = catRegistry.getAllConfigs();
@@ -37,9 +37,11 @@ function fixture(t) {
 }
 const service = { injectsL0Natively: () => true };
 
-test('scoped SDK admission retains runtime without reading ambient MCP or owner profile', async (t) => {
+test('scoped SDK admission retains captured provider options without reading ambient MCP or owner profile', async (t) => {
   const { catId } = fixture(t);
-  const runtime = { path: '/fixture/claude', version: '1.2.3', sha256: 'a'.repeat(64) };
+  const providerOptions = {
+    frozenAcpMcpServers: [{ name: 'fixture', command: 'fixture', args: [], env: [] }],
+  };
   const binding = await prepareInvocationExecutionBinding(
     {
       apiUrl: 'http://127.0.0.1:13004',
@@ -61,7 +63,7 @@ test('scoped SDK admission retains runtime without reading ambient MCP or owner 
       service: {
         ...service,
         freshnessCarrierCapability: () => ({ carrier: 'claude_agent_sdk' }),
-        captureInvocationOptions: async () => ({ claudeSdkRuntime: runtime }),
+        captureInvocationOptions: async () => providerOptions,
       },
       toolExecutionPolicy: {
         mode: 'plugin_native',
@@ -74,7 +76,7 @@ test('scoped SDK admission retains runtime without reading ambient MCP or owner 
   assert.equal(binding.frozenL0Input.projection, 'scoped-member');
   assert.equal(binding.sharedMcpLaunch.context, undefined);
   assert.equal(binding.sharedMcpLaunch.transport, 'stdio');
-  assert.deepEqual(binding.providerOptions, { claudeSdkRuntime: runtime });
+  assert.deepEqual(binding.providerOptions, providerOptions);
 });
 
 test('admission fences a role registry change while resolving the thread workspace', async (t) => {

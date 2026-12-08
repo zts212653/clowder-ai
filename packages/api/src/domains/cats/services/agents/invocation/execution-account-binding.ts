@@ -74,7 +74,6 @@ export interface FrozenExecutionBinding {
       | 'frozenKimiMcpConfig'
       | 'frozenCodexMcpInput'
       | 'codexOrdinaryNativeProfile'
-      | 'claudeSdkRuntime'
     >
   >;
   readonly codexLaunchPolicy?: CodexLaunchPolicy;
