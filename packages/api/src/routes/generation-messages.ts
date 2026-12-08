@@ -1,5 +1,6 @@
 import type { CatId } from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
+import { isSameUserWaveSiblingReply } from '../domains/cats/services/freshness/FreshnessRelevancePolicy.js';
 import {
   freshnessMessageFilter,
   isFreshnessCandidate,
@@ -28,6 +29,8 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
       const initial = await messageStore.getById(lifecycle.inputMessageIds[0] ?? '');
       if (!initial || initial.threadId !== threadId || initial.visibilitySeq === undefined) return empty;
       const inputIds = new Set(lifecycle.inputMessageIds);
+      const parallelBatchId = response.extra?.stream?.parallelBatchId;
+      const siblingContext = { catId: lifecycle.targetId, coveredTriggerMessageIds: inputIds };
       const messageIds: string[] = [];
       const context = {
         catId: lifecycle.targetId,
@@ -43,6 +46,7 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
           unresolvedCursorPolicy: 'empty',
         });
         for (const message of batch) {
+          if (message.extra?.runtimeInteractionCard) continue;
           // Cat speech is published when authored; queued human work only at delivery.
           // visibilitySeq is an ordering token, not a wall-clock timestamp.
           const publishedAt =
@@ -51,6 +55,24 @@ export function registerGenerationMessagesRoute(app: FastifyInstance, messageSto
           if (inputIds.has(message.id)) {
             if (message.id !== initial.id) hasAppendedInputs = true;
             continue;
+          }
+          if (messageFrom(message).kind === 'agent') {
+            const candidateBatchId = message.extra?.stream?.parallelBatchId;
+            if (parallelBatchId && candidateBatchId === parallelBatchId) continue;
+            if (isSameUserWaveSiblingReply(message, siblingContext)) continue;
+            // Older responses may only expose their initial input or reply anchor.
+            // Sharing a later appended input does not identify a parallel sibling.
+            const legacyTrigger =
+              (message.lifecycle?.kind === 'response' ? message.lifecycle.inputMessageIds[0] : undefined) ??
+              message.replyTo;
+            if (
+              !candidateBatchId &&
+              !message.extra?.causal &&
+              legacyTrigger === initial.id &&
+              !message.mentions?.includes(lifecycle.targetId as CatId) &&
+              !message.extra?.targetCats?.includes(lifecycle.targetId as CatId)
+            )
+              continue;
           }
           if (await isFreshnessCandidate(message, context)) messageIds.push(message.id);
         }

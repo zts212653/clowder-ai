@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { makeIsolatedFixture, runGuard } from './check-no-codex-provider-exit-suppression/test-scaffold.mjs';
 
-const PROVIDERS_DIR = 'packages/api/src/domains/cats/services/agents/providers';
+const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
 
 describe('check-no-codex-provider-exit-suppression: literal-symbol canaries', () => {
   it('clean tree → guard exits 0', () => {

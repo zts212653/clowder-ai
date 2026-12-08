@@ -21,6 +21,7 @@ async function fixture({ bindRace = false, statusError = false } = {}) {
     threadId: source.id,
     catId: 'codex',
     userId: 'owner-1',
+    workingDirectory: '/fixture/codex',
   });
   const targetSession = sessionChainStore.create({ threadId: target.id, catId: 'codex', userId: 'owner-1' });
   const calls = [];
@@ -51,6 +52,16 @@ async function fixture({ bindRace = false, statusError = false } = {}) {
         observedAt: 101,
       };
     },
+    async requestNativeCapabilitySource(input) {
+      calls.push({ kind: 'capabilities', input });
+      return {
+        availability: 'degraded',
+        providerVersion: 'fixture',
+        observedAt: '2026-12-07T00:00:00Z',
+        artifacts: [],
+        issues: ['MCP unavailable'],
+      };
+    },
   });
   await app.register(nativeThreadStatusRoutes, { threadStore, sessionChainStore, agentRegistry });
   await app.ready();
@@ -58,6 +69,28 @@ async function fixture({ bindRace = false, statusError = false } = {}) {
 }
 
 const ownerHeaders = { 'x-cat-cafe-user': 'owner-1' };
+
+test('capability source reads only the selected active session under its owner', async (t) => {
+  const { app, calls, source, sourceSession, target } = await fixture();
+  t.after(() => app.close());
+  const endpoint = (id) => `/api/threads/${id}/sessions/codex/native-capability-source`;
+  assert.equal(
+    (await app.inject({ url: endpoint(source.id), headers: { 'x-cat-cafe-user': 'other-owner' } })).statusCode,
+    403,
+  );
+  assert.equal((await app.inject({ url: endpoint(target.id), headers: ownerHeaders })).statusCode, 409);
+  assert.equal(calls.length, 0);
+  const result = await app.inject({ url: endpoint(source.id), headers: ownerHeaders });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json().availability, 'degraded');
+  const [{ kind, input }] = calls;
+  assert.equal(kind, 'capabilities');
+  assert.equal(input.sessionId, 'native-source');
+  assert.equal(input.cwd, '/fixture/codex');
+  assert.equal(input.scope.userId, 'owner-1');
+  assert.equal(input.scope.source.threadId, source.id);
+  assert.equal(input.scope.source.durableSessionId, sourceSession.id);
+});
 
 test('status lists only exact active provider bindings without importing provider threads', async (t) => {
   const { app, source, threadStore } = await fixture();

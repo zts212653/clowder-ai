@@ -7,11 +7,19 @@ import type { Readable, Writable } from 'node:stream';
 import type { CatId } from '@cat-cafe/shared';
 import type { Span } from '@opentelemetry/api';
 import type { AgentMessage } from '../domains/cats/services/types.js';
+import type { LivenessWarningEvent } from './ProcessLivenessProbe.js';
+
+export type NativeExitDiagnostic = 'kimi_session_updated';
 
 /**
  * Options for spawning a CLI process
  */
 export interface CliSpawnOptions {
+  /** The exact Kimi resume granted by the Host, for a safe stderr-only conflict code. */
+  kimiResumeDiagnostic?: {
+    nativeSessionId: string;
+    report(code: NativeExitDiagnostic): void;
+  };
   /** The CLI command to execute (e.g., 'claude', 'codex') */
   command: string;
   /** Arguments to pass to the CLI */
@@ -33,6 +41,8 @@ export interface CliSpawnOptions {
   timeoutMs?: number;
   /** AbortSignal to cancel the process externally */
   signal?: AbortSignal;
+  /** Recheck the Host's package activation after acquiring the process owner. */
+  assertLaunchCurrent?: () => void | Promise<void>;
   /** Environment overrides. `null` means delete inherited var from child env. */
   env?: Record<string, string | null>;
   /** Start from only env overrides, never the API process environment. Defaults to inheritance for existing providers. */
@@ -55,6 +65,8 @@ export interface CliSpawnOptions {
     /** F118/F212: Codex opts into a bounded SIGINT-first stall shutdown; default stays SIGTERM-first. */
     stallTerminationMode?: 'interrupt-first' | 'terminate-first';
   };
+  /** Observe the Host probe without treating provider stdout as process evidence. */
+  onLivenessWarning?: (warning: LivenessWarningEvent) => void;
   /** F118 Phase B: Provider-scoped raw archive path for diagnostic enrichment */
   rawArchivePath?: string;
   /**
@@ -98,6 +110,7 @@ export interface CliSpawnOptions {
    * timeout or the liveness probe — stderr stays transport noise for those.
    */
   onStderrLine?: (line: string) => void;
+  retainStderrLine?: (line: string) => boolean;
 }
 
 /**

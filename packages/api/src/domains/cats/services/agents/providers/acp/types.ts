@@ -54,6 +54,8 @@ export const ACP_METHODS = {
   initialize: 'initialize',
   authenticate: 'authenticate',
   sessionNew: 'session/new',
+  sessionList: 'session/list',
+  sessionFork: 'session/fork',
   sessionLoad: 'session/load',
   sessionResume: 'session/resume',
   sessionClose: 'session/close',
@@ -94,6 +96,7 @@ export interface AcpInitializeResult {
     sessionCapabilities?: {
       resume?: Record<string, unknown>;
       list?: Record<string, unknown>;
+      fork?: Record<string, unknown>;
       close?: Record<string, unknown>;
     };
     _meta?: Record<string, unknown>;

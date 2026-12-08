@@ -20,11 +20,16 @@ export class ModuleExecutionWorker {
   #worker: ExecutionProcess | undefined;
   readonly #reserved = { business: 0, teardown: 0 };
   #retiring: Promise<unknown> = Promise.resolve();
+  readonly #isolation: 'thread' | 'process';
+  readonly #environment: NodeJS.Dict<string> | undefined;
 
-  constructor(private readonly isolation: 'thread' | 'process' = 'thread') {}
+  constructor(isolationOrEnvironment: 'thread' | 'process' | NodeJS.Dict<string> = 'thread') {
+    this.#isolation = typeof isolationOrEnvironment === 'string' ? isolationOrEnvironment : 'thread';
+    this.#environment = typeof isolationOrEnvironment === 'string' ? undefined : isolationOrEnvironment;
+  }
 
   async lease(instanceId: string): Promise<ModuleExecutionLease> {
-    if (this.isolation === 'process') return this.#leaseProcess(instanceId);
+    if (this.#isolation === 'process') return this.#leaseProcess(instanceId);
     for (;;) {
       const retiring = this.#retiring;
       await retiring;
@@ -34,7 +39,10 @@ export class ModuleExecutionWorker {
     if (!process) {
       if (this.#leases.size)
         throw new PluginExecutionWorkerError('Close exited execution leases before starting a new generation');
-      const worker = new Worker(this.#bootstrap(), { execArgv: [] });
+      const worker = new Worker(this.#bootstrap(), {
+        execArgv: [],
+        ...(this.#environment === undefined ? {} : { env: this.#environment }),
+      });
       let complete!: (error: Error) => void;
       const exited = new Promise<Error>((resolve) => {
         complete = resolve;
@@ -191,10 +199,10 @@ export class ModuleExecutionLease {
   }
   close(): Promise<void> {
     this.#closing ??= (async () => {
-      this.peer.close();
-      await this.release();
+      const [failures] = await Promise.all([this.peer.close(), this.release()]);
       this.#exitListeners.clear();
       this.#resolveCompletion(undefined);
+      if (failures.length) throw new AggregateError(failures, 'Host execution stream cleanup failed');
     })();
     return this.#closing;
   }

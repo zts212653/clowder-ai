@@ -122,6 +122,7 @@ jobs:
           test/plugin-member-router.test.ts
           test/plugin-member-execution.test.ts
           test/plugin-member-settlement-recovery.test.ts
+          test/plugin-member-root-codex.test.ts
           test/codex-plugin-native-launch.test.js
       - name: Owner-confirmed plugin feedback and private-context suppression
         run: pnpm --filter @cat-cafe/api test:plugin-feedback
@@ -299,7 +300,7 @@ jobs:
         if: steps.contract.outputs.mode == 'sharded'
         run: |
           mkdir -p "$RUNNER_TEMP/public-test-build"
-          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/mcp-server/dist packages/api/dist
+          tar -cf "$RUNNER_TEMP/public-test-build/build-dist.tar" packages/shared/dist packages/agent-contract/dist packages/mcp-server/dist packages/api/dist
       - name: Upload exact public-test build outputs
         id: build_artifact
         if: steps.contract.outputs.mode == 'sharded'
@@ -314,7 +315,8 @@ jobs:
     needs: public-test-prepare
     if: needs.public-test-prepare.outputs.mode == 'sharded'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Include checkout, dependency installation and report upload in the job budget.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:

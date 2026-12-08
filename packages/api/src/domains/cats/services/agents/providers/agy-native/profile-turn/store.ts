@@ -32,6 +32,7 @@ export interface AgyNativeTurnScope {
   readonly runHome?: string;
   readonly preparation?: boolean;
   readonly trackWindowsCarrierJobs?: boolean;
+  readonly requireUnowned?: boolean;
 }
 
 export class AgyNativeProfileBusyError extends Error {}

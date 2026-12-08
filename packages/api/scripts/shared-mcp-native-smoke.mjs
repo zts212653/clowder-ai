@@ -1,23 +1,27 @@
 /** F333 real carriers through invokeSingleCat and the production member route. */
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { inspectOwnedProcessCredentials } from '../../../scripts/mcp-process-census.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const options = Object.fromEntries(process.argv.slice(2).map((argument) => argument.replace(/^--/, '').split('=')));
 assert.ok(options['config-root'] && options.members && options.output);
-const configRoot = resolve(options['config-root']);
+const configRoot = realpathSync(resolve(options['config-root']));
 const modes = options.modes ? options.modes.split(',') : [options.transport ?? 'shared', options.transport ?? 'shared'];
 assert.ok(modes.length >= 2 && modes.length <= 4 && modes.every((mode) => ['shared', 'stdio'].includes(mode)));
-assert.ok(configRoot.startsWith(`${join(repo, '.cat-cafe/tmp')}/`), 'use an owned non-secret config snapshot');
-mkdirSync(join(repo, '.cat-cafe/tmp'), { recursive: true });
-const root = mkdtempSync(join(repo, '.cat-cafe/tmp/f333-native-'));
+assert.ok(!options['claude-carrier'] || ['cli', 'sdk'].includes(options['claude-carrier']));
+const scratchRoot = realpathSync(join(repo, '.cat-cafe', 'tmp'));
+const configRelative = relative(scratchRoot, configRoot);
+assert.ok(
+  configRelative && !isAbsolute(configRelative) && configRelative !== '..' && !configRelative.startsWith(`..${sep}`),
+  'use an owned non-secret config snapshot',
+);
+const root = mkdtempSync(join(scratchRoot, 'f333-native-'));
 const credentialsRoot = mkdtempSync(join(tmpdir(), 'f333-native-credentials-'));
 // This fixture is an API Host, not the Codex invocation that launched it.
 // Each provider resolves its configured account through the existing owner.
@@ -52,7 +56,7 @@ process.env.AUDIT_LOG_DIR = join(root, 'audit');
 process.env.CAT_CAFE_CALLBACK_OUTBOX_DIR = join(root, 'outbox');
 process.env.REDIS_URL = 'redis://127.0.0.1:6398';
 
-const { loadCatConfig, toAllCatConfigs, getAcpConfig } = await import('../dist/config/cat-config-loader.js');
+const { loadCatConfig, toAllCatConfigs } = await import('../dist/config/cat-config-loader.js');
 const { InvocationRegistry } = await import('../dist/domains/cats/services/agents/invocation/InvocationRegistry.js');
 const { invokeSingleCat } = await import('../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
 const { resolveInvocationCapacitySnapshot } = await import(
@@ -65,23 +69,21 @@ const { ContextEpochOwner } = await import('../dist/domains/cats/services/sessio
 const { InMemoryContextEpochStore } = await import('../dist/domains/cats/services/stores/ports/ContextEpochStore.js');
 const { registerMemberMcpRoutes } = await import('../dist/routes/member-mcp.js');
 const { resolveConfiguredMemberMcpFamilies } = await import('../dist/config/capabilities/member-mcp-families.js');
-const { ClaudeSdkAgentService } = await import(
-  '../dist/domains/cats/services/agents/providers/ClaudeSdkAgentService.js'
+const { resolveCanonicalFirstPartyPluginRef } = await import(
+  '../dist/domains/plugin/declared/agent-adapter-official-clients.js'
 );
-const { ClaudeAgentService } = await import('../dist/domains/cats/services/agents/providers/ClaudeAgentService.js');
-const { CodexAgentService } = await import('../dist/domains/cats/services/agents/providers/CodexAgentService.js');
-const { CodexAppServerHostPool } = await import(
-  '../dist/domains/cats/services/agents/providers/CodexAppServerHostPool.js'
-);
-const { AgyNativeAgentService } = await import(
-  '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
-);
-const { OpenCodeAgentService } = await import('../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js');
-const { createAcpServiceForConfig } = await import(
-  '../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js'
-);
+const { openRegisteredNativeMemberRuntime } = await import('./helpers/registered-native-member.mjs');
 const configs = toAllCatConfigs(loadCatConfig());
-for (const [id, config] of Object.entries(configs)) catRegistry.register(id, config);
+const memberIds = options.members.split(',');
+for (const id of memberIds) {
+  const config = configs[id];
+  assert.ok(config, `configured member not found: ${id}`);
+  if (config.clientId !== 'anthropic' || !options['claude-carrier']) continue;
+  const carrier = options['claude-carrier'];
+  const ref = resolveCanonicalFirstPartyPluginRef(config.clientId, carrier);
+  assert.ok(ref && 'pluginId' in ref, 'requested Claude carrier must have an official bundled role');
+  configs[id] = { ...config, carrier, agentProvider: `plugin:${ref.pluginId}/${ref.contributionId}` };
+}
 const registry = new InvocationRegistry();
 const secrets = new Set();
 const admitted = new Map();
@@ -92,21 +94,9 @@ registry.create = async (...args) => {
   admitted.set(`${args[1]}:${args[2]}`, value.invocationId);
   return value;
 };
-let archivedEnvelopes = 0;
-let archiveLeak = false;
-const archive = {
-  append: async (_id, value) => {
-    archivedEnvelopes++;
-    const text = JSON.stringify(value);
-    archiveLeak ||= [...secrets].some((secret) => text.includes(secret));
-  },
-};
-const l0CompilerFn = async ({ outPath } = {}) => {
-  const content =
-    'You are an isolated MCP integration probe. Follow only the fixture prompt. Use the specified MCP read tool. Do not edit files, run commands, send messages, or call other tools.';
-  if (outPath) writeFileSync(outPath, content, { mode: 0o600 });
-  return content;
-};
+let agentEventsInspected = 0;
+let callbackSecretFoundInAgentEvents = false;
+const redact = (text) => [...secrets].reduce((value, secret) => value.replaceAll(secret, '[redacted]'), text);
 const sessionManager = new SessionManager();
 const sessionChainStore = new SessionChainStore();
 const runtimeSessionStore = new RuntimeSessionStore();
@@ -139,14 +129,16 @@ registerMemberMcpRoutes(app, {
   log: { warn() {} },
 });
 apiUrl = await app.listen({ host: '127.0.0.1', port: 0 });
-const poolRegistry = new Map();
-const codexPool = new CodexAppServerHostPool({ idleTtlMs: 1000, maxWarmHosts: 1 });
+let nativeMembers;
 const report = {
   v: 1,
   capturedAt: new Date().toISOString(),
   configRoot,
   checkout: repo,
   transport: process.env.CAT_CAFE_MCP_TRANSPORT,
+  rawArchiveEvidence: 'The registered Agent surface does not expose the provider raw archive.',
+  archivedEnvelopes: 0,
+  callbackSecretFoundInArchive: null,
   modes,
   fixtureEffort: 'low (fixture thread only; no stored member configuration changed)',
   resourceMetric:
@@ -155,6 +147,8 @@ const report = {
     [
       'packages/api/dist/domains/cats/services/agents/invocation/invoke-single-cat.js',
       'packages/api/dist/routes/member-mcp.js',
+      'packages/api/dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js',
+      'packages/api/scripts/helpers/registered-native-member.mjs',
       'packages/mcp-server/dist/member-gateway.js',
       'packages/mcp-server/dist/managed-mcp-config.js',
       'packages/mcp-server/dist/tools/invocation-auth.js',
@@ -166,7 +160,7 @@ const report = {
     ]),
   ),
   journey:
-    'real provider -> invokeSingleCat -> native HTTP/explicit stdio -> production member route/backend -> fixture file',
+    'bundled official Agent -> registered session -> invokeSingleCat -> native HTTP/explicit stdio -> member MCP -> fixture file',
   results: [],
 };
 const families = ['collab', 'memory', 'signals', 'limb', 'audio'];
@@ -189,9 +183,16 @@ try {
   writeFileSync(fixtureCapabilitiesPath, JSON.stringify(capabilities));
 }
 try {
-  for (const id of options.members.split(',')) {
+  nativeMembers = await openRegisteredNativeMemberRuntime({
+    configs,
+    memberIds,
+    configRoot,
+    projectRoot: join(root, 'plugin-runtime'),
+    mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH,
+    protectedHostPaths: [configRoot, credentialsRoot, process.env.CAT_CAFE_DATA_DIR, process.env.AUDIT_LOG_DIR],
+  });
+  for (const id of memberIds) {
     const config = configs[id];
-    assert.ok(config, `configured member not found: ${id}`);
     const workspace = join(root, `workspace-${id}`);
     mkdirSync(join(workspace, '.cat-cafe'), { recursive: true });
     writeFileSync(join(workspace, '.cat-cafe/capabilities.json'), JSON.stringify(capabilities));
@@ -215,40 +216,17 @@ try {
       apiUrl,
       contextEpochOwner: new ContextEpochOwner(new InMemoryContextEpochStore()),
     };
-    let service;
-    const common = { catId: id, l0CompilerFn, rawArchive: archive };
-    if (config.carrier === 'acp')
-      service = await createAcpServiceForConfig({
-        projectRoot: configRoot,
-        profileId: id,
-        config,
-        effectiveModel: config.defaultModel,
-        acpConfig: getAcpConfig(id, configRoot),
-        poolRegistry,
-        log: { info() {}, warn() {} },
-        bootstrapRoot: join(root, 'acp-bootstrap'),
-      });
-    else if (config.clientId === 'anthropic')
-      service =
-        config.carrier === 'sdk' && options['claude-carrier'] !== 'cli'
-          ? new ClaudeSdkAgentService(common)
-          : new ClaudeAgentService(common);
-    else if (config.clientId === 'openai')
-      service = new CodexAgentService({ ...common, carrierMode: 'app_server', appServerHostPool: codexPool });
-    else if (config.clientId === 'google')
-      service = new AgyNativeAgentService({ ...common, profile: config.agyProfile });
-    else if (config.clientId === 'opencode') service = new OpenCodeAgentService(common);
-    if (service && config.clientId === 'openai') {
-      // The fixture has one explicit required MCP operation. Use the existing
-      // native inventory preflight, rather than prompting a model against an
-      // unverified tool surface. This does not grant or install any tool.
-      const invoke = service.invoke.bind(service);
-      service.invoke = (prompt, turnOptions) =>
-        invoke(prompt, {
-          ...turnOptions,
-          requiredTools: ['cat-cafe-memory::cat_cafe_read_file_slice'],
+    const unsupportedOpenCode = config.clientId === 'opencode' && config.carrier !== 'acp';
+    let failure = unsupportedOpenCode
+      ? 'OpenCode Run JSON has no MCP. Select an OpenCode ACP member with MCP enabled for F333.'
+      : config.mcpSupport === false
+        ? 'F333 requires MCP enabled for this member.'
+        : '';
+    const service = failure
+      ? undefined
+      : await nativeMembers.tryGetService(id).catch((error) => {
+          failure = redact(error instanceof Error ? error.message : String(error));
         });
-    }
     if (!service) {
       report.results.push({
         member: id,
@@ -256,18 +234,23 @@ try {
         carrier: config.carrier,
         turns: [],
         ok: false,
-        failure: 'provider could not prepare',
+        failure: failure || 'member does not have a running official Agent contribution',
       });
       writeFileSync(resolve(options.output), JSON.stringify(report, null, 2));
-      process.stdout.write(`${JSON.stringify({ member: id, ok: false, failure: 'provider could not prepare' })}\n`);
+      process.stdout.write(`${JSON.stringify(report.results.at(-1))}\n`);
       continue;
     }
+    const [pluginId] = service.implementationKey.slice('plugin:'.length).split('/');
+    const { plugin } = await nativeMembers.manager.get(pluginId);
     const result = {
       member: id,
       clientId: config.clientId,
       carrier: config.carrier,
-      carrierUnderTest: options['claude-carrier'] ?? config.carrier,
+      carrierUnderTest: config.carrier,
+      agentImplementation: service.implementationKey,
+      pluginArchiveDigest: plugin.packageDigest,
       fixtureRequiredTools: config.clientId === 'openai' ? ['cat-cafe-memory::cat_cafe_read_file_slice'] : [],
+      inventoryGate: config.clientId === 'openai' ? 'official Codex Worker thread inventory' : undefined,
       turns: [],
       ok: false,
     };
@@ -322,6 +305,9 @@ try {
             capacitySnapshot: resolveInvocationCapacitySnapshot({ catId: id, service }),
           }))
             events.push(event);
+          agentEventsInspected += events.length;
+          const eventText = JSON.stringify(events);
+          callbackSecretFoundInAgentEvents ||= [...secrets].some((secret) => eventText.includes(secret));
           const invocationId = admitted.get(`${id}:${threadId}`);
           const invocationCounts = counts.get(invocationId);
           const text = events
@@ -330,14 +316,17 @@ try {
             .join('');
           const errors = events
             .filter((event) => event.type === 'error')
-            .map((event) => ({ code: event.errorCode, message: event.error }));
+            .map((event) => ({
+              code: event.errorCode,
+              message: typeof event.error === 'string' ? redact(event.error) : undefined,
+            }));
           const session = events.find((event) => event.type === 'session_init')?.sessionId;
           observe();
           const evidence = {
             turn: turn + 1,
             transport: mode,
             durationMs: performance.now() - start,
-            session,
+            session: typeof session === 'string' ? redact(session) : session,
             invocationId,
             events: Object.fromEntries(
               [...new Set(events.map((event) => event.type))].map((type) => [
@@ -345,12 +334,12 @@ try {
                 events.filter((event) => event.type === type).length,
               ]),
             ),
-            tools: events.filter((event) => event.type === 'tool_use').map((event) => event.toolName),
+            tools: events
+              .filter((event) => event.type === 'tool_use')
+              .map(({ toolName }) => (toolName ? redact(toolName) : toolName)),
             calls: invocationCounts,
             markerRead: text.includes(marker),
-            failureResponse: text.includes(marker)
-              ? undefined
-              : [...secrets].reduce((value, secret) => value.replaceAll(secret, '[redacted]'), text).slice(0, 2000),
+            failureResponse: text.includes(marker) ? undefined : redact(text).slice(0, 2000),
             errors,
             nativeProcessObservation: wire,
           };
@@ -375,23 +364,28 @@ try {
       }
       result.ok = true;
     } catch (error) {
-      result.failure = error.message;
+      result.failure = redact(error instanceof Error ? error.message : String(error));
     } finally {
-      await service.disposeHostService?.();
+      await service.releaseAll('f333_member_complete');
     }
-    report.archivedEnvelopes = archivedEnvelopes;
-    report.callbackSecretFoundInArchive = archiveLeak;
+    report.agentEventsInspected = agentEventsInspected;
+    report.callbackSecretFoundInAgentEvents = callbackSecretFoundInAgentEvents;
     writeFileSync(resolve(options.output), JSON.stringify(report, null, 2));
     process.stdout.write(
       `${JSON.stringify({ member: id, ok: result.ok, turns: result.turns.map(({ turn, durationMs, markerRead, calls, errors }) => ({ turn, durationMs, markerRead, calls, errors })) })}\n`,
     );
   }
 } finally {
-  await Promise.allSettled([...poolRegistry.values()].map((pool) => pool.closeAll()));
-  await codexPool.closeAll();
-  await app.close();
-  rmSync(credentialsRoot, { recursive: true, force: true });
-  rmSync(root, { recursive: true, force: true });
+  try {
+    await nativeMembers?.close();
+  } finally {
+    await app.close();
+    rmSync(credentialsRoot, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
 }
-assert.ok(report.results.every((result) => result.ok) && !archiveLeak, 'native smoke did not pass');
+assert.ok(
+  report.results.every((result) => result.ok) && !callbackSecretFoundInAgentEvents,
+  'native smoke did not pass',
+);
 process.exit(0);

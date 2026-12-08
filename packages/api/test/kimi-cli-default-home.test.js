@@ -3,18 +3,15 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { KimiAgentService } from '../dist/domains/cats/services/agents/providers/KimiAgentService.js';
+import {
+  readKimiConfiguredModel,
+  readKimiContextUsedTokens,
+  readKimiModelConfigInfo,
+} from '../dist/domains/cats/services/agents/providers/kimi-config.js';
+import { grantKimiCatalog } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../dist/utils/cli-resolve.js';
-import { resolveKimiRuntimePaths } from '../dist/utils/kimi-cli-runtime.js';
-import {
-  buildFakeL0Compiler,
-  collect,
-  createMockArchive,
-  createMockProcess,
-  createMockSpawnFn,
-  emitEvents,
-} from './helpers/provider-archive-test-helpers.js';
+import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../dist/utils/kimi-cli-runtime.js';
 
 function fixture(t, { legacy = false, modernConfig = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kimi-default-home-'));
@@ -62,26 +59,28 @@ function fixture(t, { legacy = false, modernConfig = true } = {}) {
   return { root, bin };
 }
 
-test('discovery uses the resolved modern CLI home when both configuration directories exist', (t) => {
-  const { root, bin } = fixture(t);
-  const found = discoverAdditionalRuntimes(root)[0];
+test('the Kimi catalog uses the modern CLI home when both configuration directories exist', async (t) => {
+  const { bin } = fixture(t);
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, 'modern-alias');
+  assert.deepEqual(found.models, []);
+  const catalog = await grantKimiCatalog(t.signal).readCatalog(t.signal);
+  assert.equal(catalog.defaultModel, 'modern-alias');
 });
 
-test('modern CLI without a config never borrows stale legacy metadata', (t) => {
-  const { root, bin } = fixture(t, { modernConfig: false });
-  const found = discoverAdditionalRuntimes(root)[0];
+test('modern CLI without a config never borrows stale legacy metadata', async (t) => {
+  const { bin } = fixture(t, { modernConfig: false });
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, undefined);
   assert.deepEqual(found.models, []);
+  assert.deepEqual(await grantKimiCatalog(t.signal).readCatalog(t.signal), { models: [] });
 });
 
 test('discovery and dispatch ignore an obsolete shim when Kimi Code is installed', (t) => {
-  const { root, bin } = fixture(t, { legacy: true });
-  const found = discoverAdditionalRuntimes(root)[0];
+  const { bin } = fixture(t, { legacy: true });
+  const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(found.configuredModel, 'modern-alias');
+  assert.equal(resolveKimiCliRuntime()?.command, found.command);
 });
 
 test('native paths ignore retired share/config environment variables', (t) => {
@@ -106,52 +105,18 @@ test('account-specific OS home affects the native default without inventing an a
   assert.deepEqual(env, { HOME: accountHome, USERPROFILE: accountHome });
 });
 
-for (const legacy of [false, true]) {
-  test(`native invocation keeps its own home with obsolete shim ${legacy ? 'present' : 'absent'}`, async (t) => {
-    const { root, bin } = fixture(t, { legacy });
-    const directory = join(root, '.kimi-code');
-    const sessionId = 'owned-session';
-    // Exercise only the existing context format at the chosen root. There is
-    // no assumption that modern sessions use this format.
-    const session = join(directory, 'sessions', 'owned-project', sessionId);
-    mkdirSync(session, { recursive: true });
-    writeFileSync(join(session, 'context.jsonl'), '{"role":"_usage","token_count":37}\n');
-    const proc = createMockProcess();
-    const spawnFn = createMockSpawnFn(proc);
-    const service = new KimiAgentService({
-      model: 'selected',
-      spawnFn,
-      mcpServerPath: '',
-      rawArchive: createMockArchive(),
-      l0CompilerFn: buildFakeL0Compiler(),
-    });
-    const pending = collect(service.invoke('fixture', { workingDirectory: root }));
-    await emitEvents(proc, [{ role: 'assistant', session_id: sessionId, content: '42' }]);
-    const messages = await pending;
-    const [command, args, options] = spawnFn.mock.calls[0].arguments;
-    assert.equal(command, join(bin, 'kimi'));
-    assert.equal(args[args.indexOf('--model') + 1], 'modern-alias');
-    assert.equal(options.env?.KIMI_CODE_HOME, undefined, 'host defaults must not mutate child authentication');
-    assert.equal(messages.find((item) => item.type === 'done')?.metadata?.usage?.contextWindowSize, 45678);
-  });
-}
-
-test('modern invocation leaves unknown context unknown rather than reading another home', async (t) => {
-  const { root } = fixture(t);
-  const sessionId = 'legacy-session';
-  const stale = join(root, '.kimi', 'sessions', 'stale-project', sessionId);
-  mkdirSync(stale, { recursive: true });
+test('native model and context reads stay on the modern HOME with an obsolete shim present', async (t) => {
+  const { root } = fixture(t, { legacy: true });
+  const modern = join(root, '.kimi-code');
+  const legacy = join(root, '.kimi');
+  const known = join(modern, 'sessions', 'owned-project', 'owned-session');
+  const stale = join(legacy, 'sessions', 'stale-project', 'legacy-session');
+  for (const directory of [known, stale]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(known, 'context.jsonl'), '{"role":"_usage","token_count":37}\n');
   writeFileSync(join(stale, 'context.jsonl'), '{"role":"_usage","token_count":999}\n');
-  const proc = createMockProcess();
-  const service = new KimiAgentService({
-    model: 'selected',
-    spawnFn: createMockSpawnFn(proc),
-    mcpServerPath: '',
-    rawArchive: createMockArchive(),
-    l0CompilerFn: buildFakeL0Compiler(),
-  });
-  const pending = collect(service.invoke('fixture', { workingDirectory: root }));
-  await emitEvents(proc, [{ role: 'assistant', session_id: sessionId, content: '42' }]);
-  const messages = await pending;
-  assert.equal(messages.find((item) => item.type === 'done')?.metadata?.usage?.contextUsedTokens, undefined);
+  const paths = resolveKimiRuntimePaths({ KIMI_SHARE_DIR: legacy });
+  assert.equal(readKimiConfiguredModel(undefined, paths), 'modern-alias');
+  assert.equal(readKimiModelConfigInfo('modern-alias', undefined, paths).maxContextSize, 45678);
+  assert.equal(await readKimiContextUsedTokens('owned-session', undefined, paths), 37);
+  assert.equal(await readKimiContextUsedTokens('legacy-session', undefined, paths), undefined);
 });

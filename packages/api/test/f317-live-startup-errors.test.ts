@@ -9,7 +9,10 @@ import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageS
 import { LiveCompanionSessions } from '../src/domains/concierge/live/LiveCompanionSessions.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeLiveRoutes } from '../src/routes/concierge-live.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 async function fixture(dutyCatProfileId = 'codex') {
   const app = Fastify();
@@ -22,6 +25,7 @@ async function fixture(dutyCatProfileId = 'codex') {
   await app.register(sessionAuthPlugin);
   await app.register(sessionRoute);
   await app.register(conciergeLiveRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     ownerUserId: 'default-user',
     companionSettings: () => configStore.get(),
     sessions,

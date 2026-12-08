@@ -5,7 +5,6 @@ import { resolvePersistentProjectPathDetailed } from '../../../../../utils/persi
 import { resolveBootcampWorkspaceRoot } from '../../bootcamp/workspace-root.js';
 import { DEFAULT_THREAD_ID, type IThreadStore, type Thread } from '../../stores/ports/ThreadStore.js';
 import type { AgentService } from '../../types.js';
-import { AgyNativeAgentService } from '../providers/agy-native/AgyNativeAgentService.js';
 import { canUseDefaultThreadWorkspace, resolveDefaultThreadWorkspace } from './default-thread-workspace.js';
 import { preflightRace } from './invoke-helpers.js';
 
@@ -35,7 +34,7 @@ export function defaultWorkspaceNotice(input: {
 
 export function requiresAgyThreadWorkspace(service: AgentService): boolean {
   const carrier = service.freshnessCarrierCapability?.().carrier;
-  return service instanceof AgyNativeAgentService || carrier === 'agy_acp' || carrier === 'agy_stream_json';
+  return carrier === 'agy_acp' || carrier === 'agy_stream_json';
 }
 
 export interface FrozenExecutionWorkspace {
@@ -53,12 +52,19 @@ export async function freezeExecutionWorkspace(input: {
   userId: string;
   provider?: string;
   requiresAgyWorkspace?: boolean;
+  requiresAppServerWorkspace?: boolean;
+  allowDefaultWorkspace?: boolean;
   signal?: AbortSignal;
 }): Promise<FrozenExecutionWorkspace> {
   const required =
     providerRequiresThreadWorkspace(input.provider as Parameters<typeof providerRequiresThreadWorkspace>[0]) ||
-    input.requiresAgyWorkspace;
-  const requiredBy = input.requiresAgyWorkspace ? 'AGY' : 'OpenCode';
+    input.requiresAgyWorkspace ||
+    input.requiresAppServerWorkspace;
+  const requiredBy = input.requiresAgyWorkspace
+    ? 'AGY'
+    : input.requiresAppServerWorkspace
+      ? 'Codex App Server'
+      : 'OpenCode';
   let thread: Thread | null | undefined;
   let failure: string | undefined;
   try {
@@ -104,7 +110,7 @@ export async function freezeExecutionWorkspace(input: {
     workingDirectory = workspace.projectPath;
   } else if (
     thread &&
-    (input.provider === 'opencode' || input.requiresAgyWorkspace) &&
+    (required || input.provider === 'kimi' || input.allowDefaultWorkspace) &&
     canUseDefaultThreadWorkspace(thread, input.threadId, input.userId)
   ) {
     const workspace = await resolveDefaultThreadWorkspace();

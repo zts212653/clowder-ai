@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { after } from 'node:test';
-import { createCatId } from '@cat-cafe/shared';
 import { parse } from 'yaml';
-import { KimiAgentService } from '../src/domains/cats/services/agents/providers/KimiAgentService.js';
 import {
   assertKimiMemberAccount,
   captureKimiMemberOptions,
@@ -14,7 +11,6 @@ import {
 } from '../src/domains/cats/services/agents/providers/kimi-scoped-native.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-import { createMockProcess, emitEvents } from './helpers/provider-archive-test-helpers.js';
 
 const previousPath = process.env.PATH;
 const cliDirectory = dirname(ensureFakeCliOnPath('kimi'));
@@ -105,7 +101,7 @@ test('the scoped profile exposes only the declared MCP and no base prompt, skill
   assert.deepEqual(Object.keys(JSON.parse(mcpText).mcpServers), ['scope_game']);
   assert.ok(!mcpText.includes('fixture-account-secret'));
   assert.ok(!agent.includes('fixture-account-secret'));
-  assert.equal((await stat(home)).mode & 0o077, 0);
+  if (process.platform !== 'win32') assert.equal((await stat(home)).mode & 0o077, 0);
   assert.deepEqual(await readdir(profile.skillsDirectory), []);
   assert.ok(!(await readdir(home)).includes('credentials'));
   await profile.dispose();
@@ -144,91 +140,4 @@ test('a missing port, wrong policy, broad MCP name or unverified OAuth combinati
     () => assertKimiMemberAccount({ ...f.options.executionAccount!, authType: 'oauth' }),
     /oauth_unavailable/,
   );
-});
-
-test('the real Kimi service uses scoped identity, frozen API environment and its private sole-MCP profile', async (t) => {
-  const f = await fixture(t),
-    proc = createMockProcess();
-  let agent = '',
-    home = '',
-    skills = '',
-    model = '',
-    compiled: unknown;
-  const service = new KimiAgentService({
-    catId: createCatId('kimi'),
-    model: 'fixture-model',
-    l0CompilerFn: async (input) => {
-      compiled = input;
-      return 'ACTUAL_SCOPED_IDENTITY';
-    },
-    spawnFn: (_command, argv, spawnOptions) => {
-      const args = argv ?? [];
-      agent = readFileSync(args[args.indexOf('--agent-file') + 1]!, 'utf8');
-      assert.ok(!args.includes('--session'));
-      assert.ok(!args.includes('--model'));
-      assert.ok(!args.includes('/outside/override.md'));
-      skills = args[args.indexOf('--skills-dir') + 1]!;
-      home = spawnOptions!.env!.KIMI_CODE_HOME!;
-      model = spawnOptions!.env!.KIMI_MODEL_NAME!;
-      assert.equal(spawnOptions!.env!.KIMI_MODEL_API_KEY, 'fixture-account-secret');
-      assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(home, 'mcp.json'), 'utf8')).mcpServers), [
-        'scope_game',
-      ]);
-      return proc;
-    },
-  });
-  const events: unknown[] = [];
-  const collecting = (async () => {
-    for await (const event of service.invoke('APPROVED_LOCAL_EVENT', {
-      ...f.options,
-      cliConfigArgs: ['--agent-file', '/outside/override.md'],
-      sessionId: 'outside-session',
-    }))
-      events.push(event);
-  })();
-  await emitEvents(proc, [{ role: 'assistant', content: 'fixture response' }]);
-  await collecting;
-  assert.deepEqual(compiled, {
-    frozenInput: undefined,
-    requireFrozenInput: true,
-    catId: 'kimi',
-    userId: undefined,
-    projection: 'scoped-member',
-    runtimeModel: 'fixture-model',
-  });
-  assert.match(agent, /ACTUAL_SCOPED_IDENTITY/);
-  assert.ok(!agent.includes('${base_prompt}'));
-  assert.equal(model, 'fixture-model');
-  assert.ok(skills);
-  await assert.rejects(stat(home), /ENOENT/);
-  assert.ok(events.length > 0);
-});
-
-test('revocation during beforeProviderLaunch prevents the real spawn boundary', async (t) => {
-  const f = await fixture(t);
-  let stopped = false,
-    starts = 0;
-  f.options.pluginNativeLaunch!.assertCurrent = async () => {
-    if (stopped) throw new Error('owner_revoked');
-  };
-  const service = new KimiAgentService({
-    catId: createCatId('kimi'),
-    model: 'fixture-model',
-    l0CompilerFn: async () => 'identity',
-    spawnFn: () => {
-      starts++;
-      throw new Error('must not start');
-    },
-  });
-  const events = [];
-  for await (const event of service.invoke('local', {
-    ...f.options,
-    beforeProviderLaunch: async (request) => {
-      assert.match(request.nativeInstructions[0]?.body ?? '', /mcp__scope_game__/);
-      stopped = true;
-    },
-  }))
-    events.push(event);
-  assert.equal(starts, 0);
-  assert.ok(events.some((event) => event.type === 'error' && event.error?.includes('owner_revoked')));
 });

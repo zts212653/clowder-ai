@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { listCodexImportSessions } from '../src/domains/cats/services/agents/providers/CodexLocalSessionSource.js';
+import { listCodexImportSessions } from '../src/domains/cats/services/session/import/CodexLocalSessionSource.js';
 
 const row = (n: number, source: string, originator: string | null, updatedAt: number) => ({
   id: `019aaaaa-1111-7111-8111-${String(n).padStart(12, '0')}`,

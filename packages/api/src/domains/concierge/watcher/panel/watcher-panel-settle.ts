@@ -51,5 +51,10 @@ export async function reconcileWatcherPanel(
   }
   for (const execution of await deps.executions.listRunningByUser(deps.userId))
     if (execution.executionKind === 'watcher' && execution.causal?.watcherPanelRoundId)
-      await settleWatcherPanelExecution(deps.executions, execution.invocationId, 'interrupted');
+      await settleWatcherPanelExecution(
+        deps.executions,
+        execution.invocationId,
+        'interrupted',
+        execution.providerStartedAt !== undefined,
+      );
 }

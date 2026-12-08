@@ -78,6 +78,48 @@ describe('Session Chain Routes', () => {
     return store;
   }
 
+  it('manual bind leaves a running member on its original ID and holds its slot while changing an idle binding', async () => {
+    let running = true;
+    let guarded = false;
+    const store = await setup(undefined, undefined, undefined, () => running, {
+      has: () => running,
+      guardSessionSeal(threadId, catId) {
+        assert.equal(threadId, 'thread-1');
+        assert.equal(catId, 'codex');
+        assert.equal(guarded, false);
+        guarded = true;
+        return {
+          acquired: true,
+          release: () => {
+            guarded = false;
+          },
+        };
+      },
+    });
+    const active = store.create({ cliSessionId: 'original', threadId: 'thread-1', catId: 'codex', userId: 'user-1' });
+    const bind = () =>
+      app.inject({
+        method: 'PATCH',
+        url: '/api/threads/thread-1/sessions/codex/bind',
+        headers: { 'x-cat-cafe-user': 'user-1' },
+        payload: { cliSessionId: 'successor' },
+      });
+    const refused = await bind();
+    assert.equal(refused.statusCode, 409);
+    assert.equal(refused.json().code, 'SESSION_ACTIVE_WRITER');
+    assert.equal(store.get(active.id).cliSessionId, 'original');
+    const nativeBind = store.bindCliSessionId.bind(store);
+    store.bindCliSessionId = (...args) => {
+      assert.equal(guarded, true);
+      return nativeBind(...args);
+    };
+    running = false;
+    const accepted = await bind();
+    assert.equal(accepted.statusCode, 200);
+    assert.equal(guarded, false);
+    assert.equal(store.get(active.id).cliSessionId, 'successor');
+  });
+
   // --- P1: Auth / identity tests ---
 
   it('GET /api/threads/:threadId/sessions returns 401 without identity for untrusted browser origin', async () => {

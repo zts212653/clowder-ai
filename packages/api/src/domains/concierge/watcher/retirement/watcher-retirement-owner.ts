@@ -46,7 +46,7 @@ export async function settleWatcherRetirementHost(
   const session = await owners.sessions.get(sessionId);
   if (!session) throw new Error('watcher_retirement_session_missing');
   let state = parseWatcherSessionState(session.watcherState);
-  if (state.attempt?.phase === 'finalize_pending') state = await finalizeWatcherWake(owners, session, state);
+  if (state.attempt?.phase === 'finalize_pending') state = await finalizeWatcherWake(owners, session, state, true);
   const latest = await owners.executions.get(operation.wakeInvocationId);
   if (!latest) throw new Error('watcher_retirement_execution_missing');
   // A real completed checkpoint retains its original outcome. No schema failure can invent one.

@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { parse } from 'yaml';
 import { decideAgyNativeHookPayload } from '../../../scripts/agy-native-effect-guard.mjs';
-import { AgyNativeAgentService } from '../src/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 import { prepareAgyNativeLaunch } from '../src/domains/cats/services/agents/providers/agy-native/agy-native-launch.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 
@@ -110,52 +109,6 @@ test('AGY member launch exposes the exact native MCP and no mounted engineering 
   } finally {
     await plan.disposeCredentials?.();
   }
-});
-
-test('AGY member identity uses the scoped projection before preparing credentials', async (t) => {
-  const f = fixture(t);
-  let compiled: unknown;
-  const service = new AgyNativeAgentService({
-    catId: 'gemini38',
-    profile: f.profile,
-    command: '/usr/bin/true',
-    l0CompilerFn: async (input) => {
-      compiled = input;
-      throw new Error('fixture compilation stop');
-    },
-  });
-  for await (const _event of service.invoke('Observe.', f.options)) {
-    /* no provider can launch */
-  }
-  assert.equal((compiled as { projection?: string })?.projection, 'scoped-member');
-  assert.equal((compiled as { runtimeModel?: string })?.runtimeModel, f.profile.model);
-});
-
-test('AGY member currentness is checked before compiling the identity', async (t) => {
-  const f = fixture(t);
-  let compiled = 0,
-    checked = 0;
-  assert.ok(f.options.pluginNativeLaunch);
-  f.options.pluginNativeLaunch = {
-    ...f.options.pluginNativeLaunch,
-    assertCurrent: () => {
-      checked++;
-      throw new Error('revoked member');
-    },
-  };
-  const service = new AgyNativeAgentService({
-    catId: 'gemini38',
-    profile: f.profile,
-    l0CompilerFn: async () => {
-      compiled++;
-      return '# Identity';
-    },
-  });
-  for await (const _event of service.invoke('Observe.', f.options)) {
-    /* expected refusal */
-  }
-  assert.equal(checked, 1);
-  assert.equal(compiled, 0);
 });
 
 test('native member guard permits only the issued MCP server, including read and resource tools', () => {

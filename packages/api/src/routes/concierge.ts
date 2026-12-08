@@ -35,6 +35,7 @@ import type { IConciergeTriagePlanStore } from '../domains/concierge/ConciergeTr
 import type { ReadCompanionSettings } from '../domains/concierge/companion-settings.js';
 import { readCompanionSettingsSource } from '../domains/concierge/live/host/companion-settings-read.js';
 import { LiveCallAlreadyActiveError } from '../domains/concierge/live/LiveCompanionSessions.js';
+import type { SupportsLiveCarrier } from '../domains/concierge/live/live-companion-selection.js';
 import {
   ConfigurationReadFailedError,
   readConfigurationForChange,
@@ -112,6 +113,7 @@ const triageConfirmSchema = z
 interface ConciergeRoutesOptions {
   conciergeConfigStore: IConciergeConfigStore;
   companionSettings: ReadCompanionSettings;
+  supportsLiveCarrier: SupportsLiveCarrier;
   conciergeThreadService: ConciergeThreadService;
   conciergeRelayStore: IConciergeRelayStore;
   conciergeConfirmationStore: IConciergeConfirmationStore;
@@ -390,7 +392,12 @@ export const conciergeRoutes: FastifyPluginAsync<ConciergeRoutesOptions> = async
       const access = requirePluginOwnerLocalAccess(request, 'read');
       if ('error' in access) return reply.code(access.status).send({ error: access.error });
       try {
-        const source = await readCompanionSettingsSource(conciergeConfigStore, opts.companionSettings, access.operator);
+        const source = await readCompanionSettingsSource(
+          conciergeConfigStore,
+          opts.companionSettings,
+          access.operator,
+          opts.supportsLiveCarrier,
+        );
         return reply.code(source.status === 'available' ? 200 : 503).send(source);
       } catch {
         return reply.code(503).send({ status: 'unavailable', reason: 'temporarily_unavailable' });

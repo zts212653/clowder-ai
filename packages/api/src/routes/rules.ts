@@ -119,8 +119,8 @@ export async function readL0Prompts(root: string, opts: ReadL0PromptsOptions = {
     L0_TEMPLATE_RELPATH,
     CONSUMPTION.actualPrompt('Template is compiled per cat and injected into the native system role.', [
       'compile-system-prompt-l0.mjs',
-      'ClaudeBgCarrierService',
-      'CodexAgentService',
+      'createClaudeNativeProfileTurnTransport',
+      'grantAgentAdapterCodexExec',
     ]),
   );
   let compiledByCat: L0CompiledForCat[] = [];
@@ -129,8 +129,8 @@ export async function readL0Prompts(root: string, opts: ReadL0PromptsOptions = {
     if (!compileL0) throw new Error('compileL0 is required when includeCompiledByCat=true');
     const compiledConsumption = CONSUMPTION.actualPrompt('Per-cat compiled L0 actually passed to the model.', [
       'compile-system-prompt-l0.mjs',
-      'ClaudeBgCarrierService',
-      'CodexAgentService',
+      'createClaudeNativeProfileTurnTransport',
+      'grantAgentAdapterCodexExec',
     ]);
     compiledByCat = await Promise.all(
       (opts.availableCats ?? []).map(async ({ catId, displayName }) => {

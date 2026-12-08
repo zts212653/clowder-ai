@@ -11,7 +11,6 @@ import {
   resolveForClient,
   validateRuntimeProviderBinding,
 } from '../dist/config/account-resolver.js';
-import { resolveApiCredentials } from '../dist/domains/cats/services/agents/providers/catagent/catagent-credentials.js';
 
 let root;
 let saved;
@@ -63,14 +62,10 @@ for (const authType of ['api_key', 'oauth', 'subscription']) {
       assert.match(validateRuntimeProviderBinding(clientId, profile, 'fixture-model'), /identity.*incompatible/i);
     });
   }
-  test(`${authType} CatAgent credentials cannot send an OpenAI key to Anthropic`, () => {
+  test(`${authType} Anthropic execution rejects an explicitly bound OpenAI account`, () => {
     seed('fixture', { authType, clientId: 'openai' });
-    assert.throws(
-      () => resolveApiCredentials(root, 'opus', { accountRef: 'fixture' }),
-      /identity|family|incompatible/i,
-    );
-    assert.equal(calls.length, 0);
     assert.throws(() => resolveAnthropicRuntimeProfile(root, 'fixture'), /identity|family|incompatible/i);
+    assert.equal(calls.length, 0);
   });
   test(`${authType} ACP carrier rejects a foreign account before creating a process pool`, async () => {
     const { createAcpServiceForConfig } = await import(

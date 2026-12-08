@@ -170,11 +170,12 @@ export interface ISessionChainStore {
   create(input: CreateSessionInput): SessionRecord | Promise<SessionRecord>;
   /** Atomically return the existing active record or create one logical unbound node. */
   getOrCreateActive(input: CreateSessionInput): SessionRecord | Promise<SessionRecord>;
-  /** Write once on an unbound active owner; otherwise compare the exact recorded Host facts and runtime ID. */
+  /** Write or verify the boundary; optionally publish imported metadata under the same active-owner CAS. */
   bindHostExecutionBoundary(
     id: string,
     expectedCliSessionId: string | undefined,
     boundary: NonNullable<SessionRecord['hostExecutionBoundary']>,
+    externalImport?: SessionRecord['externalImport'],
   ): SessionRecord | null | Promise<SessionRecord | null>;
   /**
    * Read-only, atomic: `id` is still the active, unscoped owner record for its user/cat/thread and
@@ -504,14 +505,13 @@ export class SessionChainStore implements ISessionChainStore {
     id: string,
     expectedCliSessionId: string | undefined,
     boundary: NonNullable<SessionRecord['hostExecutionBoundary']>,
+    externalImport?: SessionRecord['externalImport'],
   ): SessionRecord | null {
     const record = this.records.get(id);
     if (
       !record ||
-      record.status !== 'active' ||
-      record.scopedInvocation ||
-      this.getActive(record.catId, record.threadId, record.userId)?.id !== id ||
-      record.cliSessionId !== expectedCliSessionId
+      !this.isActiveOwnerSession(id, expectedCliSessionId) ||
+      (externalImport && externalImport.cliSessionId !== expectedCliSessionId)
     )
       return null;
     if (record.hostExecutionBoundary) {
@@ -526,6 +526,11 @@ export class SessionChainStore implements ISessionChainStore {
       // An existing native history cannot be certified by merely writing today's expectation.
       if (record.cliSessionId) return null;
       record.hostExecutionBoundary = Object.freeze({ ...boundary });
+      record.updatedAt = Date.now();
+    }
+    if (externalImport) {
+      record.externalImport = externalImport;
+      record.workingDirectory = externalImport.projectPath;
       record.updatedAt = Date.now();
     }
     return record;

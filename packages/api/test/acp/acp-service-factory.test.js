@@ -13,13 +13,17 @@ const { createAcpServiceForConfig } = await import(
 describe('ACP pool capacity defaults', () => {
   for (const { clientId, maximum, expected } of [
     { clientId: 'acp', expected: 20 },
-    { clientId: 'pi', expected: 20 },
+    { clientId: 'pi', expected: 0 },
     { clientId: 'opencode', expected: 20 },
     { clientId: 'google', expected: 3 },
     { clientId: 'acp', maximum: 10, expected: 10 },
     { clientId: 'google', maximum: 8, expected: 8 },
   ]) {
-    it(`admits ${expected} processes for ${clientId} with ${maximum ?? 'default'} capacity`, async () => {
+    const scenario =
+      expected === 0
+        ? 'refuses to allocate a process for retired Pi'
+        : `admits ${expected} processes for ${clientId} with ${maximum ?? 'default'} capacity`;
+    it(scenario, async () => {
       const projectRoot = mkdtempSync(join(tmpdir(), 'acp-pool-capacity-'));
       const profileId = `${clientId}-pool-capacity`;
       const poolRegistry = new Map();
@@ -50,6 +54,11 @@ describe('ACP pool capacity defaults', () => {
           poolRegistry,
           log: { info() {}, warn() {} },
         });
+        if (expected === 0) {
+          assert.equal(service, null);
+          assert.equal(poolRegistry.size, 0);
+          return;
+        }
         assert.ok(service);
         const pool = poolRegistry.get(profileId);
         pool.clientFactory = () => ({

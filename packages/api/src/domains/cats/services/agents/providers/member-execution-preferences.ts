@@ -11,6 +11,7 @@ export function captureMemberExecutionPreferences(catId: string, config: CatConf
   const isGoogle = config.clientId === 'google' || config.clientId === 'antigravity';
   return Object.freeze({
     clientId: config.clientId,
+    carrier: config.carrier,
     configurationSource: config.configurationSource,
     model: resolvedModel,
     effort:
@@ -24,6 +25,12 @@ export function captureMemberExecutionPreferences(catId: string, config: CatConf
       ? { effortSource: explicitEffort ? ('member' as const) : ('platform_default' as const) }
       : {}),
     nativeAuthentication: usesNativeToolConfiguration(config),
+    ...(config.executionApproval === 'ask_user' &&
+    (config.agentProvider === 'plugin:official.agent-kimi/kimi' ||
+      config.agentProvider === 'plugin:official.agent-opencode/opencode' ||
+      config.agentProvider === 'plugin:official.agent-agy/agy')
+      ? { workspaceWriteApproval: 'ask_user' as const }
+      : {}),
   });
 }
 

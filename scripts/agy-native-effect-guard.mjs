@@ -17,6 +17,8 @@ import { appendNativeDenial, guardReason } from './native-effect-audit.mjs';
 import { decideNativeHookPayload } from './native-effect-target-guard.mjs';
 import { nativeSecretDenial } from './native-secret-policy.mjs';
 
+export { isPhysicalTargetWithinWorkspace };
+
 const vocabulary = JSON.parse(
   readFileSync(new URL('../assets/agy-native-tool-vocabulary.json', import.meta.url), 'utf8'),
 );

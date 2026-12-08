@@ -317,7 +317,11 @@ test(
       } as unknown as RedisClient);
       const app = Fastify();
       app.decorateRequest('sessionUserId', 'fixture-owner');
-      registerDshMemberConnectionChecks(app, { store });
+      let generation: string | undefined = 'dsh-fixture:1';
+      registerDshMemberConnectionChecks(app, {
+        store,
+        readConnectionGeneration: async () => generation,
+      });
       const { loadResolvedCatConfig, getRegisteredAcpConfig } = await import('../src/config/cat-config-loader.js');
       loadResolvedCatConfig(join(cwd, 'cat-template.json'));
       assert.ok(getRegisteredAcpConfig('check-member', cwd), 'saved member exposes its actual launch');
@@ -341,6 +345,14 @@ test(
           assert.equal(requests.length, count, 'replaying the saved attempt sends no prompt');
         }
         assert.equal(businessCalls, 0);
+        generation = undefined;
+        const disabled = (await app.inject({ method: 'POST', url, payload: { attemptId: randomUUID() } })).json();
+        assert.deepEqual(disabled, { state: 'unknown', reasonCode: 'dsh_setup_unavailable' });
+        assert.equal(requests.length, count, 'a disabled plugin must never launch the saved member check');
+        generation = 'dsh-fixture:2';
+        const replaced = (await app.inject({ method: 'GET', url })).json();
+        assert.equal(replaced.state, 'stale', JSON.stringify(replaced));
+        assert.equal(requests.length, count, 'a new generation invalidates the old receipt without prompting');
         assert.deepEqual(readFileSync(memberPatch), savedPatch);
         if (bootstrap) {
           assert.ok(existsSync(bootstrap));

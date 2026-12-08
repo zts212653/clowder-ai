@@ -1,13 +1,26 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
+
+const semver = createRequire(import.meta.url)('semver') as {
+  valid(version: string): string | null;
+  gte(version: string, minimum: string): boolean;
+};
+
+const minimumDshDesktopVersion = '0.2.2-rc.5';
+
+function isDirectFile(path: string) {
+  return lstatSync(path).isFile() && realpathSync(path).toLowerCase() === resolve(path).toLowerCase();
+}
 
 /** Validate the co-located Desktop launch contract, independently of release version/formatting. */
 export function resolveDshDesktopLaunch(command: string, args: readonly string[]) {
   if (!/^dsh\.cmd$/i.test(basename(command))) return null;
   try {
+    if (!isDirectFile(command)) return null;
     const lines = readFileSync(command, 'utf8')
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -31,7 +44,7 @@ export function resolveDshDesktopLaunch(command: string, args: readonly string[]
       resolve(dirname(command), launch[2]!.slice(5).replaceAll('\\', '/')).toLowerCase() !== entry.toLowerCase()
     )
       return null;
-    if (!existsSync(executable) || !existsSync(join(resources, 'app.asar'))) return null;
+    if (!isDirectFile(executable) || !isDirectFile(join(resources, 'app.asar'))) return null;
     return {
       command: executable,
       args: ['--expose-internals', entry, ...args] satisfies [string, string, ...string[]],
@@ -39,6 +52,33 @@ export function resolveDshDesktopLaunch(command: string, args: readonly string[]
     };
   } catch {
     return null;
+  }
+}
+
+/** Only report compatibility for the standard Windows DSH Desktop ACP launch. */
+export function dshDesktopL0Compatibility(command: string, args: readonly string[]) {
+  if (process.platform !== 'win32' || args[0] !== '--profile' || args[1] !== 'acp') return undefined;
+  // Onboarding may save prior configuration overlays. Keep them in order and
+  // limit this path to the standard ACP profile and its explicit patch files.
+  const patches = args.slice(2);
+  if (
+    patches.length % 2 !== 0 ||
+    !patches.every((arg, index) => (index % 2 === 0 ? arg === '--patch' : isAbsolute(arg)))
+  )
+    return undefined;
+  const plan = resolveDshDesktopLaunch(command, args);
+  if (!plan) return undefined;
+  try {
+    const manifest = join(dirname(plan.command), 'resources/runtime/primary-runtime/runtime.json');
+    if (!isDirectFile(manifest)) return { supported: false };
+    const metadata = z.object({ desktopVersion: z.string() }).parse(JSON.parse(readFileSync(manifest, 'utf8')));
+    const { desktopVersion } = metadata;
+    return {
+      desktopVersion,
+      supported: semver.valid(desktopVersion) !== null && semver.gte(desktopVersion, minimumDshDesktopVersion),
+    };
+  } catch {
+    return { supported: false };
   }
 }
 

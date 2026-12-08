@@ -1,6 +1,10 @@
 /** #1208 concrete-carrier capability and authoritative-usage coverage. */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { retiredAgentExecutionFailure } from '../../dist/domains/cats/services/agents/registry/retired-agent-execution.js';
+import { AgentRouter } from '../../dist/domains/cats/services/agents/routing/AgentRouter.js';
+import { setupBundledA2AMember } from '../helpers/bundled-a2a-member-fixture.js';
+import { setupBundledKimiMember } from '../helpers/bundled-kimi-member-fixture.js';
 
 const { resolveAuthoritativeContextUsage } = await import(
   '../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js'
@@ -8,29 +12,7 @@ const { resolveAuthoritativeContextUsage } = await import(
 const { resolveContextLifecycleSupport, resolveSessionExecutionStatus } = await import(
   '../../dist/domains/cats/services/agents/context-lifecycle-capability.js'
 );
-const [
-  { A2AAgentService },
-  { ClaudeAgentService },
-  { ClaudeBgCarrierService },
-  { ClaudeInteractivePtyCarrierService },
-  { CodexAgentService },
-  { AgyNativeAgentService },
-  { KimiAgentService },
-  { OpenCodeAgentService },
-  { CatAgentService },
-  { AcpAgentService },
-] = await Promise.all([
-  import('../../dist/domains/cats/services/agents/providers/A2AAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/ClaudeBgCarrierService.js'),
-  import('../../dist/domains/cats/services/agents/providers/ClaudeInteractivePtyCarrierService.js'),
-  import('../../dist/domains/cats/services/agents/providers/CodexAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/KimiAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/catagent/CatAgentService.js'),
-  import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js'),
-]);
+const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
 
 const baseCapability = {
   provider: 'test',
@@ -197,33 +179,43 @@ describe('#1329 policy-preserving execution status', () => {
 });
 
 describe('#1208 concrete Client/carrier capability matrix', () => {
+  it('a2a/remote only projects capabilities the official registered provider can supply', async (t) => {
+    const catId = 'remote-capability-fixture';
+    const { service } = await setupBundledA2AMember(t, { catId });
+    const capability = AgentRouter.prototype.contextCapability.call({ services: { [catId]: service } }, catId);
+    assert.equal(capability.usageTelemetry, 'unavailable');
+    assert.equal(capability.reportsRuntimeWindow, false);
+    assert.equal(capability.authoritativeUsage, false);
+    assert.equal(capability.nativeWindowControl, false);
+    assert.equal(capability.nativeCompressionControl, false);
+    assert.equal(capability.observesCompression, false);
+  });
+
+  it('kimi/cli registers its actual carrier and leaves unreported context capability unavailable', async (t) => {
+    const { catId, service } = await setupBundledKimiMember(t);
+    const router = { services: { [catId]: service } };
+    assert.equal(AgentRouter.prototype.freshnessCarrierCapability.call(router, catId).carrier, 'kimi_stream_json');
+    const capability = AgentRouter.prototype.contextCapability.call(router, catId);
+    assert.equal(capability.usageTelemetry, 'unavailable');
+    assert.equal(capability.reportsRuntimeWindow, false);
+    assert.equal(capability.authoritativeUsage, false);
+    assert.equal(capability.nativeWindowControl, false);
+    assert.equal(capability.nativeCompressionControl, false);
+    assert.equal(capability.observesCompression, false);
+  });
+
+  it('a retired CatAgent has no routable context authority', () => {
+    assert.equal(retiredAgentExecutionFailure({ clientId: 'catagent' })?.code, 'AGENT_EXECUTION_RETIRED');
+    const capability = AgentRouter.prototype.contextCapability.call({ services: {} }, 'catagent');
+    assert.equal(capability.usageTelemetry, 'unavailable');
+    assert.equal(capability.authoritativeUsage, false);
+    assert.equal(capability.nativeWindowControl, false);
+    assert.equal(capability.nativeCompressionControl, false);
+    assert.equal(capability.observesCompression, false);
+  });
+
   const call = (Service, state = {}) => Service.prototype.contextCapability.call(state);
   const rows = [
-    ['anthropic/print', call(ClaudeAgentService), 'available', true, false, false, true],
-    ['anthropic/bg', call(ClaudeBgCarrierService), 'available', true, false, false, true],
-    ['anthropic/pty', call(ClaudeInteractivePtyCarrierService), 'unavailable', false, false, false, false],
-    ['openai/exec_json', call(CodexAgentService, { carrierMode: 'exec_json' }), 'available', true, true, true, true],
-    [
-      // F296 B4b: observesCompression flipped to true. Earned by the Gate 0
-      // dynamic probe against a real codex app-server (codex-cli 0.147.0,
-      // 2026-08-20), which observed an actual `contextCompaction` item, its
-      // `(threadId, turnId, item.id)` envelope binding, and a consumable window
-      // before the next `turn/start`. Usage telemetry is still unproven, so
-      // every other column stays false.
-      // See docs/features/evidence/F296/gate0-app-server-dynamic-probe.md
-      'openai/app_server',
-      call(CodexAgentService, { carrierMode: 'app_server' }),
-      'unavailable',
-      false,
-      false,
-      false,
-      true,
-    ],
-    ['google/agy_stream_json', call(AgyNativeAgentService), 'available', true, false, true, true],
-    ['kimi/cli', call(KimiAgentService), 'available', true, false, false, true],
-    ['opencode/cli', call(OpenCodeAgentService), 'available', true, true, true, false],
-    ['catagent/direct', call(CatAgentService), 'available', true, false, false, false],
-    ['a2a/remote', call(A2AAgentService), 'unavailable', false, false, false, false],
     [
       'generic/acp-before-usage',
       call(AcpAgentService, { providerName: 'acp', observedUsageUpdate: false }),

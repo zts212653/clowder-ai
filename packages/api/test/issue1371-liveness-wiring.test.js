@@ -13,11 +13,3 @@ test('production reaper receives the native exit reader and exact tracker fence'
   assert.match(wiring, /\bturnExecutionStore,/);
   assert.match(wiring, /\binvocationRecordStore,/);
 });
-
-test('Codex lifecycle producer binds the exact child as well as the parent control identity', () => {
-  const source = read('domains/cats/services/agents/providers/CodexAgentService.ts');
-  assert.match(
-    source,
-    /recordCodexAppServerLifecycle\(\{[^}]*invocationId: auditContext\.executionId \?\? auditContext\.invocationId,[^}]*childInvocationId: auditContext\.invocationId,[^}]*lifecycle,/s,
-  );
-});

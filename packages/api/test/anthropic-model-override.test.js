@@ -139,9 +139,7 @@ describe('anthropic protocol model override from cat defaultModel', () => {
     const callbackEnv = optionsSeen[0]?.callbackEnv ?? {};
     assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_PROFILE_MODE, 'api_key');
     assert.equal(callbackEnv.CAT_CAFE_ANTHROPIC_API_KEY, 'sk-test-dd999');
-    const { buildClaudeEnvOverrides } = await import(
-      '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'
-    );
+    const { buildClaudeEnvOverrides } = await import('../dist/config/claude-cli-launch.js');
     const { buildChildEnv } = await import('../dist/utils/cli-spawn.js');
     const childEnv = buildChildEnv(buildClaudeEnvOverrides(callbackEnv));
     assert.equal(childEnv.ANTHROPIC_AUTH_TOKEN, 'sk-test-dd999', 'account token templates must survive launch');
@@ -204,9 +202,7 @@ describe('anthropic protocol model override from cat defaultModel', () => {
         'utf-8',
       );
 
-      const { buildClaudeEnvOverrides } = await import(
-        '../dist/domains/cats/services/agents/providers/ClaudeAgentService.js'
-      );
+      const { buildClaudeEnvOverrides } = await import('../dist/config/claude-cli-launch.js');
       const { buildChildEnv } = await import('../dist/utils/cli-spawn.js');
       const launchEnvs = [];
       const optionsSeen = [];

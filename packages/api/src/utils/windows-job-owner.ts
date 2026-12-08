@@ -20,10 +20,12 @@
 
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { basename, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { resolveCatCafeDataRoot } from './cli-process-ownership.js';
 import {
   HELPER_READY,
@@ -32,6 +34,7 @@ import {
   jobOwnerScript,
   PROVIDER_JOB_NAME_PREFIX,
   powershellArgs,
+  WORKING_DIRECTORY_HELD,
 } from './windows-job-native.js';
 
 const WINDOWS_JOB_DIRECTORY = 'windows-api-jobs';
@@ -151,7 +154,9 @@ export interface WindowsApiJob {
   dataDir: string;
 }
 
-export type WindowsJobAdoption = { adopted: true; job: WindowsApiJob } | { adopted: false; reason: string };
+export type WindowsJobAdoption =
+  | { adopted: true; job: WindowsApiJob; holdWorkingDirectory?: (path: string) => Promise<void> }
+  | { adopted: false; reason: string };
 
 let currentApiJob: WindowsApiJob | null = null;
 
@@ -198,7 +203,7 @@ export async function adoptWindowsApiJob(
     ...(options.controllerPid ? { controllerPid: options.controllerPid } : {}),
   });
   const helper = spawn('powershell.exe', powershellArgs(script), {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [options.controllerPid ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
   let stdout = '';
@@ -228,6 +233,7 @@ export async function adoptWindowsApiJob(
   // process and both pipes — so a finished API can still exit by itself. The pipes stay open:
   // closing them could fail a late helper write and end the job (and the API) early.
   helper.unref();
+  if (helper.stdin instanceof Socket) helper.stdin.unref();
   if (helper.stdout instanceof Socket) helper.stdout.unref();
   if (helper.stderr instanceof Socket) helper.stderr.unref();
 
@@ -240,7 +246,24 @@ export async function adoptWindowsApiJob(
   }
   const job: WindowsApiJob = { record: { ...record, path: ownerRecordPath }, dataDir };
   if (targetPid === process.pid) currentApiJob = job;
-  return { adopted: true, job };
+  const { stdin, stdout: control } = helper;
+  if (!stdin || !control) return { adopted: true, job };
+  stdin.on('error', () => {});
+  return {
+    adopted: true,
+    job,
+    async holdWorkingDirectory(path) {
+      const response = createInterface({ input: control });
+      try {
+        const ready = once(response, 'line', { signal: AbortSignal.timeout(HELPER_TIMEOUT_MS) });
+        stdin.end(`${JSON.stringify({ path })}\n`);
+        const [status] = await ready;
+        if (status !== WORKING_DIRECTORY_HELD) throw new Error('windows_provider_working_directory_unverified');
+      } finally {
+        response.close();
+      }
+    },
+  };
 }
 
 export function readWindowsJobOwnerRecord(path: string): WindowsJobOwnerRecord | null {

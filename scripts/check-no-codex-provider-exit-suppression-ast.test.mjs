@@ -21,7 +21,7 @@ import { describe, it } from 'node:test';
 import { detectSuppressShapeInProviders } from './check-no-codex-provider-exit-suppression/ast-ownership.mjs';
 import { makeIsolatedFixture, runGuard } from './check-no-codex-provider-exit-suppression/test-scaffold.mjs';
 
-const PROVIDERS_DIR = 'packages/api/src/domains/cats/services/agents/providers';
+const PROVIDERS_DIR = 'packages/api/src/domains/plugin/declared/agent-adapter-native/codex';
 const UTILS_DIR = 'packages/api/src/utils';
 
 /**
@@ -39,7 +39,7 @@ describe('check-no-codex-provider-exit-suppression: AST ownership canaries', () 
     try {
       const { exitCode, stderr } = guardCanaryInFixture(
         fx,
-        'Codex-canary-continue.ts',
+        'agent-adapter-codex-canary-continue.ts',
         'export async function* fake(events: AsyncIterable<{ exitCode?: number; signal?: null }>) {\n' +
           '  for await (const event of events) {\n' +
           '    if (event.exitCode === 1 && event.signal === null) { continue; }\n' +
@@ -333,7 +333,10 @@ describe('check-no-codex-provider-exit-suppression: AST ownership canaries', () 
     // Confirms fail-CLOSED fires ONLY on missing target, not on legitimate scope.
     const tmpRoot = mkdtempSync(join(tmpdir(), 'r9-clean-'));
     mkdirSync(join(tmpRoot, PROVIDERS_DIR), { recursive: true });
-    writeFileSync(join(tmpRoot, PROVIDERS_DIR, 'CodexAgentService.ts'), 'export function noop() { return 1; }\n');
+    writeFileSync(
+      join(tmpRoot, PROVIDERS_DIR, 'agent-adapter-codex-app-server-transport.ts'),
+      'export function noop() { return 1; }\n',
+    );
     writeFileSync(join(tmpRoot, PROVIDERS_DIR, 'GeminiAgentService.ts'), 'export const _ = 1;\n');
 
     const result = detectSuppressShapeInProviders(tmpRoot);

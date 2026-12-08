@@ -7,6 +7,7 @@ import { hasOpenCodeSessionProcess } from '../src/domains/cats/services/session/
 import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { sessionChainRoutes } from '../src/routes/session-chain.js';
+import { importExecutionBoundary } from './helpers/import-execution-boundary.js';
 
 for (const [id, config] of Object.entries(toAllCatConfigs(loadCatConfig('../../cat-template.json'))))
   if (!catRegistry.has(id)) catRegistry.register(id, config);
@@ -34,6 +35,7 @@ test('OpenCode list, preflight, native binding and duplicate rejection share the
   await app.register(sessionChainRoutes, {
     threadStore: threads,
     sessionChainStore: sessions,
+    resolveImportExecutionBoundary: importExecutionBoundary('/project', 'opencode'),
     inspectLocalSession: async () => metadata,
     listLocalSessions: async () => ({ sessions: [metadata], limited: false }),
   });

@@ -45,7 +45,7 @@ async function rejectSymlinkComponents(rootDir: string, entrypoint: string): Pro
  * later check would miss.
  */
 export async function verifyPackageEntrypoint(
-  packageRecord: ExecutablePluginPackageRecord,
+  packageRecord: Pick<ExecutablePluginPackageRecord, 'pluginId' | 'manifest'>,
   located: VerifiedPluginPackage,
   sharedMcpContributionId?: string,
 ): Promise<{ readonly rootDir: string; readonly entrypoint: string }> {

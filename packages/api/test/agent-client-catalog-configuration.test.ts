@@ -15,6 +15,7 @@ import {
   createPluginManagerRuntimeComposition,
 } from '../src/domains/plugin/runtime-composition.js';
 import { registerAgentClientLibraryRoutes } from '../src/routes/agent-client-library-routes.js';
+import { readAcpModelCatalog } from '../src/routes/runtime-catalog-probe.js';
 
 // Run the actual production DI call, without executing index's service startup.
 const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -24,8 +25,8 @@ const registerFromProduction = new Function(
   'registerAgentClientLibraryRoutes',
   'app',
   'pluginRuntime',
-  'pluginManagerRuntime',
   'sessionImplementations',
+  'readAcpModelCatalog',
   productionCall,
 );
 
@@ -74,7 +75,13 @@ async function fixture(
   app.addHook('preHandler', async (request) => {
     request.sessionUserId = request.headers['x-test-session-user'] as string | undefined;
   });
-  registerFromProduction(registerAgentClientLibraryRoutes, app, runtime, manager, new SessionImplementationRegistry());
+  registerFromProduction(
+    registerAgentClientLibraryRoutes,
+    app,
+    runtime,
+    new SessionImplementationRegistry(),
+    readAcpModelCatalog,
+  );
   const staged = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'resolveInstalledPackage');
   const scanned = t.mock.method(FilesystemVerifiedPluginPackageLocator.prototype, 'readInstalledStaticFile');
   return {

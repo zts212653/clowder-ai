@@ -1,4 +1,10 @@
-import { catRegistry, humanSessionFirstLine, isLocalSessionId, localSessionImportTool } from '@cat-cafe/shared';
+import {
+  catRegistry,
+  humanSessionFirstLine,
+  isLocalSessionId,
+  LOCAL_SESSION_IMPORT_TOOLS,
+  localSessionImportTool,
+} from '@cat-cafe/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ISessionChainStore } from '../domains/cats/services/stores/ports/SessionChainStore.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
@@ -11,8 +17,19 @@ import { registerLocalSessionListRoute } from './local-session-list-routes.js';
 export interface LocalSessionImportOptions {
   threadStore: IThreadStore;
   sessionChainStore: ISessionChainStore;
-  inspectLocalSession?: (catId: string, sessionId: string) => Promise<LocalSessionMetadata>;
+  inspectLocalSession?: (
+    catId: string,
+    sessionId: string,
+    owner: { userId: string; threadId?: string },
+  ) => Promise<LocalSessionMetadata>;
   listLocalSessions?: (catId: string, limit: number) => Promise<LocalSessionList>;
+  supportsLocalSessionRead?: (catId: string, operation: 'listLocalSessions' | 'inspectLocalSession') => boolean;
+}
+
+export function isReadableLocalSessionId(clientId: string, sessionId: string): boolean {
+  if (LOCAL_SESSION_IMPORT_TOOLS.some((tool) => tool.clientId === clientId))
+    return isLocalSessionId(clientId, sessionId);
+  return /^[a-z0-9][a-z0-9_-]{0,199}$/i.test(sessionId);
 }
 
 export async function localSessionConflict(
@@ -47,6 +64,25 @@ export function localSessionFailure(error: unknown): { code: string; error: stri
 
 export function registerLocalSessionImportRoutes(app: FastifyInstance, options: LocalSessionImportOptions): void {
   registerLocalSessionListRoute(app, options);
+  app.get('/api/local-sessions', async (request, reply) => {
+    const userId = resolveUserId(request, { defaultUserId: 'default-user' });
+    if (!userId) return reply.status(401).send({ error: 'Identity required' });
+    const ownerError = resolveOwnerGate(userId);
+    if (ownerError)
+      return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
+    const catIds = Object.values(catRegistry.getAllConfigs())
+      .filter((member) =>
+        localSessionImportTool(
+          member,
+          Boolean(
+            options.supportsLocalSessionRead?.(member.id, 'listLocalSessions') &&
+              options.supportsLocalSessionRead?.(member.id, 'inspectLocalSession'),
+          ),
+        ),
+      )
+      .map(({ id }) => id);
+    return { catIds };
+  });
   app.get<{ Params: { catId: string; sessionId: string } }>(
     '/api/local-sessions/:catId/:sessionId',
     async (request, reply) => {
@@ -57,14 +93,18 @@ export function registerLocalSessionImportRoutes(app: FastifyInstance, options: 
         return reply.status(ownerError.status).send({ code: 'SESSION_OWNER_REQUIRED', error: ownerError.error });
       const { catId, sessionId } = request.params;
       const cat = catRegistry.tryGet(catId);
-      if (!cat || !localSessionImportTool(cat.config) || !isLocalSessionId(cat.config.clientId, sessionId)) {
+      if (
+        !cat ||
+        !(localSessionImportTool(cat.config) || options.supportsLocalSessionRead?.(catId, 'inspectLocalSession')) ||
+        !isReadableLocalSessionId(cat.config.clientId, sessionId)
+      ) {
         return reply.status(400).send({ error: 'Choose a supported local member and a valid native session ID' });
       }
       const conflict = await localSessionConflict(options, sessionId, userId);
       if (conflict) return reply.status(409).send(conflict);
       if (!options.inspectLocalSession) return reply.status(503).send({ error: 'Session inspection is unavailable' });
       try {
-        const session = await options.inspectLocalSession(catId, sessionId);
+        const session = await options.inspectLocalSession(catId, sessionId, { userId });
         if (session.sessionId !== sessionId || session.clientId !== cat.config.clientId)
           throw new Error('Native session inspection returned a different identity');
         return { session: { ...session, firstPrompt: humanSessionFirstLine(session.firstPrompt) } };

@@ -1,5 +1,11 @@
 import { parseWatcherSessionState, type SessionRecord } from '@cat-cafe/shared';
-import { watcherInvocationAuthority, watcherProviderLaunch } from '../watcher-authority.js';
+import {
+  assertWatcherSessionBinding,
+  capturePluginWatcherOptions,
+  invokeWatcherProvider,
+  watcherInvocationAuthority,
+  watcherProviderLaunch,
+} from '../watcher-authority.js';
 import { recoverWatcherAttempt } from '../watcher-checkpoint.js';
 import type { WatcherInvocationInput, WatcherInvocationOwners } from '../watcher-invocation-contract.js';
 import { settleWatcherStartupFailure } from '../watcher-startup-failure.js';
@@ -106,38 +112,61 @@ export async function runWatcherRetirement(
     return false;
   });
   try {
-    const { workspace, binding, callbackEnv } = await watcherProviderLaunch(
+    const launch = await watcherProviderLaunch(
       owners.threads,
       session.catId,
       input.source,
       scopeEnv,
       signal,
+      input.service.codexWatcherModes?.bounded ? { requiresAppServerWorkspace: true } : undefined,
     );
-    for await (const message of input.service.invoke('', {
-      invocationId: operation.wakeInvocationId,
-      hostSessionId: session.id,
-      sessionId: session.cliSessionId,
-      requireExactResume: true,
-      nativeSessionBinding: session.nativeSessionBinding,
-      workingDirectory: workspace.workingDirectory,
-      callbackEnv,
-      ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
-      ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
+    const { workspace, binding, callbackEnv } = launch;
+    const pluginOptions = await capturePluginWatcherOptions(
+      input.service,
+      launch,
+      owners.sessions,
+      () => session,
+      configuredSurface.policy,
       signal,
-      toolExecutionPolicy: configuredSurface.policy,
-      requiredTools: [],
-      auditContext: {
+    );
+    for await (const message of invokeWatcherProvider(
+      owners.executions,
+      input.service,
+      '',
+      {
+        ...pluginOptions,
         invocationId: operation.wakeInvocationId,
-        executionId: parentInvocationId,
-        threadId: session.threadId,
-        userId: session.userId,
-        catId: session.catId,
+        hostSessionId: session.id,
+        sessionId: session.cliSessionId,
+        requireExactResume: true,
+        nativeSessionBinding: session.nativeSessionBinding,
+        workingDirectory: workspace.workingDirectory,
+        callbackEnv,
+        ...(binding.codexAccountLaunch ? { codexAccountLaunch: binding.codexAccountLaunch } : {}),
+        ...(binding.executionAccount ? { executionAccount: binding.executionAccount } : {}),
+        signal,
+        toolExecutionPolicy: configuredSurface.policy,
+        requiredTools: [],
+        auditContext: {
+          invocationId: operation.wakeInvocationId,
+          executionId: parentInvocationId,
+          threadId: session.threadId,
+          userId: session.userId,
+          catId: session.catId,
+        },
+        beforeProviderLaunch: async () => {
+          throw new Error('watcher_retirement_model_forbidden');
+        },
+        boundedWatcher: {
+          ...controller.port,
+          async bindNative(threadId) {
+            if (threadId !== session.cliSessionId) throw new Error('watcher_retirement_binding_mismatch');
+            await assertWatcherSessionBinding(owners.sessions, session, 'watcher', signal);
+          },
+        },
       },
-      beforeProviderLaunch: async () => {
-        throw new Error('watcher_retirement_model_forbidden');
-      },
-      boundedWatcher: controller.port,
-    })) {
+      true,
+    )) {
       if (message.type === 'session_init' && message.sessionId !== session.cliSessionId)
         throw new Error('watcher_native_session_replaced');
       if (message.type === 'error')

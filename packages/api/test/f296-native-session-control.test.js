@@ -311,20 +311,3 @@ test('native session control deadline covers an initialize request that never an
   );
   assert.equal(closeCalls, 1);
 });
-
-test('native session control options retain only the most-recent 256 sessions per pool', async () => {
-  const { rememberCodexAppServerControlOptions, resolveCodexAppServerControlOptions } = await import(
-    '../dist/domains/cats/services/agents/providers/codex-app-server-control-options.js'
-  );
-  const pool = {};
-  const options = { command: 'codex', args: ['app-server'], cwd: '/workspace', invocationId: 'initial' };
-  for (let index = 0; index < 256; index += 1) {
-    rememberCodexAppServerControlOptions(pool, `session-${index}`, options);
-  }
-  assert.ok(resolveCodexAppServerControlOptions(pool, 'session-0', 'touch-session-0'));
-  rememberCodexAppServerControlOptions(pool, 'session-overflow', options);
-
-  assert.ok(resolveCodexAppServerControlOptions(pool, 'session-0', 'resolved-session-0'));
-  assert.equal(resolveCodexAppServerControlOptions(pool, 'session-1', 'evicted-session-1'), null);
-  assert.ok(resolveCodexAppServerControlOptions(pool, 'session-overflow', 'resolved-overflow'));
-});

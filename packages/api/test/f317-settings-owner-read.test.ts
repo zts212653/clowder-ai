@@ -14,7 +14,10 @@ import { createLiveConfigChange } from '../src/domains/concierge/live/live-confi
 import { readPluginConfig } from '../src/domains/plugin/plugin-config-store.js';
 import { sessionAuthPlugin, sessionRoute } from '../src/infrastructure/session-auth.js';
 import { conciergeRoutes } from '../src/routes/concierge.js';
-import { companionConfigurationFixture } from './helpers/companion-configuration-fixture.js';
+import {
+  companionConfigurationFixture,
+  fixtureSupportsLiveCarrier,
+} from './helpers/companion-configuration-fixture.js';
 
 test('settings view reads the saved plugin selection and refuses header-only or proxied readers', async (t) => {
   const previousOwner = process.env.DEFAULT_OWNER_USER_ID;
@@ -41,6 +44,7 @@ test('settings view reads the saved plugin selection and refuses header-only or 
   let revocations = 0;
   await config.put('settings-owner', { ...CONCIERGE_CONFIG_DEFAULTS, enabled: false, muted: false } as never);
   await app.register(conciergeRoutes, {
+    supportsLiveCarrier: fixtureSupportsLiveCarrier,
     conciergeConfigStore: config,
     companionSettings,
     conciergeThreadService: new ConciergeThreadService({ companionSettings, threadStore }),
