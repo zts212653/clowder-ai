@@ -215,7 +215,7 @@ export function createProcessNativeControls({
   catId: string;
   implementationKeys: readonly string[];
   carrier: CatConfig['carrier'];
-  clientId: CatConfig['clientId'];
+  clientId: string;
   pattern: AgentAdapterSessionIdPattern;
   invoke: (
     action: keyof ControlResults,
@@ -282,7 +282,11 @@ export function createProcessNativeControls({
     try {
       const result = await invoke(
         action,
-        { sessionId, ...((status || action === 'capabilitySource') && { cwd }), ...(request && { request }) },
+        {
+          sessionId,
+          ...((status || action === 'capabilitySource') && { cwd }),
+          ...(request !== undefined && { request }),
+        },
         lifetime,
         {
           async withControlProcess(requested, run) {
