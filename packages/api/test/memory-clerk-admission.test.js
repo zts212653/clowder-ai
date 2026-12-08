@@ -11,7 +11,6 @@ import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package
 import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { createUnifiedSessionGrant } from '../dist/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 import { createActorResolver } from '../dist/infrastructure/scheduler/ActorResolver.js';
 import { RunLedger } from '../dist/infrastructure/scheduler/RunLedger.js';
 import { TaskRunnerV2 } from '../dist/infrastructure/scheduler/TaskRunnerV2.js';
@@ -60,7 +59,6 @@ describe('memory clerk execution admission', () => {
           invoke: forbidden,
         },
         codex,
-        (request) => createUnifiedSessionGrant({ ...request, grant: forbidden }),
       );
       const sessions = new SessionImplementationRegistry();
       const release = access.registerSession(

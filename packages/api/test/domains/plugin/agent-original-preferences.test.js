@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtempDisposable, realpath, writeFile } from 'node:fs/promises';
+import { mkdtempDisposable, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  projectOriginalPreferences,
-  readAgentOriginalPreferences,
-} from '../../../dist/domains/plugin/declared/agent-adapter/agent-original-preferences.js';
+import { readAgentOriginalPreferences } from '../../../dist/domains/plugin/declared/agent-adapter/agent-original-preferences.js';
 
 test('legacy preference handoff returns only the exact admitted binding and treats invalid records as unverified', async () => {
   await using directory = await mkdtempDisposable(join(tmpdir(), 'adapter-legacy-preferences-'));
@@ -32,59 +29,4 @@ test('legacy preference handoff returns only the exact admitted binding and trea
   await assert.rejects(readAgentOriginalPreferences(root, scope, AbortSignal.abort()), {
     name: 'AbortError',
   });
-});
-
-test('the native configuration projection uses the admitted binding in both ACP modes', async (t) => {
-  await using directory = await mkdtempDisposable(join(tmpdir(), 'adapter-legacy-configuration-'));
-  const root = await realpath(directory.path);
-  const previous = process.env.CAT_CAFE_DATA_DIR;
-  process.env.CAT_CAFE_DATA_DIR = root;
-  t.after(() => {
-    if (previous === undefined) delete process.env.CAT_CAFE_DATA_DIR;
-    else process.env.CAT_CAFE_DATA_DIR = previous;
-  });
-  const mounted = 'legacy-adapter-preferences';
-  await mkdir(join(root, mounted));
-  const nativeId = 'native';
-  const key = createHash('sha256')
-    .update(JSON.stringify(['role', 'role', root, 'owner', 'account', nativeId]))
-    .digest('hex');
-  await writeFile(join(root, mounted, `${key}.json`), JSON.stringify({ model: true, effort: false }));
-  const scope = {
-    sessionId: 'host',
-    cwd: root,
-    resumeNativeSessionId: nativeId,
-    nativeSessionId: nativeId,
-    hostOptions: { auditContext: { userId: 'owner' }, executionAccount: { accountRef: 'account' } },
-  };
-  const signal = new AbortController().signal;
-  const projected = { provenance: 'legacy_record', modelOverridden: true, effortOverridden: false };
-  const requested = { hostSessionId: scope.sessionId, resumeNativeSessionId: nativeId, instructions: '' };
-  const prepared = { cwd: root };
-  const prepare = projectOriginalPreferences(
-    { prepare: async () => prepared },
-    mounted,
-    'role',
-    'openSession',
-    scope,
-    signal,
-  );
-  assert.deepEqual(await prepare.prepare(requested, signal), { cwd: root, originalPreferences: projected });
-  prepared.nativeSessionId = 'foreign';
-  assert.deepEqual(await prepare.prepare(requested, signal), prepared);
-  const state = { nativeSessionId: nativeId, preferenceScope: 'local' };
-  const acp = projectOriginalPreferences(
-    { acp: { readConfiguration: async () => state } },
-    mounted,
-    'role',
-    'startTurn',
-    scope,
-    signal,
-  );
-  assert.deepEqual(await acp.acp.readConfiguration(scope.sessionId, signal), {
-    ...state,
-    originalPreferences: projected,
-  });
-  state.nativeSessionId = 'foreign';
-  assert.deepEqual(await acp.acp.readConfiguration(scope.sessionId, signal), state);
 });

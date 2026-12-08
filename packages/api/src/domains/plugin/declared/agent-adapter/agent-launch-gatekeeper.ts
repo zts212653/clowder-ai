@@ -10,6 +10,7 @@ import { resolveAccountStoreTopology } from '../../../../config/account-store-to
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
+import { startCliSessionSpan } from '../../../../utils/cli-session-span.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { parseShimFile } from '../../../../utils/cli-spawn-win.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
@@ -65,7 +66,13 @@ export function requiresBoundNativeProfile(pluginId: string, entry: AgentAdapter
 
 /** Native-profile ports grant only the launch plans frozen in the bundled producer receipt. */
 export function boundNativeProfileLaunchPlans(pluginId: string, entry: AgentAdapterEntry) {
-  if (!('launchPlan' in entry) || !entry.launchPlan?.every((plan) => plan.requiresNativeProfile)) return;
+  if (
+    !('launchPlan' in entry) ||
+    !entry.launchPlan?.every(
+      (plan) => plan.requiresNativeProfile || plan.action === 'detect' || plan.action === 'catalog',
+    )
+  )
+    return;
   if (isDeepStrictEqual(bundledLaunchPlans(pluginId, entry.id), entry.launchPlan)) return entry.launchPlan;
 }
 
@@ -94,6 +101,7 @@ type LaunchScope = {
     permissionPolicy?: string;
   };
   callbackToken?: string;
+  parentSpan?: Parameters<typeof startCliSessionSpan>[0];
   diagnosticEnv?: Readonly<Record<string, string>>;
   observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
   onFailure?: (detail: { code?: string; message: string }) => void;
@@ -485,12 +493,14 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
     let helperBase: string | undefined;
     let preparedHelper: Awaited<ReturnType<NonNullable<LaunchScope['prepareHelperInput']>>> | undefined;
     let retired: Promise<void> | undefined;
+    let cliSpan: ReturnType<typeof startCliSessionSpan>;
     const retire = () =>
       (retired ??= (async () => {
         if (host) await confirmProviderRetired(host, 'Agent launch');
         await preparedHelper?.dispose?.();
         if (helperHome) await releaseAgentLaunchHome(helperHome, helperBase);
         if (!scope.sessionHome) await releaseAgentLaunchHome(home);
+        cliSpan?.end();
         scope.onRetired?.();
       })().catch((error) => {
         retired = undefined;
@@ -633,6 +643,12 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           redactStderr: (line) => sanitizeCliStderr(redact?.line(line) ?? line, { additionalHomePaths: [home] }),
         },
       );
+      cliSpan = startCliSessionSpan(scope.parentSpan, {
+        command: nativeInput?.command ?? plan.executable.command,
+        argCount: args.length,
+        invocationId: scope.invocationId,
+        sessionId: scope.sessionId,
+      });
       let frozenInput = frozen.stdin;
       return {
         ...child,

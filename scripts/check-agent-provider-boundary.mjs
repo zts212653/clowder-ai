@@ -15,7 +15,6 @@ const existingNativeLaunchModules = new Set([
   'agent-adapter-kimi-acp-grant.ts',
   'agent-adapter-kimi-native-grant.ts',
   'agent-adapter-kimi-standard-acp-grant.ts',
-  'agent-adapter-native-grant.ts',
   'agent-adapter-native-process.ts',
   'agent-adapter-opencode-acp-grant.ts',
   'agent-adapter-opencode-run-json-transport.ts',
@@ -47,8 +46,6 @@ const existingNativeLaunchModules = new Set([
   'kimi-workspace-write.ts',
   'kimi/kimi-effort.ts',
   'opencode-run-json-execution.ts',
-  'unified-session-grant.ts',
-  'verified-native-session-behavior.ts',
 ]);
 const retiredWorker = 'domains/plugin/agent-access';
 const retiredModule = new RegExp(

@@ -3,14 +3,12 @@ import { SessionImplementationRegistry } from '../../dist/domains/cats/services/
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../dist/domains/plugin/bundled-plugin-definitions.js';
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { createUnifiedSessionGrant } from '../../dist/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 
 export function bundledAgentRegistry({
   ref,
   pluginInstanceId,
   lifetime,
   invoke,
-  grant,
   packageRoot,
   localArchive,
   shipped,
@@ -60,7 +58,6 @@ export function bundledAgentRegistry({
       },
     },
     resolveTransport,
-    (request) => createUnifiedSessionGrant({ ...request, grant }),
   );
   const registry = new SessionImplementationRegistry();
   access.registerSession(admission, registry);

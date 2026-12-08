@@ -1,14 +1,6 @@
 import { createHash } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
-import { join } from 'node:path';
-import type {
-  AgentAdapterNativeRuntime,
-  AgentAdapterOperation,
-  AgentAdapterOriginalPreferences,
-} from '@clowder-ai/agent-contract';
+import type { AgentAdapterOriginalPreferences } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import type { AgentAdapterSessionScope } from '../agent-adapter-session-provider.js';
 import { readAgentResourceFile } from './agent-file-resources.js';
 
 const preferences = z.string().max(2048);
@@ -60,57 +52,6 @@ export async function readAgentOriginalPreferences(
     ...(base?.model &&
       record.defaults && {
         baseline: { model: base.model, effort: base.effort, modelEfforts: record.defaults.modelEfforts },
-      }),
-  };
-}
-
-/** Extend an already admitted ACP session without passing a filename or accepting a coordinate from the Worker. */
-export function projectOriginalPreferences(
-  ports: AgentAdapterNativeRuntime | undefined,
-  directory: string,
-  roleId: string,
-  action: AgentAdapterOperation,
-  scope: AgentAdapterSessionScope,
-  lifetime: AbortSignal,
-): AgentAdapterNativeRuntime | undefined {
-  const nativeId =
-    action === 'openSession' ? scope.resumeNativeSessionId : action === 'startTurn' ? scope.nativeSessionId : undefined;
-  const userId = scope.hostOptions?.auditContext?.userId;
-  if (!ports || !nativeId || !userId) return ports;
-  const { acp, prepare } = ports;
-  const readConfiguration = acp?.readConfiguration;
-  const accountRef = scope.hostOptions?.executionAccount?.accountRef;
-  const read = async (requested: AbortSignal) => {
-    const signal = AbortSignal.any([lifetime, requested]);
-    signal.throwIfAborted();
-    const cwd = await realpath(scope.cwd);
-    return readAgentOriginalPreferences(
-      join(resolveCatCafeDataRoot(), directory),
-      [roleId, roleId, cwd, userId, accountRef, nativeId],
-      signal,
-    );
-  };
-  return {
-    ...ports,
-    ...(prepare && {
-      async prepare(input, signal) {
-        const { originalPreferences, ...prepared } = await prepare.call(ports, input, signal);
-        if (prepared.nativeSessionId !== undefined && prepared.nativeSessionId !== nativeId) return prepared;
-        const baseline = originalPreferences ?? (await read(signal));
-        return baseline ? { ...prepared, originalPreferences: baseline } : prepared;
-      },
-    }),
-    ...(acp &&
-      readConfiguration && {
-        acp: {
-          ...acp,
-          async readConfiguration(hostSessionId, signal) {
-          const { originalPreferences, ...configuration } = await readConfiguration.call(acp, hostSessionId, signal);
-          if (configuration.nativeSessionId !== nativeId) return configuration;
-          const baseline = originalPreferences ?? (await read(signal));
-          return baseline ? { ...configuration, originalPreferences: baseline } : configuration;
-          },
-        },
       }),
   };
 }

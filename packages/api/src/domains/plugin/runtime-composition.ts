@@ -58,8 +58,6 @@ import {
   type ResolveAgentAdapterV2Transport,
 } from './declared/agent-adapter/agent-adapter-access.js';
 import { type AgentAdapterRuntimeGrant, createAgentAdapterAccess } from './declared/agent-adapter-access.js';
-import { grantAgentAdapterNativeRuntime } from './declared/agent-adapter-native/agent-adapter-native-grant.js';
-import { createUnifiedSessionGrant } from './declared/agent-adapter-native/unified-session-grant.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -777,20 +775,11 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
-  const agentAdapters = createAgentAdapterAccess(
-    inventoryStore,
-    moduleRuntime,
-    options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
-  );
+  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.grantAgentAdapterNativeRuntime);
   const agentAdaptersV2 = createAgentAdapterV2Access(
     inventoryStore,
     moduleRuntime,
     options.resolveAgentAdapterV2Transport,
-    (request) =>
-      createUnifiedSessionGrant({
-        ...request,
-        grant: options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
-      }),
     options.protectedNativeReadRoots,
   );
   const registry = options.agentSessionImplementations;

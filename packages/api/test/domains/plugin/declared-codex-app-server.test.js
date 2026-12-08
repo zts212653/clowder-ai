@@ -74,6 +74,9 @@ test(
         "  else if (method === 'account/read') { accountVerified = true; respond({account:null}); }",
         "  else if (method === 'thread/start') respond({thread:{id:thread}});",
         "  else if (method === 'thread/resume' && params.threadId === thread) respond({thread:{id:thread}});",
+        "  else if (method === 'thread/list' && accountVerified && params.useStateDbOnly) respond({data:[{id:thread,cwd:" +
+          JSON.stringify(commandHome) +
+          ",preview:'fixture history',updatedAt:1000}]});",
         "  else if (method === 'thread/goal/get' && accountVerified && params.threadId === thread) respond({goal:null});",
         "  else if (method === 'turn/start') {",
         "    if (params.threadId !== thread || params.input[0].text !== 'frozen App Server prompt') process.exit(24);",
@@ -226,6 +229,42 @@ test(
       },
     );
     assert.deepEqual(control, { action: 'get', runtimeSessionId: thread, goal: null });
+    const cli = manifest.adapters.find(({ id }) => id === 'codex');
+    const cliVersion = await declaredDiscoveryProcess({
+      action: 'detect',
+      plans: cli.launchPlan,
+      packageRoot,
+      signal: t.signal,
+      lifetime: t.signal,
+      assertCurrent: async () => {},
+      run(params, ports) {
+        const openProcess = projectAgentAdapterProcess(ports.openProcess, t.signal, t.signal);
+        return worker.actions['codex.detect'](params, { signal: t.signal, nativeRuntime: { openProcess } });
+      },
+    });
+    assert.deepEqual(cliVersion, { status: 'ready', version: '0.173.0' });
+    const historyPlan = cli.launchPlan.find(({ action }) => action === 'listLocalSessions');
+    assert.equal(historyPlan.executable.nativeInput.accountHistoryControl, true);
+    const history = await worker.actions['codex.listLocalSessions'](
+      { limit: 5 },
+      {
+        signal: t.signal,
+        nativeRuntime: {
+          withControlProcess: (signal, run) =>
+            withScopedCodexControlProcess(
+              { clientId: 'openai', carrier: 'cli' },
+              { invocationId: 'fixture-cli-history', cwd: commandHome, timeoutMs: 20_000 },
+              { plan: historyPlan, packageRoot },
+              signal,
+              run,
+            ),
+        },
+      },
+    );
+    assert.deepEqual(
+      history.sessions.map(({ sessionId, projectPath, firstPrompt }) => [sessionId, projectPath, firstPrompt]),
+      [[thread, commandHome, 'fixture history']],
+    );
     const controlNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.throws(() => process.kill(controlNative.pid, 0), /ESRCH/);
   },

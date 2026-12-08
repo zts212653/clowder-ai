@@ -18,7 +18,6 @@ import type { PluginRuntimeAdmission } from '../carrier/runtime-carrier.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
 import type { PluginInstanceRecord, PluginPackageProvenance } from '../host-inventory/types.js';
-import type { OfficialNativeSessionProof } from './agent-adapter-native/verified-native-session-behavior.js';
 import { matchesOfficialAgentCatalog, nativeSessionPluginIds } from './agent-adapter-official-clients.js';
 import {
   type AgentAdapterSessionInvocation,
@@ -63,7 +62,6 @@ export type AgentAdapterRuntimeGrant = (request: {
   readonly pluginInstanceId: string;
   readonly activationSignal: AbortSignal;
   readonly packageProvenance?: PluginPackageProvenance;
-  readonly officialNativeSessionProof?: OfficialNativeSessionProof;
   readonly packageRoot?: string;
   readonly packageAdapters?: readonly AgentAdapterEntry[];
   readonly action: AdapterAction;

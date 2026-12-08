@@ -21,6 +21,7 @@ import {
 import { deriveAutoCompactTokenLimit } from '../../../config/cat-config-loader.js';
 import type { NativeExitDiagnostic } from '../../../utils/cli-types.js';
 import type { LivenessWarningEvent } from '../../../utils/ProcessLivenessProbe.js';
+import { captureScopedMemberLaunch } from '../../cats/services/agents/invocation/scoped-member-launch.js';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
@@ -34,7 +35,6 @@ import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { createActiveWorkContinuationRecorder } from './agent-adapter/agent-continuation-recorder.js';
 import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
-import { captureScopedMemberLaunch } from '../../cats/services/agents/invocation/scoped-member-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
 type SessionAction =
@@ -216,6 +216,7 @@ export type AgentAdapterV2HostContext = Pick<
         ) => Promise<unknown>;
         onNativeBound?: (binding: (nativeSessionId: string) => Promise<void>) => void;
         recordCompactionCarrier?: HostOptions['recordCompactionCarrier'];
+        parentSpan?: HostOptions['parentSpan'];
         livenessProbe?: NonNullable<NonNullable<TurnInput['hostOptions']>['livenessProbe']>;
         onLivenessWarning?: (warning: LivenessWarningEvent) => void;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
@@ -576,9 +577,9 @@ export function createAgentAdapterSessionProvider(
         }
       : {
           revalidateInstructions: true,
-          restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
           usesSessionInstructions: true,
         }),
+    restoresHistoryOnIdentityChange: options.restoreHistoryOnIdentityChange === true,
     requiresReopenForExecutionPreferences: portable
       ? (previous, next) =>
           (previous?.model !== next?.model && applies()?.model !== 'live') ||
@@ -724,7 +725,7 @@ export function createAgentAdapterSessionProvider(
       const first = await open(resume);
       if (
         options.restoreHistoryOnIdentityChange &&
-        resume?.onUnavailable === 'start_new' &&
+        requestedResume?.onUnavailable === 'start_new' &&
         !hostOptions?.registeredAcpLaunch &&
         !first.ok &&
         first.code === 'resume_unavailable'
@@ -984,6 +985,7 @@ export function createAgentAdapterSessionProvider(
                 onNativeBound = listener;
               },
               recordCompactionCarrier: hostOptions?.recordCompactionCarrier,
+              parentSpan: hostOptions?.parentSpan,
               livenessProbe: hostOptions?.livenessProbe,
               onLivenessWarning: liveness?.report,
               cwd: hostOptions?.workingDirectory,

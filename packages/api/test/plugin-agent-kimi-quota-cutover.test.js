@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
 import { resolveKimiQuotaExecutionOwner } from '../dist/config/kimi-quota-identity.js';
-import { matchesOfficialNativeSession } from '../dist/domains/plugin/declared/agent-adapter-native/verified-native-session-behavior.js';
 import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { accountsRoutes } from '../dist/routes/accounts.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
@@ -21,35 +20,9 @@ test('bundled Kimi V2 quota uses the installed Worker and scoped terminal across
   const accountRef = 'fixture-kimi';
   const secret = 'synthetic-account-fixture';
   const observedAt = Date.now();
-  const grants = [];
   const terminalCalls = [];
   const legacyCalls = [];
-  const { manager, runtime, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [pluginId], {
-    grantAgentAdapterNativeRuntime(request) {
-      if (request.action !== 'quota' || !matchesOfficialNativeSession(request)) return;
-      grants.push(request);
-      const { account } = request;
-      const owner = resolveKimiQuotaExecutionOwner(account.projectRoot, account.accountRef);
-      assert.ok(owner);
-      assert.deepEqual(account, {
-        projectRoot,
-        accountRef,
-        accountRevision: owner.snapshot.accountRevision,
-        credentialVersion: owner.snapshot.credentialVersion,
-      });
-      assert.equal(owner.launchEnv.KIMI_CODE_HOME, accountHome);
-      return {
-        terminal: {
-          async capture(input, signal) {
-            assert.deepEqual(input, { submit: '/usage' });
-            signal.throwIfAborted();
-            terminalCalls.push(input.submit);
-            return { output: '5h limit 25% used\r\nweekly limit 90% left', observedAt };
-          },
-        },
-      };
-    },
-  });
+  const { manager, runtime, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [pluginId]);
 
   const accountHome = join(projectRoot, 'isolated-account');
   await mkdir(join(accountHome, 'credentials'), { recursive: true });
@@ -78,7 +51,33 @@ test('bundled Kimi V2 quota uses the installed Worker and scoped terminal across
         if (!selection) throw new Error('kimi_quota_adapter_unavailable');
         return catalogOverride ? { ...selection, catalog: catalogOverride } : selection;
       },
-      quota: runtime.agentAdaptersV2.quota,
+      quota(ref, scope) {
+        const { quotaTerminal, ...identity } = scope.account;
+        const owner = resolveKimiQuotaExecutionOwner(identity.projectRoot, identity.accountRef);
+        assert.ok(owner);
+        assert.deepEqual(identity, {
+          projectRoot,
+          accountRef,
+          accountRevision: owner.snapshot.accountRevision,
+          credentialVersion: owner.snapshot.credentialVersion,
+        });
+        assert.equal(owner.launchEnv.KIMI_CODE_HOME, accountHome);
+        assert.equal(typeof quotaTerminal.capture, 'function');
+        return runtime.agentAdaptersV2.quota(ref, {
+          ...scope,
+          account: {
+            ...identity,
+            quotaTerminal: {
+              async capture(input, signal) {
+                assert.deepEqual(input, { submit: '/usage' });
+                signal.throwIfAborted();
+                terminalCalls.push(input.submit);
+                return { output: '5h limit 25% used\r\nweekly limit 90% left', observedAt };
+              },
+            },
+          },
+        });
+      },
     },
   });
   const readQuota = async () => {
@@ -105,17 +104,13 @@ test('bundled Kimi V2 quota uses the installed Worker and scoped terminal across
       ['kimi-weekly', 10],
     ],
   );
-  assert.equal(grants.length, 1);
-  const [grant] = grants;
-  assert.deepEqual(grant.packageProvenance, { ...provenance, dependencyClosure: 'shipped' });
   assert.deepEqual(quota.adapterOrigin, {
     ref: 'plugin:official.agent-kimi/kimi',
-    pluginInstanceId: grant.pluginInstanceId,
+    pluginInstanceId: (await manager.get(pluginId)).plugin.pluginInstanceId,
     lifecycleRevision: (await manager.get(pluginId)).plugin.lifecycleRevision,
     packageDigest,
     cutoverState: 'active',
   });
-  assert.equal(matchesOfficialNativeSession({ ...grant, packageDigest: wrongDigest }), false);
   await assert.rejects(
     manager.install({
       source: { kind: 'catalog', catalogId: pluginId },
@@ -136,6 +131,5 @@ test('bundled Kimi V2 quota uses the installed Worker and scoped terminal across
   assert.equal(disabled.statusCode, 503, disabled.body);
   assert.deepEqual(disabled.json(), { error: 'kimi_quota_adapter_unavailable' });
   assert.deepEqual(terminalCalls, ['/usage']);
-  assert.equal(grants.length, 1);
   assert.deepEqual(legacyCalls, []);
 });

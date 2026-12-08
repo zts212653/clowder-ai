@@ -11,7 +11,7 @@ import type { FileProfileRepository } from '../../cats/services/profile/ProfileR
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
-import { verifyOfficialNativeSession } from '../declared/agent-adapter-native/verified-native-session-behavior.js';
+import { isVerifiedAgentArchive } from '../declared/agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../declared/agent-adapter-official-clients.js';
 import { RedisPluginPrivateStorage } from '../host-surface/plugin-private-storage.js';
 import type { DormantPluginRuntimeComposition } from '../runtime-composition.js';
@@ -101,7 +101,10 @@ export function createRootMemberSessions(deps: {
         rootPackage?.packageDigest === instance.packageDigest &&
         rootPackage.packageState === 'installed' &&
         contribution !== undefined &&
-        verifyOfficialNativeSession({ instance, packageRecord: rootPackage }, contribution) !== undefined &&
+        rootPackage.manifest?.pluginId === instance.pluginId &&
+        rootPackage.manifest.version === rootPackage.version &&
+        /^sha512-[A-Za-z0-9+/]{86}==$/.test(rootPackage.packageDigest) &&
+        isVerifiedAgentArchive({ instance, packageRecord: rootPackage }, contribution) &&
         registered?.windowsProviderHosts === true;
       return new RegisteredSessionAgentService({
         catId: member,

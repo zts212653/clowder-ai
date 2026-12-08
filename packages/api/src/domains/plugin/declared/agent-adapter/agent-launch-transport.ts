@@ -599,6 +599,7 @@ export function createAgentLaunchTransport({
       diagnosticEnv: diagnostics?.env,
       observeStderr: diagnostics,
       onFailure: context.action === 'startTurn' ? context.recordNativeExitDetail : undefined,
+      parentSpan: context.action === 'startTurn' ? context.parentSpan : undefined,
       liveness:
         useFrozenAccount && context.action === 'startTurn'
           ? { livenessProbe: context.livenessProbe, onLivenessWarning: context.onLivenessWarning }

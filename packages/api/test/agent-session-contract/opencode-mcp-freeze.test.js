@@ -4,16 +4,13 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { getRegisteredAcpConfig } from '../../dist/config/cat-config-loader.js';
-import { grantAgentAdapterNativeRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
 import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 
 async function setupOpenCodeAcpFixture(t, compaction) {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
   const ref = { pluginId: 'official.agent-opencode', contributionId: 'opencode' };
-  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
-    grantAgentAdapterNativeRuntime,
-  });
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   const shim = join(projectRoot, process.platform === 'win32' ? 'opencode.cmd' : 'opencode');
   const script = join(projectRoot, 'fixture.js');
   const callsFile = join(projectRoot, 'acp.ndjson');
