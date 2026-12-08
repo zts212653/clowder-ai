@@ -17,10 +17,7 @@ function bindSetup() {
     pop = VM.chatPop;
   const cats = function (m) {
     return chatRead('memberSettings').cats.filter(function (c) {
-      return (
-        m.catIds.includes(c.id) &&
-        !(c.identityProtection && c.identityProtection.kind === 'builtin-cloud')
-      );
+      return m.catIds.includes(c.id) && !(c.identityProtection && c.identityProtection.kind === 'builtin-cloud');
     });
   };
   const members = function (m) {

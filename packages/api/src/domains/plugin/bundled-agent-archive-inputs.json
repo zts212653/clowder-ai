@@ -43,10 +43,7 @@
           {
             "id": "agy",
             "clientId": "google",
-            "carriers": [
-              "cli",
-              "acp"
-            ],
+            "carriers": ["cli", "acp"],
             "operations": [
               "describe",
               "detect",
@@ -115,9 +112,7 @@
           {
             "id": "claude-code",
             "clientId": "anthropic",
-            "carriers": [
-              "cli"
-            ],
+            "carriers": ["cli"],
             "operations": [
               "describe",
               "detect",
@@ -140,9 +135,7 @@
           {
             "id": "claude-sdk",
             "clientId": "anthropic",
-            "carriers": [
-              "sdk"
-            ],
+            "carriers": ["sdk"],
             "operations": [
               "describe",
               "detect",
@@ -159,9 +152,7 @@
               "listLocalSessions",
               "inspectLocalSession"
             ],
-            "legacyRefs": [
-              "plugin:local.agent-claude-code-sdk-candidate/claude-sdk"
-            ],
+            "legacyRefs": ["plugin:local.agent-claude-code-sdk-candidate/claude-sdk"],
             "capabilities": {
               "providerSummary": true,
               "mcp": {
@@ -220,9 +211,7 @@
           {
             "id": "codex",
             "clientId": "openai",
-            "carriers": [
-              "cli"
-            ],
+            "carriers": ["cli"],
             "operations": [
               "describe",
               "detect",
@@ -242,24 +231,13 @@
               }
             },
             "catalogProbe": {
-              "args": [
-                "debug",
-                "models"
-              ],
+              "args": ["debug", "models"],
               "result": {
                 "list": "models",
-                "fields": [
-                  "visibility",
-                  "slug",
-                  "display_name",
-                  "description"
-                ],
+                "fields": ["visibility", "slug", "display_name", "description"],
                 "nested": {
                   "name": "supported_reasoning_levels",
-                  "fields": [
-                    "effort",
-                    "description"
-                  ]
+                  "fields": ["effort", "description"]
                 }
               }
             }
@@ -267,9 +245,7 @@
           {
             "id": "codex-app-server",
             "clientId": "openai",
-            "carriers": [
-              "app_server"
-            ],
+            "carriers": ["app_server"],
             "operations": [
               "describe",
               "detect",
@@ -292,28 +268,15 @@
               "listLocalSessions",
               "inspectLocalSession"
             ],
-            "legacyRefs": [
-              "plugin:local.agent-codex-app-server-candidate/codex-app-server"
-            ],
+            "legacyRefs": ["plugin:local.agent-codex-app-server-candidate/codex-app-server"],
             "catalogProbe": {
-              "args": [
-                "debug",
-                "models"
-              ],
+              "args": ["debug", "models"],
               "result": {
                 "list": "models",
-                "fields": [
-                  "visibility",
-                  "slug",
-                  "display_name",
-                  "description"
-                ],
+                "fields": ["visibility", "slug", "display_name", "description"],
                 "nested": {
                   "name": "supported_reasoning_levels",
-                  "fields": [
-                    "effort",
-                    "description"
-                  ]
+                  "fields": ["effort", "description"]
                 }
               }
             },
@@ -375,9 +338,7 @@
           {
             "id": "dsh",
             "clientId": "acp",
-            "carriers": [
-              "acp"
-            ],
+            "carriers": ["acp"],
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
@@ -444,10 +405,7 @@
           {
             "id": "kimi",
             "clientId": "kimi",
-            "carriers": [
-              "cli",
-              "acp"
-            ],
+            "carriers": ["cli", "acp"],
             "operations": [
               "describe",
               "detect",
@@ -514,9 +472,7 @@
           {
             "id": "opencode",
             "clientId": "opencode",
-            "carriers": [
-              "acp"
-            ],
+            "carriers": ["acp"],
             "capabilities": {
               "mcp": {
                 "schemaDelivery": "host-core"
@@ -536,25 +492,18 @@
               "inspectLocalSession"
             ],
             "catalogProbe": {
-              "args": [
-                "models",
-                "--standalone"
-              ],
+              "args": ["models", "--standalone"],
               "format": "model-id-lines",
               "result": {
                 "list": "models",
-                "fields": [
-                  "id"
-                ]
+                "fields": ["id"]
               }
             }
           },
           {
             "id": "opencode-run-json",
             "clientId": "opencode",
-            "carriers": [
-              "cli"
-            ],
+            "carriers": ["cli"],
             "operations": [
               "describe",
               "detect",
@@ -567,21 +516,14 @@
               "inspectLocalSession"
             ],
             "catalogProbe": {
-              "args": [
-                "models",
-                "--standalone"
-              ],
+              "args": ["models", "--standalone"],
               "format": "model-id-lines",
               "result": {
                 "list": "models",
-                "fields": [
-                  "id"
-                ]
+                "fields": ["id"]
               }
             },
-            "legacyRefs": [
-              "plugin:local.agent-opencode-run-json-candidate/opencode-run-json"
-            ]
+            "legacyRefs": ["plugin:local.agent-opencode-run-json-candidate/opencode-run-json"]
           }
         ]
       }
@@ -625,17 +567,8 @@
           {
             "id": "a2a",
             "clientId": "a2a",
-            "carriers": [
-              "cli"
-            ],
-            "operations": [
-              "describe",
-              "detect",
-              "openSession",
-              "startTurn",
-              "cancel",
-              "release"
-            ],
+            "carriers": ["cli"],
+            "operations": ["describe", "detect", "openSession", "startTurn", "cancel", "release"],
             "capabilities": {
               "remoteHttp": true
             }

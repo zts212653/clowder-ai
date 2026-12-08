@@ -26,7 +26,10 @@ function parity(command, expected, cwd = main) {
 // Census source874, PATH-is-data probe. This is classification, never protected execution.
 test('PATH search coordinates remain execution configuration, not a write target', () => {
   const systemPath = `${dirname(process.execPath).replaceAll('\\', '/')}:/usr/bin:/bin`;
-  for (const prefix of [`PATH="${runtime}/scripts/guarded-bin:${systemPath}"`, `env PATH="${runtime}/bin:${systemPath}"`]) {
+  for (const prefix of [
+    `PATH="${runtime}/scripts/guarded-bin:${systemPath}"`,
+    `env PATH="${runtime}/bin:${systemPath}"`,
+  ]) {
     parity(`${prefix} node -e 'console.log(1)'`, 'allow');
     parity(`${prefix} node -e 'console.log("${runtime}")' > /tmp/f306-output`, 'allow');
     parity(`${prefix} printf '%s' 'runtime:restart' > /tmp/f306-output`, 'allow');
