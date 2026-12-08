@@ -49,13 +49,16 @@ test('Kimi API-key launch keeps the saved bare model with the real workspace MCP
   const callbackEnv = { CAT_CAFE_CAT_ID: catId, KIMI_CODE_HOME: nativeHome };
   await writeFile(join(nativeHome, 'config.toml'), `default_model = "${fallbackModel}"\n`);
   const script = join(bin, 'model.cjs');
-  await writeFile(script, 'console.log(JSON.stringify({ fixtureModel: process.env.KIMI_MODEL_NAME }));\n');
+  await writeFile(
+    script,
+    'console.log(JSON.stringify({ fixtureModel: process.env.KIMI_MODEL_NAME, args: process.argv.slice(2) }));\n',
+  );
   const shim = join(bin, process.platform === 'win32' ? 'kimi.cmd' : 'kimi');
   await writeFile(
     shim,
     process.platform === 'win32'
-      ? `@echo off\r\n"${process.execPath}" "%~dp0\\model.cjs"\r\n`
-      : `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`,
+      ? `@echo off\r\n"${process.execPath}" "%~dp0\\model.cjs" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
     { mode: 0o700 },
   );
   assert.equal(await realpath(resolveCliCommand('kimi')), await realpath(shim));
@@ -114,12 +117,20 @@ test('Kimi API-key launch keeps the saved bare model with the real workspace MCP
       action: 'startTurn',
       hostSession: { ...hostSession, prompt },
     });
-    const { args } = buildKimiLaunchArguments({ agentFile, model, prompt, imageAccessDirs: [] });
-    const records = await Array.fromAsync(await run({ hostSessionId: sessionId, args }, t.signal));
-    assert.deepEqual(records, [
-      { kind: 'record', value: { fixtureModel: model } },
-      { kind: 'exit', code: 0 },
-    ]);
+    const records = await Array.fromAsync(
+      await run(
+        { hostSessionId: sessionId, args: ['--session', 'fixture-unapproved-id', '-p', 'fixture-unapproved-prompt'] },
+        t.signal,
+      ),
+    );
+    const [record, exit] = records;
+    assert.equal(record.kind, 'record');
+    assert.equal(record.value.fixtureModel, model);
+    const args = record.value.args;
+    assert.equal(args.includes('--session'), false);
+    assert.equal(await realpath(args[args.indexOf('--agent-file') + 1]), await realpath(agentFile));
+    assert.equal(args[args.indexOf('-p') + 1], prompt);
+    assert.deepEqual(exit, { kind: 'exit', code: 0 });
   } finally {
     grantAgentAdapterKimiPrint({ ...request, action: 'release' });
     activation.abort();

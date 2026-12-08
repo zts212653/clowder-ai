@@ -413,22 +413,8 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
     throw new Error(accountUnavailableMessage);
   };
   let mcpLease: KimiMcpLease | undefined;
-  const run = createAgentAdapterNativeProcess(async ({ hostSessionId, args, stdin }) => {
-    const launch = {
-      prompt,
-      model: scope.model,
-      imageAccessDirs: [],
-      resumeSessionId: resume,
-      agentFile: resume ? undefined : session.agentFile,
-    };
-    const expected = buildKimiLaunchArguments(launch).args;
-    if (
-      launched ||
-      hostSessionId !== scope.sessionId ||
-      stdin !== undefined ||
-      args.length !== expected.length ||
-      args.some((value, index) => value !== expected[index])
-    )
+  const run = createAgentAdapterNativeProcess(async ({ hostSessionId, stdin }) => {
+    if (launched || hostSessionId !== scope.sessionId || stdin !== undefined)
       throw new Error('Kimi process request is outside the Host grant');
     launched = true;
     const command = resolveCliCommand('kimi');
@@ -477,8 +463,9 @@ export const grantAgentAdapterKimiPrint: AgentAdapterRuntimeGrant = (request) =>
       cwd: session.cwd,
       // KIMI_MODEL_NAME selects the bound temporary model; --model resolves a config.toml alias instead.
       args: buildKimiLaunchArguments({
-        ...launch,
         prompt: submittedPrompt,
+        resumeSessionId: resume,
+        agentFile: resume ? undefined : session.agentFile,
         imageAccessDirs: collectImageAccessDirectories(images),
         ...(mcpPlan && !scoped ? { cliConfigArgs: options.cliConfigArgs } : {}),
         model: current.authType === 'api_key' ? undefined : model || undefined,
