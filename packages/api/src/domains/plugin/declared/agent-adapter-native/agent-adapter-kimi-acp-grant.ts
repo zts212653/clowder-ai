@@ -12,7 +12,7 @@ import { AgentAdapterAcpClient as AcpClient } from '../../../cats/services/agent
 import { createWindowsResidentAcpClient } from '../../../cats/services/agents/providers/acp/lifecycle/windows-resident-acp-client.js';
 import type { AuditContext } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
-import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../agent-adapter/agent-adapter-acp-runtime.js';
 import { hardenPrivateDirectory } from '../agent-adapter/agent-adapter-platform-process.js';
 import { resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 import { kimiWorkspaceWriter, kimiWorkspaceWriterId, openKimiWorkspaceMcp } from './kimi-workspace-mcp.js';

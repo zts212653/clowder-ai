@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AcpProtocolError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { describeDshResumeFailure } from '../../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
 import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 test('the ACP broker relays a negotiated session turn, input and completion evidence', async (t) => {

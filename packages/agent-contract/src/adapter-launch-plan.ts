@@ -47,6 +47,17 @@ export const agentAdapterLaunchPlanSchema = z
           z.strictObject({ input: positionalInput }),
           z.strictObject({ input: flaggedInput, flag: option }),
           z.strictObject({
+            input: z.literal('role'),
+            prefix: z
+              .string()
+              .regex(/^[a-z][a-z0-9._-]{0,63}$/i)
+              .optional(),
+            suffix: z
+              .string()
+              .regex(/^[a-z0-9._-]{1,64}$/i)
+              .optional(),
+          }),
+          z.strictObject({
             input: z.literal('privateHome'),
             path: packagePath,
             prefix: z

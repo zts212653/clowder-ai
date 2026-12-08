@@ -4,15 +4,8 @@ import { test } from 'node:test';
 import ts from 'typescript';
 
 const legacyProviderPrefix = './domains/cats/services/agents/providers/';
-// These existing ACP, L0 and Companion lifecycle imports do not construct a legacy provider.
-const remainingProviderSupport = new Set([
-  'acp/AcpServiceFactory.js',
-  'acp/acp-pool-registry.js',
-  'l0-compiler.js',
-  'l0-input-capture.js',
-  'CodexAppServerLifecycleRegistry.js',
-  'CodexRealtimeFeatureConfig.js',
-]);
+// These L0 and Companion imports do not construct a provider.
+const remainingProviderSupport = new Set(['l0-compiler.js', 'l0-input-capture.js', 'CodexRealtimeFeatureConfig.js']);
 const fixturePath = /(?:^|\/)(?:__tests__|test|tests|fixtures|test-fixtures)(?:\/|$)/;
 
 function tree(node) {
@@ -138,21 +131,18 @@ test('the registered-agent fallback accepts only an unbound ACP member', () => {
     'the fallback must reject other carriers before creating a service',
   );
 
-  const services = tree(fallback.body).filter((node) => ts.isReturnStatement(node) && node.expression);
-  assert.equal(services.length, 1, 'only one service may be returned from the generic fallback');
-  let service = services[0].expression;
-  while (ts.isParenthesizedExpression(service)) service = service.expression;
-  if (ts.isBinaryExpression(service) && service.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
-    assert.equal(service.right.getText(source), 'undefined');
-    service = service.left;
-  }
-  while (ts.isParenthesizedExpression(service) || ts.isAwaitExpression(service)) service = service.expression;
-  assert.ok(
-    ts.isCallExpression(service) &&
-      ts.isIdentifier(service.expression) &&
-      service.expression.text === 'createAcpServiceForConfig',
-    'only the generic ACP factory may construct an unbound agent',
+  const expressions = tree(fallback.body);
+  const factories = expressions.filter(
+    (node) =>
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'createConfiguredAcpMember',
   );
+  assert.equal(factories.length, 1, 'the fallback constructs only a configured ACP member');
+  const services = expressions.flatMap((node) =>
+    ts.isReturnStatement(node) && node.expression ? [node.expression.getText(source)] : [],
+  );
+  assert.deepEqual(services.sort(), ['member.service', 'previous.service']);
 });
 
 test('common turn orchestration does not load the old OpenCode, Claude SDK or AGY implementation', () => {
@@ -183,12 +173,16 @@ test('declared ACP providers use the Host transport and model negotiation direct
     (node) =>
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      node.expression.text === 'createAcpServiceForConfig',
+      node.expression.text === 'createDeclaredAcpMember',
   );
   assert.ok(factory, 'expected the shared Host ACP factory');
-  const [options] = factory.arguments;
-  assert.ok(ts.isObjectLiteralExpression(options));
-  const injectedWorkerHooks = options.properties
+  const [resolveMember] = factory.arguments;
+  assert.ok(ts.isArrowFunction(resolveMember));
+  const member = tree(resolveMember.body).find(
+    (node) => ts.isReturnStatement(node) && node.expression && ts.isObjectLiteralExpression(node.expression),
+  )?.expression;
+  assert.ok(member);
+  const injectedWorkerHooks = member.properties
     .filter(ts.isPropertyAssignment)
     .map((property) => property.name.getText(source))
     .filter((name) => name === 'createClient' || name === 'selectSessionModel');

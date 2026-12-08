@@ -28,7 +28,7 @@ import { HostProviderLaunchRejected } from '../../../cats/services/agents/sessio
 import type { AgentServiceOptions } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import type { AgentAdapterSessionScope } from '../agent-adapter-session-provider.js';
-import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../agent-adapter/agent-adapter-acp-runtime.js';
 import { openResidentAgyProcess } from './agent-adapter-agy-resident-launcher.js';
 import {
   createSavedAgyAcpClient,

@@ -67,6 +67,7 @@ export function createAgentFilePorts(
   resources: readonly AgentAdapterFileResource[],
   roots: AgentFileRoots,
   assertCurrent: () => Promise<void>,
+  role?: string,
 ): Pick<AgentAdapterNativeRuntime, 'readNativeFile' | 'listNativeFiles' | 'stageProfileFile'> {
   const selected = new Map(resources.map((resource) => [resource.id, resource]));
   const select = async (resourceId: string, signal: AbortSignal) => {
@@ -157,9 +158,13 @@ export function createAgentFilePorts(
       if (!allowed || allowed.resource.access !== 'stage' || Buffer.byteLength(text) > fileBudget)
         throw new Error('Agent profile file is outside its declared scope');
       const { root, resource } = allowed;
-      const target = resolve(root, resource.path);
+      const stagesRoleContent = resource.path.includes('{{role}}');
+      if (stagesRoleContent && (!role || !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(role)))
+        throw new Error('Agent profile file role is unavailable');
+      const path = role ? resource.path.replaceAll('{{role}}', role) : resource.path;
+      const target = resolve(root, path);
       if (!isPathUnderRoots(target, [root])) throw new Error('Agent profile file is outside its declared scope');
-      const parent = await ensureAgentProfileDirectory(root, posix.dirname(resource.path));
+      const parent = await ensureAgentProfileDirectory(root, posix.dirname(path));
       const previous = await lstat(target).catch((error: unknown) => {
         if (!absent(error)) throw error;
       });

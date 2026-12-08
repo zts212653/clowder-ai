@@ -4,6 +4,7 @@ import {
 } from '../../../../../../config/capabilities/managed-mcp-config.js';
 import { bindPluginMcpEnvironment } from '../../../../../../config/capabilities/plugin-mcp-environment.js';
 import { resolveEnvReferences } from '../../../../../../utils/env-references.js';
+import type { AgentServiceOptions } from '../../../types.js';
 /**
  * Per-invocation MCP server env materialization for ACP sessions.
  *
@@ -13,6 +14,18 @@ import { resolveEnvReferences } from '../../../../../../utils/env-references.js'
  */
 
 import type { AcpMcpServer } from './types.js';
+
+export function currentAcpMcpServers(
+  options?: Pick<AgentServiceOptions, 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'>,
+) {
+  return options?.frozenAcpMcpServers?.filter(
+    (server) =>
+      !('hostSource' in server && server.hostSource === 'plugin') ||
+      !options.frozenAcpMcpCurrentness?.some(
+        ({ capabilityId, isCurrent }) => capabilityId.replaceAll(':', '__') === server.name && !isCurrent(),
+      ),
+  );
+}
 
 /** Resolve ordinary references before lease waits. Materialization below only binds turn authority. */
 export function captureSessionMcpServers(servers: readonly AcpMcpServer[]): AcpMcpServer[] {

@@ -11,7 +11,7 @@ import { routeSerial } from '../../dist/domains/cats/services/agents/routing/rou
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { InvocationRecordStore } from '../../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
 import { assertDshDesktopTextInput } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
 import { bundledAgentRegistry } from './bundled-agent-registry.js';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './message-from-fixtures.js';

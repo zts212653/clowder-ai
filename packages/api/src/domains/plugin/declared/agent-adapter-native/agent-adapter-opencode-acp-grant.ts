@@ -8,7 +8,10 @@ import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js'
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
-import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
+import {
+  currentAcpMcpServers,
+  materializeSessionMcpServers,
+} from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/providers/opencode-acp-spawn-config.js';
 import { ExecutionAdmissionConflict } from '../../../cats/services/agents/registry/AgentServiceUnavailableError.js';
@@ -22,7 +25,7 @@ import {
   createTappedAcpClient,
   handleStandardAcpPermission,
 } from './agent-adapter-acp-client-helpers.js';
-import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../agent-adapter/agent-adapter-acp-runtime.js';
 import { openCodeNativeId } from './opencode-run-json-execution.js';
 
 type Request = Parameters<AgentAdapterRuntimeGrant>[0];

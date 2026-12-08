@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { isDeepStrictEqual } from 'node:util';
+import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
@@ -68,6 +70,7 @@ type LaunchScope = {
   sessionId: string;
   resumeSessionId?: string;
   model?: string;
+  role?: string;
   prompt?: string;
   instructions?: string;
   sessionHome?: string;
@@ -130,10 +133,28 @@ async function physicalFile(path: string) {
 
 async function resolvePlanExecutable({ source, command }: AgentAdapterLaunchPlan['executable'], packageRoot?: string) {
   if (source === 'path') return resolveCliPathEntry(command, { absoluteOnly: true });
+  return resolveAgentPackageFile(command, packageRoot);
+}
+
+async function resolveAgentPackageFile(path: string, packageRoot?: string): Promise<string | undefined> {
   if (!packageRoot) return;
   const root = await realpath(packageRoot);
-  const candidate = resolve(root, command);
+  const candidate = resolve(root, path);
   if (pathsEqual(packageRoot, root) && isPathUnderRoots(candidate, [root])) return candidate;
+}
+
+export async function readAgentAssetPaths(
+  assets: readonly { id: string; path: string }[],
+  packageRoot?: string,
+): Promise<Readonly<Record<string, string>>> {
+  const entries = await Promise.all(
+    assets.map(async ({ id, path }) => {
+      const file = await resolveAgentPackageFile(path, packageRoot);
+      if (!file) refuse('Agent asset is outside its declared package');
+      return [id, (await physicalFile(file)).path];
+    }),
+  );
+  return Object.fromEntries(entries);
 }
 
 async function verifyPlanExecutable(plan: AgentAdapterLaunchPlan, packageRoot?: string) {
@@ -172,7 +193,7 @@ export function createAgentLaunchInspection(
 /** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
 export async function captureAgentLaunchInput(
   plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, resumeSessionId, prompt, instructions, sessionHome }: LaunchScope,
+  { packageRoot, workspace, sessionId, model, role, resumeSessionId, prompt, instructions, sessionHome }: LaunchScope,
 ) {
   if (plan.requiresNativeProfile && !sessionHome) refuse('Agent launch requires a scoped native profile');
   const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
@@ -186,6 +207,7 @@ export async function captureAgentLaunchInput(
     sessionId,
     resumeSessionId,
     model,
+    role,
     workspace: directory,
     prompt,
   });
@@ -223,6 +245,7 @@ export function materializeAgentLaunchArguments(
     workspace: string;
     resumeSessionId?: string;
     model?: string;
+    role?: string;
     prompt?: string;
     messageImagePaths?: readonly string[];
   },
@@ -230,6 +253,10 @@ export function materializeAgentLaunchArguments(
   return args.flatMap((arg): (string | PrivateArgument)[] => {
     if (typeof arg === 'string') return [arg];
     if (arg.input === 'privateHome') return ['path' in arg ? arg : { input: 'privateHome' }];
+    if (arg.input === 'role') {
+      if (!inputs.role || !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(inputs.role)) refuse('Agent launch role is invalid');
+      return [`${arg.prefix ?? ''}${inputs.role}${arg.suffix ?? ''}`];
+    }
     if (arg.input === 'messageImagePaths') {
       return (inputs.messageImagePaths ?? []).flatMap((path) => {
         if (!isAbsolute(path) || path.includes('\0')) refuse('Agent launch image path is invalid');
@@ -252,6 +279,47 @@ export function materializeAgentLaunchArguments(
 const systemKeys = ['PATH', 'PATHEXT', 'SystemRoot', 'WINDIR', 'ComSpec', 'LANG', 'LC_ALL'] as const;
 const controlEnv =
   /^(?:CAT_CAFE_|NODE_|NPM_|LD_|DYLD_|PYTHON|GIT_|BASH_|PSMODULEPATH$|PATH$|PATHEXT$|SYSTEMROOT$|WINDIR$|COMSPEC$|HOME$|USERPROFILE$|APPDATA$|LOCALAPPDATA$|XDG_|TEMP$|TMP$|TMPDIR$|PWD$|INIT_CWD$)/i;
+
+function redactAgentCredentialOutput(secrets: readonly string[]) {
+  const values = [...new Set(secrets.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]))].sort(
+    (left, right) => right.length - left.length,
+  );
+  const pattern = new RegExp(values.map(escapeRegExp).join('|'), 'g');
+  const marker = '[TOKEN_REDACTED]';
+  return {
+    line: (line: string) => line.replace(pattern, marker),
+    async *stream(source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+      const decoder = new StringDecoder();
+      const tail = values[0].length - 1;
+      let pending = '';
+      for await (const bytes of source) {
+        pending += decoder.write(Buffer.from(bytes));
+        let boundary = pending.length;
+        for (let start = Math.max(0, pending.length - tail); start < pending.length; start++) {
+          const partial = pending.slice(start);
+          if (values.some((value) => value.length > partial.length && value.startsWith(partial))) {
+            boundary = start;
+            break;
+          }
+        }
+        if (boundary && /[\uD800-\uDBFF]/.test(pending[boundary - 1])) boundary--;
+        if (boundary <= 0) continue;
+        let cursor = 0;
+        let output = '';
+        for (const match of pending.matchAll(pattern)) {
+          if (match.index >= boundary) break;
+          output += pending.slice(cursor, match.index) + marker;
+          cursor = match.index + match[0].length;
+        }
+        const end = Math.max(cursor, boundary);
+        yield Buffer.from(output + pending.slice(cursor, end));
+        pending = pending.slice(end);
+      }
+      pending += decoder.end();
+      if (pending) yield Buffer.from(pending.replace(pattern, marker));
+    },
+  };
+}
 
 export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentAdapterNativeRuntime['openProcess']> {
   let started = false;
@@ -326,6 +394,8 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           return value ? [[name, value]] : [];
         }),
       );
+      const secrets = Object.values(accountEnv);
+      const redact = secrets.length ? redactAgentCredentialOutput(secrets) : undefined;
       const env = buildChildEnv(
         {
           ...Object.fromEntries(systemKeys.map((key) => [key, process.env[key] ?? null])),
@@ -349,18 +419,13 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         host,
         { command: frozen.executable, args, cwd, env },
         {
-          redactStderr: (line) => {
-            const redacted = Object.values(accountEnv).reduce(
-              (content, value) => content.replaceAll(value, '[TOKEN_REDACTED]'),
-              line,
-            );
-            return sanitizeCliStderr(redacted, { additionalHomePaths: [home] });
-          },
+          redactStderr: (line) => sanitizeCliStderr(redact?.line(line) ?? line, { additionalHomePaths: [home] }),
         },
       );
       let frozenInput = frozen.stdin;
       return {
         ...child,
+        ...(redact && { stdout: redact.stream(child.stdout) }),
         ...(plan.frozenStdin && {
           async writeFrozenInput() {
             signal.throwIfAborted();

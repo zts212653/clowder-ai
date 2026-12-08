@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers';
 import { AcpProtocolError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { describeDshPromptFailure } from '../../dist/domains/cats/services/agents/providers/acp/dsh/dsh-resume-failure.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
 
 function fixture(signal, stream, rejected = false) {
   const nativeId = 'fixture-id';

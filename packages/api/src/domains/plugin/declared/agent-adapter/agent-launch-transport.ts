@@ -15,6 +15,7 @@ import {
   createAgentLaunchHome,
   createAgentLaunchProcess,
   openAgentNativeProfile,
+  readAgentAssetPaths,
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
 
@@ -35,6 +36,7 @@ export function createAgentLaunchTransport({
   packageRoot,
   plans,
   fileResources,
+  nativeAssets,
   managedProfile,
   readAuthority,
   assertMember,
@@ -45,6 +47,7 @@ export function createAgentLaunchTransport({
   packageRoot?: string;
   plans: readonly AgentAdapterLaunchPlan[];
   fileResources?: readonly AgentAdapterFileResource[];
+  nativeAssets?: readonly { id: string; path: string }[];
   managedProfile?: {
     scope: 'session' | 'member';
     implementation: string;
@@ -68,15 +71,14 @@ export function createAgentLaunchTransport({
     }
   }
 
-  if (hasProfile)
-    activation.addEventListener(
-      'abort',
-      () => {
-        // The lifecycle owner terminates all Job-bound children before their private files are removed.
-        void Promise.allSettled([...profiles.keys()].map((sessionId) => retireSession(sessionId, true)));
-      },
-      { once: true },
-    );
+  activation.addEventListener(
+    'abort',
+    () => {
+      const sessions = new Set([...processes.keys(), ...profiles.keys()]);
+      void Promise.allSettled([...sessions].map((sessionId) => retireSession(sessionId, true)));
+    },
+    { once: true },
+  );
 
   async function currentRevision() {
     const authority = await readAuthority();
@@ -165,6 +167,7 @@ export function createAgentLaunchTransport({
         fileResources,
         { workspace, profile: sessionHome, configuration: sessionHome, history: sessionHome },
         assertCurrent,
+        context.roleId,
       );
     const stage = filePorts?.stageProfileFile;
     if (stage && filePorts)
@@ -179,11 +182,14 @@ export function createAgentLaunchTransport({
         ...filePorts,
         async prepare({ hostSessionId }, requested) {
           if (hostSessionId !== sessionId) throw new HostProviderLaunchRejected('Agent profile session is unavailable');
+          requested.throwIfAborted();
+          const assetPaths = nativeAssets && (await readAgentAssetPaths(nativeAssets, packageRoot));
           await assertCurrent();
           requested.throwIfAborted();
           return {
             cwd: workspace,
             profileHome: sessionHome,
+            ...(assetPaths ? { nativeAssets: assetPaths } : {}),
             roleId: context.roleId,
             model: context.model,
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
@@ -202,6 +208,7 @@ export function createAgentLaunchTransport({
       sessionId,
       resumeSessionId: context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
       model: context.model ?? (typeof params.model === 'string' ? params.model : undefined),
+      role: context.roleId,
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions:
         action === 'openSession' && typeof params.instructions === 'string' ? params.instructions : undefined,

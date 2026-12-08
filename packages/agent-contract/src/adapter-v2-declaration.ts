@@ -50,6 +50,10 @@ const nativeRelativePath = z
   .string()
   .max(192)
   .refine((value) => value.split('/').every((part) => nativePathSegment.safeParse(part).success));
+const privateResourcePath = z
+  .string()
+  .max(192)
+  .refine((path) => nativeRelativePath.safeParse(path.replaceAll('{{role}}', 'member')).success);
 const nativeJsonField = z
   .string()
   .regex(/^[a-z0-9_-]+(\.[a-z0-9_-]+){0,7}$/i)
@@ -80,7 +84,7 @@ const nativeFileResource = z
     z.strictObject({
       id: z.string().regex(segment),
       root: z.literal('profile'),
-      path: nativeRelativePath,
+      path: privateResourcePath,
       access: z.literal('stage'),
     }),
   ])
@@ -196,6 +200,12 @@ const adapterEntry = z
       .max(24)
       .refine((resources) => new Set(resources.map(({ id }) => id)).size === resources.length)
       .optional(),
+    nativeAssets: z
+      .array(z.strictObject({ id: z.string().regex(segment), path: nativeRelativePath }))
+      .min(1)
+      .max(8)
+      .refine((assets) => new Set(assets.map(({ id }) => id)).size === assets.length)
+      .optional(),
     legacyAcpPreferenceDirectory: z.string().regex(segment).optional(),
     launchPlan: z
       .array(agentAdapterLaunchPlanSchema)
@@ -231,6 +241,10 @@ const adapterEntry = z
   .refine(
     (declaration) => !declaration.legacyProfile || declaration.profileScope,
     'A legacy profile layout requires a declared private profile',
+  )
+  .refine(
+    (declaration) => !declaration.nativeAssets || declaration.profileScope,
+    'Native assets require a declared private profile',
   )
   .refine(
     (declaration) =>

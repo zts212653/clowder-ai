@@ -6,6 +6,8 @@ import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './a
 import type { AgentAdapterReviewSnapshot } from './adapter-native-review.js';
 import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
+export const agentAdapterTurnBridgeFrameKind = 'dsh_turn';
+
 export type AgentAdapterOriginalPreferences =
   | { provenance: 'verified_native_defaults'; model: string }
   | {
@@ -41,7 +43,7 @@ interface AgentAdapterAcpRuntime {
   ): Promise<
     AsyncIterable<
       | { kind: 'update'; update: AcpSessionUpdate }
-      | { kind: 'dsh_turn'; event: DshTurnBridgeEvent }
+      | { kind: typeof agentAdapterTurnBridgeFrameKind; event: DshTurnBridgeEvent }
       | {
           kind: 'terminal';
           stopReason: AcpStopReason;
@@ -230,6 +232,7 @@ export interface AgentAdapterNativeRuntime {
     readOnly?: boolean;
     cwd?: string;
     profileHome?: string;
+    nativeAssets?: Readonly<Record<string, string>>;
     roleId?: string;
     model?: string;
     configurationScope?: string;

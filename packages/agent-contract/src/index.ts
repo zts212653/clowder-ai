@@ -58,6 +58,7 @@ export {
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
   agentAdapterProfileFileSchema,
+  agentAdapterTurnBridgeFrameKind,
 } from './adapter-native-runtime.js';
 export {
   agentAdapterCancelResultSchema,

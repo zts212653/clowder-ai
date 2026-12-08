@@ -419,6 +419,7 @@ export function createAgentAdapterV2Access(
                     }
                   : undefined,
                 fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
+                nativeAssets: shipped && 'nativeAssets' in entry ? entry.nativeAssets : undefined,
                 readAuthority: () => active(ref),
                 assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
                 invoke: invokeModule,

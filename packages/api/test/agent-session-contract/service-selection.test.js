@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import {
   RegisteredSessionAgentService,
@@ -19,7 +19,14 @@ class GenericCliFixture {
 const bindings = JSON.stringify({ other: 'plugin:local.agent-session-reference/agent' });
 for (const mode of [undefined, '', 'plugin'])
   for (const [branch, create] of [
-    ['acp', () => new AcpAgentService({ catId: 'codex', pool: {}, poolKey: {}, projectRoot: '/tmp' })],
+    [
+      'acp',
+      () =>
+        scriptedAcpMember({
+          projectRoot: '/tmp',
+          config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
+        }),
+    ],
     ['client', () => new GenericCliFixture()],
   ])
     test(`unbound ${branch} cat in ${mode ?? 'default'} uses the off service class/branch without bridge logs`, async (t) => {
@@ -102,7 +109,7 @@ test('syncAgentRegistry checks startup policy before selecting a registered or g
   const binding = source.indexOf('const sessionRef = resolveRuntimeMemberSessionRef(');
   const guard = source.indexOf('windowsPluginAgentBindingFailure(', binding);
   const select = source.indexOf('const service = await selectSessionAgentService<', guard);
-  const acp = source.indexOf('await createAcpServiceForConfig({', select);
+  const acp = source.indexOf('createConfiguredAcpMember(next)', select);
   assert.ok(binding >= 0 && binding < guard && guard < select && select < acp);
   assert.match(
     source.slice(binding, guard),

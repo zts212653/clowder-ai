@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { type AgentAdapterNativeRuntime, agentAdapterTurnBridgeFrameKind } from '@clowder-ai/agent-contract';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { mergeStreams } from '../../../cats/services/agents/invocation/stream-merge.js';
 import {
@@ -13,7 +13,6 @@ import {
 } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
-import type { AgentServiceOptions } from '../../../cats/services/types.js';
 import { deferred } from '../../external-runtime/runtime-execution.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
@@ -49,18 +48,6 @@ type Session = {
 };
 
 type ExactMcpRefresh = { nativeSessionId: string; mcpServers: readonly AcpMcpServer[] };
-
-export function currentAcpMcpServers(
-  options?: Pick<AgentServiceOptions, 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'>,
-) {
-  return options?.frozenAcpMcpServers?.filter(
-    (server) =>
-      !('hostSource' in server && server.hostSource === 'plugin') ||
-      !options.frozenAcpMcpCurrentness?.some(
-        (entry) => entry.capabilityId.replaceAll(':', '__') === server.name && !entry.isCurrent(),
-      ),
-  );
-}
 
 /** The launch grant initializes a client using the selected account, cwd and validated startup files. */
 export function createAgentAdapterAcpRuntime(
@@ -241,7 +228,7 @@ export function createAgentAdapterAcpRuntime(
           if (event.type === 'turn_started' && observedTurnId === undefined) {
             observedTurnId = session.nativeTurnId = event.nativeTurnId;
           } else if (event.nativeTurnId !== observedTurnId) return;
-          receipts.write({ kind: 'dsh_turn', event } satisfies AcpFrame);
+          receipts.write({ kind: agentAdapterTurnBridgeFrameKind, event } satisfies AcpFrame);
           if (event.type === 'turn_ended') {
             session.nativeTurnId = undefined;
             turnEnded?.resolve();

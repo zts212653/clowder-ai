@@ -4,7 +4,7 @@ import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { resolveInvocationCapacitySnapshot } from '../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { InvocationServiceScope } from '../../dist/domains/cats/services/agents/invocation/invocation-service-scope.js';
 import { assertToolExecutionPolicySupported } from '../../dist/domains/cats/services/agents/invocation/tool-execution-policy.js';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 import {
   AcpSessionProvider,
   createRefreshingAcpSessionProvider,
@@ -16,17 +16,32 @@ import { collect, deferred, options } from './fake-session-provider.js';
 
 const ref = { pluginId: 'local.agent-session-reference', contributionId: 'agent' };
 const readOnly = { mode: 'read_only', replayDeniedToolNames: [] };
-function native(providerName = 'google', agy = true, extra = {}) {
-  return new AcpAgentService({
-    catId: 'codex',
-    pool: {},
-    poolKey: {},
-    projectRoot: '/tmp',
-    providerName,
-    contextBinding: { model: 'actual-model', windowTokens: 64000, source: 'service_spawn' },
-    ...(agy ? { antigravity: { profile: {}, profileHome: '/tmp' } } : {}),
-    ...extra,
-  });
+function native(providerName = 'google', agy = true) {
+  return {
+    injectsL0Natively: () => agy,
+    supportsToolExecutionPolicy: (policy) => agy && policy.mode === 'read_only',
+    freshnessCarrierCapability: () => ({
+      provider: agy ? 'google' : 'other',
+      carrier: agy ? 'agy_acp' : 'other',
+      deliverySemantics: 'unsupported',
+      activeInvocationGuidance: 'unsupported',
+    }),
+    contextBinding: () => ({ model: 'actual-model', windowTokens: 64000, source: 'service_spawn' }),
+    contextCapability: () => ({
+      provider: providerName,
+      carrier: 'acp',
+      reportsRuntimeWindow: true,
+      authoritativeUsage: true,
+      usageTelemetry: 'conditional',
+      nativeWindowControl: false,
+      nativeCompressionControl: false,
+      observesCompression: false,
+      reason: 'fixture',
+    }),
+    async *invoke() {
+      assert.fail('metadata must not call a native transport');
+    },
+  };
 }
 function bound(provider) {
   const registry = new SessionImplementationRegistry();
@@ -180,8 +195,10 @@ test('bound Host context reflects real ACP usage telemetry after a bridged turn'
       return 'end_turn';
     },
   };
-  const actual = native('kimi', false, {
-    pool: { acquire: async () => ({ client, release() {} }), rememberSession() {} },
+  const actual = scriptedAcpMember({
+    client,
+    config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
+    projectRoot: '/tmp',
   });
   const { service } = bound(new AcpSessionProvider({ catId: 'codex', service: actual }));
   await service.prepare?.();

@@ -13,7 +13,7 @@ import {
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions } from '../../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
-import { createAgentAdapterAcpRuntime } from '../agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../../agent-adapter/agent-adapter-acp-runtime.js';
 import { createDshAcpClient, type DshAcpLaunch, inspectStandaloneDsh } from './agent-adapter-dsh-acp-client.js';
 
 type Acp = ReturnType<typeof createAgentAdapterAcpRuntime>;

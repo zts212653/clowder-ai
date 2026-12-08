@@ -20,7 +20,11 @@ import {
 } from '../providers/acp/acp-credential-file.js';
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from '../providers/acp/acp-event-transformer.js';
 import { readAcpImageBlocks, withAcpImages } from '../providers/acp/acp-image-input.js';
-import { materializeSessionMcpServers, supportsHttpMcpTransport } from '../providers/acp/acp-session-env.js';
+import {
+  currentAcpMcpServers,
+  materializeSessionMcpServers,
+  supportsHttpMcpTransport,
+} from '../providers/acp/acp-session-env.js';
 import { AcpSessionBindingError } from '../providers/acp/active-session-cache.js';
 import { captureAcpMcpSources } from '../providers/acp/configuration/acp-mcp-source.js';
 import { createAcpPermissionHandler } from '../providers/acp/permissions/acp-permission-interaction.js';
@@ -134,14 +138,7 @@ export function createAcpStdioSessionProvider({
       // Once admitted, this turn keeps the fixed launch and the same Host capture across waits.
       const mcp = options?.frozenAcpMcpServers ? options : await captureInvocationOptions({ workingDirectory: cwd });
       const frozen = mcp.frozenAcpMcpServers ?? [];
-      const current = () =>
-        frozen.filter(
-          (server) =>
-            !('hostSource' in server && server.hostSource === 'plugin') ||
-            !mcp.frozenAcpMcpCurrentness?.some(
-              ({ capabilityId, isCurrent }) => capabilityId.replaceAll(':', '__') === server.name && !isCurrent(),
-            ),
-        );
+      const current = () => currentAcpMcpServers(mcp) ?? [];
       lease = await leases.acquire(requested, active);
       const turnLease = lease;
       client = turnLease.client;

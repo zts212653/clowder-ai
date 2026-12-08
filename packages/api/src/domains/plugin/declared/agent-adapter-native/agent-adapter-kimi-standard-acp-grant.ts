@@ -7,7 +7,10 @@ import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import type { AcpClient } from '../../../cats/services/agents/providers/acp/AcpClient.js';
 import { readAcpImageBlocks, withAcpImages } from '../../../cats/services/agents/providers/acp/acp-image-input.js';
-import { materializeSessionMcpServers } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
+import {
+  currentAcpMcpServers,
+  materializeSessionMcpServers,
+} from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { buildApiKeyEnv } from '../../../cats/services/agents/providers/kimi-config.js';
 import { kimiForkMcpIsEmpty } from '../../../cats/services/agents/providers/kimi-mcp-surface.js';
@@ -15,7 +18,7 @@ import type { AgentService } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { kimiAdapterRef, matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
 import { createTappedAcpClient, handleStandardAcpPermission } from './agent-adapter-acp-client-helpers.js';
-import { createAgentAdapterAcpRuntime, currentAcpMcpServers } from './agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../agent-adapter/agent-adapter-acp-runtime.js';
 import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
 import {
   prepareKimiAdapterAcpAccount,

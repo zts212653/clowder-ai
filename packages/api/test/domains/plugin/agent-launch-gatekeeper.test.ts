@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -13,6 +13,7 @@ import {
   captureAgentLaunchInput,
   createAgentLaunchProcess,
   materializeAgentLaunchArguments,
+  readAgentAssetPaths,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
 
@@ -79,6 +80,8 @@ test('declared positional prompts and optional flags expand from Host-owned inpu
     action: 'startTurn',
     args: [
       'command',
+      '--agent',
+      { input: 'role', prefix: 'member-', suffix: '-read-only' },
       { input: 'resumeSessionId', flag: '--resume' },
       { input: 'model', flag: '-m' },
       { input: 'messageImagePaths', flag: '--file' },
@@ -88,8 +91,14 @@ test('declared positional prompts and optional flags expand from Host-owned inpu
   });
   const workspace = dirname(process.execPath);
   const image = join(workspace, 'example image.png');
-  const inputs = { sessionId: 'session', workspace, prompt: '--flag-looking text\n猫' };
-  assert.deepEqual(materializeAgentLaunchArguments(plan, inputs), ['command', '--', inputs.prompt]);
+  const inputs = { sessionId: 'session', workspace, role: 'fixture', prompt: '--flag-looking text\n猫' };
+  assert.deepEqual(materializeAgentLaunchArguments(plan, inputs), [
+    'command',
+    '--agent',
+    'member-fixture-read-only',
+    '--',
+    inputs.prompt,
+  ]);
   assert.deepEqual(
     materializeAgentLaunchArguments(plan, {
       ...inputs,
@@ -97,8 +106,21 @@ test('declared positional prompts and optional flags expand from Host-owned inpu
       model: 'vendor/model',
       messageImagePaths: [image],
     }),
-    ['command', '--resume', 'native', '-m', 'vendor/model', '--file', image, '--', inputs.prompt],
+    [
+      'command',
+      '--agent',
+      'member-fixture-read-only',
+      '--resume',
+      'native',
+      '-m',
+      'vendor/model',
+      '--file',
+      image,
+      '--',
+      inputs.prompt,
+    ],
   );
+  assert.throws(() => materializeAgentLaunchArguments(plan, { ...inputs, role: '../outside' }), /invalid/);
   assert.throws(() => materializeAgentLaunchArguments(plan, { ...inputs, model: '--other-flag' }), /invalid/);
   assert.throws(
     () => materializeAgentLaunchArguments(plan, { ...inputs, messageImagePaths: ['relative.png'] }),
@@ -146,6 +168,8 @@ test('session.input is read-only, binds workspace and executable, and rejects a 
   await rename(workspace, join(root, 'former-workspace'));
   await symlink(outside, workspace, process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(captureAgentLaunchInput(node, scope), /workspace is outside/);
+  await writeFile(join(outside, 'hook.mjs'), '');
+  await assert.rejects(readAgentAssetPaths([{ id: 'hook', path: 'workspace/hook.mjs' }], root), /declared source/);
 });
 
 test('an unknown catalog agent reports executable presence via its declared detect action', async (t) => {
@@ -294,6 +318,51 @@ test('a declared direct process starts in a private HOME and retires before exit
 });
 
 test(
+  'deactivation retires a declared child that uses only a disposable launch home',
+  { timeout: 30_000 },
+  async (t) => {
+    const workspace = await realpath(await mkdtemp(join(tmpdir(), 'launch-deactivation-')));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const previousPath = process.env.PATH;
+    process.env.PATH = [dirname(process.execPath), previousPath].join(delimiter);
+    t.after(() => {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    });
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      ...node,
+      args: ['-e', 'console.log(process.env.HOME); setInterval(() => {}, 1000);'],
+    });
+    const owner = new AbortController();
+    const lifetime = owner.signal;
+    const instance = { packageDigest: 'admitted', lifecycleRevision: 1 };
+    let child;
+    const transport = createAgentLaunchTransport({
+      activation: lifetime,
+      packageDigest: instance.packageDigest,
+      plans: [plan],
+      readAuthority: async () => ({ instance, lifetime }),
+      assertMember: () => {},
+      async invoke(_action, _params, signal, ports) {
+        child = await ports?.openProcess?.({ hostSessionId: 'session', planId: plan.id }, signal);
+      },
+    });
+    await transport('openSession', { sessionId: 'session' }, lifetime, { action: 'openSession', cwd: workspace });
+    assert.ok(child);
+    t.after(() => child.terminate());
+    const output = child.stdout[Symbol.asyncIterator]();
+    const first = await output.next();
+    assert.ok(first.value);
+    const launchHome = Buffer.from(first.value).toString().trim();
+    assert.equal(await realpath(launchHome), launchHome);
+    owner.abort();
+    const exit = await child.exit[Symbol.asyncIterator]().next();
+    assert.ok(exit.value);
+    await assert.rejects(realpath(launchHome), { code: 'ENOENT' });
+  },
+);
+
+test(
   'a frozen input process uses admitted credentials and reopens its private profile across sessions',
   { timeout: 45_000 },
   async (t) => {
@@ -310,7 +379,10 @@ test(
       await rm(root, { recursive: true, force: true });
     });
     const workspace = join(root, 'workspace');
-    await mkdir(workspace);
+    const packageRoot = join(root, 'package');
+    await Promise.all([mkdir(workspace), mkdir(packageRoot)]);
+    const hookPath = join(packageRoot, 'hook.mjs');
+    await writeFile(hookPath, '');
     const plan = agentAdapterLaunchPlanSchema.parse({
       ...node,
       action: 'startTurn',
@@ -320,7 +392,7 @@ test(
       env: { FIXTURE_MODE: 'planned' },
       args: [
         '-e',
-        'process.stdin.once("data", input => { const path = require("node:path"); const crypto = require("node:crypto"); const hash = crypto.createHash("sha256").update(process.argv[2]).digest("hex").slice(0, 16); process.stdout.write(input); console.error(process.env.FIXTURE_CREDENTIAL); const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned" && process.cwd() === path.join(process.env.HOME, "child", hash) && process.argv[1] === "--profile=" + path.join(process.env.HOME, "settings"); process.exitCode = pass ? 0 : 1; process.stdin.destroy(); });',
+        'process.stdin.once("data", input => { const path = require("node:path"); const crypto = require("node:crypto"); const hash = crypto.createHash("sha256").update(process.argv[2]).digest("hex").slice(0, 16); const credential = process.env.FIXTURE_CREDENTIAL; process.stdout.write(input); process.stdout.write(credential.slice(0, 5)); setTimeout(() => process.stdout.write(credential.slice(5) + "\\n"), 30); console.error(credential); const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned" && process.cwd() === path.join(process.env.HOME, "child", hash) && process.argv[1] === "--profile=" + path.join(process.env.HOME, "settings"); process.exitCode = pass ? 0 : 1; process.stdin.destroy(); });',
         '--',
         { input: 'privateHome', path: 'settings', prefix: '--profile=' },
         { input: 'workspace' },
@@ -334,7 +406,10 @@ test(
     const transport = createAgentLaunchTransport({
       activation: lifetime,
       packageDigest: instance.packageDigest,
+      packageRoot,
       plans: [plan],
+      nativeAssets: [{ id: 'effect-hook', path: 'hook.mjs' }],
+      fileResources: [{ id: 'instructions', root: 'profile', access: 'stage', path: 'agents/cat-{{role}}/agent.md' }],
       managedProfile: {
         scope: 'session',
         implementation: 'fixture/integration',
@@ -363,14 +438,22 @@ test(
         const prepared = await ports?.prepare?.({ hostSessionId: sessionId }, signal);
         assert.ok(prepared?.profileHome);
         homes.push(prepared.profileHome);
+        assert.ok(ports?.stageProfileFile);
+        await ports.stageProfileFile({ resourceId: 'instructions', text: 'Bound role instructions' }, signal);
+        assert.equal(
+          await readFile(join(prepared.profileHome, 'agents', 'cat-member', 'agent.md'), 'utf8'),
+          'Bound role instructions',
+        );
         assert.deepEqual(Object.keys(prepared).sort(), [
           'cwd',
           'model',
+          'nativeAssets',
           'nativeSessionId',
           'profileHome',
           'readOnly',
           'roleId',
         ]);
+        assert.deepEqual(prepared.nativeAssets, { 'effect-hook': hookPath });
         const child = await ports?.openProcess?.({ hostSessionId: sessionId, planId: plan.id }, signal);
         assert.ok(child?.writeFrozenInput);
         t.after(() => child.terminate());
@@ -387,7 +470,9 @@ test(
           child.exit[Symbol.asyncIterator]().next(),
         ]);
         assert.ok(stdout, `Provider returned no fixture output: ${stderr || JSON.stringify(exit.value)}`);
-        assert.deepEqual(JSON.parse(stdout), { text: 'quoted "input"\n猫' });
+        const [input, masked] = stdout.trimEnd().split('\n');
+        assert.deepEqual(JSON.parse(input), { text: 'quoted "input"\n猫' });
+        assert.equal(masked, '[TOKEN_REDACTED]');
         assert.equal(stderr.trim(), '[TOKEN_REDACTED]');
         assert.deepEqual(exit.value, { code: 0, signal: null });
       },
