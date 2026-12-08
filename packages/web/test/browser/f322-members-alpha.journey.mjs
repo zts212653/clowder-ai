@@ -111,7 +111,7 @@ test('API key account uses a localized complete CLI request hint without transla
       baseUrl: 'https://endpoint.example/v1',
     },
   ];
-  const { context, page } = await scene(390, false, false, false, { accounts });
+  const { context, page } = await scene(390, false, false, { accounts });
   try {
     await page.getByTestId('member-list-page').waitFor();
     await page.evaluate(() => window.f322MemberFixture.writeLanguage('en'));

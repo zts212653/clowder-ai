@@ -14,7 +14,6 @@ import { fixtureWorkbenchSource } from './owner-console';
 const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
 
 async function bootConsole(
-  themeId: 'default' | 'v2',
   options: {
     threadId?: string;
     configure?: (data: ReturnType<typeof fixtureData>, sidebar: ReturnType<typeof fixtureSidebar>) => void;
@@ -81,8 +80,7 @@ async function bootConsole(
 
   const actions: Array<{ name: string; args: Record<string, string> }> = [];
   const get = vi.fn(async (name: string, query?: Record<string, unknown>) => {
-    if (name === '/api/config/console-themes')
-      return { themes: { active: themeId === 'v2' ? 'pkg:v2' : 'sys:1', customs: [] } };
+    if (name === '/api/config/console-themes') return { themes: { active: 'sys:1', customs: [] } };
     if (name === '/api/console-themes/packages') return { packages: await builtinThemes.list() };
     if (name.startsWith('/api/console-themes/packages/'))
       return builtinThemes.read(name.slice('/api/console-themes/packages/'.length));
@@ -148,7 +146,7 @@ async function bootConsole(
 }
 
 it('keeps the current recipient readable only on the new conversation homepage', async () => {
-  const { dom, w, evalIn } = await bootConsole('default', { threadId: 'default' });
+  const { dom, w, evalIn } = await bootConsole({ threadId: 'default' });
   try {
     evalIn(`S.route='home';render(false);`);
     const selector = '[data-ckey="bar.target"] .picker-value';
@@ -166,8 +164,8 @@ it('keeps the current recipient readable only on the new conversation homepage',
   }
 });
 
-describe('#2067 follow-up fixes across default and v2 themes', () => {
-  for (const themeId of ['default', 'v2'] as const) {
+describe('#2067 follow-up fixes in the default theme', () => {
+  for (const themeId of ['default'] as const) {
     // The retry flow boots the full PDL theme and settles several frames; on a
     // loaded worker that legitimately exceeds the 10s default.
     const retryTimeoutMs = 30_000;
@@ -177,7 +175,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         const root = '/outside/project';
         const file = `${root}/notes.html`;
         let available = false;
-        const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+        const { dom, w, evalIn, actions } = await bootConsole({
           resolveFilePath: () =>
             available ? { code: 'connection_required', root } : { code: 'directory_inventory_unavailable' },
         });
@@ -216,7 +214,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     );
 
     it(`dispatches each attachment close button to its Host file index (${themeId})`, async () => {
-      const { dom, w, actions } = await bootConsole(themeId, {
+      const { dom, w, actions } = await bootConsole({
         configure: (data) => {
           data.images = [
             new File(['first'], 'first.png', { type: 'image/png' }),
@@ -244,7 +242,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     });
 
     it(`preserves new-conversation title input and pin toggle feedback (${themeId})`, async () => {
-      const { w, evalIn, actions } = await bootConsole(themeId, { threadId: 'default' });
+      const { w, evalIn, actions } = await bootConsole({ threadId: 'default' });
       evalIn(`S.route='home';render(false);`);
 
       const titleInput = w.document.querySelector('[data-input="cafeHomeTitle"]') as HTMLInputElement | null;
@@ -268,7 +266,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     });
 
     it(`excludes the lobby from recent conversations (${themeId})`, async () => {
-      const { dom, w, evalIn } = await bootConsole(themeId, {
+      const { dom, w, evalIn } = await bootConsole({
         configure: (data, sidebar) => {
           const untitled = { ...data.threads[0], id: 'untitled', projectPath: 'default', title: null };
           data.threads.push({ ...untitled, id: 'default' }, untitled);
@@ -291,7 +289,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
 
     it(`shows zero-unread sidebar states (error, replied, mention, active member+elapsed) (${themeId})`, async () => {
       const now = Date.now();
-      const { w } = await bootConsole(themeId, {
+      const { w } = await bootConsole({
         configure: (data, sidebar) => {
           const base = data.threads[0];
           data.threads.push(
@@ -348,14 +346,14 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(runRow?.textContent).toContain('墨墨');
       expect(runRow?.textContent).toMatch(/2\s*分/);
       const finalizingRow = w.document.querySelector('[data-tid="t-finalize"]');
-      expect(finalizingRow?.textContent).toContain('墨墨 正在收尾');
+      expect(finalizingRow?.textContent).toMatch(/墨墨\s*正在收尾/);
       expect(finalizingRow?.textContent).not.toContain('执行中');
     });
 
     it(`applies collapsed group attention cap (max 3, excludes mere running, shows attention count & overflow) (${themeId})`, async () => {
       const now = Date.now();
       const ids: string[] = [];
-      const { w } = await bootConsole(themeId, {
+      const { w } = await bootConsole({
         configure: (data, sidebar) => {
           const base = data.threads[0];
           const extraThreads = [];
@@ -431,60 +429,28 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(visiblePeekRows[0]).toBe('g-thread-3');
       expect(visiblePeekRows).not.toContain('g-thread-1');
       expect(visiblePeekRows).not.toContain('g-thread-2');
-
-      if (themeId === 'v2') {
-        const groupBtn = sec!.querySelector('button[aria-expanded]');
-        expect(groupBtn?.getAttribute('aria-expanded')).toBe('false');
-        const menuBtn = sec!.querySelector('button[data-act="menu"]');
-        expect(menuBtn).not.toBeNull();
-        const titleBtn = sec!.querySelector('[data-tid="g-thread-3"] button[data-act="thread"]');
-        expect(titleBtn).not.toBeNull();
-      }
     });
 
     it(`counts and prioritizes a pending-only (zero-unread) thread in collapsed groups (${themeId})`, async () => {
       const now = Date.now();
       let activeDecisions: unknown[] = [
-        themeId === 'default'
-          ? {
-              decisionRef: 'f306.runtime_interaction:int-1',
-              kind: 'approval',
-              summary: '请确认发布方案',
-              runtimeInteraction: {
-                interactionId: 'int-1',
-                revision: 1,
-                requesterCatId: 'momo',
-                createdAt: now - 5_000,
-                title: '请确认发布方案',
-                kind: 'conversation_decision',
-                cardRef: { threadId: 'g-pending', messageId: 'm-dec-1', blockId: 'b-1' },
-              },
-              linkedNeedsMe: [],
-            }
-          : {
-              decisionRef: 'f246.approval:prop-1',
-              kind: 'approval',
-              summary: '请审批新线程提案',
-              approval: {
-                proposalId: 'prop-1',
-                sourceFeatureId: 'F128',
-                requesterCatId: 'momo',
-                summary: '请审批新线程提案',
-                detail: {},
-                inlineApprovable: true,
-                resolution: 'open',
-                materialization: { state: 'not_started' },
-                createdAt: now - 5_000,
-                navigation: {
-                  state: 'anchored',
-                  originRef: { kind: 'message', threadId: 'g-pending', messageId: 'm-dec-2' },
-                  approvalCardRef: { threadId: 'g-pending', messageId: 'm-dec-2' },
-                },
-              },
-              linkedNeedsMe: [],
-            },
+        {
+          decisionRef: 'f306.runtime_interaction:int-1',
+          kind: 'approval',
+          summary: '请确认发布方案',
+          runtimeInteraction: {
+            interactionId: 'int-1',
+            revision: 1,
+            requesterCatId: 'momo',
+            createdAt: now - 5_000,
+            title: '请确认发布方案',
+            kind: 'conversation_decision',
+            cardRef: { threadId: 'g-pending', messageId: 'm-dec-1', blockId: 'b-1' },
+          },
+          linkedNeedsMe: [],
+        },
       ];
-      const { w, evalIn } = await bootConsole(themeId, {
+      const { w, evalIn } = await bootConsole({
         decisions: () => activeDecisions,
         configure: (data, sidebar) => {
           const ids = [
@@ -549,7 +515,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       );
       expect(visiblePeekRows).toEqual(['g-pending', 'g-at', 'g-unread-1']);
       const pendingRowEl = peekContainer.querySelector('[data-tid="g-pending"]');
-      expect(pendingRowEl?.textContent).toContain('等你决定');
+      expect(pendingRowEl?.textContent).toContain('待你决定');
 
       const navModel = evalIn('VM.navThreads()') as {
         sections: Array<{ key: string; rows: Array<{ id: string; pending: number; unread: number }> }>;
@@ -609,7 +575,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       let failPage2Once = false;
       let page2Failures = 0;
       let includeGroupDecision = true;
-      const { w } = await bootConsole(themeId, {
+      const { w } = await bootConsole({
         decisions: (query) => {
           if (failPage2Once && Number(query?.offset ?? 0) >= 20) {
             failPage2Once = false;
@@ -682,13 +648,8 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
         expect(visiblePeekRows).toEqual(['g-pending', 'g-at', 'g-unread-1']);
 
         const pendingRowEl = peekContainer.querySelector('[data-tid="g-pending"]');
-        expect(pendingRowEl?.textContent).toContain('等你决定');
-        if (themeId === 'v2') {
-          expect(pendingRowEl?.innerHTML).toContain('var(--semantic-warning)');
-          expect(pendingRowEl?.querySelector('button[data-act="thread"]')?.className).toContain('font-semibold');
-        } else {
-          expect(pendingRowEl?.querySelector('.dot[data-tone="warn"]')).not.toBeNull();
-        }
+        expect(pendingRowEl?.textContent).toContain('待你决定');
+        expect(pendingRowEl?.querySelector('.dot[data-tone="warn"]')).not.toBeNull();
       };
 
       // 1. Initial complete paginated load shows all 4 items including page-2 pending decision
@@ -717,67 +678,10 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     });
   }
 
-  it('shows runner elapsed times, stop buttons, and queue items in v2 composer, plus narrow-screen drawer control', async () => {
-    const now = Date.now();
-    const { w, actions } = await bootConsole('v2', {
-      configure: (data) => {
-        data.executions = [
-          {
-            executionId: 'exec-1',
-            turnInvocationId: 'inv-1',
-            threadId: data.threadId,
-            catId: 'codex',
-            startedAt: now - 125_000,
-            activity: '写代码中',
-            cancelability: { state: 'cancelable' },
-          },
-          {
-            executionId: 'exec-2',
-            turnInvocationId: 'inv-2',
-            threadId: data.threadId,
-            catId: 'momo',
-            startedAt: now - 45_000,
-            activity: '查日志',
-            cancelability: { state: 'cancelable' },
-          },
-        ] as unknown as typeof data.executions;
-        data.queue = [
-          {
-            id: 'q-1',
-            messageId: 'm-q-1',
-            content: '等跑完再帮我看下这一条',
-            targetCats: ['codex'],
-            status: 'queued',
-          },
-        ] as typeof data.queue;
-      },
-    });
-
-    const runners = w.document.querySelector('[data-testid="composer-runners"]');
-    expect(runners).not.toBeNull();
-    expect(runners!.textContent).toContain('墨墨');
-    expect(runners!.textContent).toMatch(/2:[0-5]\d/);
-    expect(runners!.textContent).toMatch(/0:[45]\d|1:0\d/);
-
-    const queueBox = w.document.querySelector('.qwrap');
-    expect(queueBox).not.toBeNull();
-    expect(queueBox!.textContent).toContain('排队中');
-    expect(queueBox!.textContent).toContain('等跑完再帮我看下这一条');
-
-    const stopBtn = runners!.querySelector('button[data-act="cafeRunStop"]') as HTMLButtonElement | null;
-    expect(stopBtn).not.toBeNull();
-    stopBtn!.click();
-    await Promise.resolve();
-    expect(actions.some((a) => a.name === 'cafeRunStop')).toBe(true);
-
-    const drawerBtn = w.document.querySelector('[data-v2-nav-drawer="1"]');
-    expect(drawerBtn).not.toBeNull();
-  });
-
-  for (const themeId of ['default', 'v2'] as const) {
+  for (const themeId of ['default'] as const) {
     it(`settles an unsuccessful subtree read and lets the user retry (${themeId})`, async () => {
       let fail = true;
-      const { dom, w, evalIn, actions } = await bootConsole(themeId, {
+      const { dom, w, evalIn, actions } = await bootConsole({
         fileChildren: async () => !fail,
       });
       const frame = () => new Promise<void>((resolve) => w.requestAnimationFrame(() => resolve()));
@@ -818,7 +722,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     });
 
     it(`keeps a registered XLSX preview mount independent of metadata (${themeId})`, async () => {
-      const { dom, w, evalIn } = await bootConsole(themeId);
+      const { dom, w, evalIn } = await bootConsole();
       try {
         const path = '2026 Forecast %20.xlsx';
         const bench = {
@@ -862,7 +766,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
     });
 
     it(`preserves #2031 documentFrame wiring and marks tall PDF/PPTX frames in workbench (${themeId})`, async () => {
-      const { w, evalIn } = await bootConsole(themeId);
+      const { w, evalIn } = await bootConsole();
       const benchBase = {
         ...fixtureWorkbenchSource(),
         workspace: {
@@ -912,11 +816,7 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(pptxFrame).not.toBeNull();
       expect(pptxFrame?.getAttribute('src')).toBe('/workspace-document?worktreeId=wt&path=deck.pptx');
       expect(pptxFrame?.classList.contains('tall')).toBe(true);
-      expect(pptxFrame?.classList.contains(themeId === 'v2' ? 'v2-frame' : 'vw-widget')).toBe(true);
-      if (themeId === 'v2') {
-        expect(pptxFrame?.classList.contains('h-full')).toBe(false);
-        expect(w.document.querySelector('aside.panel [data-view="file.body"]')).not.toBeNull();
-      }
+      expect(pptxFrame?.classList.contains('vw-widget')).toBe(true);
 
       // 2. Open PDF from 项目文件 -> mounts tall documentFrame iframe
       await evalIn(`A.wsFile({ p: 'report.pdf', w: 'wt' })`);
@@ -926,9 +826,6 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(pdfFrame).not.toBeNull();
       expect(pdfFrame?.getAttribute('src')).toBe('/workspace-document?worktreeId=wt&path=report.pdf');
       expect(pdfFrame?.classList.contains('tall')).toBe(true);
-      if (themeId === 'v2') {
-        expect(pdfFrame?.classList.contains('h-full')).toBe(false);
-      }
 
       // 3. DOCX previews immediately and only enters edit mode on fileOffice.
       await evalIn(`A.wsFile({ p: 'spec.docx', w: 'wt' })`);
@@ -947,18 +844,4 @@ describe('#2067 follow-up fixes across default and v2 themes', () => {
       expect(docxFrame?.classList.contains('tall')).toBe(true);
     });
   }
-
-  it('gives v2 tall document frames default-parity viewport height without container-specific overrides', () => {
-    const v2Css = readFileSync(path.join(process.cwd(), 'public/pdl/themes/v2/components/v2/v2.css'), 'utf8');
-    const v2bCss = readFileSync(path.join(process.cwd(), 'public/pdl/themes/v2/components/v2/v2b.css'), 'utf8');
-    expect(v2Css).toContain(
-      '.v2-shell .v2-workbench > .panel-body:has(.home-v2, .v2-works-panel) { padding:0; gap:0; overflow:hidden; }',
-    );
-    expect(v2bCss).toContain('.v2-frame.tall { min-height:calc(var(--row-h) * 12); }');
-    expect(v2bCss).toContain(
-      '.v2-frame[src].tall { min-height:round(down, 100vh - 5 * var(--row-h-1), var(--row-h-1)); }',
-    );
-    expect(v2bCss).not.toContain('.space-y-4');
-    expect(v2bCss).not.toContain('.split.wide .panel-body > :has(.v2-frame[src].tall)');
-  });
 });

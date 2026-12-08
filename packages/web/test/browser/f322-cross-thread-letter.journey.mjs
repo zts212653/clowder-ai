@@ -48,18 +48,12 @@ export function registerCrossThreadLetterJourneys({ webRoot, browser, evidenceDi
       .map((o) => o.source)
       .join('\n');
   });
-  async function open({ width = 720, base = 'light', lang = 'zh', state = 'unloaded', shell = 'v2' } = {}) {
+  async function open({ width = 720, base = 'light', lang = 'zh', state = 'unloaded' } = {}) {
     const page = await browser().newPage({ viewport: { width: width + 24, height: 760 } });
     const errors = [],
       reads = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.addInitScript(
-      ({ shell, lang }) => {
-        localStorage.setItem('cat-cafe:shell-presentation', shell);
-        localStorage.setItem('cat-cafe:shell-language', lang);
-      },
-      { shell, lang },
-    );
+    await page.addInitScript((lang) => localStorage.setItem('cat-cafe:shell-language', lang), lang);
     const sourceMessages = [
       {
         from: { kind: 'agent', catId: 'opus' },
@@ -244,17 +238,6 @@ export function registerCrossThreadLetterJourneys({ webRoot, browser, evidenceDi
           b = host.getBoundingClientRect();
         return a.top >= b.top && a.top < b.bottom;
       });
-      assert.deepEqual(errors, []);
-    } finally {
-      await page.close();
-    }
-  });
-  test('the same callback deliveries retain classic mailbox capsules', async () => {
-    const { page, errors, reads } = await open({ shell: 'classic' });
-    try {
-      assert.equal(await page.locator('[data-cross-thread-letter]').count(), 0);
-      assert((await page.locator('[data-letter-scroll]').innerText()).includes('📮'));
-      assert.equal(reads.length, 0);
       assert.deepEqual(errors, []);
     } finally {
       await page.close();

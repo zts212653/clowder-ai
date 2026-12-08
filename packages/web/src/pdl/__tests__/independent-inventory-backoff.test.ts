@@ -28,6 +28,7 @@ function fixture(
   let inventoryReads = 0;
   let nextTimer = 0;
   const context = createContext({
+    AbortController,
     S: {},
     A: actions,
     VM: vm,
@@ -43,6 +44,7 @@ function fixture(
     PDL_SLOT_ITEMS: {},
     pdlReads: () => ({}),
     placementData: () => ({ plugins: { plugins } }),
+    plugOn: (id: string) => plugins.some((p) => p.pluginId === id && p.intent === 'enabled'),
     chatPort: {
       async action() {
         inventoryReads++;
@@ -163,14 +165,14 @@ it('recovers the initial inventory without waiting to start the shell', async ()
   expect(f.status()).toBe('');
 });
 
-it('keeps a disabled index failure out of the conversation sidebar', async () => {
+it('does not read or retry a disabled index at startup', async () => {
   const f = fixture(0, (id) => (id === 'denied' ? timeout : undefined), ['denied']);
   await f.start();
-  expect(f.calls.denied).toBe(1);
+  expect(f.calls.denied).toBeUndefined();
   expect(f.timers.size).toBe(0);
   expect(f.status()).toBe('');
   await f.retry();
-  expect(f.calls.denied).toBe(1);
+  expect(f.calls.denied).toBeUndefined();
 });
 
 it.each([

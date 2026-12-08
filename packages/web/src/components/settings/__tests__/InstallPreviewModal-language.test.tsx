@@ -6,7 +6,6 @@ const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/utils/api-client', () => ({ apiFetch }));
 
 import { writeShellLanguage } from '../../shell/shell-language';
-import { writeShellPresentation } from '../../shell/shell-presentation';
 import { InstallPreviewModal } from '../InstallPreviewModal';
 import { installPreviewCopy } from '../install-preview.shell-copy';
 
@@ -97,7 +96,6 @@ describe('InstallPreviewModal shell language boundary', () => {
   }
 
   it('uses the structured service identity and requests owner-localized display words in v2', async () => {
-    writeShellPresentation('v2');
     writeShellLanguage('en');
     apiFetch.mockResolvedValue(response(recommendation));
     await renderModal({ serviceId: 'whisper-stt', serviceName: '语音识别 (Whisper)', mode: 'reconfigure' });
@@ -112,7 +110,6 @@ describe('InstallPreviewModal shell language boundary', () => {
     'owner/whisper-small',
     'owner/custom-initial',
   ])('initializes model and port when language changes before the first response (%s)', async (initialModel) => {
-    writeShellPresentation('v2');
     writeShellLanguage('en');
     let releaseFirst!: (value: ReturnType<typeof response>) => void;
     apiFetch.mockReturnValueOnce(
@@ -163,7 +160,6 @@ describe('InstallPreviewModal shell language boundary', () => {
   });
 
   it('preserves a custom model and port when a language read arrives, and ignores an older response', async () => {
-    writeShellPresentation('v2');
     writeShellLanguage('en');
     apiFetch.mockResolvedValue(response(recommendation));
     await renderModal({ initialModel: 'owner/custom-draft', initialPort: 19876 });
@@ -202,7 +198,6 @@ describe('InstallPreviewModal shell language boundary', () => {
   });
 
   it('renders every generated control word in English in v2 while leaving service data untouched', async () => {
-    writeShellPresentation('v2');
     writeShellLanguage('en');
     apiFetch.mockResolvedValue(response(recommendation));
 
@@ -234,51 +229,6 @@ describe('InstallPreviewModal shell language boundary', () => {
     expect(host.textContent).toContain('Unsupported: Archive files (installation will fail)');
 
     expect(host.textContent?.match(/[\u3400-\u9fff]/gu) ?? []).toEqual([]);
-  });
-
-  it('keeps the classic presentation in its exact Chinese copy even when the v2 language preference is English', async () => {
-    writeShellPresentation('classic');
-    writeShellLanguage('en');
-    apiFetch.mockResolvedValue(response(recommendation));
-
-    await renderModal();
-    expect(host.textContent).toBe(
-      '安装 Whisper' +
-        '检测到的环境' +
-        '系统: macOS arm64' +
-        'GPU: 无 GPU 加速' +
-        '内存: 16GB' +
-        '可用磁盘: 40GB' +
-        'Python: 未检测到' +
-        '模型选择' +
-        'whisper-small' +
-        '推荐' +
-        '2 GB · 内存 4GB · 磁盘 3GB · 推荐 GPU' +
-        'Balanced local model' +
-        'Runs locally' +
-        '自定义模型' +
-        '注意事项' +
-        '· Existing installs stay available' +
-        '服务端口' +
-        '系统已为你扫描到可用端口 18888，留空则使用该值' +
-        '预计耗时 ~8 分钟（取决于网络速度）' +
-        '网络受限 / 内网 / 离线？ ↗ 查看离线安装指南' +
-        '开始安装',
-    );
-    expect(host.querySelector<HTMLButtonElement>('button.console-button-primary')?.textContent).toBe('开始安装');
-    const closeButton = host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]');
-    const primaryButton = host.querySelector<HTMLButtonElement>('button.console-button-primary');
-    const overlay = host.firstElementChild;
-    const panel = overlay?.firstElementChild;
-    expect(closeButton).not.toBeNull();
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(overlay?.getAttribute('role')).toBeNull();
-    expect(panel?.getAttribute('aria-modal')).toBeNull();
-    expect(panel?.getAttribute('aria-labelledby')).toBeNull();
-    expect(host.querySelector('h3')?.id).toBe('');
-    expect(closeButton?.hasAttribute('type')).toBe(false);
-    expect(closeButton?.querySelector('svg')?.hasAttribute('aria-hidden')).toBe(false);
-    expect(primaryButton?.hasAttribute('type')).toBe(false);
   });
 
   it('pins every legacy generated phrase that classic can render', () => {
@@ -367,7 +317,6 @@ describe('InstallPreviewModal shell language boundary', () => {
   });
 
   it('localizes reconfigure, unsupported, loading and read-error states in v2', async () => {
-    writeShellPresentation('v2');
     writeShellLanguage('en');
     let resolvePreview: ((value: ReturnType<typeof response>) => void) | undefined;
     apiFetch.mockReturnValue(new Promise((resolve) => (resolvePreview = resolve)));
@@ -411,7 +360,6 @@ describe('InstallPreviewModal shell language boundary', () => {
   });
 
   it('localizes the model-free audio-capture branch without translating service data', async () => {
-    writeShellPresentation('v2');
     writeShellLanguage('en');
     apiFetch.mockResolvedValue(
       response({

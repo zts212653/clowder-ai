@@ -1,0 +1,4442 @@
+/* Auto-built from tokens/*.css + skins/*.css by scripts/build-theme.mjs — edit modular source files instead */
+
+/* ==========================================================================
+ * Yuki's Nest · Layer 1: Design Foundations, Translucent Masks & Tactile Curves
+ * 职责：只声明语义色、半透明遮罩阶梯与参考 guanmo-ai/ui-moments 的物理按压曲线，零业务选择器。
+ * 同步契约：与 theme.manifest.yaml 的 pdl.tokens.{base,dark} 保持逐项一致（由 build-theme.mjs 校验），
+ * 同时覆盖「自动（跟随系统深色，data-theme 未设）」与「手动深色（data-theme="dark"）」双分支。
+ * ========================================================================== */
+
+:root {
+  --yn-ink: var(--fg-strong);
+  --yn-sub: var(--fg);
+  --yn-muted: var(--fg-muted);
+  --yn-faint: var(--fg-faint);
+  --yn-blue: #0071e3;
+  --yn-amber: color-mix(in oklab, var(--warn) 82%, var(--fg-strong));
+  --yn-amber-dot: var(--warn);
+
+  /* 与任意浅色画布 / 自定义壁纸自然融合的半透明遮罩阶梯（拒绝突兀纯白底） */
+  --yn-mask-subtle: color-mix(in oklab, var(--fg-strong) 2.8%, transparent);
+  --yn-mask-hover: color-mix(in oklab, var(--fg-strong) 4.2%, transparent);
+  --yn-mask-selected: color-mix(in oklab, var(--fg-strong) 7.5%, transparent);
+  --yn-mask-badge: color-mix(in oklab, var(--fg-strong) 7.5%, transparent);
+  --yn-mask-border: color-mix(in oklab, var(--fg-strong) 10%, transparent);
+  --yn-mask-border-strong: color-mix(in oklab, var(--fg-strong) 15%, transparent);
+  --yn-glass-bg: color-mix(in oklab, var(--bg-page) 68%, transparent);
+  --yn-composer-glass: color-mix(in oklab, var(--bg-raised) 75%, transparent);
+  --yn-composer-focus-glass: color-mix(in oklab, var(--bg-raised) 80%, transparent);
+  --yn-composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 3px 14px rgba(0, 0, 0, 0.04);
+
+
+  /* 参考 guanmo-ai/ui-moments 提炼的微交互弹簧曲线与胶囊轻抬阴影 */
+  --yn-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --yn-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --yn-press-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --yn-shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.03);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --yn-blue: #2997ff;
+    --yn-mask-subtle: color-mix(in oklab, var(--fg-strong) 3.8%, transparent);
+    --yn-mask-hover: color-mix(in oklab, var(--fg-strong) 5.5%, transparent);
+    --yn-mask-selected: color-mix(in oklab, var(--fg-strong) 10%, transparent);
+    --yn-mask-badge: color-mix(in oklab, var(--fg-strong) 11%, transparent);
+    --yn-mask-border: color-mix(in oklab, var(--fg-strong) 12%, transparent);
+    --yn-mask-border-strong: color-mix(in oklab, var(--fg-strong) 18%, transparent);
+    --yn-glass-bg: color-mix(in oklab, var(--bg-page) 66%, transparent);
+    --yn-composer-glass: color-mix(in oklab, var(--bg-raised) 84%, transparent);
+    --yn-composer-focus-glass: color-mix(in oklab, var(--bg-raised) 88%, transparent);
+    --yn-composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 3px 14px rgba(0, 0, 0, 0.14);
+    --yn-shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.38), 0 6px 16px rgba(0, 0, 0, 0.24);
+  }
+}
+
+:root[data-theme="dark"] {
+  --yn-blue: #2997ff;
+  --yn-mask-subtle: color-mix(in oklab, var(--fg-strong) 3.8%, transparent);
+  --yn-mask-hover: color-mix(in oklab, var(--fg-strong) 5.5%, transparent);
+  --yn-mask-selected: color-mix(in oklab, var(--fg-strong) 10%, transparent);
+  --yn-mask-badge: color-mix(in oklab, var(--fg-strong) 11%, transparent);
+  --yn-mask-border: color-mix(in oklab, var(--fg-strong) 12%, transparent);
+  --yn-mask-border-strong: color-mix(in oklab, var(--fg-strong) 18%, transparent);
+  --yn-glass-bg: color-mix(in oklab, var(--bg-page) 66%, transparent);
+  --yn-composer-glass: color-mix(in oklab, var(--bg-raised) 84%, transparent);
+  --yn-composer-focus-glass: color-mix(in oklab, var(--bg-raised) 88%, transparent);
+  --yn-composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 3px 14px rgba(0, 0, 0, 0.14);
+  --yn-shadow-pill: 0 1px 2px rgba(0, 0, 0, 0.38), 0 6px 16px rgba(0, 0, 0, 0.24);
+}
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 01: Tactile Button System, Segmented Switches & Form Controls
+ * 目标组件：btn (.btn / .btn-icon / .btn-text) · seg (.seg) · switch (.switch)
+ *          chip (button.chip) · input (.ifield / .input / input[type="file"].input)
+ * 设计参考：guanmo-ai/ui-moments (45ms 灵敏按压 + 弹簧回弹 + 发丝边半透明层级，告别脏灰块堆砌)
+ * ========================================================================== */
+
+/* ── 1. 通用可点击按钮物理触感基座（遵循 prefers-reduced-motion） ── */
+.btn,
+.seg button,
+button.chip,
+.switch {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    background 160ms var(--yn-ease-out),
+    color 160ms var(--yn-ease-out),
+    box-shadow 160ms var(--yn-ease-out),
+    border-color 160ms var(--yn-ease-out),
+    scale 240ms var(--yn-spring),
+    opacity 160ms var(--yn-ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn:not(:disabled, [aria-disabled="true"], .btn-text):active,
+  button.chip:not(:disabled, [aria-disabled="true"]):active {
+    scale: 0.965;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+  .btn.btn-icon:not(:disabled, [aria-disabled="true"]):active {
+    scale: 0.92;
+  }
+  .seg button:not(:disabled):active {
+    scale: 0.97;
+    transition-duration: 45ms;
+  }
+}
+
+/* ── 2. Tier 1 & Tier 2：主操作实心钮 vs 次级半透明胶囊钮（终结平板脏灰块） ── */
+.btn:not(.btn-icon, .btn-text, [aria-pressed], [data-primary], .danger) {
+  background: var(--yn-glass-bg);
+  -webkit-backdrop-filter: saturate(140%) blur(10px);
+  backdrop-filter: saturate(140%) blur(10px);
+  color: var(--yn-ink);
+  font-weight: 520;
+  letter-spacing: -0.01em;
+  box-shadow:
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    0 1px 2px rgba(0, 0, 0, 0.03);
+}
+.btn:not(.btn-icon, .btn-text, [aria-pressed], [data-primary], .danger):hover {
+  background: color-mix(in oklab, var(--fg-strong) 6%, var(--yn-glass-bg));
+  box-shadow:
+    inset 0 0 0 0.5px color-mix(in oklab, var(--fg-strong) 22%, transparent),
+    var(--yn-shadow-pill);
+}
+
+.btn[data-primary]:not(.danger) {
+  font-weight: 580;
+  letter-spacing: -0.01em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.btn[data-primary]:not(.danger):hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 3px 10px rgba(0, 0, 0, 0.16);
+}
+
+/* Tier 6：危险浅底与危险确认实心钮 */
+.btn.danger:not([data-primary], .btn-icon) {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--danger) 28%, transparent);
+}
+.btn.danger:not([data-primary], .btn-icon):hover {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 55%, transparent);
+}
+
+/* ── 3. Tier 4：纯图标幽灵钮（统一圆角触控柔垫，悬停清晰锚定热区） ── */
+.btn-icon {
+  border-radius: var(--r-m, 8px);
+}
+.btn-icon:not([aria-pressed]):is(:hover, :focus-visible) {
+  background: var(--yn-mask-hover);
+  color: var(--yn-ink);
+}
+.btn-icon.danger:not([aria-pressed]):is(:hover, :focus-visible) {
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+.btn-icon[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--yn-blue) 12%, transparent);
+  color: var(--yn-blue);
+}
+
+/* ── 4. Tier 3：分段控制器 (.seg)、筛选胶囊 (button.chip) 与拨杆 (.switch) ── */
+.seg {
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  padding: 2px;
+  border-radius: 9px;
+}
+.seg button {
+  border-radius: 7px;
+  font-weight: 500;
+  color: var(--yn-muted);
+}
+.seg button:hover {
+  color: var(--yn-ink);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--bg-group);
+  color: var(--yn-ink);
+  font-weight: 600;
+  box-shadow:
+    inset 0 0 0 0.5px var(--yn-mask-border),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+button.chip {
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-sub);
+  font-weight: 500;
+}
+button.chip:hover {
+  background: var(--yn-mask-hover);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  color: var(--yn-ink);
+}
+button.chip[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--yn-blue) 11%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-blue) 38%, transparent);
+  color: var(--yn-blue);
+  font-weight: 600;
+}
+
+.switch span {
+  transition: transform 240ms var(--yn-spring), background 160ms var(--yn-ease-out);
+}
+
+/* ── 5. 柔和蓝晕焦点环（替代原版搜索框生硬砖红/粗描边） ── */
+.ifield {
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  transition: background 150ms var(--yn-ease-out), box-shadow 150ms var(--yn-ease-out);
+}
+.ifield:focus-within {
+  outline: none;
+  background: color-mix(in oklab, var(--bg-page) 78%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--yn-blue) 62%, transparent),
+    0 0 0 3px color-mix(in oklab, var(--yn-blue) 15%, transparent);
+}
+
+/* ── 6. 文件上传选择框美化（导入主题等场景） ── */
+input[type="file"].input {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--field-h) + 6px);
+  padding: 4px 12px 4px 5px;
+  border-radius: var(--r-l, 10px);
+  border: 1px solid var(--yn-mask-border-strong);
+  background: color-mix(in oklab, var(--fg-strong) 4%, transparent);
+  color: var(--yn-sub);
+  font-size: var(--fs-s);
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+input[type="file"].input:hover {
+  background: color-mix(in oklab, var(--fg-strong) 6%, transparent);
+  border-color: color-mix(in oklab, var(--fg-strong) 24%, transparent);
+}
+input[type="file"].input:focus,
+input[type="file"].input:focus-visible {
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent, var(--yn-blue)) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent, var(--yn-blue)) 16%, transparent);
+}
+input[type="file"].input::file-selector-button,
+input[type="file"].input::-webkit-file-upload-button {
+  appearance: none;
+  -webkit-appearance: none;
+  height: calc(var(--field-h) - 4px);
+  margin: 0 10px 0 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--r-l, 10px) - 3px);
+  background: color-mix(in oklab, var(--fg-strong) 10%, var(--bg-page));
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.05),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  color: var(--yn-ink);
+  font: 550 var(--fs-s)/1 var(--font-text, inherit);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background var(--dur-fast), box-shadow var(--dur-fast);
+}
+input[type="file"].input:hover::file-selector-button,
+input[type="file"].input:hover::-webkit-file-upload-button {
+  background: color-mix(in oklab, var(--fg-strong) 15%, var(--bg-page));
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 02: Sidebar Navigation & Thread Rows (侧栏分组与会话行)
+ * 目标组件：section-head (.cafe-ghead) · row (.cafe-trow) · badge (.badge.count)
+ * ========================================================================== */
+
+/* 分组标题行：发丝底边区分层级，与底色半透明融合 */
+/* Keep paging beside the list controls; hide the native duplicate only then. */
+.nav:has(.cafe-navbar [data-act="sidebarLoadEarlier"]) > .nav-foot:has([data-act="sidebarLoadEarlier"]) {
+  display: none;
+}
+.nav .gsec > .gsec-h > .cafe-ghead {
+  margin-top: var(--sp-l);
+  margin-bottom: 4px;
+  padding-top: 0;
+}
+.nav .gsec:first-child > .gsec-h > .cafe-ghead {
+  margin-top: var(--sp-xs);
+}
+.nav .cafe-ghead > .cafe-gbtn {
+  height: calc(var(--ctl-s) + 2px);
+  padding: 0 var(--lr-pad);
+  border: 0;
+  border-bottom: 0.5px solid var(--yn-mask-border-strong);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.nav .cafe-ghead[aria-expanded="false"] > .cafe-gbtn {
+  border-bottom-color: var(--yn-mask-border);
+}
+.nav .cafe-ghead:hover > .cafe-gbtn {
+  border-radius: var(--r-s) var(--r-s) 0 0;
+  background: var(--yn-mask-hover);
+}
+.nav .cafe-gbtn .n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+.nav .cafe-glead > .ic {
+  flex-shrink: 0;
+  color: var(--yn-sub);
+}
+.nav .cafe-ghead[aria-expanded="false"] .cafe-gbtn .n,
+.nav .cafe-ghead[aria-expanded="false"] .cafe-glead > .ic {
+  color: var(--yn-muted);
+  font-weight: 500;
+}
+.nav .cafe-gbtn > .c {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.nav .gsec-b > :is(.gsec-rows, .gsec-peek) {
+  margin-left: 10px;
+  padding-left: 0;
+  border-left: 0;
+}
+
+/* 会话行：半透明遮罩悬停/选中态 + Apple 极简字重对比 */
+.nav .cafe-trow {
+  border-radius: 10px;
+  transition: background var(--dur-fast), box-shadow var(--dur-fast);
+}
+.nav .cafe-trow:not(.selected):hover {
+  background: var(--yn-mask-hover);
+}
+.nav .cafe-trow.selected {
+  background: var(--yn-mask-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+}
+.nav .cafe-trow:not(.selected) .lr-title {
+  font-weight: 450;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+.nav .cafe-trow.selected .lr-title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+.nav .cafe-trow .badge.count {
+  background: var(--yn-mask-badge);
+  color: var(--yn-sub);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+/* 会话行副行：执行猫猫 · 参与猫猫 · 等你决定 ›（零胶囊框、零小圆头像堆砌） */
+.nav .cafe-trow .yn-lr-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 0;
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+  color: var(--yn-muted);
+}
+.nav .cafe-trow .yn-sub-dot {
+  margin: 0 5px;
+  color: var(--yn-faint);
+}
+.nav .cafe-trow .yn-run-phrase {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.nav .cafe-trow .yn-run-phrase > .dot {
+  width: 5.5px;
+  height: 5.5px;
+  margin: 0;
+}
+.nav .cafe-trow .yn-run-phrase > .dot[data-tone="run"] {
+  background: var(--yn-blue);
+}
+.nav .cafe-trow .yn-run-phrase > .dot[data-tone="warn"] {
+  background: var(--yn-amber-dot);
+}
+.nav .cafe-trow .yn-run-names {
+  font-weight: 600;
+  color: var(--yn-ink);
+}
+.nav .cafe-trow .yn-run-verb {
+  font-weight: 500;
+  color: var(--yn-blue);
+}
+.nav .cafe-trow .yn-stall-verb {
+  font-weight: 500;
+  color: var(--yn-amber);
+}
+.nav .cafe-trow .yn-idle-names {
+  color: var(--yn-muted);
+  font-weight: 400;
+}
+
+/* 侧栏「● 等你决定 ›」行内直达链接 */
+.cafe-trow .cafe-err:has(.dot[data-tone="warn"]),
+.yn-trow-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--yn-amber);
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity var(--dur-fast);
+}
+.cafe-trow .cafe-err:has(.dot[data-tone="warn"]) > .dot,
+.yn-trow-pending > .dot {
+  width: 5.5px;
+  height: 5.5px;
+  margin-inline-end: 0;
+  background: var(--yn-amber-dot);
+}
+.cafe-trow .cafe-err:has(.dot[data-tone="warn"]):hover,
+.yn-trow-pending:hover {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.yn-trow-pending-arrow {
+  opacity: 0.7;
+  font-size: 11px;
+  margin-left: 1px;
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 03: Message Stream & Live Status (对话消息与执行状态行)
+ * 目标组件：msg (.cafe-m / .msg-meta) · ticks (.cafe-tick.wait)
+ * ========================================================================== */
+
+/* 右侧消息导航刻度条 (.cafe-tick.wait)：克制的琥珀色刻度点 */
+.cafe-tick.wait {
+  --tick-w: calc(3 * var(--unit));
+}
+.cafe-tick.wait::before {
+  height: min(3.5px, 100%);
+  background: var(--yn-amber-dot);
+  filter: none;
+  opacity: 1;
+}
+
+/* 对话流内执行中状态行 (.msg-meta)：6px 系统蓝呼吸圆点 + 深墨色当前动作 + 同排累计工具数 */
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta,
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg:not(:has(> .msg-meta)) > .vw-meta {
+  margin-top: var(--sp-xs);
+  padding: 2px 0;
+  background: none;
+  border-radius: 0;
+  color: var(--yn-ink);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta > .msg-meta-start::before,
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg:not(:has(> .msg-meta)) > .vw-meta::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 7px;
+  border-radius: 50%;
+  vertical-align: middle;
+  flex-shrink: 0;
+  background: var(--yn-blue);
+  animation: mo-row var(--loop) ease-in-out infinite backwards;
+}
+
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta > .msg-meta-start,
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta > .msg-meta-start :is(.meta-btn, .roll) {
+  color: var(--yn-ink);
+  font-weight: 500;
+}
+
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta > .msg-meta-start > .meta-btn:empty::after {
+  content: "正在回复…";
+  color: var(--yn-ink);
+  font-weight: 500;
+}
+:root[lang="en"] :is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta > .msg-meta-start > .meta-btn:empty::after {
+  content: "Replying…";
+}
+
+/* 执行中状态行内的 .roll：禁止 2 秒后滚走隐藏，让「当前动作」与「累计次数」同排并列常驻 */
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta .roll {
+  display: inline-flex;
+  align-items: center;
+  height: auto;
+  max-width: min(68ch, 100%);
+  vertical-align: middle;
+}
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta .roll-in {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  animation: none !important;
+}
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta .roll-a {
+  height: auto;
+  color: var(--yn-ink);
+  font-weight: 500;
+  animation: none !important;
+}
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta .roll-a > .ic {
+  display: none;
+}
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta .roll-b {
+  height: auto;
+  flex-shrink: 0;
+  color: var(--yn-muted);
+  font-weight: 400;
+}
+:is(
+  .cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn].run),
+  .cafe-m[data-run],
+  .cafe-m[data-mid="typing"]
+) > .cafe-m-in > .msg > .msg-meta .roll-b::before {
+  content: " · ";
+  color: var(--yn-faint);
+}
+
+/* 久未动静 / 疑似卡住：呼吸点切为琥珀色 */
+.cafe-m:has(> .cafe-m-in > .msg > .author-row .avatar[data-turn]:is([data-status="alive_but_silent"], [data-status="suspected_stall"])) > .cafe-m-in > .msg > .msg-meta > .msg-meta-start::before {
+  background: var(--yn-amber-dot);
+  animation-name: mo-row-stall;
+}
+
+:root[data-motion="reduce"] .msg-meta-start::before {
+  animation: none;
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 04: Content Fold & Masked Hit-Zone (对话内容折叠块)
+ * 目标组件：fold.box ([data-fold]) · fold (.fold-tg)
+ * ========================================================================== */
+
+[data-fold="middle"][data-foldable="1"][data-open="false"]::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: calc(-1 * var(--sp-xs, 4px));
+  top: calc(var(--fh) - var(--flh, 26px));
+  height: calc(var(--flh, 26px) * 2 + var(--fgap, 4px));
+  border-radius: var(--r-m, 8px);
+  cursor: pointer;
+  z-index: 2;
+}
+@container style(--g-back: 1) {
+  [data-fold="middle"][data-foldable="1"][data-open="false"]::before {
+    right: calc(-1 * var(--sp-xl, 24px) - var(--sp-s, 8px));
+  }
+}
+[data-fold="bottom"][data-foldable="1"][data-open="false"]::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  bottom: 0;
+  height: calc(var(--ic-m, 18px) + var(--sp-hair, 2px) + 1.35lh);
+  border-radius: var(--r-m, 8px);
+  cursor: pointer;
+  z-index: 2;
+}
+[data-fold][data-foldable="1"] > .fold-tg {
+  z-index: 3;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+[data-fold][data-foldable="1"][data-open="false"]:hover > .fold-tg {
+  color: var(--yn-ink);
+  background: var(--yn-mask-subtle);
+}
+[data-fold][data-foldable="1"][data-open="false"] > .fold-tg:hover {
+  background: var(--yn-mask-hover);
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 05: Composer Pending-Decision Bar (输入框上沿待决定浮条)
+ * 目标组件：notice / composer-top (.yn-pending-bar)
+ * ========================================================================== */
+
+.yn-pending-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 var(--sp-m) calc(var(--sp-s) + 6px);
+  pointer-events: auto;
+  z-index: var(--z-sticky);
+}
+.composer-wrap {
+  anchor-scope: --yn-pending-bar, --yn-composer;
+}
+.composer-wrap .yn-pending-bar {
+  anchor-name: --yn-pending-bar;
+}
+/* The native lanes float above the complete pending bar, including wrapped
+ * return buttons. Hidden native controls never reserve input-surface space. */
+.composer-wrap:has(.yn-pending-bar) .composer > .lanes {
+  position: fixed;
+  position-anchor: --yn-pending-bar;
+  top: auto;
+  left: calc(anchor(--yn-composer left) + var(--sp-m));
+  right: calc(anchor(--yn-composer right) + var(--sp-m));
+  bottom: calc(anchor(--yn-pending-bar top) + var(--sp-xs));
+  margin: 0;
+  padding: 0;
+}
+.composer-wrap:has(.yn-pending-bar) .composer > .lanes > .lane[data-attach="straddle"] {
+  translate: none;
+}
+.composer-wrap .composer {
+  anchor-name: --yn-composer;
+  isolation: isolate;
+  z-index: var(--z-sticky);
+  background: none;
+  border: 0.5px solid var(--yn-mask-border-strong);
+  box-shadow: var(--yn-composer-shadow);
+}
+.composer-wrap .composer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  background: var(--bg-raised);
+}
+.app.bg-shell .composer-wrap .composer::before {
+  background: var(--yn-composer-glass);
+  backdrop-filter: saturate(165%) blur(22px);
+  -webkit-backdrop-filter: saturate(165%) blur(22px);
+}
+.composer-wrap .composer:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--focus) 52%, transparent),
+    0 0 0 3px color-mix(in oklab, var(--focus) 14%, transparent), var(--yn-composer-shadow);
+}
+.app.bg-shell .composer-wrap .composer:focus-within::before {
+  background: var(--yn-composer-focus-glass);
+}
+.composer-wrap .composer:has(> .lanes) > :nth-child(1 of :not(.lanes)) textarea {
+  padding-top: var(--sp-m);
+}
+.composer-wrap:not(:has(.yn-pending-bar)) .composer:has(.lane[data-attach="straddle"] .rstack, .lane[data-attach="straddle"] .qchip) > :nth-child(1 of :not(.lanes)) textarea {
+  padding-top: calc(var(--sp-m) + var(--sp-xs));
+}
+.composer-wrap .composer:has(> .vw-box) {
+  padding-top: var(--sp-s);
+}
+/* Older anchor engines keep the native lanes above the input and place the
+ * pending bar below it. Both remain usable without a reserved empty row. */
+@supports not ((anchor-name: --a) and (anchor-scope: --a) and (bottom: anchor(top))) {
+  .composer-wrap:has(.yn-pending-bar) > [data-view="chat.composer"] {
+    display: flex;
+    flex-direction: column;
+  }
+  .composer-wrap .yn-pending-bar {
+    order: 1;
+    margin-top: var(--sp-s);
+  }
+  .composer-wrap:has(.yn-pending-bar) .composer > .lanes {
+    position: absolute;
+    left: var(--sp-m);
+    right: var(--sp-m);
+    bottom: calc(100% + var(--sp-xs));
+  }
+}
+.yn-pending-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--ctl-s);
+  min-width: 0;
+  max-width: min(100%, 660px);
+  padding: 4px 6px 4px 13px;
+  border-radius: var(--r-full);
+  background: var(--yn-glass-bg);
+  backdrop-filter: saturate(160%) blur(18px);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.05),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  font-size: var(--fs-s);
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+.yn-pending-pill > .dot[data-tone="warn"] {
+  width: 6px;
+  height: 6px;
+  background: var(--yn-amber-dot);
+}
+.yn-pending-summary {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--yn-sub);
+}
+.yn-pending-summary b {
+  color: var(--yn-ink);
+  font-weight: 600;
+}
+.yn-stale-tag {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+}
+.yn-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+  background: var(--yn-mask-badge);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--yn-sub);
+}
+.yn-step-btn {
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 0 3px;
+  cursor: pointer;
+  border-radius: var(--r-xs);
+}
+.yn-step-btn:hover {
+  color: var(--yn-ink);
+}
+.yn-decide-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: color-mix(in oklab, var(--fg-strong) 12%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  color: var(--yn-ink);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background var(--dur-fast);
+}
+.yn-decide-btn:hover {
+  background: color-mix(in oklab, var(--fg-strong) 18%, transparent);
+}
+.yn-back-latest {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--ctl-s);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--yn-glass-bg);
+  backdrop-filter: saturate(160%) blur(18px);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  box-shadow:
+    0 4px 18px rgba(0, 0, 0, 0.05),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  font-size: var(--fs-xs);
+  color: var(--yn-ink);
+  cursor: pointer;
+}
+.yn-back-latest:hover {
+  background: var(--yn-mask-hover);
+}
+
+/* 0.4.3 — selection actions stay at the native text-selection spot.
+ * Scope the stable CSS name to this toolbar; other chat popups keep their
+ * native dynamic names. Geometry, scrolling and lifetime remain native. */
+/* The native selection spot supplies the rectangle and lifecycle. Give it a
+ * stable CSS name so positioning does not depend on typed attr() resolution. */
+body:has(.pop-host[data-pop="chat.pop"] [data-act="cafeSel"][data-v="ctx"]) .anchor-spot[data-spot="selection"][data-aname] {
+  anchor-name: --yn-selection;
+}
+.pop-host[data-pop="chat.pop"]:has([data-act="cafeSel"][data-v="ctx"]) .pop {
+  position-anchor: --yn-selection;
+  /* Keep natural toolbar height so the native flip can escape a short top area. */
+  max-height: calc(100vh - 2 * var(--sp-s));
+}
+
+/* ==========================================================================
+ * Yuki's Nest · 浏览文件夹浮层三段常驻与防误触交互样式（合入 skins/05-composer.css）
+ * 仅作用于 [data-view="ynBrowsePop"]，不影响其他 chat.pop 浮层与全局文件树。
+ *
+ * 提醒：若后续 T6 退役 02-pending-decisions.js 清理 05-composer.css 顶部的 .yn-pending-* 段，
+ * 请与 0.4.3 选区锚点规则一并保留本段，或独立存为 skins/09-folder-picker.css。
+ * ========================================================================== */
+
+/* ── 1. 三段式容器：顶栏（标题 + 路径框）与底栏（选择文件夹）常驻，仅中间目录树滚动 ── */
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .pop {
+  max-height: min(calc(13 * var(--row-h-1)), calc(100dvh - 2 * var(--sp-l)));
+}
+
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .pop > .float-body {
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+  gap: var(--sp-xs);
+}
+
+/* 路径自动补全候选：即使浮层朝上弹出（.pop.up），补全也保持紧贴输入框正向排列并限高滚动 */
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .pop.up .pop-list {
+  flex-direction: column;
+}
+
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .pop-list {
+  max-height: calc(4.5 * var(--row-h-sm));
+  overflow-y: auto;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+  padding-bottom: var(--sp-hair);
+}
+
+/* 中间目录树滚动盒：目录少时自适应内容高度不留空，目录多时内部平滑滚动并保留原生边缘渐隐 */
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .vw-scrollbox.scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 2px 0;
+}
+
+/* 底部常驻确认条：轻发丝顶边分隔，托起右侧 Tier 1 主按钮 */
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .pop > .float-body > .toolbar:last-child {
+  padding-top: var(--sp-xs);
+  border-top: 0.5px solid var(--yn-mask-border);
+}
+
+/* ── 2. 文件夹标题直选触感 & 左侧展开箭头 24×24px 防误触独立热区 ── */
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .lr[data-layout="tree"] > .lr-head {
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: var(--r-m, 8px);
+  transition:
+    background 140ms var(--yn-ease-out),
+    scale 200ms var(--yn-spring);
+}
+
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .lr[data-layout="tree"] > .lr-head:hover:not(:has(> button.tw:hover, .lr-acts:hover)) {
+  background: var(--yn-mask-hover);
+}
+
+/* 展开三角从默认 14×14px 扩为 24×24px 独立触控柔垫：悬停箭头时明确区分「仅展开子级」与「点标题确认路径」 */
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .lr[data-layout="tree"] > .lr-head > button.tw {
+  width: 24px;
+  height: 24px;
+  margin-inline: -4px 2px;
+  border-radius: 6px;
+  color: var(--yn-sub);
+  transition:
+    transform var(--dur-fast),
+    background 140ms var(--yn-ease-out),
+    color 140ms var(--yn-ease-out),
+    scale 180ms var(--yn-spring);
+}
+
+.pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .lr[data-layout="tree"] > .lr-head > button.tw:is(:hover, :focus-visible) {
+  background: var(--yn-mask-selected);
+  color: var(--yn-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .lr[data-layout="tree"] > .lr-head:active:not(:has(> button.tw:active, .lr-acts:active)) {
+    scale: 0.99;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+  .pop-host[data-pop="chat.pop"] [data-view="ynBrowsePop"] .lr[data-layout="tree"] > .lr-head > button.tw:active {
+    scale: 0.9;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 06 (0.4.0): Native Multi-Tab Workbench, Scope Menus & Hot-Plug
+ * 规范基准：designs/session-tools/COORDINATION.md + designs/session-tools/structure-v2.md
+ * 交付定位：可直接替换 themes/yukis-nest/skins/06-workbench.css（或追加为 08 层，幂等生效）
+ * 硬约束校验：
+ *   - 零 emoji，全部图标走宿主 library/icons.js 单色线性 SVG
+ *   - 仅引用宿主原生变量与 tokens/tokens.css 已注册的 18 个 --yn-* 变量（零未登记 token）
+ *   - 零网络/存储副作用，纯表现层规则覆盖 S1–S6 六态与 1440px / 1024px / 窄屏抽屉
+ * ========================================================================== */
+
+/* ── 1. 右缘彻底清零 + 右侧工作台画布底面（Flush Companion Sheet） ─────────── */
+.rt-stripe {
+  display: none !important;
+}
+
+/* Keep the native rescue entry wherever the chat header offers no replacement. */
+body:has([data-cells="chat.header.bar"]:not(.layer-covered, .layer-covered *) [data-act="wsReopen"]) .rt-handle {
+  display: none !important;
+}
+
+aside.panel.ws {
+  container: ws-panel / inline-size;
+  background: color-mix(in oklab, var(--bg-page) 97%, var(--fg-strong));
+  box-shadow: inset 0.5px 0 0 var(--yn-mask-border);
+}
+
+.app.bg-shell aside.panel.ws {
+  --glass-panel: color-mix(in oklab, var(--bg-page) 75%, transparent);
+  --glass-surface: var(--glass-panel);
+  background: var(--glass-panel);
+  -webkit-backdrop-filter: saturate(148%) blur(22px);
+  backdrop-filter: saturate(148%) blur(22px);
+  box-shadow: inset 0.5px 0 0 var(--yn-mask-border);
+}
+
+.split.wide > aside.panel.ws,
+.app.bg-shell .split.wide > aside.panel.ws {
+  box-shadow: none;
+}
+
+/* S6 窄屏抽屉态（宿主 < 960px 切换为 fixed 右侧覆盖层）：补足抽屉边缘层次与背景遮蔽度 */
+@media (max-width: 960px) {
+  aside.panel.ws,
+  .app.bg-shell aside.panel.ws {
+    --glass-panel: color-mix(in oklab, var(--bg-page) 90%, transparent);
+    background: var(--glass-panel);
+    -webkit-backdrop-filter: saturate(160%) blur(26px);
+    backdrop-filter: saturate(160%) blur(26px);
+    box-shadow:
+      inset 0.5px 0 0 var(--yn-mask-border-strong),
+      var(--shadow-raised);
+  }
+}
+
+/* ==========================================================================
+ * Yuki's Nest · 0.4.0 多页签样式基底与 0.4.1 图钉入口
+ * 规范基准：designs/session-tools/COORDINATION.md 第 4 节（1、2）与第 10 节「试用反馈四」（第 11–17 条）
+ * 核心架构与设计裁决：
+ *   1. 严格基于宿主 library/tabs.js 原生 DOM（rtChip / homeChip / .ws-tabs / .ws-strip / .ws-more / .ws-pop），不手写仿制页签；
+ *   2. 0.4.1 恢复原生固定标记与「全部标签」行内图钉；当前固定项显示原生按下图钉，未固定时在菜单里两步固定；
+ *   3. 有工具就保留 .ws-more（「全部标签」下拉），单工具同样能固定或取消；22×27px 触发钮也保障 1024px（317px 窄栏）8+ 页签两步可达；
+ *   4. 项目工具与动态文件统一使用主顶栏页签；40px 单层顶栏保留发丝底边。
+ * 接入方式：
+ *   - 合入 skins/06-workbench.css 第 2–3 节（完全复用已登记的 18 个 --yn-* 变量与宿主原生变量，零新增变量、零 emoji、零 url()/@import）。
+ * ========================================================================== */
+
+/* ── 1. 工作台主顶栏（固定 40px 单层；底部分隔线直接内容区） ── */
+aside.panel.ws > .panel-head.ws-head.yn-head,
+aside.panel.ws > .ws-head {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 8px;
+  gap: 4px;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+  background: color-mix(in oklab, var(--bg-page) 28%, transparent);
+  flex-shrink: 0;
+}
+
+/* 0 页签空态：左侧纯静态「工作台」标题（非按钮、无箭头、无下划线） */
+.yn-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 27px;
+  padding: 0 4px;
+  color: var(--yn-ink);
+  font: 600 13px/1 var(--font-text, inherit);
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* ── 2. 原生多页签条（.ws-tabs > 固定首页标签 + .ws-strip.scroll-x + .ws-more） ── */
+aside.panel.ws .ws-head .ws-tabs {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+aside.panel.ws .ws-head .ws-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  scrollbar-width: none;
+}
+
+aside.panel.ws .ws-head .ws-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* 保持引擎原生「切换选中页签自动滚入视野」契约 */
+aside.panel.ws .ws-head .ws-strip > .ws-chip[aria-selected="true"] {
+  scroll-initial-target: nearest;
+}
+
+/* 页签本体（首页标签与各工具 rtChip 共享 27px 等高圆角几何，中线 cy=20） */
+aside.panel.ws .ws-head .ws-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  min-height: 27px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--yn-muted);
+  box-shadow: none;
+  flex-shrink: 0;
+  max-width: 132px;
+  transition:
+    background 140ms var(--yn-ease-out),
+    color 140ms var(--yn-ease-out),
+    box-shadow 140ms var(--yn-ease-out);
+}
+
+aside.panel.ws .ws-head .ws-chip:hover:not([aria-selected="true"]) {
+  background: var(--yn-mask-hover);
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .ws-head .ws-chip[aria-selected="true"] {
+  background: var(--yn-mask-selected);
+  color: var(--yn-ink);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+}
+
+/* 最左固定「工作台首页」图标页签（无 data-okey）：27×27px 正方热区，不随横向滚动移走 */
+aside.panel.ws .ws-head .ws-strip > .ws-chip:not([data-okey]) {
+  width: 27px;
+  max-width: 27px;
+  justify-content: center;
+}
+
+aside.panel.ws .ws-head .ws-strip > .ws-chip:not([data-okey]) > .ws-chip-t {
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 7px;
+}
+
+aside.panel.ws .ws-head .ws-strip > .ws-chip:not([data-okey]) > .ws-chip-t > .ic {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+
+/* 工具与动态文件页签内部切换钮（.ws-chip-t）与标题文本（.ws-chip-l） */
+aside.panel.ws .ws-head .ws-chip[data-okey] > .ws-chip-t {
+  height: 27px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: 480 12.5px/1 var(--font-text, inherit);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+}
+
+aside.panel.ws .ws-head .ws-chip[data-okey][aria-selected="true"] > .ws-chip-t {
+  padding-right: 2px;
+  font-weight: 600;
+  border-radius: 7px 0 0 7px;
+}
+
+aside.panel.ws .ws-head .ws-chip-l {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+aside.panel.ws .ws-head .ws-chip.preview .ws-chip-l {
+  font-style: italic;
+}
+
+/* 当前页签上的原生单页关闭按钮（[data-op="close"]）：精致收敛为 18×18px，消除厚重框感 */
+aside.panel.ws .ws-head .ws-chip button[data-act="tab"][data-op="close"] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0 4px 0 1px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+aside.panel.ws .ws-head .ws-chip button[data-act="tab"][data-op="close"] > .ic {
+  width: 11px;
+  height: 11px;
+}
+
+aside.panel.ws .ws-head .ws-chip button[data-act="tab"][data-op="close"]:hover {
+  background: var(--yn-mask-hover);
+  box-shadow: none;
+  color: var(--yn-ink);
+  opacity: 1;
+}
+
+/* Native DOM: home is the first chip inside .ws-strip. Keep it and the
+ * active chip visible without relying on scroll-initial-target support. */
+aside.panel.ws .ws-head .ws-strip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+/* Four or more tools: stop after home at a whole background tab. Keep the
+ * common one-to-three-tab layout unchanged: extra scroll space there would
+ * let a sticky pinned tab cover the neighbouring tab's click target. */
+aside.panel.ws .ws-head .ws-strip:has(> .ws-chip:nth-child(5)) {
+  scroll-snap-type: x mandatory;
+  scroll-padding-left: 29px;
+}
+aside.panel.ws .ws-head .ws-strip:has(> .ws-chip:nth-child(5)) > .ws-chip[data-okey]:not([aria-selected="true"]) {
+  scroll-snap-align: start;
+}
+aside.panel.ws .ws-head .ws-strip:has(> .ws-chip:nth-child(5))::after {
+  /* End space lets the last snap point align instead of clamping mid-label.
+   * The selected tab stays native/sticky and is not a moving snap target. */
+  content: "";
+  flex: 0 0 calc(100% - 29px);
+}
+aside.panel.ws .ws-head .ws-strip > .ws-chip:not([data-okey]) {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  flex: 0 0 27px;
+  background: var(--bg-page);
+}
+aside.panel.ws .ws-head .ws-strip > .ws-chip[data-okey][aria-selected="true"] {
+  position: sticky;
+  left: 29px;
+  right: 0;
+  z-index: 3;
+  background: var(--bg-page);
+}
+aside.panel.ws .ws-head .ws-chip[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--yn-mask-selected);
+  pointer-events: none;
+}
+aside.panel.ws .ws-head .ws-chip > * { position: relative; }
+
+/* ── 3. 0.4.1 原生固定状态可见，操作沿用宿主 tab/pin（不添加标记或行为） ── */
+/* 原生 rtChip 仅给后台固定项画这枚前导图标；当前固定项由下方原生按下按钮表示。 */
+aside.panel.ws .ws-chip[data-okey] > .ws-chip-t > .ic {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  color: var(--yn-muted);
+}
+
+aside.panel.ws .ws-chip button[data-act="tab"][data-op="pin"]:not([aria-pressed="true"]) {
+  display: none;
+}
+
+aside.panel.ws .ws-chip button[data-act="tab"][data-op="pin"][aria-pressed="true"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0 0 0 1px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--yn-mask-selected);
+  box-shadow: none;
+  color: var(--yn-blue);
+  flex-shrink: 0;
+}
+
+aside.panel.ws .ws-chip button[data-act="tab"][data-op="pin"][aria-pressed="true"] > .ic {
+  width: 11px;
+  height: 11px;
+}
+
+aside.panel.ws .ws-chip button[data-act="tab"][data-op="pin"][aria-pressed="true"]:hover {
+  background: var(--yn-mask-hover);
+}
+
+/* ── 4. 「全部标签」下拉触发钮（.ws-more）与弹出层（.ws-pop.ws-pop-sm）安静化 ── */
+/* 即使只有一个工具页签也保留原生菜单，固定/取消始终两步可达。空态不渲染 ws-tabs。 */
+
+aside.panel.ws .ws-head .ws-more {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+aside.panel.ws .ws-head .ws-more > .btn-icon {
+  width: 22px;
+  height: 27px;
+  min-width: 22px;
+  padding: 0;
+  margin: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+}
+
+aside.panel.ws .ws-head .ws-more > .btn-icon > .ic {
+  width: 12px;
+  height: 12px;
+}
+
+aside.panel.ws .ws-head .ws-more > .btn-icon:hover {
+  background: var(--yn-mask-hover);
+  box-shadow: none;
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .ws-head .ws-more > .btn-icon[aria-expanded="true"] {
+  background: var(--yn-mask-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-ink);
+}
+
+/* 全部标签弹出菜单（POPUPS['ws.pop']）：与 .menu 同调半透明毛玻璃与紧凑行高 */
+.ws-pop.ws-pop-sm {
+  min-width: 196px;
+  width: min(240px, calc(100vw - 24px));
+  padding: 5px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 86%, transparent);
+  -webkit-backdrop-filter: saturate(165%) blur(24px);
+  backdrop-filter: saturate(165%) blur(24px);
+  box-shadow:
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--shadow-float);
+}
+
+.ws-pop.ws-pop-sm .lr.ws-res > .lr-head {
+  min-height: 31px;
+  padding: 0 6px 0 8px;
+  border-radius: 7px;
+}
+
+.ws-pop.ws-pop-sm .lr.ws-res:hover > .lr-head {
+  background: var(--yn-mask-hover);
+}
+
+.ws-pop.ws-pop-sm .lr.ws-res button[data-act="tab"][data-op="close"],
+.ws-pop.ws-pop-sm .lr.ws-res button[data-act="tab"][data-op="pin"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+}
+
+.ws-pop.ws-pop-sm .lr.ws-res button[data-act="tab"][data-op="close"]:hover,
+.ws-pop.ws-pop-sm .lr.ws-res button[data-act="tab"][data-op="pin"]:hover {
+  background: var(--yn-mask-hover);
+  color: var(--yn-ink);
+}
+
+.ws-pop.ws-pop-sm .lr.ws-res button[data-act="tab"][data-op="pin"][aria-pressed="true"] {
+  background: var(--yn-mask-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  color: var(--yn-blue);
+}
+
+/* ── 5. 右侧固定动作组（[+] [展开] [关闭] 三枚 27×27px 同款图标按钮） ───────── */
+aside.panel.ws .ws-head .ws-headacts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+aside.panel.ws .ws-head > .yn-back,
+aside.panel.ws .ws-head .ws-headacts > .btn-icon,
+aside.panel.ws .ws-head .ws-headacts > .btn-icon:first-child {
+  width: 27px;
+  height: 27px;
+  margin: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+}
+
+aside.panel.ws .ws-head > .yn-back { flex-shrink: 0; }
+aside.panel.ws .ws-head > .yn-back:not(:disabled):hover {
+  background: var(--yn-mask-hover);
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .ws-head .ws-headacts > .btn-icon:hover,
+aside.panel.ws .ws-head .ws-headacts > .btn-icon:first-child:hover {
+  background: var(--yn-mask-hover);
+  box-shadow: none;
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .ws-head .ws-headacts > .btn-icon.yn-plus[aria-expanded="true"] {
+  background: var(--yn-mask-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  aside.panel.ws .ws-head .ws-headacts > .btn-icon.yn-plus:active {
+    scale: 0.95;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+}
+
+/* 窄屏抽屉（<= 960px）仅隐藏展开钮，保留「+」与「关闭」 */
+@media (max-width: 960px) {
+  aside.panel.ws .ws-head .ws-headacts > .btn-icon[data-act="toggle"],
+  aside.panel.ws .ws-head .ws-headacts > .btn-icon[aria-label*="铺"],
+  aside.panel.ws .ws-head .ws-headacts > .btn-icon[aria-label*="展"] {
+    display: none;
+  }
+  aside.panel.ws .ws-head .ws-headacts > .btn-icon.yn-plus {
+    display: inline-flex;
+  }
+}
+
+/* ── 7. 窄工作台容器自适应（1024px 视口下第三栏约 317px） ─────────────────── */
+@container ws-panel (max-width: 380px) {
+  aside.panel.ws > .panel-head.ws-head.yn-head,
+  aside.panel.ws > .ws-head {
+    padding: 0 6px;
+    gap: 2px;
+  }
+  aside.panel.ws .ws-head .ws-chip {
+    max-width: 112px;
+  }
+  aside.panel.ws .ws-head .ws-chip[data-okey] > .ws-chip-t {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  aside.panel.ws .ws-head .ws-chip[data-okey][aria-selected="true"] > .ws-chip-t {
+    padding-right: 1px;
+  }
+  aside.panel.ws .ws-head .ws-chip-l {
+    max-width: 72px;
+  }
+}
+
+/* ── 4. 内容区彻底去框（De-Boxed Single Content Surface） ─────────────────── */
+aside.panel.ws .panel-body {
+  padding: 10px 14px 32px;
+  gap: 10px;
+}
+
+/* 顶栏选择器已标明当前视图名称，消除内容区首行重复大标题 */
+aside.panel.ws:not(.wide) .panel-body > .page-head:first-child,
+aside.panel.ws:not(.wide) .panel-body > .ws-h:first-child {
+  display: none;
+}
+
+/* 剥除列表与文件树外层厚白卡片（.group），保留关系图 (.g-wrap) 与柱状图 (.bars) 自身画布 */
+aside.panel.ws .panel-body .group:not(.g-wrap):not(.bars) {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 键值块改用极轻半透明衬底与发丝边，告别厚重实心块 */
+aside.panel.ws .panel-body .kvg-group,
+aside.panel.ws .panel-body .kv > div {
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  border-radius: 9px;
+}
+
+/* 筛选条（如任务：全部 5 | 进行中 2 | ...）：胶囊堆改造成单行发丝下划线标签栏 */
+aside.panel.ws .panel-body :has(> .ctabs) {
+  padding-bottom: 0;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+  align-items: center;
+  min-height: 32px;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+aside.panel.ws .panel-body .ctabs {
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 0;
+}
+
+aside.panel.ws .panel-body .ctabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* The filter strip now owns remaining width; the native empty grow spacer must not share it. */
+aside.panel.ws .panel-body :has(> .ctabs) > .grow:empty {
+  display: none;
+}
+
+aside.panel.ws .panel-body .ctabs > button.chip {
+  position: relative;
+  height: 31px;
+  padding: 0 1px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@container ws-panel (max-width: 380px) {
+  aside.panel.ws .panel-body .ctabs { gap: 8px; }
+  aside.panel.ws .panel-body .ctabs > button.chip { font-size: 12px; }
+}
+
+aside.panel.ws .panel-body .ctabs > button.chip:hover {
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .panel-body .ctabs > button.chip[aria-pressed="true"],
+aside.panel.ws .panel-body .ctabs > button.chip[aria-selected="true"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-ink);
+  font-weight: 620;
+}
+
+aside.panel.ws .panel-body .ctabs > button.chip:is([aria-pressed="true"], [aria-selected="true"])::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--yn-ink);
+}
+
+/* 列表行：用 0.5px 发丝分隔线取代套框；收敛侧栏字号提高信息扫描密度 */
+aside.panel.ws .panel-body .lr-list > .lr:not([data-layout="tree"]):not(.ws-tool) {
+  border-radius: 0;
+}
+
+aside.panel.ws .panel-body .lr-list > .lr:not([data-layout="tree"]):not(.ws-tool) + .lr:not([data-layout="tree"]):not(.ws-tool) {
+  border-top: 0.5px solid var(--yn-mask-border);
+}
+
+aside.panel.ws .panel-body .lr:not(.ws-tool) > .lr-head {
+  padding-inline: 6px;
+  border-radius: 7px;
+  transition: background 140ms var(--yn-ease-out);
+}
+
+aside.panel.ws .panel-body .lr:not([data-layout="tree"]):not(.ws-tool) > .lr-head {
+  min-height: 40px;
+}
+
+aside.panel.ws .panel-body .lr.click:not(.ws-tool):hover,
+aside.panel.ws .panel-body .lr:not(.ws-tool)[data-open="true"] {
+  background: transparent;
+}
+
+aside.panel.ws .panel-body .lr.click:not(.ws-tool):hover > .lr-head,
+aside.panel.ws .panel-body .lr:not(.ws-tool)[data-open="true"] > .lr-head {
+  background: var(--yn-mask-hover);
+}
+
+aside.panel.ws .panel-body .lr-title {
+  font-size: var(--fs-m);
+  font-weight: 480;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .panel-body .lr.done .lr-title {
+  color: var(--yn-muted);
+}
+
+/* 文件树行（data-layout="tree"）：零网格横线，紧凑缩进与轻柔圆角悬停 */
+aside.panel.ws .panel-body .lr[data-layout="tree"] > .lr-head {
+  min-height: 30px;
+  padding-inline: 6px 8px;
+  padding-left: calc(6px + var(--row-indent, 0px));
+  border-radius: 6px;
+}
+
+aside.panel.ws .panel-body .lr[data-layout="tree"] .lr-title {
+  font-size: 12.5px;
+  font-weight: 460;
+}
+
+/* 工作台内搜索框、分段器与嵌入预览框（预览/终端）：与画布同调的半透明发丝边 */
+aside.panel.ws .panel-body .search .input,
+aside.panel.ws .panel-body .ifield {
+  height: 30px;
+  min-height: 30px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+}
+
+aside.panel.ws .panel-body .seg {
+  height: 30px;
+  align-items: center;
+  border-radius: 8px;
+}
+
+aside.panel.ws .panel-body .seg button {
+  height: 26px;
+  padding-inline: 8px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+aside.panel.ws .panel-body .seg button[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 88%, transparent);
+}
+
+aside.panel.ws .panel-body .frame {
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  border-radius: 10px;
+}
+
+/* ==========================================================================
+ * Yuki's Nest · 0.4.7 Workbench Home Adaptive Feature Cards
+ * 规范基准：Yuki 反馈 002177（「这些功能按钮做成一个一个功能小卡片按钮，卡片排列要满足多端自适应，不要用列表的形式」）
+ * 接入方式：
+ *   - 方案 A（推荐）：直接替换 skins/06-workbench.css 第 5 节（原 .yn-empty ~ .yn-empty-manage 纵向列表规则）；
+ *   - 方案 B：保存为 skins/08-feature-cards.css 追加层，选择器幂等覆盖原列表样式，零 JS 改动。
+ * 硬约束校验：
+ *   - 零外部资源引用，零业务与存储副作用，零 emoji
+ *   - 仅消费 tokens/tokens.css 与 theme.manifest.yaml 已登记的 --yn-* 变量及宿主原生变量
+ *   - 基于 .yn-empty 自身 inline-size 容器查询（yn-cards），自动适配三栏常规（3 列）、1024px 窄栏（2 列）、左右分栏半屏（2 列）、铺满宽屏（5 列）、820px 平板抽屉（3 列）与 390px 手机抽屉（2 列）
+ * ========================================================================== */
+
+/* ── 1. 工作台首页容器：声明自身 inline-size 容器查询，任何分栏/抽屉宽度均精确响应 ── */
+aside.panel.ws .panel-body:has(.yn-empty) .ws-recent,
+aside.panel.ws .panel-body:has(.yn-empty) .section-head {
+  display: none;
+}
+
+.yn-empty {
+  container: yn-cards / inline-size;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0 18px;
+}
+
+.split.wide aside.panel.ws .panel-body .yn-empty {
+  padding: 12px 4px 26px;
+  gap: 20px;
+}
+
+/* ── 2. 分组区与节标题（本对话 / 本项目 / 全家与其他工具） ──────────────────── */
+.yn-empty-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.yn-empty-label {
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  color: var(--yn-muted);
+  padding: 0 2px;
+  user-select: none;
+}
+
+/* ── 3. 多端自适应卡片网格（剥离旧版通栏横线，按真实可用宽度流式分列） ──────── */
+.yn-empty-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8.5px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-top: 0;
+}
+
+/* ── 4. 功能小卡片按钮本体（半透明海玻璃层次 + 0.5px 高光描边 + 触感按压） ──── */
+.yn-empty-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 78px;
+  padding: 10px 11.5px 9.5px;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 72%, var(--yn-mask-subtle));
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.56),
+    inset 0 0 0 0.5px var(--yn-mask-border),
+    0 1px 2.5px rgba(0, 0, 0, 0.028);
+  color: var(--yn-ink);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background 160ms var(--yn-ease-out),
+    box-shadow 160ms var(--yn-ease-out),
+    translate 160ms var(--yn-ease-out),
+    scale 120ms var(--yn-ease-out);
+}
+
+.yn-empty-item:hover {
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 88%, var(--yn-mask-hover));
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+}
+
+.yn-empty-item:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--yn-blue) 62%, transparent);
+  outline-offset: 1.5px;
+}
+
+/* 右上角静默右向微箭头：静止态隐去保持卡片纯净，悬停与聚焦时轻巧右移浮现 */
+.yn-empty-item::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  width: 5px;
+  height: 5px;
+  border-top: 1.35px solid var(--yn-muted);
+  border-right: 1.35px solid var(--yn-muted);
+  transform: rotate(45deg);
+  opacity: 0;
+  translate: -2px 0;
+  pointer-events: none;
+  transition:
+    opacity 150ms var(--yn-ease-out),
+    translate 150ms var(--yn-ease-out),
+    border-color 150ms var(--yn-ease-out);
+}
+
+.yn-empty-item:hover::after,
+.yn-empty-item:focus-visible::after {
+  opacity: 0.66;
+  translate: 0 0;
+  border-color: var(--yn-sub);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .yn-empty-item:hover {
+    translate: 0 -1px;
+  }
+  .yn-empty-item:active {
+    translate: 0 0;
+    scale: 0.975;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+}
+
+/* ── 5. 卡片左上角图标徽章与底部双层文案 ────────────────────────────────────── */
+.yn-empty-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--yn-ink) 4.6%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-ink) 8.5%, transparent);
+  color: var(--yn-sub);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition:
+    background 160ms var(--yn-ease-out),
+    box-shadow 160ms var(--yn-ease-out),
+    color 160ms var(--yn-ease-out);
+}
+
+.yn-empty-ic > .ic {
+  width: 15px;
+  height: 15px;
+}
+
+.yn-empty-item:hover .yn-empty-ic,
+.yn-empty-item:focus-visible .yn-empty-ic {
+  background: color-mix(in oklab, var(--yn-blue) 11%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-blue) 24%, transparent);
+  color: var(--yn-blue);
+}
+
+.yn-empty-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.yn-empty-title {
+  font-size: 13px;
+  font-weight: 590;
+  line-height: 1.24;
+  letter-spacing: -0.015em;
+  color: var(--yn-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yn-empty-desc {
+  font-size: 11.5px;
+  font-weight: 430;
+  line-height: 1.32;
+  letter-spacing: -0.005em;
+  color: var(--yn-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 6. 底部「管理工具…」轻胶囊入口 ────────────────────────────────────────── */
+.yn-empty-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 2px 0 0;
+}
+
+.yn-empty-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5.5px;
+  height: 29px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 62%, var(--yn-mask-subtle));
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.45),
+    inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-sub);
+  font: 530 12px/1 var(--font-text, inherit);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    background 150ms var(--yn-ease-out),
+    color 150ms var(--yn-ease-out),
+    box-shadow 150ms var(--yn-ease-out),
+    scale 120ms var(--yn-ease-out);
+}
+
+.yn-empty-manage:hover {
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 84%, var(--yn-mask-hover));
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.7),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+  color: var(--yn-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .yn-empty-manage:active {
+    scale: 0.965;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+}
+
+/* ── 7. 深色模式（自动跟随系统深色 + 手动深色双分支）曜石玻璃校准 ───────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .yn-empty-item {
+    background: color-mix(in oklab, var(--fg-strong) 4.8%, transparent);
+    box-shadow:
+      inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 9.5%, transparent),
+      inset 0 0 0 0.5px var(--yn-mask-border),
+      0 1px 3px rgba(0, 0, 0, 0.24);
+  }
+  :root:not([data-theme="light"]) .yn-empty-item:hover {
+    background: color-mix(in oklab, var(--fg-strong) 7.8%, transparent);
+    box-shadow:
+      inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 14.5%, transparent),
+      inset 0 0 0 0.5px var(--yn-mask-border-strong),
+      var(--yn-shadow-pill);
+  }
+  :root:not([data-theme="light"]) .yn-empty-ic {
+    background: color-mix(in oklab, var(--fg-strong) 6.8%, transparent);
+    box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--fg-strong) 11.5%, transparent);
+  }
+  :root:not([data-theme="light"]) .yn-empty-item:hover .yn-empty-ic,
+  :root:not([data-theme="light"]) .yn-empty-item:focus-visible .yn-empty-ic {
+    background: color-mix(in oklab, var(--yn-blue) 16%, transparent);
+    box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-blue) 32%, transparent);
+    color: var(--yn-blue);
+  }
+  :root:not([data-theme="light"]) .yn-empty-manage {
+    background: color-mix(in oklab, var(--fg-strong) 4.8%, transparent);
+    box-shadow:
+      inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 8.5%, transparent),
+      inset 0 0 0 0.5px var(--yn-mask-border);
+  }
+  :root:not([data-theme="light"]) .yn-empty-manage:hover {
+    background: color-mix(in oklab, var(--fg-strong) 7.8%, transparent);
+    box-shadow:
+      inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 13.5%, transparent),
+      inset 0 0 0 0.5px var(--yn-mask-border-strong),
+      var(--yn-shadow-pill);
+  }
+}
+
+:root[data-theme="dark"] .yn-empty-item {
+  background: color-mix(in oklab, var(--fg-strong) 4.8%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 9.5%, transparent),
+    inset 0 0 0 0.5px var(--yn-mask-border),
+    0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="dark"] .yn-empty-item:hover {
+  background: color-mix(in oklab, var(--fg-strong) 7.8%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 14.5%, transparent),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+}
+
+:root[data-theme="dark"] .yn-empty-ic {
+  background: color-mix(in oklab, var(--fg-strong) 6.8%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--fg-strong) 11.5%, transparent);
+}
+
+:root[data-theme="dark"] .yn-empty-item:hover .yn-empty-ic,
+:root[data-theme="dark"] .yn-empty-item:focus-visible .yn-empty-ic {
+  background: color-mix(in oklab, var(--yn-blue) 16%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-blue) 32%, transparent);
+  color: var(--yn-blue);
+}
+
+:root[data-theme="dark"] .yn-empty-manage {
+  background: color-mix(in oklab, var(--fg-strong) 4.8%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 8.5%, transparent),
+    inset 0 0 0 0.5px var(--yn-mask-border);
+}
+
+:root[data-theme="dark"] .yn-empty-manage:hover {
+  background: color-mix(in oklab, var(--fg-strong) 7.8%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 13.5%, transparent),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+}
+
+/* ── 8. 多端容器断点精细调优（超窄保底 / 窄栏与手机双列 / 宽屏展开四至五列） ── */
+
+/* 8a. 极限超窄容器（< 252px，如极端收窄分栏）：单列保底，零横向溢出 */
+@container yn-cards (max-width: 251px) {
+  .yn-empty-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7.5px;
+  }
+}
+
+/* 8b. 紧凑窄栏与手机抽屉（252px–359px，覆盖 1024px 三栏 289px、左右分栏半屏 307px、390px 手机 314px）：稳定双列 */
+@container yn-cards (min-width: 252px) and (max-width: 359px) {
+  .yn-empty {
+    gap: 14px;
+  }
+  .yn-empty-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .yn-empty-item {
+    min-height: 73px;
+    padding: 9.5px 10px 9px;
+    gap: 7px;
+    border-radius: 11px;
+  }
+  .yn-empty-item:hover {
+    border-radius: 11px;
+  }
+  .yn-empty-ic {
+    width: 26px;
+    height: 26px;
+    border-radius: 7.5px;
+  }
+  .yn-empty-ic > .ic {
+    width: 14px;
+    height: 14px;
+  }
+  .yn-empty-title {
+    font-size: 12.5px;
+  }
+  .yn-empty-desc {
+    font-size: 11px;
+  }
+}
+
+/* 8c. 宽幅展开态（>= 620px，覆盖铺满工作台 .split.wide 与超宽屏）：4–5 列大卡片，「本项目」5 项恰好单行排齐 */
+@container yn-cards (min-width: 620px) {
+  .yn-empty-list {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 11px;
+  }
+  .yn-empty-item {
+    min-height: 84px;
+    padding: 12px 13.5px 11px;
+    gap: 9.5px;
+    border-radius: 13px;
+  }
+  .yn-empty-item:hover {
+    border-radius: 13px;
+  }
+  .yn-empty-ic {
+    width: 31px;
+    height: 31px;
+    border-radius: 8.5px;
+  }
+  .yn-empty-ic > .ic {
+    width: 15.5px;
+    height: 15.5px;
+  }
+}
+
+
+/* 保留原 .ws-tool 基础契约，兼容宿主 PANELS.home 或外部浮动面板回退 */
+.ws-tool {
+  --lr-lead: 24px;
+  --lr-gap: 8px;
+  --lr-pad: 8px;
+  border-radius: 9px;
+}
+
+.ws-tool > .lr-head {
+  min-height: 36px;
+  padding: 4px 10px 4px 8px;
+  gap: 8px;
+}
+
+.ws-tool > .lr-head > .lr-lead {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  border-radius: 7px;
+  background: var(--yn-mask-subtle);
+  color: var(--yn-sub);
+}
+
+/* ── 6. 选择器菜单 (menu.ynLens) 与收敛后的对话菜单 (chat.header more) ─────── */
+.menu {
+  min-width: 192px;
+  padding: 5px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 84%, transparent);
+  -webkit-backdrop-filter: saturate(165%) blur(24px);
+  backdrop-filter: saturate(165%) blur(24px);
+  box-shadow:
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--shadow-float);
+}
+
+.menu .divider {
+  height: 0.5px;
+  margin: 4px 6px;
+  border: 0;
+  background: var(--yn-mask-border);
+}
+
+.menu .lr-section-label[data-v="float"] {
+  height: auto;
+  margin: 0;
+  padding: 5px 10px 3px;
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  color: var(--yn-muted);
+}
+
+.menu button {
+  height: 31px;
+  min-height: 31px;
+  padding: 0 10px;
+  gap: 8px;
+  border-radius: 7px;
+  font-size: var(--fs-m);
+  font-weight: 470;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+  transition: background 120ms var(--yn-ease-out), color 120ms var(--yn-ease-out);
+}
+
+.menu button[data-act="open"][data-k="ynTools"]:not(.divider + button) {
+  border-top: 0.5px solid var(--yn-mask-border);
+}
+
+.menu button > .ic {
+  width: 15px;
+  height: 15px;
+  color: var(--yn-sub);
+  flex-shrink: 0;
+}
+
+.menu button:hover {
+  background: var(--yn-mask-hover);
+  color: var(--yn-ink);
+}
+
+.menu button:hover > .ic {
+  color: var(--yn-ink);
+}
+
+.menu button[aria-current="true"],
+.menu button[aria-checked="true"] {
+  background: color-mix(in oklab, var(--yn-blue) 10%, transparent);
+  color: var(--yn-blue);
+  font-weight: 600;
+}
+
+.menu button[aria-current="true"] > .ic,
+.menu button[aria-checked="true"] > .ic {
+  color: var(--yn-blue);
+}
+
+.menu button.danger:not(.btn-icon) {
+  color: var(--danger);
+}
+
+.menu button.danger:not(.btn-icon) > .ic {
+  color: var(--danger);
+}
+
+.menu button.danger:not(.btn-icon):hover {
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+/* ==========================================================================
+ * Yuki's Nest · 0.4.8 Chat Header Rightmost Sliding Workbench Trigger
+ * 规范基准：Yuki 反馈 002368（「工作台这个按钮改成只剩图标，放在最右侧，鼠标放上去则滑动显示“工作台”三个字」）
+ * 配套 Manifest 变更：
+ *   - 在 theme.manifest.yaml 的 pdl.views['chat.header'].blocks[0].items 中，
+ *     将 key: ynWorkbench 移至 key: more 之后（作为顶栏最右侧末尾项，保留 icon: panel 与 label: 工作台，不设 iconOnly: true）。
+ * 接入方式：
+ *   - 直接替换 skins/06-workbench.css 第 7 节（原 button[data-act="wsReopen"]:not(.rt-handle) 整段规则），或幂等追加生效。
+ * 硬约束校验：
+ *   - 零外部资源引用，零业务与存储副作用，零 emoji
+ *   - 仅消费 tokens/tokens.css 与 theme.manifest.yaml 已登记的 --yn-* 变量及宿主原生变量
+ *   - 静止态 28×28px 纯图标精确居中（与顶栏「查找」「更多」同调无框）；指针悬停与键盘聚焦时右缘锚定不动、向左顺滑展开胶囊并显露「工作台」三字
+ * ========================================================================== */
+
+/* ── 7. 聊天顶栏最右侧「工作台」重开入口（静止纯图标 · 悬停向左滑出「工作台」） ── */
+button[data-act="wsReopen"]:not(.rt-handle).btn-icon,
+button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon) {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 0 0 6.5px;
+  gap: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  /* 裸文本节点「工作台」静止态透明并裁切于 28px 右缘之外；SVG 图标独立着色始终清晰 */
+  color: transparent;
+  font: 540 12px/1 var(--font-text, inherit);
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    width 220ms var(--yn-ease-out),
+    padding 220ms var(--yn-ease-out),
+    background 160ms var(--yn-ease-out),
+    box-shadow 160ms var(--yn-ease-out),
+    color 110ms var(--yn-ease-out);
+}
+
+/* 非编辑态下兜底排在 chat.header.bar 最右侧（兼容未重排该栏位的历史个人副本） */
+[data-cells="chat.header.bar"]:not(:has([data-edit])) button[data-act="wsReopen"]:not(.rt-handle) {
+  order: 20;
+}
+
+button[data-act="wsReopen"]:not(.rt-handle).btn-icon > .ic,
+button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon) > .ic {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  margin-right: 6.5px;
+  color: var(--yn-sub);
+  transition:
+    margin-right 220ms var(--yn-ease-out),
+    color 150ms var(--yn-ease-out);
+}
+
+/* 指针悬停：右缘锚定不动，向左顺滑展宽至 76px 海玻璃胶囊并显露「工作台」三字 */
+@media (hover: hover) {
+  button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):hover {
+    width: 76px;
+    padding: 0 9.5px 0 8.5px;
+    gap: 0;
+    background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 76%, var(--yn-mask-hover));
+    box-shadow:
+      inset 0 0.5px 0 rgba(255, 255, 255, 0.55),
+      inset 0 0 0 0.5px var(--yn-mask-border-strong),
+      var(--yn-shadow-pill);
+    color: var(--yn-ink);
+    transition:
+      width 230ms var(--yn-ease-out),
+      padding 230ms var(--yn-ease-out),
+      background 160ms var(--yn-ease-out),
+      box-shadow 160ms var(--yn-ease-out),
+      color 150ms var(--yn-ease-out) 35ms;
+  }
+
+  button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):hover > .ic {
+    margin-right: 6px;
+    color: var(--yn-ink);
+  }
+
+  button[data-act="wsReopen"]:not(.rt-handle).btn-icon:hover {
+    background: var(--yn-mask-hover);
+    box-shadow: none;
+    color: var(--yn-ink);
+  }
+}
+
+button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):focus-visible {
+  width: 76px;
+  padding: 0 9.5px 0 8.5px;
+  gap: 0;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 76%, var(--yn-mask-hover));
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.55),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+  color: var(--yn-ink);
+  outline: 2px solid color-mix(in oklab, var(--yn-blue) 62%, transparent);
+  outline-offset: 1.5px;
+}
+
+button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):focus-visible > .ic {
+  margin-right: 6px;
+  color: var(--yn-ink);
+}
+
+/* 深色模式（自动跟随系统深色 + 手动深色双分支）曜石微光胶囊校准 */
+@media (prefers-color-scheme: dark) {
+  @media (hover: hover) {
+    :root:not([data-theme="light"]) button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):hover {
+      background: color-mix(in oklab, var(--fg-strong) 8.5%, transparent);
+      box-shadow:
+        inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 14.5%, transparent),
+        inset 0 0 0 0.5px var(--yn-mask-border-strong),
+        var(--yn-shadow-pill);
+    }
+  }
+  :root:not([data-theme="light"]) button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):focus-visible {
+    background: color-mix(in oklab, var(--fg-strong) 8.5%, transparent);
+    box-shadow:
+      inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 14.5%, transparent),
+      inset 0 0 0 0.5px var(--yn-mask-border-strong),
+      var(--yn-shadow-pill);
+  }
+}
+
+@media (hover: hover) {
+  :root[data-theme="dark"] button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):hover {
+    background: color-mix(in oklab, var(--fg-strong) 8.5%, transparent);
+    box-shadow:
+      inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 14.5%, transparent),
+      inset 0 0 0 0.5px var(--yn-mask-border-strong),
+      var(--yn-shadow-pill);
+  }
+}
+
+:root[data-theme="dark"] button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):focus-visible {
+  background: color-mix(in oklab, var(--fg-strong) 8.5%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 color-mix(in oklab, var(--fg-strong) 14.5%, transparent),
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+}
+
+/* 覆盖旧版 <= 720px 强制归零字号规则，使桌面窄窗在支持悬停时仍可顺滑展字，纯触屏设备保持 28×28px 纯图标 */
+@media (max-width: 720px) and (hover: hover) {
+  button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon) {
+    font-size: 12px;
+    justify-content: flex-start;
+  }
+}
+
+@media (hover: none) {
+  button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon):active {
+    background: var(--yn-mask-hover);
+  }
+}
+
+/* 遵循系统减少动态效果偏好：保留即时显字，跳过宽度滑动过渡 */
+@media (prefers-reduced-motion: reduce) {
+  button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon),
+  button[data-act="wsReopen"]:not(.rt-handle):not(.btn-icon) > .ic {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+
+/* ── 8. 对话级导出格式弹窗，管理工具改为第三栏内容 ───────────────────── */
+.dialog:has(#yn-export-fmt) {
+  --dlg-g: 20px;
+  width: min(400px, calc(100vw - 32px));
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 88%, transparent);
+  -webkit-backdrop-filter: saturate(165%) blur(26px);
+  backdrop-filter: saturate(165%) blur(26px);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong), var(--shadow-float);
+}
+.dialog:has(#yn-export-fmt) > .dlg-head h3 {
+  font-size: 15.5px;
+  font-weight: 640;
+  letter-spacing: -0.015em;
+  color: var(--yn-ink);
+}
+
+/* Home is a single entry sheet; retain native tool contents in all other states. */
+aside.panel.ws .panel-body:has(> .yn-empty) > :not(.yn-empty) { display: none; }
+
+
+
+/* ── 3. 右侧同款「+」工具菜单按钮（.ws-headacts > .btn-icon.yn-plus） ─────────── */
+/* 默认尺寸（27×27px）、圆角（7px）、静默墨色（--yn-muted）与悬停态已由既有
+ * `.yn-head .ws-headacts > .btn-icon` 统一赋予，与右侧「展开」「关闭」逐像素同款；
+ * 此处仅补充菜单展开时的激活态与按压微反馈，以及窄屏抽屉豁免。 */
+.yn-head .ws-headacts > .btn-icon.yn-plus[aria-expanded="true"] {
+  background: var(--yn-mask-selected);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .yn-head .ws-headacts > .btn-icon:is(.yn-plus, .yn-home):active {
+    scale: 0.95;
+    transition-duration: 45ms;
+    transition-timing-function: var(--yn-press-ease);
+  }
+}
+
+/* 窄屏抽屉（<= 960px）仅隐藏铺满按钮，保留「+」与「关闭」 */
+@media (max-width: 960px) {
+  .yn-head .ws-headacts > .btn-icon.yn-plus {
+    display: inline-flex;
+  }
+}
+
+
+/* The workbench header owns cross-tool Back; omit the host's duplicate page-return row. */
+aside.panel.ws > .panel-body .back[data-c="panel"],
+aside.panel.ws > .panel-body .back-head:has(> .back[data-c="panel"]) {
+  display: none;
+}
+
+
+/* Inline manager design: designs/session-tools/inline-tools-0.3.1.css; native view scope only. */
+/* ── B. 第三栏内嵌「管理工具」外层滚动容器与底部副本提示避让 ─────────────────── */
+aside.panel.ws .panel-body:has(> [data-view="ynTools"]) {
+  gap: 4px;
+  padding: 10px 14px 84px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 事前说明段落（.vw-para）：安静次级墨色，窄栏自然折行不撑宽 */
+aside.panel.ws [data-view="ynTools"] .vw-para {
+  margin: 0 2px 2px;
+  font-size: 12px;
+  line-height: 1.52;
+  color: var(--yn-sub);
+  overflow-wrap: anywhere;
+}
+
+/* 四组作用域标题（.vw-label：本对话 / 本项目 / 全家工具 / 其他工具）：发丝底边与紧凑字阶 */
+aside.panel.ws [data-view="ynTools"] :is(.vw-label, .lr-section-label) {
+  display: block;
+  flex-shrink: 0;
+  width: 100%;
+  height: auto;
+  margin: 10px 0 0;
+  padding: 0 2px 5px;
+  border-bottom: 0.5px solid var(--yn-mask-border-strong);
+  font-size: 11px;
+  font-weight: 630;
+  letter-spacing: 0.03em;
+  line-height: 1.3;
+  color: var(--yn-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+aside.panel.ws [data-view="ynTools"] .vw-para + :is(.vw-label, .lr-section-label),
+aside.panel.ws [data-view="ynTools"] > :first-child:is(.vw-label, .lr-section-label) {
+  margin-top: 6px;
+}
+
+/* 去白卡嵌套 + 消除宿主 rows.css:21 [data-cols] 的 --col-label 最小宽与尾部 --lr-pad 空轨 */
+aside.panel.ws [data-view="ynTools"] .group {
+  --col-label: 0px;
+  --lr-pad: 2px;
+  --lr-gap: 9px;
+  --lr-ctls: 0px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr {
+  min-width: 0;
+  border-radius: 0;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr + .lr {
+  border-top: 0.5px solid var(--yn-mask-border);
+}
+
+aside.panel.ws [data-view="ynTools"] .lr > .lr-head {
+  min-height: 44px;
+  padding: 6px 2px;
+  border-radius: 7px;
+}
+
+/* 28px 单色圆角图标槽 */
+aside.panel.ws [data-view="ynTools"] .lr > .lr-head > .lr-lead {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  border-radius: 7px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-sub);
+}
+
+aside.panel.ws [data-view="ynTools"] .lr > .lr-head > .lr-lead > .ic {
+  width: 15px;
+  height: 15px;
+  color: inherit;
+}
+
+/* 标题与单行说明：允许在窄轨自由收缩并稳定省略，取消悬停行尾预留抖动 */
+aside.panel.ws [data-view="ynTools"] .lr > .lr-head > .lr-main,
+aside.panel.ws [data-view="ynTools"] .lr > .lr-head:is(:hover, :focus-within) > .lr-main {
+  min-width: 0;
+  padding-right: 0;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr .lr-title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+
+aside.panel.ws [data-view="ynTools"] .lr .lr-sub {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--yn-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 右侧控件槽（常驻 / 开关 / 全家「打开」）：垂直居中同排对齐，禁止折行 */
+aside.panel.ws [data-view="ynTools"] .lr > .lr-head > .lr-aside {
+  align-items: center;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr .lr-aside-d {
+  column-gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr .lr-aside-t {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--yn-muted);
+  white-space: nowrap;
+}
+
+/* 已关闭的可选工具：柔化图标与标题权重，一眼区分启用与休眠 */
+aside.panel.ws [data-view="ynTools"] .lr.past > .lr-head > .lr-lead {
+  opacity: 0.55;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr.past .lr-title {
+  color: var(--yn-muted);
+  font-weight: 480;
+}
+
+/* 拨杆与「打开」胶囊尺寸：按宿主 --ctl-l / --ctl-xs / --av-s 参数化收紧，保持 2px 对称圆头内边距 */
+aside.panel.ws [data-view="ynTools"] .switch {
+  --ctl-l: 34px;
+  --ctl-xs: 20px;
+  --av-s: 16px;
+}
+
+aside.panel.ws [data-view="ynTools"] .switch[aria-checked="true"] {
+  background: var(--yn-blue);
+}
+
+aside.panel.ws [data-view="ynTools"] .switch:is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+aside.panel.ws [data-view="ynTools"] .lr-aside .btn:not(.switch) {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8.5px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ── C. 1024px 窄工作台容器自适应（第三栏约 317px）：保证全家「拨杆 + 打开」与主标题零挤压零溢出 ── */
+@container ws-panel (max-width: 360px) {
+  aside.panel.ws .panel-body:has(> [data-view="ynTools"]) {
+    padding: 8px 10px 84px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .vw-para {
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .group {
+    --lr-gap: 8px;
+    --lr-pad: 1px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr > .lr-head {
+    min-height: 42px;
+    padding: 5px 1px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr > .lr-head > .lr-lead {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    border-radius: 6.5px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr > .lr-head > .lr-lead > .ic {
+    width: 14px;
+    height: 14px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr .lr-title {
+    font-size: 12.5px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr .lr-sub {
+    font-size: 11px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr .lr-aside-d {
+    column-gap: 5px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr .lr-aside-t {
+    column-gap: 5px;
+    font-size: 11px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .switch {
+    --ctl-l: 32px;
+    --ctl-xs: 18px;
+    --av-s: 14px;
+  }
+
+  aside.panel.ws [data-view="ynTools"] .lr-aside .btn:not(.switch) {
+    height: 23px;
+    min-height: 23px;
+    padding: 0 7.5px;
+    font-size: 11px;
+  }
+}
+
+/* ── D. 展开铺满态（.split.wide）版心收敛：避免整页铺满时标题与右侧开关拉得过远 ── */
+.split.wide > aside.panel.ws [data-view="ynTools"] :is(.vw-para, .vw-label, .lr-section-label, .group) {
+  max-width: 680px;
+}
+
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 07: Mission Hub Empty CTA & Dependency Panorama Glass
+ * Targets: [data-view="ws.board"] (.yn-hub-empty, .g-wrap, svg.graph, .g-legend)
+ * ========================================================================== */
+
+/* 1. Mission Hub 空态与筛选引导毛玻璃卡（替代光秃秃的「暂无 Feature」死胡同） */
+.yn-hub-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  margin: 18px auto 10px;
+  padding: 26px 24px 24px;
+  max-width: 440px;
+  border-radius: 14px;
+  background: var(--yn-glass-bg);
+  backdrop-filter: saturate(155%) blur(16px);
+  -webkit-backdrop-filter: saturate(155%) blur(16px);
+  box-shadow:
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    var(--yn-shadow-pill);
+}
+
+.yn-hub-empty-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--yn-blue);
+  background: color-mix(in oklab, var(--yn-blue) 10%, transparent);
+}
+
+.yn-hub-empty-title {
+  font-size: 14.5px;
+  font-weight: 630;
+  letter-spacing: -0.015em;
+  color: var(--yn-ink);
+  margin-top: 2px;
+}
+
+.yn-hub-empty-desc {
+  margin: 0;
+  max-width: 360px;
+  font-size: 12.5px;
+  line-height: 1.58;
+  color: var(--yn-sub);
+}
+
+.yn-hub-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.yn-hub-empty-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yn-hub-empty-actions .yn-btn-ic {
+  display: inline-grid;
+  place-items: center;
+  line-height: 0;
+}
+
+/* 2. 依赖全景图例条与画布容器：半透明遮罩融入底图，告别生硬灰块 */
+[data-view="ws.board"] .g-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 8px 0 10px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  color: var(--yn-sub);
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+}
+
+[data-view="ws.board"] .g-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+[data-view="ws.board"] .g-wrap {
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+}
+
+/* 3. SVG 依赖关系图谱节点卡与连线质感 */
+[data-view="ws.board"] svg.graph line {
+  stroke: color-mix(in oklab, var(--fg-strong) 28%, transparent);
+  stroke-width: 1.35;
+}
+
+[data-view="ws.board"] svg.graph .g-node.card {
+  cursor: pointer;
+  transition: opacity 150ms var(--yn-ease-out);
+}
+
+[data-view="ws.board"] svg.graph .g-node.card rect {
+  fill: color-mix(in oklab, var(--bg-raised, var(--bg-page)) 94%, transparent);
+  stroke: var(--yn-mask-border-strong);
+  stroke-width: 1;
+  transition:
+    fill 150ms var(--yn-ease-out),
+    stroke 150ms var(--yn-ease-out);
+}
+
+[data-view="ws.board"] svg.graph .g-node.card:hover rect {
+  fill: var(--bg-raised, var(--bg-page));
+  stroke: color-mix(in oklab, var(--yn-blue) 48%, transparent);
+}
+
+[data-view="ws.board"] svg.graph .g-node.card.on rect {
+  fill: color-mix(in oklab, var(--yn-blue) 11%, var(--bg-raised, var(--bg-page)));
+  stroke: var(--yn-blue);
+  stroke-width: 1.5;
+}
+
+[data-view="ws.board"] svg.graph .g-node.card text {
+  font-size: 11.5px;
+  font-weight: 560;
+  fill: var(--yn-ink);
+}
+
+/* 4. 列表态 Feature 依赖胶囊微调 */
+[data-view="ws.board"] button.chip[data-act="featOpen"] {
+  border-radius: 999px;
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · 0.5.0 Readable Team Dispatch & Signal Ledger
+ * 规范基准：Yuki 反馈 002421（「派活记录这种瀑布式懒加载形式对用户来说无法查看，是否可以设计成易读易查看的形式」）
+ * 接入定位：保存为 skins/08-team-ledger.css（或并入 skins/06-workbench.css），作用域严格收敛于 [data-view="ynTeamLedger"]
+ * 硬约束校验：
+ *   - 零外部资源引用，零业务与存储副作用，零 emoji
+ *   - 仅消费已登记的 --yn-* 变量与宿主原生变量，覆盖系统深色与手动深色双分支
+ * ========================================================================== */
+
+aside.panel.ws [data-view="ynTeamLedger"] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+/* ── 1. 顶部无框发丝下划线筛选条 + 右侧刷新钮（告别双层胶囊堆叠与 40px 空白行） ── */
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  flex-wrap: wrap;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child {
+  padding-bottom: 0;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 12px;
+  height: 31px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg::-webkit-scrollbar {
+  display: none;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg > button {
+  position: relative;
+  height: 31px;
+  padding: 0 2px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg > button:hover {
+  color: var(--yn-ink);
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg > button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-ink);
+  font-weight: 620;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg > button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--yn-ink);
+}
+
+/* 「合并连续探测」切换胶囊：开启时点亮柔和主题蓝，一眼可知当前已折叠重复探测 */
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:nth-child(2) button[aria-pressed="true"]:not(.btn-icon) {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--yn-blue) 11%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-blue) 34%, transparent);
+  color: var(--yn-blue);
+  font-size: 12px;
+  font-weight: 580;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:nth-child(2) button[aria-pressed="false"]:not(.btn-icon) {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 态势摘要说明文字：单行清爽收纳于列表上方 */
+aside.panel.ws [data-view="ynTeamLedger"] > .vw-para {
+  margin: -2px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--yn-muted);
+}
+
+/* ── 2. 日期分组头与事件行：异常琥珀色标高亮、右侧等宽时间对齐、技术详情按需展开 ── */
+aside.panel.ws [data-view="ynTeamLedger"] .lr-section-label {
+  margin-top: 8px;
+  padding: 4px 4px 5px;
+  border-bottom: 0.5px solid var(--yn-mask-border-strong);
+  font-size: 11px;
+  font-weight: 640;
+  letter-spacing: 0.03em;
+  color: var(--yn-muted);
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .group.lr-list > .lr-section-label:first-child {
+  margin-top: 0;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr > .lr-head {
+  min-height: 48px;
+  padding: 7px 8px;
+  border-radius: 9px;
+}
+
+/* 「标记受限」异常记录（tone="here"）：左侧暖琥珀竖标 + 极轻暖底，一眼从恢复流中跳出 */
+aside.panel.ws [data-view="ynTeamLedger"] .lr.here {
+  position: relative;
+  margin: 3px 0;
+  border-top-color: transparent !important;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr.here + .lr {
+  border-top-color: transparent !important;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr.here > .lr-head {
+  background: color-mix(in oklab, var(--yn-amber-dot) 7.5%, var(--yn-mask-subtle));
+  box-shadow:
+    inset 2.5px 0 0 var(--yn-amber-dot),
+    inset 0 0 0 0.5px color-mix(in oklab, var(--yn-amber-dot) 24%, var(--yn-mask-border));
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr.here:hover > .lr-head {
+  background: color-mix(in oklab, var(--yn-amber-dot) 11%, var(--yn-mask-hover));
+}
+
+/* 右侧发生时间列：等宽数字对齐，紧凑不抢主标题视线 */
+aside.panel.ws [data-view="ynTeamLedger"] .lr-col[data-w="time"] {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--yn-muted);
+  white-space: nowrap;
+}
+
+/* 点击行展开的技术详情抽屉（事件 ID、原始 reasonCode、精确时间）：半透明内嵌键值卡 */
+aside.panel.ws [data-view="ynTeamLedger"] .lr-exp {
+  margin: 2px 6px 8px 40px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr-exp .kv {
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr-exp .kv > div {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] .lr-exp .mono {
+  font-size: 11px;
+  word-break: break-all;
+}
+
+/* ── 3. 底部明确翻页器：取代无尽瀑布流，提供稳定页码定位 ─────────────────────── */
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:last-child {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--yn-mask-border);
+  font-size: 12px;
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:last-child .btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+@container ws-panel (max-width: 380px) {
+  aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child > .grow {
+    display: none;
+  }
+  aside.panel.ws [data-view="ynTeamLedger"] > .toolbar:first-child .seg {
+    flex: 1;
+    flex-wrap: wrap;
+    height: auto;
+    gap: 0 8px;
+    overflow: visible;
+  }
+  aside.panel.ws [data-view="ynTeamLedger"] .lr-line {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  aside.panel.ws [data-view="ynTeamLedger"] .lr-title {
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+  aside.panel.ws [data-view="ynTeamLedger"] .lr-exp {
+    margin-left: 8px;
+  }
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · 0.5.1 Editorial Operations Dashboard (Steel Blue · Slate Grey · Warm Ochre)
+ * 规范基准：Yuki 反馈 002504 + 002523（「我不太喜欢这种AI风格重的卡片」）
+ * 核心设计准则（去 AI 套路感）：
+ *   1. 拒绝彩色顶边、浅色糖果底纹、圆角方块堆叠与彩色大号数字：顶部核心指标改为单一无底色
+ *      0.5px 发丝分栏台账带（上标静默灰字、下排中性墨色等宽数字，仅异常时亮一颗 5px 微圆点）。
+ *   2. 拒绝盒中套盒与重复装饰图标：小节（.section）退为纯粹的排版留白与灰阶小标题，不套外框。
+ *   3. 蓝 · 灰 · 黄矿物色阶只落在真实数据图形本身（趋势柱体、行底 2.5px 计量条与微状态点）。
+ * ========================================================================== */
+
+/* ── 1. 运维主容器与单行顶栏（左：分区选择器 · 右：更新时间与刷新） ─────────── */
+aside.panel.ws .panel-body [data-view="cafe.ws.ops"] {
+  container: yn-ops / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+aside.panel.ws .panel-body [data-view="cafe.ws.ops"] > .toolbar:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: fit-content;
+  max-width: 56%;
+  min-height: 30px;
+  gap: 8px;
+  padding: 0;
+  z-index: 2;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:first-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: fit-content;
+  margin-left: auto;
+  margin-top: -40px;
+  min-height: 30px;
+  font-size: 11.5px;
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 2. 编辑式发丝分栏指标带（零彩色外框 · 零彩色底纹 · 纯粹字体与发丝排印） ─── */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  min-width: 0;
+  padding: 2px 0;
+  border-top: 0.5px solid var(--yn-mask-border-strong);
+  border-bottom: 0.5px solid var(--yn-mask-border-strong);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 2×2 窄栏发丝十字分隔：左列贴齐版心左缘，右列内缩 */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div:nth-child(odd) {
+  padding-left: 2px;
+  border-right: 0.5px solid var(--yn-mask-border);
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div:nth-child(even) {
+  padding-right: 2px;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div:nth-child(-n+2) {
+  border-bottom: 0.5px solid var(--yn-mask-border);
+}
+
+/* 指标主数字：克制权威的中性深墨色，绝不刷成花哨彩色大字 */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > b,
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > b.ws-amber,
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > b.ws-blue {
+  font-size: 19px;
+  font-weight: 590;
+  line-height: 1.18;
+  letter-spacing: -0.028em;
+  font-variant-numeric: tabular-nums;
+  color: var(--yn-ink);
+}
+
+/* 顶部眉标小字：静默岩板灰；仅当额度偏紧（ws-amber）时在眉标前点亮一颗 5px 暖赭黄微圆点 */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div > span {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 460;
+  line-height: 1.3;
+  color: var(--yn-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div:has(> b.ws-amber) > span::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 1px;
+  margin-right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--yn-amber-dot) 55%, #d99b26);
+}
+
+/* 其余运维子页若有 .kv，保持干净无彩边双列排布 */
+aside.panel.ws .panel-body [data-view="cafe.ws.ops"] .kv:not([data-view="ynOpsQuota"] > .kv) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* ── 3. 无框发丝下划线子视图切换条（总览 | 7 日明细 | 工具画像 | 路由约束） ──── */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) {
+  margin-top: -4px;
+  padding: 0;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+  min-height: 30px;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 16px;
+  height: 30px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg::-webkit-scrollbar {
+  display: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg > button {
+  position: relative;
+  height: 30px;
+  padding: 0 1px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg > button:hover {
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg > button[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--yn-ink);
+  font-weight: 620;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:has(> .seg) .seg > button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--yn-ink);
+}
+
+/* ── 4. 无外框小节结构（拒绝盒中套盒：小节只负责留白与灰阶眉标） ─────────────── */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .section > .section-head {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 20px;
+  margin: 0;
+  padding: 0 2px;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .section > .section-head :is(h2, h3, .section-title) {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  color: var(--yn-muted);
+}
+
+/* 列表底板保持单一极轻半透明层，不再叠加第二层外卡片 */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .group.lr-list {
+  border-radius: 10px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+}
+
+/* ── 5. 账号池两种形态：克制计量行 + 单行静默灰岩待机条 ──────────────────────── */
+
+/* 5a. 未回传实时额度的账号组（#yn-sec-standby）：紧凑多列单行静默标签，零多余图标噪音 */
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 6px;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list > .lr {
+  display: block !important;
+  grid-column: auto !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+}
+
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list > .lr > .lr-head {
+  display: flex !important;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  gap: 6px;
+}
+
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list .lr-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list .lr-line {
+  width: 100%;
+  justify-content: space-between;
+}
+
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list .lr-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--yn-sub);
+}
+
+aside.panel.ws .panel-body #yn-sec-standby > .group.lr-list .vw-meta {
+  font-size: 10.5px;
+  color: var(--yn-faint);
+}
+
+/* 5b. 行底纤细水平计量条（2.5px）：克制钢蓝（常规） vs 温润赭黄（关注） vs 浅灰底轨 */
+aside.panel.ws .panel-body #yn-sec-monitored .lr-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+aside.panel.ws .panel-body #yn-sec-monitored .lr-line {
+  width: 100%;
+  justify-content: space-between;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr:has(> .lr-head > .lr-bar) > .lr-head {
+  position: relative;
+  padding-bottom: 12px;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--yn-ink) 8%, transparent);
+  overflow: hidden;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p, 0%);
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--yn-blue) 74%, var(--yn-muted));
+  opacity: 1;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-bar.warn::after {
+  background: color-mix(in oklab, var(--yn-amber-dot) 48%, #d99b26);
+  opacity: 1;
+}
+
+/* ── 6. 双层柱状图（.bars）：矿物钢蓝主柱 + 温润赭黄叠层 + 极简灰岩底板 ──────── */
+aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars {
+  height: 124px;
+  padding: 14px 12px 8px;
+  border-radius: 10px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  gap: 10px;
+  align-items: flex-end;
+}
+
+aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div {
+  gap: 5px;
+}
+
+aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > span {
+  border-radius: 3px 3px 1.5px 1.5px;
+  background: color-mix(in oklab, var(--yn-blue) 68%, var(--yn-muted));
+  min-height: 0;
+  overflow: hidden;
+}
+
+aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > span > i {
+  background: color-mix(in oklab, var(--yn-amber-dot) 48%, #d99b26);
+  border-radius: 0 0 1.5px 1.5px;
+}
+
+aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--yn-muted);
+}
+
+/* ── 7. 7 日明细分组标签与路由约束低饱和钢蓝开关 ─────────────────────────────── */
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-section-label {
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 580;
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+aside.panel.ws .panel-body [data-view="ynOpsQuota"] .switch[aria-checked="true"] {
+  background: color-mix(in oklab, var(--yn-blue) 78%, var(--yn-sub));
+}
+
+/* ── 8. 宽屏铺满态自适应（>= 640px：4 列单行发丝台账带 + 双图表左右并列） ────── */
+@container yn-ops (min-width: 640px) {
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 16px;
+    align-items: start;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar,
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv,
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .group.lr-list,
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > :is(#yn-sec-monitored, #yn-sec-standby, #yn-sec-rules) {
+    grid-column: 1 / -1;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .toolbar:first-child {
+    justify-self: end;
+    margin-top: -40px;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div {
+    padding: 10px 14px;
+    border-bottom: 0 !important;
+    border-right: 0.5px solid var(--yn-mask-border);
+  }
+
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div:first-child {
+    padding-left: 2px;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynOpsQuota"] > .kv > div:last-child {
+    padding-right: 2px;
+    border-right: 0;
+  }
+}
+
+/* ── 9. 深色曜石模式微调（系统深色 + 手动深色双分支） ───────────────────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > span {
+    background: color-mix(in oklab, var(--yn-blue) 74%, var(--yn-muted));
+  }
+  :root:not([data-theme="light"]) aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-bar.warn::after,
+  :root:not([data-theme="light"]) aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > span > i {
+    background: color-mix(in oklab, var(--yn-amber-dot) 45%, #e5a93b);
+  }
+}
+
+:root[data-theme="dark"] aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > span {
+  background: color-mix(in oklab, var(--yn-blue) 74%, var(--yn-muted));
+}
+
+:root[data-theme="dark"] aside.panel.ws .panel-body [data-view="ynOpsQuota"] .lr-bar.warn::after,
+:root[data-theme="dark"] aside.panel.ws .panel-body :is([data-view="ynOpsQuota"], [data-view="cafe.ws.ops"]) .group.bars > div > span > i {
+  background: color-mix(in oklab, var(--yn-amber-dot) 45%, #e5a93b);
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · 0.5.4 Editorial Recall Ledger (Paper & Hairline)
+ * 规范基准：沿用 0.5.3 纸面发丝编辑式视觉语汇，零 AI 卡片外框、零彩色糖果底纹、零 emoji。
+ * 作用域严格限定在 aside.panel.ws .panel-body [data-view="ynRecall"]，
+ * 仅消费 theme.manifest.yaml 已登记的 --yn-* 与宿主原生变量，零外部资源引用。
+ * ========================================================================== */
+
+aside.panel.ws .panel-body [data-view="ynRecall"] {
+  container: yn-recall / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 24px;
+}
+
+/* ── 1. 顶部筛选横幅与部分读到提示（细发丝底线，不套重边框） ────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] > .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 6px 2px;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+  font-size: 12px;
+  color: var(--yn-sub);
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .toolbar .btn-text {
+  font-size: 12px;
+  color: var(--yn-blue);
+  flex-shrink: 0;
+}
+
+/* ── 2. 顶部 3 格发丝台账带（与 0.5.3 运维仪表盘同款排印语法） ────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  min-width: 0;
+  padding: 2px 0;
+  border-top: 0.5px solid var(--yn-mask-border-strong);
+  border-bottom: 0.5px solid var(--yn-mask-border-strong);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div:first-child {
+  padding-left: 2px;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div:last-child {
+  padding-right: 2px;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div + div {
+  border-left: 0.5px solid var(--yn-mask-border);
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div > b {
+  font-size: 18px;
+  font-weight: 590;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--yn-ink);
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div > span {
+  font-size: 11px;
+  font-weight: 460;
+  line-height: 1.3;
+  color: var(--yn-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 3. 无框发丝下划线分段切换条（全部 / 有资料 / 未命中与异常） ────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] > .toolbar:has(> .seg) {
+  padding: 0;
+  margin-top: -4px;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg::-webkit-scrollbar {
+  display: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 6px 1px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 480;
+  color: var(--yn-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button:hover {
+  color: var(--yn-ink);
+  background: transparent;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button[aria-pressed="true"],
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button.on {
+  color: var(--yn-ink);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button[aria-pressed="true"]::after,
+aside.panel.ws .panel-body [data-view="ynRecall"] .seg > button.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--yn-ink);
+}
+
+/* ── 4. 回答分组小节（纯排版留白与 0.5px 顶线，绝不套卡片盒子） ────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] .section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 0 2px;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .section + .section {
+  border-top: 0.5px solid var(--yn-mask-border-strong);
+  padding-top: 12px;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .section > .section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 2px 4px;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .section > .section-head .section-title {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--yn-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .section > .section-head .vw-label {
+  font-size: 11px;
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .section > .section-head .btn-text {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--yn-blue);
+}
+
+/* ── 5. 单条召回记录（纸面发丝分隔条目，非卡片） ──────────────────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] .group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .group > .vw-expand,
+aside.panel.ws .panel-body [data-view="ynRecall"] .group > .yn-recall-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px 2px;
+  margin: 0;
+  border: 0;
+  border-top: 0.5px solid var(--yn-mask-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .group > :first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+/* 条目首行：查了什么（左）+ 人话结果状态（右） */
+aside.panel.ws .panel-body [data-view="ynRecall"] .group .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-card-t {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.4;
+  color: var(--yn-ink);
+  overflow-wrap: anywhere;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-label {
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ── 6. 表面直出的命中结果列表（细左发丝缩进，一眼可读可点） ──────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 2px 0 2px 10px;
+  border-left: 1.5px solid var(--yn-mask-border-strong);
+  border-top: 0;
+  background: transparent;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand .btn-text {
+  display: inline;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 540;
+  line-height: 1.4;
+  color: var(--yn-blue);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand .btn-text:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 摘要两行自然截断，避免长片段撑爆窄栏 */
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand .vw-para {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--yn-sub);
+  overflow-wrap: anywhere;
+}
+
+/* ── 7. 独立历史查阅与「其余结果」原生 disclosure ────────────────────────── */
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold {
+  min-width: 0;
+  border-top: 0.5px solid var(--yn-mask-border-strong);
+  border-bottom: 0;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold > summary,
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold > .ws-fold-h {
+  padding: 8px 2px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--yn-muted);
+}
+
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold > summary:hover,
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold > .ws-fold-h:hover {
+  color: var(--yn-ink);
+}
+
+/* ── 8. 窄工作台自适应（1024px 约 317px 栏宽 / 390px 抽屉） ────────────────── */
+@container yn-recall (max-width: 340px) {
+  aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div {
+    padding: 7px 6px;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynRecall"] > .kv > div > b {
+    font-size: 16.5px;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynRecall"] .seg {
+    gap: 10px;
+  }
+
+  aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand .vw-expand {
+    padding-left: 8px;
+  }
+}
+
+/* 铺满宽屏态收敛版心，保持纸面阅读舒适宽度 */
+.split.wide aside.panel.ws .panel-body [data-view="ynRecall"] {
+  max-width: 720px;
+}
+
+/* Use the host primitive's actual DOM and remove its field-height spacer from text-only rows. */
+aside.panel.ws .panel-body [data-view="ynRecall"] .toolbar::before { display: none; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .section-head > .grow { min-width: 0; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .section-title { margin: 0; overflow-wrap: anywhere; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand { min-width: 0; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand[data-faint] { opacity: 1; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand > .vw-card-t { margin: 0; text-align: left; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .vw-expand > .vw-para { margin: 0; font-size: 12px; line-height: 1.6; color: var(--yn-sub); }
+aside.panel.ws .panel-body [data-view="ynRecall"] .btn-text { color: var(--yn-blue); text-align: left; padding: 0; white-space: normal; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .btn-text > .cafe-ellip { white-space: normal; overflow-wrap: anywhere; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold-h { display: flex; flex-wrap: wrap; gap: 4px 6px; text-align: left; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold-h > span:not(.tw) { min-width: 0; overflow-wrap: anywhere; }
+aside.panel.ws .panel-body [data-view="ynRecall"] .ws-fold-s { flex-basis: 100%; padding-left: 20px; white-space: normal; }
+
+
+/* The global memory page lives in the workbench. Its seven native tabs scroll
+   within the card, with search on its own row at every card width. */
+aside.panel.ws .panel-body [data-view="cafe.memory"] > .toolbar:has(> .seg) {
+  flex-shrink: 0;
+}
+
+aside.panel.ws .panel-body [data-view="cafe.memory"] > .toolbar > .seg {
+  flex: 1 0 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+aside.panel.ws .panel-body [data-view="cafe.memory"] > .toolbar > .seg > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+aside.panel.ws .panel-body [data-view="cafe.memory"] > .toolbar:has(> .seg) > .grow {
+  display: none;
+}
+
+aside.panel.ws .panel-body [data-view="cafe.memory"] > .toolbar:has(> .seg) > .search {
+  flex: 1 0 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+
+/* ==========================================================================
+ * Yuki's Nest · Skin 12: Conversation Feedback & Stage Whisper Hierarchy
+ * 归置目标：themes/yukis-nest/skins/12-chat-feedback.css
+ * 职责：统一收口对话流（#stream）内的三阶反馈形态：
+ *   1. Tier A · 无框发丝场记行（[data-note="yn-fb-whisper"] 与 .cafe-sysc 系统行）
+ *   2. Tier B · 半透明发丝回执笺（[data-note="yn-fb-slip"]：持球等待 / 命令唤醒 / 连接器回执）
+ *   3. Tier C · 交互决策信笺卡与脚部提示（.msg .vw-card / .msg .letter / .msg .notice / 非猫方标消息）
+ * 约束：仅消费已登记 --yn-* 与宿主原生变量，零新增 --yn-* 变量，零 emoji，完整适配浅色壁纸/系统暗色/手动暗色/窄屏。
+ * ========================================================================== */
+
+/* ── 0. 连续对话反馈的紧凑场记节奏（替代正式消息的 24px 大间距） ── */
+.stream-list > .cafe-m:has([data-note^="yn-fb-"], > .cafe-m-in > .cafe-sysc)
+  + .cafe-m:has([data-note^="yn-fb-"], > .cafe-m-in > .cafe-sysc) {
+  margin-top: calc(-1 * var(--msg-gap, 20px) + 6px);
+}
+
+/* ynNotice 节点外壳：隐藏冗余的 28px 白方块喇叭头像行，保留 .cafe-m 多选勾选与悬停工具锚点 */
+.msg.cat[data-surface="none"]:has(> [data-note^="yn-fb-"]) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: min(var(--span-9, 680px), 100%);
+}
+
+.msg.cat[data-surface="none"]:has(> [data-note^="yn-fb-"]) > .author-row:not(:has(.reply-ref, .msg-recv)) {
+  display: none;
+}
+
+/* 若该系统回执罕见携带回复引用或接收胶囊，仅保留轻量内联行，仍隐藏白底方块头像与重复作者名 */
+.msg.cat[data-surface="none"]:has(> [data-note^="yn-fb-"]) > .author-row:has(.reply-ref, .msg-recv) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.msg.cat[data-surface="none"]:has(> [data-note^="yn-fb-"]) > .author-row > :is(.avatar, .av-wrap, .msg-head) {
+  display: none;
+}
+
+/* 跳转定位高亮环（msgJump / 右侧刻度点击）：贴合场记行或回执笺圆角 */
+.cafe-m.emph > .cafe-m-in > .msg > :is([data-note="yn-fb-slip"], [data-note="yn-fb-whisper"]) {
+  position: relative;
+}
+.cafe-m.emph > .cafe-m-in > .msg > :is([data-note="yn-fb-slip"], [data-note="yn-fb-whisper"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1.5px var(--yn-ink);
+  pointer-events: none;
+  opacity: 0;
+  animation: msg-emph var(--dur-emph, 1.8s) ease-out 1;
+}
+
+/* ==========================================================================
+ * 1. Tier A · 无框发丝场记行（[data-note="yn-fb-whisper"] & .cafe-sysc）
+ * 适用：旧持球替换、单行工位/定时状态提示、斜杠命令回执
+ * ========================================================================== */
+
+.vw-box[data-note="yn-fb-whisper"] {
+  padding: 3px 2px;
+  background: none;
+  border-radius: var(--r-s, 6px);
+  transition: background var(--dur-fast, 140ms);
+}
+
+.cafe-m:hover .vw-box[data-note="yn-fb-whisper"] {
+  background: var(--yn-mask-subtle);
+}
+
+.vw-box[data-note="yn-fb-whisper"] > .toolbar {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: var(--fs-s, 12px);
+  line-height: 1.45;
+  color: var(--yn-sub);
+}
+
+.vw-box[data-note="yn-fb-whisper"] > .toolbar > .vw-meta:first-child,
+.vw-box[data-note="yn-fb-whisper"] > .toolbar > .status:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-s, 12px);
+  font-weight: 500;
+  color: var(--yn-muted);
+  flex-shrink: 0;
+}
+
+.vw-box[data-note="yn-fb-whisper"] > .toolbar > :is(.vw-meta, .status):first-child::after {
+  content: "·";
+  margin-left: 6px;
+  color: var(--yn-faint);
+  font-weight: 400;
+}
+
+.vw-box[data-note="yn-fb-whisper"] > .toolbar .lr-t {
+  font-size: var(--fs-s, 12px);
+  color: var(--yn-sub);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vw-box[data-note="yn-fb-whisper"] > .toolbar > .vw-meta:last-child {
+  font-size: var(--fs-xs, 11px);
+  color: var(--yn-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 原生斜杠与系统单行提示（chat.node/sys -> .cafe-sysc）：去掉突兀纯灰底块，融入半透明发丝笺 */
+.cafe-m-in > .cafe-sysc,
+.msg .cafe-sysc {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  max-width: min(var(--span-9, 680px), 100%);
+  align-self: flex-start;
+  padding: 7px 12px;
+  border-radius: 9px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  font-size: var(--fs-s, 12px);
+  line-height: 1.5;
+  color: var(--yn-sub);
+}
+
+.cafe-m-in > .cafe-sysc > .ic {
+  width: 13px;
+  height: 13px;
+  align-self: center;
+  margin-top: 0;
+  color: var(--yn-muted);
+  flex-shrink: 0;
+}
+
+.cafe-m-in > .cafe-sysc b {
+  font-weight: 550;
+  color: var(--yn-ink);
+}
+
+/* ==========================================================================
+ * 2. Tier B · 半透明发丝回执笺（[data-note="yn-fb-slip"]）
+ * 适用：持球等待中、持球唤醒（命令完成 / 定时重评）、多段连接器通知
+ * ========================================================================== */
+
+.vw-box[data-note="yn-fb-slip"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  color: var(--yn-sub);
+  font-size: var(--fs-m, 13px);
+  line-height: 1.5;
+}
+
+/* 进行中的持球等待或异常唤醒：仅将 0.5px 发丝边轻微染入语义色（绝不画 3px/4px 粗左色条） */
+.vw-box[data-note="yn-fb-slip"][data-tone="warn"] {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-amber-dot) 34%, var(--yn-mask-border));
+}
+
+.vw-box[data-note="yn-fb-slip"][data-tone="danger"] {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--danger) 32%, var(--yn-mask-border));
+}
+
+/* 2.1 回执笺单行抬头 */
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 22px;
+  padding-bottom: 6px;
+  border-bottom: 0.5px solid var(--yn-mask-border);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] .status,
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] .vw-strong {
+  font-size: var(--fs-s, 12px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--yn-ink);
+}
+
+/* 进行中的持球等待：6px 琥珀色温柔呼吸圆点 */
+.msg.cat:has([data-act="holdOpen"])
+  .vw-box[data-note="yn-fb-slip"]
+  > .toolbar[data-note="yn-fb-head"]
+  .status[data-tone="warn"]::before {
+  background: var(--yn-amber-dot);
+  animation: mo-row var(--loop, 2.4s) ease-in-out infinite backwards;
+}
+
+:root[data-motion="reduce"]
+  .msg.cat:has([data-act="holdOpen"])
+  .vw-box[data-note="yn-fb-slip"]
+  > .toolbar[data-note="yn-fb-head"]
+  .status[data-tone="warn"]::before {
+  animation: none;
+}
+
+/* 结果微胶囊（如：退出码 1 · 9s / 成功 · 4s / 等待完成） */
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] > .vw-meta:not(:last-child) {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-full, 999px);
+  background: var(--yn-mask-badge);
+  font-size: var(--fs-xs, 11px);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--yn-sub);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] > .vw-meta.vw-t-ok {
+  color: var(--ok);
+  background: color-mix(in oklab, var(--ok) 10%, transparent);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] > .vw-meta.vw-t-warn {
+  color: var(--yn-amber);
+  background: color-mix(in oklab, var(--yn-amber-dot) 11%, transparent);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] > .vw-meta.vw-t-danger {
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+}
+
+/* 抬头右侧动作钮（查看等待 / 取消等待）：22px 轻量发丝胶囊 */
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] .btn {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 9px;
+  font-size: var(--fs-xs, 11px);
+  border-radius: var(--r-full, 999px);
+  background: var(--yn-glass-bg);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] .btn:hover {
+  background: var(--yn-mask-hover);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .toolbar[data-note="yn-fb-head"] > .vw-meta:last-child {
+  font-size: var(--fs-xs, 11px);
+  color: var(--yn-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2.2 结构化双列台账（事项 / 命令 / 唤醒） */
+.vw-box[data-note="yn-fb-slip"] > dl.kvg {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 5px 10px;
+  margin: 0;
+  align-items: baseline;
+}
+
+.vw-box[data-note="yn-fb-slip"] > dl.kvg > dt {
+  font-size: var(--fs-xs, 11px);
+  font-weight: 500;
+  color: var(--yn-muted);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.vw-box[data-note="yn-fb-slip"] > dl.kvg > dd {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-s, 12px);
+  line-height: 1.55;
+  color: var(--yn-ink);
+  overflow-wrap: anywhere;
+}
+
+/* 命令字段等宽胶囊：克制内嵌，不抢主视觉 */
+.vw-box[data-note="yn-fb-slip"] > dl.kvg > dd > .mono {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--yn-mask-hover);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--yn-ink);
+  overflow-wrap: anywhere;
+}
+
+/* 2.3 非结构化连接器正文兜底字号降级（12.5px 次级阅读态） */
+.vw-box[data-note="yn-fb-slip"] .msg-body,
+.vw-box[data-note="yn-fb-slip"] .msg-body .md {
+  font-size: var(--fs-s, 12px);
+  line-height: 1.55;
+  color: var(--yn-sub);
+}
+
+.vw-box[data-note="yn-fb-slip"] .msg-body pre {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--yn-mask-hover);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  font-size: 11.5px;
+}
+
+/* 2.4 终端输出尾部 & 猫的自留唤醒计划（原生 disclosure 轻量发丝折页） */
+.vw-box[data-note="yn-fb-slip"] > .ws-fold {
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 0.5px solid var(--yn-mask-border);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .ws-fold > .ws-fold-h {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 1px 4px;
+  margin: 0 -4px;
+  border-radius: 6px;
+  font-size: var(--fs-xs, 11px);
+  font-weight: 500;
+  color: var(--yn-muted);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .ws-fold > .ws-fold-h:hover {
+  background: var(--yn-mask-hover);
+  color: var(--yn-ink);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .ws-fold > .ws-fold-h > .ws-fold-s {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--yn-faint);
+  margin-left: 4px;
+}
+
+/* 收起态已显摘要预览，展开后自动隐藏单行截断预览以免重复阅读 */
+.vw-box[data-note="yn-fb-slip"] > .ws-fold > .ws-fold-h[aria-expanded="true"] > .ws-fold-s {
+  display: none;
+}
+
+.vw-box[data-note="yn-fb-slip"] > .ws-fold[data-note="yn-fb-tail"] .vw-code {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--fg-strong) 4.5%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--yn-sub);
+}
+
+.vw-box[data-note="yn-fb-slip"] > .ws-fold[data-note="yn-fb-plan"] .vw-para {
+  margin: 0;
+  padding: 2px 0 2px 16px;
+  font-size: var(--fs-s, 12px);
+  line-height: 1.55;
+  color: var(--yn-sub);
+}
+
+/* ==========================================================================
+ * 3. Tier C · 对话内决策信笺卡、来信卡、脚部异常提示与第三方插件消息统一美学
+ * 根除 .vw-card[data-tone] 的 4px 粗色条与不透明平板灰底（呼应 Yuki 002523 反馈）
+ * ========================================================================== */
+
+/* 3.1 提议审批卡 / 提问卡 / 告警卡 / 简报卡 / 作品引用卡 / 跨对话来信卡 */
+.msg :is(.vw-card, .letter) {
+  background: var(--yn-glass-bg);
+  backdrop-filter: saturate(150%) blur(16px);
+  -webkit-backdrop-filter: saturate(150%) blur(16px);
+  box-shadow:
+    inset 0 0 0 0.5px var(--yn-mask-border-strong),
+    0 2px 10px rgba(0, 0, 0, 0.03);
+  border-radius: 12px;
+  padding: 13px 16px;
+}
+
+/* 废除原版 4px 粗左侧彩色条，改用 0.5px 语义微染发丝环 + 标题前 6px 状态圆点 */
+.msg .vw-card[data-tone] {
+  box-shadow:
+    inset 0 0 0 0.5px color-mix(in oklab, var(--tone-c) 34%, var(--yn-mask-border-strong)),
+    0 2px 10px rgba(0, 0, 0, 0.03);
+}
+
+.msg .vw-card[data-tone] .vw-card-t::before {
+  width: 6px;
+  height: 6px;
+}
+
+/* 已结案结果条（已批准 / 已拒绝 / 已回答 / 已跳过）：发丝顶边安静收口 */
+.msg .vw-card .vw-result {
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 0.5px solid var(--yn-mask-border);
+  font-size: var(--fs-s, 12px);
+  color: var(--yn-muted);
+}
+
+/* 3.2 消息脚部提示条（routingWarnings / recovery.notice 等 .notice）：紧凑 inline-notice */
+.msg .notice {
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border);
+  font-size: var(--fs-s, 12px);
+  line-height: 1.45;
+  color: var(--yn-sub);
+}
+
+.msg .notice[data-tone="warn"] {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--yn-amber-dot) 32%, var(--yn-mask-border));
+}
+
+.msg .notice[data-tone="danger"] {
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--danger) 32%, var(--yn-mask-border));
+}
+
+/* 3.3 仍走 chat.node/cat 的插件/外部方标消息（含富块卡片消息）：
+ * 按 DESIGN.md §插件和外部发件人的消息，彩色 3px 左边只属于猫，非成员消息改用 1px 中性发丝线与半透明方标 */
+.msg.cat:has(> .author-row > .avatar:not([data-kind="member"])) > .author-row .avatar[data-shape="square"] {
+  background: var(--yn-mask-subtle);
+  box-shadow: inset 0 0 0 0.5px var(--yn-mask-border-strong);
+  border-radius: 7px;
+}
+
+.msg.cat:has(> .author-row > .avatar:not([data-kind="member"])) > .cat-bubble {
+  border-left: 1px solid var(--yn-mask-border-strong);
+}
+
+/* ── 4. 窄屏响应式（<= 640px）防挤压 ── */
+@media (max-width: 640px) {
+  .vw-box[data-note="yn-fb-slip"] {
+    padding: 9px 11px;
+  }
+  .vw-box[data-note="yn-fb-slip"] > dl.kvg {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+}
+
+/* Native system-line Markdown stays inline with its command label. */
+.cafe-sysc > .grow { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.cafe-sysc > .grow > .md { display: contents; }
+.cafe-sysc > .grow > .md > p { display: inline; margin: 0; }
+
+
+/* A compact view of project collection status; full documents belong in Memory. */
+[data-view="ynMaterials"] {
+  min-width: 0;
+  container-type: inline-size;
+}
+[data-key="yn-materials"] {
+  padding: var(--sp-4, 16px);
+  color: var(--fg);
+}
+[data-key="yn-materials"] .toolbar {
+  flex-wrap: wrap;
+  gap: var(--sp-2, 8px);
+}
+[data-key="yn-materials"] .search,
+[data-key="yn-materials"] .ifield {
+  width: 100%;
+  min-width: 0;
+  margin-block: var(--sp-2, 8px);
+}
+[data-key="yn-materials-hit"] {
+  gap: 4px;
+  margin: 0;
+  padding-block: var(--sp-2, 8px);
+  border-bottom: 1px solid var(--yn-mask-border);
+}
+[data-key="yn-materials"] .vw-para,
+[data-key="yn-materials"] .vw-label.below,
+[data-key="yn-materials"] .btn-text {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+[data-key="yn-materials"] .btn-text {
+  text-align: start;
+  justify-content: flex-start;
+  max-width: 100%;
+  color: var(--yn-ink);
+  font-size: 13px;
+}
+[data-key="yn-materials"] .section {
+  margin-block-start: var(--sp-5, 20px);
+  padding-block-start: var(--sp-3, 12px);
+  border-block-start: 1px solid var(--yn-mask-border);
+}
+[data-key="yn-materials"] .vw-label.below {
+  color: var(--fg-muted);
+}
+[data-key="yn-materials"] [data-act="wsTool"] {
+  color: var(--yn-blue);
+  font-size: 12px;
+}
+[data-key="yn-materials-hit"] .toolbar {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+[data-key="yn-materials-hit"] .toolbar::before {
+  display: none;
+}
+[data-key="yn-materials-hit"] .btn-text {
+  flex: 1;
+  min-width: 0;
+}
+[data-key="yn-materials-hit"] .btn-text .cafe-ellip {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-key="yn-materials-hit"] .toolbar > .vw-meta {
+  flex-shrink: 0;
+  max-width: 40%;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--yn-mask-badge);
+  font-size: 11px;
+}
+[data-key="yn-materials-hit"] > .vw-para {
+  margin: 0;
+  color: var(--yn-muted);
+  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@container (max-width: 360px) {
+  [data-key="yn-materials"] .toolbar > button {
+    max-width: 100%;
+  }
+}

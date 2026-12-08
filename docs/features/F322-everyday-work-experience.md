@@ -4,7 +4,7 @@ related_features: [F056, F083, F147, F229, F232, F269, F277, F283, F284, F290, F
 topics: [frontend, ux, discoverability, navigation, continuity, accessibility]
 doc_kind: spec
 created: 2026-09-27
-updated: 2026-11-06
+updated: 2026-12-07
 description: "把日常主屏与跨面板操作整理成看得懂、找得到、能继续的工作体验，并逐项结算已有前端承诺。"
 description_source: model
 description_author: codex-astra
@@ -28,6 +28,16 @@ mcp_admission_claims:
 > **Original source**: `private-source-id` — 比较 Codex 新版与 Clowder AI，要求分析体验差距与学习路径。
 > **Execution source**: `private-source-id` — 本 thread 负责指挥/理论与验收后 vision 守护；各 Phase 独立执行；runtime 重启后验收另列；执行由 Astra、Sol6、Sol5.6、Kimi 承担，内部解决技术/review/合入，架构/愿景/范围取舍才升级；PR 不拆碎，可多 commit。引用批注授权旧项“该 close close”。
 > **10-10 17:06 派工补充**：后续 F322 及协同的 F309/F320/F326 coding/review 由Maine Coon自己安排，非作者审查可用作者自己的独立 subagent 或 Kimi，不再新派 Sonnet/其他 Claude 猫消耗同一额度；已在跑的审查沿原来源完成，F309 #5370 的 Sonnet 明确保留。ROOT 已全文核 You 原话 `[thread-id]#private-source-id` 与设计协调 `[thread-id]#private-source-id`。此条只改后续派工，不转移已有责任，不撤销已获得的独立审查。
+
+## 旧版外观（v1）下线（2026-12-06）
+
+设置里的「新版 / 旧版」外观切换和只属于旧版的界面已删除。旧版从 10 月起已冻结，只有状态和会话两处例外。
+
+- **现在只有 v2**：`?shell=` 参数和本地存储 `cat-cafe:shell-presentation` 不再读取，存过旧版的浏览器打开就是 v2，不需要迁移。共同体房间在宿主没表态前默认按 v2 画，`?presentation=classic` 只留作链接和验收入口。
+- **删掉的**：语音控件的 classic 版本、外观偏好模块 `shell-presentation`、各面板按外观分支的 classic 一侧、文件操作的 classic 外观，以及只证明 classic 行为的测试。
+- **留下的**：PDL 主题外壳照旧在启动时写 `data-shell="v2"`；共同体通信契约里的 `presentation` 字段保持不变。
+- **顺手补的 v2 缺口**：旧版用户现在都会走到 v2，所以补了两处 v2 原来没做好的地方：装了但关着的语音服务可以从语音陪伴卡片启动；文件菜单在系统还没回应「选择应用」时把打开和选择应用置灰。
+- 本页上方状态和旧 Alpha 记录里的「仍 v1」「classic」字样是当时的记录，不改写。
 
 ## 路线图与已定事项（You 看这一节）
 

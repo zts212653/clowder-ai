@@ -52,7 +52,6 @@ try {
   browser = await chromium.launch({ headless: true });
   context = await browser.newContext({ viewport: { width: 1500, height: 1000 } });
   await context.addInitScript(() => {
-    localStorage.setItem('cat-cafe:shell-presentation', 'v2');
     localStorage.setItem('cat-cafe:shell-language', 'zh-CN');
   });
   const response = await context.request.get(`${api}/api/session`);
@@ -153,7 +152,7 @@ try {
   });
 
   await stage('same-page-initial-navigation-and-Teleport', async () => {
-    await page.goto(`${web}/thread/${source.threadId}?shell=v2`, { waitUntil: 'domcontentloaded', timeout: 90000 });
+    await page.goto(`${web}/thread/${source.threadId}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
     await page.getByRole('textbox', { name: '消息输入框' }).waitFor();
     await until(() => rooms.every(activeRoom));
     const receipt = await navigate(paths[0]);

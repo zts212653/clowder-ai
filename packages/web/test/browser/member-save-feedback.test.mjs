@@ -69,16 +69,12 @@ async function assertVisibleAlert(alert) {
   );
 }
 
-for (const [width, classic] of [
-  [1024, true],
-  [390, true],
-  [390, false],
-])
-  test(`member creation exposes a rejected save and keeps the draft retryable (${width}px/${classic ? 'classic' : 'v2'})`, async () => {
-    const { context, page, state } = await scene(width, false, classic);
+for (const width of [1024, 390])
+  test(`member creation exposes a rejected save and keeps the draft retryable (${width}px)`, async () => {
+    const { context, page, state } = await scene(width);
     try {
       await page.setViewportSize({ width, height: 700 });
-      await page.getByRole('button', { name: classic ? '+ 添加成员' : '添加成员', exact: true }).click();
+      await page.getByRole('button', { name: '添加成员', exact: true }).click();
       const editor = page.getByTestId('member-settings-page');
       await editor.waitFor();
       await editor.getByRole('button', { name: '墨墨', exact: true }).click();
@@ -104,7 +100,7 @@ for (const [width, classic] of [
       await assertVisibleAlert(editor.getByRole('alert').filter({ hasText: rejection }));
       if (screenshots)
         await page.screenshot({
-          path: path.join(screenshots, `member-create-rejected-${width}-${classic ? 'classic' : 'v2'}.png`),
+          path: path.join(screenshots, `member-create-rejected-${width}.png`),
         });
       assert.equal(rejected, 1);
       assert.equal(await name.inputValue(), '隔离保存反馈');

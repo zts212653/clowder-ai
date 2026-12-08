@@ -16,7 +16,7 @@ test(
       record.originalRoles = before.map(roleIdentity);
       const token = randomUUID().slice(0, 8);
       const nickname = `手动验收-${token}`;
-      await page.goto(new URL('/settings?s=members&view=add&manual=1&shell=v2&lang=zh', web).href);
+      await page.goto(new URL('/settings?s=members&view=add&manual=1&lang=zh', web).href);
       await page.getByRole('button', { name: '砚砚', exact: true }).click();
       await page
         .locator('section')
@@ -43,7 +43,7 @@ test(
       assert.ok(created.avatar && created.avatar !== '/avatars/default.png');
       await log('manual-role-created-with-existing-native-configuration', { catId: created.id });
 
-      await page.goto(new URL(`/settings?s=members&cat=${created.id}&shell=v2&lang=zh`, web).href);
+      await page.goto(new URL(`/settings?s=members&cat=${created.id}&lang=zh`, web).href);
       await page.getByRole('button', { name: '身份与职责', exact: true }).click();
       const revised = `${nickname}-已更新`;
       await page.getByRole('textbox', { name: '昵称', exact: true }).fill(revised);
@@ -74,7 +74,7 @@ test(
       await page.getByRole('button', { name: '身份与职责', exact: true }).click();
       assert.equal(await page.getByRole('textbox', { name: '昵称', exact: true }).inputValue(), revised);
       await page.getByRole('heading', { name: created.displayName, exact: true }).waitFor();
-      await page.goto(new URL('/settings?s=members&shell=v2&lang=zh', web).href);
+      await page.goto(new URL('/settings?s=members&lang=zh', web).href);
       const row = page.getByRole('row').filter({ has: page.getByText(revised, { exact: true }) });
       await row.waitFor();
       await row.getByText(created.displayName, { exact: true }).waitFor();
@@ -82,7 +82,7 @@ test(
       await journey.screenshot('manual-nickname-retained');
       await log('nickname-persisted-and-display-priority-verified', record.save);
 
-      await page.goto(new URL(`/settings?s=members&cat=${created.id}&shell=v2&lang=zh`, web).href);
+      await page.goto(new URL(`/settings?s=members&cat=${created.id}&lang=zh`, web).href);
       await page.getByRole('button', { name: '模型与工具', exact: true }).click();
       const model = page.getByRole('combobox', { name: '模型', exact: true });
       await model.click();

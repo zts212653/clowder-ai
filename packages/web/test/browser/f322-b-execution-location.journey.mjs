@@ -48,7 +48,6 @@ export async function runF322BExecutionLocationJourney({
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript((language) => {
-    localStorage.setItem('cat-cafe:shell-presentation', 'v2');
     localStorage.setItem('cat-cafe:shell-language', language);
     localStorage.setItem('theme', language === 'en' ? 'dark' : 'light');
   }, language);

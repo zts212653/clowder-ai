@@ -57,7 +57,6 @@ export async function verifyArrangeSourceFeedback(browser, fixture, evidence, er
         );
         await page.addInitScript(
           ({ language }) => {
-            localStorage.setItem('cat-cafe:shell-presentation', 'v2');
             localStorage.setItem('cat-cafe:shell-language', language);
             localStorage.setItem('cat-cafe:sidebar:active-tab', 'recent');
           },

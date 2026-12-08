@@ -405,28 +405,3 @@ it('drops a native quota response for A after the desktop login moves to B durin
   await read();
   expect(rows(context)[0]).toMatchObject({ quotaIdentityChanged: false, quotaData: { items: [{ left: 60 }] } });
 });
-
-it('routes the v2 managed Codex relogin action to its own account', async () => {
-  const post = vi.fn().mockResolvedValue({});
-  const { context, read } = bindAccounts(
-    [{ id: 'managed-b', displayName: 'Managed B', clientId: 'openai', authType: 'oauth', codex: { status: 'ready' } }],
-    post,
-  );
-  await read();
-  Object.assign(context, {
-    PDL_COMPONENTS: {},
-    pv: (prop: { lit: unknown }) => prop.lit,
-    h: String,
-    tc: String,
-    actAttrs: (action: string, args: Record<string, string>) => {
-      if (action === 'accRelogin') context.reloginArgs = args;
-      return '';
-    },
-  });
-  runInContext(readFileSync('public/pdl/themes/v2/components/v2/v2d.js', 'utf8'), context);
-  await runInContext(
-    'PDL_COMPONENTS.v2AccountMenu({ data: { lit: VM.accounts().login.items[0] } }); A.accRelogin(reloginArgs);',
-    context,
-  );
-  expect(post).toHaveBeenCalledExactlyOnceWith('/api/accounts/managed-b/codex/login/start');
-});

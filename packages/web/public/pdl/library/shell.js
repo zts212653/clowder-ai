@@ -44,9 +44,16 @@ function pluginEntriesStatus() {
     (load === 'error' ? btn(tc('common.retry'), { act: 'pluginsReadRetry', sm: true }) : '') + '</div>';
 }
 function sidebarEarlierControl() {
-  return VM.cafeNavEarlier?.()
-    ? '<div class="nav-foot">' + btn(tc('sidebarHistory.earlier'), { act: 'sidebarLoadEarlier', sm: true }) + '</div>'
-    : '';
+  const history = VM.cafeNavEarlier?.();
+  if (!history) return '';
+  const count = history.olderThreadCount;
+  const hint = count > 0 ? '<div class="text-label">' + h(tc('sidebarHistory.collapsed', count)) + '</div>' : '';
+  const label = history.loadingEarlier ? tc('sidebarHistory.loading')
+    : count > 0 ? tc('sidebarHistory.expandAll') : tc('sidebarHistory.earlier');
+  return '<div class="nav-foot">' + hint + btn(label, {
+    act: 'sidebarLoadEarlier', sm: true, disabled: history.loadingEarlier,
+    data: history.loadingEarlier ? ' aria-busy="true"' : '',
+  }) + '</div>';
 }
 /* o.title 标题（文字）+ o.acts 标题行右边的操作；o.foot 底部的入口（套 nav-foot） */
 function navShell(o) {

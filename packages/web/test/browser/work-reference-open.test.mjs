@@ -37,12 +37,10 @@ test(
     try {
       const roots = themeRoots(env.distDirPath, path.join(web, 'public/pdl/themes'));
       const packages = await listPackages(roots);
-      const themes = new Map(
-        await Promise.all(['default', 'v2'].map(async (id) => [id, await readPackage(roots, id)])),
-      );
+      const themes = new Map(await Promise.all(['default'].map(async (id) => [id, await readPackage(roots, id)])));
       await waitForPage(`${origin}/thread/${CURRENT_THREAD}`, server, output, { timeoutMs: 180_000 });
       browser = await chromium.launch({ headless: true });
-      for (const active of ['sys:1', 'pkg:v2'])
+      for (const active of ['sys:1'])
         await t.test(active, async () => {
           const context = await browser.newContext({
             viewport: { width: 1440, height: 1000 },
@@ -142,9 +140,6 @@ test(
             const page = await context.newPage();
             const errors = [];
             page.on('pageerror', (error) => errors.push(error.message));
-            await page.addInitScript(() => {
-              if (window === window.top) localStorage.setItem('cat-cafe:shell-presentation', 'v2');
-            });
             await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
             const button = page.locator('[data-act="workOpen"][data-rev="1"]');
             await button.waitFor({ timeout: 90_000 });

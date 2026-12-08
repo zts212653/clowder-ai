@@ -204,7 +204,6 @@ test(
         const page = await context.newPage();
         const errors = [];
         page.on('pageerror', (error) => errors.push(error.message));
-        await page.addInitScript(() => localStorage.setItem('cat-cafe:shell-presentation', 'v2'));
         await page.goto(`${origin}/thread/${CURRENT_THREAD}`, { waitUntil: 'domcontentloaded' });
         await page.locator('#stream').waitFor({ timeout: 120_000 });
         await page.locator('button[data-entry="memory"]').filter({ visible: true }).first().click();

@@ -43,7 +43,7 @@ test(
       page.on('request', (req) => {
         if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/messages') writes.push(req.postDataJSON());
       });
-      await page.goto(new URL(`/thread/${thread.id}?shell=v2&lang=zh`, web).href);
+      await page.goto(new URL(`/thread/${thread.id}?lang=zh`, web).href);
       const input = page.locator('textarea').first();
       await input.waitFor();
       const delivery = record.explicitToolInstruction ? '通过 cat_cafe_post_message ' : '';
