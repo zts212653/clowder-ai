@@ -245,7 +245,7 @@ test('an ordinary saved UUID with no matching native account receipt never enter
     },
     new AbortController().signal,
   );
-  assert.deepEqual(operations, ['initialize', 'notifications/initialized', 'tools/list']);
+  assert.deepEqual(operations, [], 'the Host launch plan does not duplicate the Worker inventory request');
   assert.deepEqual(mcpPlan.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
   assert.ok(mcpPlan.args.some((arg) => arg.includes('env_http_headers')));
   assert.ok(!mcpPlan.args.some((arg) => arg.includes(launchCredential)));

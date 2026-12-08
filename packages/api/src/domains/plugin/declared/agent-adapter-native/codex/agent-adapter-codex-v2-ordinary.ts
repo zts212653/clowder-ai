@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
+import { prepareNativeMemberMcpSources } from '../../../../../config/capabilities/native-member-mcp-sources.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { finalizeCodexAccountEnvironment } from '../../../../../config/codex-account-environment.js';
@@ -14,14 +15,12 @@ import type { FrozenExecutionBinding } from '../../../../cats/services/agents/in
 import { buildCodexNativeEffectGuardArgs } from '../../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
 import { CODEX_APPS_WRITE_APPROVAL_ARGS } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
 import {
-  codexNativeMcpThreadConfig,
+  codexMcpThreadConfigFromSources,
   inlineToml,
-  isCodexConfigObject,
 } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
 import { CODEX_DESKTOP_ISOLATION_ARGS } from '../../../../cats/services/agents/providers/codex-desktop-isolation.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
-import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import { readAgentAssetPaths } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
@@ -261,20 +260,28 @@ export async function planOrdinaryCodexProcess(
     });
   }
   let servers: Record<string, Record<string, unknown>> = {};
-  if (mcp && callback) {
-    const projected = await buildCodexMcpLaunch(
+  if (mcp?.available && callback) {
+    const selected = mcp.servers.filter((server) => server !== legacy);
+    if (
+      selected.some(
+        ({ enabled, transport, headers }) =>
+          enabled &&
+          transport === 'streamableHttp' &&
+          Object.entries(headers ?? {}).some(
+            ([key, value]) => key.toLowerCase() === 'authorization' && /^Bearer\s+.+/i.test(value),
+          ),
+      )
+    )
+      rejected('external bearer MCP is outside the current grant');
+    const sources = prepareNativeMemberMcpSources({ ...mcp, servers: selected }, callback);
+    const materialized = await codexMcpThreadConfigFromSources(
+      {
+        'cat-cafe': { command: 'echo', args: ['legacy-shim'], enabled: false },
+        ...sources,
+      },
       callback,
-      cwd,
-      legacy ? { ...mcp, servers: mcp.servers.filter((server) => server !== legacy) } : mcp,
     );
-    const materialized = await codexNativeMcpThreadConfig(projected.args, callback, projected.privateServers);
-    if (Object.keys(projected.bearerEnv).length) rejected('external bearer MCP is outside the current grant');
-    servers = Object.fromEntries(
-      Object.entries(codexConfigRecord(materialized.mcp_servers)).map(([name, server]) => {
-        if (!isCodexConfigObject(server)) rejected('ordinary MCP configuration unavailable');
-        return [name, server];
-      }),
-    );
+    servers = materialized.mcp_servers;
   }
 
   const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);

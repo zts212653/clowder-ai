@@ -66,7 +66,7 @@ for (const [provider, invoke] of Object.entries(providers)) {
   test(`${provider}: aliases of the default workspace cannot change global authorization into project authorization`, async (t) => {
     const f = fixture(t);
     const alias = join(f.dir, 'workspace-alias');
-    symlinkSync(f.main, alias, 'dir');
+    symlinkSync(f.main, alias, process.platform === 'win32' ? 'junction' : 'dir');
     putConfig(f.main, [managed({ globalEnabled: false, blockedCats: [] })]);
     assert.deepEqual(Object.keys(await invoke(f, alias)), []);
     assert.deepEqual(Object.keys(await invoke(f, `${f.main}/.`)), []);

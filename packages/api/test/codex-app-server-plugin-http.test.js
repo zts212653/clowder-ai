@@ -4,13 +4,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import {
-  codexConfigObjectFromArgs,
-  codexNativeMcpThreadConfig,
-  withoutCodexMcpAssignments,
-} from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
+import { codexMcpThreadConfigFromSources } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
 import { codexLoopbackProxyEnvironment } from '../dist/domains/cats/services/agents/providers/codex-loopback-proxy-env.js';
-import { buildCodexMcpLaunch } from '../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
+import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
 import { prepareCodexEnvironment } from '../dist/utils/codex-network-environment.js';
 import './helpers/setup-cat-registry.js';
 
@@ -119,11 +116,10 @@ function fixture(t, mode = 'shared') {
     async run(accountEnv) {
       const iterator = bindInvocationPluginMcpView(
         async function* () {
-          const chosen = await buildCodexMcpLaunch(callback, root);
+          const frozen = await captureCodexMcpInput(callback.CAT_CAFE_CAT_ID, root);
+          const sources = prepareNativeMemberMcpSources(frozen, callback);
           const shared = callback.CAT_CAFE_MCP_TRANSPORT === 'shared';
-          const config = shared
-            ? await codexNativeMcpThreadConfig(chosen.args, callback, chosen.privateServers)
-            : codexConfigObjectFromArgs(chosen.args);
+          const config = await codexMcpThreadConfigFromSources(sources, callback);
           const overrides = { ...callback, ...accountEnv };
           const env = await prepareCodexEnvironment(
             {
@@ -134,7 +130,7 @@ function fixture(t, mode = 'shared') {
           );
           yield {
             servers: config.mcp_servers,
-            launch: { env, args: shared ? withoutCodexMcpAssignments(chosen.args) : chosen.args },
+            launch: { env },
             wrappers: readdirSync(join(root, 'tmp')).filter((name) => name.startsWith('cat-cafe-codex-mcp-')),
           };
         },
@@ -151,7 +147,7 @@ function fixture(t, mode = 'shared') {
 
 test('the shared Host projection nominates five current plugin contributions as private HTTP', async (t) => {
   const f = fixture(t);
-  const { servers, launch, wrappers } = await f.run();
+  const { servers, wrappers } = await f.run();
   const second = await f.run();
   for (const entry of f.entries) {
     const server = servers[entry.capabilityId.replaceAll(':', '__')];
@@ -168,7 +164,6 @@ test('the shared Host projection nominates five current plugin contributions as 
   }
   assert.deepEqual(wrappers, [], 'HTTP contributions must never create even an unused env-wrapper');
   assert.equal(JSON.stringify(servers).includes('action-secret-'), false);
-  assert.doesNotMatch(JSON.stringify(launch.args), /action-secret-|callback-secret|mcp-env-wrapper/);
 });
 
 test('shared HTTP bypasses loopback after current account environment overrides', async (t) => {
@@ -193,7 +188,6 @@ test('shared HTTP bypasses loopback after current account environment overrides'
     assert.equal(excluded.includes('*'), false, 'loopback bypass must not disable outbound proxies');
   }
   for (const key of ['HTTP_PROXY', 'https_proxy', 'ALL_PROXY']) assert.equal(launch.env[key], accountEnv[key]);
-  assert.doesNotMatch(JSON.stringify(launch.args), /outbound\.example|account\.example|lower\.example/);
 });
 
 test('explicit stdio preserves outbound proxies while receiving the final loopback projection', async (t) => {
@@ -234,7 +228,7 @@ for (const platform of ['darwin', 'win32'])
 for (const mode of ['stdio', 'nonshared', 'custom-command', 'custom-args', 'custom-token'])
   test(`the Host nomination preserves ${mode} plugin stdio without granting shared HTTP`, async (t) => {
     const f = fixture(t, mode);
-    const { servers, launch } = await f.run();
+    const { servers } = await f.run();
     for (const entry of f.entries) {
       const server = servers[entry.capabilityId.replaceAll(':', '__')];
       assert.equal(server.url, undefined);
@@ -248,7 +242,6 @@ for (const mode of ['stdio', 'nonshared', 'custom-command', 'custom-args', 'cust
         );
       }
     }
-    assert.doesNotMatch(JSON.stringify(launch.args), /action-secret-|callback-secret|custom-action/);
   });
 
 for (const mode of ['disabled', 'blocked', 'missing', 'stale'])

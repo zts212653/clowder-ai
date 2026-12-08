@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { namedAlphaEnvironment } from '../../../../scripts/lib/alpha-coordinates.mjs';
+import { prepareNativeMemberMcpSources } from '../../dist/config/capabilities/native-member-mcp-sources.js';
+import { captureCodexMcpInput } from '../../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
 import { resolveProviderMcpConfig } from '../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
-import { buildCodexMcpLaunch } from '../../dist/domains/cats/services/agents/providers/codex-mcp-launch.js';
-import { upstreamMcpServersFromArgs } from './direct-mcp-contract.js';
 
 export const memberIds = ['codex', 'opus', 'kimi', 'glm52'];
 export const callbackFixture = {
@@ -89,8 +89,9 @@ export function fixture(t) {
 }
 
 async function codexConfig(_f, workingDirectory) {
-  const { args } = await buildCodexMcpLaunch({ ...callbackFixture, CAT_CAFE_CAT_ID: 'codex' }, workingDirectory);
-  return Object.fromEntries(Object.entries(upstreamMcpServersFromArgs(args)).filter(([, server]) => server.enabled));
+  const frozen = await captureCodexMcpInput('codex', workingDirectory);
+  const servers = prepareNativeMemberMcpSources(frozen, { ...callbackFixture, CAT_CAFE_CAT_ID: 'codex' });
+  return Object.fromEntries(Object.entries(servers).filter(([, server]) => server.enabled));
 }
 
 export const providers = {
