@@ -25,12 +25,8 @@ const requestedModel = 'gpt-5.6-sol';
 const servedModel = 'gpt-5.3-codex';
 const upstreamRequestId = '7ab62694-a1b3-4ef6-977e-7edb76b44640';
 
-test(
-  'registered Codex App Server reports only current accepted RPC turn observations through the Host',
-  {
-    skip: process.platform !== 'win32',
-  },
-  async (t) => {
+const testObservations = (name, cases) => {
+  return test(name, { skip: process.platform !== 'win32', timeout: 60_000 }, async (t) => {
     t.after(isolateAccountAuthEnvironment());
     const workerStderr = [];
     const resolve = createCodexAppServerTransport();
@@ -185,24 +181,6 @@ test(
     });
     t.after(() => service.releaseAll('fixture-close'));
     const threadId = randomUUID();
-    const cases = [
-      { mode: 'on', model: servedModel, expected: servedModel },
-      { mode: 'on', model: requestedModel, expected: requestedModel },
-      { mode: 'writer', model: servedModel, expected: servedModel },
-      { mode: 'capacity', model: servedModel, expected: servedModel },
-      { mode: 'capacity-no-anchor', model: servedModel },
-      { mode: 'capacity-recorder-rejects', model: servedModel },
-      { mode: 'diagnostics', model: servedModel },
-      { mode: 'diagnostics-eof', model: servedModel },
-      { mode: 'sse', model: servedModel, expected: servedModel },
-      { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
-      { mode: 'foreign', model: servedModel },
-      { mode: 'prior', model: servedModel },
-      { mode: 'off', model: servedModel },
-      { mode: 'fail', model: servedModel },
-      { mode: 'abort', model: servedModel },
-      { mode: 'recorder-rejects', model: servedModel },
-    ];
     for (const [round, plan] of cases.entries()) {
       await writeFile(configPath, JSON.stringify({ ...plan, round }));
       const invocationId = randomUUID();
@@ -387,5 +365,27 @@ test(
     }
     assert.doesNotMatch(workerStderr.join(''), /sensitive-response-text|private-app-turn-state|tungstenite/);
     assert.match(workerStderr.join(''), /fixture-ordinary-diagnostic/);
-  },
-);
+  });
+};
+
+testObservations('registered Codex App Server reports accepted RPC models and attributed recovery diagnostics', [
+  { mode: 'on', model: servedModel, expected: servedModel },
+  { mode: 'writer', model: servedModel, expected: servedModel },
+  { mode: 'capacity', model: servedModel, expected: servedModel },
+  { mode: 'capacity-no-anchor', model: servedModel },
+  { mode: 'capacity-recorder-rejects', model: servedModel },
+  { mode: 'diagnostics', model: servedModel },
+  { mode: 'diagnostics-eof', model: servedModel },
+]);
+
+testObservations('registered Codex App Server fences observed models to the exact accepted turn', [
+  { mode: 'on', model: requestedModel, expected: requestedModel },
+  { mode: 'sse', model: servedModel, expected: servedModel },
+  { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
+  { mode: 'foreign', model: servedModel },
+  { mode: 'prior', model: servedModel },
+  { mode: 'off', model: servedModel },
+  { mode: 'fail', model: servedModel },
+  { mode: 'abort', model: servedModel },
+  { mode: 'recorder-rejects', model: servedModel },
+]);
