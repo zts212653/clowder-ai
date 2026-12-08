@@ -126,13 +126,17 @@ function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** Say what actually changed. `-32004` also covers unusable history, so the copy must not
- *  blame the working directory or MCP set unless the carrier said so. */
+ *  blame the working directory or MCP set unless the carrier said so.
+ *
+ *  Do not promise that the history comes along: a replacement session starts empty and only
+ *  the system prompt is replayed. "Old history is kept" is a filesystem fact; "continues with
+ *  that history" would be the same kind of lie as the copy this fix replaces. */
 function bindingRolloverNotice(cause: AcpSessionBindingCause | undefined): string {
   const reason =
     cause === 'history_unavailable'
       ? '上一轮会话的原生历史已无法打开（文件缺失、损坏或存在多个候选）'
       : '上一轮会话的原生绑定已变化（工作目录或 MCP 配置）';
-  return `${reason}，旧历史已保留；本轮已自动接上新会话并带上历史继续。`;
+  return `${reason}；旧历史已保留，可在会话面板查看，本轮已在新会话中继续。`;
 }
 
 type ResumeDisposition =
@@ -1197,7 +1201,7 @@ export class AcpAgentService implements AgentService {
               reason: 'resume_rejected',
               provider: this.providerName,
               nativeType: 'acp_resumed_session_produced_no_events',
-              message: '上一轮会话恢复后没有产生任何输出，已自动换用新会话并带上历史继续；旧历史已保留。',
+              message: '上一轮会话恢复后没有产生任何输出，已自动换用新会话；旧历史已保留，本轮在新会话中继续。',
             }),
             metadata,
           } satisfies AgentMessage;

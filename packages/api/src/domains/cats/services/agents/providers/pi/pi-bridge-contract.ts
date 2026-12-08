@@ -11,7 +11,7 @@ export type PiSessionBindingReason = 'binding_drift' | 'history_unavailable';
 export function piSessionBindingData(reason: PiSessionBindingReason): { reason: PiSessionBindingReason } {
   return { reason };
 }
-export function piSessionBindingReason(data: unknown): PiSessionBindingReason | undefined {
+export function readPiSessionBindingReason(data: unknown): PiSessionBindingReason | undefined {
   if (!data || typeof data !== 'object') return undefined;
   const reason = (data as { reason?: unknown }).reason;
   return reason === 'binding_drift' || reason === 'history_unavailable' ? reason : undefined;

@@ -77,6 +77,9 @@ test('real ACP Host replaces a rejected Pi native binding instead of welding the
     );
     assert.equal(rollover.semanticEvent?.category, 'warning');
     assert.match(rollover.semanticEvent.message, /旧历史已保留/);
+    // A replacement session starts empty and only replays the system prompt: promising that the
+    // conversation "continues with the old history" would be the flaw this fix exists to remove.
+    assert.doesNotMatch(rollover.semanticEvent.message, /带上历史/);
     // Announce after the commit, never before it: the Host's session_init handler is what
     // seals + rebinds, and it can throw. Pre-announcing would claim success prematurely.
     assert.equal(JSON.parse(rollover.content).status, 'succeeded');
@@ -256,12 +259,9 @@ test('unusable Pi history is announced with its own cause, not blamed on the MCP
     );
     const replacement = second.find((m) => m.type === 'session_init');
     assert.notEqual(replacement?.sessionId, id);
-    const notice = second.find(
-      (m) => m.type === 'system_info' && m.content?.includes('session_rollover_lifecycle'),
-    );
+    const notice = second.find((m) => m.type === 'system_info' && m.content?.includes('session_rollover_lifecycle'));
     assert.ok(notice);
     assert.equal(JSON.parse(notice.content).reason, 'resume_rejected');
     assert.match(notice.semanticEvent.message, /原生历史已无法打开/);
     assert.doesNotMatch(notice.semanticEvent.message, /工作目录或 MCP 配置/);
   }));
-

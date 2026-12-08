@@ -21,7 +21,7 @@ import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js'
 import { buildChildEnv } from '../../../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../../../utils/cli-spawn-win.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../../utils/cli-supervised-process.js';
-import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR, piSessionBindingReason } from '../pi/pi-bridge-contract.js';
+import { PI_BRIDGE_NAME, PI_SESSION_BINDING_ERROR, readPiSessionBindingReason } from '../pi/pi-bridge-contract.js';
 import { AcpCwdIdentityTracker } from './acp-cwd-identity.js';
 import { type AcpPromptInput, toAcpPromptContent } from './acp-prompt-content.js';
 import { AcpSessionBindingError, ActiveSessionCache } from './active-session-cache.js';
@@ -498,7 +498,7 @@ export class AcpClient {
         error instanceof AcpProtocolError &&
         error.code === PI_SESSION_BINDING_ERROR
       ) {
-        const reason = piSessionBindingReason(error.data);
+        const reason = readPiSessionBindingReason(error.data);
         // A verdict this client does not understand must not be healed silently.
         if (!reason) throw error;
         throw new AcpSessionBindingError(error.message, 'binding_mismatch', reason);

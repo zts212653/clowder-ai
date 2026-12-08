@@ -3,8 +3,9 @@ import { createRequire } from 'node:module';
 import { join, toNamespacedPath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { piErrorExcerpt } from './pi-rpc-diagnostics.js';
-import { assertPiHistoryIntegrity } from './pi-session-integrity.js';
+import { assertPiHistoryIntegrity, tagPiHistoryUnavailable } from './pi-session-integrity.js';
 import type { PiSessionSlot } from './pi-session-store.js';
+import { PiSessionHistoryUnavailableError } from './pi-session-store.js';
 
 interface WriterLease {
   exec(sql: string): void;
@@ -41,11 +42,15 @@ try {
   process.argv = [process.execPath, entry, ...args];
   await import(pathToFileURL(entry).href);
 } catch (error) {
-  // Never emit module paths, argv, raw loader/SQLite errors or credentials.
+  // Never emit module paths, argv, raw loader/SQLite errors or credentials. The `Pi ` prefix test
+  // below only decides whether a message is already safe to show; it carries no meaning.
   const message =
     error instanceof Error && /^(?:Pi |Persistent Pi requires)/.test(error.message)
       ? error.message
       : 'Pi persistent writer could not start; check Node 24, storage permissions and the installed Pi CLI';
-  process.stderr.write(`${piErrorExcerpt(message)}\n`);
+  // The integrity verdict has to survive the process boundary, and the bridge must not have to
+  // parse Chinese prose for it, so tag it explicitly.
+  const line = error instanceof PiSessionHistoryUnavailableError ? tagPiHistoryUnavailable(error.message) : message;
+  process.stderr.write(`${piErrorExcerpt(line)}\n`);
   process.exitCode = 1;
 }

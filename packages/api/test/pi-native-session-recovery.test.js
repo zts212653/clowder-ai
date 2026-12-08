@@ -197,6 +197,9 @@ test('Pi refuses a damaged history body before the native loader can skip or rep
       assert.equal(reply.error.code, -32004);
       // The verdict carries its own reason: a damaged body is not "the binding drifted".
       assert.deepEqual(reply.error.data, { reason: 'history_unavailable' });
+      // The ASCII token is a wire marker, not something a user or a log reader should see.
+      assert.doesNotMatch(reply.error.message, /PI_HISTORY_UNAVAILABLE/);
+      assert.match(reply.error.message, /Pi 原生会话历史损坏/);
       assert.equal(readFileSync(file, 'utf8'), damaged, 'neither repair nor replacement is allowed');
       assert.equal(readFileSync(join(root, 'started'), 'utf8'), nativePid, 'native loader must not run');
     }

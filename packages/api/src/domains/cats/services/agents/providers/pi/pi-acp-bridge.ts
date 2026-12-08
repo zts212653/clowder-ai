@@ -12,7 +12,7 @@ import {
 } from './pi-bridge-contract.js';
 import { piErrorExcerpt } from './pi-rpc-diagnostics.js';
 import { type PiRecord, record } from './pi-rpc-process.js';
-import { PI_HISTORY_UNAVAILABLE_MARKER } from './pi-session-integrity.js';
+import { PI_HISTORY_UNAVAILABLE_TOKEN, stripPiHistoryUnavailableTag } from './pi-session-integrity.js';
 import {
   PiSessionBindingChangedError,
   PiSessionHistoryUnavailableError,
@@ -22,11 +22,11 @@ import {
   piDigest,
 } from './pi-session-store.js';
 
-function piSessionBindingReason(error: unknown): PiSessionBindingReason | undefined {
+function piSessionBindingReasonOfError(error: unknown): PiSessionBindingReason | undefined {
   if (error instanceof PiSessionBindingChangedError) return 'binding_drift';
   if (error instanceof PiSessionHistoryUnavailableError) return 'history_unavailable';
   // The persistent writer validates history in its own process, so its verdict arrives as text.
-  if (error instanceof Error && error.message.includes(PI_HISTORY_UNAVAILABLE_MARKER)) return 'history_unavailable';
+  if (error instanceof Error && error.message.includes(PI_HISTORY_UNAVAILABLE_TOKEN)) return 'history_unavailable';
   return undefined;
 }
 
@@ -103,7 +103,7 @@ export class PiAcpBridge {
       }
     } catch (error) {
       if (request.id !== undefined) {
-        const reason = piSessionBindingReason(error);
+        const reason = piSessionBindingReasonOfError(error);
         this.write({
           jsonrpc: '2.0',
           id: request.id,
@@ -112,7 +112,10 @@ export class PiAcpBridge {
             // and `history_unavailable` are recoverable; anything else keeps its own code so
             // configuration faults (restricted policy, relative cwd) are never healed over.
             code: request.method === 'session/load' && reason ? PI_SESSION_BINDING_ERROR : -32603,
-            message: error instanceof Error ? piErrorExcerpt(error.message, 1500) : 'Pi bridge request failed',
+            message:
+              error instanceof Error
+                ? piErrorExcerpt(stripPiHistoryUnavailableTag(error.message), 1500)
+                : 'Pi bridge request failed',
             ...(request.method === 'session/load' && reason ? { data: piSessionBindingData(reason) } : {}),
           },
         });
