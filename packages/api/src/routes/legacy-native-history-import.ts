@@ -1,20 +1,29 @@
 import { realpath } from 'node:fs/promises';
-import { codexGatewayCredentialVersion } from '../config/codex-execution-account.js';
-import { resolveCodexV2Gateway } from '../config/native-accounts/codex-gateway-session.js';
+import {
+  codexGatewayCredentialVersion,
+  codexGatewayLegacyProfile,
+  resolveCodexLegacyHistoryScope,
+} from '../config/codex-execution-account.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../domains/cats/services/agents/invocation/import-execution-boundary.js';
 import type { LocalSessionMetadata } from '../domains/cats/services/types.js';
 import {
-  codexV2InspectedLegacyRollout,
   type InspectHistorySnapshot,
-  prepareCodexV2CustomImport,
-} from '../domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
-import { matchesRuntimeOfficialAgentProvider } from '../domains/plugin/declared/agent-adapter-official-clients.js';
+  inspectedLegacyHistorySource,
+  type LegacyHistorySource,
+  prepareLegacyHistoryImport,
+} from '../domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+import { resolveCodexV2Gateway } from '../config/native-accounts/codex-gateway-session.js';
+import {
+  codexV2OAuthRoleRef as codexV2F322RoleRef,
+  matchesRuntimeOfficialAgentProvider,
+  officialFirstPartyPluginMetadata,
+} from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { pathsEqual } from '../utils/project-path.js';
 
-export const codexV2F322RoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
+export { codexV2F322RoleRef };
 
 type ImportedBinding = Awaited<ReturnType<typeof captureImportedSessionBinding>>;
 type FrozenGateway = Pick<
@@ -79,8 +88,9 @@ export function isCodexAppServerHistoryImport(
   metadata: LocalSessionMetadata,
 ): boolean {
   const matches =
-    metadata.clientId === 'openai' && matchesRuntimeOfficialAgentProvider(agentProvider, codexV2F322RoleRef);
-  if (Object.hasOwn(metadata, codexV2InspectedLegacyRollout) && !matches) {
+    metadata.clientId === officialFirstPartyPluginMetadata(codexV2F322RoleRef)?.clientId &&
+    matchesRuntimeOfficialAgentProvider(agentProvider, codexV2F322RoleRef);
+  if (Object.hasOwn(metadata, inspectedLegacyHistorySource) && !matches) {
     throw new Error('Codex App Server import role changed after inspection');
   }
   return matches;
@@ -96,8 +106,8 @@ export async function prepareCodexV2F322Import(
   const { catConfig, implementation, hostExecutionBoundary: boundary, executionAccount } = binding;
   if (!isCodexAppServerHistoryImport(catConfig?.agentProvider, metadata) || !catConfig) return boundary;
   const { sessionId } = metadata;
-  const source = (metadata as LocalSessionMetadata & { [codexV2InspectedLegacyRollout]?: string })[
-    codexV2InspectedLegacyRollout
+  const source = (metadata as LocalSessionMetadata & { [inspectedLegacyHistorySource]?: LegacyHistorySource })[
+    inspectedLegacyHistorySource
   ];
   if (
     !source ||
@@ -128,13 +138,14 @@ export async function prepareCodexV2F322Import(
         record.externalImport?.cliSessionId === sessionId &&
         record.externalImport.clientId === 'openai' &&
         pathsEqual(record.externalImport.projectPath, cwd);
-      await prepareCodexV2CustomImport({
+      await prepareLegacyHistoryImport({
         sessionId,
         source,
         ready,
         assertOwner: assertCurrent,
         inspect,
-        readGateway: () => resolveCodexV2F322Gateway(binding, record.id),
+        profile: codexGatewayLegacyProfile,
+        readScope: () => resolveCodexLegacyHistoryScope(resolveCodexV2F322Gateway(binding, record.id)),
       });
     },
   };

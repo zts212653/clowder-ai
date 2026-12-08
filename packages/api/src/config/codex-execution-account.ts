@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
 import type { ExecutionAccountSnapshot } from '@cat-cafe/shared';
+import { pathsEqual } from '../utils/project-path.js';
 import type { RuntimeProviderProfile } from './account-resolver.js';
-import type { CodexAccountLaunchDescriptor } from './codex-account-launch.js';
+import { type CodexAccountLaunchDescriptor, resolveCodexApiExecutionHomePath } from './codex-account-launch.js';
 /** Freeze the accepted producer snapshot, never the later binding or a fresh config read. */
 export function codexExecutionAccountSnapshot(
   account: RuntimeProviderProfile,
@@ -48,4 +50,22 @@ export function codexGatewayProfileInput(
   imported: boolean,
 ) {
   return { workspace: cwd, endpoint: gateway.baseUrl, direct: gateway.loopback, imported };
+}
+
+export async function resolveCodexLegacyHistoryScope(
+  gateway: Parameters<typeof codexGatewayProfileIdentity>[1] &
+    Parameters<typeof codexGatewayProfileInput>[1] & {
+      workingDirectory: string;
+      legacyDescriptor: CodexAccountLaunchDescriptor;
+    },
+) {
+  const cwd = await realpath(gateway.workingDirectory);
+  const legacyHome = resolveCodexApiExecutionHomePath(gateway.legacyDescriptor, gateway.baseUrl, cwd, {});
+  if (!pathsEqual(await realpath(legacyHome), legacyHome)) throw new Error('Legacy account history root is unsafe');
+  return {
+    cwd,
+    legacyHome,
+    identity: codexGatewayProfileIdentity(cwd, gateway),
+    settings: codexGatewayProfileInput(cwd, gateway, true),
+  };
 }

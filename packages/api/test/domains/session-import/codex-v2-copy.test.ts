@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { type CatConfig, catRegistry, createCatId } from '@cat-cafe/shared';
@@ -14,6 +14,7 @@ import {
   codexGatewayLegacyProfile,
   codexGatewayProfileIdentity,
   codexGatewayProfileInput,
+  resolveCodexLegacyHistoryScope,
 } from '../../../src/config/codex-execution-account.js';
 import {
   captureHostExecutionBoundary,
@@ -21,13 +22,13 @@ import {
 } from '../../../src/domains/cats/services/agents/invocation/host-execution-boundary.js';
 import { SessionChainStore } from '../../../src/domains/cats/services/stores/ports/SessionChainStore.js';
 import { openAgentNativeProfile } from '../../../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
-  codexV2InspectedLegacyRollout,
   type InspectHistorySnapshot,
-  inspectCodexV2LegacyLocalSession,
-  prepareCodexV2CustomImport,
-} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
+  inspectedLegacyHistorySource,
+  inspectLegacyHistory,
+  prepareLegacyHistoryImport,
+} from '../../../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   codexV2F322RoleRef,
   prepareCodexV2F322Import,
@@ -76,7 +77,7 @@ test(
       )
       .digest('hex');
     assert.equal(basename(home), oldKey);
-    const inspect = await createHistoryInspector(t);
+    const { inspect } = await createHistoryInspector(t);
     const sessionId = '01a2396e-b56f-7602-9f56-e9267dd2b966';
     const prepare = (imported: boolean) =>
       inspect({
@@ -104,7 +105,7 @@ test(
   },
 );
 
-async function createHistoryInspector(t: TestContext): Promise<InspectHistorySnapshot> {
+async function createHistoryInspector(t: TestContext) {
   const { packageRoot, manifest } = await loadCodexFixturePackage(t);
   const lease = await new ModuleExecutionWorker().lease('declared-codex-rollout-inspect');
   t.after(() => lease.close());
@@ -122,7 +123,13 @@ async function createHistoryInspector(t: TestContext): Promise<InspectHistorySna
   });
   const inspect = registry.resolve(ref, { catId: createCatId('codex-history-fixture') })?.inspectLocalSession;
   assert.ok(inspect);
-  return (snapshot) => inspect({ ...snapshot, invocationId: 'rollout-inspect', timeoutMs: 8_000 });
+  const layout = manifest.adapters.find(({ id }) => id === ref.contributionId)?.legacyHistoryLayout;
+  assert.ok(layout);
+  return {
+    layout,
+    inspect: ((snapshot) =>
+      inspect({ ...snapshot, invocationId: 'rollout-inspect', timeoutMs: 8_000 })) satisfies InspectHistorySnapshot,
+  };
 }
 
 async function legacyFixture(t: TestContext, provider = 'custom') {
@@ -148,17 +155,21 @@ async function legacyFixture(t: TestContext, provider = 'custom') {
   const locks = join(legacyHome, 'thread-writer-locks');
   await mkdir(locks);
   await writeFile(join(locks, '.coordination.lock'), '', { flag: 'wx' });
+  const { inspect, layout } = await createHistoryInspector(t);
+  const readGateway = () => ({ ...gateway, legacyDescriptor, workingDirectory: cwd, beforeProviderLaunch: undefined });
   return {
     root,
     locks,
     filename,
     original,
+    readGateway,
     input: {
       sessionId,
-      source,
+      source: { path: source, layout },
       ready: false,
-      inspect: await createHistoryInspector(t),
-      readGateway: () => ({ ...gateway, legacyDescriptor, workingDirectory: cwd, beforeProviderLaunch: undefined }),
+      inspect,
+      profile: codexGatewayLegacyProfile,
+      readScope: () => resolveCodexLegacyHistoryScope(readGateway()),
       assertOwner: async () => {},
     },
   };
@@ -168,25 +179,26 @@ test(
   'Codex old rollout publishes once and a ready retry retains appended V2 bytes',
   { skip: process.platform !== 'win32' },
   async (t) => {
-    const { input, original, filename } = await legacyFixture(t);
-    const destination = await prepareCodexV2CustomImport(input);
-    assert.notEqual(destination, input.source);
+    const { input, original, filename, readGateway } = await legacyFixture(t);
+    const destination = await prepareLegacyHistoryImport(input);
+    assert.notEqual(destination, input.source.path);
     assert.equal(await readFile(destination, 'utf8'), original);
-    assert.equal(await prepareCodexV2CustomImport(input), destination);
+    assert.equal(await prepareLegacyHistoryImport(input), destination);
     const v2Turn = '{"type":"synthetic_new_turn"}\n';
     await writeFile(destination, v2Turn, { flag: 'a' });
-    await assert.rejects(prepareCodexV2CustomImport(input), /does not match the authorized snapshot/);
-    assert.equal(await prepareCodexV2CustomImport({ ...input, ready: true }), destination);
+    await assert.rejects(prepareLegacyHistoryImport(input), /does not match the authorized snapshot/);
+    assert.equal(await prepareLegacyHistoryImport({ ...input, ready: true }), destination);
     await assert.rejects(
-      prepareCodexV2CustomImport({
+      prepareLegacyHistoryImport({
         ...input,
         ready: true,
-        readGateway: () => ({ ...input.readGateway(), credentialVersion: 'rotated-fixture-credential' }),
+        readScope: () =>
+          resolveCodexLegacyHistoryScope({ ...readGateway(), credentialVersion: 'rotated-fixture-credential' }),
       }),
       { code: 'ENOENT' },
     );
     assert.equal(await readFile(destination, 'utf8'), original + v2Turn);
-    assert.equal(await readFile(input.source, 'utf8'), original);
+    assert.equal(await readFile(input.source.path, 'utf8'), original);
     assert.deepEqual(await readdir(dirname(destination)), [filename]);
   },
 );
@@ -223,18 +235,26 @@ test(
         }),
       ]);
       assert.match(String(first[0]), /locked/);
-      await assert.rejects(inspectCodexV2LegacyLocalSession(input.readGateway(), input.sessionId, input.inspect), {
-        code: 'SESSION_ACTIVE_WRITER',
-      });
-      await assert.rejects(prepareCodexV2CustomImport(input), { code: 'SESSION_ACTIVE_WRITER' });
-      assert.equal(await readFile(input.source, 'utf8'), original);
+      await assert.rejects(
+        inspectLegacyHistory(await input.readScope(), input.source.layout, input.sessionId, input.inspect),
+        {
+          code: 'SESSION_ACTIVE_WRITER',
+        },
+      );
+      await assert.rejects(prepareLegacyHistoryImport(input), { code: 'SESSION_ACTIVE_WRITER' });
+      assert.equal(await readFile(input.source.path, 'utf8'), original);
     } finally {
       child.stdin.end();
       assert.deepEqual(await exit, [0, null]);
     }
-    const metadata = await inspectCodexV2LegacyLocalSession(input.readGateway(), input.sessionId, input.inspect);
+    const metadata = await inspectLegacyHistory(
+      await input.readScope(),
+      input.source.layout,
+      input.sessionId,
+      input.inspect,
+    );
     assert.equal(metadata.firstPrompt, 'Synthetic first prompt');
-    assert.equal(metadata[codexV2InspectedLegacyRollout], input.source);
+    assert.deepEqual(metadata[inspectedLegacyHistorySource], input.source);
     assert.ok(!JSON.stringify(metadata).includes('rollout-'));
     assert.deepEqual((await readdir(locks)).sort(), ['.coordination.lock', `${input.sessionId}.lock`]);
     assert.equal(await readFile(lock, 'utf8'), '');
@@ -247,17 +267,48 @@ test(
   async (t) => {
     const { root, input, filename } = await legacyFixture(t);
     await assert.rejects(
-      prepareCodexV2CustomImport({ ...input, source: join(root, filename) }),
+      prepareLegacyHistoryImport({ ...input, source: { ...input.source, path: join(root, filename) } }),
       /outside the selected legacy/,
     );
-    const writer = await open(input.source, 'r+');
+    const writer = await open(input.source.path, 'r+');
     try {
-      await assert.rejects(prepareCodexV2CustomImport(input), { code: 'SESSION_ACTIVE_WRITER' });
+      await assert.rejects(prepareLegacyHistoryImport(input), { code: 'SESSION_ACTIVE_WRITER' });
     } finally {
       await writer.close();
     }
     const wrongProvider = await legacyFixture(t, 'clowder_gateway');
-    await assert.rejects(prepareCodexV2CustomImport(wrongProvider.input), /different session, provider or workspace/);
+    await assert.rejects(prepareLegacyHistoryImport(wrongProvider.input), /different session, provider or workspace/);
+  },
+);
+
+test(
+  'Legacy history allows local-day rollover, rejects ambiguity and keeps the exact physical account root',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const { input, original } = await legacyFixture(t);
+    const scope = await input.readScope();
+    const previous = join(
+      scope.legacyHome,
+      'sessions',
+      '2026',
+      '12',
+      '02',
+      `rollout-2026-12-02T23-04-46-${input.sessionId}.jsonl`,
+    );
+    await mkdir(dirname(previous), { recursive: true });
+    await rename(input.source.path, previous);
+    const inspect = () => inspectLegacyHistory(scope, input.source.layout, input.sessionId, input.inspect);
+    assert.equal((await inspect())[inspectedLegacyHistorySource].path, previous);
+    await writeFile(input.source.path, original, { flag: 'wx' });
+    await assert.rejects(inspect(), /session path is ambiguous/);
+
+    const foreign = join(dirname(dirname(scope.legacyHome)), '0'.repeat(64), '.codex');
+    await mkdir(dirname(foreign), { recursive: true });
+    await rename(scope.legacyHome, foreign);
+    await symlink(foreign, scope.legacyHome, 'junction');
+    await assert.rejects(input.readScope(), /account history root is unsafe/);
   },
 );
 
@@ -325,8 +376,13 @@ for (const roleRef of [codexV2F322RoleRef, 'plugin:official.agent-codex/codex-ap
       const transcript = `${JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd, model_provider: 'custom' } })}\n`;
       await writeFile(source, transcript, { flag: 'wx' });
       const permitted = resolveCodexV2F322Gateway(binding, sessionId);
-      const inspect = await createHistoryInspector(t);
-      const metadata = await inspectCodexV2LegacyLocalSession(permitted, sessionId, inspect);
+      const { inspect, layout } = await createHistoryInspector(t);
+      const metadata = await inspectLegacyHistory(
+        await resolveCodexLegacyHistoryScope(permitted),
+        layout,
+        sessionId,
+        inspect,
+      );
       const replacedBinding = {
         ...binding,
         catConfig: { ...catConfig, carrier: 'cli' as const, agentProvider: 'plugin:official.agent-codex/codex' },

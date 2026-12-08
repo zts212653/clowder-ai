@@ -222,6 +222,21 @@ const adapterEntry = z
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
+    legacyHistoryLayout: z
+      .strictObject({
+        partition: z.literal('uuid7-local-day'),
+        directory: nativeRelativePath,
+        fileName: z.string().regex(/^[a-z0-9_.-]{0,40}\{timestamp\}[a-z0-9_.-]{0,20}\{session\}[a-z0-9_.-]{1,20}$/i),
+        coordinator: nativeRelativePath,
+        writer: z
+          .string()
+          .refine(
+            (path) =>
+              path.split('{session}').length === 2 &&
+              nativeRelativePath.safeParse(path.replace('{session}', 'id')).success,
+          ),
+      })
+      .optional(),
     nativeHistorySnapshot: z
       .strictObject({
         home: localNativeHome,

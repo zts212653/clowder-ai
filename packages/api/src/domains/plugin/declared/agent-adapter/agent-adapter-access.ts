@@ -1063,6 +1063,16 @@ export function createAgentAdapterV2Access(
       const entry = (await active(ref))?.entry;
       return entry && 'sessionIdPattern' in entry ? entry.sessionIdPattern : undefined;
     },
+    async legacyHistoryLayout(ref: Ref) {
+      const current = await active(ref);
+      if (
+        current?.packageRecord &&
+        'legacyHistoryLayout' in current.entry &&
+        discoveryTransport(ref, current.lifetime) &&
+        isVerifiedAgentArchive({ instance: current.instance, packageRecord: current.packageRecord }, current.entry)
+      )
+        return current.entry.legacyHistoryLayout;
+    },
     async list() {
       const { instances } = await inventory.snapshot({ currentOnly: true });
       return instances.flatMap((instance) => {

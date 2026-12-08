@@ -1,4 +1,5 @@
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
+import { resolveCodexLegacyHistoryScope } from './config/codex-execution-account.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
@@ -26,8 +27,11 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
-import { codexV2F322RoleRef, isCodexAppServerHistoryImport } from './routes/legacy-native-history-import.js';
-import type { InspectHistorySnapshot } from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
+import {
+  type InspectHistorySnapshot,
+  inspectedLegacyHistorySource,
+  inspectLegacyHistory,
+} from './domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
 import {
   agyAdapterRef,
   codexAdapter,
@@ -42,6 +46,7 @@ import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surfac
 import { createPluginConversationDelivery } from './domains/plugin/host-surface/plugin-conversation-delivery.js';
 import { catRegistryMentionPatterns } from './infrastructure/connectors/mention-parser.js';
 import { assertRecoveryCurrent } from './infrastructure/recovery/recovery-deadline.js';
+import { codexV2F322RoleRef, isCodexAppServerHistoryImport } from './routes/legacy-native-history-import.js';
 /**
  * Clowder AI API Server
  * 后端 API 入口
@@ -204,7 +209,6 @@ import {
   stopWithWindowsJobProof,
 } from './domains/cats/services/agents/invocation/WindowsJobStopRecovery.js';
 import { createZombieTerminalRecovery } from './domains/cats/services/agents/invocation/ZombieTerminalRecovery.js';
-import { isNativeRealtimeCompanionDeployment } from './domains/concierge/live/live-realtime-feature.js';
 import { clearL0Cache, clearL0CacheOwner, warmL0Cache } from './domains/cats/services/agents/providers/l0-compiler.js';
 import { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
 import { AgentServiceUnavailableError } from './domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
@@ -282,6 +286,7 @@ import { TtsRegistry } from './domains/cats/services/tts/TtsRegistry.js';
 import { startTtsCacheCleaner } from './domains/cats/services/tts/tts-cache-cleaner.js';
 import { initVoiceBlockSynthesizer } from './domains/cats/services/tts/VoiceBlockSynthesizer.js';
 import type { AgentService, ClaudeCompactionHooksFactory } from './domains/cats/services/types.js';
+import { isNativeRealtimeCompanionDeployment } from './domains/concierge/live/live-realtime-feature.js';
 import { EntrustedWorkHumanTerminalService } from './domains/growing/EntrustedWorkHumanTerminalService.js';
 import {
   type EntrustedWorkChangeReason,
@@ -7872,10 +7877,10 @@ async function initializeApi(
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
     if (legacyGateway) {
-      const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
-        import('./routes/legacy-native-history-import.js'),
-        import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'),
-      ]);
+      const { resolveCodexV2F322Gateway } = await import('./routes/legacy-native-history-import.js');
+      const ref = resolveRuntimeMemberSessionRef(catConfig);
+      const layout = ref && 'pluginId' in ref && (await pluginRuntime.agentAdaptersV2.legacyHistoryLayout(ref));
+      if (!layout) throw new Error('Declared native history layout is unavailable');
       const inspectSnapshot = inspectHistorySnapshot(catId);
       if (owner.threadId) {
         const binding = await captureLocalImportBinding({
@@ -7883,8 +7888,9 @@ async function initializeApi(
           userId: owner.userId,
           threadId: owner.threadId,
         });
-        return inspectCodexV2LegacyLocalSession(
-          resolveCodexV2F322Gateway(binding, sessionId),
+        return inspectLegacyHistory(
+          await resolveCodexLegacyHistoryScope(resolveCodexV2F322Gateway(binding, sessionId)),
+          layout,
           sessionId,
           inspectSnapshot,
         );
@@ -7901,8 +7907,9 @@ async function initializeApi(
         workspace: { workingDirectory: workspace.path, usesDefaultWorkspace: true },
       });
       const binding = { ...frozen, implementation: agentRegistry.get(catId).implementationSnapshot?.() };
-      return inspectCodexV2LegacyLocalSession(
-        resolveCodexV2F322Gateway(binding, sessionId),
+      return inspectLegacyHistory(
+        await resolveCodexLegacyHistoryScope(resolveCodexV2F322Gateway(binding, sessionId)),
+        layout,
         sessionId,
         inspectSnapshot,
       );
@@ -7953,14 +7960,10 @@ async function initializeApi(
       const binding = await captureLocalImportBinding(input);
       const codexHistory =
         process.platform === 'win32' && isCodexAppServerHistoryImport(binding.catConfig?.agentProvider, metadata);
-      const codexLegacyLocator = codexHistory
-        ? (await import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'))
-            .codexV2InspectedLegacyRollout
-        : undefined;
       if (
         codexHistory &&
         (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
-          (codexLegacyLocator && Object.hasOwn(metadata, codexLegacyLocator)))
+          Object.hasOwn(metadata, inspectedLegacyHistorySource))
       ) {
         const { prepareCodexV2F322Import } = await import('./routes/legacy-native-history-import.js');
         return prepareCodexV2F322Import(

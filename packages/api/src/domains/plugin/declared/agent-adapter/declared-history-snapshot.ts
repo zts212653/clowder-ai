@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, link, lstat, realpath, unlink } from 'node:fs/promises';
+import { copyFile, link, lstat, open, opendir, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import type { AgentAdapterEntry } from '@clowder-ai/agent-contract';
@@ -14,9 +14,9 @@ import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../cats/services/agents/invocation/import-execution-boundary.js';
-import type { LocalSessionMetadata } from '../../../cats/services/types.js';
+import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../cats/services/types.js';
 import { ensureAgentProfileDirectory } from './agent-file-resources.js';
-import { openAgentNativeProfile } from './agent-launch-gatekeeper.js';
+import { agentProfileKey, openAgentNativeProfile } from './agent-launch-gatekeeper.js';
 
 const copyScript = [
   "$ErrorActionPreference = 'Stop'",
@@ -53,11 +53,16 @@ function activeWriter(): never {
   throw Object.assign(new Error('The native session is still being written'), { code: 'SESSION_ACTIVE_WRITER' });
 }
 
-async function sourceIdentity(path: string) {
+async function physicalHistoryFile(path: string) {
   const entry = await lstat(path, { bigint: true });
   if (!entry.isFile() || !pathsEqual(await realpath(path), path)) throw new Error('Transcript path is unsafe');
-  return [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join('/');
+  return {
+    identity: [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join('/'),
+    lastActivityAt: Number(entry.mtimeMs),
+  };
 }
+
+const sourceIdentity = async (path: string) => (await physicalHistoryFile(path)).identity;
 
 type NativeHistoryLocks = { coordinator: string; writer: string };
 
@@ -138,6 +143,147 @@ export async function publishAgentHistorySnapshot(
 }
 
 type Entry = Extract<AgentAdapterEntry, { clientId: string }>;
+type LegacyHistoryLayout = NonNullable<Entry['legacyHistoryLayout']>;
+
+export type InspectHistorySnapshot = (input: {
+  sessionId: string;
+  cwd: string;
+  historySnapshot: NonNullable<LocalSessionReadInput['historySnapshot']>;
+  historySnapshotProfileHome?: string;
+}) => Promise<LocalSessionMetadata>;
+
+function legacyHistoryCoordinates(root: string, sessionId: string, layout: LegacyHistoryLayout) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId))
+    throw new Error('Legacy UUIDv7 session cannot be inspected');
+  const date = new Date(Number.parseInt(sessionId.slice(0, 8) + sessionId.slice(9, 13), 16));
+  date.setUTCHours(0, 0, 0, 0);
+  // A writer may use its local date even though the UUID timestamp is UTC.
+  const days = [-1, 0, 1]
+    .map((offset) => new Date(date.getTime() + offset * 86_400_000).toISOString().slice(0, 10))
+    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+    .map((day) => join(root, layout.directory, ...day.split('-')));
+  const pattern = layout.fileName
+    .replaceAll('.', '\\.')
+    .replace('{timestamp}', '\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}')
+    .replace('{session}', sessionId);
+  return {
+    days,
+    filename: new RegExp(`^${pattern}$`, 'i'),
+    locks: {
+      coordinator: join(root, layout.coordinator),
+      writer: join(root, layout.writer.replace('{session}', sessionId)),
+    },
+  };
+}
+
+async function inspectSnapshot(
+  path: string,
+  sessionId: string,
+  cwd: string,
+  lastActivityAt: number,
+  inspect: InspectHistorySnapshot,
+  profile?: { home: string; settings: Record<string, unknown> },
+) {
+  const buffer = Buffer.alloc(262_144);
+  const handle = await open(path, 'r');
+  const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0).finally(() => handle.close());
+  const metadata = await inspect({
+    sessionId,
+    cwd,
+    historySnapshot: { prefix: buffer.toString('utf8', 0, bytesRead), lastActivityAt, profile: profile?.settings },
+    historySnapshotProfileHome: profile?.home,
+  });
+  if (!pathsEqual(await realpath(metadata.projectPath), cwd))
+    throw new Error('Native transcript has a different session, provider or workspace');
+  return { ...metadata, projectPath: cwd };
+}
+
+export const inspectedLegacyHistorySource = Symbol('inspectedLegacyHistorySource');
+
+export async function inspectLegacyHistory(
+  scope: { cwd: string; legacyHome: string },
+  layout: LegacyHistoryLayout,
+  sessionId: string,
+  inspect: InspectHistorySnapshot,
+) {
+  const { cwd, legacyHome } = scope;
+  const { days, filename, locks } = legacyHistoryCoordinates(legacyHome, sessionId, layout);
+  const cap = AbortSignal.timeout(3_000);
+  let source: string | undefined;
+  let inspectedEntries = 0;
+  for (const path of days) {
+    const canonical = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!canonical) continue;
+    if (!pathsEqual(canonical, path)) throw new Error('Unsafe legacy session directory');
+    for await (const entry of await opendir(canonical)) {
+      cap.throwIfAborted();
+      if (++inspectedEntries > 10_000) throw new Error('Native session lookup exceeded its budget');
+      if (!filename.test(entry.name)) continue;
+      if (source) throw new Error('The original native session path is ambiguous');
+      source = join(path, entry.name);
+    }
+  }
+  if (!source) throw new Error('The original native transcript was not found');
+  const before = await physicalHistoryFile(source);
+  await readAgentHistorySnapshot(source, undefined, locks);
+  const metadata = await inspectSnapshot(source, sessionId, cwd, before.lastActivityAt, inspect);
+  if ((await sourceIdentity(source)) !== before.identity) throw new Error('Original native transcript changed');
+  return { ...metadata, [inspectedLegacyHistorySource]: { path: source, layout } };
+}
+
+export type LegacyHistorySource = { path: string; layout: LegacyHistoryLayout };
+
+export async function prepareLegacyHistoryImport(input: {
+  sessionId: string;
+  source: LegacyHistorySource;
+  ready: boolean;
+  readScope(): Promise<{
+    cwd: string;
+    legacyHome: string;
+    identity: readonly string[];
+    settings: Record<string, unknown>;
+  }>;
+  profile: NonNullable<Parameters<typeof openAgentNativeProfile>[1]>;
+  assertOwner(): Promise<void>;
+  inspect: InspectHistorySnapshot;
+}) {
+  const { sessionId, source, readScope } = input;
+  const { cwd, legacyHome, identity, settings } = await readScope();
+  const { days, filename, locks } = legacyHistoryCoordinates(legacyHome, sessionId, source.layout);
+  const sourceDay = dirname(source.path);
+  const name = source.path.slice(sourceDay.length + 1);
+  if (!isAbsolute(source.path) || !days.some((day) => pathsEqual(day, sourceDay)) || !filename.test(name))
+    throw new Error('Transcript is outside the selected legacy account state');
+  const scopeKey = agentProfileKey(identity);
+  const assertCurrent = async () => {
+    await input.assertOwner();
+    const current = await readScope();
+    if (
+      !pathsEqual(current.cwd, cwd) ||
+      agentProfileKey(current.identity) !== scopeKey ||
+      !pathsEqual(current.legacyHome, legacyHome)
+    )
+      throw new Error('Native history import account or workspace changed');
+  };
+  await assertCurrent();
+  const original = await physicalHistoryFile(source.path);
+  const home = await openAgentNativeProfile(identity, input.profile);
+  const dayDirectory = await ensureAgentProfileDirectory(home, relative(legacyHome, sourceDay).split(sep).join('/'));
+  const destination = join(dayDirectory, name);
+  await publishAgentHistorySnapshot(source.path, destination, assertCurrent, input.ready ? 'appended' : 'exact', {
+    locks,
+    async validateSnapshot(staging) {
+      await inspectSnapshot(staging, sessionId, cwd, original.lastActivityAt, input.inspect, { home, settings });
+      if ((await sourceIdentity(source.path)) !== original.identity)
+        throw new Error('Original native transcript changed');
+    },
+  });
+  await assertCurrent();
+  return destination;
+}
+
 type ImportBinding = Awaited<ReturnType<typeof captureImportedSessionBinding>>;
 const nativeHistoryFile = Symbol('nativeHistoryFile');
 
