@@ -14,10 +14,6 @@ import {
   createAgentOpeningProcess,
   openDeclaredAgentConnection,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-opening-process.js';
-import {
-  readAgentServedModelObservation,
-  retainAgentDiagnosticLine,
-} from '../../../dist/domains/plugin/declared/agent-adapter/agent-served-model-observation.js';
 import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/declared-discovery-process.js';
 import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
 import { withScopedCodexControlProcess } from '../../../dist/routes/local-session-readers.js';
@@ -121,7 +117,6 @@ test(
     });
     assert.deepEqual(version, { status: 'ready', version: '0.173.0' });
     const invocationId = 'fixture-app-server';
-    const served = [];
     const opening = createAgentOpeningProcess({
       signal: t.signal,
       launch: (signal) =>
@@ -138,14 +133,6 @@ test(
               CODEX_HOME: nativeHome,
               CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key',
               CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1',
-            },
-            observeStderr: {
-              retainLine: retainAgentDiagnosticLine,
-              onLine(line) {
-                const observation = readAgentServedModelObservation(line);
-                if (observation) served.push(observation);
-                assert.doesNotMatch(line, /unpublished upstream data/);
-              },
             },
             assertCurrent: async () => {},
           },
@@ -191,7 +178,27 @@ test(
       },
       { signal: t.signal, nativeRuntime },
     );
-    assert.deepEqual((await Array.fromAsync(stream)).at(-1), { type: 'done', outcome: 'completed' });
+    const frames = await Array.fromAsync(stream);
+    await worker.actions['codex-app-server.release']({ sessionId: invocationId }, { signal: t.signal });
+    assert.deepEqual(frames.at(-1), {
+      type: 'done',
+      outcome: 'completed',
+      nativeTurnEvidence: {
+        nativeSessionId: thread,
+        servedModel: {
+          provider: 'codex',
+          carrier: 'app_server',
+          eventType: 'response.completed',
+          servedModel: 'observed-model',
+          servedResponseId: 'fixture-response',
+          servedModelSource: 'sse_response_object',
+          upstreamSafetyBuffering: undefined,
+          upstreamSafetyBufferingFasterModel: undefined,
+          upstreamTurnStateLength: undefined,
+        },
+      },
+    });
+    assert.doesNotMatch(JSON.stringify(frames), /unpublished upstream data/);
     assert.equal(published.length, 1);
     assert.deepEqual(published[0].provenance.nativeOrigin, {
       provider: 'codex',
@@ -201,7 +208,6 @@ test(
       itemId: 'generated-item',
       blobDigest: 'sha256:' + createHash('sha256').update(png).digest('hex'),
     });
-    await worker.actions['codex-app-server.release']({ sessionId: invocationId }, { signal: t.signal });
     const observed = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.equal(observed.hasKey, true);
     assert.equal(observed.hasPrivateSlots, false);
@@ -209,19 +215,6 @@ test(
     assert.doesNotMatch(observed.config, /fixture-gateway-key/);
     assert.match(observed.argv.join(' '), /--enable realtime_conversation/);
     assert.match(observed.argv.join(' '), /--disable apps/);
-    assert.deepEqual(served, [
-      {
-        nativeSessionId: thread,
-        facts: {
-          provider: 'codex',
-          carrier: 'app_server',
-          eventType: 'response.completed',
-          servedModel: 'observed-model',
-          servedResponseId: 'fixture-response',
-          servedModelSource: 'sse_response_object',
-        },
-      },
-    ]);
     assert.throws(() => process.kill(observed.pid, 0), /ESRCH/);
 
     const control = await worker.actions['codex-app-server.goal'](
