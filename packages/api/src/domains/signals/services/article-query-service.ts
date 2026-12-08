@@ -1,5 +1,6 @@
 import type { SignalArticle, SignalArticleStatus, SignalTier } from '@cat-cafe/shared';
 import { SignalArticleSchema } from '@cat-cafe/shared';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
 import type { SignalPaths } from '../config/signal-paths.js';
 import { resolveSignalPaths } from '../config/signal-paths.js';
 import {
@@ -13,6 +14,8 @@ import { computeSignalArticleStats, type SignalArticleStats } from './article-st
 import { normalizeArticleUrl } from './deduplication.js';
 import { type InboxRecord, readInboxRecords as readInboxRecordsFromStore } from './inbox-records.js';
 import { StudyMetaService } from './study-meta-service.js';
+
+const log = createModuleLogger('signal-article-query');
 
 export type { SignalArticleDetail } from './article-document.js';
 
@@ -96,7 +99,24 @@ async function readArticleDetailsSafely(
   readArticleDocumentFn: typeof readArticleDocumentFromStore,
 ): Promise<readonly ParsedArticleDocument[]> {
   const settled = await Promise.allSettled(records.map((record) => readArticleDocumentFn(record)));
-  return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+  const docs: ParsedArticleDocument[] = [];
+  for (let i = 0; i < settled.length; i += 1) {
+    const result = settled[i];
+    if (result.status === 'fulfilled') {
+      docs.push(result.value);
+    } else {
+      const record = records[i];
+      log.warn(
+        {
+          articleId: record?.id,
+          filePath: record?.filePath,
+          err: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        },
+        'Failed to read signal article document',
+      );
+    }
+  }
+  return docs;
 }
 
 async function readArticleDetailOrNull(
@@ -105,7 +125,15 @@ async function readArticleDetailOrNull(
 ): Promise<ParsedArticleDocument | null> {
   try {
     return await readArticleDocumentFn(record);
-  } catch {
+  } catch (error) {
+    log.warn(
+      {
+        articleId: record.id,
+        filePath: record.filePath,
+        err: error instanceof Error ? error.message : String(error),
+      },
+      'Failed to read signal article document',
+    );
     return null;
   }
 }

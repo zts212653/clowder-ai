@@ -50,6 +50,71 @@ function toStringArray(value: unknown): readonly string[] {
   return results;
 }
 
+const VALUE_START_PREFIXES = new Set([':', '[', ',', '-']);
+
+function scanDoubleQuotedScalar(
+  yamlText: string,
+  startIndex: number,
+): { readonly chunk: string; readonly endIndex: number } {
+  let chunk = '"';
+  let escaped = false;
+
+  for (let i = startIndex + 1; i < yamlText.length; i += 1) {
+    const ch = yamlText[i];
+    if (escaped) {
+      chunk += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      chunk += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      return { chunk: `${chunk}"`, endIndex: i };
+    }
+    chunk += ch === '\r' ? '\\r' : ch === '\n' ? '\\n' : ch;
+  }
+
+  return { chunk, endIndex: yamlText.length - 1 };
+}
+
+function repairUnescapedDoubleQuotedNewlines(yamlText: string): string {
+  let result = '';
+  let lastNonSpace = '';
+
+  for (let i = 0; i < yamlText.length; i += 1) {
+    const ch = yamlText[i];
+    if (ch === '"' && VALUE_START_PREFIXES.has(lastNonSpace)) {
+      const scanned = scanDoubleQuotedScalar(yamlText, i);
+      result += scanned.chunk;
+      i = scanned.endIndex;
+      lastNonSpace = '"';
+      continue;
+    }
+
+    result += ch;
+    if (ch !== ' ' && ch !== '\t') {
+      lastNonSpace = ch;
+    }
+  }
+
+  return result;
+}
+
+function parseFrontmatterYaml(yamlText: string): unknown {
+  try {
+    return parseYaml(yamlText) as unknown;
+  } catch (error) {
+    const repaired = repairUnescapedDoubleQuotedNewlines(yamlText);
+    if (repaired === yamlText) {
+      throw error;
+    }
+    return parseYaml(repaired) as unknown;
+  }
+}
+
 function parseFrontmatter(rawMarkdown: string): {
   readonly frontmatter: Record<string, unknown>;
   readonly content: string;
@@ -71,7 +136,7 @@ function parseFrontmatter(rawMarkdown: string): {
   }
 
   const yamlText = rawMarkdown.slice(4, endIndex);
-  const parsed = parseYaml(yamlText) as unknown;
+  const parsed = parseFrontmatterYaml(yamlText);
 
   return {
     frontmatter: asRecord(parsed) ?? {},
