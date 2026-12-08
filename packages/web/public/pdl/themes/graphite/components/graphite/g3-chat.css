@@ -5,16 +5,17 @@
 
 /* 猫的消息：小头像加名字，正文和头像左边对齐；不用竖条、不上颜色 */
 .g-shell .msg.cat > .author-row { --av-l: 22px; gap: 8px; min-height: 24px; margin-bottom: 6px; }
-.g-shell .msg.cat .msg-name { font-size: var(--fs-s); font-weight: 600; color: var(--fg-strong); }
+.g-shell .msg.cat .msg-name { font-size: var(--fs-l); font-weight: 600; color: var(--fg-strong); }
 .g-shell .msg .cat-bubble { border-left: 0; padding: 0; }
 .g-shell .msg .cat-bubble .msg-body pre { background: var(--bg-code); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--r-m); }
 
 /* 句柄不出现（名字已经在了） */
 .g-shell .msg .msg-head .h { display: none; }
-.g-shell .msg .msg-head .time { font-size: var(--fs-xs); color: var(--fg-faint); }
+.g-shell .msg .msg-head .time { font-size: var(--fs-xs); color: var(--fg-muted); }
 
 /* 消息下面那一行：「用了几次工具」留着、调淡 */
-.g-shell .msg .msg-meta { margin-top: 6px; font-size: var(--fs-xs); color: var(--fg-faint); }
+.g-shell .msg .msg-meta { margin-top: 6px; font-size: var(--fs-s); color: var(--fg-muted); }
+.g-shell .msg .msg-meta .meta-btn { font-size: inherit; }
 .g-shell .msg .msg-meta .meta-btn { color: inherit; }
 .g-shell .msg .msg-meta .meta-btn:hover { color: var(--fg); }
 
@@ -24,7 +25,7 @@
 /* 正文里的链接和 @：强调色在石墨里就是墨色，和正文分不开——链接加下划线，@ 加粗、不比正文暗 */
 .g-shell :is(.msg-body, .md) a { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .g-shell :is(.msg-body, .md) a:hover { text-decoration-color: currentColor; }
-.g-shell .mention { color: inherit; font-weight: 600; }
+.g-shell .mention { color: inherit; font-weight: 500; }
 
 /* 我的消息：一块比纸面深一档的填色，不描边 */
 .g-shell .msg.user-msg .bubble { background: var(--bg-bubble); border-radius: 12px; padding: 8px 12px; }
@@ -34,7 +35,13 @@
 .g-shell :is(.composer-wrap, .vw-hero) .composer { border: 0; border-radius: 14px; background: var(--bg-raised); box-shadow: var(--yn-composer-shadow); }
 .g-shell :is(.composer-wrap, .vw-hero) .composer:is(:focus-within, :has(textarea:focus)) { box-shadow: var(--yn-composer-shadow), 0 0 0 1px var(--line-strong); }
 .g-shell :is(.composer-wrap, .vw-hero) .composer::before { display: none; }
-.g-shell .composer .target { color: var(--fg-muted); font-size: var(--fs-xs); }
+.g-shell .composer .target { color: var(--fg); font-size: var(--fs-m); }
+.g-shell .composer .target > svg { color: var(--fg-muted); }
+/* 工具行：左边「添加」紧挨着项目，右边「发给谁」紧挨着发送键。平时不显示的两样（话筒、「建好后置顶」，悬停才出，见 g9-reveal.css）
+   都排到中间那段空白的右端：不显示的时候它们的位置并在空白里，不会在两个看得见的按钮之间空出一块 */
+.g-shell .composer .cells-row.toolbar :is([data-act="cafeMic"], .target[role="checkbox"]) { order: 1; }
+.g-shell .composer .cells-row.toolbar .target:has(.avatar) { order: 2; }
+.g-shell .composer .cells-row.toolbar .send { order: 3; }
 /* 「发给谁」那里头像加名字就够了，不再跟一遍句柄（选猫的菜单和成员页里句柄留着：那里它是「怎么 @ 这只猫」） */
 .g-shell .composer .target .picker-value > .vw-meta { display: none; }
 .g-shell .composer .target > .hide-sm:first-child:not(.picker-value) { display: none; }
@@ -47,6 +54,7 @@
 .g-shell :is(.cafe-latest, .cnote) { background: var(--bg-raised); box-shadow: var(--yn-shadow-pill); }
 
 /* 等你决定的那条：贴着输入框的一行字，不做胶囊 */
-.g-shell .yn-pending-pill { background: none; box-shadow: none; border-radius: 0; padding-inline: 4px; font-size: var(--fs-xs); color: var(--fg-muted); }
+.g-shell .yn-pending-pill { background: none; box-shadow: none; border-radius: 0; padding-inline: 4px; font-size: var(--fs-s); color: var(--fg-muted); }
+.g-shell .yn-pending-pill :is(.yn-stale-tag, .yn-stepper, .yn-decide-btn) { font-size: var(--fs-xs); }
 .g-shell .yn-pending-pill > .dot { background: var(--warn); }
 .g-shell .yn-decide-btn { background: none; box-shadow: none; color: var(--fg-strong); font-weight: 500; }

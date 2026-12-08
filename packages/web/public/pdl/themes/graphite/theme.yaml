@@ -562,14 +562,20 @@ pdl:
       --bg-raised: "#ffffff"
       --bg-bubble: "#eeeef1"
       --fg-strong: "#18181b"
-      --fg: "#27272a"
-      # 次要和弱两档文字在侧栏、主区、卡片三种底上都够 4.5:1（它们被用来写小字和可点的字）
-      --fg-muted: "#5c5c66"
-      --fg-faint: "#6e6e78"
-      --fg-disabled: "#a8a8b1"
-      --fg-muted-glass: "#5c5c66"
-      --fg-faint-glass: "#6e6e78"
-      --fg-disabled-glass: "#a8a8b1"
+      --fg: "#3a3a41"
+      # 次要文字只有一档（默认主题的「次要」和「弱」两档填同一个灰）：文字一共三层——标题和正文、界面上的字、次要信息。
+      # 这一档在侧栏、主区、卡片三种底上都够 4.5:1；更淡的那档只给不可用的东西
+      --fg-muted: "#6b6b75"
+      --fg-faint: "#6b6b75"
+      --fg-disabled: "#9a9aa5"
+      --fg-muted-glass: "#6b6b75"
+      --fg-faint-glass: "#6b6b75"
+      --fg-disabled-glass: "#9a9aa5"
+      # 读的字（消息、文档）比界面上的字深一档
+      --g-said: "#27272a"
+      # 要你处理的件数：琥珀色的小圆牌（底 / 字）
+      --g-amber-fill: "#ed9a16"
+      --g-amber-ink: "#2b1b00"
       --ok: "#1a7f37"
       --warn: "#a35f00"
       --danger: "#cf222e"
@@ -617,7 +623,6 @@ pdl:
       # 图表里的蓝（图例写着「蓝 输入 / 黄 输出」，柱子得真是蓝的）
       --g-chart-blue: "#0071e3"
       # 卡片的收边：浅色下主区和卡片只差一点点白，靠一圈细线把卡片的边界交代清楚；深色下两层的填色差够了，不描
-      --g-card-ring: "0 0 0 1px rgb(24 24 27 / 0.08)"
       # 终端：浅色模式下也是深底，和石墨的冷灰一个调子（默认主题的是暖棕）
       --term-bg: "#18181b"
       --term-fg: "#e4e4e7"
@@ -634,6 +639,16 @@ pdl:
       --font-display: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
       --font-text: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
       --font-mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace'
+      # 字号阶梯：界面上的字挤在 11–13 这一小段里，层次靠墨色和字重分，不靠字号拉开。
+      # 标签 11 · 次要信息 12 · 控件和紧凑行 12.5 · 一行的名字（侧栏、列表、菜单、表单）13 · 读的字 14 · 页面标题 15
+      --fs-xs: calc(11px * var(--fs-scale))
+      --fs-s: calc(12px * var(--fs-scale))
+      --fs-m: calc(12.5px * var(--fs-scale))
+      --fs-l: calc(13px * var(--fs-scale))
+      --fs-title: calc(15px * var(--fs-scale))
+      --fs-hero: calc(20px * var(--fs-scale))
+      --seg-fs: var(--fs-m)
+      --lh-read: "1.7"
     dark:
       --shade: "#000000"
       --accent: "#ececee"
@@ -650,13 +665,16 @@ pdl:
       --bg-raised: "#18181b"
       --bg-bubble: "#1c1c1f"
       --fg-strong: "#ececee"
-      --fg: "#dcdce0"
-      --fg-muted: "#9c9ca6"
-      --fg-faint: "#82828c"
+      --fg: "#c9c9cf"
+      --fg-muted: "#8e8e97"
+      --fg-faint: "#8e8e97"
       --fg-disabled: "#5c5c64"
-      --fg-muted-glass: "#9c9ca6"
-      --fg-faint-glass: "#82828c"
+      --fg-muted-glass: "#8e8e97"
+      --fg-faint-glass: "#8e8e97"
       --fg-disabled-glass: "#5c5c64"
+      --g-said: "#dcdce0"
+      --g-amber-fill: "#f5b54a"
+      --g-amber-ink: "#1a1203"
       --ok: "#6fcf8b"
       --warn: "#f5b54a"
       --danger: "#ef8a8a"
@@ -688,7 +706,6 @@ pdl:
       --glass-inline: var(--bg-group)
       --yn-blue: var(--accent)
       --g-chart-blue: "#2997ff"
-      --g-card-ring: none
       --term-bg: "#0c0c0e"
       --yn-glass-bg: var(--bg-page)
       --yn-composer-glass: var(--bg-raised)

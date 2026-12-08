@@ -30,29 +30,38 @@
 @media (max-width: 960px) { .g-shell .main .layer .g-navback.nav-toggle { display: inline-flex; } }
 
 /* 侧栏标题行 */
-.g-shell .nav-head .nav-title { font-size: var(--fs-s); font-weight: 600; letter-spacing: 0; }
+.g-shell .nav-head .nav-title { font-size: var(--fs-l); font-weight: 600; letter-spacing: -0.1px; }
 
-.g-shell .nav-item { height: 30px; border-radius: 7px; font-size: var(--fs-s); color: var(--fg); }
-.g-shell .nav-item:is([aria-current="page"], [aria-current="true"]) { font-weight: 500; }
+/* 入口：一行 30 高，图标是次要墨色，当前那一个整行深一档 */
+.g-shell .nav-item { height: 30px; border-radius: 6px; gap: 10px; }
+.g-shell .nav-item > svg { color: var(--fg-muted); }
+.g-shell .nav-item:is([aria-current="page"], [aria-current="true"]) > svg { color: var(--fg-strong); }
+/* 待办的件数是「有几件事等你」：琥珀色的小圆牌，侧栏里唯一带颜色的东西 */
+.g-shell .nav-item[data-ref="inbox"] > .trail { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--g-amber-fill); color: var(--g-amber-ink); font-size: 10.5px; font-weight: 600; line-height: 1; }
 
 /* 筛选条平时是空着的一段（悬停才出，见 g9-reveal.css），正好把上面的入口和下面的对话列表隔开。
    留白收紧一点；里面按钮的大小不动（点得到比省几个像素要紧） */
 .g-shell .cafe-navbar { padding-top: 4px; }
 
-/* 分组标题：小字、不抢；下面不画横线 */
+/* 分组标题（项目名）：和对话行一个量级，500；收起的那组退成次要墨色。下面不画横线 */
 .g-shell .nav .cafe-ghead > .cafe-gbtn { border-bottom: 0; }
-.g-shell .nav .cafe-ghead .n { font-size: var(--fs-xs); font-weight: 500; color: var(--fg-faint); }
+.g-shell .nav .cafe-ghead .n { font-size: var(--fs-m); font-weight: 500; color: var(--fg); }
+.g-shell .nav .cafe-ghead[aria-expanded="false"] .n { color: var(--fg-muted); }
+.g-shell .nav .cafe-ghead :is(.c, .tw) { font-size: var(--fs-xs); color: var(--fg-muted); }
 /* 有名字的分组不带图标；没名字的那组（不属于任何项目）留着图标，不然这一行是空的 */
 .g-shell .nav .cafe-ghead .cafe-glead:has(.n:not(:empty)) > svg { display: none; }
 .g-shell .nav .cafe-ghead .cafe-glead > svg { color: var(--fg-faint); }
 
 /* 对话行：一行一个标题。谁在场不写出来；在跑的前面转一圈，等你决定的前面一个点 */
-.g-shell .nav .cafe-trow { border-radius: 7px; }
+.g-shell .nav .cafe-trow { border-radius: 6px; }
 .g-shell .nav .cafe-trow.selected { background: var(--bg-selected); box-shadow: none; }
 .g-shell .nav .cafe-trow:not(.selected):hover { background: var(--bg-hover); }
 .g-shell .nav .cafe-trow .lr-head { min-height: 30px; padding-block: 0; }
-.g-shell .nav .cafe-trow .lr-title { font-size: var(--fs-s); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+.g-shell .nav .cafe-trow .lr-title { font-size: var(--fs-l); font-weight: 400; letter-spacing: 0; color: var(--fg); }
 .g-shell .nav .cafe-trow.selected .lr-title { font-weight: 500; color: var(--fg-strong); }
+/* 行尾那一小块（谁 @ 了你、几条没看）：默认贴着行顶放（它本来是两行里的下面一行），一行高的行里放到正中 */
+.g-shell .nav .cafe-trow .lr-aside-d { align-self: center; display: flex; align-items: center; height: auto; }
+.g-shell .nav .cafe-trow .lr-aside-b { line-height: 1; }
 .g-shell .nav .cafe-trow .lr-main { position: relative; }
 /* （没有参与者和状态的对话，副行是一个占位的空行 .lr-sub，同样不留） */
 .g-shell .nav .cafe-trow :is(.lr-sub, .yn-lr-sub) { display: none; }
@@ -65,15 +74,15 @@
 /* 行首那一格平时画状态；指到这一行、或键盘走进这一行时，让给置顶按钮（不指的时候按钮点不到，免得点行首误触） */
 .g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending):not(:hover, :focus-within) .lr-pin { opacity: 0; pointer-events: none; }
 .g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending):is(:hover, :focus-within) > .lr-head::before { opacity: 0; }
-.g-shell .nav .cafe-trow .badge.count { background: none; color: var(--fg-faint); font-weight: 400; padding: 0; }
+.g-shell .nav .cafe-trow .badge.count { background: none; color: var(--fg-muted); font-size: var(--fs-xs); font-weight: 400; padding: 0; }
 /* 行尾的数字是「几件事等你决定」时用警示色：这条对话正在跑、行首画着转圈的时候，等你决定也还看得见 */
 .g-shell .nav .cafe-trow:has(.yn-trow-pending) .badge.count { color: var(--warn); font-weight: 500; }
 @keyframes g-spin { to { rotate: 360deg; } }
 @media (prefers-reduced-motion: reduce) { .g-shell .nav .cafe-trow > .lr-head::before { animation: none; } }
 
 /* 主区顶栏：标题在左 */
-.g-shell .chat-head .chat-title { font-size: var(--fs-s); font-weight: 500; }
-.g-shell .chat-head .cafe-people { color: var(--fg-muted); font-size: var(--fs-xs); }
+.g-shell .chat-head .chat-title { font-size: var(--fs-l); font-weight: 500; }
+.g-shell .chat-head .cafe-people { color: var(--fg-muted); font-size: var(--fs-s); }
 
 /* 右边的消息刻度：平时很淡 */
 .g-shell .cafe-mini { opacity: .35; transition: opacity var(--dur-fast); }

@@ -8,8 +8,10 @@
 
 - **布局自己说话。** 不写问候语、引导语和重复的说明；一页空白加一个输入框，本身就说明了这里做什么。
 - **次要的东西悬停才出。** 知道在哪儿的人才会用的操作（筛选、更多操作、拖动手柄、说明用的问号、消息的时间和轨迹）平时不占画面。主操作和状态不藏；一页上做某件事的唯一入口也不藏（搜索、Skill / MCP 页头的「更多操作」）。
-- **强调色就是墨色。** 选中、按下、主按钮都是黑白灰；彩色只留给状态（在跑、等你决定、出错、完成）和数据（图表、标签）。强调色和正文同色，所以凡是默认主题靠「变成强调色」表达的地方，石墨要另给一个信号：图标按钮悬停给底色，键盘焦点给一圈环，正文里的链接加下划线、@ 加粗。
-- **没有壁纸和毛玻璃。** 三层纸：侧栏最沉，主区亮一点，卡片、输入框和浮层最亮。浅色下主区和卡片只差一点点白，卡片另有一圈细线收边。
+- **字只有一把尺。** 六档字号、三档字重，按「这是什么字」取档，不按零件各定各的：同一类字在侧栏、列表、菜单、设置页里是同一个大小、同一个粗细。次要的字只有一种灰。
+- **左边线只有一条。** 整页里的每一块——小节标题、筛选、列表里每一行的第一样东西——都落在页面标题的左边线上；一行里的东西摆在同一条中线上。列表不装进卡片，一行一行平铺，行间一条细线。
+- **强调色就是墨色。** 选中、按下、主按钮都是黑白灰；彩色只留给状态（在跑、等你决定、出错、完成）和数据（图表、标签）。强调色和正文同色，所以凡是默认主题靠「变成强调色」表达的地方，石墨要另给一个信号：图标按钮悬停给底色，键盘焦点给一圈环，正文里的链接加下划线、@ 重一档。
+- **没有壁纸和毛玻璃。** 三层纸：侧栏最沉，主区亮一点，输入框和浮层最亮。
 - **猫用照片头像**，名字不上色。只有靠颜色分辨东西的两处留着六种颜色：消息刻度和回放时间线（一条一条是谁说的）、标签。
 - **额度叫「猫粮」。**
 
@@ -23,12 +25,17 @@
 | 对话行 | 两行，带参与者和状态短语 | 一行标题；在跑的前面转一圈，等你决定的前面一个点，行尾的件数是警示色；指到这一行时行首让给置顶按钮 |
 | 项目分组 | 条数和箭头常显 | 展开着的分组悬停才出箭头和操作；折叠着的一直带条数和箭头 |
 | 消息 | 带竖条的气泡、句柄、时间 | 小头像加名字，正文不描边；时间、召回、轨迹悬停才出 |
-| 新对话页 | 问候语 + 输入框 | 只有输入框，下面两个入口是灰字 |
+| 新对话页 | 问候语 + 输入框 + 最近的作品 | 只有一个输入框，摆在主区中间；对话名点进输入框才出现（输入框往上长，打字的那一行不动）；下面两个入口是一行居中的灰字；「最近的作品」不出现 |
+| 输入框的工具行 | 添加、项目 … 话筒、发给谁、发送 | 「发给谁」紧挨着发送键；话筒和「建好后置顶」悬停才出，位置排在中间空白的右端，不显示时不留空格 |
+| 字号和字重 | 按零件各定各的：一页上能碰到六七种字号、十几种字重 | 六档字号（标签 11 · 次要 12 · 控件 12.5 · 一行的名字 13 · 读的字 14 · 页面标题 15），三档字重（400 / 500 / 600） |
+| 整页里的列表和设置行 | 装在卡片里 | 平铺在纸面上，行间一条细线，指到的那一行垫一块圆角底色；行里的字和页面标题左对齐 |
+| 待办浮层 | 列表装在卡片里，标题、小标签、行各缩进各的 | 列表平铺，三样在同一条左边线上 |
 | 空的对话 | 欢迎语 + 三张提示卡 | 只有输入框 |
 | 设置页 | 每行一个问号，只读行带「只读 / 需重启」 | 这些指到那一行（或键盘走进那一行）才出；标记排在数值前面，数值始终贴右 |
 | 工作台首页 | 每个入口一句说明 | 只留图标和名字，说明指到才出 |
 | 主题页 | 可选三栏 / 两栏、背景图 | 这两项不出现；以前在别的主题下选过的两栏、壁纸也不带进来（存着的值不动，换回去原样恢复） |
-| 选中的筛选项、菜单项 | 蓝色 | 墨色；筛选胶囊选中的那个是实心的 |
+| 分段、筛选胶囊 | 两种样子：分段有底槽，胶囊描边，选中是蓝色 | 同一种安静的标签：平时一行灰字，选中的那个垫一块底色、字重一档；菜单里选中的那一项同理 |
+| 工具行里的下拉 | 一直带底色 | 平时就是一行字加箭头，指到才有底色 |
 | 悬停和键盘焦点 | 图标按钮悬停变强调色；没有焦点框 | 图标按钮悬停有底色；键盘走到的东西有一圈焦点环 |
 | 终端 | 暖棕的深底 | 冷灰的深底（浅色模式下也是深底） |
 | 头像 | 卡通头像；在跑时外面一圈是这只猫的名字色 | 八个品种各一张照片，一圈细线收边；自己上传的头像不动；在跑时那一圈是信号色 |
@@ -54,22 +61,27 @@
 | `graphite/components/graphite/g1-portrait.js` | 自带的卡通头像按品种换成照片 |
 | `graphite/components/graphite/g1-catfood.js` | 默认主题脚本里拼出来的「额度」换成「猫粮」 |
 | `graphite/components/graphite/g1-navback.js` | 每个页头都带上「打开列表 / 展开侧栏」（没有窄栏之后把侧栏叫回来的入口） |
+| `graphite/components/graphite/g0-snap.css` | 默认主题样式里零碎的字重（430、470、520…）和半档字号归到石墨的档位上。**推导脚本生成，不要手改** |
+| `graphite/components/graphite/g0-type.css` | 哪类字用哪一档：标题、名字、控件、标签、读的字各自的字号、字重和灰度 |
 | `graphite/components/graphite/g2-shell.css` | 侧栏、对话行、主区顶栏 |
 | `graphite/components/graphite/g3-chat.css` | 消息、输入框、浮在消息上面的小胶囊 |
-| `graphite/components/graphite/g4-pages.css` | 新对话页、悬停和焦点的反馈、头像、身份色、卡片、列表、设置页、工作台面板 |
+| `graphite/components/graphite/g4-pages.css` | 新对话页、悬停和焦点的反馈、头像、身份色、整页的节奏和平铺的列表、下拉和按钮、待办浮层、分段和筛选胶囊、设置页、工作台面板 |
 | `graphite/components/graphite/g9-reveal.css` | 所有「常态隐藏、悬停才出」的规则 |
 | `graphite/i18n/` | 改过的文案 |
 | `graphite/assets/`、`graphite/licenses/` | Geist 字体（OFL-1.1）和八张头像 |
-| `../../../test/browser/theme-preview/derive-graphite.mjs` | 推导脚本 |
+| `../../../test/browser/theme-preview/derive-graphite.mjs` | 推导脚本：`theme.yaml` 里的结构和 `g0-snap.css` |
 | `../../../test/browser/theme-preview/serve.mjs` | 带演示数据的预览 |
 
 ## 改它的规矩
 
-- **悬停显现只写在 `g9-reveal.css`。** 整份规则包在 `@media (hover: hover)` 里，触屏上照常显示；用透明度藏（位置留着，出现时版面不跳）；键盘走到它、或它处在按下 / 展开状态时一直显示。每加一处，先写藏，再写什么时候出——「什么时候出」里要有键盘的那一条（`:focus-visible` 或 `:focus-within`）。藏之前先问：这一页上还有别的入口做同一件事吗？没有就不藏。唯一的例外是工作台首页入口卡片的说明：它出现时浮在卡片下面、不占位置。
+- **悬停显现只写在 `g9-reveal.css`。** 整份规则包在 `@media (hover: hover)` 里，触屏上照常显示；用透明度藏（位置留着，出现时版面不跳）；键盘走到它、或它处在按下 / 展开状态时一直显示。每加一处，先写藏，再写什么时候出——「什么时候出」里要有键盘的那一条（`:focus-visible` 或 `:focus-within`）。藏之前先问：这一页上还有别的入口做同一件事吗？没有就不藏。唯一的例外是工作台首页入口卡片的说明：它出现时浮在卡片下面、不占位置。藏着的东西如果夹在两个看得见的按钮中间，把它的位置排到空白那一头去（输入框里的话筒就是这样），不然不显示的时候中间像缺了一块。「点进去才出」的不算悬停显现（新对话页的对话名：点进输入框才出现，触屏上一样），跟着它所在的零件写。
 - **不重写默认主题已有的样式**，只写差别。能改变量就不写规则。
 - **`--yn-blue` 跟着墨色走**（它在默认主题里标的是选中、按下、勾选）。默认主题拿它画状态或数据的地方，在那一处把变量改回该有的颜色，不去压那条规则：在跑的消息前面的点用 `--info`（`g3-chat.css`），Token 趋势图的柱子、「高频工具」的比例条用 `--g-chart-blue`（`g4-pages.css`）。以后看到石墨里哪块本该有颜色的东西成了黑白，先查它是不是用了这个变量。
 - **`--name-1..6` 是同一种灰，`--tint-1..6` 是六种颜色。** 名字色给文字上色，石墨不要；色调是标签的颜色（色点、新建标签的默认颜色），得分得开。默认主题还拿色调当头像的底色，在 `.avatar` 上压回 `--g-av-bg`；消息刻度和回放时间线靠颜色认人，在那里把名字色改成色调（都在 `g4-pages.css`）。
-- **`--fg-muted`、`--fg-faint` 要在侧栏、主区、卡片三种底上都够 4.5:1。** 它们被用来写小字和可点的字，不是装饰。改这两个值之后算一遍。
+- **字号只用阶梯上的档位，字重只用 400 / 500 / 600。** 阶梯是色板里的 `--fs-xs` 11、`--fs-s` 12、`--fs-m` 12.5、`--fs-l` 13、`--fs-xl`（读的字，跟着正文字号走，默认 14）、`--fs-title` 15、`--fs-hero` 20；谁用哪一档写在 `g0-type.css`。400 是正文，500 是选中或当前的那一个，600 是标题和名字。新写规则时取变量，不写死数字；看到一处字比旁边大一号、粗一档，先查它是不是默认主题某条规则里写死的——是的话重跑推导脚本（它会进 `g0-snap.css`），不是再去 `g0-type.css` 给这类字定档。
+- **次要的字只有一种灰**：`--fg-muted` 和 `--fg-faint` 是同一个值，要在侧栏、主区、浮起面、气泡几种底上都够 4.5:1（现在浅色 4.6–5.3，深色 5.2–6.1）；它们被用来写小字和可点的字，不是装饰。`--fg-disabled` 更浅，只给停用的东西和占位文字。改这几个值之后算一遍。
+- **左边线和中线。** 整页（`.page`）里的列表往外让出行自己的内边距（`margin-inline: -12px`），所以行里的字落在页面标题的左边线上、指到时的底色比字宽出一圈；组里不是行的东西（工具条、折叠块）自己补上这 12。行首带小图标或色点的那一格收掉多出来的一圈；能拖动排序的行把手柄让到左边的留白里。新加一种行或一块内容时，量一下它第一样看得见的东西离标题左边差多少，应该是 0。
+- **分段（`.seg`）和筛选胶囊（`.ctabs > .chip`）是同一种东西**，样子写在一处（`g4-pages.css`）。不给其中一种单独加底槽、描边或实心填色。
 - **结构的改动写进推导脚本**，不直接写进 `theme.yaml`。脚本里每一处都点名默认主题的某个入口或某句话，默认主题不再有它时脚本报错，不会悄悄漏掉。
 - **引用不到默认主题的片段**（`$frag`，见 [#2331](https://github.com/zts212653/clowder-ai/issues/2331)）：抄过来的声明由脚本就地展开。
 - **没有窄栏是石墨自己的事。** 默认主题有几处规则写死了最左边有一条窄栏（收起侧栏后的列、窄屏抽屉的起点、手机宽度的列、工作台的宽度），都在 `g2-shell.css` 开头改掉了。动外壳之后，在桌面收起侧栏、820 宽、390 宽三种状态下各看一遍对话、作品和一页设置：主区要占满，页头要有把侧栏叫回来的按钮。
@@ -80,13 +92,13 @@
 
 ```bash
 cd packages/web
-node test/browser/theme-preview/derive-graphite.mjs --check   # 结构有没有落后
+node test/browser/theme-preview/derive-graphite.mjs --check   # 结构和字重字号的归档有没有落后
 node test/browser/theme-preview/derive-graphite.mjs           # 落后就重推
 ```
 
 脚本管不到的这几样要自己过一遍：
 
-- 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.tpl-grid` `.lr-pre` `.lr-pin` `.lr-sub` `.yn-run-phrase` `.yn-trow-pending` `.badge.count` `.msg-meta-start` `.vw-meta` `.mention` `.cafe-latest` `.cnote` `.cafe-mini` `.rp-scrub` `.cafe-people` `.cells-flex` `.picker-value` `.avatar` `.avatar.run` `.group` `.group.bars` `.chip` `.btn-icon` `.yn-empty-item` `.yn-empty-desc` `.theme-dot` `.inbox`，以及 `#st-layout`、`#yn-sec-top-tools`、`#yn-sec-monitored`、`#yn-sec-standby`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-act="searchOpen"]`、`[data-act="pdlThemeUse"]`、`[data-view="cafe.home"]`、`[data-view="chat.welcome"]`、`[data-view="works.recent"]`。
+- 样式依赖的类名。主要是 `.nav` `.nav-head` `.nav-item` `.cafe-navbar` `.cafe-ghead` `.cafe-trow` `.chat-head` `.msg` `.msg-head` `.msg-meta` `.cat-bubble` `.composer` `.target` `.page-head` `.section-head` `.row` `.row-trail` `.status` `.help-q` `.lr` `.lr-lead` `.lr-grip` `.vw-hero` `.cafe-greet` `.tpl-grid` `.lr-pre` `.lr-pin` `.lr-sub` `.yn-run-phrase` `.yn-trow-pending` `.badge.count` `.msg-meta-start` `.vw-meta` `.mention` `.cafe-latest` `.cnote` `.cafe-mini` `.rp-scrub` `.cafe-people` `.cells-flex` `.picker-value` `.avatar` `.avatar.run` `.group` `.group.bars` `.chip` `.btn-icon` `.yn-empty-item` `.yn-empty-desc` `.theme-dot` `.inbox` `.page` `.page-title` `.section-title` `.lr-section-label` `.lr-title` `.row-title` `.seg` `.ctabs` `.select` `.select-wrap` `.toolbar` `.notice` `.ws-dhead` `.vw-scrollbox` `.ws-fold` `.ws-fold-h` `.ws-chip-t` `.input-title` `.ta-wrap` `.citem` `.send`，以及 `#st-layout`、`#yn-sec-top-tools`、`#yn-sec-monitored`、`#yn-sec-standby`、`[data-change="bgPick"]`、`[data-act="rail"]`、`[data-act="searchOpen"]`、`[data-act="pdlThemeUse"]`、`[data-view="cafe.home"]`、`[data-view="chat.welcome"]`、`[data-view="works.recent"]`。
 - 文案的键（`i18n/zh/graphite.json` 里那些）。
 - `g1-catfood.js` 接的两个视图模型：`VM.ynOpsQuota`、`VM.ynTeamLedger`，和它认的三个说法（实时额度、额度池、额度探测）。默认主题的脚本换了说法，这里要跟着加。
 - `g1-base.js` 接的两处状态：壁纸的地址函数 `bgUrl`（`.app` 上的 `bg-shell` 只从它来）和 `S.layout`（`layout-two` 只从它来）。默认主题换了取法的话，旧偏好会重新漏进来：在本机存一个两栏加壁纸的偏好再进石墨看一眼。

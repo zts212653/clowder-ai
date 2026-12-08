@@ -37,11 +37,9 @@
   .g-shell .composer:is(:hover, :focus-within) [data-act="cafeMic"] { opacity: 1; }
 
   /* ── 新对话页 ── */
-  /* 「建好后置顶」（勾上了就一直在）；「最近的作品」右边的「全部作品」（侧栏里已经有这个入口） */
-  .g-shell .composer .target[role="checkbox"]:not([aria-checked="true"]),
-  .g-shell [data-view="works.recent"] .section-head > .btn { opacity: 0; transition: opacity var(--dur-fast); }
-  .g-shell .composer:is(:hover, :focus-within) .target[role="checkbox"],
-  .g-shell [data-view="works.recent"] .section:is(:hover, :focus-within) .section-head > .btn { opacity: 1; }
+  /* 「建好后置顶」（勾上了就一直在） */
+  .g-shell .composer .target[role="checkbox"]:not([aria-checked="true"]) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .composer:is(:hover, :focus-within) .target[role="checkbox"] { opacity: 1; }
 
   /* ── 设置页和其它整页 ── */
   /* 说明用的问号：指到它所在的标题或那一行才出 */

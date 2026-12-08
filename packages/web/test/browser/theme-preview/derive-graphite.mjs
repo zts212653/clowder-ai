@@ -3,7 +3,7 @@
 // so the parts graphite restructures or rewords are derived from the default theme's own declarations instead
 // of being copied by hand: run this again after the default theme changes.
 //   node test/browser/theme-preview/derive-graphite.mjs [--check]
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -101,6 +101,85 @@ const delta = {
   },
 };
 
+// Font weights and half sizes. The default theme writes in-between weights (430, 470, 520, 590, 620...) for a
+// variable system font. Graphite pairs Geist with the system's CJK font, which only has a few cuts: 470 lands on
+// Medium and 520 on Semibold, so the same kind of label comes out regular in one place and bold in the next.
+// Graphite keeps three weights (400 text, 500 the selected or current one, 600 titles and names): every other weight
+// the default theme's own stylesheets declare is restated here on the same selector, snapped to the nearest of the
+// three. The same goes for the one size between two steps of graphite's scale (11.5px, which becomes the caption step).
+// Index just past the `}` that closes the block opened at `open`.
+const blockEnd = (text, open) => {
+  let depth = 1;
+  let at = open + 1;
+  for (; at < text.length && depth; at++) depth += text[at] === '{' ? 1 : text[at] === '}' ? -1 : 0;
+  return at;
+};
+const cssRules = (text, context = []) => {
+  const found = [];
+  for (let at = 0; at < text.length; ) {
+    const open = text.indexOf('{', at);
+    if (open < 0) break;
+    const close = blockEnd(text, open);
+    const head = text.slice(at, open).trim().replace(/\s+/g, ' ');
+    const body = text.slice(open + 1, close - 1);
+    if (/^@(media|container|supports|layer)\b/.test(head)) found.push(...cssRules(body, [...context, head]));
+    else if (!head.startsWith('@')) found.push({ context, selector: head, body });
+    at = close;
+  }
+  return found;
+};
+const selectors = (list) => {
+  const parts = [];
+  let depth = 0;
+  let from = 0;
+  for (let at = 0; at <= list.length; at++) {
+    const char = list[at];
+    if (char === '(' || char === '[') depth++;
+    else if (char === ')' || char === ']') depth--;
+    else if (at === list.length || (char === ',' && !depth)) {
+      parts.push(list.slice(from, at).trim());
+      from = at + 1;
+    }
+  }
+  return parts.filter(Boolean);
+};
+// A control (segment, chip, button, menu row) never goes past 500: its pressed state already has a fill.
+const control = /\.seg\b|\.chip\b|\.btn\b|\.menu button|\bbutton\[aria-pressed/;
+const snap = (weight, selector) => (weight < 500 ? 400 : weight <= 580 || control.test(selector) ? 500 : 600);
+const halfSizes = { '11.5px': 'var(--fs-xs)' };
+// A declaration's value, whether it is written out or sits inside the `font` shorthand (`font: 480 12.5px/1 ...`).
+const declared = (body, long, short) =>
+  new RegExp(`(?:^|;)\\s*${long}:\\s*(${short})\\s*(?:;|$)`).exec(body)?.[1] ??
+  new RegExp(`(?:^|;)\\s*font:\\s*(?:[^;]*?\\s)?(${short})(?=[\\s/])`).exec(body)?.[1];
+const sheets = new URL('default/components/', themes);
+const sheetNames = (await readdir(sheets, { recursive: true })).filter((name) => name.endsWith('.css')).sort();
+const snapLines = [];
+for (const name of sheetNames) {
+  const text = (await readFile(new URL(name, sheets), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of cssRules(text)) {
+    const weight = Number(declared(rule.body, 'font-weight', '\\d{3}'));
+    const size = halfSizes[declared(rule.body, 'font-size', '[\\d.]+px')];
+    const fixes = [
+      weight && weight !== snap(weight, rule.selector) ? `font-weight: ${snap(weight, rule.selector)};` : '',
+      size ? `font-size: ${size};` : '',
+    ].filter(Boolean);
+    if (!fixes.length) continue;
+    const scoped = selectors(rule.selector)
+      .map((part) => `:root[data-look="graphite"] ${part}`)
+      .join(', ');
+    const line = `${scoped} { ${fixes.join(' ')} }`;
+    snapLines.push(rule.context.reduceRight((inner, outer) => `${outer} { ${inner} }`, line));
+  }
+}
+const snapFile = new URL('graphite/components/graphite/g0-snap.css', themes);
+const snapNext = `/* 石墨 · 字重和字号归档。由 test/browser/theme-preview/derive-graphite.mjs 从默认主题的样式表推出来，不要手改。
+   默认主题写了十几种介于中间的字重（430、470、520、590、620…），中文落到系统字体上只有常规 / 中等 / 半粗三档：
+   同一类字在这里是常规、到那里成了粗体。石墨只留三档（400 正文、500 选中或当前、600 标题和名字），其余的在原选择器上改回最近的一档。
+   字号同理：落在石墨两档之间的 11.5px 归到最小那一档 */
+${snapLines.join('\n')}
+`;
+const snapCurrent = await readFile(snapFile, 'utf8').catch(() => '');
+
 const file = new URL('graphite/theme.yaml', themes);
 const begin = '  # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs';
 const end = '  # <<< derived';
@@ -114,11 +193,16 @@ const block = stringify(delta, { lineWidth: 0 })
   .map((line) => `  ${line}`)
   .join('\n');
 const next = `${current.slice(0, from)}${begin}\n${block}\n${current.slice(to)}`;
-if (next === current) console.log('graphite/theme.yaml is up to date');
-else if (process.argv.includes('--check')) {
-  console.error('graphite/theme.yaml is behind the default theme: run derive-graphite.mjs');
-  process.exitCode = 1;
-} else {
-  await writeFile(file, next);
-  console.log('graphite/theme.yaml updated');
+for (const [name, target, was, now] of [
+  ['graphite/theme.yaml', file, current, next],
+  ['graphite/components/graphite/g0-snap.css', snapFile, snapCurrent, snapNext],
+]) {
+  if (now === was) console.log(`${name} is up to date`);
+  else if (process.argv.includes('--check')) {
+    console.error(`${name} is behind the default theme: run derive-graphite.mjs`);
+    process.exitCode = 1;
+  } else {
+    await writeFile(target, now);
+    console.log(`${name} updated`);
+  }
 }
