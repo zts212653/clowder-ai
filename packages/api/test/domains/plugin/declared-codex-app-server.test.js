@@ -88,7 +88,7 @@ test(
           JSON.stringify(commandHome) +
           ",preview:'fixture history',updatedAt:1000}});",
         "  else if (method === 'thread/resume' && params.threadId === thread) {",
-        "    const selectedGateway = seen.argv.includes('model_providers.custom.base_url=\"http://127.0.0.1:9/v1\"');",
+        '    const selectedGateway = seen.argv.includes(\'model_providers.custom.base_url="http://127.0.0.1:9/v1"\');',
         "    if (params.excludeTurns && (!seen.cliKey || !selectedGateway || seen.argv.some(arg => arg.includes('fixture-cli-key')))) {",
         "      send({id,error:{code:-32600,message:'missing selected private provider'}});",
         '      continue;',
