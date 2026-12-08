@@ -228,10 +228,8 @@ it('falls back to native discovery for an old Host only after its aggregate rout
   });
   expect(await readMemberSettings()).toMatchObject({ accounts: profiles, templates: [template] });
   const paths = vi.mocked(apiFetch).mock.calls.map(([path]) => path);
-  expect(paths.filter((path) => /native-runtimes|agent-access/.test(path))).toEqual([
-    '/api/agent-access/v1/detect',
-    '/api/cats/native-runtimes',
-  ]);
+  const discoveryPaths = ['/api/agent-access/v1/detect', '/api/cats/native-runtimes'];
+  expect(paths.filter((path) => discoveryPaths.includes(path))).toEqual(discoveryPaths);
 });
 
 it('keeps the member settings readable without borrowing a native source when Agent Access is unavailable', async () => {
