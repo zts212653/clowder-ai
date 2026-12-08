@@ -1175,11 +1175,12 @@ test(
       async run({ requestId, planId }, { openProcess }) {
         assert.ok(openProcess);
         const child = await openProcess({ hostSessionId: requestId, planId }, t.signal);
+        const stdout = Array.fromAsync(child.stdout);
         await assert.rejects(openProcess({ hostSessionId: requestId, planId }, t.signal), /already opened/);
         await child.endInput();
         const [exit] = await Array.fromAsync(child.exit);
         assert.deepEqual(exit, { code: 0, signal: null });
-        const result = JSON.parse(Buffer.concat(await Array.fromAsync(child.stdout)).toString());
+        const result = JSON.parse(Buffer.concat(await stdout).toString());
         assert.equal(result.model, 'selected');
         assert.equal(result.defaultModel, 'admitted-model');
         assert.equal(result.workspace, root);
