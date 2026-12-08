@@ -10610,9 +10610,28 @@ it('uses an imported theme Markdown renderer through streamed message updates', 
   }
 }, 15_000);
 
-it('renders a legacy theme content block bound only to the message html field', async () => {
+it('renders a legacy theme content block bound only to the message html field, including copied rows', async () => {
   const { dom, w, data, push } = await boot();
   try {
+    // JSON projection snapshots must stay lazy and never evaluate @html when the theme does not read it.
+    let mdCalls = 0;
+    w.eval(
+      `(() => {
+        const orig = ENGINE_PARTS.md;
+        window.__wrapMd = () => {
+          ENGINE_PARTS.md = (src) => { window.__mdCalls = (window.__mdCalls || 0) + 1; return orig(src); };
+        };
+        window.__restoreMd = () => { ENGINE_PARTS.md = orig; };
+      })()`,
+    );
+    w.eval('window.__mdCalls = 0; window.__wrapMd();');
+    const rawRow = w.eval('VM.chatStream().items.find((x) => x.mid === "reply-1")');
+    expect(w.eval('JSON.stringify(VM.chatStream().items.find((x) => x.mid === "reply-1"))')).not.toContain('"html"');
+    mdCalls = w.eval('window.__mdCalls');
+    expect(mdCalls).toBe(0);
+    expect(rawRow).toBeTruthy();
+    w.eval('window.__restoreMd();');
+
     w.eval("pdlTyped('chat.node', 'cat').body = [{type: 'content', html: '@html'}]; renderForget();");
     data.messages[1] = { ...data.messages[1], content: '**Legacy theme body**', isStreaming: true };
     push();
@@ -10624,6 +10643,29 @@ it('renders a legacy theme content block bound only to the message html field', 
     push();
     await w.__settled();
     expect(body()?.textContent).toContain('with a new tail');
+
+    // Legacy themes that clone message rows via Object.assign or object spread must keep @html across streaming chunks.
+    for (const cloneExpr of ['Object.assign({}, item, { legacyCopied: true })', '{ ...item, legacyCopied: true }']) {
+      w.eval(
+        `(() => {
+          const base = window.__baseChatStream || (window.__baseChatStream = VM.chatStream);
+          VM.chatStream = () => {
+            const s = base();
+            return { ...s, items: s.items.map((item) => (${cloneExpr})) };
+          };
+          renderForget();
+        })()`,
+      );
+      data.messages[1] = { ...data.messages[1], content: '**Copied legacy body**', isStreaming: true };
+      push();
+      await w.__settled();
+      expect(body()?.querySelector('b')?.textContent).toBe('Copied legacy body');
+
+      data.messages[1] = { ...data.messages[1], content: '**Copied legacy body** streamed tail' };
+      push();
+      await w.__settled();
+      expect(body()?.textContent).toContain('streamed tail');
+    }
   } finally {
     dom.window.close();
   }

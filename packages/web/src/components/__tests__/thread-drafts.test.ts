@@ -66,6 +66,22 @@ it('verifies the latest default draft on an explicit reload before the typing ti
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual([['default', 'newer live text']]);
 });
 
+it('retries the same unmodified text on reload after a debounced write fails and storage recovers', async () => {
+  const drafts = await load();
+  const key = 'cat-cafe:thread-drafts:test-owner';
+  const saved = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+  });
+  drafts.syncDraftToStorage('default', 'unchanged text');
+  expect(() => vi.advanceTimersByTime(300)).toThrow(DOMException);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(saved).toHaveBeenCalledTimes(1);
+
+  expect(drafts.persistThreadDraftText('default', 'unchanged text')).toBe(true);
+  expect(saved).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([['default', 'unchanged text']]);
+});
+
 it('keeps one draft per conversation: text, quoted reply and places', async () => {
   const drafts = await load();
   drafts.syncDraftToStorage('thread-a', 'words for A');

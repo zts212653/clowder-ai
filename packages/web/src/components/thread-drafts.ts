@@ -41,11 +41,15 @@ function writeEntries(key: string, map: Map<string, unknown>): void {
 }
 
 let textSave: ReturnType<typeof setTimeout> | undefined;
+let textDirty = false;
 function flushTextDrafts(): void {
-  if (textSave === undefined) return;
-  clearTimeout(textSave);
-  textSave = undefined;
+  if (textSave !== undefined) {
+    clearTimeout(textSave);
+    textSave = undefined;
+  }
+  if (!textDirty) return;
   writeEntries(STORAGE_KEY, threadDrafts);
+  textDirty = false;
 }
 
 if (typeof window !== 'undefined') {
@@ -128,6 +132,7 @@ apiSessionIdentity.subscribe(() => {
   } catch {
     // The old draft's storage failure cannot interrupt the owner switch.
   }
+  textDirty = false;
   if (owner) imagesByOwner.set(owner, threadImageDrafts);
   owner = apiSessionIdentity.getSnapshot().ownerUserId;
   threadDrafts = hydrateTextDrafts();
@@ -155,9 +160,14 @@ export function syncDraftToStorage(threadId: string, text: string | undefined): 
   const hadDraft = hasPendingThreadDraft(threadId);
   if (next !== undefined) threadDrafts.set(threadId, next);
   else threadDrafts.delete(threadId);
+  textDirty = true;
   clearTimeout(textSave);
-  textSave = setTimeout(flushTextDrafts, 300);
-  if (next === undefined) flushTextDrafts();
+  if (next === undefined) {
+    textSave = undefined;
+    flushTextDrafts();
+  } else {
+    textSave = setTimeout(flushTextDrafts, 300);
+  }
   if (hadDraft !== hasPendingThreadDraft(threadId)) {
     for (const listener of threadDraftListeners) listener();
   }

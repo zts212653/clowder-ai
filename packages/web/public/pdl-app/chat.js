@@ -486,12 +486,36 @@ function chatMessageVM(x) {
       embeds: x.embeds && x.embeds.concat(watcherRoundEmbed(x)),
     }),
   );
-  // Installed themes can still bind @html. Keep it out of projection comparisons and render only on access.
-  return Object.defineProperty(view, 'html', {
+  // Installed themes can bind @html directly or copy rows with Object.assign / spread.
+  // Keep @html enumerable for row clones, memoized per renderer/source, and excluded from JSON projection snapshots.
+  let htmlRenderer;
+  let htmlSrc;
+  let htmlOut;
+  Object.defineProperty(view, 'html', {
+    enumerable: true,
+    configurable: true,
     get: function () {
-      return view.md == null ? undefined : mdHtml(view.md);
+      const md = this.md;
+      if (md == null) return undefined;
+      const renderer = ENGINE_PARTS.md;
+      if (htmlRenderer === renderer && htmlSrc === md) return htmlOut;
+      htmlRenderer = renderer;
+      htmlSrc = md;
+      htmlOut = mdHtml(md);
+      return htmlOut;
     },
   });
+  Object.defineProperty(view, 'toJSON', {
+    configurable: true,
+    value: function () {
+      const copy = {};
+      for (const key of Object.keys(this)) {
+        if (key !== 'html') copy[key] = this[key];
+      }
+      return copy;
+    },
+  });
+  return view;
 }
 function cafeTypedItems() {
   const model = chatRead('chatPop');
