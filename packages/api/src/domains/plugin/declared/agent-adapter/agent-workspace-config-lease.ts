@@ -172,7 +172,12 @@ export async function captureDeclaredWorkspaceMcp(
     : [];
   const admitted: ProviderMcpConfigPlan =
     enabled && mcpSupport !== false && mcpServerPath
-      ? await captureProviderMcpConfig({ ...input, mcpServerPath, projectMcpRoot: projectRoot })
+      ? await captureProviderMcpConfig({
+          ...input,
+          mcpServerPath,
+          projectMcpRoot: projectRoot,
+          reserveConfiguredNames: true,
+        })
       : { servers: {}, source: 'capabilities.json', pluginMcpServerNames: [], catCafeMcpServerNames: [] };
   const servers = await maskUnapprovedWorkspaceMcp(admitted.servers, layers, signal);
   return structuredClone({ ...admitted, servers, workspace: { enabled, nativeDirectory, projectRoot, layers } });

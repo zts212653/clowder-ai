@@ -67,11 +67,7 @@ export async function planCodexV2LiveProcess(
   return {
     args,
     recipe,
-    env: Object.fromEntries(
-      Object.entries({ ...env, ...codexLoopbackProxyEnvironment(inherited, {}) }).flatMap(([key, value]) =>
-        value === null ? [] : [[key, value]],
-      ),
-    ),
+    env: Object.fromEntries(Object.entries(env).flatMap(([key, value]) => (value === null ? [] : [[key, value]]))),
     nativePolicy,
     liveMcpServers,
   };

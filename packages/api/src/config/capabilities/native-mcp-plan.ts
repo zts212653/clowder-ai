@@ -56,6 +56,8 @@ export async function captureProviderMcpConfig(input: {
   mcpServerPath: string;
   credentialFile?: string;
   provider?: string;
+  /** When installing a declared workspace file, preserve capability tombstones across both file layers. */
+  reserveConfiguredNames?: boolean;
   /** Native clients may inherit a Git-root MCP file while executing in a child directory. */
   projectMcpRoot?: string;
 }): Promise<ProviderMcpConfigPlan> {
@@ -108,9 +110,8 @@ export async function captureProviderMcpConfig(input: {
     try {
       const excludedMcpServerNames = expandManagedMcpNamesForUserMerge([
         ...managedNames,
-        ...(input.provider === 'kimi' ? configuredNames : []),
+        ...(input.reserveConfiguredNames ? [...configuredNames, ...CAT_CAFE_SPLIT_ENTRYPOINTS.keys()] : []),
         ...Object.keys(mcpServers),
-        ...(input.provider === 'kimi' ? CAT_CAFE_SPLIT_ENTRYPOINTS.keys() : []),
       ]);
       const roots = new Set([input.projectMcpRoot ?? input.workingDirectory, input.workingDirectory]);
       for (const userMcpRoot of roots) {
@@ -143,7 +144,7 @@ export async function captureProviderMcpConfig(input: {
     summarizeMcpInjection(mcpServers, {
       catId,
       resolvedFrom: resolved ? 'capabilities.json' : 'fallback',
-      provider: input.provider ?? 'claude',
+      provider: input.provider ?? 'native',
     }),
     '#712: MCP invoke-time injection',
   );

@@ -1,4 +1,4 @@
-import { type CatConfig, inferGoogleModelEffort, normalizeCliEffortForProvider } from '@cat-cafe/shared';
+import { type CatConfig, getDefaultCliEffortForProvider } from '@cat-cafe/shared';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { getCatModel } from '../../../../../config/cat-models.js';
 
@@ -8,22 +8,14 @@ export function captureMemberExecutionPreferences(catId: string, config: CatConf
     model ??
     (config.configurationSource === 'native_tool' ? config.defaultModel : getCatModel(catId, config.defaultModel));
   const explicitEffort = config.cli?.effort?.trim();
-  const isGoogle = config.clientId === 'google' || config.clientId === 'antigravity';
+  const defaultEffort = getDefaultCliEffortForProvider(config.clientId, resolvedModel);
   return Object.freeze({
     clientId: config.clientId,
     carrier: config.carrier,
     configurationSource: config.configurationSource,
     model: resolvedModel,
-    effort:
-      explicitEffort ||
-      (config.configurationSource === 'native_tool'
-        ? ''
-        : ((isGoogle ? inferGoogleModelEffort(resolvedModel) : null) ??
-          normalizeCliEffortForProvider(config.clientId, undefined) ??
-          'high')),
-    ...(config.clientId === 'kimi' || isGoogle
-      ? { effortSource: explicitEffort ? ('member' as const) : ('platform_default' as const) }
-      : {}),
+    effort: explicitEffort || (config.configurationSource === 'native_tool' ? '' : (defaultEffort ?? 'high')),
+    ...(defaultEffort ? { effortSource: explicitEffort ? ('member' as const) : ('platform_default' as const) } : {}),
     nativeAuthentication: usesNativeToolConfiguration(config),
     ...(config.executionApproval === 'ask_user' && config.agentProvider
       ? { workspaceWriteApproval: 'ask_user' as const }
