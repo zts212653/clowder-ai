@@ -39,8 +39,13 @@ test(`stdio logs and signals capacity without exposing a credential split across
       return true;
     },
   });
-  const reply = ({ id }) => `${JSON.stringify({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })}\n`;
-  child.stdin.on('data', (chunk) => child.stdout.write(reply(JSON.parse(chunk.toString()))));
+  const pendingPrompt = Promise.withResolvers();
+  const reply = (id, result) => child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+  child.stdin.on('data', (chunk) => {
+    const { id, method } = JSON.parse(chunk.toString());
+    if (method === 'session/prompt') pendingPrompt.resolve(id);
+    else reply(id, { protocolVersion: 1 });
+  });
   const client = new AcpClient({
     command: 'fixture',
     args: [],
@@ -54,8 +59,8 @@ test(`stdio logs and signals capacity without exposing a credential split across
   });
   t.after(() => client.close());
   await client.initialize();
-  const signals = [];
-  client.onCapacity((signal) => signals.push(signal));
+  const frames = Array.fromAsync(client.promptStream('fixture', 'hello'));
+  const requestId = await pendingPrompt.promise;
   child.stderr.write(`No capacity available for stdio: ${prefix}`);
   child.stderr.write('private-end\n');
 
@@ -65,12 +70,17 @@ test(`stdio logs and signals capacity without exposing a credential split across
   child.stderr.write(utf8.subarray(split));
   child.stderr.write(`key diagnostic: ${privateKeyBody}\n`);
 
-  assert.equal(signals.length, 2);
+  reply(requestId, { stopReason: 'end_turn' });
+  const signals = (await frames).map(({ update }) => update);
+  assert.deepEqual(
+    signals.map(({ sessionUpdate }) => sessionUpdate),
+    ['provider_capacity_signal', 'provider_capacity_signal'],
+  );
+  assert.ok(signals.every(({ timestamp }) => timestamp > 0));
   assert.match(signals[0].message, /No capacity available/);
   assert.doesNotMatch(signals[0].message, new RegExp(prefix));
   assert.match(signals[1].message, /MODEL_CAPACITY_EXHAUSTED/);
   assert.doesNotMatch(signals[1].message, /private-suffix/);
-  assert.equal(client.recentCapacitySignal, signals[1]);
   const log = logs.join('');
   assert.ok(log.includes(`No capacity available for stdio:`));
   assert.ok(!log.includes(prefix));

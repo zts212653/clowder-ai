@@ -17,7 +17,6 @@ import { dirname, isAbsolute } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { acpNativeSessionListSchema } from '@clowder-ai/agent-contract/acp';
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
 import { resolveCliCommandOrBare } from '../../../../../../utils/cli-resolve.js';
@@ -110,8 +109,6 @@ export interface AcpClientConfig {
   /** Isolated subscription profiles must not inherit API keys or host credentials. */
   inheritParentEnv?: boolean;
   /** Official AGY 1.4 reports some errors as text + end_turn; exact provider stderr supplies failure provenance. */
-  /** The carrier sends the final usage notification after its successful prompt response. */
-  waitForFinalUsage?: boolean;
   /** Optional profile ownership held from before spawn until the process is known to have stopped. */
   acquireCarrierLease?: () => Promise<AcpCarrierLease>;
   /** Windows providers whose profile ownership must outlive the direct child. */
@@ -273,9 +270,6 @@ export class AcpClient {
    * could be reused while the old request is unresolved.
    */
   private readonly sessionPromptPendingIds = new Map<string, string>();
-  /** Client-level capacity signal — always captured regardless of listeners.
-   *  Fallback for delayed stderr arriving after invoke listener is removed. */
-  private _recentCapacitySignal: AcpCapacitySignal | null = null;
   /** #1203: Directory identity captured at spawn. */
   private readonly cwdIdentityTracker: AcpCwdIdentityTracker;
   private wireRedactor: ReturnType<typeof createAcpWireRedactor>;
@@ -428,7 +422,6 @@ export class AcpClient {
       log.warn({ pid: child.pid }, '[acp stderr] %s', redacted);
       if (capacity) {
         const signal: AcpCapacitySignal = { message: redacted.slice(0, 300), timestamp: Date.now() };
-        this._recentCapacitySignal = signal;
         for (const fn of this.capacityListeners) fn(signal);
       }
     });
@@ -640,33 +633,6 @@ export class AcpClient {
     );
   }
 
-  async listNativeSessions(input: { cwd: string; cursor?: string }, signal?: AbortSignal) {
-    if (!this.initResult?.agentCapabilities?.sessionCapabilities?.list)
-      throw new Error('ACP session listing is unsupported');
-    signal?.throwIfAborted();
-    const response = await this.sendRequest(ACP_METHODS.sessionList, input, 6_000);
-    signal?.throwIfAborted();
-    const { sessions, nextCursor } = acpNativeSessionListSchema.parse(response.result);
-    return { sessions, ...(nextCursor ? { nextCursor } : {}) };
-  }
-
-  async forkNativeSession(
-    input: { sessionId: string; cwd: string; mcpServers: readonly AcpMcpServer[] },
-    signal?: AbortSignal,
-  ): Promise<string> {
-    if (!this.initResult?.agentCapabilities?.sessionCapabilities?.fork)
-      throw new Error('ACP session fork is unsupported');
-    if (!input.sessionId || !isAbsolute(input.cwd))
-      throw new Error('ACP session fork requires an exact session and working directory');
-    signal?.throwIfAborted();
-    const response = await this.sendRequest(ACP_METHODS.sessionFork, input);
-    signal?.throwIfAborted();
-    const id = response.result?.sessionId;
-    if (typeof id !== 'string' || !id || id === input.sessionId)
-      throw new Error('ACP session fork did not return a new session');
-    return id;
-  }
-
   async setSessionConfigOption(
     sessionId: string,
     configId: string,
@@ -802,7 +768,6 @@ export class AcpClient {
     let done = false;
     let stopReason: AcpStopReason = 'end_turn';
     let promptError: Error | null = null;
-    let finalUsage: (() => void) | undefined;
 
     // F149: Stream idle watchdog state
     let eventCount = 0;
@@ -929,13 +894,6 @@ export class AcpClient {
       if (params.sessionId !== sessionId) return;
       const inner = (params.update ?? params) as Record<string, unknown>;
       const updateType = inner.sessionUpdate as string | undefined;
-      if (finalUsage) {
-        if (updateType === 'usage_update') {
-          queue.push(params);
-          finalUsage();
-        }
-        return;
-      }
       queue.push(params);
       // F149: Track real events for idle watchdog
       eventCount++;
@@ -993,11 +951,10 @@ export class AcpClient {
       if (done) return;
       // The local stream can settle before the provider acknowledges prompt
       // termination. The pool uses this only for single-flight retirement.
-      if (!finalUsage) this.unquiescedSessionIds.add(sessionId);
+      this.unquiescedSessionIds.add(sessionId);
       log.info({ sessionId: logSessionId, eventCount }, 'Session cancel settled local prompt stream');
       promptError = new AcpSessionCancelledError(sessionId);
       done = true;
-      finalUsage?.();
       if (idleTimer) clearTimeout(idleTimer);
       if (budgetTimer) clearTimeout(budgetTimer);
       if (waitResolve) {
@@ -1048,17 +1005,6 @@ export class AcpClient {
           );
           if (Object.keys(usage).length) options.onTerminalUsage(usage);
         }
-        if (!done && this.config.waitForFinalUsage && stopReason === 'end_turn') {
-          if (idleTimer) clearTimeout(idleTimer);
-          if (budgetTimer) clearTimeout(budgetTimer);
-          return new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 500);
-            finalUsage = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        }
       })
       .catch((err: Error) => {
         // Local termination (idle watchdog, activity budget, or explicit cancel)
@@ -1096,7 +1042,6 @@ export class AcpClient {
       if (promptError) throw promptError;
       return stopReason;
     } finally {
-      finalUsage?.();
       if (idleTimer) clearTimeout(idleTimer);
       if (budgetTimer) clearTimeout(budgetTimer);
       this.sessionCancelCallbacks.delete(sessionId);
@@ -1262,30 +1207,10 @@ export class AcpClient {
     return !this.unquiescedSessionIds.has(sessionId);
   }
 
-  /** Register a capacity-signal listener scoped to a prompt's lifetime. */
-  onCapacity(fn: (signal: AcpCapacitySignal) => void): void {
-    this.capacityListeners.add(fn);
-  }
-
-  /** Unregister a capacity-signal listener. */
-  offCapacity(fn: (signal: AcpCapacitySignal) => void): void {
-    this.capacityListeners.delete(fn);
-  }
-
   /** Number of pending (unresolved) sendRequest entries. Used by tests to verify
    *  cancel settles the underlying prompt request and doesn't leave stale entries. */
   get pendingRequestCount(): number {
     return this.pending.size;
-  }
-
-  /** Most recent capacity signal observed on this client (provider-level, not per-invoke). */
-  get recentCapacitySignal(): AcpCapacitySignal | null {
-    return this._recentCapacitySignal;
-  }
-
-  /** Clear capacity signal after a successful prompt — provider has recovered. */
-  clearRecentCapacitySignal(): void {
-    this._recentCapacitySignal = null;
   }
 
   // ── MCP Capability Filtering ─────────────────────────────────
