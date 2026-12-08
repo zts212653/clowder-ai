@@ -1,7 +1,7 @@
 import '../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,6 +15,7 @@ import {
   createWindowsProviderHostScope,
 } from '../../../dist/utils/windows-provider-host.js';
 import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
+import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';
 
 const transportUrl = new URL(
   '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js',
@@ -83,9 +84,10 @@ test(
       resolveAgentAdapterV2Transport: resolveObserved,
     });
     const home = join(projectRoot, '.codex');
-    const data = join(projectRoot, 'data');
+    const data = makePrivateAgentTestDirectory('codex-served-model-private-');
+    t.after(() => rm(data, { recursive: true, force: true }));
     const policies = join(projectRoot, 'policies');
-    await Promise.all([mkdir(home), mkdir(data), mkdir(policies)]);
+    await Promise.all([mkdir(home), mkdir(policies)]);
     await writeFile(join(home, 'config.toml'), 'model_provider="openai"\ncli_auth_credentials_store="file"\n');
     const previous = {
       CODEX_HOME: process.env.CODEX_HOME,
@@ -252,12 +254,15 @@ test(
           controller.abort();
           await consume.catch((error) => assert.equal(error.name, 'AbortError'));
         } else if (plan.mode === 'recorder-rejects') {
-          await assert.rejects(consume, /fixture durable recorder rejected/);
+          await consume;
+          assert.equal(messages.find(({ type }) => type === 'error')?.error, 'fixture durable recorder rejected');
           const lastProof = JSON.parse(await readFile(proofPath, 'utf8'));
           assert.equal(lastProof.round, round - 1, 'a rejected recorder must prevent turn/start');
           continue;
         } else await consume;
-        const proof = JSON.parse(await readFile(proofPath, 'utf8'));
+        const proofText = await readFile(proofPath, 'utf8').catch(() => '');
+        assert.ok(proofText, `${plan.mode} never reached turn/start: ${JSON.stringify(messages)}`);
+        const proof = JSON.parse(proofText);
         assert.equal(proof.round, round, JSON.stringify(messages));
         assert.equal(proof.threadId, nativeId);
         const done = messages.find((msg) => msg.type === 'done');
