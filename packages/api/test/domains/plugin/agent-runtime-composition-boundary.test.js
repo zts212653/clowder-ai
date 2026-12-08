@@ -35,7 +35,7 @@ function importedPath(node) {
   return path && ts.isStringLiteralLike(path) ? path.text : undefined;
 }
 
-const file = new URL('../src/index.ts', import.meta.url);
+const file = new URL('../../../src/index.ts', import.meta.url);
 const source = ts.createSourceFile('index.ts', readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
 const all = tree(source);
 

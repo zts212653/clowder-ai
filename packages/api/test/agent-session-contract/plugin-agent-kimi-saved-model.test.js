@@ -4,19 +4,19 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
-import { writeCredential } from '../dist/config/credentials.js';
-import { freezeExecutionAccountBinding } from '../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { buildKimiLaunchArguments } from '../dist/domains/cats/services/agents/providers/kimi-l0-agent-file.js';
-import { captureKimiMcpConfig } from '../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
-import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { writeCatalogAccount } from '../../dist/config/catalog-accounts.js';
+import { writeCredential } from '../../dist/config/credentials.js';
+import { freezeExecutionAccountBinding } from '../../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
+import { buildKimiLaunchArguments } from '../../dist/domains/cats/services/agents/providers/kimi-l0-agent-file.js';
+import { captureKimiMcpConfig } from '../../dist/domains/cats/services/agents/providers/kimi-mcp-config.js';
+import { captureMemberExecutionPreferences } from '../../dist/domains/cats/services/agents/providers/member-execution-preferences.js';
+import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import {
   grantAgentAdapterKimiPrint,
   kimiNativeMemberPreparation,
-} from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { bundledAgentRegistry } from './helpers/bundled-agent-registry.js';
+} from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
+import { bundledAgentRegistry } from '../helpers/bundled-agent-registry.js';
 
 test('Kimi API-key launch keeps the saved bare model with the real workspace MCP plan', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'kimi-model-binding-'));
