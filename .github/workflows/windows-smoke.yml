@@ -135,14 +135,16 @@ jobs:
           test/issue-1666-carrier-environment.test.js
           test/issue-1666-network-environment.test.js
           test/issue-1666-provider-environment.test.js
-      - name: Codex semantic completion across stdout and process exit
+      - name: Registered Codex App Server and ordinary MCP boundaries
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
-          --test-name-pattern="Issue #116: turn.completed unblocks done even when process exit is delayed|Issue #1260"
-          test/codex-agent-service.test.js
-          test/codex-semantic-completion.test.js
+          node --import tsx --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
+          test/issue1371-codex-direct-wiring.test.js
+          test/plugin-agent-codex-app-server-transport.test.js
+          test/plugin-agent-codex-executable-version.test.js
+          test/official-codex-cli-image.test.js
+          test/codex-v2-ordinary-mcp-boundary.test.ts
       - name: DSH packaged secret guard admission
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
@@ -198,17 +200,22 @@ jobs:
           test/native-claude-api-readiness.test.ts
           test/native-mcp-first-run.test.ts
           test/f318-claude-sdk-lazy-load.test.ts
-          test/f318-claude-sdk.test.ts
           test/f318-claude-sdk-custody.test.ts
           test/f318-claude-sdk-launch.test.ts
           test/native-auth-carrier.test.js
-      - name: Claude CLI final auth hook contract (fake spawn only)
+      - name: Registered Claude SDK Append, Stop, and provider failures (synthetic process)
         run: >-
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
-          node --import ./test/helpers/setup-cat-registry.js --test
-          --test-name-pattern="F203 AC-C5: -p carrier passes"
-          test/claude-agent-service.test.js
+          node --test --test-concurrency=1 --test-timeout=90000
+          test/a2a-1577-sdk-input-seam.test.mjs
+      - name: Official Claude CLI launch and authentication (synthetic process)
+        run: >-
+          pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
+          --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
+          node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
+          test/native-claude-print-defaults.test.js
+          test/official-claude-print-image.test.js
       - name: Desktop isolation and installer profile contracts
         run: >-
           node --test

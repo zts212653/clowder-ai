@@ -4,17 +4,10 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-environment.js';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
-import { CodexAppServerHostPool } from '../src/domains/cats/services/agents/providers/CodexAppServerHostPool.js';
-import { buildChildEnv } from '../src/utils/cli-spawn.js';
-import { F320AccountWire } from './helpers/f320-account-wire.js';
-import {
-  assertSelectedApiAccount,
-  assertSelectedApiProvider,
-  installAmbientCodexAccount,
-} from './helpers/f320-auth-environment.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
+import { fixtureCodexCliAccount } from './f320-native-api-routing.fixture.js';
+import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
 
 test('API fixture owns a temporary data root independently of the outer wrapper', async (t) => {
   const inherited = await realpath(await mkdtemp(join(tmpdir(), 'f320-external-data-')));
@@ -33,100 +26,49 @@ test('API fixture owns a temporary data root independently of the outer wrapper'
   }
 });
 
-for (const carrier of ['direct', 'pooled'] as const)
-  for (const custom of [false, true])
-    for (const selectedRouting of [
-      {},
-      { OPENAI_ORGANIZATION: 'org-b', OPENAI_PROJECT: 'project-b', OPENAI_ORG_ID: 'org-b-legacy' },
+test('the official CLI uses the selected gateway key and a distinct account home', async (t) => {
+  const f = await fixtureCodexCliAccount(t);
+  const gateway = 'http://127.0.0.1:1/v1';
+  const runs = [
+    await f.run('selected-a', 'synthetic-key-a', gateway),
+    await f.run('selected-b', 'synthetic-key-b', gateway),
+  ];
+  assert.notEqual(runs[0].home, runs[1].home);
+  for (const [index, result] of runs.entries()) {
+    assert.deepEqual(result.frames.at(-1), { kind: 'exit', code: 0 });
+    const frame = result.frames[0];
+    assert.ok(frame?.kind === 'record');
+    const record = frame.value as { env: Record<string, unknown>; argv: string[] };
+    assert.equal(record.env.OPENAI_API_KEY, index === 0 ? 'synthetic-key-a' : 'synthetic-key-b');
+    assert.equal(record.env.CODEX_HOME, result.home);
+    assert.equal(record.env.CODEX_SQLITE_HOME, result.home);
+    for (const key of [
+      'CODEX_API_KEY',
+      'CODEX_ACCESS_TOKEN',
+      'OPENAI_ORGANIZATION',
+      'OPENAI_PROJECT',
+      'OPENAI_ORG_ID',
+      'OPENAI_BASE_URL',
+      'F320_MCP_TOKEN',
     ])
-      test(`API ${carrier} main call keeps selected routing only (custom=${custom}, selectedRouting=${Object.keys(selectedRouting).length})`, async (t) => {
-        installAmbientCodexAccount(t);
-        const root = await realpath(await mkdtemp(join(tmpdir(), 'f320-api-auth-')));
-        t.after(() => rm(root, { recursive: true, force: true }));
-        const account = {
-          id: 'selected-b',
-          authType: 'api_key' as const,
-          envVars: { HOME: root, CODEX_HOME: join(root, 'credential-home'), ...selectedRouting },
-        };
-        const descriptor = resolveCodexAccountLaunch(account, { cwd: root, env: { HOME: root } });
-        const baseUrl = custom ? 'http://127.0.0.1:1' : 'https://api.openai.com/v1';
-        let launches = 0;
-        const pool = new CodexAppServerHostPool(
-          { idleTtlMs: 0, maxWarmHosts: 0 },
-          {
-            createSocketDirectory: () => join(root, 'socket'),
-            removeSocketDirectory: async () => {},
-            spawnHost: async (launch) => {
-              launches++;
-              assertSelectedApiAccount(
-                buildChildEnv(launch.env, { inheritParentEnv: launch.inheritParentEnv }),
-                'selected-key-fixture',
-                selectedRouting,
-                { official: !custom },
-              );
-              assertSelectedApiProvider(launch, baseUrl);
-              assert.notEqual(launch.env.CODEX_HOME, descriptor.credentialHome);
-              return {
-                alive: true,
-                get isAlive() {
-                  return this.alive;
-                },
-                socketPath: launch.socketPath,
-                async close() {
-                  this.alive = false;
-                },
-              };
-            },
-            connectHost: async () => new F320AccountWire({}),
-          },
-        );
-        t.after(() => pool.closeAll());
-        const service = new CodexAgentService({
-          carrierMode: 'app_server',
-          ...(carrier === 'pooled' ? { appServerHostPool: pool } : {}),
-          cliCommand: process.execPath,
-          l0CompilerFn: fakeL0Compiler,
-          rawArchive: { append: async () => {} },
-        });
-        const events = [];
-        for await (const event of service.invoke('fixture', {
-          workingDirectory: root,
-          invocationId: 'api-fixture-invoke',
-          codexAccountLaunch: descriptor,
-          accountEnv: account.envVars,
-          callbackEnv: {
-            CODEX_AUTH_MODE: 'api_key',
-            OPENAI_API_KEY: 'selected-key-fixture',
-            ...(custom ? { OPENAI_BASE_URL: 'http://127.0.0.1:1' } : {}),
-            CAT_CAFE_API_URL: 'http://127.0.0.1:1',
-            CAT_CAFE_INVOCATION_ID: 'api-fixture-invoke',
-            CAT_CAFE_CALLBACK_TOKEN: 'callback-fixture',
-            CAT_CAFE_USER_ID: 'fixture-user',
-            CAT_CAFE_CAT_ID: 'codex',
-            CAT_CAFE_THREAD_ID: 'fixture-thread',
-          },
-          ...(carrier === 'direct'
-            ? {
-                agentCarrierSessionFactory: async (options) => {
-                  launches++;
-                  assertSelectedApiAccount(
-                    buildChildEnv(options.env, { inheritParentEnv: options.inheritParentEnv }),
-                    'selected-key-fixture',
-                    selectedRouting,
-                    { official: !custom },
-                  );
-                  assertSelectedApiProvider(options, baseUrl);
-                  assert.notEqual(options.env.CODEX_HOME, descriptor.credentialHome);
-                  return new F320AccountWire({});
-                },
-              }
-            : {}),
-        }))
-          events.push(event);
-        assert.equal(launches, 1, JSON.stringify(events.filter((event) => event.type === 'error')));
-        assert.deepEqual(
-          events.filter((event) => event.type === 'error'),
-          [],
-        );
-        assert.ok(events.some((event) => event.type === 'done'));
-      });
+      assert.equal(record.env[key], undefined, key);
+    assert.ok(record.argv.some((item) => item.includes(gateway)));
+  }
+});
+
+test('the shared API account planner preserves only the selected routing fields', async (t) => {
+  installAmbientCodexAccount(t);
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'f320-api-account-plan-')));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const descriptor = resolveCodexAccountLaunch({ id: 'fixture', authType: 'api_key' }, { cwd, env: { HOME: cwd } });
+  const selected = { OPENAI_API_KEY: 'synthetic-key-b', OPENAI_PROJECT: 'selected-project' };
+  const env = finalizeCodexAccountEnvironment(descriptor, {
+    cwd,
+    env: { OPENAI_PROJECT: 'ambient-project', OPENAI_ORGANIZATION: 'ambient-org' },
+    selectedApiEnv: selected,
+    args: [],
+  });
+  assert.equal(env.OPENAI_API_KEY, selected.OPENAI_API_KEY);
+  assert.equal(env.OPENAI_PROJECT, selected.OPENAI_PROJECT);
+  assert.equal(env.OPENAI_ORGANIZATION, null);
+});

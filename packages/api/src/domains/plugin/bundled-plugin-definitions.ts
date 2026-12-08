@@ -1,4 +1,5 @@
-import type { PluginManifest } from '@clowder-ai/plugin-contract';
+import { type PluginManifest, validateManifest } from '@clowder-ai/plugin-contract';
+import bundledAgentInputs from './bundled-agent-archive-inputs.json' with { type: 'json' };
 
 export interface BundledPluginDefinition {
   readonly catalogId: string;
@@ -8,5 +9,47 @@ export interface BundledPluginDefinition {
   readonly prebuilt?: { readonly sha256: string };
 }
 
-/** A distribution selects packages here; generic admission never selects client names. This Host ships none. */
-export const BUNDLED_PLUGIN_DEFINITIONS: readonly BundledPluginDefinition[] = [];
+interface BundledAgentArchiveInput {
+  readonly pluginId: string;
+  readonly packageName: string;
+  readonly version: string;
+  readonly sha256: string;
+  readonly manifest: unknown;
+  readonly adapterDeclaration: {
+    readonly protocolVersion: number;
+    readonly adapters: readonly {
+      readonly id: string;
+      readonly clientId: string;
+      readonly carriers: readonly string[];
+      readonly legacyRefs?: readonly string[];
+      readonly implicitBinding?: boolean;
+      readonly catalogProbe?: unknown;
+      readonly capabilities?: Readonly<Record<string, unknown>>;
+    }[];
+  };
+}
+
+const agentInputs: readonly BundledAgentArchiveInput[] = bundledAgentInputs.packages;
+
+/** The tracked producer receipt is checked against the exact package bytes by the build. */
+export const BUNDLED_AGENT_DEFINITIONS = agentInputs.map((input) => {
+  if (input.adapterDeclaration.protocolVersion !== 2)
+    throw new TypeError(`Bundled Agent archive ${input.pluginId} has an invalid adapter protocol`);
+  const result = validateManifest(input.manifest);
+  if (!result.valid || result.manifest.pluginId !== input.pluginId || result.manifest.version !== input.version)
+    throw new TypeError(`Bundled Agent archive ${input.pluginId} has an invalid manifest identity`);
+  return {
+    catalogId: input.pluginId,
+    manifest: result.manifest,
+    prebuilt: { sha256: input.sha256 },
+    producer: input,
+  };
+});
+
+export const BUNDLED_AGENT_BINDINGS = BUNDLED_AGENT_DEFINITIONS.map(({ manifest, producer }) => ({
+  pluginId: manifest.pluginId,
+  contributions: producer.adapterDeclaration.adapters,
+}));
+
+/** A distribution selects packages here; generic admission never selects client names. */
+export const BUNDLED_PLUGIN_DEFINITIONS: readonly BundledPluginDefinition[] = BUNDLED_AGENT_DEFINITIONS;

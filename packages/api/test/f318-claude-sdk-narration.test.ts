@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCatId } from '@cat-cafe/shared';
-import { ClaudeSdkAgentService } from '../src/domains/cats/services/agents/providers/ClaudeSdkAgentService.js';
 import { transformClaudeEvent } from '../src/domains/cats/services/agents/providers/claude-ndjson-parser.js';
 import { RoutingMessageOutputProjection } from '../src/domains/cats/services/agents/routing/message-output-projection.js';
 import { createRoutingMessageTransform } from '../src/domains/cats/services/agents/routing/route-helpers.js';
-import type { AgentMessage } from '../src/domains/cats/services/types.js';
-import { claudeSdkRuntimeFixture } from './helpers/claude-sdk-runtime-fixture.js';
+import { AgentSessionBridgeService } from '../src/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { createAgentAdapterV2SessionProvider } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-session-provider.js';
 
 const CAT = createCatId('opus');
 const PURPOSE = '这张车票用来预览 demo 主画面。';
@@ -130,37 +129,39 @@ test('regular text deltas do not suppress separately annotated narration in the 
   );
 });
 
-test('the official SDK carrier passes narration through the production output projection', async () => {
-  const service = new ClaudeSdkAgentService({
+test('declared SDK narration passes through the registered session bridge and public output projection', async (t) => {
+  const provider = createAgentAdapterV2SessionProvider(
+    async (action) => {
+      if (action === 'describe') return { title: 'Claude SDK fixture' };
+      if (action === 'openSession') return { ok: true, binding: { state: 'pending_first_input' } };
+      if (action === 'release') return { ok: true };
+      assert.equal(action, 'startTurn');
+      return (async function* () {
+        yield { type: 'native_bound', nativeSessionId: 'native-session' };
+        yield { type: 'tool_call', callId: 'public-skill', name: 'Skill' };
+        yield { type: 'provider_summary', text: PURPOSE };
+        yield { type: 'output', text: `\n\n${ANSWER}` };
+        yield { type: 'done', outcome: 'completed' };
+      })();
+    },
+    new AbortController().signal,
+    false,
+    CAT,
+    undefined,
+    { declaresProviderSummary: true },
+  );
+  const service = new AgentSessionBridgeService({
     catId: CAT,
-    model: 'claude-opus-5-5',
-    mcpServerPath: '',
-    l0CompilerFn: async () => 'identity',
-    runtimeResolver: claudeSdkRuntimeFixture,
-    queryFn: ({ prompt }) => ({
-      async *[Symbol.asyncIterator]() {
-        const first = await prompt[Symbol.asyncIterator]().next();
-        yield { type: 'system', subtype: 'init', session_id: 'native-session' };
-        yield assistant('skill', [{ type: 'tool_use', id: 'skill', name: 'Skill', input: {} }]);
-        yield* narrationFrames();
-        yield {
-          type: 'result',
-          subtype: 'success',
-          terminal_reason: 'completed',
-          session_id: 'native-session',
-          user_message_uuids: [first.value?.uuid],
-          queued_turn_count: 0,
-        };
-        yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
-      },
-      close() {},
-    }),
+    provider,
+    resolveHostSession: () => ({ sessionId: 'turn' }),
   });
+  t.after(() => service.releaseAll('fixture ended'));
   const projection = new RoutingMessageOutputProjection({ threadId: 'thread', catId: CAT, turnInvocationId: 'turn' });
   const transform = createRoutingMessageTransform();
-  const events: AgentMessage[] = [];
-  for await (const event of service.invoke('Explain the ticket, then use a tool.', { workingDirectory: '/tmp' })) {
-    events.push(event);
+  const events = await Array.fromAsync(
+    service.invoke('Explain the ticket, then use a tool.', { invocationId: 'turn' }),
+  );
+  for (const event of events) {
     for (const output of transform.transform(event)) {
       if (output.type === 'text') projection.text(output, transform.outputFactsFor(output));
     }

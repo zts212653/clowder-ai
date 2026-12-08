@@ -1,13 +1,24 @@
 import { catRegistry, type SessionRecord, type TurnExecutionRecord } from '@cat-cafe/shared';
+import { getCatModel } from '../../../config/cat-models.js';
+import { captureCodexLaunchPolicy } from '../../../config/codex-cli.js';
+import {
+  bindWindowsProviderHostScope,
+  createWindowsProviderHostScope,
+  waitForWindowsProviderFinalization,
+} from '../../../utils/windows-provider-host.js';
 import {
   type ExecutionAccountSelection,
   freezeExecutionAccountBinding,
 } from '../../cats/services/agents/invocation/execution-account-binding.js';
 import { freezeExecutionWorkspace } from '../../cats/services/agents/invocation/execution-workspace.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../../cats/services/agents/providers/env-map.js';
+import { watcherPanelSessionChainKey, watcherSessionChainKey } from '../../cats/services/session/session-scope.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
 import { awaitStoreRead } from '../../cats/services/stores/ports/StoreReadOptions.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
+import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
+import type { AgentService, AgentServiceOptions, AuditContext } from '../../cats/services/types.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherSourceExecution, watcherSourceParent } from './watcher-source-result.js';
 import { watcherToolSurface } from './watcher-surface.js';
@@ -89,21 +100,25 @@ export async function watcherProviderLaunch(
   source: TurnExecutionRecord,
   scopeEnv: Record<string, string>,
   signal: AbortSignal,
-  accountSelection?: ExecutionAccountSelection,
+  options?: { accountSelection?: ExecutionAccountSelection; requiresAppServerWorkspace?: true; panel?: true },
 ) {
+  const catConfig = catRegistry.tryGet(catId)?.config;
   const workspace = await freezeExecutionWorkspace({
     threadStore: threads,
     threadId: source.threadId,
     userId: source.userId,
-    provider: 'openai',
+    provider: options?.panel ? catConfig?.provider : 'openai',
+    requiresAppServerWorkspace: options?.requiresAppServerWorkspace,
     signal,
   });
   const binding = freezeExecutionAccountBinding({
-    catId: catId,
-    catConfig: catRegistry.tryGet(catId)?.config,
+    catId,
+    model: getCatModel(catId),
+    catConfig,
     workspace,
-    ...(accountSelection ? { accountSelection } : {}),
+    ...(options?.accountSelection ? { accountSelection: options.accountSelection } : {}),
   });
+  if (options?.panel) return { workspace, binding, callbackEnv: scopeEnv };
   const account = binding.resolvedAccount;
   const providerEnv =
     account?.authType === 'api_key'
@@ -116,6 +131,105 @@ export async function watcherProviderLaunch(
       : {};
   const callbackEnv = { ...scopeEnv, ...providerEnv, ...(account ? { CODEX_AUTH_MODE: account.authType } : {}) };
   return { workspace, binding, callbackEnv };
+}
+
+export async function assertWatcherSessionBinding(
+  sessions: ISessionChainStore,
+  session: SessionRecord,
+  mode: 'watcher' | 'watcher_panel',
+  signal: AbortSignal,
+): Promise<SessionRecord> {
+  const chainKey = (mode === 'watcher' ? watcherSessionChainKey : watcherPanelSessionChainKey)(
+    session.userId,
+    session.catId,
+    session.threadId,
+  );
+  const current = await awaitStoreRead(Promise.resolve(sessions.getByChainKey(chainKey)), { signal });
+  if (
+    !current ||
+    current.id !== session.id ||
+    current.status !== 'active' ||
+    current.sessionPurpose !== 'watcher' ||
+    current.cliSessionId !== session.cliSessionId
+  )
+    throw new Error('watcher_native_binding_mismatch');
+  return current;
+}
+
+/** Project only the native profile and the frozen role/account scope. Watchers supply their own tool surface. */
+export async function capturePluginWatcherOptions(
+  service: AgentService,
+  launch: Awaited<ReturnType<typeof watcherProviderLaunch>>,
+  sessions: ISessionChainStore,
+  currentSession: () => SessionRecord | undefined,
+  policy: NonNullable<AgentServiceOptions['toolExecutionPolicy']>,
+  signal: AbortSignal,
+) {
+  const { workspace, binding } = launch;
+  const mode = policy.mode;
+  if (mode !== 'watcher' && mode !== 'watcher_panel') throw new Error('watcher_tool_policy_mismatch');
+  if (!(mode === 'watcher' ? service.codexWatcherModes?.bounded : service.watcherPanel)) return {};
+  const { codexOrdinaryNativeProfile } =
+    (await service.captureInvocationOptions?.({
+      signal,
+      workingDirectory: workspace.workingDirectory,
+      ...(workspace.usesDefaultWorkspace ? { usesDefaultWorkspace: true } : {}),
+      toolExecutionPolicy: policy,
+      accountEnv: binding.accountEnv,
+      accountRef: binding.resolvedAccount?.id,
+      mcpSupport: false,
+    })) ?? {};
+  return {
+    codexOrdinaryNativeProfile,
+    executionAccountProjectRoot: binding.projectRoot,
+    executionPreferences: binding.executionPreferences,
+    accountEnv: binding.accountEnv,
+    codexLaunchPolicy: {
+      ...(binding.codexLaunchPolicy ?? captureCodexLaunchPolicy()),
+      sandboxMode: 'read-only' as const,
+      approvalPolicy: 'never' as const,
+    },
+    assertSessionBindingCurrent: async () => {
+      const session = currentSession();
+      if (!session) throw new Error('watcher_native_binding_mismatch');
+      await assertWatcherSessionBinding(sessions, session, mode, signal);
+    },
+  };
+}
+
+/** Bind each lazy plugin call to the exact watcher execution's Windows Job. */
+export async function* invokeWatcherProvider(
+  executions: ITurnExecutionStore,
+  service: AgentService,
+  prompt: string,
+  options: AgentServiceOptions & { auditContext: AuditContext & { executionId: string } },
+  controlOnly = false,
+) {
+  const owner = options.auditContext;
+  options.signal?.throwIfAborted();
+  const processOwned = service.windowsProviderHosts && (service.codexWatcherModes?.bounded || service.watcherPanel);
+  const scope = processOwned
+    ? process.platform === 'win32'
+      ? await createWindowsProviderHostScope({ execution: owner })
+      : createUnixProviderHostScope({ execution: owner })
+    : undefined;
+  try {
+    options.signal?.throwIfAborted();
+    if (!controlOnly && !(await executions.markProviderStarted(owner.invocationId, Date.now())) && scope)
+      throw new Error('watcher_provider_entry_fence_rejected');
+    const iterator = bindWindowsProviderHostScope(() => service.invoke(prompt, options)[Symbol.asyncIterator](), scope);
+    yield* { [Symbol.asyncIterator]: () => iterator };
+  } finally {
+    if (scope) {
+      const confirmed = await waitForWindowsProviderFinalization(owner, () => scope.close(), {
+        onConfirmed: async () => {
+          await executions.recordProviderTeardown(owner.invocationId, Date.now());
+          scope.clearEvidence();
+        },
+      });
+      if (!confirmed) throw new Error('watcher_provider_teardown_unconfirmed');
+    }
+  }
 }
 
 /** Only the watcher role's exact session and an owner-settled ordinary source may enter this invocation. */

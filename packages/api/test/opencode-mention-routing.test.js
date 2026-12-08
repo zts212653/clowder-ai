@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { PassThrough } from 'node:stream';
-import { after, before, describe, it, mock } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
-import { OpenCodeAgentService } from '../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js';
 import { parseA2AMentions } from '../dist/domains/cats/services/agents/routing/a2a-mentions.js';
 import {
   buildInvocationContext,
@@ -14,9 +11,7 @@ import {
   buildSystemPrompt,
 } from '../dist/domains/cats/services/context/SystemPromptBuilder.js';
 import { parseMentions } from '../dist/infrastructure/connectors/mention-parser.js';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-
-ensureFakeCliOnPath('opencode');
+import { fixture, nativeId, signal } from './helpers/open-code-run-json-transport-fixture.js';
 
 // ── Shared fixtures ──────────────────────────────────────────────
 
@@ -252,78 +247,7 @@ describe('System prompt — opencode context injection', () => {
 
 // ── Task 4+5: Routed prompt delivery + E2E integration ──────────
 
-/** Mock child_process for OpenCodeAgentService */
-function createMockProcess(exitCode = 0) {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const emitter = new EventEmitter();
-  const originalEmit = emitter.emit.bind(emitter);
-  emitter.emit = (event, ...args) => {
-    const emitted = originalEmit(event, ...args);
-    if (event === 'exit') {
-      process.nextTick(() => originalEmit('close', ...args));
-    }
-    return emitted;
-  };
-  const proc = {
-    stdout,
-    stderr,
-    pid: 99999,
-    kill: mock.fn(() => {
-      process.nextTick(() => {
-        if (!stdout.destroyed) stdout.end();
-        emitter.emit('exit', exitCode, null);
-      });
-      return true;
-    }),
-    on: (event, listener) => {
-      emitter.on(event, listener);
-      return proc;
-    },
-    once: (event, listener) => {
-      emitter.once(event, listener);
-      return proc;
-    },
-    _emitter: emitter,
-  };
-  return proc;
-}
-
-function emitMinimalResponse(proc, text = 'OK') {
-  const events = [
-    {
-      type: 'step_start',
-      timestamp: Date.now(),
-      sessionID: 'ses_e2e',
-      part: { type: 'step_start', stepID: 's1', metadata: { title: 'Assistant' } },
-    },
-    {
-      type: 'text',
-      timestamp: Date.now(),
-      sessionID: 'ses_e2e',
-      part: { type: 'text', text, time: { start: Date.now(), end: Date.now() } },
-    },
-    {
-      type: 'step_finish',
-      timestamp: Date.now(),
-      sessionID: 'ses_e2e',
-      part: { type: 'step_finish', stepID: 's1', metadata: {} },
-    },
-  ];
-  for (const event of events) {
-    proc.stdout.write(`${JSON.stringify(event)}\n`);
-  }
-  proc.stdout.end();
-  process.nextTick(() => proc._emitter.emit('exit', 0, null));
-}
-
-async function collect(iterable) {
-  const messages = [];
-  for await (const msg of iterable) messages.push(msg);
-  return messages;
-}
-
-describe('OpenCodeAgentService — routed prompt with system context', () => {
+describe('OpenCode Run JSON — routed prompt with system context', () => {
   before(() => {
     catRegistry.reset();
     for (const [catId, patterns] of allPatterns) {
@@ -405,95 +329,28 @@ describe('OpenCodeAgentService — routed prompt with system context', () => {
     );
   });
 
-  it('spawnFn receives route-serial-assembled prompt as CLI arg', async () => {
-    const proc = createMockProcess();
-    const spawnFn = mock.fn(() => proc);
-    const service = new OpenCodeAgentService({
-      catId: 'opencode',
-      spawnFn,
-      model: 'claude-sonnet-4-6',
-    });
-
-    // Mirror real route-serial assembly (NOT buildSystemPrompt)
-    const staticIdentity = buildStaticIdentity('opencode', { mcpAvailable: false });
-    const invocationContext = buildInvocationContext({
-      catId: 'opencode',
-      mode: 'serial',
-      teammates: ['opus'],
-      mcpAvailable: false,
-      directMessageFrom: 'opus',
-    });
-    const userMessage = '请帮忙 review 这个 PR';
-    const prompt = `${invocationContext}\n\n---\n\n${userMessage}`;
-    const effectivePrompt = `${staticIdentity}\n\n---\n\n${prompt}`;
-
-    const promise = collect(service.invoke(effectivePrompt));
-    emitMinimalResponse(proc);
-    await promise;
-
-    // Verify spawnFn received the correctly assembled prompt
-    assert.equal(spawnFn.mock.calls.length, 1, 'spawnFn called once');
-    const args = spawnFn.mock.calls[0].arguments[1];
-    const lastArg = args[args.length - 1];
-    assert.ok(lastArg.includes('金渐层'), 'CLI arg includes opencode identity');
-    assert.ok(lastArg.includes('Direct message from'), 'CLI arg includes DM context');
-    assert.ok(lastArg.includes(userMessage), 'CLI arg includes user message');
-  });
-
-  it('E2E: mention → route-serial assembly → service invoke (full chain)', async () => {
-    // Step 1: Parse mention
+  it('the registered Run JSON process grant delivers the mention, DM context and original prompt', async (t) => {
     const userText = '@opencode 帮我看看这段代码';
-    const mentionResult = parseMentions(userText, allPatterns, 'opus');
-    assert.equal(mentionResult.targetCatId, 'opencode', 'mention resolved to opencode');
-
-    // Step 2: Mirror route-serial assembly (NOT buildSystemPrompt)
-    const staticIdentity = buildStaticIdentity(mentionResult.targetCatId, { mcpAvailable: false });
-    const invocationContext = buildInvocationContext({
-      catId: mentionResult.targetCatId,
+    const mention = parseMentions(userText, allPatterns, 'opus');
+    assert.equal(mention.targetCatId, 'opencode');
+    const nativeInstructions = buildStaticIdentity(mention.targetCatId, { mcpAvailable: false });
+    const context = buildInvocationContext({
+      catId: mention.targetCatId,
       mode: 'serial',
       teammates: ['opus'],
       mcpAvailable: false,
       directMessageFrom: 'opus',
     });
-
-    // Step 3: Assemble prompt body (route-serial.ts:265-268)
-    const parts = [invocationContext].filter(Boolean);
-    const prompt = `${parts.join('\n\n---\n\n')}\n\n---\n\n${userText}`;
-
-    // Step 4: invokeSingleCat prepends staticIdentity (invoke-single-cat.ts:443)
-    const effectivePrompt = `${staticIdentity}\n\n---\n\n${prompt}`;
-
-    // Step 5: OpenCodeAgentService receives the assembled prompt
-    const proc = createMockProcess();
-    const spawnFn = mock.fn(() => proc);
-    const service = new OpenCodeAgentService({
-      catId: 'opencode',
-      spawnFn,
-      model: 'claude-sonnet-4-6',
-    });
-
-    const promise = collect(service.invoke(effectivePrompt));
-    emitMinimalResponse(proc, '好的，我来看看代码');
-    const messages = await promise;
-
-    // Verify response
-    const textMsg = messages.find((m) => m.type === 'text');
-    assert.ok(textMsg, 'got text response');
-    assert.equal(textMsg.content, '好的，我来看看代码');
-
-    // Verify prompt was delivered matching route-serial assembly
-    const cliArgs = spawnFn.mock.calls[0].arguments[1];
-    const deliveredPrompt = cliArgs[cliArgs.length - 1];
-    assert.ok(deliveredPrompt.includes('金渐层'), 'opencode identity injected');
-    assert.ok(deliveredPrompt.includes('Direct message from'), 'DM context injected');
-    assert.ok(deliveredPrompt.includes(userText), 'original user message preserved');
-
-    // Verify structure: identity → DM → user message (matching production order)
-    // Use the full userText to avoid matching @opencode in Identity line
-    const idxId = deliveredPrompt.indexOf('金渐层');
-    const idxDm = deliveredPrompt.indexOf('Direct message from');
-    const idxUsr = deliveredPrompt.indexOf(userText);
-    assert.ok(idxId < idxDm && idxDm < idxUsr, 'production ordering: identity → invocationContext → user message');
+    const prompt = `${context}\n\n---\n\n${userText}`;
+    const f = await fixture(t);
+    const fs = await import('node:fs/promises');
+    await fs.writeFile(resolve(dirname(f.config), 'system-prompt-l0.md'), nativeInstructions);
+    f.turnParams.prompt = prompt;
+    await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
+    await f.spawnTurn([...f.args.slice(0, -1), prompt]);
+    assert.equal(f.launches[0].args.at(-1), prompt);
+    assert.ok(f.prepared[0].nativeInstructions[0].body.includes('金渐层'));
+    assert.ok(prompt.indexOf('Direct message from') < prompt.indexOf(userText));
   });
 });
 

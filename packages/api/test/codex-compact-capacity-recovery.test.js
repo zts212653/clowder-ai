@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
 import { runCodexAppServerWithRecovery } from '../dist/domains/cats/services/agents/providers/CodexAppServerRunner.js';
 import { classifyCliError } from '../dist/utils/cli-diagnostics.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
 
 const CAPACITY = 'Selected model is at capacity. Please try a different model.';
 const COMPACT_CAPACITY = `Error running remote compact task: ${CAPACITY}`;
@@ -298,35 +296,4 @@ test('capacity continuation cannot replace a missing native thread or accept a d
       `${mode}: recovery must stop before generating against a replacement or mismatched context`,
     );
   }
-});
-
-test('CodexAgentService delivers recovered work without a CLI error or a breakpoint card', async () => {
-  const wires = [capacityWire(), successWire()];
-  const service = new CodexAgentService({
-    carrierMode: 'app_server',
-    cliCommand: process.execPath,
-    l0CompilerFn: fakeL0Compiler,
-    model: 'gpt-test',
-  });
-  const output = [];
-  for await (const event of service.invoke('Finish this PR', {
-    invocationId: anchor.invocationId,
-    sessionId: 'native-thread',
-    recoveryAnchor: anchor,
-    agentCarrierSessionFactory: async () => {
-      assert.ok(wires.length, 'must not start an unrelated third attempt');
-      return wires.shift();
-    },
-  }))
-    output.push(event);
-  assert.equal(
-    output.some((event) => event.type === 'error'),
-    false,
-  );
-  assert.equal(
-    output.some((event) => event.type === 'system_info' && event.content.includes('codex_capacity_recovery')),
-    false,
-  );
-  assert.ok(output.some((event) => event.type === 'text' && event.content.includes('interrupted work is done')));
-  assert.ok(output.some((event) => event.type === 'done'));
 });

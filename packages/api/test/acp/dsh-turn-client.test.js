@@ -117,6 +117,42 @@ describe('DSH turn client channel', () => {
     unsubscribe();
   });
 
+  for (const sendsFirstUpdate of [true, false]) {
+    it(`DSH cold resume uses the initial idle budget ${sendsFirstUpdate ? 'only until the first update' : 'for a bounded silent turn'}`, async (t) => {
+      let firstTimer;
+      t.after(() => clearTimeout(firstTimer));
+      const { client } = create((message, stdout) => {
+        if (message.method === 'initialize') return agentRespond(stdout, message.id, INIT_RESULT);
+        if (message.method === 'session/load') return agentRespond(stdout, message.id, {});
+        if (message.method === 'session/prompt' && sendsFirstUpdate) {
+          // Two silent pre-step operations take longer than the ordinary idle limit.
+          firstTimer = setTimeout(() => {
+            agentNotify(stdout, 'session/update', {
+              sessionId: 'saved',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'resumed' } },
+            });
+          }, 150);
+        }
+      });
+      await client.initialize();
+      await client.loadSession('saved', '/tmp', []);
+      const options = { timeoutMs: 2_000, idleWarningMs: 20, idleStallMs: 80, initialIdleStallMs: 400 };
+      const seen = [];
+      await assert.rejects(
+        async () => {
+          for await (const { update } of client.promptStream('saved', 'continue', options)) {
+            if (update.sessionUpdate === 'agent_message_chunk') seen.push(update.content.text);
+          }
+        },
+        {
+          code: 'STREAM_IDLE_STALL',
+          configuredIdleStallMs: sendsFirstUpdate ? options.idleStallMs : options.initialIdleStallMs,
+        },
+      );
+      assert.deepEqual(seen, sendsFirstUpdate ? ['resumed'] : []);
+    });
+  }
+
   it('parses native read and turn-end notifications from the private channel', async () => {
     const events = [];
     const { client, agentStdout } = create((message, stdout) => {

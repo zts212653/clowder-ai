@@ -1,24 +1,24 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { InvocationServiceScope } from '../dist/domains/cats/services/agents/invocation/invocation-service-scope.js';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
 import { AcpSessionProvider } from '../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
+import { bundledAgentRegistry } from './helpers/bundled-agent-registry.js';
 
 for (const kind of ['codex', 'acp', 'registered', 'label-control']) {
   test(`formal admission validates construction client identity for ${kind}`, async (t) => {
     t.after(isolateAccountAuthEnvironment());
-    const parent = resolve('artifacts/role-agent-refactor/client-identity');
-    mkdirSync(parent, { recursive: true });
-    const root = mkdtempSync(join(parent, 'fixture-'));
+    const parent = realpathSync(tmpdir());
+    const root = mkdtempSync(join(parent, 'client-id-'));
     mkdirSync(join(root, '.cat-cafe'));
     copyFileSync(process.env.CAT_TEMPLATE_PATH, join(root, 'cat-template.json'));
     writeFileSync(join(root, '.cat-cafe/capabilities.json'), JSON.stringify({ version: 2, capabilities: [] }));
@@ -38,20 +38,39 @@ for (const kind of ['codex', 'acp', 'registered', 'label-control']) {
       else process.env.CAT_CAFE_CONFIG_ROOT = previous;
       catRegistry.reset();
       Object.entries(all).forEach(([id, config]) => catRegistry.register(id, config));
+      assert.equal(dirname(root), parent);
+      rmSync(root, { recursive: true, force: true });
     });
-    const concrete =
-      kind === 'codex'
-        ? new CodexAgentService({ catId, model: 'fixture-model' })
-        : new AcpAgentService({
-            catId,
-            projectRoot: root,
-            pool: {},
-            poolKey: { projectPath: root, providerProfile: catId },
-            mcpSupport: false,
-            providerName: 'codex / icode / codeagent (display only)',
-            clientId: kind === 'label-control' ? 'kimi' : 'openai',
-          });
     let discoveries = 0;
+    let concrete;
+    if (kind === 'codex') {
+      const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
+      const forbidden = () => assert.fail('Admission must stay before the Worker and native process');
+      const registry = bundledAgentRegistry({
+        ref,
+        pluginInstanceId: 'client-identity-fixture',
+        lifetime: t.signal,
+        invoke: forbidden,
+        grant: forbidden,
+      });
+      assert.ok(registry.has(ref));
+      concrete = new RegisteredSessionAgentService({
+        catId,
+        ref,
+        registry,
+        metadata: { provider: 'openai', model: 'fixture-model' },
+      }).forInvocation();
+    } else {
+      concrete = new AcpAgentService({
+        catId,
+        projectRoot: root,
+        pool: {},
+        poolKey: { projectPath: root, providerProfile: catId },
+        mcpSupport: false,
+        providerName: 'codex / icode / codeagent (display only)',
+        clientId: kind === 'label-control' ? 'kimi' : 'openai',
+      });
+    }
     const capture = concrete.captureInvocationOptions.bind(concrete);
     concrete.captureInvocationOptions = async (input) => {
       discoveries++;

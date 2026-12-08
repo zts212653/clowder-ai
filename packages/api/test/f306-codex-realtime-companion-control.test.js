@@ -290,43 +290,36 @@ test('realtime companion bounds a hanging stop RPC before releasing its native w
   assert.equal(fixture.closeCalls(), 1);
 });
 
-test('Codex service attaches Realtime to the exact existing session host', async () => {
-  const [{ CodexAgentService }, { rememberCodexAppServerControlOptions }] = await Promise.all([
-    import('../dist/domains/cats/services/agents/providers/CodexAgentService.js'),
-    import('../dist/domains/cats/services/agents/providers/codex-app-server-control-options.js'),
-  ]);
-  const fixture = realtimeWire();
-  const acquisitions = [];
-  const appServerHostPool = {
-    createSessionAttachment: async (options) => {
-      acquisitions.push(options);
-      return fixture.wire;
+test('the current Live Worker only attaches to the exact Host and native session', async () => {
+  const { createLiveCompanionWorkerPort } = await import(
+    '../dist/domains/concierge/live/companion/live-companion-worker-port.js'
+  );
+  const binding = { hostSessionId: 'host-one', nativeSessionId: 'native-one' };
+  const controller = new AbortController();
+  const ready = [];
+  let finished;
+  const call = {
+    finished: new Promise((resolve) => {
+      finished = resolve;
+    }),
+    async ready(id) {
+      ready.push(id);
     },
-    createSession: async () => assert.fail('Realtime must not acquire a competing writer host'),
+    async observe() {},
   };
-  rememberCodexAppServerControlOptions(appServerHostPool, 'native-thread-1', {
-    command: 'codex',
-    args: ['app-server', '--stdio'],
-    cwd: '/workspace',
-    invocationId: 'normal-turn',
-    sessionId: 'native-thread-1',
-  });
-  const service = new CodexAgentService({
-    carrierMode: 'app_server',
-    appServerHostPool,
-    model: 'gpt-test',
-  });
-  const session = await service.openNativeRealtimeCompanion({
-    sessionId: 'native-thread-1',
-    invocationId: 'realtime-companion-test',
-    consumer: 'meeting_companion',
-    startupTimeoutMs: 1_000,
-    maxDurationMs: 5_000,
-  });
-
-  assert.equal(acquisitions.length, 1);
-  assert.equal(acquisitions[0].sessionId, 'native-thread-1');
-  assert.equal(acquisitions[0].invocationId, 'realtime-companion-test');
-  assert.equal(fixture.writes.find((message) => message.method === 'thread/resume').params.threadId, 'native-thread-1');
-  await session.stop();
+  const port = createLiveCompanionWorkerPort(call, binding, controller.signal, { runtime: {}, tools: {} });
+  const client = {};
+  await assert.rejects(port.authorizeStart({ ...binding, hostSessionId: 'other-host' }), /binding unavailable/);
+  await assert.rejects(port.attachAndHold(binding, client), /binding unavailable/);
+  assert.equal(await port.authorizeStart(binding), true);
+  await assert.rejects(
+    port.attachAndHold({ ...binding, nativeSessionId: 'other-native' }, client),
+    /binding unavailable/,
+  );
+  const holding = port.attachAndHold(binding, client);
+  await assert.rejects(port.attachAndHold(binding, client), /binding unavailable/);
+  assert.deepEqual(ready, ['native-one']);
+  finished();
+  await holding;
+  await assert.rejects(port.observe({}), /binding unavailable/);
 });

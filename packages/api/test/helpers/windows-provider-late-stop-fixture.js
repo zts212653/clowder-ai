@@ -171,8 +171,7 @@ export async function startWindowsLateStopQueue(
     });
     yield { type: 'done', catId, invocationId: replacementId, timestamp: Date.now() };
   };
-  setWindowsJobScope(async (options) => {
-    if (native) scope = await createWindowsProviderHostScope(options);
+  const createProofScope = (options) => {
     const link = stopsAfterDeadline
       ? recordWindowsJobExecutionLink({
           jobName: `Local\\ClowderProviderJob-${randomUUID()}`,
@@ -201,7 +200,16 @@ export async function startWindowsLateStopQueue(
         if (link) clearWindowsJobExecutionLink(link.path);
       },
     };
-  });
+  };
+  // The Unix factory returns a scope synchronously; only a real Windows host needs async preparation.
+  setWindowsJobScope(
+    native
+      ? async (options) => {
+          scope = await createWindowsProviderHostScope(options);
+          return createProofScope(options);
+        }
+      : createProofScope,
+  );
   t.after(async () => {
     releaseProof.resolve();
     allowRetry.resolve();

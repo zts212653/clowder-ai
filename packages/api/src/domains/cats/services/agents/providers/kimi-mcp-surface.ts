@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { observeInvocationMcpSource } from '../../../../../config/capabilities/invoke-mcp-config.js';
 import {
@@ -15,6 +15,43 @@ export interface KimiMcpConfigPlan {
   readonly mcpConfig?: ProviderMcpConfigPlan;
   readonly projectRoot?: string;
   readonly denialLayers: ReadonlyArray<{ path: string; cwd: string }>;
+}
+
+/** Apply Kimi's native default after Host MCP admission, retaining explicit opt-outs and denials. */
+export function deferKimiMcpTools(plan: KimiMcpConfigPlan): KimiMcpConfigPlan {
+  if (!plan.mcpConfig) return plan;
+  return {
+    ...plan,
+    mcpConfig: {
+      ...plan.mcpConfig,
+      servers: Object.fromEntries(
+        Object.entries(plan.mcpConfig.servers).map(([name, server]) => [
+          name,
+          server.enabled === false || server.deferred !== undefined ? server : { ...server, deferred: true },
+        ]),
+      ),
+    },
+  };
+}
+
+/** The native fork inherits source MCP servers even when the ACP request includes an empty array. */
+export async function kimiForkMcpIsEmpty(workspace: string, home: string): Promise<boolean> {
+  const localMcp = await lstat(join(workspace, '.kimi-code', 'mcp.json')).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    },
+  );
+  if (localMcp) return false;
+  const plan = await captureKimiMcpSurface({
+    callbackEnv: {},
+    workingDirectory: workspace,
+    mcpServerPath: '',
+    nativeDirectory: home,
+    mcpSupport: false,
+  });
+  return Object.keys(plan.mcpConfig?.servers ?? {}).length === 0;
 }
 
 async function optionalText(path: string): Promise<string | undefined> {

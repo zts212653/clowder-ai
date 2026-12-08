@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import Fastify from 'fastify';
 import {
@@ -527,7 +527,7 @@ describe('GET /api/config/env-summary (route)', () => {
     assert.ok(dataDirs, 'paths.dataDirs should exist');
     for (const key of ['auditLogs', 'cliArchive', 'redisDevSandbox', 'uploads']) {
       assert.ok(dataDirs[key], `dataDirs.${key} should exist`);
-      assert.ok(dataDirs[key].startsWith('/'), `dataDirs.${key} should be absolute, got: ${dataDirs[key]}`);
+      assert.ok(isAbsolute(dataDirs[key]), `dataDirs.${key} should be absolute, got: ${dataDirs[key]}`);
     }
 
     await app.close();
@@ -552,7 +552,7 @@ describe('GET /api/config/env-summary (route)', () => {
         LOG_DIR_PATH,
         'runtimeLogs MUST equal logger LOG_DIR_PATH (R3+R4 single-source fix)',
       );
-      assert.ok(body.paths.dataDirs.runtimeLogs.startsWith('/'), 'absolute path');
+      assert.ok(isAbsolute(body.paths.dataDirs.runtimeLogs), 'absolute path');
     } finally {
       await app.close();
     }
@@ -661,10 +661,12 @@ describe('PATCH /api/config/env (route)', () => {
       const persisted = readFileSync(envFilePath, 'utf8');
       assert.match(persisted, /^THEME_CONFIG="https:\/\/proxy\.example\/\\\$HOME\/\\\$\(whoami\)\/\\`whoami\\`"$/m);
 
-      const sourced = execFileSync('sh', ['-lc', `set -a; . "${envFilePath}"; printf '%s' "$THEME_CONFIG"`], {
-        encoding: 'utf8',
-      }).trim();
-      assert.equal(sourced, literal);
+      if (process.platform !== 'win32') {
+        const sourced = execFileSync('sh', ['-lc', `set -a; . "${envFilePath}"; printf '%s' "$THEME_CONFIG"`], {
+          encoding: 'utf8',
+        }).trim();
+        assert.equal(sourced, literal);
+      }
     } finally {
       await app.close();
       rmSync(tempRoot, { recursive: true, force: true });
@@ -701,10 +703,12 @@ describe('PATCH /api/config/env (route)', () => {
       assert.match(persisted, /^THEME_CONFIG="line1\\\\r\\\\nline2\\\\nline3"$/m);
       assert.equal(persisted.trimEnd().split('\n').length, 1);
 
-      const sourced = execFileSync('sh', ['-lc', `set -a; . "${envFilePath}"; printf '%s' "$THEME_CONFIG"`], {
-        encoding: 'utf8',
-      }).trim();
-      assert.equal(sourced, 'line1\\r\\nline2\\nline3');
+      if (process.platform !== 'win32') {
+        const sourced = execFileSync('sh', ['-lc', `set -a; . "${envFilePath}"; printf '%s' "$THEME_CONFIG"`], {
+          encoding: 'utf8',
+        }).trim();
+        assert.equal(sourced, 'line1\\r\\nline2\\nline3');
+      }
     } finally {
       await app.close();
       rmSync(tempRoot, { recursive: true, force: true });

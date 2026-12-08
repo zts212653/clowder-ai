@@ -15,6 +15,7 @@ import type {
   PluginPdlResponse,
 } from '@cat-cafe/shared';
 import { type PluginPdlSubtree, pluginDescriptionVariants, pluginPdlSplit } from '@cat-cafe/shared';
+import { AGENT_ACCESS_PLUGIN_ID } from '@clowder-ai/agent-contract';
 import {
   isPluginDeliveryReceipt,
   type PluginDeliveryReceipt,
@@ -604,6 +605,8 @@ export class PluginManagerService {
     current: PluginManagerDetail,
   ): Promise<PluginManagerMutationResult> {
     const instance = this.requireCurrentInstance(current, request.expectedRevision);
+    if (request.enabled && current.pluginId === AGENT_ACCESS_PLUGIN_ID)
+      throw new PluginManagerServiceError('ACTION_NOT_ALLOWED', 'Legacy Agent Access runtime is retired');
     if (current.diagnostic?.code === 'PACKAGE_INCOMPATIBLE')
       throw new PluginManagerServiceError(
         'ACTION_NOT_ALLOWED',

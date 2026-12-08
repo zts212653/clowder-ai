@@ -18,21 +18,21 @@ import { importExecutionBoundary } from './helpers/import-execution-boundary.js'
 delete process.env.DEFAULT_OWNER_USER_ID;
 
 const id = '019aaaaa-1111-7111-8111-111111111111';
-async function fixture(locked = false) {
+async function fixture(locked = false, projectPath = '/project', nativePath = projectPath) {
   const threads = new ThreadStore();
   const sessions = new SessionChainStore();
   const app = Fastify();
-  const thread = threads.create('u', undefined, '/project');
+  const thread = threads.create('u', undefined, projectPath);
   await app.register(sessionChainRoutes, {
     threadStore: threads,
     sessionChainStore: sessions,
-    resolveImportExecutionBoundary: importExecutionBoundary('/project'),
+    resolveImportExecutionBoundary: importExecutionBoundary(projectPath),
     inspectLocalSession: async () => {
       if (locked) throw Object.assign(new Error('active writer'), { code: 'SESSION_ACTIVE_WRITER' });
       return {
         sessionId: id,
         clientId: 'openai',
-        projectPath: '/project',
+        projectPath: nativePath,
         firstPrompt: 'fix import',
         lastActivityAt: 123,
         turnCount: null,
@@ -84,6 +84,27 @@ test('import persists the native origin and rejects a second thread; replaying t
     await f.app.close();
   }
 });
+
+test(
+  'Windows import keeps the native cwd when the thread uses different case and separators',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const nativePath = 'G:\\Fixture\\Project';
+    const f = await fixture(false, 'g:/fixture/project', nativePath);
+    try {
+      const response = await f.app.inject({
+        method: 'PATCH',
+        url: `/api/threads/${f.thread.id}/sessions/codex/bind`,
+        headers: { 'x-cat-cafe-user': 'u' },
+        payload: { cliSessionId: id, externalImport: true },
+      });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().session.externalImport.projectPath, nativePath);
+    } finally {
+      await f.app.close();
+    }
+  },
+);
 
 test('origin projection never enumerates a chain for ordinary or imported conversations', async () => {
   const f = await fixture();

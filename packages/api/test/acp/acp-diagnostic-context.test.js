@@ -63,7 +63,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         assert.equal(error.metadata.cliDiagnostics.reasonCode, undefined);
         const excerpt = error.metadata.cliDiagnostics.safeExcerpt;
         assert.match(excerpt, /previous benign context/);
-        assert.match(excerpt, /\[PEM_REDACTED\]/);
+        assert.match(excerpt, /\[(?:PEM_REDACTED|credential redacted)\]/);
         for (const secret of secretLines) {
           assert.ok(!JSON.stringify(messages).includes(secret), 'private-key body leaked in a delivered event');
         }

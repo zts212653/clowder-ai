@@ -1,167 +1,295 @@
+import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, it } from 'node:test';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
+import { delimiter, join } from 'node:path';
+import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
+import { resolveByAccountRef } from '../dist/config/account-resolver.js';
+import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
+import { CLAUDE_TOKEN_AUTH_KEYS, claudeExecutionAccountSnapshot } from '../dist/config/claude-token-account.js';
+import { claudeSettingSources } from '../dist/config/claude-token-settings.js';
+import { writeCredential } from '../dist/config/credentials.js';
+import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { buildChildEnv } from '../dist/utils/cli-spawn.js';
+import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 
-ensureFakeCliOnPath('claude');
-ensureFakeCliOnPath('codex');
-ensureFakeCliOnPath('agy');
-ensureFakeCliOnPath('opencode');
+const spawnUrl = import.meta.resolve('../dist/utils/cli-spawn.js');
+const witness = Symbol.for('fixture.f254.cli-launch');
+const captureUrl =
+  'data:text/javascript,' +
+  encodeURIComponent(
+    'export * from ' +
+      JSON.stringify(spawnUrl) +
+      ';' +
+      'export function spawnCli(options) { return globalThis[Symbol.for("fixture.f254.cli-launch")](options); }',
+  );
+const capture = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context);
+    if (resolved.url === spawnUrl && context.parentURL?.endsWith('/agent-adapter-native-process.js'))
+      return { url: captureUrl, shortCircuit: true };
+    return resolved;
+  },
+});
+const { setupBundledOfficialAgentRuntime } = await import('./helpers/bundled-official-agent-runtime.js');
+capture.deregister();
 
-const POLICY = {
+const policy = {
   mode: 'read_only',
   replayDeniedToolNames: ['mcp__cat-cafe-collab__cat_cafe_post_message'],
 };
+const resumeId = '11111111-1111-4111-8111-111111111111';
+const claude = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
+const codex = { pluginId: 'official.agent-codex', contributionId: 'codex' };
+const callbackEnv = {
+  CAT_CAFE_API_URL: 'http://127.0.0.1:1',
+  CAT_CAFE_INVOCATION_ID: 'inv-read-only',
+  CAT_CAFE_CALLBACK_TOKEN: 'tok-read-only',
+  CAT_CAFE_CREDENTIAL_FILE: 'fixture-credential-file',
+  CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE: 'fixture-native-turn-file',
+  CAT_CAFE_NATIVE_CONNECTION_ID: 'fixture-connection',
+};
 
-async function collect(iterable) {
-  const messages = [];
-  for await (const message of iterable) messages.push(message);
-  return messages;
+function fixtureWorkspace(t, cli) {
+  t.after(isolateAccountAuthEnvironment());
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'f254-read-only-')));
+  const windows = process.platform === 'win32';
+  const command = join(root, windows ? cli + '.cmd' : cli);
+  writeFileSync(command, windows ? '@exit /b 1\r\n' : '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const saved = {
+    PATH: process.env.PATH,
+    CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
+    CAT_CAFE_GLOBAL_CONFIG_ROOT: process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
+  };
+  process.env.PATH = root + delimiter + (saved.PATH ?? '');
+  process.env.CAT_CAFE_DATA_DIR = join(root, 'state');
+  process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+  invalidateCliCommand(cli);
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    invalidateCliCommand(cli);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const resolved = realpathSync(resolveCliCommand(cli));
+  const expected = realpathSync(command);
+  assert.equal(windows ? resolved.toLowerCase() : resolved, windows ? expected.toLowerCase() : expected);
+  return root;
 }
 
-describe('F254 provider-native read-only enforcement', () => {
-  it('Claude disables all tools, ignores MCP config, and cannot be overridden by member CLI args', async () => {
-    const { ClaudeAgentService } = await import('../dist/domains/cats/services/agents/providers/ClaudeAgentService.js');
-    let captured;
-    const service = new ClaudeAgentService({
-      catId: 'opus',
-      model: 'claude-test-model',
-      l0CompilerFn: async ({ outPath }) => {
-        writeFileSync(outPath, 'test L0', 'utf8');
-        return 'test L0';
-      },
-    });
-    await collect(
-      service.invoke('supplement check', {
-        toolExecutionPolicy: POLICY,
-        callbackEnv: { CAT_CAFE_READONLY: 'true' },
-        accountEnv: { CAT_CAFE_READONLY: 'false' },
-        cliConfigArgs: ['--permission-mode bypassPermissions --tools default --mcp-config unsafe.json'],
-        spawnCliOverride: async function* (options) {
-          captured = options;
-          yield { type: 'result', subtype: 'success' };
-        },
-      }),
-    );
-
-    assert.equal(service.supportsToolExecutionPolicy(POLICY), true);
-    const args = captured.args;
-    assert.equal(args[args.indexOf('--permission-mode') + 1], 'plan');
-    assert.equal(args[args.indexOf('--tools') + 1], '');
-    assert.ok(args.includes('--strict-mcp-config'));
-    assert.equal(args.includes('--chrome'), false);
-    assert.equal(args.includes('bypassPermissions'), false);
-    assert.equal(args.includes('default'), false);
-    assert.equal(args.includes('unsafe.json'), false);
-    assert.equal(captured.env.CAT_CAFE_READONLY, 'true');
+async function runCli(
+  t,
+  root,
+  { ref, clientId, model, cliConfigArgs, nativeSessionId, executionAccount, toolPolicy = policy },
+) {
+  const { registry } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+  assert.ok(registry.has(ref));
+  const catId = 'fixture-f254';
+  const original = catRegistry.getAllConfigs();
+  catRegistry.register(catId, {
+    ...(clientId === 'anthropic' ? original.opus : original.codex),
+    id: catId,
+    clientId,
+    carrier: 'cli',
+    agentProvider: `plugin:${ref.pluginId}/${ref.contributionId}`,
   });
-
-  for (const inGitRepository of [false, true]) {
-    for (const resume of [false, true]) {
-      it(`Codex read-only ${resume ? 'resume' : 'exec'} supports ${inGitRepository ? 'Git' : 'non-Git'} workspaces without granting capabilities`, async (t) => {
-        const workingDirectory = mkdtempSync(join(tmpdir(), 'codex-read-only-'));
-        t.after(() => rmSync(workingDirectory, { recursive: true, force: true }));
-        if (inGitRepository) mkdirSync(join(workingDirectory, '.git'));
-        const { CodexAgentService } = await import(
-          '../dist/domains/cats/services/agents/providers/CodexAgentService.js'
-        );
-        let captured;
-        const service = new CodexAgentService({
-          catId: 'codex-sol',
-          model: 'gpt-test',
-          carrierMode: 'exec_json',
-          l0CompilerFn: fakeL0Compiler,
-        });
-        await collect(
-          service.invoke('supplement check', {
-            workingDirectory,
-            ...(resume ? { sessionId: 'thread-codex-read-only' } : {}),
-            toolExecutionPolicy: POLICY,
-            callbackEnv: {
-              CAT_CAFE_READONLY: 'true',
-              CAT_CAFE_API_URL: 'http://127.0.0.1:3004',
-              CAT_CAFE_INVOCATION_ID: 'inv-read-only',
-              CAT_CAFE_CALLBACK_TOKEN: 'tok-read-only',
-              CAT_CAFE_CAT_ID: 'codex-sol',
-            },
-            accountEnv: { CAT_CAFE_READONLY: 'false' },
-            cliConfigArgs: ['--sandbox danger-full-access --config approval_policy="on-request"'],
-            spawnCliOverride: async function* (options) {
-              captured = options;
-              yield { type: 'thread.started', thread_id: 'thread-codex-read-only' };
-              yield { type: 'turn.completed' };
-            },
-          }),
-        );
-
-        assert.equal(service.supportsToolExecutionPolicy(POLICY), true);
-        const args = captured.args;
-        assert.equal(args.includes('--skip-git-repo-check'), !inGitRepository);
-        if (resume) {
-          assert.deepEqual(args.slice(0, 3), ['exec', 'resume', 'thread-codex-read-only']);
-          assert.ok(args.includes('sandbox_mode="read-only"'));
-          assert.equal(args.includes('--sandbox'), false);
-        } else {
-          assert.equal(args[0], 'exec');
-          assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
-        }
-        assert.equal(args.includes('--add-dir'), false);
-        assert.ok(args.includes('approval_policy="never"'));
-        assert.equal(args.includes('approval_policy="on-request"'), false);
-        assert.ok(args.includes('--ignore-user-config'));
-        assert.ok(args.includes('mcp_servers={}'));
-        assert.ok(args.includes('apps._default.enabled=false'));
-        assert.equal(args.includes('danger-full-access'), false);
-        assert.equal(
-          args.some((arg) => arg.startsWith('mcp_servers.cat-cafe')),
-          false,
-        );
-        assert.equal(captured.env.CAT_CAFE_READONLY, 'true');
-      });
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, config] of Object.entries(original)) catRegistry.register(id, config);
+  });
+  const service = new RegisteredSessionAgentService({
+    catId,
+    ref,
+    registry,
+    metadata: { provider: clientId, model },
+    resolveInstructions: async () => 'fixture instructions',
+  });
+  t.after(() => service.releaseAll('fixture-close'));
+  const launches = [];
+  globalThis[witness] = async function* ({ args, cwd, env, inheritParentEnv }) {
+    const settingsIndex = args.indexOf('--settings');
+    const settings = settingsIndex < 0 ? undefined : JSON.parse(readFileSync(args[settingsIndex + 1], 'utf8'));
+    launches.push({
+      args,
+      cwd,
+      env: buildChildEnv(env, { workingDirectory: cwd, inheritParentEnv }),
+      inheritParentEnv,
+      settings,
+    });
+    if (ref === claude) {
+      const sessionId = args[args.indexOf('--session-id') + 1];
+      yield { type: 'system', subtype: 'init', session_id: sessionId };
+      yield { type: 'assistant', message: { id: 'msg', content: [{ type: 'text', text: 'fixture reply' }] } };
+      yield { type: 'result', subtype: 'success', result: 'fixture reply' };
+    } else {
+      yield { type: 'thread.started', thread_id: nativeSessionId ?? resumeId };
+      yield { type: 'item.completed', item: { id: 'msg', type: 'agent_message', text: 'fixture reply' } };
+      yield { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } };
     }
+  };
+  t.after(() => delete globalThis[witness]);
+  const options = {
+    signal: t.signal,
+    hostSessionId: 'f254-read-only',
+    invocationId: 'fixture-invocation',
+    sessionId: nativeSessionId,
+    workingDirectory: root,
+    executionAccountProjectRoot: root,
+    executionAccount,
+    executionPreferences: { clientId, carrier: 'cli', model, nativeAuthentication: !executionAccount },
+    cliConfigArgs,
+    toolExecutionPolicy: toolPolicy ?? undefined,
+    callbackEnv: toolPolicy ? { ...callbackEnv, CAT_CAFE_READONLY: 'true' } : undefined,
+    accountEnv: {
+      CAT_CAFE_READONLY: 'false',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
+      ...(toolPolicy ? { cat_cafe_callback_token: 'fixture-account-callback' } : {}),
+    },
+  };
+  const messages = await Array.fromAsync(service.invoke('supplement check', options));
+  assert.deepEqual(
+    messages.filter(({ type }) => type === 'error').map(({ errorCode, error }) => errorCode ?? error),
+    [],
+  );
+  assert.ok(messages.some(({ type, content }) => type === 'text' && content === 'fixture reply'));
+  assert.equal(messages.at(-1)?.type, 'done');
+  assert.equal(service.supportsToolExecutionPolicy?.(policy), true);
+  assert.notEqual(
+    service.supportsToolExecutionPolicy?.({ mode: 'callback_allowlist', allowedCallbackRoutes: [] }),
+    true,
+  );
+  assert.equal(launches.length, 1);
+  const [launch] = launches;
+  assert.equal(realpathSync(launch.cwd), root);
+  assert.equal(launch.inheritParentEnv, false);
+  if (toolPolicy) {
+    const callbackKeys = Object.keys(callbackEnv);
+    assert.deepEqual(
+      Object.keys(launch.env).filter((key) => callbackKeys.includes(key.toUpperCase())),
+      [],
+    );
   }
+  return launch;
+}
 
-  it('OpenCode selects a pure read-only agent whose inline policy overrides project grants', async () => {
-    const { OpenCodeAgentService } = await import(
-      '../dist/domains/cats/services/agents/providers/OpenCodeAgentService.js'
-    );
-    let captured;
-    const service = new OpenCodeAgentService({ catId: 'opencode', model: 'test/model' });
-    await collect(
-      service.invoke('supplement check', {
-        toolExecutionPolicy: POLICY,
-        accountEnv: { CAT_CAFE_READONLY: 'false' },
-        cliConfigArgs: ['--agent unsafe --auto'],
-        spawnCliOverride: async function* (options) {
-          captured = options;
-          yield {
-            type: 'step_start',
-            sessionID: 'session-read-only',
-            part: { type: 'step-start', id: 'part-1', sessionID: 'session-read-only', messageID: 'message-1' },
-          };
-          yield {
-            type: 'step_finish',
-            sessionID: 'session-read-only',
-            part: { type: 'step-finish', reason: 'stop', tokens: { total: 1 } },
-          };
-        },
-      }),
-    );
+test('Claude read-only disables tools and rejects member-provided permissions and MCP flags', async (t) => {
+  const root = fixtureWorkspace(t, 'claude');
+  const model = 'claude-sonnet-4-6';
+  const { args, env, settings } = await runCli(t, root, {
+    ref: claude,
+    clientId: 'anthropic',
+    model,
+    cliConfigArgs: [
+      '--permission-mode',
+      'bypassPermissions',
+      '--tools',
+      'default',
+      '--mcp-config',
+      'unsafe.json',
+      '--chrome',
+      '--settings',
+      'fixture-operator-settings',
+      '--setting-sources',
+      'user,project,local',
+    ],
+  });
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'plan');
+  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.ok(args.includes('--strict-mcp-config'));
+  assert.deepEqual(claudeSettingSources(args), []);
+  assert.deepEqual(settings, { disableAllHooks: true });
+  assert.ok(!args.includes('fixture-operator-settings'));
+  for (const denied of ['--chrome', 'bypassPermissions', 'default', '--mcp-config', 'unsafe.json'])
+    assert.ok(!args.includes(denied), denied);
+  assert.equal(env.CAT_CAFE_READONLY, 'true');
+  assert.equal(env.ANTHROPIC_DEFAULT_SONNET_MODEL, model);
+});
 
-    assert.equal(service.supportsToolExecutionPolicy(POLICY), true);
-    const args = captured.args;
-    assert.ok(args.includes('--pure'));
-    assert.equal(args[args.indexOf('--agent') + 1], 'cat-cafe-read-only');
-    assert.equal(args.includes('unsafe'), false);
-    assert.equal(args.includes('--auto'), false);
-    const inline = JSON.parse(captured.env.OPENCODE_CONFIG_CONTENT);
-    assert.equal(inline.permission['*'], 'deny');
-    assert.equal(inline.permission.read, 'allow');
-    assert.equal(inline.permission.edit, 'deny');
-    assert.deepEqual(inline.agent['cat-cafe-read-only'].permission, inline.permission);
-    assert.equal(captured.env.CAT_CAFE_READONLY, 'true');
+test('Claude read-only managed OAuth ignores workspace settings and keeps the selected credentials', async (t) => {
+  assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
+  const root = fixtureWorkspace(t, 'claude');
+  const accountRef = 'fixture-f254-subscription';
+  const token = 'sk-ant-oat01-f254-fixture-token';
+  writeCatalogAccount(root, accountRef, {
+    clientId: 'anthropic',
+    authType: 'oauth',
+    claude: { kind: 'long_lived_token' },
+  });
+  writeCredential(accountRef, { accessToken: token }, root);
+  const account = resolveByAccountRef(root, accountRef);
+  assert.ok(account);
+  mkdirSync(join(root, '.claude'));
+  writeFileSync(
+    join(root, '.claude/settings.json'),
+    JSON.stringify({ disableAllHooks: false, env: { CLAUDE_CODE_OAUTH_TOKEN: 'different-fixture-token' } }),
+  );
+
+  const { args, env, settings } = await runCli(t, root, {
+    ref: claude,
+    clientId: 'anthropic',
+    model: 'claude-sonnet-4-6',
+    executionAccount: claudeExecutionAccountSnapshot(account),
+  });
+  assert.deepEqual(claudeSettingSources(args), []);
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, token);
+  assert.deepEqual(settings, {
+    disableAllHooks: true,
+    apiKeyHelper: '',
+    env: Object.fromEntries(CLAUDE_TOKEN_AUTH_KEYS.map((key) => [key, ''])),
   });
 });
+
+test('Claude ordinary CLI keeps the account environment and normal permission mode', async (t) => {
+  const root = fixtureWorkspace(t, 'claude');
+  const model = 'claude-sonnet-4-6';
+  const { args, env } = await runCli(t, root, { ref: claude, clientId: 'anthropic', model, toolPolicy: null });
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'bypassPermissions');
+  assert.deepEqual(claudeSettingSources(args), ['project', 'local', 'user']);
+  assert.equal(env.ANTHROPIC_DEFAULT_SONNET_MODEL, model);
+});
+
+for (const inGitRepository of [false, true]) {
+  for (const nativeSessionId of [undefined, resumeId]) {
+    test(`Codex read-only ${nativeSessionId ? 'resume' : 'exec'} in a ${inGitRepository ? 'Git' : 'non-Git'} workspace`, async (t) => {
+      const root = fixtureWorkspace(t, 'codex');
+      if (inGitRepository) execFileSync('git', ['init', '--quiet', root], { stdio: 'ignore' });
+      const model = 'gpt-6.1-sol';
+      const prefix = nativeSessionId ? ['exec', 'resume', nativeSessionId] : ['exec'];
+      const { args, env } = await runCli(t, root, {
+        ref: codex,
+        clientId: 'openai',
+        model,
+        nativeSessionId,
+        cliConfigArgs: [
+          '--sandbox',
+          'danger-full-access',
+          '--config',
+          'approval_policy="on-request"',
+          '--add-dir',
+          'outside',
+        ],
+      });
+      assert.deepEqual(args.slice(0, prefix.length), prefix);
+      assert.ok(args.includes('--skip-git-repo-check'));
+      for (const required of [
+        'sandbox_mode="read-only"',
+        'approval_policy="never"',
+        '--ignore-user-config',
+        'mcp_servers={}',
+      ])
+        assert.ok(args.includes(required), required);
+      assert.ok(args.some((argument, index) => argument === '--disable' && args[index + 1] === 'apps'));
+      for (const denied of ['--add-dir', 'danger-full-access', 'approval_policy="on-request"'])
+        assert.ok(!args.includes(denied), denied);
+      assert.ok(!args.some((argument) => argument.startsWith('mcp_servers.cat-cafe')));
+      assert.equal(env.CAT_CAFE_CALLBACK_TOKEN, undefined);
+      assert.notEqual(env.CAT_CAFE_READONLY, 'false');
+    });
+  }
+}

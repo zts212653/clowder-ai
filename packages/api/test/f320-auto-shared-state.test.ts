@@ -10,11 +10,9 @@ import { finalizeCodexAccountEnvironment } from '../src/config/codex-account-env
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
-import { CodexAgentService } from '../src/domains/cats/services/agents/providers/CodexAgentService.js';
+import { hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
 import { prepareCodexNativeLaunch } from '../src/domains/cats/services/agents/providers/codex-plugin-native-launch.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
-import type { SpawnFn } from '../src/utils/cli-types.js';
-import { fakeL0Compiler } from './helpers/fake-l0-compiler.js';
 
 let root: string;
 let saved: NodeJS.ProcessEnv;
@@ -127,6 +125,7 @@ test('synthetic environment-key auto retains its account owner across an externa
 function scopedOptions(kind: 'public' | 'scoped-member'): AgentServiceOptions {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace, { mode: 0o700 });
+  hardenWin32PrivateDirectoryAcl(workspace);
   const launch = defaultLaunch();
   writeFileSync(join(launch.credentialHome, 'auth.json'), '{"fixture":true}');
   return {
@@ -169,30 +168,23 @@ for (const kind of ['public', 'scoped-member'] as const) {
     }
   });
 
-  test(`${kind} rechecks source drift after isolated preparation and before native spawn`, async () => {
+  test(`${kind} account admission detects source drift after isolated preparation`, async () => {
     reserveSharedState(true);
     const options = scopedOptions(kind);
-    let spawns = 0;
-    const service = new CodexAgentService({
-      carrierMode: 'exec_json',
-      cliCommand: process.execPath,
-      l0CompilerFn: async (input) => {
-        process.env.CODEX_HOME = join(root, 'late-drift');
-        return fakeL0Compiler(input);
-      },
-      spawnFn: (() => {
-        spawns++;
-        throw new Error('unexpected_spawn');
-      }) as SpawnFn,
-      rawArchive: { append: async () => {} },
-    });
-    const errors: string[] = [];
-    for await (const event of service.invoke('fixture', options))
-      if (event.type === 'error') errors.push(event.error ?? '');
-    assert.ok(
-      errors.some((error) => error.includes('state_roots_divergent')),
-      JSON.stringify(errors),
-    );
-    assert.equal(spawns, 0);
+    const cwd = options.workingDirectory;
+    const source = options.codexAccountLaunch;
+    assert.ok(cwd);
+    assert.ok(source);
+    const prepared = await prepareCodexNativeLaunch(options, 'exec_json', true, 'codex', 'gpt-6.1-sol');
+    try {
+      const drift = join(root, 'late-drift');
+      process.env.CODEX_HOME = drift;
+      assert.throws(
+        () => finalizeCodexAccountEnvironment(source, { cwd, env: prepared.env, args: prepared.args }),
+        /state_roots_divergent/,
+      );
+    } finally {
+      prepared.dispose();
+    }
   });
 }

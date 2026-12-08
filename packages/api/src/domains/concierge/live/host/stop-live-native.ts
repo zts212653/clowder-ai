@@ -6,17 +6,15 @@ export async function stopLiveNative(input: {
   client?: CodexLiveNativeClient;
   nativeThreadId?: string;
   startingRealtime: boolean;
-  activeTurnId?: string;
+  readActiveTurnId: () => string | undefined;
   idleWaiters: Set<() => void>;
 }): Promise<void> {
   if (!input.client || !input.nativeThreadId) return;
   if (input.startingRealtime)
     await bounded(input.client.request('thread/realtime/stop', { threadId: input.nativeThreadId }));
-  if (input.activeTurnId) {
-    const idle = new Promise<void>((resolve) => input.idleWaiters.add(resolve));
-    await bounded(
-      input.client.request('turn/interrupt', { threadId: input.nativeThreadId, turnId: input.activeTurnId }),
-    );
-    await bounded(idle);
-  }
+  const turnId = input.readActiveTurnId();
+  if (!turnId) return;
+  const idle = new Promise<void>((resolve) => input.idleWaiters.add(resolve));
+  await bounded(input.client.request('turn/interrupt', { threadId: input.nativeThreadId, turnId }));
+  await bounded(idle);
 }

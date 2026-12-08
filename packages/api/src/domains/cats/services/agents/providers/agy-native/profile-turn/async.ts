@@ -87,6 +87,7 @@ export async function acquireAgyNativeProfileTurnAsync(
     const previous = db.prepare(`SELECT token, owner FROM ${table} WHERE ${key} = ?`).get(value) as
       | { token: string; owner: string }
       | undefined;
+    if (previous && scope.requireUnowned) throw new AgyNativeProfileBusyError('AGY ACP profile already has an owner');
     const owner = previous ? parseNativeTurnOwner(previous.owner, home) : undefined;
     if (owner && !(await isRetired(owner, home)))
       throw new AgyNativeProfileBusyError('Another native turn still owns this conversation or preparation');

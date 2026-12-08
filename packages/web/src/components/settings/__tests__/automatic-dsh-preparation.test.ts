@@ -1,21 +1,27 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useMemberModelCatalogs } from '@/lib/member-model-display';
 import { apiFetch } from '@/utils/api-client';
+import { buildNativeCreationPayload } from '../../first-run-quest/native-creation-payload';
 import { initialState } from '../../hub-cat-editor.model';
+import { buildCatPayload } from '../../hub-cat-editor.payload';
 import { needsDshPreparation, prepareNativeMember } from '../members/prepare-native-member';
 
 vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn() }));
 const runtime = {
   id: 'dsh',
+  label: 'DSH Desktop',
+  clientId: 'acp' as const,
+  models: [],
   dshDesktop: true,
   installed: true,
   acp: { command: '/desktop/dsh.cmd', startupArgs: ['--profile', 'acp'] },
 };
 beforeEach(() => {
   vi.resetAllMocks();
-  useMemberModelCatalogs.setState({ runtimes: [{ ...runtime, label: 'DSH Desktop', clientId: 'acp', models: [] }] });
+  useMemberModelCatalogs.setState({ runtimes: [runtime] });
   vi.mocked(apiFetch).mockImplementation(async (url) => {
-    if (url.endsWith('/v1/detect')) return new Response(null, { status: 404 });
+    if (url.endsWith('/agent-access/v1/detect'))
+      return Response.json({ readiness: { state: 'ready' }, candidates: [runtime] });
     if (url.endsWith('/native-runtimes')) return Response.json({ runtimes: [runtime] });
     if (url.endsWith('/inspect'))
       return Response.json({
@@ -59,11 +65,86 @@ it('prepares the selected route into the final save form without testing the mod
   expect(result.acpStartupArgs).toContain('/private/member.yml');
   const calls = vi.mocked(apiFetch).mock.calls;
   expect(calls.some(([url]) => url.endsWith('/test'))).toBe(false);
+  expect(calls.filter(([url]) => /\/(inspect|prepare)$/.test(url)).map(([, , option]) => option)).toEqual([
+    { mutationTimeoutMs: 90_000 },
+    { mutationTimeoutMs: 90_000 },
+  ]);
   expect(JSON.parse(String(calls.find(([url]) => url.endsWith('/prepare'))?.[1]?.body))).toMatchObject({
     provider: 'custom',
     model: 'selected',
   });
 });
+it('prepares the selected independent DSH binding before the shared Desktop with the same command', async () => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const adapter = { ...runtime, id: ref, acp: { ...runtime.acp, agentProvider: ref } };
+  const respond = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((url, ...args) =>
+    url.endsWith('/agent-access/v1/detect')
+      ? Promise.resolve(Response.json({ readiness: { state: 'ready' }, candidates: [runtime, adapter] }))
+      : respond(url, ...args),
+  );
+  const result = await prepareNativeMember(
+    {
+      ...initialState(),
+      clientId: 'acp',
+      carrier: 'acp',
+      configurationSource: 'native_tool',
+      acpCommand: runtime.acp.command,
+      acpStartupArgs: '--profile acp',
+      acpAgentProvider: ref,
+      defaultModel: '["custom","selected"]',
+    },
+    undefined,
+    { ...adapter, label: 'Independent DSH', clientId: 'acp', models: [] },
+  );
+  expect(result.acpAgentProvider).toBe(ref);
+  const binding = {
+    agentProvider: ref,
+    acp: {
+      command: '/desktop/dsh.cmd',
+      startupArgs: ['--profile', 'acp', '--patch', '/private/member.yml'],
+    },
+    env: { DSH_HOME: '/private/home' },
+  };
+  expect(buildNativeCreationPayload(result)).toMatchObject(binding);
+  expect(buildCatPayload(result)).toMatchObject(binding);
+  expect(buildCatPayload({ ...result, acpAgentProvider: 'plugin:fixture.acp/agent' })).toMatchObject({
+    acp: { command: 'plugin-agent', startupArgs: [] },
+  });
+  for (const [url, request] of vi.mocked(apiFetch).mock.calls) {
+    if (url.endsWith('/inspect') || url.endsWith('/prepare'))
+      expect(JSON.parse(String(request?.body)).runtimeId).toBe(ref);
+  }
+});
+
+it('resolves the dsh shorthand only for the native Desktop', async () => {
+  const ref = 'plugin:official.agent-dsh/dsh';
+  const adapter = { ...runtime, id: ref, acp: { ...runtime.acp, agentProvider: ref } };
+  const respond = vi.mocked(apiFetch).getMockImplementation()!;
+  vi.mocked(apiFetch).mockImplementation((url, ...args) =>
+    url.endsWith('/agent-access/v1/detect')
+      ? Promise.resolve(Response.json({ readiness: { state: 'ready' }, candidates: [adapter, runtime] }))
+      : respond(url, ...args),
+  );
+  const form = {
+    ...initialState(),
+    clientId: 'acp' as const,
+    carrier: 'acp' as const,
+    configurationSource: 'native_tool' as const,
+    acpCommand: 'dsh',
+    acpStartupArgs: '--profile acp',
+  };
+  await expect(prepareNativeMember({ ...form, acpAgentProvider: ref })).rejects.toThrow('未找到可用的 DSH Desktop');
+  expect(vi.mocked(apiFetch).mock.calls.map(([url]) => url)).toEqual(['/api/agent-access/v1/detect']);
+  await expect(prepareNativeMember(form)).resolves.toMatchObject({ acpCommand: runtime.acp.command });
+  expect(
+    vi
+      .mocked(apiFetch)
+      .mock.calls.filter(([url]) => url.endsWith('/inspect') || url.endsWith('/prepare'))
+      .map(([, init]) => JSON.parse(String(init?.body)).runtimeId),
+  ).toEqual(['dsh', 'dsh']);
+});
+
 it('does not inspect or prepare an unchanged existing binding', async () => {
   const cat = {
     id: 'old',
@@ -155,7 +236,11 @@ it('does not prepare a Desktop route for effort or pool edits and retains its HO
     ),
   ).toBe(false);
   vi.mocked(apiFetch).mockImplementation(async (url) => {
-    if (url.endsWith('/v1/detect')) return new Response(null, { status: 404 });
+    if (url.endsWith('/agent-access/v1/detect'))
+      return Response.json({
+        readiness: { state: 'ready' },
+        candidates: [{ ...runtime, acp: { ...runtime.acp, command: cat.acp.command } }],
+      });
     if (url.endsWith('/native-runtimes'))
       return Response.json({ runtimes: [{ ...runtime, acp: { ...runtime.acp, command: cat.acp.command } }] });
     if (url.endsWith('/inspect'))

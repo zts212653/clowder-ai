@@ -43,7 +43,11 @@ function hashCredentialFileIfSafe(shareDir: string, candidatePath: string): stri
     if (!existsSync(resolved)) return undefined;
     const st = statSync(resolved);
     if (!st.isFile() || st.size > MAX_CREDENTIAL_BYTES) return undefined;
-    return createHash('sha256').update(readFileSync(resolved)).digest('hex');
+    const contents = readFileSync(resolved);
+    const credential = asRecord(JSON.parse(contents.toString('utf8')));
+    if (![credential.access_token, credential.refresh_token].some((value) => typeof value === 'string' && value.trim()))
+      return undefined;
+    return createHash('sha256').update(contents).digest('hex');
   } catch {
     return undefined;
   }
@@ -86,7 +90,7 @@ function inspectKimiOAuthCredentialVersion(
       const credDigests = [
         ...new Set(candidates.map((c) => hashCredentialFileIfSafe(shareDir, c)).filter(Boolean)),
       ] as string[];
-      oauthEntries.push({ providerId, key, credDigests });
+      if (credDigests.length > 0) oauthEntries.push({ providerId, key, credDigests });
     }
 
     if (oauthEntries.length === 0) return undefined;

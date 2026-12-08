@@ -5,12 +5,13 @@ import { readCurationPreference, saveCurationPreference } from './config/user-pr
 import type { AgentRegistry } from './domains/cats/services/agents/registry/AgentRegistry.js';
 import type { IMessageStore } from './domains/cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from './domains/cats/services/stores/ports/ThreadStore.js';
+import type { ITurnExecutionStore } from './domains/cats/services/stores/ports/TurnExecutionStore.js';
 import { canAccessThread } from './domains/guides/guide-state-access.js';
 import type { SummaryAttempt } from './domains/memory/abstractive-summary-types.js';
 import { readCurationBatch } from './domains/memory/CurationMessageReader.js';
 import { ThreadOverviewBackfill } from './domains/memory/curation/ThreadOverviewBackfill.js';
 import { ThreadOverviewRepository } from './domains/memory/curation/ThreadOverviewRepository.js';
-import { resolveRuntimeCurationProvider } from './domains/memory/curation-provider.js';
+import { canSelectLunaCurator, resolveRuntimeCurationProvider } from './domains/memory/curation-provider.js';
 import { type CurationProvider, createLunaCurationClient } from './domains/memory/LunaCurationClient.js';
 import { ensureMemoryOperationsThread } from './domains/memory/MemoryOperationsThread.js';
 import { createSummaryCompactionTaskSpec } from './domains/memory/SummaryCompactionTaskSpec.js';
@@ -29,6 +30,7 @@ export async function registerLunaCuration(deps: {
   ownerUserId: string;
   householdTimeZone: string;
   agentRegistry: AgentRegistry;
+  turnExecutionStore?: ITurnExecutionStore;
   taskRunner: Pick<TaskRunnerV2, 'register'>;
   threadStore: IThreadStore;
   messageStore: IMessageStore;
@@ -42,7 +44,7 @@ export async function registerLunaCuration(deps: {
   const preference = () => readCurationPreference(projectRoot);
   const enabled = () => preference().enabled && (!writer || writer.available());
   let preferenceUpdate = Promise.resolve();
-  const savePreference = (input: { enabled: boolean }) => {
+  const savePreference = (input: { enabled: boolean; curatorCatId?: string }) => {
     const next = preferenceUpdate.then(async () => {
       if (writer && input.enabled && preference().startedAt === null && !(await writer.maintain({ kind: 'reset' })))
         throw new Error('summary_writer_unavailable');
@@ -53,12 +55,23 @@ export async function registerLunaCuration(deps: {
   };
   const overviewRepository = new ThreadOverviewRepository({ db, ownerUserId, threadStore, messageStore });
   const generateAbstractive = createLunaCurationClient({
-    resolveService: () => {
+    resolveService: (sourceThreadId) => {
       const catId = preference().curatorCatId;
-      if (deps.resolveProvider || process.platform !== 'win32') deps.agentRegistry.get(catId);
+      if (deps.resolveProvider) deps.agentRegistry.get(catId);
       return (
         deps.resolveProvider?.(catId) ??
-        resolveRuntimeCurationProvider(projectRoot, catId, deps.agentRegistry, deps.readOpeningCapsule)
+        resolveRuntimeCurationProvider(
+          projectRoot,
+          catId,
+          deps.agentRegistry,
+          deps.turnExecutionStore && {
+            ownerUserId,
+            sourceThreadId,
+            purpose: 'summarize',
+            executions: deps.turnExecutionStore,
+          },
+          deps.readOpeningCapsule,
+        )
       );
     },
     db,
@@ -117,6 +130,7 @@ export async function registerLunaCuration(deps: {
     threadStore,
     messageStore,
     savePreference,
+    canSelectCurator: (catId) => canSelectLunaCurator(projectRoot, catId, deps.agentRegistry),
     modelLabel: (catId) => catRegistry.tryGet(catId)?.config.displayName ?? catId,
   });
   deps.taskRunner.register(

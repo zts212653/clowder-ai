@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { AgyNativeProgress } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-progress.js';
-import { projectAgyNativeTurn } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-turn.js';
 import {
   parseAgyStreamJsonLine,
   summarizeAgyStreamJsonTurn,
@@ -49,21 +48,28 @@ test('recorded AGY 1.5.12 subagent launches retain tool identities and child lau
     assert.equal(call.parameters.subagents[0].initial_prompt, 'Return a short fixture result.');
     assert.equal(JSON.parse(call.output).subagents[0].conversation_id, `subagent-fixture-child-${call.stepIndex}`);
   }
-  const progress = new AgyNativeProgress('fixture-cat', metadata());
-  const live = recorded().flatMap((raw) => progress.step(parseAgyStreamJsonLine(JSON.stringify(raw))));
-  assert.equal(live.filter((m) => m.type === 'tool_use').length, 4);
-  assert.equal(live.filter((m) => m.type === 'tool_result' && m.toolResultStatus === 'ok').length, 4);
+  const live = liveMessages(recorded());
+  const expectedToolIds = turn.toolCalls.map((call) => `${sessionId}:${call.stepIndex}`);
+  assert.deepEqual(
+    live.filter((m) => m.type === 'tool_use').map((m) => m.toolUseId),
+    expectedToolIds,
+  );
+  assert.deepEqual(
+    live.filter((m) => m.type === 'tool_result' && m.toolResultStatus === 'ok').map((m) => m.toolUseId),
+    expectedToolIds,
+  );
   assert.equal(live.filter((m) => m.type === 'text').length, 0, 'child prompts are not parent response deltas');
 });
 
 test('a started subagent without DONE is retained as an unfinished operation', () => {
-  const turn = summarize(recorded().filter((e) => e.step_update.state === 'ACTIVE'));
+  const events = recorded().filter((e) => e.step_update.state === 'ACTIVE');
+  const turn = summarize(events);
   assert.equal(turn.outcome, 'ok', 'the parent may deliver a useful response');
   assert.equal(turn.stepsComplete, false);
   assert.ok(turn.toolCalls.every((call) => call.state === 'ACTIVE'));
-  const meta = metadata();
-  projectAgyNativeTurn('fixture-cat', meta, { sessionId, turn, transportError: null }, false);
-  assert.equal(meta.diagnostics.agyNative.toolResultsConfirmed, false);
+  const live = liveMessages(events);
+  assert.equal(live.filter((m) => m.type === 'tool_use').length, 4);
+  assert.equal(live.filter((m) => m.type === 'tool_result').length, 0);
 });
 
 test('a failed subagent launch preserves error evidence in batch and live consumers', () => {
@@ -200,16 +206,6 @@ test('malformed or unrecognized subagent evidence is never promoted to confirmed
 });
 
 const guardRefusal = 'tool call denied by pre-tool hook: Clowder AI native guard: tool is not declared';
-const project = (events, tools) => {
-  const meta = metadata();
-  return projectAgyNativeTurn(
-    'fixture-cat',
-    meta,
-    { sessionId, turn: summarize(events), transportError: null },
-    false,
-    tools,
-  );
-};
 const liveMessages = (events) => {
   const progress = new AgyNativeProgress('fixture-cat', metadata());
   return events.flatMap((raw) => progress.step(parseAgyStreamJsonLine(JSON.stringify(raw))));
@@ -232,12 +228,10 @@ for (const state of ['DONE', 'ERROR']) {
       assert.equal(turn.toolCalls[0].parameters.subagents[0].initial_prompt, 'Return a short fixture result.');
       assert.equal(turn.toolCalls[0].output.includes('sparse-child-reference'), receipt);
       if (!receipt) assert.equal(turn.toolCalls[0].output, '', 'missing info must not invent a launch receipt');
-      for (const messages of [liveMessages(events), project(events)]) {
-        const result = messages.find((m) => m.type === 'tool_result');
-        assert.equal(result.toolResultStatus, state === 'DONE' ? 'ok' : 'error');
-        assert.equal(result.content.includes('sparse-child-reference'), receipt);
-        if (state === 'ERROR') assert.ok(result.content.includes(guardRefusal));
-      }
+      const result = liveMessages(events).find((m) => m.type === 'tool_result');
+      assert.equal(result.toolResultStatus, state === 'DONE' ? 'ok' : 'error');
+      assert.equal(result.content.includes('sparse-child-reference'), receipt);
+      if (state === 'ERROR') assert.ok(result.content.includes(guardRefusal));
     });
   }
 }
@@ -250,20 +244,17 @@ for (const output of [undefined, '', 'Additional native diagnostic']) {
     const turn = summarize(events);
     assert.equal(turn.outcome, 'ok', turn.diagnosis);
     assert.ok(turn.toolCalls[0].output.includes('subagent-fixture-child-236'));
-    for (const messages of [liveMessages(events), project(events, ['read_file'])]) {
-      const result = messages.find((m) => m.type === 'tool_result');
-      assert.equal(result.toolResultStatus, 'error');
-      assert.ok(result.content.includes('subagent-fixture-child-236'));
-      assert.ok(result.content.includes('file:///fixture/subagent-236/log.json'));
-      assert.ok(result.content.includes('file:///fixture/workspace-0'));
-      assert.ok(result.content.includes(guardRefusal));
-      if (output) assert.ok(result.content.includes(output));
-    }
-    assert.ok(project(events, ['read_file']).some((m) => m.errorCode === 'AGY_UNEXPECTED_TOOL'));
+    const result = liveMessages(events).find((m) => m.type === 'tool_result');
+    assert.equal(result.toolResultStatus, 'error');
+    assert.ok(result.content.includes('subagent-fixture-child-236'));
+    assert.ok(result.content.includes('file:///fixture/subagent-236/log.json'));
+    assert.ok(result.content.includes('file:///fixture/workspace-0'));
+    assert.ok(result.content.includes(guardRefusal));
+    if (output) assert.ok(result.content.includes(output));
   });
 }
 
-test('request-only hook refusal remains an attributable non-execution under read-only tools', () => {
+test('request-only hook refusal retains its error without inventing a child launch receipt', () => {
   const events = recorded().slice(0, 2);
   events[1].step_update.state = 'ERROR';
   events[1].step_update.subagent_info = structuredClone(events[0].step_update.subagent_info);
@@ -271,18 +262,20 @@ test('request-only hook refusal remains an attributable non-execution under read
   const turn = summarize(events);
   assert.equal(turn.outcome, 'ok', turn.diagnosis);
   assert.equal(turn.toolCalls[0].output, '');
-  assert.ok(!project(events, ['read_file']).some((m) => m.errorCode === 'AGY_UNEXPECTED_TOOL'));
+  const [request, result] = liveMessages(events);
+  assert.equal(request.toolName, 'invoke_subagent');
+  assert.equal(result.toolUseId, request.toolUseId);
+  assert.equal(result.toolResultStatus, 'error');
+  assert.equal(result.content, guardRefusal);
 });
 
 test('DONE with empty generic output retains the actual launch receipt', () => {
   const events = recorded().slice(0, 2);
   events[1].step_update.tool_info = { output: '' };
   assert.ok(summarize(events).toolCalls[0].output.includes('subagent-fixture-child-236'));
-  for (const messages of [liveMessages(events), project(events)]) {
-    const result = messages.find((m) => m.type === 'tool_result');
-    assert.equal(result.toolResultStatus, 'ok');
-    assert.ok(result.content.includes('subagent-fixture-child-236'));
-  }
+  const result = liveMessages(events).find((m) => m.type === 'tool_result');
+  assert.equal(result.toolResultStatus, 'ok');
+  assert.ok(result.content.includes('subagent-fixture-child-236'));
 });
 
 test('generic output and invalid evidence cannot hide or certify a launch receipt', () => {
@@ -304,10 +297,9 @@ for (const output of [undefined, '', 'Diagnostic after the launch']) {
     delete events[1].step_update.subagent_info;
     events[1].step_update.tool_info = { error: { message: guardRefusal }, ...(output === undefined ? {} : { output }) };
     assert.ok(summarize(events).toolCalls[0].output.includes('subagent-fixture-child-236'));
-    for (const messages of [liveMessages(events), project(events, ['read_file'])]) {
-      assert.ok(messages.find((m) => m.type === 'tool_result').content.includes('subagent-fixture-child-236'));
-    }
-    assert.ok(project(events, ['read_file']).some((m) => m.errorCode === 'AGY_UNEXPECTED_TOOL'));
+    const result = liveMessages(events).find((m) => m.type === 'tool_result');
+    assert.equal(result.toolResultStatus, 'error');
+    assert.ok(result.content.includes('subagent-fixture-child-236'));
   });
 }
 
@@ -315,14 +307,13 @@ test('long requests stay in input while stored live and terminal results retain 
   const events = recorded().slice(0, 2);
   const prompt = 'P'.repeat(2025);
   for (const event of events) event.step_update.subagent_info.subagents[0].initial_prompt = prompt;
-  for (const messages of [liveMessages(events), project(events)]) {
-    assert.equal(messages.find((m) => m.type === 'tool_use').toolInput.subagents[0].initial_prompt, prompt);
-    const result = messages.find((m) => m.type === 'tool_result');
-    const stored = toStoredToolEvent(result);
-    assert.ok(stored.detail.includes('subagent-fixture-child-236'));
-    assert.ok(stored.detail.includes('file:///fixture/subagent-236/log.json'));
-    assert.ok(!result.content.includes(prompt), 'a launch receipt must not repeat the request payload');
-  }
+  const [request, result] = liveMessages(events);
+  assert.equal(request.toolInput.subagents[0].initial_prompt, prompt);
+  const stored = toStoredToolEvent(result);
+  assert.equal(stored.toolUseId, request.toolUseId);
+  assert.ok(stored.detail.includes('subagent-fixture-child-236'));
+  assert.ok(stored.detail.includes('file:///fixture/subagent-236/log.json'));
+  assert.ok(!result.content.includes(prompt), 'a launch receipt must not repeat the request payload');
 });
 
 test('a terminal-only snapshot keeps its complete request in tool input', () => {
@@ -330,10 +321,7 @@ test('a terminal-only snapshot keeps its complete request in tool input', () => 
   const prompt = 'T'.repeat(2025);
   events[0].step_update.subagent_info.subagents[0].initial_prompt = prompt;
   assert.equal(summarize(events).toolCalls[0].parameters.subagents?.[0]?.initial_prompt, prompt);
-  for (const messages of [liveMessages(events), project(events)]) {
-    assert.equal(messages.find((m) => m.type === 'tool_use').toolInput.subagents[0].initial_prompt, prompt);
-    assert.ok(
-      toStoredToolEvent(messages.find((m) => m.type === 'tool_result')).detail.includes('subagent-fixture-child-236'),
-    );
-  }
+  const [request, result] = liveMessages(events);
+  assert.equal(request.toolInput.subagents[0].initial_prompt, prompt);
+  assert.ok(toStoredToolEvent(result).detail.includes('subagent-fixture-child-236'));
 });

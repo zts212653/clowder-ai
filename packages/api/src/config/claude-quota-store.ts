@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { resolveByAccountRef } from './account-resolver.js';
 import { resolveAccountWriteRoot } from './account-store-topology.js';
 import { parseClaudeQuotaWindows } from './claude-quota-event.js';
+import { hasClaudeQuotaEndpointOverride } from './claude-quota-identity.js';
 import { claudeExecutionAccountSnapshot } from './claude-token-account.js';
 import { assertSafeTestConfigRoot } from './test-config-write-guard.js';
 
@@ -37,7 +38,7 @@ export function readClaudeQuota(root: string, accountRef: string, credentialVers
 export function readClaudeQuotaView(root: string, accountRef: string) {
   try {
     const profile = resolveByAccountRef(root, accountRef);
-    if (!profile || profile.client !== 'anthropic') return undefined;
+    if (!profile || profile.client !== 'anthropic' || hasClaudeQuotaEndpointOverride(profile)) return undefined;
     const owner = claudeExecutionAccountSnapshot(profile);
     const quota = readClaudeQuota(root, accountRef, owner.credentialVersion);
     return quota ? { samples: quota.samples } : undefined;
@@ -65,7 +66,7 @@ export function recordClaudeQuota(input: {
   )
     return false;
   const current = resolveByAccountRef(input.root, input.account.accountRef);
-  if (!current || current.client !== 'anthropic') return false;
+  if (!current || current.client !== 'anthropic' || hasClaudeQuotaEndpointOverride(current)) return false;
   const owner = claudeExecutionAccountSnapshot(current);
   if (
     !owner.credentialVersion ||

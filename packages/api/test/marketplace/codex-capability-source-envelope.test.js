@@ -1,5 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 
 function emptyCapabilityResponses() {
@@ -137,4 +138,53 @@ describe('Codex capability collection envelopes', () => {
     assert.deepEqual(snapshot.artifacts, []);
     assert.deepEqual(snapshot.issues, []);
   });
+});
+
+it('the scoped wire requests only skills in its workspace and degrades the excluded native surfaces', async () => {
+  const { readCodexSkillCapabilitySource } = await import(
+    '../../dist/domains/cats/services/agents/providers/CodexAppServerCapabilitySource.js'
+  );
+  for (const skillsAvailable of [true, false]) {
+    const messages = new Readable({ objectMode: true, read() {} });
+    const writes = [];
+    const cwd = '/verified-workspace';
+    const result = await readCodexSkillCapabilitySource(
+      {
+        read: () => messages,
+        async write(frame) {
+          writes.push(frame.method);
+          if (frame.method === 'initialize')
+            messages.push({ id: frame.id, result: { userAgent: 'clowder-ai/0.174.0 (Windows)' } });
+          if (frame.method === 'skills/list') {
+            assert.deepEqual(frame.params, { cwds: [cwd], forceReload: false });
+            messages.push(
+              skillsAvailable
+                ? {
+                    id: frame.id,
+                    result: {
+                      data: [
+                        { cwd, errors: [], skills: [{ name: 'approved-skill', scope: 'project', enabled: true }] },
+                      ],
+                    },
+                  }
+                : { id: frame.id, error: { code: -32601, message: 'Skills disabled' } },
+            );
+          }
+        },
+        async close() {
+          messages.push(null);
+        },
+      },
+      { cwd, timeoutMs: 2000 },
+    );
+    assert.deepEqual(writes, ['initialize', 'initialized', 'skills/list']);
+    assert.equal(result.providerVersion, '0.174.0');
+    assert.equal(result.availability, skillsAvailable ? 'degraded' : 'unavailable');
+    assert.deepEqual(
+      result.artifacts.map(({ name }) => name),
+      skillsAvailable ? ['approved-skill'] : [],
+    );
+    for (const method of ['app/list', 'app/installed', 'plugin/list', 'plugin/installed', 'mcpServerStatus/list'])
+      assert.ok(result.issues.includes(method + ' unavailable'));
+  }
 });

@@ -78,6 +78,16 @@ export interface CodexServedModelSnapshot {
   upstreamSafetyBuffering?: boolean;
 }
 
+export type CodexServedModelFacts = CodexServedModelSnapshot & {
+  eventType: CodexServedModelObservation['eventType'];
+  carrier: 'exec' | 'app_server';
+};
+
+/** The native observer owns trace lines. Only ordinary diagnostic levels can leave the parser. */
+export function retainCodexDiagnosticLine(line: string): boolean {
+  return !/\bTRACE\b/.test(line.replace(ANSI_SGR_PATTERN, ''));
+}
+
 export type CodexUpstreamTraceLine =
   | { kind: 'observation'; observation: CodexServedModelObservation }
   | { kind: 'metadata'; frame: CodexUpstreamMetadataFrame };

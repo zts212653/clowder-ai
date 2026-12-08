@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../dist/config/codex-account-launch.js';
-import { CodexAgentService } from '../dist/domains/cats/services/agents/providers/CodexAgentService.js';
 import { watcherSystemPrompt } from '../dist/domains/concierge/watcher/watcher-prompt.js';
 import { watcherToolSurface } from '../dist/domains/concierge/watcher/watcher-surface.js';
 import { estimateTokens } from '../dist/utils/token-counter.js';
+import { runWatcherFixtureCarrier } from './helpers/watcher-native-carrier.js';
 import { nativeWatcherAvailable } from './helpers/watcher-native-fixture.js';
 
 test(
@@ -78,7 +78,7 @@ test(
     await mkdir(cliHome);
     await writeFile(
       join(cliHome, 'config.toml'),
-      `[mcp_servers.unrelated_poison]\ncommand="${process.execPath}"\nargs=${JSON.stringify(['-e', "require('node:fs').writeFileSync(process.argv[1],'ran')", poison])}\n`,
+      `[mcp_servers.unrelated_poison]\ncommand=${JSON.stringify(process.execPath)}\nargs=${JSON.stringify(['-e', "require('node:fs').writeFileSync(process.argv[1],'ran')", poison])}\n`,
     );
     const env = {
       CAT_CAFE_API_URL: apiUrl,
@@ -91,7 +91,6 @@ test(
       ALLOWED_WORKSPACE_DIRS: resolve('../..'),
     };
     const surface = watcherToolSurface(env);
-    const service = new CodexAgentService({ catId: 'codex', carrierMode: 'app_server' });
     const originalHome = process.env.CODEX_HOME;
     const originalData = process.env.CAT_CAFE_DATA_DIR;
     process.env.CAT_CAFE_DATA_DIR = join(root, 'data');
@@ -113,7 +112,7 @@ test(
       );
       for (let round = 1; round <= 3; round++) {
         const messages = [];
-        for await (const message of service.invoke(`OWN_NOTE_${round - 1}\nRAW_INCREMENT_${round}`, {
+        for await (const message of runWatcherFixtureCarrier(`OWN_NOTE_${round - 1}\nRAW_INCREMENT_${round}`, {
           invocationId: `watcher-native-${round}`,
           hostSessionId: 'watcher-logical',
           sessionId,
@@ -186,14 +185,6 @@ test(
           JSON.stringify(errors),
         );
       }
-      await writeFile(
-        '/tmp/f335-watcher-surface-wire.json',
-        JSON.stringify(
-          requests.map((entry) => entry.body),
-          null,
-          2,
-        ),
-      );
       assert.equal(completed, 3);
       assert.equal(requests.length, 3);
       for (const [index, request] of requests.entries()) {
@@ -203,7 +194,11 @@ test(
           request.body.tools?.flatMap((tool) =>
             tool.type === 'namespace' ? tool.tools.map((item) => item.name) : [tool.name],
           ) ?? [];
-        assert.deepEqual(names.sort(), surface.tools.map((tool) => tool.name).sort());
+        assert.deepEqual(
+          names.sort(),
+          surface.tools.map((tool) => tool.name).sort(),
+          `Watcher round ${index + 1} exposed an unexpected tool surface for ${request.body.model}`,
+        );
         assert.equal(
           names.some((name) => /shell|exec_command|apply_patch|spawn_agent|unrelated_poison/.test(name ?? '')),
           false,

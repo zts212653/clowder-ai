@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { prepareDshMemberLaunch } from '../dist/domains/cats/services/agents/providers/acp/dsh/dsh-member-launch.js';
 import { prepareKimiMemberLaunch } from '../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { materializeAgyLaunchMcp } from '../dist/domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-mcp.js';
 import { prepareKimiMemberProfile } from '../dist/domains/cats/services/agents/providers/kimi-scoped-native.js';
@@ -49,34 +48,6 @@ const materializers = {
     });
     t.after(launch.dispose);
     return join(launch.cwd, '.kimi-code/mcp.json');
-  },
-  async 'DSH ACP'(t, { root, member }, callbackEnv) {
-    // Resolution metadata only; the package and provider program are never run.
-    const module = join(root, 'node_modules/@deepseek-ai/dsh-mcp-client');
-    await mkdir(module, { recursive: true });
-    await writeFile(join(module, 'package.json'), JSON.stringify({ main: 'index.js' }));
-    await writeFile(join(module, 'index.js'), 'throw new Error("not executed");');
-    const launch = await prepareDshMemberLaunch({
-      native: {
-        command: 'not-executed-dsh',
-        args: ['--profile', 'acp'],
-        env: {},
-        packagePath: join(root, 'package.json'),
-      },
-      account: {
-        credentialPath: '/original-credential',
-        providerConfig: {},
-        credentialRef: 'original',
-        keyDigest: 'digest',
-        provider: 'deepseek-official',
-        model: 'deepseek-flash',
-      },
-      identity: '# Own identity',
-      member,
-      callbackEnv,
-    });
-    t.after(launch.dispose);
-    return launch.args.at(-1);
   },
   async AGY(_t, { root, member }, callbackEnv) {
     await mkdir(join(root, '.gemini/config'), { recursive: true });

@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import {
-  prepareDshTurnPatch,
-  verifyDshTurnPatch,
-} from '../../dist/domains/cats/services/agents/providers/acp/dsh/dsh-turn-patch.js';
+import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
+import { dshDesktopL0Compatibility } from '../../dist/utils/dsh-desktop-launch.js';
 
 const selection = '["deepseek-official","deepseek-flash"]';
 
@@ -30,11 +28,11 @@ function desktopFixture() {
   );
   writeFileSync(join(root, 'desktop/DeepSeek Harness.exe'), '');
   writeFileSync(join(root, 'desktop/resources/app.asar'), '');
-  writeFileSync(manifest, JSON.stringify({ desktopVersion: '0.2.2-rc.1' }));
+  writeFileSync(manifest, JSON.stringify({ desktopVersion: '0.2.2-rc.5' }));
   return { root, command, manifest };
 }
 
-test('an admitted factory pool rechecks Desktop version before each cold client', async (t) => {
+test('ordinary ACP never confers DSH startup overlays or turn input from a Desktop launcher name', async (t) => {
   const { root, command, manifest } = desktopFixture();
   const pools = new Map();
   const services = [];
@@ -70,69 +68,62 @@ test('an admitted factory pool rechecks Desktop version before each cold client'
   const admitted = await createAcpServiceForConfig(input);
   assert.ok(admitted);
   services.push(admitted);
-  assert.equal(admitted.freshnessCarrierCapability().deliverySemantics, 'exact_active_turn');
   const pool = pools.get(input.profileId);
   assert.ok(pool);
   const client = pool.clientFactory();
-  assert.match(client.config.args.at(-1), /dsh-turn-.*\.patch\.yml$/);
-
-  for (const [label, content] of [
-    ['rc.2', JSON.stringify({ desktopVersion: '0.2.2-rc.2' })],
-    ['unknown version', JSON.stringify({ desktopVersion: 'unknown' })],
-    ['missing version', '{}'],
-    ['invalid JSON', '{'],
-    ['missing manifest', null],
-  ]) {
-    await t.test(label, () => {
-      if (content === null) unlinkSync(manifest);
-      else writeFileSync(manifest, content);
-      assert.throws(() => pool.clientFactory(), /dsh_turn_admission_changed:.*refresh this member/);
-      if (process.platform === 'win32') {
-        assert.throws(
-          () =>
-            client.config.verifyBootstrapCwd(
-              client.config.preparedSpawn.command,
-              [...client.config.preparedSpawn.args],
-              client.config.preparedEnv,
-            ),
-          /dsh_turn_admission_changed:.*refresh this member/,
-          'the Windows pre-spawn callback must reject the same drift',
-        );
-      }
-    });
-    writeFileSync(manifest, JSON.stringify({ desktopVersion: '0.2.2-rc.1' }));
-    assert.doesNotThrow(() => pool.clientFactory(), 'restored rc.1 remains admitted');
-  }
-
-  const patch = client.config.args.at(-1);
-  const originalPatch = readFileSync(patch, 'utf8');
-  writeFileSync(patch, originalPatch.replace('deepseek-flash', 'other-model'));
-  assert.throws(() => pool.clientFactory(), /dsh_turn_admission_changed:.*managed bridge patch changed/);
-  writeFileSync(patch, originalPatch);
-  assert.doesNotThrow(() => pool.clientFactory(), 'restoring the managed patch restores admission');
+  assert.deepEqual(client.config.args, input.acpConfig.startupArgs);
+  assert.equal(existsSync(join(root, '.cat-cafe', 'native-guards')), false);
+  assert.equal(admitted.freshnessCarrierCapability().deliverySemantics, 'unsupported');
 
   writeFileSync(manifest, JSON.stringify({ desktopVersion: '0.2.2-rc.2' }));
-  const ordinary = await createAcpServiceForConfig(input);
-  assert.ok(ordinary);
-  services.push(ordinary);
-  assert.notEqual(pools.get(input.profileId), pool);
-  assert.equal(ordinary.freshnessCarrierCapability().deliverySemantics, 'unsupported');
-  assert.ok(
-    !pools
-      .get(input.profileId)
-      .clientFactory()
-      .config.args.some((arg) => /dsh-turn-.*\.patch\.yml$/.test(arg)),
-  );
+  assert.deepEqual(pool.clientFactory().config.args, input.acpConfig.startupArgs);
   // No Electron/model is started; retain only isolated fixture state for failure diagnosis.
 });
 
-test('a turn patch cannot be reused for another supported Desktop installation', async () => {
-  const original = desktopFixture();
-  const replacement = desktopFixture();
-  const args = ['--profile', 'acp'];
-  const prepared = await prepareDshTurnPatch(original.command, args, original.root, selection);
-  const patch = prepared.at(-1);
-  assert.equal(verifyDshTurnPatch(patch, original.command, args), true);
-  assert.equal(verifyDshTurnPatch(patch, replacement.command, args), false);
-  assert.equal(verifyDshTurnPatch(patch, original.command, args), true, 'the old rc.1 installation still exists');
-});
+test(
+  'Desktop ACP checks the semver floor before native capability negotiation',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const { command, manifest } = desktopFixture();
+    const args = ['--profile', 'acp'];
+    for (const [desktopVersion, supported] of [
+      ['0.2.2-rc.4', false],
+      ['0.2.2-rc.5', true],
+      ['0.2.3-alpha.2', true],
+      ['0.2.4', true],
+      ['unknown', false],
+    ]) {
+      writeFileSync(manifest, JSON.stringify({ desktopVersion }));
+      assert.deepEqual(dshDesktopL0Compatibility(command, args), { desktopVersion, supported });
+    }
+  },
+);
+
+test(
+  'Desktop startup audit accepts compatible package bytes and rejects redirected vendor files',
+  { skip: process.platform !== 'win32' },
+  () => {
+    const { root, command, manifest } = desktopFixture();
+    const home = join(root, 'home');
+    mkdirSync(home);
+    const env = { DSH_HOME: home };
+    const args = ['--profile', 'acp'];
+    const vendorFiles = [
+      'dsh/node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
+      'dsh/node_modules/node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node',
+    ].map((file) => join(root, 'desktop/resources/app.asar.unpacked', file));
+    for (const file of vendorFiles) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, 'synthetic new package bytes');
+    }
+    const classify = () => auditedWindowsAcpStartup(command, args, env, root);
+    assert.equal(classify(), 'dsh-desktop-0.2.2-rc.5');
+    writeFileSync(manifest, JSON.stringify({ desktopVersion: '0.2.4' }));
+    assert.equal(classify(), 'dsh-desktop-0.2.4');
+    const resources = join(root, 'desktop/resources/app.asar.unpacked');
+    const alternate = join(root, 'redirected-native-files');
+    renameSync(resources, alternate);
+    symlinkSync(alternate, resources, 'junction');
+    assert.equal(classify(), undefined);
+  },
+);

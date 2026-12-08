@@ -49,10 +49,17 @@ import {
 } from './builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { ModulePluginRuntime } from './builtin-runtime/carriers/module-plugin-runtime.js';
 import { StaticPluginRuntime } from './builtin-runtime/carriers/static-plugin-runtime.js';
+import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { PluginRuntimeCarrierRouter } from './carrier/runtime-carrier.js';
 import { ContentEditorPluginRuntime } from './content-editor-runtime/runtime.js';
 import { ContentEditorSemanticWorker } from './content-editor-runtime/semantic-worker.js';
-import { createAgentAdapterAccess, type ResolveAgentAdapterV2Transport } from './declared/agent-adapter-access.js';
+import {
+  createAgentAdapterV2Access,
+  type ResolveAgentAdapterV2Transport,
+} from './declared/agent-adapter/agent-adapter-access.js';
+import { type AgentAdapterRuntimeGrant, createAgentAdapterAccess } from './declared/agent-adapter-access.js';
+import { grantAgentAdapterNativeRuntime } from './declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { createUnifiedSessionGrant } from './declared/agent-adapter-native/unified-session-grant.js';
 import { recoverAgentClientMetadata } from './declared/agent-client-metadata.js';
 import type { CloudConversationHostRegistry } from './declared/cloud-conversation-host-registry.js';
 import type { AgentSessionProviderLifecycle } from './declared/declared-agent-session-providers.js';
@@ -114,9 +121,10 @@ import {
 } from './manager/marketplace/git-marketplace-preparation.js';
 import type { GitMarketplaceRepository } from './manager/marketplace/git-marketplace-repository.js';
 import type { GitMarketplaceSources } from './manager/marketplace/git-marketplace-sources.js';
-import type {
-  OfficialPluginCatalogProvider,
-  OfficialPluginCatalogSnapshot,
+import {
+  compareOfficialPluginVersions,
+  type OfficialPluginCatalogProvider,
+  type OfficialPluginCatalogSnapshot,
 } from './manager/official-catalog-provider.js';
 import {
   type BuiltinPluginPackageMaterializer,
@@ -168,7 +176,6 @@ export interface DormantPluginRuntimeCompositionOptions {
     'usageIndex'
   >;
   readonly agentSessionImplementations?: SessionImplementationRegistry;
-  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly collectiveMaterialSource?: import('./host-surface/collective-material-source.js').CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: import('./host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder;
   readonly builtinRuntimes?: ReadonlyMap<string, BuiltinPluginRuntime>;
@@ -232,6 +239,8 @@ export interface DormantPluginRuntimeCompositionOptions {
   /** Live Host registries consumed by package-declared runtime contributions. */
   readonly limbRegistry?: LimbRegistry;
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
+  readonly grantAgentAdapterNativeRuntime?: AgentAdapterRuntimeGrant;
+  readonly resolveAgentAdapterV2Transport?: ResolveAgentAdapterV2Transport;
   readonly memory?: {
     readonly provider: MemoryPluginHost;
     readonly evidenceDbPath: string;
@@ -294,6 +303,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
 
 export interface DormantPluginRuntimeComposition {
   readonly agentAdapters: ReturnType<typeof createAgentAdapterAccess>;
+  readonly agentAdaptersV2: ReturnType<typeof createAgentAdapterV2Access>;
   readonly privateStorage?: PluginPrivateStoragePort;
   readonly settingsInvocation: import('./builtin-runtime/carriers/module-plugin-settings.js').PluginSettingsInvocation;
   readonly configuration: PluginRuntimeConfigurationPort;
@@ -766,7 +776,21 @@ export function createDormantPluginRuntimeComposition(
     ...(options.lifecycleTriggerMessageId === undefined ? {} : { triggerMessageId: options.lifecycleTriggerMessageId }),
     onError: (fields) => moduleLogger.error(fields, 'lifecycle delivery failed'),
   });
-  const agentAdapters = createAgentAdapterAccess(inventoryStore, moduleRuntime, options.resolveAgentAdapterV2Transport);
+  const agentAdapters = createAgentAdapterAccess(
+    inventoryStore,
+    moduleRuntime,
+    options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
+  );
+  const agentAdaptersV2 = createAgentAdapterV2Access(
+    inventoryStore,
+    moduleRuntime,
+    options.resolveAgentAdapterV2Transport,
+    (request) =>
+      createUnifiedSessionGrant({
+        ...request,
+        grant: options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
+      }),
+  );
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(
     inventoryStore,
@@ -787,7 +811,10 @@ export function createDormantPluginRuntimeComposition(
       configuration,
       agentSessionProviders: options.agentSessionProviders?.(packages, configuration),
       ...(options.memory ? { memoryProvider: options.memory.provider } : {}),
-      registerAgentAdapter: registry ? (admission) => agentAdapters.registerSession(admission, registry) : undefined,
+      registerAgentAdapter: registry
+        ? (admission) =>
+            agentAdaptersV2.registerSession(admission, registry) ?? agentAdapters.registerSession(admission, registry)
+        : undefined,
       ...(options.cloudConversationHosts === undefined
         ? {}
         : { cloudConversationHosts: options.cloudConversationHosts }),
@@ -868,6 +895,7 @@ export function createDormantPluginRuntimeComposition(
     ...(sharedExtension ? { sharedExtension } : {}),
     settingsInvocation: moduleRuntime.invokeSettings,
     agentAdapters,
+    agentAdaptersV2,
     ...(privateStorage === undefined ? {} : { privateStorage }),
     externalRuntime: externalSupervisor,
     ...(contentEditors === undefined ? {} : { contentEditors }),
@@ -955,9 +983,24 @@ function validatedManifestMap(
 
 function managerCatalogCandidate(
   entry: OfficialPluginCatalogEntry,
-  manifest: PluginManifest | undefined,
+  bundledManifest: PluginManifest | undefined,
 ): PluginManagerCatalogCandidate | undefined {
-  if (manifest?.version !== undefined && manifest.version !== entry.version) return undefined;
+  const differentRelease = bundledManifest !== undefined && bundledManifest.version !== entry.version;
+  if (
+    differentRelease &&
+    (entry.distribution !== 'registry' ||
+      compareOfficialPluginVersions(entry.version, bundledManifest.version) !== 1 ||
+      !BUNDLED_AGENT_DEFINITIONS.some(
+        ({ catalogId, manifest, producer }) =>
+          catalogId === entry.catalogId &&
+          manifest.pluginId === entry.pluginId &&
+          manifest.version === bundledManifest.version &&
+          producer.packageName === entry.packageName,
+      ))
+  )
+    return undefined;
+  // A newer registry candidate uses discovery metadata until its own archive is verified.
+  const manifest = differentRelease ? undefined : bundledManifest;
   if (manifest && !officialPluginPresentationMatches(entry, manifest)) return undefined;
   const presentation = entry.presentation;
   const displayName = manifest?.name ?? presentation?.displayName;

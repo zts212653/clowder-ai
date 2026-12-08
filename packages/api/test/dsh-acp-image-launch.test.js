@@ -168,7 +168,7 @@ test('runtime catalog keeps the native default while selecting a member model', 
   }
 });
 
-test('DSH factory reuses an unchanged route and replaces the pool when the selected model changes', async () => {
+test('ordinary ACP model metadata preserves the launch and only a changed profile retires the pool', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-image-factory-'));
   const pools = new Map();
   const services = [];
@@ -205,12 +205,7 @@ test('DSH factory reuses an unchanged route and replaces the pool when the selec
     assert.ok(first);
     services.push(first);
     const original = pools.get(base.profileId);
-    const launch = original.clientFactory().config;
-    const rows = parse(await readFile(launch.args.at(-1), 'utf8'));
-    assert.deepEqual(rows.find((row) => row.id === 'acp').config, {
-      provider: 'deepseek-official',
-      model: 'deepseek-flash',
-    });
+    assert.deepEqual(original.clientFactory().config.args, discovered.acp.startupArgs);
     const same = await createAcpServiceForConfig({ ...base, effectiveModel: vision });
     assert.ok(same);
     services.push(same);
@@ -218,13 +213,19 @@ test('DSH factory reuses an unchanged route and replaces the pool when the selec
     const changed = await createAcpServiceForConfig({ ...base, effectiveModel: '["gateway","text-model"]' });
     assert.ok(changed);
     services.push(changed);
-    assert.notEqual(pools.get(base.profileId), original);
+    assert.equal(pools.get(base.profileId), original);
+    assert.deepEqual(pools.get(base.profileId).clientFactory().config.args, discovered.acp.startupArgs);
     const inherited = await createAcpServiceForConfig({ ...base, effectiveModel: '' });
     assert.ok(inherited);
     services.push(inherited);
-    const nativeLaunch = pools.get(base.profileId).clientFactory().config;
-    const defaults = parse(await readFile(nativeLaunch.args.at(-1), 'utf8'));
-    assert.equal(defaults.find((row) => row.id === 'acp').config, undefined);
+    assert.deepEqual(pools.get(base.profileId).clientFactory().config.args, discovered.acp.startupArgs);
+    assert.equal(pools.get(base.profileId), original);
+    const nextAcp = { ...base.acpConfig, startupArgs: ['--profile', 'other'] };
+    const next = await createAcpServiceForConfig({ ...base, acpConfig: nextAcp, effectiveModel: '' });
+    assert.ok(next);
+    services.push(next);
+    assert.notEqual(pools.get(base.profileId), original);
+    assert.deepEqual(pools.get(base.profileId).clientFactory().config.args, nextAcp.startupArgs);
   } finally {
     if (compatibility === undefined) delete process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY;
     else process.env.CAT_CAFE_TRUSTED_HOST_COMPATIBILITY = compatibility;

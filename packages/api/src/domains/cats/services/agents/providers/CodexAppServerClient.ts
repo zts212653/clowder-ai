@@ -179,6 +179,8 @@ export interface CodexAppServerRunInput {
 
 export interface CodexAppServerClientDeps {
   wire: AgentCarrierSession;
+  /** Static display projection from the currently admitted Agent Access activation. */
+  notificationProjection?: import('./codex-app-server-notification-projection.js').CodexAppServerNotificationProjection;
   onEnvelope?: (direction: 'inbound' | 'outbound', envelope: JsonObject) => void | Promise<void>;
   onUnsupportedNotification?: (observation: { method: string }) => void | Promise<void>;
   onLifecycle?: (snapshot: CodexAppServerLifecycleSnapshot) => void;
@@ -256,6 +258,7 @@ export class CodexAppServerClient {
   }
 
   async *run(input: CodexAppServerRunInput): AsyncGenerator<unknown> {
+    const notificationProjection = input.boundedWatcher ? undefined : this.deps.notificationProjection;
     if (this.deps.wire.hostAcquisitionMode) input.live?.observeHostAcquisition?.(this.deps.wire.hostAcquisitionMode);
     const runtimeInteraction = createCodexRuntimeInteractionRunState(input.runtimeInteraction, input.approvalsReviewer);
     this.pumpPromise = this.pump(runtimeInteraction, input.boundedWatcher);
@@ -432,8 +435,17 @@ export class CodexAppServerClient {
       }
 
       if (input.thread.kind === 'resume') this.completeTurnBaselines.delete(input.thread.threadId);
-      const requestThread = (method: string, params: JsonObject) => {
+      const requestThread = async (method: string, params: JsonObject) => {
         activeWriterSignal?.throwIfAborted();
+        if (method === 'thread/start' || method === 'thread/resume') {
+          await withCodexStartupCancellation(
+            Promise.resolve(notificationProjection?.assertCurrent?.()),
+            activeWriterSignal,
+          );
+          assertLiveStartupActive();
+          input.signal?.throwIfAborted();
+          activeWriterSignal?.throwIfAborted();
+        }
         return withCodexStartupCancellation(this.request(method, params), activeWriterSignal);
       };
       let verdict: CodexAppServerThreadVerdict;
@@ -583,6 +595,10 @@ export class CodexAppServerClient {
       });
       const initialClientId = input.activeRunDispatch && !isRecoveryTurn ? randomUUID() : undefined;
       await this.deps.onBeforeTurnStart?.({ threadId });
+      if (notificationProjection?.assertCurrent) {
+        await notificationProjection.assertCurrent();
+        assertLiveStartupActive();
+      }
       this.lifecycle.patch({ turnStartSent: true });
       const turnResult = asCodexAppServerRecord(
         await this.request('turn/start', {
@@ -890,11 +906,43 @@ export class CodexAppServerClient {
           }
         }
 
-        const mapped = mapCodexAppServerNotification(envelope);
-        await this.observeUnsupportedNotification(envelope);
+        const method = record?.method;
+        const nativeCompletion =
+          !!activeTurnId && isExactCodexRootTurnCompletion(envelope, { threadId, turnId: activeTurnId });
+        const matchesActiveRoot =
+          notificationProjection && codexAppServerNotificationMatchesActiveRoot(record, threadId, activeTurnId);
+        const aliasMethod =
+          notificationProjection &&
+          typeof method === 'string' &&
+          activeTurnId &&
+          params?.threadId === threadId &&
+          params?.turnId === activeTurnId
+            ? notificationProjection.aliases.get(method)
+            : undefined;
+        const projected =
+          matchesActiveRoot &&
+          notificationProjection &&
+          typeof method === 'string' &&
+          (notificationProjection.methods.has(method) || aliasMethod !== undefined);
+        const ignored =
+          notificationProjection && typeof method === 'string' && notificationProjection.ignoredMethods.has(method);
+        const nativeState =
+          nativeCompletion ||
+          (matchesActiveRoot &&
+            (method === 'turn/started' ||
+              method === 'thread/goal/updated' ||
+              method === 'thread/goal/cleared' ||
+              method === 'error'));
+        const mapped =
+          !notificationProjection || nativeState
+            ? mapCodexAppServerNotification(envelope)
+            : !projected || method === 'turn/completed'
+              ? null
+              : mapCodexAppServerNotification(aliasMethod ? { ...record, method: aliasMethod } : envelope);
+        if (!ignored && !projected) await this.observeUnsupportedNotification(envelope);
         if (mapped?.type === 'turn.completed' && latestUsage) mapped.usage = latestUsage;
         if (mapped && !(input.live && isLiveDraftEvent(mapped))) yield mapped;
-        if (activeTurnId && isExactCodexRootTurnCompletion(envelope, { threadId, turnId: activeTurnId })) {
+        if (activeTurnId && nativeCompletion) {
           if (input.boundedWatcher) {
             const completed = asCodexAppServerRecord(params?.turn);
             if (completed?.status !== 'completed')
@@ -1231,3 +1279,16 @@ import {
   codexTransportEnvironment,
   validateCodexAccountConfiguration,
 } from './codex-app-server-account-configuration.js';
+
+function codexAppServerNotificationMatchesActiveRoot(
+  record: JsonObject | null,
+  threadId: string,
+  activeTurnId: string | null,
+): boolean {
+  const params = asCodexAppServerRecord(record?.params);
+  if (typeof params?.threadId === 'string' && params.threadId !== threadId) return false;
+  const turn = asCodexAppServerRecord(params?.turn);
+  const turnId = typeof turn?.id === 'string' ? turn.id : params?.turnId;
+  if (typeof turnId === 'string' && activeTurnId && turnId !== activeTurnId) return false;
+  return true;
+}

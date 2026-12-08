@@ -182,7 +182,10 @@ test('resource-only SOP coverage stays excluded while portable Codex contracts a
   assert.ok(resolved.excludedFiles.includes('test/workflow-sop-store.test.js'));
   assert.ok(!resolved.selectedFiles.includes('test/workflow-sop-store.test.js'));
 
-  for (const portableContract of ['test/codex-agent-service.test.js', 'test/codex-agent-service-l0.test.js']) {
+  for (const portableContract of [
+    'test/plugin-agent-codex-app-server-transport.test.js',
+    'test/plugin-agent-codex-executable-version.test.js',
+  ]) {
     assert.ok(resolved.selectedFiles.includes(portableContract), `${portableContract} must stay re-admitted`);
     assert.ok(!resolved.excludedFiles.includes(portableContract), `${portableContract} must not be source-only`);
   }

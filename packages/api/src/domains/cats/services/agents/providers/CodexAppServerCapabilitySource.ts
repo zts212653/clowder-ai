@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import type { AgentService, ProviderNativeCapabilityArtifact, ProviderNativeCapabilitySource } from '../../types.js';
+import type {
+  AgentCarrierSession,
+  AgentService,
+  ProviderNativeCapabilityArtifact,
+  ProviderNativeCapabilitySource,
+} from '../../types.js';
+import { asCodexAppServerRecord } from './CodexAppServerEventMapper.js';
+import { runCodexAppServerInitializedRpc } from './CodexAppServerNativeRpc.js';
 import {
   boundedArrayCount,
   boundedRecordKeyCount,
@@ -42,6 +49,29 @@ const READ_REQUESTS = [
   ['mcpServerStatus/list', () => ({ cursor: null, detail: 'full', limit: 100 }), 'data'],
 ] as const;
 type ReadMethod = (typeof READ_REQUESTS)[number][0];
+
+/** A scoped tool-free control process can observe skills, but not apps, plugins, or MCP inventory. */
+export function readCodexSkillCapabilitySource(
+  wire: AgentCarrierSession,
+  { cwd, timeoutMs }: { cwd: string; timeoutMs: number },
+): Promise<ProviderNativeCapabilitySource> {
+  return runCodexAppServerInitializedRpc({
+    wire,
+    timeoutMs,
+    run: (client, initialized) => {
+      const userAgent = asCodexAppServerRecord(initialized)?.userAgent;
+      const providerVersion = typeof userAgent === 'string' ? userAgent.match(/\b\d+\.\d+\.\d+\b/)?.[0] : undefined;
+      return collectCodexCapabilitySource({
+        cwd,
+        providerVersion: providerVersion ?? 'unknown',
+        request: (method, params) =>
+          method === 'skills/list'
+            ? client.request(method, params)
+            : Promise.reject(new Error('outside the scoped skills inventory')),
+      });
+    },
+  });
+}
 
 export async function collectCodexCapabilitySource(options: CollectOptions): Promise<ProviderNativeCapabilitySource> {
   const issues: string[] = [];

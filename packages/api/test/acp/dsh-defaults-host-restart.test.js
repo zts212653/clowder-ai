@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inspectDshNativeLaunch } from '../../dist/config/native-accounts/dsh-installation.js';
 import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 
@@ -29,14 +28,6 @@ if (process.argv[2] === '--host') {
         projectRoot: root,
       }
     : undefined;
-  const nativeDsh = hasNativeInstall
-    ? inspectDshNativeLaunch({
-        command: process.execPath,
-        args: [nativeEntry, '--profile', 'acp'],
-        env,
-        projectRoot: root,
-      })
-    : undefined;
   const client = new AcpClient({
     command: process.execPath,
     args: [join(root, 'carrier.cjs')],
@@ -52,7 +43,6 @@ if (process.argv[2] === '--host') {
       mcpSupport: false,
       dshDefaultModel: defaultModel,
       dshDefaultsLaunch,
-      nativeDsh,
       poolKey: { projectPath: root, providerProfile: 'persisted-dsh' },
       pool: {
         async acquire() {

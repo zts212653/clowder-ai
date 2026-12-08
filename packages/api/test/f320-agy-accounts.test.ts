@@ -6,7 +6,6 @@ import { afterEach, beforeEach, test } from 'node:test';
 import Fastify from 'fastify';
 import { resolveForClient } from '../src/config/account-resolver.js';
 import { readAccountStoreSnapshot } from '../src/config/account-store-snapshot.js';
-import { AgyNativeAgentService } from '../src/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js';
 import { createAgyNativeRunProfile } from '../src/domains/cats/services/agents/providers/agy-native/agy-native-run-profile.js';
 import { accountsRoutes } from '../src/routes/accounts.js';
 
@@ -259,91 +258,4 @@ test('explicit AGY binding uses F320 preview/commit and leaves inactive and ACP 
   } finally {
     await app.close();
   }
-});
-
-test('Native account switch resumes the same conversation and uses the new frozen credential on the next invocation', async () => {
-  const workspace = join(root, 'workspace');
-  mkdirSync(workspace);
-  const homes = ['a', 'b'].map((id) => {
-    const home = join(root, id),
-      dir = join(home, '.gemini/antigravity-cli');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(
-      join(dir, 'antigravity-oauth-token'),
-      JSON.stringify({
-        auth_method: 'consumer',
-        token: { access_token: id, refresh_token: 'fake-refresh', expiry: '2099-01-01T00:00:00Z' },
-      }),
-      { mode: 0o600 },
-    );
-    return home;
-  });
-  const launches: Array<{ token: string; home: string; session?: string; ssh?: string | null }> = [];
-  const service = new AgyNativeAgentService({
-    catId: 'gemini38',
-    command: '/usr/bin/true',
-    profile: {
-      enabled: true,
-      carrier: 'native',
-      profileId: 'member',
-      homeRoot: join(root, 'profiles'),
-      model: 'gemini-4-argon-high',
-      trustedWorkspaces: [workspace],
-    },
-    l0CompilerFn: async () => '# Identity\nYou are the same member.',
-  });
-  const invoke = async (
-    home: string,
-    prior?: { sessionId: string; nativeSessionBinding: import('@cat-cafe/shared').NativeSessionBinding },
-  ) => {
-    const messages = [];
-    for await (const message of service.invoke('Continue.', {
-      workingDirectory: workspace,
-      agyAccount: { storage: 'cli_file', credentialHome: home },
-      ...prior,
-      spawnCliOverride: async function* (launch) {
-        const gemini = launch.args.find((arg) => arg.startsWith('--gemini_dir='))!.slice('--gemini_dir='.length);
-        const data = resolve(
-          gemini,
-          launch.args.find((arg) => arg.startsWith('--app_data_dir='))!.slice('--app_data_dir='.length),
-        );
-        const token = JSON.parse(readFileSync(join(data, 'antigravity-oauth-token'), 'utf8')).token.access_token;
-        const i = launch.args.indexOf('--conversation'),
-          id = i < 0 ? 'fixture-conversation' : launch.args[i + 1];
-        launches.push({ token, home: launch.env!.HOME!, session: i < 0 ? undefined : id, ssh: launch.env!.SSH_TTY });
-        yield {
-          event: 'init',
-          conversation_id: id,
-          init: {
-            cwd: launch.cwd!,
-            model: 'gemini-4-argon-high',
-            agent: launch.args[launch.args.indexOf('--agent') + 1],
-            permission_mode: 'request-review',
-            tools: [],
-          },
-        };
-        yield {
-          event: 'result',
-          result: { conversation_id: id, status: 'SUCCESS', response: token, denied_actions: [], num_turns: 1 },
-        };
-      },
-    }))
-      messages.push(message);
-    return messages;
-  };
-  const first = await invoke(homes[0]);
-  const init = first.find((message) => message.type === 'session_init')!;
-  assert.ok(init?.nativeSessionBinding, JSON.stringify(first));
-  const second = await invoke(homes[1], {
-    sessionId: init.sessionId!,
-    nativeSessionBinding: init.nativeSessionBinding,
-  });
-  assert.equal(second.at(-1)?.errorCode, undefined, JSON.stringify(second));
-  assert.deepEqual(
-    launches.map((launch) => launch.token),
-    ['a', 'b'],
-  );
-  assert.equal(launches[0].home, launches[1].home);
-  assert.equal(launches[1].session, init.sessionId);
-  assert.equal(launches[1].ssh, 'cat-cafe-file-auth');
 });

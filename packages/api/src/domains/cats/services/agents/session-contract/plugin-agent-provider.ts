@@ -1,6 +1,7 @@
 /** Internal / unstable: data only. The Host owns transport construction. */
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
+import {} from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import { isExplicitAcpBootstrapRoot } from '../providers/acp/bootstrap/acp-bootstrap-root.js';
 import type { SessionImplementationRef } from './implementation-registry.js';
 export const AGENT_PROVIDER_DECLARATION_FILE = 'agent-provider.json';
@@ -155,13 +156,17 @@ export function parsePluginAgentRef(
   return match ? { pluginId: match[1]!, contributionId: match[2]! } : undefined;
 }
 
+export function resolveSavedAgentProvider<T>(saved: T | undefined, nested?: T): T | undefined {
+  return saved === undefined ? nested : saved;
+}
+
 /** A saved choice is authoritative, including an invalid choice; legacy env is migration-only. */
 export function resolveMemberSessionRef(
   saved: unknown,
   legacy: SessionImplementationRef | undefined,
   nested?: unknown,
 ): SessionImplementationRef | undefined {
-  const choice = saved === undefined ? nested : saved;
+  const choice = resolveSavedAgentProvider(saved, nested);
   if (choice === undefined) return legacy;
   if (choice === null) return undefined;
   // These coordinates cannot be declared by a plugin manifest or provider schema.

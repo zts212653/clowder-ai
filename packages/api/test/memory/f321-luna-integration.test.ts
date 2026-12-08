@@ -248,6 +248,47 @@ test('off remains inert; enabled native helper persists sources, FTS recall, own
   }
 });
 
+test('only the owner can save an eligible curator without restarting the curation window', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'f321-curator-member-'));
+  const evidence = new SqliteEvidenceStore(':memory:');
+  await evidence.initialize();
+  const app = Fastify();
+  t.after(async () => {
+    await app.close();
+    await evidence.close();
+    rmSync(root, { recursive: true });
+  });
+  const db = evidence.getDb();
+  const original = saveCurationPreference(root, db, { enabled: true }, 1000);
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = String(request.headers['x-test-session']);
+  });
+  await app.register(memoryCurationRoutes, {
+    projectRoot: root,
+    ownerUserId: 'owner',
+    db,
+    threadStore: new ThreadStore(),
+    messageStore: adaptMessageStore(new MessageStore()),
+    modelLabel: (id) => id,
+    canSelectCurator: (id) => id === 'codex',
+  });
+  const save = (user: string, curatorCatId: string) =>
+    app.inject({
+      method: 'PUT',
+      url: '/api/config/memory-curation',
+      headers: { 'x-test-session': user },
+      payload: { enabled: true, curatorCatId },
+    });
+  assert.equal((await save('other', 'codex')).statusCode, 403);
+  assert.equal((await save('owner', 'other-member')).statusCode, 400);
+  assert.deepEqual(readCurationPreference(root), original);
+  assert.equal((await save('owner', 'codex')).statusCode, 200);
+  assert.deepEqual(readCurationPreference(root), { ...original, curatorCatId: 'codex' });
+  const readback = await app.inject({ url: '/api/config/memory-curation', headers: { 'x-test-session': 'owner' } });
+  assert.equal(readback.json().curatorCatId, 'codex');
+  assert.equal(readback.json().startedAt, 1000);
+});
+
 test('an unavailable operations thread cannot turn on the preference while telling the owner saving failed', async () => {
   const root = mkdtempSync(join(tmpdir(), 'f321-luna-setting-failure-'));
   const evidence = new SqliteEvidenceStore(':memory:');

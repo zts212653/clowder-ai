@@ -1771,6 +1771,80 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     assert.equal(sessionChainStore.getChain('opus', 'default', 'user-b').length, 1);
   });
 
+  it('keeps an approved sealed history separate when the first replacement launch fails before assigning a native ID', async () => {
+    const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
+    const sessionChainStore = new SessionChainStore();
+    const owner = { catId: 'codex', userId: 'owner', threadId: 'thread-recovered' };
+    const old = sessionChainStore.create({ ...owner, cliSessionId: 'sealed-native' });
+    sessionChainStore.transitionToSealing(old.id, 'codex_legacy_history_recovery:original-failed-message');
+    sessionChainStore.update(old.id, { status: 'sealed' });
+    const { watcherSessionChainKey } = await import('../dist/domains/cats/services/session/session-scope.js');
+    const watcher = sessionChainStore.create({
+      ...owner,
+      sessionPurpose: 'watcher',
+      chainKey: watcherSessionChainKey(owner.userId, owner.catId, owner.threadId),
+    });
+    let pointer = old.cliSessionId;
+    const observed = [];
+    const deps = {
+      ...makeDeps(),
+      sessionChainStore,
+      sessionManager: {
+        get: async () => pointer,
+        store: async (_user, _cat, _thread, id) => {
+          pointer = id;
+        },
+        delete: async () => assert.fail('Recovery must preserve the prior runtime pointer until replacement'),
+      },
+    };
+    const service = {
+      l0CompilerFn: dummyL0CompilerFn,
+      requiresExactSavedResume: () => true,
+      async *invoke(_prompt, options) {
+        observed.push(options.cliSessionId);
+        if (observed.length === 1) {
+          yield {
+            type: 'error',
+            catId: owner.catId,
+            error: 'plugin unavailable before native start',
+            timestamp: Date.now(),
+          };
+        } else {
+          yield { type: 'session_init', catId: owner.catId, sessionId: 'recovered-native', timestamp: Date.now() };
+        }
+        yield { type: 'done', catId: owner.catId, timestamp: Date.now() };
+      },
+    };
+    const run = () => collect(invokeSingleCat(deps, { ...owner, service, prompt: 'read progress', isLastCat: true }));
+    const initial = await run();
+    assert.ok(initial.some((event) => event.error === 'plugin unavailable before native start'));
+    const fresh = sessionChainStore.getActive(owner.catId, owner.threadId, owner.userId);
+    assert.ok(fresh && fresh.id !== old.id);
+    assert.equal(fresh.cliSessionId, undefined);
+    assert.equal(pointer, old.cliSessionId);
+
+    const foreign = sessionChainStore.create({ ...owner, threadId: 'unrelated', cliSessionId: 'unrelated-native' });
+    pointer = foreign.cliSessionId;
+    assert.ok((await run()).some((event) => event.error?.includes('session_runtime_id_binding_conflict')));
+    assert.deepEqual(observed, [undefined]);
+    pointer = old.cliSessionId;
+
+    const retry = await run();
+    assert.deepEqual(
+      retry.filter((event) => event.type === 'error'),
+      [],
+    );
+    assert.deepEqual(observed, [undefined, undefined]);
+    assert.equal(sessionChainStore.get(fresh.id).cliSessionId, 'recovered-native');
+    assert.equal(sessionChainStore.getByCliSessionId('sealed-native').id, old.id);
+    assert.equal(sessionChainStore.get(old.id).status, 'sealed');
+    assert.equal(sessionChainStore.get(watcher.id).cliSessionId, undefined);
+    assert.equal(sessionChainStore.getByCliSessionId('unrelated-native').id, foreign.id);
+    assert.equal(pointer, 'recovered-native');
+    assert.ok(!(await run()).some((event) => event.type === 'error'));
+    assert.deepEqual(observed, [undefined, undefined, 'recovered-native']);
+  });
+
   it('#1329 never resumes a runtime ID owned by another logical session', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const sessionChainStore = new SessionChainStore();
@@ -4626,17 +4700,19 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
 
   it('F24: updates SessionRecord contextHealth on done', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
-    const { ClaudeAgentService } = await import('../dist/domains/cats/services/agents/providers/ClaudeAgentService.js');
     const { SessionCacheReadService } = await import(
       '../dist/domains/cats/services/session/cache/SessionCacheReadService.js'
     );
+    const { config } = catRegistry.getOrThrow('opus');
     const sessionChainStore = new SessionChainStore();
-    const config = catRegistry.getAllConfigs().opus;
-    const native = new ClaudeAgentService({ catId: config.id, model: config.defaultModel });
-
     const service = {
       l0CompilerFn: dummyL0CompilerFn,
-      freshnessCarrierCapability: () => native.freshnessCarrierCapability(),
+      freshnessCarrierCapability: () => ({
+        provider: 'anthropic',
+        carrier: 'claude_print_sdk',
+        deliverySemantics: 'unsupported',
+        activeInvocationGuidance: 'unsupported',
+      }),
       async *invoke() {
         yield { type: 'session_init', catId: 'opus', sessionId: 'cli-update-health', timestamp: Date.now() };
         yield {
@@ -5119,9 +5195,6 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');
       const { TranscriptWriter } = await import('../dist/domains/cats/services/session/TranscriptWriter.js');
       const { MessageStore } = await import('../dist/domains/cats/services/stores/ports/MessageStore.js');
-      const { AgyNativeAgentService } = await import(
-        '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
-      );
       const base = join(testGlobalConfigRoot, 'native-binding-change');
       await mkdir(join(base, 'workspace'), { recursive: true });
       const workspace = await realpath(join(base, 'workspace'));
@@ -5172,70 +5245,79 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         return appendDurableEvent(session, event, invocationId);
       };
       let sessionId = 'old-native-session';
-      const service = new AgyNativeAgentService({
-        catId: 'gemini38',
-        profile: {
-          enabled: true,
-          profileId: 'gemini38',
-          homeRoot: join(base, 'profiles'),
-          model: 'gemini-3.8-flash-high',
-          trustedWorkspaces: [workspace],
-        },
-        command: '/usr/bin/true',
-        l0CompilerFn: async () => '# Identity\nCURRENT-NATIVE-L0\n',
-      });
       const calls = [];
       const launches = [];
       const writes = [];
-      const actualInvoke = service.invokeWithContinuityPreflight.bind(service);
-      service.invokeWithContinuityPreflight = (preflight, options) => {
-        calls.push({ sessionId: options.sessionId });
-        // Keep the real binding check, verified init, settle and beforeProviderLaunch.
-        // Only the external process is scripted; no recorder/preflight substitute.
-        return actualInvoke(preflight, {
-          ...options,
-          spawnCliOverride: async function* (launch) {
-            launches.push(launch);
-            assert.equal(chain.get(old.id).status, 'sealed', 'history seals before the replacement provider starts');
-            launch.onStdinReady((value) => {
-              const active = chain.getActive(old.catId, old.threadId, 'owner');
-              assert.ok(active.appliedPolicy?.revision, 'replacement policy exists before body submission');
-              const persisted = readFileSync(
-                join(dataDir, 'threads', old.threadId, old.catId, 'sessions', active.id, 'events.live.jsonl'),
-                'utf8',
-              )
-                .trim()
-                .split('\n')
-                .map(JSON.parse);
-              assert.equal(
-                persisted.filter((entry) => entry.event.type === 'request_generation_assembled').length,
-                1,
-                'the replacement request is durable before its body reaches stdin',
-              );
-              writes.push(value);
-            });
+      const service = {
+        injectsL0Natively: () => true,
+        l0CompilerFn: dummyL0CompilerFn,
+        retryPolicy: { nativeResumeMismatchCode: 'AGY_NATIVE_RESUME_MISMATCH' },
+        contextCapability: () => ({
+          provider: 'google',
+          carrier: 'agy_stream_json',
+          reportsRuntimeWindow: false,
+          authoritativeUsage: true,
+          usageTelemetry: 'available',
+          nativeWindowControl: false,
+          nativeCompressionControl: true,
+          observesCompression: true,
+          reason: 'native identity recovery fixture',
+        }),
+        freshnessCarrierCapability: () => ({
+          provider: 'google',
+          carrier: 'agy_stream_json',
+          deliverySemantics: 'unsupported',
+          activeInvocationGuidance: 'unsupported',
+        }),
+        async *invokeWithContinuityPreflight(preflight, options) {
+          calls.push({ sessionId: options.sessionId });
+          if (options.sessionId) {
             yield {
-              event: 'init',
-              conversation_id: 'new-native-session',
-              init: {
-                agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
-                cwd: launch.cwd,
-                model: 'gemini-3.8-flash-high',
-                permission_mode: 'request-review',
-                tools: [],
-              },
+              type: 'error',
+              catId: old.catId,
+              errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+              error: 'Native identity changed',
+              timestamp: Date.now(),
             };
-            yield {
-              event: 'result',
-              result: {
-                conversation_id: 'new-native-session',
-                status: 'SUCCESS',
-                response: 'Continued with preserved history.',
-                num_turns: 1,
-              },
-            };
-          },
-        });
+            yield { type: 'done', catId: old.catId, errorCode: 'AGY_NATIVE_RESUME_MISMATCH', timestamp: Date.now() };
+            return;
+          }
+          launches.push(options.hostSessionId);
+          assert.equal(chain.get(old.id).status, 'sealed', 'history seals before the replacement provider starts');
+          const runtimeSessionId = 'new-native-session';
+          const { prompt } = await preflight.settle({ evidence: { kind: 'started', runtimeSessionId } });
+          await options.beforeProviderLaunch({
+            v: 1,
+            message: { body: prompt },
+            nativeInstructions: [{ body: 'CURRENT-NATIVE-L0', injectionDecision: 'native_agent_file_compiled' }],
+            runtime: { provider: 'google', carrier: 'antigravity_cli', protocol: 'stream-json' },
+            tools: { finalSurface: 'unknown' },
+            providerNativeVisibility: 'unknown',
+          });
+          const active = chain.getActive(old.catId, old.threadId, 'owner');
+          assert.ok(active.appliedPolicy?.revision, 'replacement policy exists before body submission');
+          const persisted = readFileSync(
+            join(dataDir, 'threads', old.threadId, old.catId, 'sessions', active.id, 'events.live.jsonl'),
+            'utf8',
+          )
+            .trim()
+            .split('\n')
+            .map(JSON.parse);
+          assert.equal(
+            persisted.filter((entry) => entry.event.type === 'request_generation_assembled').length,
+            1,
+            'the replacement request is durable before its body is submitted',
+          );
+          writes.push(prompt);
+          yield { type: 'session_init', catId: old.catId, sessionId: runtimeSessionId, timestamp: Date.now() };
+          yield {
+            type: 'text',
+            catId: old.catId,
+            content: 'Continued with preserved history.',
+            timestamp: Date.now(),
+          };
+          yield { type: 'done', catId: old.catId, timestamp: Date.now() };
+        },
       };
       const messages = await collect(
         invokeSingleCat(
@@ -5278,7 +5360,11 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
           },
         ),
       );
-      assert.equal(calls[0].sessionId, 'old-native-session');
+      assert.equal(
+        calls[0]?.sessionId,
+        'old-native-session',
+        JSON.stringify(messages.filter((m) => m.type === 'error')),
+      );
       assert.equal((await chain.get(old.id)).sealReason, 'native_binding_changed');
       assert.equal((await chain.get(old.id)).status, 'sealed');
       assert.equal((await chain.getChain(old.catId, old.threadId, 'owner')).length, failure === 'create' ? 1 : 2);
@@ -5350,42 +5436,47 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
   it('F325 refuses Native replacement without history or after visible provider output', async () => {
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
     const { SessionSealer } = await import('../dist/domains/cats/services/session/SessionSealer.js');
-    const { AgyNativeAgentService } = await import(
-      '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
-    );
     for (const partial of [false, true]) {
       const chain = new SessionChainStore();
       const old = await chain.create({ catId: 'gemini38', threadId: 'native-no-replay', userId: 'owner' });
       await chain.update(old.id, { cliSessionId: 'old-native-session' });
-      const service = new AgyNativeAgentService({
-        catId: 'gemini38',
-        profile: {
-          enabled: true,
-          profileId: 'gemini38',
-          model: 'gemini-3.8-flash-high',
-        },
-      });
       let calls = 0;
-      service.invokeWithContinuityPreflight = async function* (preflight) {
-        calls++;
-        if (partial) {
-          await preflight.settle({
-            evidence: {
-              kind: 'resumed',
-              requestedRuntimeSessionId: 'old-native-session',
-              runtimeSessionId: 'old-native-session',
-            },
-          });
-          yield { type: 'text', catId: 'gemini38', content: 'Already delivered.', timestamp: Date.now() };
-        }
-        yield {
-          type: 'error',
-          catId: 'gemini38',
-          errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
-          error: 'Native L0 binding changed',
-          timestamp: Date.now(),
-        };
-        yield { type: 'done', catId: 'gemini38', errorCode: 'AGY_NATIVE_RESUME_MISMATCH', timestamp: Date.now() };
+      const service = {
+        injectsL0Natively: () => true,
+        l0CompilerFn: dummyL0CompilerFn,
+        contextCapability: () => ({
+          provider: 'google',
+          carrier: 'agy_stream_json',
+          reportsRuntimeWindow: false,
+          authoritativeUsage: true,
+          usageTelemetry: 'available',
+          nativeWindowControl: false,
+          nativeCompressionControl: true,
+          observesCompression: true,
+          reason: 'synthetic native continuity carrier',
+        }),
+        retryPolicy: { nativeResumeMismatchCode: 'AGY_NATIVE_RESUME_MISMATCH' },
+        async *invokeWithContinuityPreflight(preflight) {
+          calls++;
+          if (partial) {
+            await preflight.settle({
+              evidence: {
+                kind: 'resumed',
+                requestedRuntimeSessionId: 'old-native-session',
+                runtimeSessionId: 'old-native-session',
+              },
+            });
+            yield { type: 'text', catId: 'gemini38', content: 'Already delivered.', timestamp: Date.now() };
+          }
+          yield {
+            type: 'error',
+            catId: 'gemini38',
+            errorCode: 'AGY_NATIVE_RESUME_MISMATCH',
+            error: 'Native L0 binding changed',
+            timestamp: Date.now(),
+          };
+          yield { type: 'done', catId: 'gemini38', errorCode: 'AGY_NATIVE_RESUME_MISMATCH', timestamp: Date.now() };
+        },
       };
       const deps = makeDeps();
       deps.sessionManager.get = async () => 'old-native-session';
@@ -7678,6 +7769,34 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       'F-BLOAT: systemPrompt should be prepended to prompt on new session',
     );
     assert.ok(promptsSeen[0].includes('test'), 'F-BLOAT: original prompt should still be present');
+  });
+
+  it('passes adapter session instructions separately from the user prompt', async () => {
+    const calls = [];
+    const service = {
+      usesSessionInstructions: true,
+      l0CompilerFn: dummyL0CompilerFn,
+      async *invoke(prompt, options) {
+        calls.push({ prompt, instructions: options.systemPrompt });
+        yield { type: 'text', catId: 'opus', content: 'hi', timestamp: Date.now() };
+        yield { type: 'done', catId: 'opus', timestamp: Date.now() };
+      },
+    };
+    await collect(
+      invokeSingleCat(makeDeps(), {
+        catId: 'opus',
+        service,
+        prompt: 'adapter user input',
+        systemPrompt: 'ADAPTER_ROLE_MARKER',
+        userId: 'u1',
+        threadId: 'thread-adapter-role',
+        isLastCat: true,
+      }),
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].instructions, 'ADAPTER_ROLE_MARKER');
+    assert.ok(calls[0].prompt.includes('adapter user input'));
+    assert.ok(!calls[0].prompt.includes('ADAPTER_ROLE_MARKER'));
   });
 
   // L0-budget-defense PR-B-impl (ADR-038 件套 ④, Cloud R2 P1 + 砚砚 R4 P1 #2237):
@@ -11718,28 +11837,18 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
   });
 
   it('fails loud for native AGY when thread projectPath is default', async () => {
-    const { AgyNativeAgentService } = await import(
-      '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
-    );
-    const service = new AgyNativeAgentService({
-      catId: 'gemini38',
-      profile: { enabled: true, profileId: 'gemini38', model: 'gemini-3.8-flash-high' },
-      command: '/usr/bin/true',
-    });
-    service.contextCapability = () => ({
-      provider: 'google',
-      carrier: 'agy_stream_json',
-      reportsRuntimeWindow: false,
-      authoritativeUsage: false,
-      nativeWindowControl: false,
-      nativeCompressionControl: false,
-      observesCompression: false,
-      reason: 'native workspace boundary fixture',
-    });
     let invokedService = false;
-    service.invoke = async function* () {
-      invokedService = true;
-      yield { type: 'done', catId: 'gemini38', timestamp: Date.now() };
+    const service = {
+      freshnessCarrierCapability: () => ({
+        provider: 'google',
+        carrier: 'agy_stream_json',
+        deliverySemantics: 'unsupported',
+        activeInvocationGuidance: 'unsupported',
+      }),
+      async *invoke() {
+        invokedService = true;
+        yield { type: 'done', catId: 'gemini38', timestamp: Date.now() };
+      },
     };
 
     const msgs = await collect(
@@ -11771,100 +11880,74 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
     );
   });
 
-  it('F325 ordinary route compiles native L0 without a prepend and excludes resumed dynamic pack content', async () => {
+  it('F325 freezes native L0 independently from resumed dynamic context and preserves tool policy', async (t) => {
+    const { renderFrozenL0Input } = await import('@cat-cafe/shared/l0-input');
+    const { FileProfileRepository } = await import('../dist/domains/cats/services/profile/ProfileRepository.js');
     const { SessionChainStore } = await import('../dist/domains/cats/services/stores/ports/SessionChainStore.js');
-    const { AgyNativeAgentService } = await import(
-      '../dist/domains/cats/services/agents/providers/agy-native/AgyNativeAgentService.js'
+    const { toolExecutionPolicyDenial } = await import(
+      '../dist/domains/cats/services/agents/invocation/tool-execution-policy.js'
     );
-    const base = await mkdtemp(join(tmpdir(), 'f325-native-route-l0-'));
-    await mkdir(join(base, 'workspace'));
-    const workspace = await realpath(join(base, 'workspace'));
-    const compiledBodies = [];
-    const launches = [];
-    const compilerCalls = [];
-    const nativePolicies = [];
-    const nativeBody = '# Identity\nF325-CANONICAL-NATIVE-L0\n';
-    const service = new AgyNativeAgentService({
-      catId: 'gemini38',
-      profile: {
-        enabled: true,
-        profileId: 'gemini38',
-        homeRoot: join(base, 'profiles'),
-        model: 'gemini-3.8-flash-high',
-        trustedWorkspaces: [workspace],
-      },
-      command: '/usr/bin/true',
-      l0CompilerFn: async (options) => {
-        compilerCalls.push(options);
-        return nativeBody;
-      },
-    });
-    service.contextCapability = () => ({
-      provider: 'google',
-      carrier: 'agy_stream_json',
-      reportsRuntimeWindow: false,
-      authoritativeUsage: false,
-      nativeWindowControl: false,
-      nativeCompressionControl: false,
-      observesCompression: false,
-      reason: 'native L0 route fixture',
-    });
-    const actualInvoke = service.invokeWithContinuityPreflight.bind(service);
-    service.invokeWithContinuityPreflight = (preflight, options) => {
-      nativePolicies.push(options.toolExecutionPolicy);
-      return actualInvoke(preflight, {
-        ...options,
-        beforeProviderLaunch: async (request) => {
-          compiledBodies.push(request.nativeInstructions[0].body);
-          return options.beforeProviderLaunch?.(request);
-        },
-        spawnCliOverride: async function* (launch) {
-          launches.push(launch);
-          let deliveredPrompt;
-          launch.onStdinReady((value) => {
-            deliveredPrompt = value;
-          });
-          const nativeSessionId = launches.length === 3 ? 'f325-native-ordinary-session' : 'f325-native-route-session';
-          yield {
-            event: 'init',
-            conversation_id: nativeSessionId,
-            init: {
-              agent: launch.args.includes('--agent') ? launch.args[launch.args.indexOf('--agent') + 1] : undefined,
-              cwd: launch.cwd,
-              model: 'gemini-3.8-flash-high',
-              permission_mode: 'request-review',
-              tools: [],
-            },
-          };
-          assert.equal(typeof deliveredPrompt, 'string', 'only the generation settled after init reaches stdin');
-          if (launches.length === 3) {
-            yield {
-              event: 'step_update',
-              step_update: {
-                conversation_id: nativeSessionId,
-                step_index: 1,
-                step_type: 'tool',
-                state: 'DONE',
-                tool_name: 'call_mcp_tool',
-                tool_info: {
-                  parameters: {
-                    ServerName: 'cat-cafe-memory',
-                    ToolName: 'cat_cafe_search_evidence',
-                    Arguments: { query: 'project decision' },
-                  },
-                  output: 'Found the original decision.',
-                },
-              },
-            };
-          }
-          yield {
-            event: 'result',
-            result: { conversation_id: nativeSessionId, status: 'SUCCESS', response: 'OK', num_turns: 1 },
-          };
-        },
-      });
-    };
+    const workspace = await realpath(await mkdtemp(join(tmpdir(), 'f325-native-route-l0-')));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const identity = 'F325-CANONICAL-NATIVE-L0';
+    const profileRepository = new FileProfileRepository({ dataDir: workspace });
+    const capsule = profileRepository.capsulePath('user1');
+    await mkdir(dirname(capsule), { recursive: true });
+    await writeFile(capsule, identity);
+    const dynamicPack = 'F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0';
+    const nativeId = 'f325-native-route-session';
     const nativeEpochStore = new InMemoryContextEpochStore();
+    const calls = [];
+    const service = {
+      injectsL0Natively: () => true,
+      supportsToolExecutionPolicy: ({ mode }) => mode === 'read_only',
+      contextCapability: () => ({
+        provider: 'google',
+        carrier: 'agy_stream_json',
+        reportsRuntimeWindow: false,
+        authoritativeUsage: true,
+        usageTelemetry: 'available',
+        nativeWindowControl: false,
+        nativeCompressionControl: true,
+        observesCompression: true,
+        reason: 'native L0 route fixture',
+      }),
+      freshnessCarrierCapability: () => ({
+        provider: 'google',
+        carrier: 'agy_stream_json',
+        deliverySemantics: 'unsupported',
+        activeInvocationGuidance: 'unsupported',
+      }),
+      async *invokeWithContinuityPreflight(preflight, options) {
+        const { sessionId, frozenL0Input, toolExecutionPolicy } = options;
+        calls.push({ sessionId, l0: renderFrozenL0Input(frozenL0Input), toolExecutionPolicy });
+        const runtimeSessionId = sessionId ?? nativeId;
+        await preflight.settle({
+          evidence: sessionId
+            ? { kind: 'resumed', requestedRuntimeSessionId: sessionId, runtimeSessionId }
+            : { kind: 'started', runtimeSessionId },
+        });
+        yield {
+          type: 'session_init',
+          catId: 'gemini38',
+          sessionId: runtimeSessionId,
+          nativeSessionBinding: {
+            v: 1,
+            carrier: 'agy_stream_json',
+            cliSessionId: runtimeSessionId,
+            model: 'gemini-3.8-flash-high',
+            profileHome: join(workspace, 'profile'),
+            workspaceRoot: workspace,
+            l0Hash: '0'.repeat(64),
+            permissionMode: 'request-review',
+            agentName: 'selected-native-agent',
+          },
+          timestamp: Date.now(),
+        };
+        yield { type: 'text', catId: 'gemini38', content: 'OK', timestamp: Date.now() };
+        yield { type: 'done', catId: 'gemini38', timestamp: Date.now() };
+      },
+    };
     const deps = {
       ...makeDeps(),
       contextEpochOwner: new ContextEpochOwner(nativeEpochStore),
@@ -11872,6 +11955,16 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       threadStore: {
         get: async () => ({ projectPath: workspace, createdBy: 'user1' }),
         updateParticipantActivity: async () => {},
+      },
+      profileRepository,
+      readOpeningCapsule: async (userId) => profileRepository.readCapsule(userId)?.content ?? null,
+    };
+    let storedSession;
+    deps.sessionManager = {
+      ...deps.sessionManager,
+      get: async () => storedSession,
+      store: async (_userId, _catId, _threadId, id) => {
+        storedSession = id;
       },
     };
     const params = {
@@ -11883,65 +11976,31 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
       isLastCat: true,
       toolExecutionPolicy: { mode: 'read_only' },
     };
-    let storedSession;
-    deps.sessionManager = {
-      ...deps.sessionManager,
-      get: async () => storedSession,
-      store: async (_userId, _catId, _threadId, sessionId) => {
-        storedSession = sessionId;
-      },
-    };
-    try {
-      const first = await collect(invokeSingleCat(deps, params));
-      assert.equal(first.find((message) => message.type === 'error')?.error, undefined);
-      const persisted = await deps.sessionChainStore.getActive('gemini38', params.threadId, 'user1');
-      assert.equal(persisted.nativeSessionBinding.cliSessionId, 'f325-native-route-session');
-      const resumed = await collect(
-        invokeSingleCat(deps, {
-          ...params,
-          systemPrompt: 'F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0',
-        }),
-      );
-      assert.equal(resumed.find((message) => message.type === 'error')?.error, undefined);
-      const epoch = nativeEpochStore.get('user1::gemini38::thread-native-route-l0');
-      assert.equal(epoch.contextEpoch, 1, 'verified resume does not create another cold epoch');
-      assert.equal(epoch.contextMode, 'hot');
-      assert.equal(epoch.boundRuntimeSessionId, 'f325-native-route-session');
-      assert.equal(service.injectsL0Natively(), true);
-      assert.equal(compilerCalls.length, 2);
-      assert.ok(compilerCalls.every((options) => options.catId === 'gemini38' && options.userId === 'user1'));
-      assert.equal(compiledBodies.length, 2);
-      for (const body of compiledBodies) {
-        assert.match(body, /F325-CANONICAL-NATIVE-L0/);
-        assert.ok(!body.includes('F129-DYNAMIC-PACK-MUST-NOT-BECOME-NATIVE-L0'));
-      }
-      assert.deepEqual(launches[1].args.slice(-2), ['--conversation', 'f325-native-route-session']);
-      assert.deepEqual(
-        nativePolicies.slice(0, 2),
-        [{ mode: 'read_only' }, { mode: 'read_only' }],
-        'host read_only stays the canonical policy',
-      );
-      const { toolExecutionPolicy: _readOnly, ...ordinaryParams } = params;
-      await deps.sessionChainStore.update(persisted.id, { status: 'sealed' });
-      storedSession = undefined;
-      const ordinary = await collect(invokeSingleCat(deps, ordinaryParams));
-      assert.equal(ordinary.find((message) => message.type === 'error')?.error, undefined);
-      const { toolExecutionPolicyDenial } = await import(
-        '../dist/domains/cats/services/agents/invocation/tool-execution-policy.js'
-      );
-      assert.equal(
-        toolExecutionPolicyDenial(nativePolicies[2], 'GET /api/callbacks/search-evidence'),
-        null,
-        'normal owner invocation must reach the existing callback authorization instead of a Native-only short list',
-      );
-      assert.ok(
-        ordinary.some(
-          (message) => message.type === 'tool_result' && message.content === 'Found the original decision.',
-        ),
-      );
-    } finally {
-      await rm(base, { recursive: true, force: true });
+    const first = await collect(invokeSingleCat(deps, params));
+    assert.equal(first.find((message) => message.type === 'error')?.error, undefined);
+    const persisted = await deps.sessionChainStore.getActive('gemini38', params.threadId, 'user1');
+    assert.equal(persisted.cliSessionId, nativeId);
+    assert.equal(persisted.nativeSessionBinding.cliSessionId, nativeId);
+    const resumed = await collect(invokeSingleCat(deps, { ...params, systemPrompt: dynamicPack }));
+    assert.equal(resumed.find((message) => message.type === 'error')?.error, undefined);
+    const epoch = nativeEpochStore.get('user1::gemini38::thread-native-route-l0');
+    assert.equal(epoch.contextEpoch, 1, 'verified resume does not create another cold epoch');
+    assert.equal(epoch.contextMode, 'hot');
+    assert.equal(epoch.boundRuntimeSessionId, nativeId);
+    assert.deepEqual(
+      calls.map(({ sessionId }) => sessionId),
+      [undefined, nativeId],
+    );
+    for (const { l0, toolExecutionPolicy } of calls) {
+      assert.ok(l0.includes(identity));
+      assert.ok(!l0.includes(dynamicPack));
+      assert.deepEqual(toolExecutionPolicy, { mode: 'read_only' });
     }
+
+    const { toolExecutionPolicy: _readOnly, ...ordinary } = params;
+    const owner = await collect(invokeSingleCat(deps, ordinary));
+    assert.equal(owner.find((message) => message.type === 'error')?.error, undefined);
+    assert.equal(toolExecutionPolicyDenial(calls[2].toolExecutionPolicy, 'GET /api/callbacks/search-evidence'), null);
   });
 
   it('fails loud for OpenCode when thread projectPath is rejected by project-path validation', async () => {
