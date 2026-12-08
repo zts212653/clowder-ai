@@ -117,6 +117,7 @@ type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
   profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
+  profileProjectRoot?: string;
   roleId?: string;
   model?: string;
 } & (
@@ -492,6 +493,7 @@ export function createAgentAdapterSessionProvider(
                 executionAccount: executionAccount ?? hostOptions?.executionAccount,
                 accountEnv: hostOptions?.accountEnv,
                 profileOwner: hostOptions?.auditContext,
+                profileProjectRoot: hostOptions?.executionAccountProjectRoot,
                 toolExecutionPolicy: hostOptions?.toolExecutionPolicy,
                 ...(nativeLaunch ? { nativeLaunch } : {}),
               },
@@ -720,6 +722,7 @@ export function createAgentAdapterSessionProvider(
               executionAccount: hostOptions?.executionAccount,
               accountEnv: hostOptions?.accountEnv,
               profileOwner: hostOptions?.auditContext,
+              profileProjectRoot: hostOptions?.executionAccountProjectRoot,
               toolExecutionPolicy: input.invocation.toolExecutionPolicy,
               recordNativeServedModel(facts) {
                 nativeServedModel = facts;

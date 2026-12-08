@@ -66,7 +66,9 @@ export const agentAdapterLaunchPlanSchema = z
         ),
       ),
     cwd: z.enum(['workspace', 'privateHome']),
-    privateCwd: packagePath.optional(),
+    privateCwd: z
+      .union([packagePath, z.strictObject({ directory: packagePath, suffix: z.literal('workspaceHash') })])
+      .optional(),
     transport: z.literal('stdio'),
     env: z
       .record(

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -315,13 +316,14 @@ test(
       action: 'startTurn',
       requiresNativeProfile: true,
       cwd: 'privateHome',
-      privateCwd: 'child',
+      privateCwd: { directory: 'child', suffix: 'workspaceHash' },
       env: { FIXTURE_MODE: 'planned' },
       args: [
         '-e',
-        'process.stdin.once("data", input => { process.stdout.write(input); console.error(process.env.FIXTURE_CREDENTIAL); const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned" && process.cwd() === require("node:path").join(process.env.HOME, "child") && process.argv[1] === "--profile=" + require("node:path").join(process.env.HOME, "settings"); process.exitCode = pass ? 0 : 1; process.stdin.destroy(); });',
+        'process.stdin.once("data", input => { const path = require("node:path"); const crypto = require("node:crypto"); const hash = crypto.createHash("sha256").update(process.argv[2]).digest("hex").slice(0, 16); process.stdout.write(input); console.error(process.env.FIXTURE_CREDENTIAL); const pass = process.env.FIXTURE_UNUSED === undefined && process.env.FIXTURE_MODE === "planned" && process.cwd() === path.join(process.env.HOME, "child", hash) && process.argv[1] === "--profile=" + path.join(process.env.HOME, "settings"); process.exitCode = pass ? 0 : 1; process.stdin.destroy(); });',
         '--',
         { input: 'privateHome', path: 'settings', prefix: '--profile=' },
+        { input: 'workspace' },
       ],
       credentialEnv: ['FIXTURE_CREDENTIAL'],
       frozenStdin: { input: 'prompt', jsonLine: '{"text":{{input}}}' },
@@ -333,7 +335,26 @@ test(
       activation: lifetime,
       packageDigest: instance.packageDigest,
       plans: [plan],
-      managedProfile: { scope: 'session', implementation: 'fixture/integration' },
+      managedProfile: {
+        scope: 'session',
+        implementation: 'fixture/integration',
+        instanceId: 'installation',
+        legacy: {
+          directory: 'existing-agent-data',
+          profileDirectory: 'profiles',
+          key: [
+            'instance',
+            'role',
+            'project',
+            'workspace',
+            'operator',
+            'thread',
+            'accountRevision',
+            'credentialVersion',
+          ],
+          unidentifiedAccount: 'native',
+        },
+      },
       readAuthority: async () => ({ instance, lifetime }),
       assertMember: () => {},
       async invoke(action, params, signal, ports) {
@@ -365,6 +386,7 @@ test(
           chunks(child.stderr),
           child.exit[Symbol.asyncIterator]().next(),
         ]);
+        assert.ok(stdout, `Provider returned no fixture output: ${stderr || JSON.stringify(exit.value)}`);
         assert.deepEqual(JSON.parse(stdout), { text: 'quoted "input"\n猫' });
         assert.equal(stderr.trim(), '[TOKEN_REDACTED]');
         assert.deepEqual(exit.value, { code: 0, signal: null });
@@ -375,6 +397,7 @@ test(
       cwd: workspace,
       invocationId: 'one',
       roleId: 'member',
+      profileProjectRoot: root,
       profileOwner: { userId: 'owner', threadId: 'thread' },
       accountEnv: { FIXTURE_CREDENTIAL: 'exact-fixture-secret', FIXTURE_UNUSED: 'unused' },
     } as const;
@@ -391,6 +414,10 @@ test(
     }
     assert.equal(homes.length, 2);
     assert.equal(homes[0], homes[1]);
+    const expected = createHash('sha256')
+      .update(JSON.stringify(['installation', 'member', root, workspace, 'owner', 'thread', 'native', 'native']))
+      .digest('hex');
+    assert.equal(homes[0], join(root, 'existing-agent-data', expected, 'profiles', 'member'));
     assert.equal(await realpath(homes[0]), homes[0]);
   },
 );

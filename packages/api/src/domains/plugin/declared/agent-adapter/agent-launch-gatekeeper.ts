@@ -89,14 +89,20 @@ export async function createAgentLaunchHome(): Promise<string> {
   return home;
 }
 
-export async function openAgentNativeProfile(identity: readonly (string | undefined)[]): Promise<string> {
+export async function openAgentNativeProfile(
+  identity: readonly (string | undefined)[],
+  legacy?: { directory: string; profileDirectory: string; role: string },
+): Promise<string> {
   const dataRoot = resolve(resolveCatCafeDataRoot());
-  const root = resolve(dataRoot, 'agent-runtime-profiles');
   await mkdir(dataRoot, { recursive: true });
   if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  if (!pathsEqual(root, await realpath(root))) refuse('Agent profile data root is unsafe');
-  const path = resolve(root, createHash('sha256').update(JSON.stringify(identity)).digest('hex'));
+  const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  if (legacy && !/^[\w-][\w.-]{0,191}$/.test(legacy.role)) refuse('Agent profile role path is invalid');
+  const root = await ensureAgentProfileDirectory(
+    dataRoot,
+    legacy ? `${legacy.directory}/${digest}/${legacy.profileDirectory}` : 'agent-runtime-profiles',
+  );
+  const path = resolve(root, legacy?.role ?? digest);
   if (process.platform === 'win32') createWin32PrivateDirectory(path);
   else await mkdir(path, { recursive: true, mode: 0o700 });
   if (!pathsEqual(path, await realpath(path)) || !isPrivateDirectorySecure([path]))
@@ -280,8 +286,16 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         !isPrivateDirectorySecure([home])
       )
         refuse('Agent launch private directory is unsafe');
+      const privateCwd = plan.privateCwd;
       const cwd =
-        plan.cwd === 'privateHome' ? await ensureAgentProfileDirectory(home, plan.privateCwd ?? '.') : frozen.workspace;
+        plan.cwd === 'privateHome'
+          ? await ensureAgentProfileDirectory(
+              home,
+              typeof privateCwd === 'object'
+                ? `${privateCwd.directory}/${createHash('sha256').update(frozen.workspace).digest('hex').slice(0, 16)}`
+                : (privateCwd ?? '.'),
+            )
+          : frozen.workspace;
       const args = await Promise.all(
         frozen.args.map(async (arg) => {
           if (typeof arg === 'string') return arg;
@@ -298,10 +312,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       );
       if (frozen.script) args.unshift(frozen.script);
       host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
-      if (windows) {
-        const exposesWorkspace = plan.args.some((arg) => typeof arg !== 'string' && arg.input === 'workspace');
-        await host.holdWorkingDirectory(windowsWorkingDirectory(exposesWorkspace ? frozen.workspace : cwd), signal);
-      }
+      if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
       if ((await captureAgentLaunchInput(plan, scope)).fingerprint !== frozen.fingerprint)
         refuse('Agent launch input changed during preparation');
       await scope.assertCurrent();

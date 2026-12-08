@@ -1,4 +1,5 @@
 import type {
+  AgentAdapterEntry,
   AgentAdapterFileResource,
   AgentAdapterLaunchPlan,
   AgentAdapterNativeRuntime,
@@ -44,7 +45,12 @@ export function createAgentLaunchTransport({
   packageRoot?: string;
   plans: readonly AgentAdapterLaunchPlan[];
   fileResources?: readonly AgentAdapterFileResource[];
-  managedProfile?: { scope: 'session' | 'member'; implementation: string };
+  managedProfile?: {
+    scope: 'session' | 'member';
+    implementation: string;
+    instanceId?: string;
+    legacy?: Extract<AgentAdapterEntry, { clientId: string }>['legacyProfile'];
+  };
   readAuthority: () => Promise<LaunchAuthority | undefined>;
   assertMember: (context?: AgentAdapterV2HostContext) => void;
   invoke: Invoke;
@@ -117,18 +123,38 @@ export function createAgentLaunchTransport({
     }
     let profile = profiles.get(sessionId);
     if (hasProfile && !profile) {
-      const { executionAccount, nativeLaunch, profileOwner, roleId } = context;
-      profile = managedProfile
-        ? openAgentNativeProfile([
-            managedProfile.implementation,
-            roleId,
-            nativeLaunch?.projectRoot,
-            workspace,
-            profileOwner?.userId,
-            managedProfile.scope === 'session' ? (profileOwner?.threadId ?? sessionId) : undefined,
-            executionAccount?.accountRef,
-          ])
-        : createAgentLaunchHome();
+      const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
+      const layout = managedProfile?.legacy;
+      if (layout && roleId) {
+        const identity = {
+          instance: managedProfile?.instanceId,
+          role: roleId,
+          project: profileProjectRoot,
+          workspace,
+          operator: profileOwner?.userId,
+          thread: profileOwner?.threadId ?? sessionId,
+          accountRevision: executionAccount?.accountRevision ?? layout.unidentifiedAccount,
+          credentialVersion: executionAccount?.credentialVersion ?? layout.unidentifiedAccount,
+        };
+        profile = openAgentNativeProfile(
+          layout.key.map((field) => identity[field]),
+          { ...layout, role: roleId },
+        );
+      } else if (managedProfile && !layout) {
+        profile = openAgentNativeProfile([
+          managedProfile.implementation,
+          roleId,
+          profileProjectRoot,
+          workspace,
+          profileOwner?.userId,
+          managedProfile.scope === 'session' ? (profileOwner?.threadId ?? sessionId) : undefined,
+          executionAccount?.accountRef,
+        ]);
+      } else if (!managedProfile) {
+        profile = createAgentLaunchHome();
+      } else {
+        throw new HostProviderLaunchRejected('Agent launch legacy profile role is unavailable');
+      }
       profiles.set(sessionId, profile);
       void profile.catch(() => profiles.delete(sessionId));
     }

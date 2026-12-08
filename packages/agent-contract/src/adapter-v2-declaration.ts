@@ -126,6 +126,28 @@ const localSessionHistory = z.strictObject({
 });
 export type DeclaredLocalSessionHistory = z.infer<typeof localSessionHistory>;
 
+const legacyProfile = z.strictObject({
+  directory: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+  profileDirectory: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+  key: z
+    .array(
+      z.enum([
+        'instance',
+        'role',
+        'project',
+        'workspace',
+        'operator',
+        'thread',
+        'accountRevision',
+        'credentialVersion',
+      ]),
+    )
+    .min(2)
+    .max(8)
+    .refine((keys) => keys.includes('role') && keys.includes('workspace') && new Set(keys).size === keys.length),
+  unidentifiedAccount: z.enum(['native']).optional(),
+});
+
 // The manifest may use fixed-width ASCII segments and one variable-width final
 // character class. This is enough for UUIDs and opaque IDs, without backtracking
 // constructs such as alternatives, groups, lookarounds, or backreferences.
@@ -167,6 +189,7 @@ const adapterEntry = z
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
     profileScope: z.enum(['session', 'member']).optional(),
+    legacyProfile: legacyProfile.optional(),
     nativeFileResources: z
       .array(nativeFileResource)
       .min(1)
@@ -203,6 +226,10 @@ const adapterEntry = z
   .refine(
     (declaration) => !declaration.profileScope || declaration.launchPlan,
     'A private profile requires declared launch plans',
+  )
+  .refine(
+    (declaration) => !declaration.legacyProfile || declaration.profileScope,
+    'A legacy profile layout requires a declared private profile',
   )
   .refine(
     (declaration) =>

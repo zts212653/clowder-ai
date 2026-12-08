@@ -407,7 +407,14 @@ export function createAgentAdapterV2Access(
                 packageDigest: instance.packageDigest,
                 packageRoot,
                 plans: launchPlans,
-                managedProfile: profileScope ? { scope: profileScope, implementation: key } : undefined,
+                managedProfile: profileScope
+                  ? {
+                      scope: profileScope,
+                      implementation: key,
+                      instanceId: instance.pluginInstanceId,
+                      legacy: 'legacyProfile' in entry ? entry.legacyProfile : undefined,
+                    }
+                  : undefined,
                 fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
                 readAuthority: () => active(ref),
                 assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
