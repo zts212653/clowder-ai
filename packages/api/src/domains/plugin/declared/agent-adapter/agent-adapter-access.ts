@@ -406,29 +406,36 @@ export function createAgentAdapterV2Access(
             );
           });
         const transport: TransportInvoke = async (action, params, signal, context) => {
-            if ((action === 'detect' || action === 'catalog') && shipped && launchPlans?.some((plan) => plan.action === action)) {
-              if (action === 'catalog' && context?.action !== 'catalog')
-                throw new HostProviderLaunchRejected('Agent catalog is outside its authorized workspace');
-              const target = context?.action === 'catalog' ? context : undefined;
-              return declaredDiscoveryProcess({
-                action,
-                plans: launchPlans,
-                packageRoot,
-                cwd: target?.cwd,
-                command: target?.command,
-                model: typeof params.model === 'string' ? params.model : undefined,
-                lifetime,
-                signal,
-                async assertCurrent() {
-                  const current = await active(ref);
-                  if (current?.lifetime !== lifetime || current.instance.packageDigest !== instance.packageDigest ||
-                      current.instance.lifecycleRevision !== instance.lifecycleRevision)
-                    throw new HostProviderLaunchRejected('Agent discovery activation changed');
-                },
-                run: (coordinates, ports) => invokeModule(action, coordinates, signal, ports),
-              });
-            }
-            return fallbackTransport(action, params, signal, context);
+          if (
+            (action === 'detect' || action === 'catalog') &&
+            shipped &&
+            launchPlans?.some((plan) => plan.action === action)
+          ) {
+            if (action === 'catalog' && context?.action !== 'catalog')
+              throw new HostProviderLaunchRejected('Agent catalog is outside its authorized workspace');
+            const target = context?.action === 'catalog' ? context : undefined;
+            return declaredDiscoveryProcess({
+              action,
+              plans: launchPlans,
+              packageRoot,
+              cwd: target?.cwd,
+              command: target?.command,
+              model: typeof params.model === 'string' ? params.model : undefined,
+              lifetime,
+              signal,
+              async assertCurrent() {
+                const current = await active(ref);
+                if (
+                  current?.lifetime !== lifetime ||
+                  current.instance.packageDigest !== instance.packageDigest ||
+                  current.instance.lifecycleRevision !== instance.lifecycleRevision
+                )
+                  throw new HostProviderLaunchRejected('Agent discovery activation changed');
+              },
+              run: (coordinates, ports) => invokeModule(action, coordinates, signal, ports),
+            });
+          }
+          return fallbackTransport(action, params, signal, context);
         };
         Object.assign(transport, fallbackTransport);
         const {

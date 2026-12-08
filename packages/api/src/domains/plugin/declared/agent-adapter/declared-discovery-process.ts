@@ -30,19 +30,27 @@ export async function declaredDiscoveryProcess(input: {
     plans: [plan],
     action: input.action,
     packageRoot: input.packageRoot,
-    workspace: input.cwd ?? await realpath(tmpdir()),
+    workspace: input.cwd ?? (await realpath(tmpdir())),
     nativeCommand: input.command,
     sessionId: requestId,
     model: input.model,
     activation: input.lifetime,
     assertCurrent: input.assertCurrent,
     async prepareHelperInput({ nativePathEnvironment, catalogEnvironment }, _runHome, _profileHome, signal) {
-      const nativeEnvironment = Object.fromEntries((await Promise.all((nativePathEnvironment ?? []).map(async (name) => {
-        const path = process.env[name];
-        if (!path || !isAbsolute(path)) return [];
-        const physical = await realpath(path).catch(() => undefined);
-        return physical && pathsEqual(path, physical) && (await lstat(physical)).isDirectory() ? [[name, physical]] : [];
-      }))).flat());
+      const nativeEnvironment = Object.fromEntries(
+        (
+          await Promise.all(
+            (nativePathEnvironment ?? []).map(async (name) => {
+              const path = process.env[name];
+              if (!path || !isAbsolute(path)) return [];
+              const physical = await realpath(path).catch(() => undefined);
+              return physical && pathsEqual(path, physical) && (await lstat(physical)).isDirectory()
+                ? [[name, physical]]
+                : [];
+            }),
+          )
+        ).flat(),
+      );
       signal.throwIfAborted();
       return {
         metadata: {
@@ -55,12 +63,15 @@ export async function declaredDiscoveryProcess(input: {
   });
   let launch: ReturnType<typeof openProcess> | undefined;
   try {
-    return await input.run({ requestId, planId: plan.id }, {
-      async openProcess(request, signal) {
-        if (launch) throw new HostProviderLaunchRejected('Agent discovery already opened its process');
-        return launch = openProcess(request, signal);
+    return await input.run(
+      { requestId, planId: plan.id },
+      {
+        async openProcess(request, signal) {
+          if (launch) throw new HostProviderLaunchRejected('Agent discovery already opened its process');
+          return (launch = openProcess(request, signal));
+        },
       },
-    });
+    );
   } finally {
     const child = await launch?.catch(() => undefined);
     await child?.terminate();
