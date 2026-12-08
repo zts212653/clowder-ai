@@ -14,6 +14,6 @@ export function createHostOfficialPluginCatalog(
     loadCatalog,
     validateCatalog: validatePluginCatalog,
     bundledEntries: OFFICIAL_BUNDLED_CATALOG_ENTRIES,
-    registryUpgradeIds: BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId),
+    registryUpgradeIds: ['official.memory', ...BUNDLED_AGENT_DEFINITIONS.map(({ manifest }) => manifest.pluginId)],
   });
 }

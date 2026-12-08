@@ -3,13 +3,18 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import cookie from '@fastify/cookie';
+import Fastify from 'fastify';
 
-describe('rebuild-index CLI', () => {
+describe('offline index fixtures', () => {
   let tmpDir;
   let docsDir;
   let dbPath;
@@ -103,4 +108,84 @@ doc_kind: spec
 
     store.close();
   });
+});
+
+it('the rebuild CLI forwards the Owner request and cannot write local evidence', async () => {
+  const { LibraryCatalog } = await import('../../dist/domains/memory/LibraryCatalog.js');
+  const { MemoryProviderCallError } = await import(
+    '../../dist/domains/plugin/host-surface/memory/memory-plugin-host.js'
+  );
+  const { sessionAuthPlugin, sessionRoute } = await import('../../dist/infrastructure/session-auth.js');
+  const { libraryRoutes } = await import('../../dist/routes/library.js');
+  const root = join(tmpdir(), 'online-index-cli-' + randomUUID());
+  mkdirSync(join(root, 'data'), { recursive: true });
+  const path = join(root, 'data', 'evidence.sqlite');
+  const bytes = Buffer.from('the CLI must not open this path');
+  writeFileSync(path, bytes);
+  const app = Fastify();
+  try {
+    await app.register(cookie);
+    await app.register(sessionAuthPlugin);
+    await app.register(sessionRoute, { ownerUserId: 'index-cli-owner' });
+    const project = 'project:cat-cafe';
+    const catalog = new LibraryCatalog();
+    catalog.register({
+      id: project,
+      kind: 'project',
+      name: 'project',
+      displayName: 'Fixture',
+      root,
+      status: 'active',
+      sensitivity: 'internal',
+      scannerLevel: 0,
+      indexPolicy: { autoRebuild: true },
+      reviewPolicy: { authorityCeiling: 'validated', requireOwnerApproval: false },
+      createdAt: '2026-11-30T00:00:00Z',
+      updatedAt: '2026-11-30T00:00:00Z',
+    });
+    const calls = [];
+    let enabled = true;
+    await app.register(libraryRoutes, {
+      catalog,
+      stores: new Map([[project, {}]]),
+      privateOwnerUserId: 'index-cli-owner',
+      indexBuilder: {
+        async rebuild(options) {
+          calls.push(options);
+          if (!enabled) throw new MemoryProviderCallError('not_started');
+          return { docsIndexed: 2, docsSkipped: 1, durationMs: 1 };
+        },
+      },
+    });
+    const addr = await app.listen({ host: '127.0.0.1', port: 0 });
+    const child = () =>
+      promisify(execFile)(
+        process.execPath,
+        [fileURLToPath(new URL('../../dist/scripts/rebuild-index.js', import.meta.url)), '--force'],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            API_SERVER_PORT: new URL(addr).port,
+            LOG_DIR: join(root, 'logs'),
+            CAT_CAFE_DATA_DIR: join(root, 'data'),
+          },
+          timeout: 15000,
+          windowsHide: true,
+        },
+      );
+
+    const result = await child();
+    assert.match(result.stdout, /Project index rebuilt/);
+    assert.deepEqual(calls, [{ force: true }]);
+    assert.deepEqual(readFileSync(path), bytes);
+
+    enabled = false;
+    await assert.rejects(child(), (error) => error.code === 1 && /HTTP 503/.test(error.stdout + error.stderr));
+    assert.equal(catalog.get(project).status, 'active');
+    assert.deepEqual(readFileSync(path), bytes);
+  } finally {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

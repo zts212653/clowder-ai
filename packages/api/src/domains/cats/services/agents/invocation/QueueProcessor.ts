@@ -6469,6 +6469,14 @@ export class QueueProcessor {
                 contextSourceIngress: {
                   kind: source === 'user' ? ('owner' as const) : ('queue_agent' as const),
                   sourceMessageId: messageId,
+                  ...(entry.kind === 'conversation_input' &&
+                  source === 'user' &&
+                  !entry.sourceCategory &&
+                  entry.execution.ownerAuthProvenance === 'strict' &&
+                  createResult.outcome === 'created' &&
+                  entry.delivery.ownerOpeningGeneration === queue.ownerOpeningGeneration
+                    ? { freshOwnerOpening: true as const }
+                    : {}),
                   ...(entry.execution.actionSuccessorFence
                     ? { actionSuccessorFence: structuredClone(entry.execution.actionSuccessorFence) }
                     : {}),

@@ -71,6 +71,33 @@ describe('approveTasteProposal checkpointed service', () => {
     assert.equal(result.proposal.vignettePath, writerResult.path);
   });
 
+  it('keeps an unstarted plugin approval pending and a possibly published approval retryable', async () => {
+    const { MemoryProviderCallError } = await import(
+      '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js'
+    );
+    const first = await makeProposal();
+    const writer = (effect) => async () => {
+      throw new MemoryProviderCallError(effect);
+    };
+    const stopped = await approveTasteProposal(first.id, 'user-1', deps(writer('not_started')));
+    assert.equal(stopped.reason, 'provider_unavailable');
+    assert.equal(store.get(first.id).status, 'pending');
+
+    const uncertain = await approveTasteProposal(first.id, 'user-1', deps(writer('unknown')));
+    assert.equal(uncertain.reason, 'provider_unavailable');
+    assert.equal(store.get(first.id).status, 'approving');
+    const stillStopped = await approveTasteProposal(first.id, 'user-1', deps(writer('not_started')));
+    assert.equal(stillStopped.reason, 'provider_unavailable');
+    assert.equal(store.get(first.id).status, 'approving');
+    const restored = await approveTasteProposal(
+      first.id,
+      'user-1',
+      deps(async () => writerResult),
+    );
+    assert.equal(restored.ok, true);
+    assert.equal(restored.recovered, true);
+  });
+
   it('rolls back to pending when the writer fails before a durable checkpoint', async () => {
     const proposal = await makeProposal();
     const result = await approveTasteProposal(

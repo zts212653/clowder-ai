@@ -53,7 +53,7 @@ export function resolveRelationshipKey(config: Pick<CatConfig, 'relationshipKey'
   return config.relationshipKey;
 }
 
-export function resolveUserCapsule(profileDir: string, relationshipKey: string) {
+export function resolveUserCapsule(profileDir: string, relationshipKey: string, openingCapsule?: string | null) {
   const entries = [
     [
       relationshipPrimerRelativePath(relationshipKey),
@@ -77,19 +77,21 @@ export function resolveUserCapsule(profileDir: string, relationshipKey: string) 
         `读源走本轮绑定的 ${resolvePromptTemplateVariables().PRODUCT_DISPLAY_NAME} 连接；勿用独立 App 的同名工具替代。`,
       ].join('\n')
     : '';
-  let raw: string;
-  try {
-    raw = readFileSync(
-      resolve(
-        profileDir,
-        profileCapsuleReadRelativePath((path) => existsSync(resolve(profileDir, path))),
-      ),
-      'utf8',
-    );
-  } catch {
-    return pointers;
+  let raw = openingCapsule;
+  if (raw === undefined) {
+    try {
+      raw = readFileSync(
+        resolve(
+          profileDir,
+          profileCapsuleReadRelativePath((path) => existsSync(resolve(profileDir, path))),
+        ),
+        'utf8',
+      );
+    } catch {
+      return pointers;
+    }
   }
-  const section = renderUserCapsuleSection(raw);
+  const section = raw === null ? '' : renderUserCapsuleSection(raw);
   return [section, pointers].filter(Boolean).join('\n\n');
 }
 
@@ -155,6 +157,7 @@ export function captureFrozenL0Input(
         overlayRoot: string;
         dossierRoot?: string;
         profileDir?: string;
+        openingCapsule?: string | null;
         governanceText?: string;
         projection: 'owner' | 'collective-work';
       }
@@ -255,7 +258,7 @@ export function captureFrozenL0Input(
       // Home Work retains home identity/rules, excluding the entire owner capsule slot and its source reads.
       USER_CAPSULE:
         projection === 'owner' && input.profileDir
-          ? resolveUserCapsule(input.profileDir, resolveRelationshipKey(config, catId))
+          ? resolveUserCapsule(input.profileDir, resolveRelationshipKey(config, catId), input.openingCapsule)
           : '',
       TEAMMATE_ROSTER: rows.length
         ? ['## 队友名册', '| 猫猫 | @mention · 当前模型 | 路由边界 |', '|------|---------|------|', ...rows].join('\n')

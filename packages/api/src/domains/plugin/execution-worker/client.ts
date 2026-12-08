@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { MessageChannel, Worker } from 'node:worker_threads';
 import { currentPluginCallContext, currentPluginOwnerRequestContext } from '../carrier/plugin-call-context.js';
 import { currentOwnerOperation, currentOwnerOperationRequest } from '../carrier/plugin-owner-operation-context.js';
+import { executionProcessPort } from './process-port.js';
 import { MAX_PENDING_EXECUTION_REQUESTS, PluginExecutionWorkerError, RetainedRemoteValue } from './protocol.js';
 import { ExecutionRpcPeer, type RestoreExecutionContext } from './rpc-peer.js';
 
@@ -18,10 +20,16 @@ export class ModuleExecutionWorker {
   #worker: ExecutionProcess | undefined;
   readonly #reserved = { business: 0, teardown: 0 };
   #retiring: Promise<unknown> = Promise.resolve();
+  readonly #isolation: 'thread' | 'process';
+  readonly #environment: NodeJS.Dict<string> | undefined;
 
-  constructor(private readonly environment?: NodeJS.Dict<string>) {}
+  constructor(isolationOrEnvironment: 'thread' | 'process' | NodeJS.Dict<string> = 'thread') {
+    this.#isolation = typeof isolationOrEnvironment === 'string' ? isolationOrEnvironment : 'thread';
+    this.#environment = typeof isolationOrEnvironment === 'string' ? undefined : isolationOrEnvironment;
+  }
 
   async lease(instanceId: string): Promise<ModuleExecutionLease> {
+    if (this.#isolation === 'process') return this.#leaseProcess(instanceId);
     for (;;) {
       const retiring = this.#retiring;
       await retiring;
@@ -31,10 +39,9 @@ export class ModuleExecutionWorker {
     if (!process) {
       if (this.#leases.size)
         throw new PluginExecutionWorkerError('Close exited execution leases before starting a new generation');
-      const extension = new URL(import.meta.url).pathname.endsWith('.ts') ? 'ts' : 'js';
-      const worker = new Worker(new URL(`./bootstrap.${extension}`, import.meta.url), {
+      const worker = new Worker(this.#bootstrap(), {
         execArgv: [],
-        ...(this.environment === undefined ? {} : { env: this.environment }),
+        ...(this.#environment === undefined ? {} : { env: this.#environment }),
       });
       let complete!: (error: Error) => void;
       const exited = new Promise<Error>((resolve) => {
@@ -58,11 +65,61 @@ export class ModuleExecutionWorker {
     const owned = process;
     const peer = new ExecutionRpcPeer(port1, {
       synchronousState,
-      baseContext: this.#baseContext,
+      ...this.#hostPeerOptions(instanceId),
       onTransportClose: async () => {
         await owned.worker.terminate();
         return owned.exited;
       },
+    });
+    const lease: ModuleExecutionLease = new ModuleExecutionLease(peer, (): Promise<void> => this.#release(lease));
+    this.#leases.add(lease);
+    process.worker.postMessage({ kind: 'open', id: randomUUID(), port: port2, synchronousState }, [port2]);
+    return lease;
+  }
+
+  #bootstrap() {
+    const extension = new URL(import.meta.url).pathname.endsWith('.ts') ? 'ts' : 'js';
+    return new URL(`./bootstrap.${extension}`, import.meta.url);
+  }
+
+  #leaseProcess(instanceId: string): ModuleExecutionLease {
+    const child = fork(this.#bootstrap(), {
+      execArgv: [],
+      serialization: 'advanced',
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    });
+    let failure: Error | undefined;
+    let retiring = false;
+    child.on('error', (error) => {
+      failure = error;
+    });
+    const closed = new Promise<Error>((resolve) => {
+      // A failed spawn closes without an exit event. A running child closes after exiting.
+      child.once('close', (code, signal) => {
+        resolve(failure ?? new PluginExecutionWorkerError(`Execution process exited (${signal ?? code})`));
+      });
+    });
+    const terminate = () => {
+      if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill('SIGKILL');
+      return closed;
+    };
+    const peer = new ExecutionRpcPeer(executionProcessPort(child), {
+      ...this.#hostPeerOptions(instanceId),
+      onTransportClose: terminate,
+    });
+    const lease = new ModuleExecutionLease(peer, async () => {
+      retiring = true;
+      await terminate();
+    });
+    void closed.then((error) => {
+      if (!retiring) lease.failed(error);
+    });
+    return lease;
+  }
+
+  #hostPeerOptions(instanceId: string) {
+    return {
+      baseContext: this.#baseContext,
       captureContext: () =>
         currentPluginCallContext(instanceId) ||
         currentPluginOwnerRequestContext(instanceId) ||
@@ -70,7 +127,7 @@ export class ModuleExecutionWorker {
         currentOwnerOperationRequest()
           ? (AsyncLocalStorage.snapshot() as RestoreExecutionContext)
           : undefined,
-      reserve: (teardown) => {
+      reserve: (teardown: boolean) => {
         const lane = teardown ? 'teardown' : 'business';
         if (this.#reserved[lane] >= MAX_PENDING_EXECUTION_REQUESTS)
           throw new PluginExecutionWorkerError('Module execution capacity is busy');
@@ -79,11 +136,7 @@ export class ModuleExecutionWorker {
           this.#reserved[lane]--;
         };
       },
-    });
-    const lease: ModuleExecutionLease = new ModuleExecutionLease(peer, (): Promise<void> => this.#release(lease));
-    this.#leases.add(lease);
-    process.worker.postMessage({ kind: 'open', id: randomUUID(), port: port2, synchronousState }, [port2]);
-    return lease;
+    };
   }
 
   #failed(worker: ExecutionProcess, error: Error): void {

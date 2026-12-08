@@ -6,6 +6,7 @@ import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import { ThreadOverviewMemoryCueSource } from '../cue/sources/ThreadOverviewMemoryCueSource.js';
 import { resolveRuntimeCurationProvider } from '../curation-provider.js';
+import type { CurationProvider } from '../LunaCurationClient.js';
 import { LunaThreadLibrarian } from './LunaThreadLibrarian.js';
 import { ThreadOverviewRepository } from './ThreadOverviewRepository.js';
 
@@ -18,6 +19,7 @@ export function createThreadRecallSource(input: {
   threadStore: IThreadStore;
   messageStore: IMessageStore;
   logger: { info: (fields: object, message: string) => void };
+  readOpeningCapsule?: CurationProvider['readOpeningCapsule'];
 }) {
   const repository = new ThreadOverviewRepository(input);
   const preference = () => readCurationPreference(input.projectRoot);
@@ -35,6 +37,7 @@ export function createThreadRecallSource(input: {
           purpose: 'recall',
           executions: input.turnExecutionStore,
         },
+        input.readOpeningCapsule,
       ),
     onDirectory: (directory) =>
       input.logger.info(

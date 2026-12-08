@@ -64,7 +64,7 @@ export class RedisQueueLedgerStore implements QueueLedgerStore {
     return (this.redis.options as { keyPrefix?: string }).keyPrefix ?? '';
   }
 
-  private async ensureThreadMigrated(threadId: string): Promise<void> {
+  async ensureThreadMigrated(threadId: string): Promise<void> {
     const existing = this.migrations.get(threadId);
     if (existing) return existing;
     const migration = this.migrateThread(threadId).catch((error) => {

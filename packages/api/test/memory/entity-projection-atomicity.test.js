@@ -85,6 +85,8 @@ test('partial staging is invisible and changed source revision cannot publish st
   };
   await store.upsertEntities([entity]);
   const db = store.getDb();
+  const sourceRevision = db.prepare('SELECT revision FROM memory_source_revision WHERE id=1').pluck();
+  const expectedRevision = sourceRevision.get();
   let injected = false;
   let visibleSurfaces = [];
   const events = channel('cat-cafe.entity-mention-projection');
@@ -96,7 +98,17 @@ test('partial staging is invisible and changed source revision cannot publish st
   };
   events.subscribe(subscriber);
   try {
-    await assert.rejects(store.upsertEntities([{ ...entity, aliases: ['new'] }]), /source revision changed/);
+    await assert.rejects(store.upsertEntities([{ ...entity, aliases: ['new'] }]), (error) => {
+      const actualRevision = sourceRevision.get();
+      assert.notEqual(actualRevision, expectedRevision);
+      assert.equal(error.expectedRevision, expectedRevision);
+      assert.equal(error.actualRevision, actualRevision);
+      assert.equal(
+        error.message,
+        `Entity mention source revision changed during projection; retry against current truth (expectedRevision=${expectedRevision}, actualRevision=${actualRevision})`,
+      );
+      return true;
+    });
   } finally {
     events.unsubscribe(subscriber);
   }

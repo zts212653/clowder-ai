@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MatterMemoryService } from '../../src/domains/memory/matters/MatterMemoryService.js';
+import { matterOpeningDirectory } from '../../src/domains/memory/matters/matter-opening-directory.js';
 import { SqliteEvidenceStore } from '../../src/domains/memory/SqliteEvidenceStore.js';
 
 test('Matter query and first page project bounded index candidates, not the whole directory', async () => {
@@ -164,6 +165,58 @@ test('a directory can continue past a private candidate budget without exposing 
     await assert.rejects(
       service.catalog(reader, { query: 'hidden', cursor: Buffer.from(JSON.stringify(cursor)).toString('base64url') }),
       /invalid_cursor/,
+    );
+  } finally {
+    await evidence.close();
+  }
+});
+
+test('V89 exposes watcher attribution in Host pages and directories without disclosing the cat identity', async () => {
+  const evidence = new SqliteEvidenceStore(':memory:');
+  await evidence.initialize();
+  try {
+    const db = evidence.getDb();
+    db.exec(
+      "ALTER TABLE memory_matters ADD COLUMN description_author_role TEXT; INSERT OR IGNORE INTO schema_version VALUES (89, '2026-12-04T00:00:00.000Z')",
+    );
+    const owner = { userId: 'owner', viewer: { type: 'user' as const } };
+    const reader = { userId: 'owner', viewer: { type: 'cat' as const, catId: 'codex-astra' } };
+    const message = { id: 'm-v89', threadId: 't', userId: 'owner', catId: null, content: 'source', timestamp: 1 };
+    const service = new MatterMemoryService({
+      db,
+      runWrite: (operation) => evidence.runExclusive(operation),
+      messageStore: { getById: (id) => (id === message.id ? message : null) },
+      threadStore: { get: (id) => ({ id, createdBy: 'owner' }), list: () => [] },
+    });
+    const {
+      matter: { matterId },
+    } = await service.write(owner, {
+      operation: 'create',
+      requestId: 'v89',
+      title: 'Legacy watcher',
+      description: 'preserved context',
+      sources: [
+        { threadId: message.threadId, messageId: message.id, segment: 'body', start: 0, end: 6, quote: 'source' },
+      ],
+    });
+    const author = { kind: 'agent', catId: 'private-watcher-origin' };
+    db.prepare(
+      "UPDATE memory_matters SET description_author_role = 'watcher', description_author_json = ? WHERE matter_id = ?",
+    ).run(JSON.stringify(author), matterId);
+    const { matter } = await service.read(reader, matterId);
+    assert.equal(matter.descriptionAuthorRole, 'watcher');
+    assert.equal(matter.descriptionAuthor, undefined);
+    assert.deepEqual((await service.read(owner, matterId)).matter.descriptionAuthor, author);
+    const item = (await service.catalog(reader, { threadId: 't' })).items[0];
+    assert.ok(item && !('unavailable' in item));
+    assert.equal(item.descriptionAuthorRole, 'watcher');
+    assert.equal(item.descriptionAuthor, undefined);
+    const directory = await matterOpeningDirectory(service, 'owner', 'codex-astra', 't');
+    assert.match(directory, /作者：守望猫/);
+    assert.doesNotMatch(directory, /private-watcher-origin/);
+    assert.equal(
+      db.prepare('SELECT description_author_json FROM memory_matters WHERE matter_id = ?').pluck().get(matterId),
+      JSON.stringify(author),
     );
   } finally {
     await evidence.close();

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { testPrimerApprovalWriter } from './helpers/test-primer-approval-writer.js';
 
 // F231 Phase C Task3: approveProfileUpdate service — per-target lock (SessionMutex) +
 // P1-1 crash-recovery commit pipeline (checkpoint skip) + P1-2 optimistic lock state machine.
@@ -55,8 +56,26 @@ describe('approveProfileUpdate service (lock + crash recovery + state machine)',
       ...over,
     });
 
-  const deps = (store, lock, over = {}) => ({ store, lock, repository, ...over });
+  const deps = (store, lock, { writePrimer, writeProvenance, ...over } = {}) => ({
+    store,
+    lock,
+    repository,
+    approvePrimer: testPrimerApprovalWriter(repository, { writePrimer, writeProvenance }),
+    ...over,
+  });
   const primerPath = () => join(profileDir, 'relationship', 'maine-coon-primer.md');
+
+  it('keeps the original Primer and pending approval when its plugin writer is unavailable', async () => {
+    seedPrimer('OLD');
+    const store = new StoreMod.InMemoryProfileUpdateProposalStore();
+    const lock = new MutexMod.SessionMutex();
+    const { proposalId } = makeProposal(store);
+    const result = await mod.approveProfileUpdate(proposalId, 'alice', { store, lock, repository });
+    assert.equal(result.reason, 'provider_unavailable');
+    assert.equal((await store.get(proposalId)).status, 'pending');
+    assert.equal(readFileSync(primerPath(), 'utf8'), 'OLD');
+    assert.equal(existsSync(join(profileDir, 'provenance')), false);
+  });
 
   it('happy path: pending → approved, writes primer (afterContent) + provenance', async () => {
     seedPrimer('OLD');
@@ -323,7 +342,7 @@ describe('approveProfileUpdate service (lock + crash recovery + state machine)',
 
   // --- T4: Phase E corpus approve + revision ---
 
-  it('corpus proposal: approve writes corpus/shared-facts.md and returns revision + targetLayer', async () => {
+  it('corpus proposal: checkpoints the plugin content and provenance steps', async () => {
     const { profileRevisionOf } = await import('@cat-cafe/shared/profile-revision');
     const store = new StoreMod.InMemoryProfileUpdateProposalStore();
     const lock = new MutexMod.SessionMutex();
@@ -334,11 +353,26 @@ describe('approveProfileUpdate service (lock + crash recovery + state machine)',
       baseContentHash: writeMod.hashContent(''),
       afterContent: 'You prefers blue',
     });
-    const r = await mod.approveProfileUpdate(p.proposalId, 'alice', deps(store, lock));
+    const steps = [];
+    const r = await mod.approveProfileUpdate(
+      p.proposalId,
+      'alice',
+      deps(store, lock, {
+        approveCorpus: async (owner, input) => {
+          assert.equal(owner, 'alice');
+          assert.equal(input.proposalId, p.proposalId);
+          assert.equal(input.afterContent, 'You prefers blue');
+          steps.push(input.step);
+          return { outcome: 'written' };
+        },
+      }),
+    );
     assert.equal(r.ok, true);
     assert.equal(r.proposal.status, 'approved');
     const corpusPath = join(profileDir, 'corpus', 'shared-facts.md');
-    assert.equal(readFileSync(corpusPath, 'utf8'), 'You prefers blue');
+    assert.deepEqual(steps, ['content', 'provenance']);
+    assert.equal(r.proposal.writtenPath, corpusPath);
+    assert.equal(existsSync(corpusPath), false);
     assert.equal(r.revision, profileRevisionOf('You prefers blue'));
     assert.equal(r.targetLayer, 'corpus');
   });
@@ -372,7 +406,13 @@ describe('approveProfileUpdate service (lock + crash recovery + state machine)',
       baseContentHash: writeMod.hashContent('STALE'),
       afterContent: 'version 2',
     });
-    const r = await mod.approveProfileUpdate(p.proposalId, 'alice', deps(store, lock));
+    const r = await mod.approveProfileUpdate(
+      p.proposalId,
+      'alice',
+      deps(store, lock, {
+        approveCorpus: async () => ({ outcome: 'stale_revision' }),
+      }),
+    );
     assert.equal(r.ok, false);
     assert.equal(r.reason, 'stale_hash');
     assert.equal(readFileSync(join(profileDir, 'corpus', 'shared-facts.md'), 'utf8'), 'version 1');

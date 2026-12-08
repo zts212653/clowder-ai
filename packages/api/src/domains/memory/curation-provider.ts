@@ -30,6 +30,7 @@ export function resolveRuntimeCurationProvider(
   catId: string,
   agents: AgentRegistry,
   background?: LunaPluginExecution,
+  readOpeningCapsule?: CurationProvider['readOpeningCapsule'],
 ): CurationProvider {
   const { registered, service } = registeredCurator(catId, agents);
   if (!background) throw new Error('curation_background_session_unavailable');
@@ -53,6 +54,7 @@ export function resolveRuntimeCurationProvider(
   return {
     ...binding,
     catConfig: frozenRole,
+    readOpeningCapsule,
     service: {
       invoke: (prompt, opts) =>
         invokeLunaPlugin(background, frozenRole.id, service, prompt, opts ?? {}, assertBindingCurrent),

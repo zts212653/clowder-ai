@@ -54,6 +54,14 @@ async function fixture() {
   return { options, inventory, control, installed, activated, errors, entries };
 }
 
+const memoryRelease = {
+  catalogId: 'official.memory',
+  pluginId: 'official.memory',
+  packageName: '@clowder-ai/memory-plugin',
+  version: '0.1.0-alpha.1',
+  packageDigest: `sha512-${Buffer.alloc(64, 7).toString('base64')}`,
+};
+
 test('first start installs the explicit selection at exact releases, activation waits until Host is listening', async () => {
   const f = await fixture();
   const ready = await prepareInitialPluginInstallation(f.options);
@@ -131,6 +139,41 @@ test('uninstall history and completed first start prevent automatic reinstallati
   assert.deepEqual(other.installed, ['first']);
   assert.equal(other.activated.length, 0);
 });
+
+for (const legacyJournal of [false, true]) {
+  test(`memory compatibility cut visits an existing inventory once (journal=${legacyJournal})`, async () => {
+    const f = await fixture();
+    const release = f.entries[0];
+    if (legacyJournal) {
+      await (await prepareInitialPluginInstallation(f.options)).activate();
+    } else {
+      await f.options.installer.install(release.catalogId, {
+        version: release.version,
+        packageDigest: release.packageDigest,
+      });
+    }
+    f.options.includeMemoryProvider = true;
+
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    assert.ok(!f.installed.includes('official.memory'));
+
+    f.entries.push(memoryRelease);
+    const prepared = await prepareInitialPluginInstallation(f.options);
+    assert.deepEqual(f.errors, []);
+    assert.ok(f.installed.includes('official.memory'));
+    assert.ok(!f.activated.some(([id]) => id === 'official.memory'));
+    await prepared.activate();
+    const [memory] = await f.inventory.read.instances.list('official.memory');
+    await f.inventory.transaction((tx) => tx.instances.put({ ...memory, lifecycleState: 'retired', retiredAt: 101 }));
+
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    assert.deepEqual(
+      f.activated.filter(([id]) => id === 'official.memory'),
+      [['official.memory', memory.pluginInstanceId]],
+    );
+    assert.equal(f.installed.filter((id) => id === 'official.memory').length, 1);
+  });
+}
 
 test('an owner change between admission and activation wins over the default', async () => {
   const f = await fixture();
@@ -332,6 +375,40 @@ test('bundled defaults activate before remote selection and downloads start', as
     ['test.first', 'test.second'],
   );
 });
+
+for (const legacyJournal of [false, true]) {
+  test(`bundled activation precedes Memory compatibility discovery (journal=${legacyJournal})`, async () => {
+    const f = await fixture();
+    f.options.loadSelection = async () => ({ schemaVersion: 1, plugins: [] });
+    if (legacyJournal) await (await prepareInitialPluginInstallation(f.options)).activate();
+    f.options.bundledDefaults = [{ ...f.entries[0], distribution: 'bundled' }];
+    f.options.includeMemoryProvider = true;
+    f.entries.push(memoryRelease);
+    const snapshot = f.options.catalog.snapshot;
+    let reads = 0;
+    f.options.catalog.snapshot = async () => {
+      reads += 1;
+      assert.deepEqual(
+        f.activated.map(([id]) => id),
+        ['test.first'],
+      );
+      return snapshot();
+    };
+
+    const ready = await prepareInitialPluginInstallation(f.options);
+    assert.deepEqual(f.installed, ['first']);
+    assert.equal(reads, 0);
+    await ready.activate();
+    await (await prepareInitialPluginInstallation(f.options)).activate();
+    assert.deepEqual(f.errors, []);
+    assert.deepEqual(f.installed, ['first', 'official.memory']);
+    assert.deepEqual(
+      f.activated.map(([id]) => id),
+      ['test.first', 'official.memory'],
+    );
+    assert.equal(reads, 1);
+  });
+}
 
 test('distribution defaults activate offline and an offline startup leaves remote selection retryable', async () => {
   const f = await fixture();

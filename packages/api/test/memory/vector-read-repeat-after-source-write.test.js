@@ -214,6 +214,7 @@ test('a repeat that outlasts its window is stopped, and the search still answers
   assert.ok(elapsed >= 1_000 && elapsed < 20_000, `answered ${elapsed} ms into the caller's 60 s`);
   // Preparation consumes part of the budget before the attempt timer starts.
   assert.ok(repeatMs > 0 && repeatMs <= elapsed, `repeat ${repeatMs} ms of ${elapsed} ms`);
+  assert.equal(probes, 2, 'the repeat reached the stalled provider before degrading');
   assert.deepEqual(seen.reads, ['search', 'search', 'search']);
 });
 

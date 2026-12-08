@@ -1,10 +1,12 @@
+import { commitStoreVectors } from './commit-store-vectors.js';
 import type { IEmbeddingService } from './interfaces.js';
 import type { PassageVectorStore } from './PassageVectorStore.js';
 import { prepareDocumentVectors } from './prepare-document-vectors.js';
 import type { SqliteEvidenceStore } from './SqliteEvidenceStore.js';
 import type { VectorStore } from './VectorStore.js';
+import { generationInvalidationState } from './vector-generation-invalidation.js';
 import { inspectVectorGeneration } from './vector-generation-readiness.js';
-import { captureVectorSource, commitVectorSource } from './vector-source-binding.js';
+import { captureVectorSource } from './vector-source-binding.js';
 
 interface CurrentDocumentDeps {
   embedding: IEmbeddingService;
@@ -32,7 +34,7 @@ export async function embedCurrentDocuments(
     }
   };
   if (!isCurrent()) return 0;
-  if (model.generationId === 'g1')
+  if (model.generationId === 'g1' && !store.vectorWriter)
     await store.runExclusive(() => {
       if (!isCurrent()) return;
       const db = store.getDb();
@@ -57,26 +59,42 @@ export async function embedCurrentDocuments(
     if (!sources.length) continue;
     const vectors = await embedding.embed(sources.map((source) => source.text));
     if (vectors.length !== sources.length) throw new Error('Incomplete document encoder batch');
-    committed += await store.runExclusive(() => {
-      if (!isCurrent()) return 0;
-      return store.getDb().transaction(() => {
-        let n = 0;
-        for (let i = 0; i < sources.length; i++)
-          if (commitVectorSource(store.getDb(), vectorStore, sources[i], vectors[i], model)) {
-            pendingAnchors.delete(sources[i].key);
-            n++;
-          }
-        return n;
-      })();
-    });
+    const stored = await commitStoreVectors(
+      store,
+      model,
+      sources.map((source, i) => ({
+        source,
+        vector: vectors[i],
+        target: vectorStore,
+      })),
+      isCurrent,
+    );
+    for (const [index, source] of sources.entries()) {
+      if (!stored[index]) continue;
+      committed++;
+      pendingAnchors.delete(source.key);
+    }
   }
-  if (model.generationId === 'g1')
-    await store.runExclusive(() => {
-      if (isCurrent() && inspectVectorGeneration(store.getDb(), model, { allowBuilding: true }).ready)
-        store
-          .getDb()
-          .prepare("UPDATE vector_generations SET state='ready' WHERE id='g1' AND fingerprint=?")
-          .run(model.representationFingerprint);
-    });
+  if (model.generationId === 'g1' && model.representationFingerprint && isCurrent()) {
+    const db = store.getDb();
+    if (store.vectorWriter) {
+      const proof = db.transaction(() => ({
+        coverage: inspectVectorGeneration(db, model, { allowBuilding: true }),
+        ...generationInvalidationState(db, vectorStore.tables),
+      }))();
+      if (proof.coverage.ready && !proof.quarantined)
+        await store.vectorWriter.finish(
+          { fingerprint: model.representationFingerprint, epoch: proof.epoch },
+          isCurrent,
+        );
+    } else {
+      await store.runExclusive(() => {
+        if (isCurrent() && inspectVectorGeneration(db, model, { allowBuilding: true }).ready)
+          db.prepare("UPDATE vector_generations SET state='ready' WHERE id='g1' AND fingerprint=?").run(
+            model.representationFingerprint,
+          );
+      });
+    }
+  }
   return committed;
 }

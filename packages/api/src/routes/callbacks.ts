@@ -232,7 +232,7 @@ import { registerCallbackProposeSessionHandoffRoutes } from './callback-propose-
 import { registerCallbackProposeThreadRoutes } from './callback-propose-thread-routes.js';
 import { coverPublishedMessageReads } from './callback-published-wake-coverage.js';
 import { registerCallbackQuestRoutes } from './callback-quest-routes.js';
-import { registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
+import { type CallbackReadProfileDeps, registerCallbackReadProfileRoutes } from './callback-read-profile-routes.js';
 import { registerCallbackRecordProactiveMemoryAbstentionRoutes } from './callback-record-proactive-memory-abstention-routes.js';
 import { registerCallbackRememberRoutes } from './callback-remember-routes.js';
 import {
@@ -913,6 +913,8 @@ export interface CallbackRoutesOptions {
   approvalIngress?: ApprovalIngress;
   /** F231 KD-19: canonical user/persona profile repository. */
   profileReadEvidenceDb?: import('better-sqlite3').Database;
+  recordProfileReadEvidence?: CallbackReadProfileDeps['recordEvidence'];
+  profileMemory?: CallbackReadProfileDeps['profileMemory'];
   profileRepository?: import('../domains/cats/services/profile/ProfileRepository.js').FileProfileRepository;
   /** F155 B-4: Independent guide session store */
   guideSessionStore?: import('../domains/guides/GuideSessionRepository.js').IGuideSessionStore;
@@ -950,7 +952,7 @@ export interface CallbackRoutesOptions {
   evidenceStore: IEvidenceStore;
   /** Optional shared publisher; caller authentication remains in callback routes. */
   messageSearchService?: import('../domains/memory/MessageSearchService.js').MessageSearchService;
-  matterMemoryService?: import('../domains/memory/matters/MatterMemoryService.js').MatterMemoryService;
+  matterRouteProvider?: import('./memory-matter-routes.js').MatterRouteProvider;
   messageSearchAnswerService?: import('../domains/memory/MessageSearchAnswerPublicationService.js').MessageSearchAnswerPublicationService;
   reflectionService: IReflectionService;
   /** F254 Phase B: Raw Redis client for freshness notice event log + state store */
@@ -6117,6 +6119,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
       messageStore: opts.messageStore,
       socketManager,
       repository: opts.profileRepository,
+      profileMemory: opts.profileMemory,
       ...(opts.approvalIngress ? { approvalIngress: opts.approvalIngress } : {}),
     });
   }
@@ -6202,6 +6205,8 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     registerCallbackReadProfileRoutes(app, {
       repository: opts.profileRepository,
       evidenceDb: opts.profileReadEvidenceDb,
+      recordEvidence: opts.recordProfileReadEvidence,
+      profileMemory: opts.profileMemory,
     });
   }
 
@@ -6223,7 +6228,7 @@ export const callbacksRoutes: FastifyPluginAsync<CallbackRoutesOptions> = async 
     messageSearchAnswerService: opts.messageSearchAnswerService,
     evidenceStore: opts.evidenceStore,
     messageSearchService: opts.messageSearchService,
-    matterMemoryService: opts.matterMemoryService,
+    matterRouteProvider: opts.matterRouteProvider,
     messageStore: opts.messageStore,
     ...(opts.threadStore ? { threadStore: opts.threadStore } : {}),
     reflectionService: opts.reflectionService,

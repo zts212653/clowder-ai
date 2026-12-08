@@ -86,6 +86,21 @@ describe('evidence route DI (IEvidenceStore path)', () => {
     });
   }
 
+  it('marks an empty thread search degraded while the project writer is unavailable', async () => {
+    const { evidenceRoutes } = await import('../../dist/routes/evidence.js');
+    app = Fastify();
+    await app.register(evidenceRoutes, {
+      evidenceStore: createMockEvidenceStore(),
+      isProjectIndexAvailable: () => false,
+    });
+    const { statusCode, json } = await app.inject('/api/evidence/search?q=not-indexed&threadId=thread-test');
+    assert.equal(statusCode, 200);
+    const body = json();
+    assert.equal(body.degraded, true);
+    assert.equal(body.degradeReason, 'project_index_unavailable');
+    assert.equal(body.filterExecution.outcome, 'degraded_empty');
+  });
+
   it('uses IEvidenceStore when provided, skipping Hindsight', async () => {
     let searchQuery;
     const mockStore = createMockEvidenceStore({

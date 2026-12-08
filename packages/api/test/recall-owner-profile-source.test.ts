@@ -88,7 +88,7 @@ it('opens the exact owner primer without borrowing an expired model opportunity'
   seed('profile:primer:ragdoll:sonnet', entry.revision);
   let modelDrills = 0;
   const views = await readRecallSourceViews(db, 'owner', 'thread', [], ['inv'], {
-    profileMemoryStore: profiles,
+    profileMemoryStore: { get: async (owner, id) => profiles.get(owner, id) },
     cueSourceReader: {
       async read() {
         modelDrills++;
@@ -150,7 +150,7 @@ it('isolates an unavailable owner reader without borrowing a model grant or drop
     ['inv'],
     {
       profileMemoryStore: {
-        get() {
+        async get() {
           throw new Error('owner store temporarily unavailable');
         },
       },

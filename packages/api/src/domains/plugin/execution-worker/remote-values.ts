@@ -3,7 +3,13 @@ import { Readable } from 'node:stream';
 import { isMainThread } from 'node:worker_threads';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError, type ExternalPluginRuntimeErrorCode } from '../external-runtime/types.js';
-import { PluginExecutionWorkerError, type RemoteValue, RetainedRemoteValue, TeardownRemoteValue } from './protocol.js';
+import {
+  PluginExecutionWorkerError,
+  type RemoteIterator,
+  type RemoteValue,
+  RetainedRemoteValue,
+  TeardownRemoteValue,
+} from './protocol.js';
 import { destroyResponseReadables, ownResponseIterator, ResponseLifetime } from './response-lifetime.js';
 
 type Callable = (...args: unknown[]) => unknown;
@@ -40,7 +46,11 @@ export class RemoteValues {
     this.calls.release(id);
   });
 
-  constructor(private readonly calls: RemoteValueCalls) {}
+  constructor(
+    private readonly calls: RemoteValueCalls,
+    private readonly host = isMainThread,
+    private readonly processTransport = false,
+  ) {}
 
   #scope(id: string): Scope {
     let scope = this.#scopes.get(id);
@@ -128,16 +138,7 @@ export class RemoteValues {
     if (value instanceof AbortSignal) {
       return this.#encodeSignal(value, scopeId, lifetime);
     }
-    if (value instanceof Readable) {
-      this.#trackReadable(value, scopeId);
-      lifetime?.readable(value);
-      return {
-        kind: 'readable',
-        objectMode: value.readableObjectMode,
-        highWaterMark: value.readableHighWaterMark,
-        stream: Readable.toWeb(value, { strategy: { highWaterMark: 1, size: () => 1 } }),
-      };
-    }
+    if (value instanceof Readable) return this.#encodeReadable(value, scopeId, lifetime);
     if (value && typeof value === 'object' && Symbol.asyncIterator in value) {
       return this.#encodeIterator(value as AsyncIterable<unknown>, scopeId, lifetime);
     }
@@ -158,7 +159,26 @@ export class RemoteValues {
     return { kind: 'data', value };
   }
 
-  #encodeIterator(value: AsyncIterable<unknown>, scopeId: string, lifetime?: ResponseLifetime): RemoteValue {
+  #encodeReadable(value: Readable, scopeId: string, lifetime?: ResponseLifetime): RemoteValue {
+    this.#trackReadable(value, scopeId);
+    if (this.processTransport) {
+      return {
+        kind: 'process-readable',
+        objectMode: value.readableObjectMode,
+        highWaterMark: value.readableHighWaterMark,
+        iterator: this.#encodeIterator(value, scopeId, lifetime),
+      };
+    }
+    lifetime?.readable(value);
+    return {
+      kind: 'readable',
+      objectMode: value.readableObjectMode,
+      highWaterMark: value.readableHighWaterMark,
+      stream: Readable.toWeb(value, { strategy: { highWaterMark: 1, size: () => 1 } }),
+    };
+  }
+
+  #encodeIterator(value: AsyncIterable<unknown>, scopeId: string, lifetime?: ResponseLifetime): RemoteIterator {
     const source = value[Symbol.asyncIterator]();
     const { cleanups } = this.#scope(scopeId);
     const { iterator, end } = ownResponseIterator(source, lifetime, cleanups, this.#iteratorReturns);
@@ -187,11 +207,13 @@ export class RemoteValues {
       }
       case 'function':
         return this.#function(value);
-      case 'readable': {
-        const stream = Readable.fromWeb(value.stream, {
-          objectMode: value.objectMode,
-          highWaterMark: value.highWaterMark,
-        });
+      case 'readable':
+      case 'process-readable': {
+        const options = { objectMode: value.objectMode, highWaterMark: value.highWaterMark };
+        const stream =
+          value.kind === 'readable'
+            ? Readable.fromWeb(value.stream, options)
+            : Readable.from(this.decode(value.iterator, lifetime) as AsyncIterable<unknown>, options);
         this.#trackReadable(stream);
         lifetime?.readable(stream);
         return stream;
@@ -210,11 +232,15 @@ export class RemoteValues {
       }
       case 'signal': {
         const controller = new AbortController();
-        const flag = new Int32Array(value.state);
         const reason = this.decode(value.reason, lifetime);
-        if (Atomics.load(flag, 0)) controller.abort(reason);
         this.#signals.set(value.id, controller);
         const signal = controller.signal;
+        if ('aborted' in value) {
+          if (value.aborted) controller.abort(reason);
+          return signal;
+        }
+        const flag = new Int32Array(value.state);
+        if (Atomics.load(flag, 0)) controller.abort(reason);
         const originalThrow = signal.throwIfAborted.bind(signal);
         Object.defineProperty(signal, 'aborted', { get: () => Atomics.load(flag, 0) !== 0 });
         signal.throwIfAborted = () => {
@@ -254,7 +280,7 @@ export class RemoteValues {
     const mode =
       path.slice(-2).join('.') === 'streams.read'
         ? 'stream'
-        : isMainThread && ['assertWriteCurrent', 'readSessionId'].includes(path.at(-1) ?? '')
+        : this.host && ['assertWriteCurrent', 'readSessionId'].includes(path.at(-1) ?? '')
           ? 'sync'
           : 'async';
     return this.#encodeFunction(value, scopeId, receiver, mode);
@@ -279,20 +305,26 @@ export class RemoteValues {
 
   #encodeSignal(value: AbortSignal, scopeId: string, lifetime?: ResponseLifetime): RemoteValue {
     const id = randomUUID();
-    const state = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
-    const flag = new Int32Array(state);
+    const state = this.processTransport ? undefined : new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+    const flag = state === undefined ? undefined : new Int32Array(state);
     const abort = () => {
-      Atomics.store(flag, 0, 1);
+      if (flag) Atomics.store(flag, 0, 1);
       this.calls.abort(id, this.encode(value.reason, scopeId));
     };
-    if (value.aborted) Atomics.store(flag, 0, 1);
-    else value.addEventListener('abort', abort, { once: true });
+    if (value.aborted) {
+      if (flag) Atomics.store(flag, 0, 1);
+    } else value.addEventListener('abort', abort, { once: true });
     this.#scope(scopeId).cleanups.add(() => {
       value.removeEventListener('abort', abort);
-      Atomics.store(flag, 0, 1);
+      if (flag) Atomics.store(flag, 0, 1);
       this.calls.abort(id, this.encode(new DOMException('Execution call ended', 'AbortError'), 'retained'));
     });
-    return { kind: 'signal', id, state, reason: this.encode(value.reason, scopeId, [], undefined, lifetime) };
+    return {
+      kind: 'signal',
+      id,
+      ...(state === undefined ? { aborted: value.aborted } : { state }),
+      reason: this.encode(value.reason, scopeId, [], undefined, lifetime),
+    };
   }
 
   #decodeError(
@@ -338,7 +370,7 @@ export class RemoteValues {
             const stream = (await calls.call(value.id, args)) as AsyncIterable<unknown>;
             yield* stream;
           }
-        : value.mode === 'sync' && !isMainThread
+        : value.mode === 'sync' && !this.host
           ? (...args) => calls.callSync(value.id, args)
           : (...args) => calls.call(value.id, args, value.mode === 'teardown');
     this.#remoteFunctions.set(value.id, new WeakRef(fn));

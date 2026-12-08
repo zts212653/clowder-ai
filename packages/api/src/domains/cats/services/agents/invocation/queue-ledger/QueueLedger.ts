@@ -59,6 +59,8 @@ export interface QueueLedgerExecution {
 }
 
 export interface QueueLedgerDelivery {
+  /** An original owner send may prepare opening recall only on the accepting runtime. */
+  ownerOpeningGeneration?: string;
   /** Optional B observation, never execution/recovery authority. No quota/account payload is retained. */
   routingAdmission?: RoutingAdmissionProvenanceV1;
   /** Legacy upgrade input only. New Append writers keep these facts in History. */

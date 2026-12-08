@@ -9,12 +9,12 @@ import type { RecallCandidateView, RecallSourceReaders } from './recall-candidat
 import type { RecallCueCoordinate } from './recall-cue-view.js';
 
 /** Browser-owner metadata uses the existing owner reader, never the producing model's drill grant. */
-export function readOwnerProfileView(
+export async function readOwnerProfileView(
   cue: RecallCueCoordinate,
   ownerUserId: string,
   threadId: string,
   store: RecallSourceReaders['profileMemoryStore'],
-): RecallCandidateView | null {
+): Promise<RecallCandidateView | null> {
   if (cue.resolver_family !== 'profile' || !store) return null;
   let memoryId: string;
   if (cue.source_anchor === `profile:${CURRENT_CORPUS_PROFILE_URI}`) memoryId = 'corpus';
@@ -32,9 +32,9 @@ export function readOwnerProfileView(
       return unavailable('scope_revoked');
     }
   } else return null;
-  let entry: ReturnType<typeof store.get>;
+  let entry: Awaited<ReturnType<typeof store.get>>;
   try {
-    entry = store.get(ownerUserId, memoryId);
+    entry = await store.get(ownerUserId, memoryId);
   } catch {
     return { kind: 'profile', titleStatus: 'unavailable', href: null };
   }

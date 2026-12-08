@@ -1,5 +1,6 @@
 // F209 Phase A: passage-level vector CRUD for raw semantic / hybrid recall.
 
+import { upsertVectorProjection } from '@clowder-ai/plugin-memory-contract/vector-source';
 import type Database from 'better-sqlite3';
 import type { FileVectorQueryReader } from './file-vector-read-window.js';
 import { generationInvalidationCurrent, generationInvalidationState } from './vector-generation-invalidation.js';
@@ -13,13 +14,7 @@ export function passageVectorKey(docAnchor: string, passageId: string): string {
   return JSON.stringify([docAnchor, passageId]);
 }
 
-export function parsePassageVectorKey(key: string): { docAnchor: string; passageId: string } {
-  const parsed = JSON.parse(key) as unknown;
-  if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string' || typeof parsed[1] !== 'string') {
-    throw new Error(`Invalid passage vector key: ${key}`);
-  }
-  return { docAnchor: parsed[0], passageId: parsed[1] };
-}
+export { parsePassageVectorKey } from '@clowder-ai/plugin-memory-contract/vector-source';
 
 export class PassageVectorStore {
   constructor(
@@ -34,16 +29,7 @@ export class PassageVectorStore {
   readonly tables: VectorGenerationTables;
 
   upsert(passageKey: string, embedding: Float32Array): void {
-    // Native UPDATE retains the slot; delete+insert leaves sparse chunk holes.
-    this.db.transaction(() => {
-      const updated = this.db
-        .prepare(`UPDATE ${this.tables.passages} SET embedding = ? WHERE passage_key = ?`)
-        .run(embedding, passageKey);
-      if (!updated.changes)
-        this.db
-          .prepare(`INSERT INTO ${this.tables.passages} (passage_key, embedding) VALUES (?, ?)`)
-          .run(passageKey, embedding);
-    })();
+    upsertVectorProjection(this.db, this.tables, 'passages', passageKey, embedding);
   }
 
   delete(passageKey: string): void {

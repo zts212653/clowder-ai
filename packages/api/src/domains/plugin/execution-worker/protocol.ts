@@ -6,10 +6,17 @@ export type RemoteValue =
   | { kind: 'array'; items: readonly RemoteValue[] }
   | { kind: 'object'; entries: readonly (readonly [string, RemoteValue])[] }
   | { kind: 'function'; id: string; mode: 'async' | 'sync' | 'stream' | 'teardown' }
-  | { kind: 'iterator'; next: RemoteValue; end: RemoteValue }
+  | RemoteIterator
+  | { kind: 'process-readable'; iterator: RemoteIterator; objectMode: boolean; highWaterMark: number }
   | { kind: 'readable'; stream: ReadableStream; objectMode: boolean; highWaterMark: number }
-  | { kind: 'signal'; id: string; state: SharedArrayBuffer; reason: RemoteValue }
+  | ({ kind: 'signal'; id: string; reason: RemoteValue } & ({ state: SharedArrayBuffer } | { aborted: boolean }))
   | { kind: 'error' | 'return-error'; id: string; name: string; message: string; stack?: string; fields: RemoteValue };
+
+export interface RemoteIterator {
+  kind: 'iterator';
+  next: RemoteValue;
+  end: RemoteValue;
+}
 
 export interface RemoteCallContext {
   readonly rootId: string;

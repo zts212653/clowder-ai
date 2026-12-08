@@ -43,6 +43,7 @@ export type { ConventionGraphAdapter } from './coverage-search-expansion.js';
 export interface CoverageSearchOptions {
   onCoverageEvent?: (event: CoverageSearchEvent) => void;
   onCoverageStageEvent?: (event: CoverageSearchStageEvent) => void;
+  getDocumentProjectionDegradeReason?: () => string | undefined;
   latencyBudgetMs?: number;
   signal?: AbortSignal;
 }
@@ -90,6 +91,10 @@ export class CoverageSearchService {
           degraded.push({ source, reason: `coverage latency budget exceeded (${latencyBudgetMs}ms)` });
         }
       }
+      const documentProjectionDegradeReason = scopes.includes('docs')
+        ? this.options.getDocumentProjectionDegradeReason?.()
+        : undefined;
+      if (documentProjectionDegradeReason) degraded.push({ source: 'docs', reason: documentProjectionDegradeReason });
 
       const serializationStartedAt = performance.now();
       const result = this.assembleResult(

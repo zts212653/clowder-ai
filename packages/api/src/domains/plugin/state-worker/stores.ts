@@ -112,6 +112,15 @@ export class SqlitePluginInventoryStore implements PluginInventoryStore {
       const instances = authority ? [authority.instance] : [];
       const packages = new Map<string, PluginPackageRecord>();
       if (authority?.packageRecord) packages.set(authority.packageRecord.packageDigest, authority.packageRecord);
+      if (selection.includeRetainedPackages && selection.pluginId) {
+        const retained = await this.state.list<PluginPackageRecord>({
+          entity: 'package',
+          index: 'pluginId',
+          value: selection.pluginId,
+          phase: 'installed',
+        });
+        for (const record of retained) packages.set(record.packageDigest, record);
+      }
       for (const digest of selection.packageDigests ?? []) {
         if (packages.has(digest)) continue;
         const record = await this.read.packages.get(digest);

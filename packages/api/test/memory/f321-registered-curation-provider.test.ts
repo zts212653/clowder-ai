@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import '../helpers/setup-cat-registry.js';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import { AgentRegistry } from '../../src/domains/cats/services/agents/registry/AgentRegistry.js';
 import { SessionImplementationRegistry } from '../../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { InMemoryTurnExecutionStore } from '../../src/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { canSelectLunaCurator, resolveRuntimeCurationProvider } from '../../src/domains/memory/curation-provider.js';
 import { codexAdapter } from '../../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
@@ -119,6 +121,23 @@ test('the curator fails closed without a live binding and admitted read-only con
   }));
   assert.equal(canSelectLunaCurator(process.cwd(), id, agents), true);
   assert.throws(resolve, /curation_background_session_unavailable/u);
+  const readOpeningCapsule = async (owner: string) => {
+    assert.equal(owner, 'fixture-owner');
+    return null;
+  };
+  const curator = resolveRuntimeCurationProvider(
+    process.cwd(),
+    id,
+    agents,
+    {
+      ownerUserId: 'fixture-owner',
+      sourceThreadId: 'fixture-thread',
+      purpose: 'recall',
+      executions: new InMemoryTurnExecutionStore(),
+    },
+    readOpeningCapsule,
+  );
+  assert.equal(curator.readOpeningCapsule, readOpeningCapsule);
   stopOfficial();
   assert.equal(canSelectLunaCurator(process.cwd(), id, agents), false);
 });

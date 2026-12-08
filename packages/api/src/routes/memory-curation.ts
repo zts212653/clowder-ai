@@ -47,7 +47,8 @@ export const memoryCurationRoutes: FastifyPluginAsync<CurationRoutesOptions> = a
         return reply.code(400).send({ error: 'Unavailable curation member', code: 'CURATION_MEMBER_UNAVAILABLE' });
       }
       if (parsed.data.enabled) await ensureMemoryOperationsThread(opts.threadStore, opts.ownerUserId);
-      saveCurationPreference(opts.projectRoot, opts.db, parsed.data);
+      if (opts.savePreference) await opts.savePreference(parsed.data);
+      else saveCurationPreference(opts.projectRoot, opts.db, parsed.data);
       return preference();
     } catch {
       return reply.code(503).send({ error: 'Curation setting could not be saved' });

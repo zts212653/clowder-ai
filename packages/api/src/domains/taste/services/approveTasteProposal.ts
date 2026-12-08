@@ -1,6 +1,7 @@
 import type { TasteProposal } from '@cat-cafe/shared';
 import type { SessionMutex } from '../../cats/services/agents/invocation/SessionMutex.js';
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
+import { MemoryProviderCallError } from '../../plugin/host-surface/memory/memory-plugin-host.js';
 import type { ITasteProposalStore } from '../stores/ports/TasteProposalStore.js';
 import type { TasteDecisionAuthorityFence } from './RedisTasteDecisionAuthority.js';
 import { type TasteDecisionSnapshot, tasteContentSnapshot } from './taste-decision-snapshot.js';
@@ -31,6 +32,7 @@ export type ApproveTasteProposalResult =
         | 'claim_lost'
         | 'write_conflict'
         | 'write_failed'
+        | 'provider_unavailable'
         | 'decision_changed'
         | 'origin_not_eligible';
       error?: string;
@@ -111,7 +113,7 @@ async function approveInsideLock(
     }
   }
 
-  const checkpointed = await ensureWriteCheckpoint(proposalId, prepared.proposal, deps);
+  const checkpointed = await ensureWriteCheckpoint(proposalId, prepared.proposal, deps, prepared.recovered);
   if (!checkpointed.ok) return checkpointed.result;
 
   return finalizeApproval(proposalId, approvedBy, checkpointed.proposal, prepared.recovered, deps.store);
@@ -197,6 +199,7 @@ async function ensureWriteCheckpoint(
   proposalId: string,
   proposal: TasteProposal,
   deps: ApproveTasteProposalDeps,
+  recovered: boolean,
 ): Promise<CheckpointedApproval | StageExit> {
   const guard = await verifyApprovedPublicContent(proposalId, proposal, deps);
   if (guard) return guard;
@@ -215,6 +218,10 @@ async function ensureWriteCheckpoint(
   try {
     writerResult = await deps.writeVignette(proposal);
   } catch (err) {
+    if (err instanceof MemoryProviderCallError) {
+      if (!recovered && err.effect === 'not_started') await deps.store.rollbackClaim(proposalId);
+      return exitStage({ ok: false, reason: 'provider_unavailable', proposal });
+    }
     if (isIndeterminatePublicationError(err)) {
       return exitStage({ ok: false, reason: 'write_failed', error: errMessage(err), proposal });
     }

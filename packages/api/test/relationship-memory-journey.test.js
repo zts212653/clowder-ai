@@ -19,6 +19,7 @@ import { registerCallbackMessageReadRoutes } from '../dist/routes/callback-messa
 import { registerCallbackProposeProfileUpdateRoutes } from '../dist/routes/callback-propose-profile-update-routes.js';
 import { registerCallbackReadProfileRoutes } from '../dist/routes/callback-read-profile-routes.js';
 import { canonicalTestMessageInput } from './helpers/message-from-fixtures.js';
+import { testPrimerApprovalWriter } from './helpers/test-primer-approval-writer.js';
 
 test('F321 new agreement: propose → approve → fresh context → original dialogue → correct → forget → revoked scope', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'f321-relationship-journey-'));
@@ -32,14 +33,19 @@ test('F321 new agreement: propose → approve → fresh context → original dia
   const lifecycle = new ProfileMemoryLifecycleStore({ db, repository });
   const app = Fastify();
   registerCallbackAuthHook(app, registry);
+  const profileMemory = { get: async (owner, memoryId) => lifecycle.get(owner, memoryId) };
   registerCallbackProposeProfileUpdateRoutes(app, {
+    profileMemory,
     registry,
     proposalStore,
     messageStore,
     repository,
     socketManager: { emitToUser() {}, broadcastToRoom() {} },
   });
-  registerCallbackReadProfileRoutes(app, { repository });
+  registerCallbackReadProfileRoutes(app, {
+    repository,
+    profileMemory,
+  });
   registerCallbackMessageReadRoutes(app, { messageStore });
   const append = (content, catId = null) =>
     messageStore.append(
@@ -96,6 +102,7 @@ test('F321 new agreement: propose → approve → fresh context → original dia
       store: proposalStore,
       lock: new SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
     });
     assert.equal(approved.ok, true);
     // A fresh repository reconstructs from canonical durable files, not proposal-store memory.
@@ -138,6 +145,7 @@ test('F321 new agreement: propose → approve → fresh context → original dia
       store: proposalStore,
       lock: new SessionMutex(),
       repository,
+      approvePrimer: testPrimerApprovalWriter(repository),
     });
     assert.equal(corrected.ok, true);
     assert.notEqual(corrected.revision, approved.revision);

@@ -5,6 +5,7 @@ import type { MessageSearchService } from '../../MessageSearchService.js';
 import type { MatterMemoryService } from '../../matters/MatterMemoryService.js';
 import { matterReadEvidenceEntries } from '../../matters/matter-read-evidence.js';
 import { matchExplicitApprovedTasteTrigger } from '../ExplicitApprovedTasteTriggerCatalog.js';
+import type { ReadMatterDrill } from '../MemoryCueSourceReader.js';
 import type { ContextProjectCueSource } from '../sources/ContextProjectCueSource.js';
 import type { CanonicalTasteMemoryCueSource } from '../sources/TasteMemoryCueSource.js';
 import type { PreparationOwnerFamily, PreparationSourcePhase } from './preparation-source-observation.js';
@@ -31,7 +32,8 @@ export class OwnerPreparationSources implements WorkPreparationSources {
     private readonly deps: {
       project?: ContextProjectCueSource;
       messages?: MessageSearchService;
-      matters?: MatterMemoryService;
+      matters?: Pick<MatterMemoryService, 'discoverySource'>;
+      readMatterDrill?: ReadMatterDrill;
       taste: CanonicalTasteMemoryCueSource;
     },
   ) {}
@@ -177,20 +179,8 @@ export class OwnerPreparationSources implements WorkPreparationSources {
         expectedRevision: request.expectedRevision,
         window: request.window,
       });
-    if (request.family === 'matter' && prepared.matterReadDetails && this.deps.matters) {
-      const read = await this.deps.matters.readReceipt(
-        record.scope.ownerUserId,
-        record.consumerCatId as CatId,
-        prepared.matterReadDetails,
-        true,
-      );
-      return read.status === 'current'
-        ? { status: 'ok' as const, payload: read.page }
-        : {
-            status: 'not_available' as const,
-            invalidationReason: read.status === 'changed' ? ('source_corrected' as const) : ('scope_revoked' as const),
-          };
-    }
+    if (request.family === 'matter' && prepared.matterReadDetails && this.deps.readMatterDrill)
+      return this.deps.readMatterDrill(record.scope, record.consumerCatId, prepared.matterReadDetails);
     if (request.family === 'taste')
       return this.deps.taste.read({
         ownerUserId: record.scope.ownerUserId,
