@@ -455,7 +455,7 @@ export function resolveDisabledServerIds(
  * Returns [] if .mcp.json is missing or has no mcpServers key.
  */
 export function resolveUserProjectMcpServers(userProjectRoot: string, exclude: ReadonlySet<string>): AcpMcpServer[] {
-  const mcpJsonPath = join(userProjectRoot, '../../domains/cats/services/agents/providers/acp/.mcp.json');
+  const mcpJsonPath = join(userProjectRoot, '.mcp.json');
   const entries = readMcpJson(mcpJsonPath);
   const servers: AcpMcpServer[] = [];
 

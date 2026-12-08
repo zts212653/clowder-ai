@@ -172,7 +172,7 @@ export async function captureProviderMcpConfig(input: {
       ]);
       const roots = new Set([input.projectMcpRoot ?? input.workingDirectory, input.workingDirectory]);
       for (const userMcpRoot of roots) {
-        const userMcpPath = join(userMcpRoot, '../../domains/cats/services/agents/providers/.mcp.json');
+        const userMcpPath = join(userMcpRoot, '.mcp.json');
         if (existsSync(userMcpPath)) {
           const userMcp = JSON.parse(readInvocationMcpFile(userMcpPath)) as {
             mcpServers?: Record<string, unknown>;
