@@ -87,14 +87,19 @@ test(
       args: [script],
       cwd: home,
       preparedSpawn: { command: process.execPath, args: [script] },
-      async acquireCarrierLease() {
-        const release = await acquireProfileTurn(home, 'fixture', { trackWindowsCarrierJobs: true });
-        return Object.assign(release, { bindWindowsJob: release.bindWindowsCarrierJob });
-      },
       prepareProviderHost: async () => {
         const host = await prepareWindowsProviderHost({ dataDir: home });
+        const release = await acquireProfileTurn(home, 'fixture', { trackWindowsCarrierJobs: true });
         job = host.job;
-        return host;
+        release.bindWindowsCarrierJob(job);
+        return {
+          ...host,
+          async close() {
+            const verdict = await host.close();
+            if (verdict.verdict === 'absent') await release();
+            return verdict;
+          },
+        };
       },
     });
     try {
