@@ -23,10 +23,10 @@ import {
   createPluginIsolatedTextHost,
   type PluginIsolatedTextHost,
   type PluginIsolatedTextServices,
-} from './plugin-isolated-text.js';
+} from './neutral/isolated-text.js';
+import { createPluginWorkspaceTextHost, type PluginWorkspaceTextHost } from './neutral/workspace-text.js';
 import { createPluginMembersHost, type PluginMembersHost, type PluginMembersServices } from './plugin-members-host.js';
 import type { PluginUsageHost } from './plugin-usage-host.js';
-import { createPluginWorkspaceTextHost, type PluginWorkspaceTextHost } from './plugin-workspace-text.js';
 
 type StorageRead = { state: 'idle' | 'running' | 'error' } | { state: 'ready'; sources: ConversationStorageSources };
 

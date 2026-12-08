@@ -105,8 +105,8 @@ import {
   redisMemoryThreadKvBacking,
   transientMemoryThreadKvBacking,
 } from './host-surface/memory/memory-thread-kv.js';
+import type { PluginIsolatedTextServices } from './host-surface/neutral/isolated-text.js';
 import { pluginDataDirectoryParent } from './host-surface/plugin-data-directory.js';
-import type { PluginIsolatedTextServices } from './host-surface/plugin-isolated-text.js';
 import { PluginMediaReadService } from './host-surface/plugin-media-host.js';
 import type { PluginMembersServices } from './host-surface/plugin-members-host.js';
 import { createPluginNeutralHost } from './host-surface/plugin-neutral-host.js';

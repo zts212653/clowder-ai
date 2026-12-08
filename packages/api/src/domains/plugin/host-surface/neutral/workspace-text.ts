@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
-import { resolveWorkspaceContentRoot } from '../../workspace/workspace-content-source-factory.js';
-import { currentPluginOwnerRequestContext } from '../carrier/plugin-owner-request-context.js';
+import { WorkspaceContentSourceService } from '../../../workspace/workspace-content-source.js';
+import { resolveWorkspaceContentRoot } from '../../../workspace/workspace-content-source-factory.js';
+import { currentPluginOwnerRequestContext } from '../../carrier/plugin-owner-request-context.js';
 
 const textLimit = 16_384;
 const requestSchema = z.strictObject({

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { IsolatedTextTurn } from '../../cats/services/types.js';
+import type { IsolatedTextTurn } from '../../../cats/services/types.js';
 
 const requestSchema = z.strictObject({
   catId: z.string().trim().min(1).max(120),

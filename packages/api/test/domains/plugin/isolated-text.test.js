@@ -14,8 +14,8 @@ import {
 import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { agentAdapterDeclaration } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { createIsolatedAgentAdapterLauncher } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-isolated-text.js';
+import { createPluginWorkspaceTextHost } from '../../../dist/domains/plugin/host-surface/neutral/workspace-text.js';
 import { createPluginNeutralHost } from '../../../dist/domains/plugin/host-surface/plugin-neutral-host.js';
-import { createPluginWorkspaceTextHost } from '../../../dist/domains/plugin/host-surface/plugin-workspace-text.js';
 import { readWindowsJobOwnerRecords } from '../../../dist/utils/windows-job-owner.js';
 
 const operations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'];
