@@ -3,15 +3,15 @@
     {
       "packageName": "@clowder-ai/agent-agy",
       "pluginId": "official.agent-agy",
-      "version": "0.2.0-alpha.12",
-      "filename": "clowder-ai-agent-agy-0.2.0-alpha.12.tgz",
-      "sha256": "25ef7fd97d017ae3e3ae0e08c59ed50b283cf7c73c6258f33e875ab9ddeb0c24",
-      "sri": "sha512-xh5LErtDw+8J4k2cCZMp01k/OMqL0EKZgOvEBKgOs1zVq9PI0b2VKapjg9gsN5G+EfDokdQ9Z95Vq7JZv/F/qw==",
-      "contentSri": "sha512-Sr0BeHLSXM+YLibyrceHawCUch9G49GRRDnRHw+nckeEoMtF6+CMW7+7mR+rE5dvYWIv6KBXdaI199aeOGfKfw==",
-      "size": 99242,
+      "version": "0.2.0-alpha.13",
+      "filename": "clowder-ai-agent-agy-0.2.0-alpha.13.tgz",
+      "sha256": "098614570badd4cbb8ee2506df2c532aef363ad0940f6e6c9b20f4af2f081ba2",
+      "sri": "sha512-OX1vxIbfEMkgNK9aTdi5pI7tc3155uTUUjrHQwsW4a8xPiIz1aVmNfGE3eZN+aWbkmZuN2kbEha0wttXrzC8tg==",
+      "contentSri": "sha512-UffWNvzuSZCxKvTjEOHRjepR/kp2uxf3HQqBl0fs4W89OXX1h4yENeUrJKQPVqmT1bcvyljnupngscCa7hh8Zw==",
+      "size": 99493,
       "manifest": {
         "pluginId": "official.agent-agy",
-        "version": "0.2.0-alpha.12",
+        "version": "0.2.0-alpha.13",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Antigravity",
         "icon": {
@@ -541,15 +541,15 @@
     {
       "packageName": "@clowder-ai/agent-claude-code",
       "pluginId": "official.agent-claude-code",
-      "version": "0.2.0-alpha.10",
-      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.10.tgz",
-      "sha256": "e29dac92a3382f072cc26b77e1904d68cfb842b70fea0f257eaa26aa3ec8b4e4",
-      "sri": "sha512-t7MnUV3XMydDgzafqAGU24jRXg4ukM4RFbcw8mZgUkcDnyrUntY23qIG4AJYs5ZEu1+pGP++9o3BiqU2VA+vLw==",
-      "contentSri": "sha512-YGd9tXn7/plWs+Oe8ZyGUh3zuFiDzX/YYc5ikRitxWkJjPft+FHsCIRVBXiH7x9C++FwYCcchE25weFOgwQKqQ==",
-      "size": 789892,
+      "version": "0.2.0-alpha.11",
+      "filename": "clowder-ai-agent-claude-code-0.2.0-alpha.11.tgz",
+      "sha256": "4d1cdf10ca853b5b2d3813c96d23b8b2d4e06e8f9354e24c1c64572a8027d793",
+      "sri": "sha512-sWz6bQAc8FpS34dlF1THfzD9JpugE8dt7miCVwAcLvGYGnb1JS5vncdJBo1SfWWBzspSr/9VpFwWXOW6kVd/Xw==",
+      "contentSri": "sha512-O5iLHLQR996nTqWp9czKmAySX//u3cAkttLGW+dCsWFljWDcVu3WhRKQ1/lAZQ96IbuqMuLhp2upC9NHrY4XHA==",
+      "size": 789887,
       "manifest": {
         "pluginId": "official.agent-claude-code",
-        "version": "0.2.0-alpha.10",
+        "version": "0.2.0-alpha.11",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Claude Code",
         "icon": {
@@ -1141,15 +1141,15 @@
     {
       "packageName": "@clowder-ai/agent-codex",
       "pluginId": "official.agent-codex",
-      "version": "0.2.0-alpha.13",
-      "filename": "clowder-ai-agent-codex-0.2.0-alpha.13.tgz",
-      "sha256": "f630b23044f1fd2b7a37ddcce21c308c4aab6c532b192a463511b8179ef145ad",
-      "sri": "sha512-5uHBmajczJ6GAQSDUQuqCZHZoRAeKh7V0G3uAB7CO5YHrqo81VohJuubKgaxWxKpmSNdkRXvpU2VGPyJqQLzcw==",
-      "contentSri": "sha512-JqsbaK9Cvdo6xHVKT3hmMD2sYOFKx73/hNziImullnittOGNdgBxMywXPql2MF9NmvPG1Vmb8godjGY6AWuktQ==",
-      "size": 124870,
+      "version": "0.2.0-alpha.14",
+      "filename": "clowder-ai-agent-codex-0.2.0-alpha.14.tgz",
+      "sha256": "ee070e585e0a40d90b3aec66c1d91ab746e4d40056fd5934d2a7aa3dd1a7cdc9",
+      "sri": "sha512-f0bBI6I8T3Meh5guSkKEMJIwXXNtZqt44UcIyzqyZw8lNWugqgEXnmoH1uDVqJp8DUb8W5bp1KsSSaAQnVUbwA==",
+      "contentSri": "sha512-seGDxEXXb8a1Wefha1EBVxLy/Odjx8/G8BQ3GAT/SPVmMeY1SMYbvWhA6xwQcraMer8pnJhqVCsOiViy3faVyQ==",
+      "size": 124902,
       "manifest": {
         "pluginId": "official.agent-codex",
-        "version": "0.2.0-alpha.13",
+        "version": "0.2.0-alpha.14",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Codex",
         "icon": {
@@ -1505,6 +1505,38 @@
                 "args": ["--version"],
                 "cwd": "privateHome",
                 "transport": "stdio"
+              },
+              {
+                "id": "codex-app-server-history-list",
+                "action": "listLocalSessions",
+                "carrier": "app_server",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "accountHistoryControl": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
+              },
+              {
+                "id": "codex-app-server-history-inspect",
+                "action": "inspectLocalSession",
+                "carrier": "app_server",
+                "executable": {
+                  "source": "packageNode",
+                  "command": "src/app-server/launch-helper.mjs",
+                  "nativeInput": {
+                    "command": "codex",
+                    "accountHistoryControl": true
+                  }
+                },
+                "args": [],
+                "cwd": "workspace",
+                "transport": "stdio"
               }
             ],
             "carriers": ["app_server"],
@@ -1578,15 +1610,15 @@
     {
       "packageName": "@clowder-ai/agent-dsh",
       "pluginId": "official.agent-dsh",
-      "version": "0.2.0-alpha.10",
-      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.10.tgz",
-      "sha256": "ba971620e91a65842f8742e49dc5898ebc4ccbfc099c8fbba2f0e8e0589e4365",
-      "sri": "sha512-bCjMF2XLTmHUGUc5rmEAqSnwzkvICxS0p9jrXbv9GhKfqm2DqjogkHpuYOtufXp3yWQKEOuz6HoPRJV1+duLOA==",
-      "contentSri": "sha512-+6RUvoDhOWh1b7Dxsdl05GTBGqf/91bVAygF6DOnGNYskB4kxBPoRMRErDHAUbC6iiNDA34nWBQzszJQ8mhE+Q==",
-      "size": 83093,
+      "version": "0.2.0-alpha.11",
+      "filename": "clowder-ai-agent-dsh-0.2.0-alpha.11.tgz",
+      "sha256": "7e59e35ce97f2762a7617ad993310e1313db95bfd97b7384c4f932f06b94984e",
+      "sri": "sha512-sJZvo1NC+5bduufH0b6qTn4F53uI9dUo54Lv2ovCMITjpGZYTxDt2p4xScAopAXju/XOBDmWaa0cY+niof+KfA==",
+      "contentSri": "sha512-6j0VNvtAl5dZC+VEO1uxpavWKZisqoQ9e3F5EP1EICuhs9CoFkTaLKafrr0+HAx/nacNEjZerQ7Fo1GA0x/Img==",
+      "size": 83084,
       "manifest": {
         "pluginId": "official.agent-dsh",
-        "version": "0.2.0-alpha.10",
+        "version": "0.2.0-alpha.11",
         "contractVersion": "0.4.0-candidate.2",
         "name": "DeepSeek Harness",
         "icon": {
@@ -1844,15 +1876,15 @@
     {
       "packageName": "@clowder-ai/agent-kimi",
       "pluginId": "official.agent-kimi",
-      "version": "0.2.0-alpha.10",
-      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.10.tgz",
-      "sha256": "a0fe39bb42b9a44dad35d06520b7ff123f62ccfcf469f6affd5f46e697725dab",
-      "sri": "sha512-keMPLxTW5EQKIiO1S7IPUnfOUiAIZDmXp/gfUZb1mkUTVMroMEvuo6oC1LTHuWY9JpQ5/4TTcGxZbfhrjUeJEw==",
-      "contentSri": "sha512-d6E6zr5ifHsLH9NgoiBpMTI1nq9SgekzTcnW/zK+Ehh+tj1Cs9E4BSHHWV2K1zSRanTGts/Z6DRVpim6kw1Mnw==",
-      "size": 219707,
+      "version": "0.2.0-alpha.11",
+      "filename": "clowder-ai-agent-kimi-0.2.0-alpha.11.tgz",
+      "sha256": "2d5a1b26c30b12ecef8cf441ee5649555908464ce840f2beb8e79bb13c8090f2",
+      "sri": "sha512-vK2+JZoYXZyTbHVG0uwgYNTeRhm+m/fXo4m1p3DdJhBeYvZU9y/0RkbcIaM1E+enI8EVpRZUKMF8T3jFRo5/ng==",
+      "contentSri": "sha512-QvV4Vvw4uH3hvZJSrmRmcIFjSwVsEtnhyE46r74xjed9CzAsWHkum1c4yhc1Holo93VYpfs7ez0i0AeBvkm1DA==",
+      "size": 219701,
       "manifest": {
         "pluginId": "official.agent-kimi",
-        "version": "0.2.0-alpha.10",
+        "version": "0.2.0-alpha.11",
         "contractVersion": "0.4.0-candidate.2",
         "name": "Kimi Code",
         "icon": {
@@ -2405,15 +2437,15 @@
     {
       "packageName": "@clowder-ai/agent-opencode",
       "pluginId": "official.agent-opencode",
-      "version": "0.2.0-alpha.11",
-      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.11.tgz",
-      "sha256": "4c55b46b6aeb87e6209baa66f9900bbae818c9ed3a76490f9d58ca0d0f7831e0",
-      "sri": "sha512-5c9NRqjAmakbaON9J6HLBCqaJedPPA+RFavSwoLMbyXMiNMJC1dwKrnHaNx1kFjChw5Ydmg2TbqHj3wgIIYaXQ==",
-      "contentSri": "sha512-bbJThMkGI0/yiXsc7rrACuVVrq1KtEPScivzHkkcLmdddIBD7gRPpIF/l8MK7somguXnvxLJQArwcrLAsrnMlg==",
-      "size": 21853,
+      "version": "0.2.0-alpha.12",
+      "filename": "clowder-ai-agent-opencode-0.2.0-alpha.12.tgz",
+      "sha256": "abc4475a81a84f18ef8b1bf09215319c7ecf252ab0e5139a6129f440f6cd8ebb",
+      "sri": "sha512-6mtWCXrJCS0pdrJdXE8be8MntbM6rKY8ef9/xoAroqdwThB9G6Ghb/Mo2eUGj3Pr+XZ1Tht9Fx0zSNVex9ZCNA==",
+      "contentSri": "sha512-JwoJT3HiAYKV4J+fFgl6Sflsur2G70Z2N2C7wOv6xM/4e+3+Dy8ztV0DKUF3G6zdJs3pds4M9tjl77Gu/mvajA==",
+      "size": 21848,
       "manifest": {
         "pluginId": "official.agent-opencode",
-        "version": "0.2.0-alpha.11",
+        "version": "0.2.0-alpha.12",
         "contractVersion": "0.4.0-candidate.2",
         "name": "OpenCode",
         "description": {
@@ -2886,15 +2918,15 @@
     {
       "packageName": "@clowder-ai/agent-a2a",
       "pluginId": "official.agent-a2a",
-      "version": "0.2.0-alpha.5",
-      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.5.tgz",
-      "sha256": "475d4f752bff4148599f176b12a20dd04f07de8baf536c8261ed41ac52fbe19c",
-      "sri": "sha512-AYVabOEa+apKirJ4r4PccIVlg6C6tJrBop16H7Zv971rdBA/NSUFdk3m3mE05JjTdzqjKzFhSLmobXnTm1CMHA==",
-      "contentSri": "sha512-WcgGuvVqXCKwy/+VYUDMsnDAB/+C9U8nQip8uHfTP3vXj68vweThKP93Oe7zHaQBa6hwBV50uTXFxhQVuxkQgw==",
-      "size": 4012,
+      "version": "0.2.0-alpha.6",
+      "filename": "clowder-ai-agent-a2a-0.2.0-alpha.6.tgz",
+      "sha256": "d315e4d429fa7b8bde3f594fbb5068ee5c8e82138299a32f91f6aa839c20c32e",
+      "sri": "sha512-M197Pyu3qQvqzrL93xHfEJdeaqEB72O5/tsIylxYUZHtWAIwQ3ZmwkBarqbwqbqP+6PeMwF6iobj1xRz6mafHA==",
+      "contentSri": "sha512-3airfe9aNQWINU8oWASzevXoWfQ7mfn68UkWLojrIqO/GMfoKghXvXkj+aTUaBgzbg3z3xGrcIUNw0ki3TbF9w==",
+      "size": 4003,
       "manifest": {
         "pluginId": "official.agent-a2a",
-        "version": "0.2.0-alpha.5",
+        "version": "0.2.0-alpha.6",
         "contractVersion": "0.4.0-candidate.2",
         "name": "HTTP A2A",
         "description": {
