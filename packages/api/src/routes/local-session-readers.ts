@@ -1,6 +1,9 @@
 import { stat } from 'node:fs/promises';
 import type { CatConfig } from '@cat-cafe/shared';
 import type { AgentAdapterControlProcess } from '@clowder-ai/agent-contract';
+import { validateRuntimeProviderBinding } from '../config/account-resolver.js';
+import { usesNativeToolConfiguration } from '../config/cat-account-binding.js';
+import { resolveCatRuntimeAccount } from '../config/cat-runtime-account.js';
 import { finalizeCodexAccountEnvironment } from '../config/codex-account-environment.js';
 import { readCodexAccountIdentity, sameCodexIdentity } from '../config/codex-account-identity.js';
 import {
@@ -12,8 +15,10 @@ import {
 import { codexManagedLaunchArgs } from '../config/codex-managed-launch.js';
 import { resolveCodexSharedStateRoots } from '../config/codex-shared-state.js';
 import { captureExecutionEnvironment } from '../domains/cats/services/agents/invocation/execution-environment.js';
-import type { LocalSessionReadInput } from '../domains/cats/services/types.js';
+import type { LocalSessionReadInput, ProviderNativeControlScope } from '../domains/cats/services/types.js';
 import { openDeclaredAgentConnection } from '../domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
+import { pathsEqual } from '../utils/project-path.js';
 
 /** Open the caller's already-admitted member account and working directory. */
 export async function withScopedCodexControlProcess<Result>(
@@ -124,4 +129,51 @@ export async function withScopedCodexControlProcess<Result>(
     signal.removeEventListener('abort', abort);
     await child.terminate();
   }
+}
+
+/** Project the selected account; native mutation requires the managed roots captured by the source session. */
+export function withSelectedCodexControlAccount<Result>(
+  config: CatConfig,
+  input: { cwd: string; invocationId: string; timeoutMs: number; scope?: ProviderNativeControlScope },
+  declared: Parameters<typeof openDeclaredAgentConnection>[0] | undefined,
+  signal: AbortSignal,
+  run: (control: AgentAdapterControlProcess) => Promise<Result>,
+  publishReview?: AgentAdapterControlProcess['publishReview'],
+) {
+  const { cwd, scope } = input;
+  const account = resolveCatRuntimeAccount(resolveActiveProjectRoot(), config.id, 'openai', config);
+  if (
+    account
+      ? validateRuntimeProviderBinding('openai', account, config.defaultModel)
+      : !usesNativeToolConfiguration(config)
+  )
+    throw new Error('Native control account is unavailable');
+  if (scope) {
+    const boundary = scope.source.hostExecutionBoundary;
+    if (
+      !boundary?.accountStateRoot ||
+      !boundary.accountOwnerRoot ||
+      account?.authType !== 'oauth' ||
+      !account.codex ||
+      account.id !== boundary.accountRef
+    )
+      throw new Error('Native control has no matching managed account');
+    const launch = resolveCodexAccountLaunch(account, {
+      cwd,
+      env: { ...process.env, ...captureExecutionEnvironment(config, account) },
+    });
+    if (
+      !pathsEqual(launch.stateRoot, boundary.accountStateRoot) ||
+      !pathsEqual(launch.accountOwnerRoot, boundary.accountOwnerRoot)
+    )
+      throw new Error('Native control account roots changed');
+  }
+  return withScopedCodexControlProcess(
+    config,
+    { ...input, ...(account && { account }) },
+    declared,
+    signal,
+    run,
+    publishReview,
+  );
 }

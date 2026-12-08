@@ -26,10 +26,7 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
-import {
-  codexV2F322RoleRef,
-  isCodexAppServerHistoryImport,
-} from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
+import { codexV2F322RoleRef, isCodexAppServerHistoryImport } from './routes/legacy-native-history-import.js';
 import type { InspectHistorySnapshot } from './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
 import {
   agyAdapterRef,
@@ -7876,7 +7873,7 @@ async function initializeApi(
     }
     if (legacyGateway) {
       const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
-        import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'),
+        import('./routes/legacy-native-history-import.js'),
         import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js'),
       ]);
       const inspectSnapshot = inspectHistorySnapshot(catId);
@@ -7965,9 +7962,7 @@ async function initializeApi(
         (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
           (codexLegacyLocator && Object.hasOwn(metadata, codexLegacyLocator)))
       ) {
-        const { prepareCodexV2F322Import } = await import(
-          './domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
-        );
+        const { prepareCodexV2F322Import } = await import('./routes/legacy-native-history-import.js');
         return prepareCodexV2F322Import(
           binding,
           metadata,

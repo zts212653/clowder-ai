@@ -25,6 +25,7 @@ import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
 } from '../../../../../config/native-accounts/codex-ordinary-launch.js';
+import { withSelectedCodexControlAccount } from '../../../../../routes/local-session-readers.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import {
   codexAccountProxyEnvironment,
@@ -63,10 +64,11 @@ import {
   retainedAgentInvocation,
 } from '../../agent-adapter/agent-opening-process.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
+import { createProcessNativeControls } from '../../agent-adapter/declared-native-controls.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter, codexV2OAuthRoleRef, hasCodexAppServerBinding } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
+import { grantCodexLocalSessions } from './agent-adapter-codex-v2-import.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
 
@@ -821,7 +823,22 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
       startTurnDeadlineAtWorker: true as const,
-      nativeControlFor: (catId: string) => codexNativeControlsFor(catId, invokeModule, declared),
+      nativeControlFor: (catId: string) =>
+        'clientId' in declaration && declaration.sessionIdPattern
+          ? createProcessNativeControls({
+              catId,
+              implementationKeys: [
+                `plugin:${admission.instance.pluginId}/${declaration.id}`,
+                ...(declaration.legacyRefs ?? []),
+              ],
+              carrier: 'app_server',
+              clientId: declaration.clientId,
+              pattern: declaration.sessionIdPattern,
+              invoke: invokeModule,
+              withAccountProcess: (role, input, signal, run, publishReview) =>
+                withSelectedCodexControlAccount(role, input, declared, signal, run, publishReview),
+            })
+          : undefined,
       acceptsNativeImages: true as const,
       captureInvocationOptionsFor: (catId: string) =>
         captureOrdinaryCodexOptions(catId, {

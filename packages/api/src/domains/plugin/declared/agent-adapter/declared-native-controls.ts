@@ -1,24 +1,56 @@
 import { realpath } from 'node:fs/promises';
-import { catRegistry } from '@cat-cafe/shared';
+import { isAbsolute } from 'node:path';
+import { type CatConfig, catRegistry } from '@cat-cafe/shared';
 import {
+  type AgentAdapterControlProcess,
   type AgentAdapterLaunchPlan,
+  type AgentAdapterNativeRuntime,
   type AgentAdapterSessionIdPattern,
   agentAdapterCompactionSchema,
+  agentAdapterReviewSnapshot,
   matchesAgentAdapterSessionId,
 } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import {
+  createWindowsProviderHostScope,
+  withWindowsProviderHostScope,
+} from '../../../../utils/windows-provider-host.js';
 import { compileL0ViaSubprocess } from '../../../cats/services/agents/providers/l0-compiler.js';
 import { captureInvocationL0Input } from '../../../cats/services/agents/providers/l0-input-capture.js';
 import { ExecutionAdmissionConflict } from '../../../cats/services/agents/registry/AgentServiceUnavailableError.js';
 import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
-import type { ProviderNativeControlScope, ProviderNativeThreadFork } from '../../../cats/services/types.js';
+import type {
+  AgentService,
+  ProviderNativeControlScope,
+  ProviderNativeThreadFork,
+} from '../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 
 const forkResult = z.strictObject({
   sourceRuntimeSessionId: z.string(),
   forkedRuntimeSessionId: z.string(),
 });
+
+async function assertNativeControlWorkspace(cwd: string, paths: readonly string[]) {
+  const physical = await Promise.all(paths.map((path) => realpath(path)));
+  if (!physical.every((directory) => pathsEqual(directory, cwd)))
+    throw new ExecutionAdmissionConflict('Native control workspace is outside its admitted scope');
+}
+
+async function withNativeControlJob<Result>(
+  options: Parameters<typeof createWindowsProviderHostScope>[0],
+  operation: () => Promise<Result>,
+) {
+  const job = await createWindowsProviderHostScope(options);
+  let retired = false;
+  const result = await withWindowsProviderHostScope(job, operation).finally(async () => {
+    retired = await job.close();
+    if (retired) job.clearEvidence();
+  });
+  if (!retired) throw new Error('Native control job is still retiring');
+  return result;
+}
 
 export function createDeclaredNativeControls(input: {
   catId: string;
@@ -58,13 +90,11 @@ export function createDeclaredNativeControls(input: {
       (action === 'fork' && !target?.workingDirectory)
     )
       throw new ExecutionAdmissionConflict('Native control session is unavailable');
-    const physical = await Promise.all(
-      [cwd, boundary.workspaceRoot, ...(target?.workingDirectory ? [target.workingDirectory] : [])].map((path) =>
-        realpath(path),
-      ),
-    );
-    if (!physical.every((directory) => pathsEqual(directory, cwd)))
-      throw new ExecutionAdmissionConflict('Native control workspace is outside its admitted scope');
+    await assertNativeControlWorkspace(cwd, [
+      cwd,
+      boundary.workspaceRoot,
+      ...(target?.workingDirectory ? [target.workingDirectory] : []),
+    ]);
     return {
       action,
       cwd,
@@ -148,5 +178,194 @@ export function createDeclaredNativeControls(input: {
         return observed;
       },
     }),
+  };
+}
+
+type ControlMethods = Required<
+  Pick<
+    AgentService,
+    | 'requestNativeStatus'
+    | 'requestNativeCompaction'
+    | 'requestNativeFork'
+    | 'requestNativeReview'
+    | 'requestNativeGoal'
+    | 'requestNativeCapabilitySource'
+  >
+>;
+type AccountControl = Parameters<ControlMethods['requestNativeStatus']>[0];
+type ControlResults = {
+  status: Awaited<ReturnType<ControlMethods['requestNativeStatus']>>;
+  compact: Awaited<ReturnType<ControlMethods['requestNativeCompaction']>>;
+  fork: Awaited<ReturnType<ControlMethods['requestNativeFork']>>;
+  review: Awaited<ReturnType<ControlMethods['requestNativeReview']>>;
+  goal: Awaited<ReturnType<ControlMethods['requestNativeGoal']>>;
+  capabilitySource: Awaited<ReturnType<ControlMethods['requestNativeCapabilitySource']>>;
+};
+
+/** Publish one signed Worker operation over an account-scoped, invocation-owned connection. */
+export function createProcessNativeControls({
+  catId,
+  implementationKeys,
+  carrier,
+  clientId,
+  pattern,
+  invoke,
+  withAccountProcess,
+}: {
+  catId: string;
+  implementationKeys: readonly string[];
+  carrier: CatConfig['carrier'];
+  clientId: CatConfig['clientId'];
+  pattern: AgentAdapterSessionIdPattern;
+  invoke: (
+    action: keyof ControlResults,
+    params: Record<string, unknown>,
+    signal: AbortSignal,
+    native: AgentAdapterNativeRuntime,
+  ) => Promise<unknown>;
+  withAccountProcess: <Result>(
+    member: CatConfig,
+    input: AccountControl & { cwd: string },
+    signal: AbortSignal,
+    run: (control: AgentAdapterControlProcess) => Promise<Result>,
+    publishReview?: AgentAdapterControlProcess['publishReview'],
+  ) => Promise<Result>;
+}): HostSessionImplementation['nativeControl'] {
+  if (catRegistry.tryGet(catId)?.config.carrier !== carrier) return;
+  async function dispatch<Action extends keyof ControlResults>(
+    action: Action,
+    input: AccountControl,
+    request?: unknown,
+    publishReview?: Parameters<ControlMethods['requestNativeReview']>[0]['onUpdate'],
+    target?: Parameters<ControlMethods['requestNativeFork']>[0]['scope'],
+  ): Promise<ControlResults[Action]> {
+    const { sessionId, scope, invocationId, timeoutMs } = input;
+    const role = catRegistry.tryGet(catId)?.config;
+    const status = action === 'status';
+    const cwd = status ? input.cwd : scope?.source.workingDirectory;
+    const boundary = scope?.source.hostExecutionBoundary;
+    if (
+      !role ||
+      role.carrier !== carrier ||
+      role.clientId !== clientId ||
+      !cwd ||
+      !isAbsolute(cwd) ||
+      !matchesAgentAdapterSessionId(pattern, sessionId)
+    )
+      throw new ExecutionAdmissionConflict('Native control session is unavailable');
+    const boundId = scope?.source.nativeSessionBinding?.cliSessionId;
+    const targetCwd = target?.target.workingDirectory;
+    if (
+      (boundId && boundId !== sessionId) ||
+      (!status && !boundary) ||
+      (action === 'fork' && !targetCwd) ||
+      (input.cwd !== undefined && !pathsEqual(input.cwd, cwd))
+    )
+      throw new ExecutionAdmissionConflict('Native control session is unavailable');
+    if (
+      boundary &&
+      (role.clientId !== boundary.clientId ||
+        ![carrier, 'undeclared'].includes(boundary.carrier) ||
+        !implementationKeys.includes(boundary.implementationKey) ||
+        !pathsEqual(boundary.workspaceRoot, cwd))
+    )
+      throw new ExecutionAdmissionConflict('Native control session is unavailable');
+    await assertNativeControlWorkspace(cwd, [
+      cwd,
+      ...(boundary ? [boundary.workspaceRoot] : []),
+      ...(targetCwd ? [targetCwd] : []),
+    ]);
+
+    const finished = new AbortController();
+    const lifetime = AbortSignal.any([finished.signal, AbortSignal.timeout(timeoutMs)]);
+    let owner: Promise<unknown> | undefined;
+    try {
+      const result = await invoke(
+        action,
+        { sessionId, ...((status || action === 'capabilitySource') && { cwd }), ...(request && { request }) },
+        lifetime,
+        {
+          async withControlProcess(requested, run) {
+            if (owner) throw new Error('authoritative_native_control_already_dispatched');
+            const signal = AbortSignal.any([requested, lifetime]);
+            signal.throwIfAborted();
+            const connect = () =>
+              withAccountProcess(
+                role,
+                { ...input, cwd, ...(status && { scope: undefined }) },
+                signal,
+                run,
+                publishReview &&
+                  (async (update) => {
+                    signal.throwIfAborted();
+                    await publishReview(agentAdapterReviewSnapshot.parse(update));
+                  }),
+              );
+            const connection =
+              scope && process.platform === 'win32'
+                ? withNativeControlJob(
+                    {
+                      execution: {
+                        executionId: invocationId,
+                        invocationId,
+                        catId,
+                        userId: scope.userId,
+                        threadId: scope.source.threadId,
+                      },
+                    },
+                    connect,
+                  )
+                : connect();
+            owner = connection;
+            return connection;
+          },
+        },
+      );
+      if (!owner) throw new Error('authoritative_native_control_not_dispatched');
+      await owner;
+      lifetime.throwIfAborted();
+      return result as ControlResults[Action];
+    } finally {
+      finished.abort();
+      await owner?.catch(() => undefined);
+    }
+  }
+  return {
+    requestNativeStatus: (input) => dispatch('status', input),
+    async requestNativeCompaction(input) {
+      const event = agentAdapterCompactionSchema.parse(await dispatch('compact', input));
+      if (event.runtimeSessionId !== input.sessionId)
+        throw new ExecutionAdmissionConflict('Native compaction is outside its admitted session');
+      await input.onObserved?.(event);
+      return event;
+    },
+    async requestNativeFork(input) {
+      const fork = await dispatch('fork', input, undefined, undefined, input.scope);
+      if (
+        fork.sourceRuntimeSessionId !== input.sessionId ||
+        fork.forkedRuntimeSessionId === input.sessionId ||
+        !matchesAgentAdapterSessionId(pattern, fork.forkedRuntimeSessionId)
+      )
+        throw new ExecutionAdmissionConflict('Native fork is outside its admitted session');
+      return fork;
+    },
+    requestNativeGoal: (input) => dispatch('goal', input, input.request),
+    requestNativeReview: async (input) =>
+      agentAdapterReviewSnapshot.parse(await dispatch('review', input, input.request, input.onUpdate)),
+    async requestNativeCapabilitySource(input) {
+      if (input.sessionId) {
+        const result = await dispatch('capabilitySource', { ...input, sessionId: input.sessionId }).catch(
+          () => undefined,
+        );
+        if (result) return result;
+      }
+      return {
+        availability: 'unavailable',
+        providerVersion: 'unknown',
+        observedAt: new Date().toISOString(),
+        artifacts: [],
+        issues: ['Scoped skills inventory is unavailable'],
+      };
+    },
   };
 }

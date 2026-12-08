@@ -23,16 +23,16 @@ import { SessionChainStore } from '../../../src/domains/cats/services/stores/por
 import { openAgentNativeProfile } from '../../../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
-  codexV2F322RoleRef,
-  prepareCodexV2F322Import,
-  resolveCodexV2F322Gateway,
-} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
-import {
   codexV2InspectedLegacyRollout,
   type InspectHistorySnapshot,
   inspectCodexV2LegacyLocalSession,
   prepareCodexV2CustomImport,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
+import {
+  codexV2F322RoleRef,
+  prepareCodexV2F322Import,
+  resolveCodexV2F322Gateway,
+} from '../../../src/routes/legacy-native-history-import.js';
 import { bundledAgentRegistry } from '../../helpers/bundled-agent-registry.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
 import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';

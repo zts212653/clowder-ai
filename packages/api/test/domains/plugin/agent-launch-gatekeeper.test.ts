@@ -19,8 +19,11 @@ import {
   readAgentAssetPaths,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
-import { createDeclaredNativeControls } from '../../../dist/domains/plugin/declared/agent-adapter/declared-native-controls.js';
 import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/declared-discovery-process.js';
+import {
+  createDeclaredNativeControls,
+  createProcessNativeControls,
+} from '../../../dist/domains/plugin/declared/agent-adapter/declared-native-controls.js';
 import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
@@ -123,6 +126,74 @@ test('declared native controls bind an exact workspace, source and target', asyn
   await assert.rejects(controls?.requestNativeCompaction?.({ ...input, scope }), /outside its admitted session/);
   observed = owned;
   assert.deepEqual(await controls?.requestNativeCompaction?.({ ...input, scope }), owned);
+
+  let authorized = 0;
+  const processControls = createProcessNativeControls({
+    catId: role.id,
+    implementationKeys: [implementationKey],
+    carrier: role.carrier,
+    clientId: role.clientId,
+    pattern: '^[a-z]+$',
+    async invoke(action, parameters, signal, native) {
+      const open = native.withControlProcess;
+      assert.ok(open);
+      assert.equal(parameters.sessionId, sessionId);
+      const run = async () =>
+        action === 'fork'
+          ? {
+              sourceRuntimeSessionId: sessionId,
+              forkedRuntimeSessionId: 'forked',
+              source: 'codex_app_server',
+              observedAt: 1,
+            }
+          : { runtimeSessionId: sessionId };
+      const response = open(signal, run);
+      await assert.rejects(open(signal, run), /already_dispatched/);
+      return response;
+    },
+    async withAccountProcess(_member, request, signal, run) {
+      authorized++;
+      assert.equal(request.cwd, workspace);
+      signal.throwIfAborted();
+      return run({
+        process: {
+          stdout: (async function* () {})(),
+          stderr: (async function* () {})(),
+          async write() {},
+          async endInput() {},
+          async terminate() {},
+          exit: (async function* () {})(),
+        },
+        account: { mode: 'auto', cwd: workspace, stateDirectory: workspace },
+      });
+    },
+  });
+  assert.ok(processControls?.requestNativeFork && processControls.requestNativeStatus);
+  await assert.rejects(
+    processControls.requestNativeFork({
+      ...input,
+      scope: { ...scope, target: { ...target, workingDirectory: other } },
+    }),
+    /outside its admitted scope/,
+  );
+  await assert.rejects(
+    processControls.requestNativeFork({
+      ...input,
+      scope: {
+        ...scope,
+        source: { ...scope.source, hostExecutionBoundary: { ...boundary, implementationKey: 'foreign' } },
+        target,
+      },
+    }),
+    /session is unavailable/,
+  );
+  assert.equal(authorized, 0);
+  assert.equal(
+    (await processControls.requestNativeFork({ ...input, scope: { ...scope, target } })).forkedRuntimeSessionId,
+    'forked',
+  );
+  assert.equal((await processControls.requestNativeStatus({ ...input, cwd: workspace })).runtimeSessionId, sessionId);
+  assert.equal(authorized, 2);
 });
 
 test('the process projection accepts a declared selector, not Worker launch authority', async () => {
