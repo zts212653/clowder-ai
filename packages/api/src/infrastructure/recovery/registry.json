@@ -594,15 +594,6 @@
       "sites": ["packages/api/src/infrastructure/recovery/recovery-loop.ts#startRecoveryLoop.timer"]
     },
     {
-      "id": "exempt:domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "owner": "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts",
-      "state": "exempt",
-      "reason": "Drains liveness warnings for one current --version child; finally joins that child and clears the timer/probe. No historical work discovery or replay.",
-      "sites": [
-        "packages/api/src/domains/cats/services/agents/providers/agy-native/run/agy-native-version-probe.ts#readAgyVersion.timer"
-      ]
-    },
-    {
       "id": "exempt:infrastructure/telemetry/cpu/event-loop-tripwire-worker.ts",
       "owner": "packages/api/src/infrastructure/telemetry/cpu/event-loop-tripwire-worker.ts",
       "state": "exempt",

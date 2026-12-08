@@ -5,7 +5,6 @@ import { type CatConfig, catRegistry, createCatId, type NativeSessionBinding } f
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveAgyFileAccountOwner } from '../../../../config/agy-quota-identity.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { encodeAgyStreamJsonUserMessage } from '../../../cats/services/agents/providers/agy-native/agy-native-input.js';
 import { hostAgyNativeAgentName } from '../../../cats/services/agents/providers/agy-native/launch/agy-session-compatibility.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { SessionFailure } from '../../../cats/services/agents/session-contract/types.js';
@@ -212,24 +211,8 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
     async run(input, signal) {
       const active = AbortSignal.any([signal, activation, state.lifetime.signal]);
       active.throwIfAborted();
-      const expected = [
-        '--agent',
-        agentName,
-        '--input-format',
-        'stream-json',
-        '--output-format',
-        'stream-json',
-        '--print=',
-        ...(scope.model ? ['--model', scope.model] : []),
-        ...(scope.nativeSessionId ? ['--conversation', scope.nativeSessionId] : []),
-      ];
-      if (
-        consumed ||
-        input.hostSessionId !== scope.sessionId ||
-        input.stdin !== `${encodeAgyStreamJsonUserMessage(prompt)}\n` ||
-        input.args.length !== expected.length ||
-        input.args.some((value, index) => value !== expected[index])
-      )
+      // The launch and first input are derived entirely from the frozen Host turn.
+      if (consumed || input.hostSessionId !== scope.sessionId)
         throw new Error('AGY process request is outside the Host grant');
       consumed = true;
       const cwd = await realpath(scope.cwd);

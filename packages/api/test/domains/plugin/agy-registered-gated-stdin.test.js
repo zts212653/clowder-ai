@@ -57,7 +57,10 @@ async function setupFixture(t, mode) {
             return {
               agentName, effectiveModel: model, permissionMode: 'request-review',
               preparedRequest: { message: { body: prompt } },
-              cliOptions: { cwd: workspace, stdinInput: JSON.stringify({ message: { content: [{ text: prompt }] } }) + '\\n' },
+              cliOptions: {
+                cwd: workspace, args: ['--agent', agentName],
+                stdinInput: JSON.stringify({ message: { content: [{ text: prompt }] } }) + '\\n',
+              },
               binding: {
                 v: 1, carrier: 'agy_stream_json', l0Hash: 'a'.repeat(64),
                 workspaceRoot: workspace, profileHome: workspace, model, agentName, permissionMode: 'request-review',
@@ -73,6 +76,7 @@ async function setupFixture(t, mode) {
             return async function* (input) {
               const state = getState();
               const launch = await approve(input);
+              state.spawnArgs = launch.args;
               state.events.push('spawn');
               const write = (payload) => { state.events.push('write'); state.writes.push(payload); };
               if (launch.stdinInput !== undefined) write(launch.stdinInput);
@@ -160,24 +164,14 @@ async function useFixture(t, mode) {
   assert.ok(runtime?.run);
   const requestInput = {
     hostSessionId: sessionId,
-    args: [
-      '--agent',
-      `cat-cafe-host-${catId}`,
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--print=',
-      '--model',
-      model,
-    ],
-    stdin: `${JSON.stringify({ event: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] } })}\n`,
+    args: ['--substituted-arguments'],
+    stdin: 'substituted prompt',
   };
   const stream = await runtime.run(requestInput, activation.signal);
   return { state, stream };
 }
 
-test('the registered AGY CLI records the generation and writes once only after verified native init', async (t) => {
+test('the registered AGY CLI uses frozen Host input after verified native init', async (t) => {
   const { state, stream } = await useFixture(t, 'correct-init');
   const records = await Array.fromAsync(stream);
   assert.equal(records.at(-1).code, 0);
@@ -185,7 +179,10 @@ test('the registered AGY CLI records the generation and writes once only after v
     state.events.filter((event) => !event.startsWith('bound:')),
     ['spawn', 'init', 'generation', 'write'],
   );
-  assert.equal(state.writes.length, 1);
+  assert.deepEqual(state.spawnArgs, ['--agent', 'cat-cafe-host-agy-gated-stdin']);
+  assert.deepEqual(state.writes.map((line) => JSON.parse(line)), [
+    { message: { content: [{ text: 'frozen prompt' }] } },
+  ]);
 });
 
 test('exit before init never records or writes an AGY request', async (t) => {

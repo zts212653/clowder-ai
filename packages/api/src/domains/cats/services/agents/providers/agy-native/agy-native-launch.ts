@@ -13,7 +13,6 @@ import { buildCliNotFoundDiagnostic } from '../../../../../../utils/cli-diagnost
 import { formatCliNotFoundError, resolveCliCommand } from '../../../../../../utils/cli-resolve.js';
 import type { CliSpawnOptions } from '../../../../../../utils/cli-types.js';
 import { findMonorepoRoot } from '../../../../../../utils/monorepo-root.js';
-import type { LivenessWarningEvent } from '../../../../../../utils/ProcessLivenessProbe.js';
 import { getDefaultUploadDir } from '../../../../../../utils/upload-paths.js';
 import type { AgentServiceOptions, PreparedProviderRequestV1 } from '../../../types.js';
 import { preflightAgyProfile, resolveAgyProfile, resolveAgySpawnCwd } from '../agy-profile-manager.js';
@@ -43,7 +42,6 @@ import {
 } from './launch/agy-session-compatibility.js';
 import { acquireAgyNativeProfileTurnAsync } from './profile-turn/async.js';
 import { type AgyNativeApprovalBridge, startAgyNativeApprovalBridge } from './run/agy-native-approval-bridge.js';
-import { type AgyCapacityScope, resolveAgyCapacityScope } from './run/agy-native-capacity-store.js';
 
 export interface AgyNativeLaunchInput {
   readonly catId: CatId;
@@ -55,7 +53,6 @@ export interface AgyNativeLaunchInput {
   readonly command?: string;
   readonly options?: AgentServiceOptions;
   readonly controlOperation?: 'compact';
-  readonly onVersionWarning?: (warning: LivenessWarningEvent) => void;
 }
 
 export interface AgyNativeLaunchPlan {
@@ -64,7 +61,6 @@ export interface AgyNativeLaunchPlan {
   readonly agentName?: string;
   readonly effectiveModel: string;
   readonly supplementalUploadDir?: string;
-  readonly capacityScope?: AgyCapacityScope;
   readonly volatileL0Context: string;
   readonly permissionMode: AgyNativePermissionMode;
   readonly agentTools: readonly string[];
@@ -475,17 +471,6 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       ...(options?.livenessProbe ? { livenessProbe: options.livenessProbe } : {}),
     };
     disposeCredentials = await materializeAgyLaunchMcp(configHome, input, options?.callbackEnv);
-    // Runtime discovery must not occupy a profile/account's short CLI-init critical section.
-    const capacityScope = await resolveAgyCapacityScope({
-      command,
-      profileHome: home,
-      credentialHome: account?.credentialHome,
-      model: effectiveModel,
-      signal: options?.signal,
-      invocationId: options?.invocationId,
-      livenessProbe: options?.livenessProbe,
-      onVersionWarning: input.onVersionWarning,
-    });
     releaseStartup = await waitForAgyNativeProfileTurn(home, ownerInvocationId, options?.signal, {
       runHome: configHome,
     });
@@ -501,7 +486,6 @@ export async function prepareAgyNativeLaunch(input: AgyNativeLaunchInput): Promi
       ...(useDefaultAgent ? {} : { agentName: agent.agentName }),
       effectiveModel,
       supplementalUploadDir: canonicalUploadDir,
-      capacityScope,
       volatileL0Context: '',
       permissionMode: policy.permissionMode,
       agentTools: [
