@@ -28,6 +28,10 @@ import { catsRoutes } from '../../dist/routes/cats.js';
 import { prepareDshDesktopSetup, readDshDesktopSetup } from '../../dist/routes/dsh-desktop-setup.js';
 import { readWindowsJobNamesLinkedTo } from '../../dist/utils/windows-job-execution-links.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../dist/utils/windows-job-owner.js';
+import {
+  createWindowsProviderHostScope,
+  withWindowsProviderHostScope,
+} from '../../dist/utils/windows-provider-host.js';
 
 const archive = process.env.CLOWDER_DSH_CANDIDATE_ARCHIVE;
 const desktop = process.env.CLOWDER_DSH_TEST_DESKTOP_ROOT;
@@ -107,10 +111,13 @@ test(
       const turn = requests.length;
       const invocationId = ['first', 'resumed', 'cancelled', 'after-cancel'][turn - 1];
       const names = await readWindowsJobNamesLinkedTo(invocationId, stateDirectory);
-      const record = (await readWindowsJobOwnerRecords(stateDirectory)).records.find(({ jobName }) =>
+      const linked = (await readWindowsJobOwnerRecords(stateDirectory)).records.filter(({ jobName }) =>
         names?.includes(jobName),
       );
-      nativeJobs.push(record && { record, evidence: await queryWindowsJobStopEvidence(record) });
+      const outcomes = await Promise.all(
+        linked.map(async (record) => ({ record, evidence: await queryWindowsJobStopEvidence(record) })),
+      );
+      nativeJobs.push(outcomes.find(({ evidence }) => evidence.verdict === 'present' && evidence.activeProcesses >= 2));
       const chunk = { id: 'fixture-' + turn, object: 'chat.completion.chunk', created: 1, model: body.model };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       const output = turn === 3 ? 'DSH_CANCEL_PREFIX' : 'DSH_DEFAULT_REPLY_' + turn;
@@ -294,6 +301,7 @@ test(
       () => assert.fail('Saved DSH member must not start the legacy ACP implementation'),
     );
     t.after(() => member.releaseAll('fixture_cleanup'));
+    const preparedInputs = [];
     const options = {
       hostSessionId: 'isolated-dsh-member',
       workingDirectory: workspace,
@@ -301,16 +309,27 @@ test(
       registeredAcpLaunch: binding.registeredAcpLaunch,
       executionPreferences: binding.executionPreferences,
       signal: t.signal,
+      async beforeProviderLaunch(input) {
+        assert.ok(input.nativeInstructions.some(({ body }) => body.includes('clowder-l0:')));
+        assert.equal(preparedInputs.length, requests.length);
+        preparedInputs.push(input.message.body);
+      },
     };
-    const invoke = (prompt, invocationId, extra = {}) =>
-      Array.fromAsync(
-        member.invoke(prompt, {
-          ...options,
-          invocationId,
-          auditContext: { invocationId, catId, userId: owner, threadId: 'dsh-fixture-thread' },
-          ...extra,
-        }),
-      );
+    const invoke = async (prompt, invocationId, extra = {}) => {
+      const auditContext = { invocationId, catId, userId: owner, threadId: 'dsh-fixture-thread' };
+      const scope = await createWindowsProviderHostScope({
+        execution: { executionId: invocationId, ...auditContext },
+        dataDir: stateDirectory,
+      });
+      try {
+        return await withWindowsProviderHostScope(scope, () =>
+          Array.fromAsync(member.invoke(prompt, { ...options, invocationId, auditContext, ...extra })),
+        );
+      } finally {
+        assert.equal(await scope.close(), true);
+        scope.clearEvidence();
+      }
+    };
     const assertJobPresent = async (index, invocationId) => {
       const observed = nativeJobs[index];
       assert.ok(observed, 'DSH execution has a linked kernel Job');
@@ -346,6 +365,7 @@ test(
     });
     const nativeId = assertTurn(first, 'DSH_DEFAULT_REPLY_1');
     assert.ok(nativeId);
+    assert.deepEqual(preparedInputs, ['DSH_DEFAULT_FIRST']);
     const firstJob = await assertJobPresent(0, 'first');
     await t.test('Release the first turn before resuming', async () => {
       await member.releaseAll('first_reopen');
@@ -377,11 +397,14 @@ test(
     assert.equal(registry.has(ref), true);
     await readBack();
 
-    const unsupported = await invoke('Must not send this attachment', 'attachment', {
+    const malformed = await invoke('Must not send this attachment', 'attachment', {
       sessionId: nativeId,
       contentBlocks: [{ type: 'image', data: 'aW1hZ2U=', mediaType: 'image/png' }],
     });
-    assert.match(unsupported.find(({ type }) => type === 'error')?.error ?? '', /未声明图片输入能力，图片未发送/);
+    const attachmentError = turnPlan.executable.nativeInput.messageImages
+      ? /图片附件路径或格式无效/
+      : /未声明图片输入能力，图片未发送/;
+    assert.match(malformed.find(({ type }) => type === 'error')?.error ?? '', attachmentError);
     assert.equal(requests.length, 2);
 
     const missing = await invoke('Must not create a replacement', 'missing', { sessionId: randomUUID() });

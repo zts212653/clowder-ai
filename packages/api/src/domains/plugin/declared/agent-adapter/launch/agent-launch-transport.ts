@@ -1181,10 +1181,26 @@ export function createAgentLaunchTransport({
         if (active.size === 0) processes.delete(sessionId);
       },
     });
+    const configuresSavedAcp =
+      context.action === 'startTurn' &&
+      savedAcp &&
+      scopedPlans.some(
+        ({ frozenStdin }) =>
+          frozenStdin?.controlMethods?.includes('readConfiguration') &&
+          frozenStdin.controlMethods.includes('setConfiguration'),
+      );
     try {
       return await invoke(
         action,
-        params,
+        configuresSavedAcp
+          ? {
+              ...params,
+              preferences: {
+                model: context.nativePreferences?.executionPreferences?.model,
+                effort: context.nativeSettings?.nativeReasoningEffort,
+              },
+            }
+          : params,
         signal,
         {
           ...coordinates,
