@@ -10,6 +10,10 @@ const sourceRoots = ['packages/api/src', 'packages/shared/src', 'packages/web/sr
 const sourceFile = /\.[cm]?[jt]sx?$/;
 const exception = /^\s*\/\/ host-agent-id-exception: #[1-9]\d* expires (\d{4}-\d{2}-\d{2})\s*$/;
 
+export function isProductionSource(path) {
+  return sourceFile.test(path) && !/(?:^|\/)__(?:tests|fixtures)__\/|\.(?:test|spec)\.[^.]+$/.test(path);
+}
+
 export function agentNames({ packages }) {
   const plugins = new Set();
   const clients = new Set();
@@ -122,7 +126,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for (const file of new Set(
     git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...sourceRoots).split('\0'),
   )) {
-    if (!sourceFile.test(file)) continue;
+    if (!isProductionSource(file)) continue;
     let contents;
     try {
       contents = readFileSync(join(root, file), 'utf8');

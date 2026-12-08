@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentNames, findAgentNames, newAgentNames } from './check-no-plugin-id-in-host.mjs';
+import { agentNames, findAgentNames, isProductionSource, newAgentNames } from './check-no-plugin-id-in-host.mjs';
 
 const path = 'packages/api/src/routes/session.ts';
 const names = agentNames({
@@ -14,6 +14,12 @@ const names = agentNames({
   ],
 });
 const scan = (contents) => findAgentNames(path, contents, names, '2026-12-08');
+
+test('scans production source and leaves test fixtures free to name adapters', () => {
+  assert.equal(isProductionSource('packages/web/src/pdl/member-actions.ts'), true);
+  assert.equal(isProductionSource('packages/web/src/pdl/__tests__/member-actions.ts'), false);
+  assert.equal(isProductionSource('packages/web/src/pdl/member-actions.spec.ts'), false);
+});
 
 test('detects manifest IDs and migration aliases in code, along with client-specific branches', () => {
   const source = [
