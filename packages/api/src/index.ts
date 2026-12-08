@@ -5375,7 +5375,9 @@ async function initializeApi(
     deploymentId: sharedMcpDeploymentId(`http://127.0.0.1:${PORT}`),
     browser: sharedBrowser,
   });
-  const { prepareHostInitialPlugins } = await import('./domains/plugin/manager/initial-plugin-installation.js');
+  const { isBundledArchivePromotion, prepareHostInitialPlugins } = await import(
+    './domains/plugin/manager/initial-plugin-installation.js'
+  );
   // Discovery/downloads are optional startup work. Like desktop window
   // recovery, they must wait for listening rather than hold HTTP readiness.
   let releaseHostListening = () => {};
@@ -5525,7 +5527,15 @@ async function initializeApi(
   registerDotImageRoutes(app, migratedDotImages);
   await app.register(pluginExternalRequestRoutes, { external: pluginRuntime.externalAccess });
   // Package runtimes resume only after migration and compatibility readers are composed.
-  const externalPluginRecovery = await pluginRuntime.recoverAfterRestart({ desktopWindowsAfter: hostListening });
+  const bundledUpgradeTargets = new Map(
+    OFFICIAL_BUNDLED_DEFAULTS.filter(({ pluginId }) => OFFICIAL_BUNDLED_LOCAL_ARCHIVE_MIGRATIONS.has(pluginId)).map(
+      (entry) => [entry.pluginId, entry],
+    ),
+  );
+  const externalPluginRecovery = await pluginRuntime.recoverAfterRestart({
+    desktopWindowsAfter: hostListening,
+    skipResume: (installed) => isBundledArchivePromotion(bundledUpgradeTargets.get(installed.pluginId), installed),
+  });
   app.log.info(
     `[api] K-2 plugin runtime recovered ` +
       `(sessions=${externalPluginRecovery.brokerSessions}, instances=${externalPluginRecovery.inventoryInstances}, ` +

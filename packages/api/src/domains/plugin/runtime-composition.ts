@@ -87,7 +87,7 @@ import { createMessagingBrokerHandlers } from './host-broker/messaging-handler.j
 import { HostInventoryControlPlane } from './host-inventory/control-plane.js';
 import type { PackageAdmissionContractRuntime } from './host-inventory/manifest-verifier.js';
 import { PLUGIN_HOST_ENTRIES, pluginHostRoot } from './host-inventory/plugin-host-layout.js';
-import type { PluginInstanceRecord, PluginInventorySnapshot } from './host-inventory/types.js';
+import type { PluginInventorySnapshot, PluginPackageRecord } from './host-inventory/types.js';
 import { createMemoryEmbeddingHost } from './host-surface/memory/memory-embedding-host.js';
 import {
   isAdmittedMemoryPackage,
@@ -298,6 +298,7 @@ export interface DormantPluginRuntimeRecoveryOptions {
    * Enabled desktop windows resume only once this gate opens; every other plugin
    * resumes at once. */
   readonly desktopWindowsAfter?: PromiseLike<unknown>;
+  readonly skipResume?: (packageRecord: PluginPackageRecord) => boolean;
 }
 
 export interface DormantPluginRuntimeComposition {
@@ -907,7 +908,7 @@ export function createDormantPluginRuntimeComposition(
     packages,
     mcpConfigIO,
     ...(options.contract === undefined ? {} : { contract: options.contract }),
-    async recoverAfterRestart({ desktopWindowsAfter } = {}) {
+    async recoverAfterRestart({ desktopWindowsAfter, skipResume } = {}) {
       await Promise.all([inventoryStore.initialize(), brokerStore.initialize()]);
       await recoverAgentClientMetadata({
         inventory: inventoryStore,
@@ -916,15 +917,14 @@ export function createDormantPluginRuntimeComposition(
       });
       const inventorySnapshot = await inventoryStore.snapshot({ currentOnly: true });
       const brokerSessions = await supervisor.recoverAfterRestart();
-      const isDesktopWindow = (instance: PluginInstanceRecord) => {
-        const record = inventorySnapshot.packages.find((pkg) => pkg.packageDigest === instance.packageDigest);
-        return record?.manifest != null && desktopWindowContribution(record.manifest) !== undefined;
-      };
-      const inventoryRecovery = await lifecycle.recoverAfterRestart(
-        desktopWindowsAfter === undefined
-          ? {}
-          : { resumeGate: (instance) => (isDesktopWindow(instance) ? desktopWindowsAfter : undefined) },
-      );
+      const inventoryRecovery = await lifecycle.recoverAfterRestart({
+        resumeGate(instance) {
+          const record = inventorySnapshot.packages.find((pkg) => pkg.packageDigest === instance.packageDigest);
+          if (record && skipResume?.(record)) return false;
+          if (desktopWindowsAfter && record?.manifest && desktopWindowContribution(record.manifest))
+            return desktopWindowsAfter;
+        },
+      });
       await mediaPending.recover();
       return {
         brokerSessions,

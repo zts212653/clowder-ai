@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { AGENT_ACCESS_PLUGIN_ID } from '@clowder-ai/agent-contract';
 import { PLUGIN_HOST_ENTRIES } from '../host-inventory/plugin-host-layout.js';
 import type { PluginInventoryStore } from '../host-inventory/ports.js';
-import type { PluginInventorySnapshot } from '../host-inventory/types.js';
+import type { PluginInventorySnapshot, PluginPackageRecord } from '../host-inventory/types.js';
 import { MEMORY_PACKAGE_NAME, MEMORY_PLUGIN_ID } from '../host-surface/memory/memory-plugin-host.js';
 import type { OfficialPluginCatalogEntry } from '../official-catalog.js';
 import type { OfficialPluginPackageInstaller } from '../official-package-installer.js';
@@ -306,6 +306,19 @@ async function activateInstalled(options: InitialPluginInstallationOptions, plan
     }
   }
 }
+export function isBundledArchivePromotion(
+  entry: OfficialPluginCatalogEntry | undefined,
+  installed: PluginPackageRecord | undefined,
+) {
+  if (entry?.distribution !== 'bundled' || entry.pluginId !== installed?.pluginId) return false;
+  const source = installed.provenance;
+  return (
+    source?.packageName === entry.packageName &&
+    (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === entry.catalogId)) &&
+    (compareOfficialPluginVersions(entry.version, installed.version) ?? 0) > 0
+  );
+}
+
 async function prepareWithBundledDefaults(
   options: InitialPluginInstallationOptions,
   entries: readonly OfficialPluginCatalogEntry[],
@@ -322,13 +335,7 @@ async function prepareWithBundledDefaults(
       const inventory = await options.inventory.snapshot({ pluginId: entry.pluginId, currentOnly: true });
       const current = inventory.instances.find((instance) => instance.lifecycleState === 'installed');
       const installed = inventory.packages.find((record) => record.packageDigest === current?.packageDigest);
-      const source = installed?.provenance;
-      if (
-        installed &&
-        source?.packageName === entry.packageName &&
-        (source.kind === 'local-archive' || (source.kind === 'catalog' && source.catalogId === entry.catalogId)) &&
-        (compareOfficialPluginVersions(entry.version, installed.version) ?? 0) > 0
-      ) {
+      if (isBundledArchivePromotion(entry, installed)) {
         options.signal?.throwIfAborted();
         await options.replaceBundledLocalArchive(entry, inventory).catch((error: unknown) => {
           options.signal?.throwIfAborted();

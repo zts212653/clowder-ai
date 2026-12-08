@@ -141,7 +141,7 @@ jobs:
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import tsx --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
           test/issue1371-codex-direct-wiring.test.js
-          test/plugin-agent-codex-app-server-transport.test.js
+          test/domains/plugin/plugin-agent-codex-app-server-transport.test.js
           test/plugin-agent-codex-executable-version.test.js
           test/official-codex-cli-image.test.js
           test/codex-v2-ordinary-mcp-boundary.test.ts

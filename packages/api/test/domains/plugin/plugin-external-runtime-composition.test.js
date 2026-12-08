@@ -5,22 +5,22 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
+import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import {
   createDormantPluginRuntimeComposition,
   EXTERNAL_PLUGIN_PRE_ACTIVE_TIMEOUT_MS,
   resolvePluginRuntimePersistencePaths,
-} from '../dist/domains/plugin/index.js';
-import { callbacksRoutes } from '../dist/routes/callbacks.js';
-import { assertHostListenLifecycle } from './helpers/plugin-host-listen-contract.js';
+} from '../../../dist/domains/plugin/index.js';
+import { callbacksRoutes } from '../../../dist/routes/callbacks.js';
+import { assertHostListenLifecycle } from '../../helpers/plugin-host-listen-contract.js';
 import {
   completeExternalHandshake,
   EXTERNAL_PACKAGE_DIGEST,
   externalCandidate,
   externalManifest,
   FakePluginProcessAdapter,
-} from './plugin-external-runtime-helpers.js';
+} from '../../plugin-external-runtime-helpers.js';
 
 async function composition(projectRoot, processes = new FakePluginProcessAdapter(), packages) {
   return {
@@ -221,9 +221,9 @@ test('production handshake policy covers verified external source readiness with
 });
 
 test('production composition constructs and recovers K-2D but exposes no startup activation', async () => {
-  const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../../src/index.ts', import.meta.url), 'utf8');
   const catalogSource = readFileSync(
-    new URL('../src/domains/plugin/manager/host-official-catalog.ts', import.meta.url),
+    new URL('../../../src/domains/plugin/manager/host-official-catalog.ts', import.meta.url),
     'utf8',
   );
 
@@ -250,11 +250,13 @@ test('production composition constructs and recovers K-2D but exposes no startup
   assert.ok(runtimeBinding, 'production must bind the dormant plugin runtime composition');
   const runtimeName = runtimeBinding[1];
   const recoveryCall = source.match(
-    new RegExp(
-      `await ${runtimeName}\\.recoverAfterRestart\\(\\{\\s*desktopWindowsAfter:\\s*([A-Za-z_$][\\w$]*)\\s*\\}\\)`,
-    ),
+    new RegExp(`await ${runtimeName}\\.recoverAfterRestart\\(\\{\\s*desktopWindowsAfter:\\s*([A-Za-z_$][\\w$]*)\\s*,`),
   );
   assert.ok(recoveryCall, 'restart recovery must hold desktop windows behind the Host listening gate');
+  assert.match(
+    source,
+    /skipResume: \(installed\) => isBundledArchivePromotion\(bundledUpgradeTargets\.get\(installed\.pluginId\), installed\)/,
+  );
   const recoveryIndex = recoveryCall.index;
   const gate = source.match(
     new RegExp(
@@ -283,7 +285,7 @@ test('production composition constructs and recovers K-2D but exposes no startup
   assert.match(catalogSource, /loadMachinePluginCatalog\(OFFICIAL_PLUGIN_CATALOG_URL\)/);
   assert.doesNotMatch(source, /weixinMpHandlers/);
   assert.doesNotMatch(source, /limbAdapterRegistry/);
-  const callbackRoutes = readFileSync(new URL('../src/routes/callbacks.ts', import.meta.url), 'utf8');
+  const callbackRoutes = readFileSync(new URL('../../../src/routes/callbacks.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(callbackRoutes, /registerCallback(?:WeCom|Lark)ActionRoutes/);
   assert.doesNotMatch(source, /repositoryPluginManagerCompatibility|resolveRepositoryReplacementPluginIds/);
   assert.doesNotMatch(source, /ensureOfficialPluginSignalRoutes|OfficialPluginHistoryImportService/);

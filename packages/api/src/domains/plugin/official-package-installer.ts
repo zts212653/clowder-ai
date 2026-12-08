@@ -389,8 +389,7 @@ export class OfficialPluginPackageInstaller {
       const rejection = await readPackageCapabilityRejection(located.manifest, located.rootDir);
       if (rejection) throw new OfficialPluginInstallError('UNSUPPORTED_TRANSPORT', rejection);
       if (
-        replacing &&
-        entry.distribution === 'registry' &&
+        (entry.distribution === 'bundled' || replacing) &&
         BUNDLED_AGENT_DEFINITIONS.some(
           ({ catalogId, manifest, producer }) =>
             catalogId === entry.catalogId &&

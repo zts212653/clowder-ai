@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { codexV2OAuthBindings } from '../dist/config/native-accounts/codex-app-server-history-owner.js';
-import { createCodexAppServerTransport } from '../dist/config/native-accounts/codex-app-server-session.js';
-import { planCodexV2OAuthSettings } from '../dist/config/native-accounts/codex-managed-app-server-scope.js';
-import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
-import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
+import { codexV2OAuthBindings } from '../../../dist/config/native-accounts/codex-app-server-history-owner.js';
+import { createCodexAppServerTransport } from '../../../dist/config/native-accounts/codex-app-server-session.js';
+import { planCodexV2OAuthSettings } from '../../../dist/config/native-accounts/codex-managed-app-server-scope.js';
+import { signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
+import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
+import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';
 
 const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
 const { instance, packageRecord } = admission;

@@ -30,10 +30,9 @@ export interface ExternalPluginRestartRecovery {
 }
 
 export interface ExternalPluginRestartRecoveryOptions {
-  /** Holds an instance's resume until the returned gate settles; undefined resumes it
-   * at once. A held instance takes no runtime authority while waiting, and a gate that
-   * never opens or fails leaves its enabled intent for the next boot. */
-  readonly resumeGate?: (instance: PluginInstanceRecord) => PromiseLike<unknown> | undefined;
+  /** A promise defers recovery, false leaves activation to package maintenance,
+   * and undefined resumes the installed instance immediately. */
+  readonly resumeGate?: (instance: PluginInstanceRecord) => PromiseLike<unknown> | false | undefined;
 }
 
 async function currentInstance(
@@ -304,20 +303,23 @@ export class ExternalPluginLifecycleService {
       }
       return { recoveredInstances, resumable };
     });
+    let resumeRequested = 0;
     for (const instance of recovery.resumable) {
+      const gate = options.resumeGate?.(instance);
+      if (gate === false) continue;
+      resumeRequested += 1;
       const resume = () => {
         if (this.restartRecoveryStopped) return;
         const pending = this.resumeAfterRestart(instance.pluginInstanceId).catch(() => undefined);
         this.pendingRestartResumes.add(pending);
         void pending.then(() => this.pendingRestartResumes.delete(pending));
       };
-      const gate = options.resumeGate?.(instance);
       if (gate === undefined) void resume();
       else void Promise.resolve(gate).then(resume, () => undefined);
     }
     return {
       recoveredInstances: recovery.recoveredInstances,
-      resumeRequested: recovery.resumable.length,
+      resumeRequested,
     };
   }
 
