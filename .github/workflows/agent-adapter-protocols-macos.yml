@@ -49,6 +49,7 @@ jobs:
           test/acp/agy-acp-client.test.js
           test/acp/agy-acp-integration.test.js
           test/agent-adapter-agy-native-grant.test.ts
+          test/agy-account-startup.test.ts
           test/opencode-default-workspace.test.js
           test/agent-adapter-agy-saved-acp.test.ts
           test/agy-saved-role-instructions.test.js

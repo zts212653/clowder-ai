@@ -354,10 +354,10 @@ function segHtml(nodes) { return nodes.map(function (n) {
   return n.outerHTML;
 }).join(''); }
 /* 按标记注释把一层的孩子切成几段：{ key, mark, nodes }，nodes 不含标记本身 */
-function groupsOf(el) {
+function groupsOf(el, prefix = PK, span) {
   const out = []; let cur = null;
-  for (let n = el.firstChild; n; n = n.nextSibling) {
-    if (n.nodeType === 8 && n.data.indexOf(PK) === 0) { cur = { key: n.data.slice(PK.length), mark: n, nodes: [] }; out.push(cur); continue; }
+  for (let n = span ? span.start.nextSibling : el.firstChild; n && (!span || n !== span.end); n = n.nextSibling) {
+    if (n.nodeType === 8 && n.data.indexOf(prefix) === 0) { cur = { key: n.data.slice(prefix.length), mark: n, nodes: [] }; out.push(cur); continue; }
     if (cur) cur.nodes.push(n);
   }
   return out;
@@ -412,10 +412,10 @@ function kidPatch(o, n) {
   if (o.nodeType === 1 && n.nodeType === 1 && o.tagName === n.tagName && !n.matches(REUSE_SEL) && patchEl(o, n)) return o;
   return o.isEqualNode(n) || (n.nodeType === 1 && NODE_HTML.get(o) === streamVer(n)) ? o : n;   /* 孤岛 / 消息：版本一样（运行时写上的节拍、会走的字不算）就留着原节点，不拿掉再换回来——拿掉一次正在跑的动画就从头来 */
 }
-function patchKids(live, next) {
-  if (hasMark(next)) { patchSegs(live, next); return true; }
+function patchKids(live, next, span) {
+  if (hasMark(next)) { patchSegs(live, next, span); return true; }
   const byKey = new Map(), loose = [], plan = [], spots = [];
-  Array.prototype.forEach.call(live.childNodes, function (l) {
+  (span ? spanNodes(span) : Array.prototype.slice.call(live.childNodes)).forEach(function (l) {
     if (l._covered) return;
     if (l.nodeType === 1 && l.hasAttribute('data-spot')) { spots.push(l); return; }   /* 看不见的锚点是运行时放进来的，不是画出来的内容：原样留着 */
     const k = kidKey(l); if (k && !byKey.has(k)) byKey.set(k, l); else if (!k) loose.push(l);
@@ -432,14 +432,17 @@ function patchKids(live, next) {
     else { const c = n.nodeType === 1 ? n.className : null, i = loose.findIndex(function (l) { return l.nodeType === n.nodeType && (c === null || (l.tagName === n.tagName && String(l.className).split(' ')[0] === String(c).split(' ')[0])); }); if (i >= 0) o = loose.splice(i, 1)[0]; }
     plan.push(kidPatch(o, n));
   });
-  placeKids(live, plan.concat(spots));
+  placeKids(live, plan.concat(spots), span);
   return true;
 }
 /* 按定好的顺序摆孩子（引擎和自己管孩子的组件共用）：先拿掉不用的，再按顺序放；留下的节点顺序没变就一个都不挪 */
-function placeKids(live, plan) {
+function spanNodes(span) {
+  const out = []; for (let n = span.start.nextSibling; n && n !== span.end; n = n.nextSibling) out.push(n); return out;
+}
+function placeKids(live, plan, span) {
   const use = new Set(plan);
-  Array.prototype.slice.call(live.childNodes).forEach(function (c) { if (!use.has(c)) c.remove(); });
-  let cursor = live.firstChild;
+  (span ? spanNodes(span) : Array.prototype.slice.call(live.childNodes)).forEach(function (c) { if (!use.has(c)) c.remove(); });
+  let cursor = span ? span.start.nextSibling : live.firstChild;
   plan.forEach(function (n) { if (n === cursor) cursor = cursor.nextSibling; else live.insertBefore(n, cursor); });
 }
 /* 段的形状：个数、类型、标签名。投影放回层的时候会把 <template data-slot> 换成一个层（或者拿掉），live 那边的形状就和刚画的 HTML 不同了，
@@ -453,14 +456,14 @@ function sameShape(a, b) {
   return true;
 }
 /* 按标记切开的几段：没变的留着节点，变了的就地改或整段换；顺序变了只挪节点（moveBefore，不离开文档） */
-function patchSegs(live, next) {
-  const olds = groupsOf(live), news = groupsOf(next), by = {}, want = {};
+function patchSegs(live, next, span) {
+  const olds = groupsOf(live, PK, span), news = groupsOf(next), by = {}, want = {};
   olds.forEach(function (s) { by[s.key] = s; });
   news.forEach(function (s) { want[s.key] = 1; });
   olds.forEach(function (s) { if (!want[s.key]) { s.mark.remove(); s.nodes.forEach(function (n) { n.remove(); }); } });
   let cursor = null;
   news.forEach(function (s) {
-    const sig = segHtml(s.nodes), old = by[s.key], anchor = cursor ? cursor.nextSibling : live.firstChild;
+    const sig = segHtml(s.nodes), old = by[s.key], anchor = cursor ? cursor.nextSibling : span ? span.start.nextSibling : live.firstChild;
     if (old && old.mark !== anchor) { live.moveBefore(old.mark, anchor); old.nodes.forEach(function (n) { live.moveBefore(n, anchor); }); }
     if (old && SEG[s.key] === sig && sameShape(old.nodes, s.nodes)) {   /* 这一段和上次画的一样：节点整个留着 */
       cursor = old.nodes[old.nodes.length - 1] || old.mark;
@@ -534,28 +537,73 @@ function stateChanged(before, after) {
   before.forEach(function (_, k) { if (!after.has(k)) out.push('~' + k); });
   return out;
 }
-/* 读到的应用数据（pdlReads 登记的函数）：键（~vm:类:名字|参数）→ { fn 取现在登记的函数, args, ctx 画它时的上下文, json 值, src 它读到的数据来源 } */
+/* 读到的应用数据（pdlReads 登记的函数）：键（~vm:类:名字|参数）→ { fn 取现在登记的函数, args, ctx 画它时的上下文, val 值, src 它读到的数据来源 } */
 const VM_SEEN = new Map();
 function vmJson(v) { try { return JSON.stringify(v); } catch (e) { return null; } }   /* 比不了的值（循环引用）：每次都算变了 */
+/* 值比较：两份不同的值，结果和序列化后比字符串一样（函数、undefined 不算，键的先后算），只是不整块序列化——
+   对象按键、数组按位置一层层往下比（数组里的对象也一样），引用相同就停；对象和数组以外的值才序列化。
+   同一个对象直接算一样：合并按差异，没变的项保持原来的引用、不原地改（数据流）；包括序列化不了的值
+   （循环引用、BigInt），同一个就是没变，不再每次算变、每次重画。原地改了界面状态（S、CS……）由状态快照比出来。
+   视图数据里的取值器（get）也算返回的值：第一次取到的结果之后不能随外部数据变；需要惰性计算的，算一次就留住 */
+function vmSame(a, b, path) {
+  if (a === b) return true;
+  const s = vmShape(a);
+  if (!s || s !== vmShape(b) || path.has(a)) return vmJsonSame(a, b);
+  path.add(a);
+  try {
+    if (s === 'list') {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        const x = vmSlot(a[i]), y = vmSlot(b[i]);
+        if (x !== y && !vmSame(x, y, path)) return false;
+      }
+      return true;
+    }
+    const ka = vmKeys(a), kb = vmKeys(b);
+    if (ka.length !== kb.length) return false;
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i] || !vmSame(a[ka[i]], b[ka[i]], path)) return false;
+    return true;
+  } finally { path.delete(a); }
+}
+function vmJsonSame(a, b) { const j = vmJson(a); return j !== null && j === vmJson(b); }
+function vmShape(x) {
+  if (!x || typeof x !== 'object') return '';
+  if (Array.isArray(x)) return 'list';
+  const p = Object.getPrototypeOf(x);
+  return (p === Object.prototype || p === null) && typeof x.toJSON !== 'function' ? 'map' : '';
+}
+function vmSlot(x) { return x === undefined || typeof x === 'function' || typeof x === 'symbol' ? null : x; }   /* 数组里序列化成 null 的 */
+function vmKeys(o) { return Object.keys(o).filter(function (k) { const d = Object.getOwnPropertyDescriptor(o, k); if (d && d.get) VM_LAZY = true; const v = o[k]; return v !== undefined && typeof v !== 'function' && typeof v !== 'symbol'; }); }   /* 序列化时留下的键 */
+let VM_LAZY = false;   /* 这次比较碰到了取值器（get）：它算一次就留住，比较时读到的来源绘制时不会再登记 */
 let VM_REDO = false;   /* 正在重算：里面套着调的别的数据函数不更新记录（不然轮到比它时已经是新值） */
-function vmSeen(name, fn, args, v, got) {
+function vmSeen(name, fn, args, v, got, fresh) {
   if (!READ_SCOPES.length || VM_REDO) return;
   const k = '~vm:' + name + (args.length ? '|' + vmJson(args) : '');   /* ~ 开头：界面这边的读取，不是要向宿主要的数据来源 */
   readNote(k);
   const src = new Set(); got.forEach(function (r) { if (r[0] !== '~') src.add(r); });
-  VM_SEEN.set(k, { fn: fn, at: fn(), args: args, ctx: { tab: PV.tabKey, region: PV.region, nav: NAV_CTX }, json: vmJson(v), src: src });
+  VM_SEEN.set(k, { fn: fn, at: fn(), args: args, ctx: { tab: PV.tabKey, region: PV.region, nav: NAV_CTX }, val: v, src: src, fresh: fresh });
 }
-function vmChanged() {
+/* 本轮重算的结果只供相同调用的绘制使用；来源仍按这一次绘制回放。 */
+function vmReuse(name, fn, args) {
+  if (!RENDER_CHANGED || VM_REDO) return null;
+  const e = VM_SEEN.get('~vm:' + name + (args.length ? '|' + vmJson(args) : ''));
+  return e && e.at === fn && e.fresh && e.args.length === args.length && e.args.every(function (a, i) { return a === args[i]; }) &&
+    e.ctx.tab === PV.tabKey && e.ctx.region === PV.region && e.ctx.nav === NAV_CTX ? e.fresh : null;
+}
+function vmChanged(reuse) {
   const out = [], tab = PV.tabKey, region = PV.region, nav = NAV_CTX, scope = new Set(), own = READ_OWN;
   READ_SCOPES.push(scope); READ_OWN = null; VM_REDO = true;   /* 重算不算哪一块读的 */
   try {
     VM_SEEN.forEach(function (e, k) {
+      delete e.fresh;
       PV.tabKey = e.ctx.tab; PV.region = e.ctx.region; NAV_CTX = e.ctx.nav;
       const f = e.fn(); if (f !== e.at) { out.push(k); return; }   /* 函数换掉了（重新登记）：算变了 */
       const got = new Set(); READ_SCOPES.push(got);
-      let v = null; try { v = typeof f === 'function' ? f.apply(null, e.args) : null; } catch (err) { v = null; } finally { READ_SCOPES.pop(); }
-      const j = vmJson(v), more = Array.from(got).some(function (r) { return r[0] !== '~' && !e.src.has(r); });   /* 要读的数据来源多了（读回来的数据带出新的依赖）：重画一次，画的时候登记 */
-      if (j === null || j !== e.json || more) out.push(k);
+      let v = null, ok = false; try { v = typeof f === 'function' ? f.apply(null, e.args) : null; ok = true; } catch (err) { v = null; } finally { READ_SCOPES.pop(); }
+      const more = Array.from(got).some(function (r) { return r[0] !== '~' && !e.src.has(r); });   /* 要读的数据来源多了（读回来的数据带出新的依赖）：重画一次，画的时候登记 */
+      VM_LAZY = false;
+      if (more || !vmSame(e.val, v, new Set())) out.push(k);
+      if (reuse && ok && !VM_LAZY) e.fresh = { val: v, reads: got };   /* 给绘制复用的只有函数自己读到的来源；比较时求过值的取值器不复用（绘制拿到留住的值，不会再登记它的来源） */
     });
   } finally { READ_SCOPES.pop(); READ_OWN = own; VM_REDO = false; PV.tabKey = tab; PV.region = region; NAV_CTX = nav; }
   return out;
@@ -566,12 +614,12 @@ function vmPrune() {
   const add = function (reads) { if (reads) reads.forEach(function (r) { if (r.indexOf('~vm:') === 0) live.add(r); }); };
   Object.keys(CT_PIECE).forEach(function (k) { if (CT_PIECE[k]) add(CT_PIECE[k].reads); });
   add(SHELL_READS); Object.keys(POP_READS).forEach(function (k) { add(POP_READS[k]); });
-  VM_SEEN.forEach(function (_, k) { if (!live.has(k)) VM_SEEN.delete(k); });
+  VM_SEEN.forEach(function (e, k) { if (!live.has(k)) VM_SEEN.delete(k); else delete e.fresh; });
 }
 function render(keep) {
   if (!START_BOOT) return;   /* 启动途中的事件、读回来的数据先只改状态，第一屏在 boot 阶段统一画 */
   RENDER_BEFORE.forEach(function (f) { f(keep); });   /* 画之前的钩子先跑：宿主在这里开这一轮的读取集合，重算视图模型时读到的数据来源也登记得上 */
-  RENDER_CHANGED = STATE_SNAP ? stateChanged(STATE_SNAP, stateSnap()).concat(vmChanged()) : null;
+  RENDER_CHANGED = STATE_SNAP ? stateChanged(STATE_SNAP, stateSnap()).concat(vmChanged(true)) : null;
   try { if (!RENDER_CHANGED || !renderLocal(keep, RENDER_CHANGED)) renderAll(keep); } finally { RENDER_CHANGED = null; STATE_SNAP = stateSnap(); vmPrune(); }
 }
 /* 定义变了（容器树、插件片段、主题文档）：上一次画的每一块都作废，下一次全部重画 */
@@ -593,7 +641,14 @@ function popFieldsTake() {
 function popFieldsPut(popVal) {
   Object.keys(popVal).forEach(function (k) { const i = k.indexOf('#'), host = document.querySelector('[data-pop="' + k.slice(0, i) + '"]'), el = host && host.querySelector('#' + CSS.escape(k.slice(i + 1))); if (!el) return; if (el.type === 'checkbox' || el.type === 'radio') el.checked = popVal[k]; else el.value = popVal[k]; });
 }
+/* 整页画一遍。这一遍画到的块记一份，画完拿掉没画到的记录（ctPrune）。画的途中又整页画了一遍（重入）：里外各一份，里面画到的外面也记着；
+   画到一半出错：只拿掉自己这一份（外面正在画的块要弹的是它自己那份），不清理 */
 function renderAll(keep) {
+  const pass = { drawn: new Set(), kept: new Set() }; CT_PASS.push(pass);
+  try { renderPage(keep); } finally { CT_PASS.splice(CT_PASS.indexOf(pass), 1); }
+  ctPrune(pass);
+}
+function renderPage(keep) {
   SETTLE.n++;
   const ae = document.activeElement, fid = ae && ae !== document.body && ae.id ? ae.id : null, fsel = fid && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;   /* 有 id 的元素重画后把焦点还给它（输入框连选区一起） */
   const sc = {}, anchors = {};
@@ -674,6 +729,21 @@ let PROJ_FOCUS = false;
 const CT_PIECE = {};
 const LEAF_ERR = {};   /* 画的时候出过错的块：键 → 错误（同一个错不重复报） */
 const LEAF_DIRTY = new Set();   /* 里面有块出错的外层：这次记下的不算画好，下次重画 */
+/* 记录只留页面上的块。正在画的每一块（和整页这一遍）各开一份：画到了哪些块、哪些整块留用（只交了壳、或出错交回了上一次的，里面的块原样还在页面上）。
+   最外层的一块画成以后，它里面这次没画到、也不在留用块里的记录拿掉（重画后没有它了）；里层画完先不拿——外层要是出错交回上一次的整块，里面的记录都还要。
+   整页画完，这一遍没画到的同样拿掉（弹窗关了、页面换了、层被盖住了）。
+   不拿掉的话：它读过的东西一变，局部重画找不到它的节点，每次都退回整页；它的视图模型也一直留着重算。画出来是空的块照样算画到了 */
+const CT_PASS = [];
+function ctPass(k, kept) { for (let i = 0; i < CT_PASS.length; i++) { CT_PASS[i].drawn.add(k); if (kept) CT_PASS[i].kept.add(k); } }
+function ctPrune(pass, under) {
+  Object.keys(CT_PIECE).forEach(function (k) {
+    const p = CT_PIECE[k];
+    if (pass.drawn.has(k) || (under && !(p && p.up.indexOf(under) >= 0)) || (p && p.up.some(function (u) { return pass.kept.has(u); }))) return;
+    delete CT_PIECE[k]; delete LEAF_ERR[k]; LEAF_DIRTY.delete(k);
+  });
+  /* 第一次画就出错的块没有记录，只有错误。出错的块的外层都要重画（LEAF_DIRTY），它还在页面上的话整页这一遍一定画到它：没画到就是不在了 */
+  if (!under) Object.keys(LEAF_ERR).forEach(function (k) { if (!(k in CT_PIECE) && !pass.drawn.has(k)) delete LEAF_ERR[k]; });
+}
 let RENDER_CHANGED = null, READ_SINK = null;
 /* 正在画的每一层都记下这次读取 */
 function readNote(key) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(key); if (READ_OWN) READ_OWN.add(key); }
@@ -684,18 +754,20 @@ function readsHit(reads, changed) {
   return false;
 }
 /* 这次没重画的一块（子视图、自己管孩子的组件里的单元）只画一个壳：开头的标签带 data-kept="键"，里面是空的——不拼、不解析它的 HTML。
-   比对时对上了原来那个就整个留着；对不上（外面那层是新的）由 keptFill 按键换回完整的 HTML。键只在这一次渲染里有效 */
+   比对时对上了原来那个就整个留着；对不上（外面那层是新的）由 keptFill 换回完整内容。
+   临时表供页面上的壳查找；每块自己的壳表跟着记录留住当时的引用，临时表清掉、同一个键后来换了内容也不影响它 */
 const KEPT_HTML = {};
-function keptStub(k, html) {
-  KEPT_HTML[k] = html;
+function keptStub(k, html, stubs, complete = html) {
+  const ref = { html: complete, stubs: stubs }; KEPT_HTML[k] = ref;
+  CT_PASS.forEach(function (p) { if (p.stubs) p.stubs[k] = ref; });
   const m = /^<(\w+)[^>]*/.exec(html);
   return m[0].replace(/^<\w+/, '$& data-kept="' + h(k) + '"') + '></' + m[1] + '>';
 }
 const KEPT_RE = /<(\w+) data-kept="([^"]*)"[^>]*><\/\1>/g;
-function keptExpand(html) { return html.indexOf(' data-kept="') < 0 ? html : html.replace(KEPT_RE, function (m, tag, k) { return keptExpand(KEPT_HTML[k.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&')]); }); }
+function keptExpand(html, stubs = KEPT_HTML) { if (typeof html === 'function') html = html(); return html.indexOf(' data-kept="') < 0 ? html : html.replace(KEPT_RE, function (m, tag, k) { const ref = stubs[k.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&')]; return keptExpand(ref.html, ref.stubs); }); }
 function keptFill() {
   document.querySelectorAll('[data-kept]').forEach(function (n) {
-    const t = document.createElement('template'); t.innerHTML = KEPT_HTML[n.dataset.kept];
+    const ref = KEPT_HTML[n.dataset.kept], t = document.createElement('template'); t.innerHTML = keptExpand(ref.html, ref.stubs);
     const r = t.content.firstElementChild; Array.prototype.forEach.call(n.attributes, function (a) { if (a.name !== 'data-kept') r.setAttribute(a.name, a.value); });   /* 壳上后来加的（容器键、所属的层）照抄 */
     n.replaceWith(t.content);
   });
@@ -712,35 +784,37 @@ function ctLeaf(k, sig, draw) {
   const was = CT_PIECE[k];
   const back = JSON.stringify([BACK.page, BACK.detail, BACK.placed]);   /* 外层交下来的返回也是这一块的输入：标题行可能取走了它 */
   if (RENDER_CHANGED && was && was.sig === sig && was.back === back && !readsHit(was.reads, RENDER_CHANGED)) {   /* RENDER_CHANGED 为空数组时什么都不用重画 */
+    ctPass(k, true);
     readsReplay(was.reads);
     was.took.forEach(function (r) { BACK[r] = null; });   /* 上次画的时候取走了外层的返回：这次照样取走，外层不再另画一个 */
     if (was.focus) PROJ_FOCUS = true;
-    return typeof was.piece === 'string' ? (/^<div class="vw-view/.test(was.piece) ? keptStub(k, was.piece) : was.piece) : Object.assign({}, was.piece, { html: keptStub(k, was.piece.html) });   /* 只交一个壳：比对时原来那棵整个留着（patchEl） */
+    return typeof was.piece === 'string' ? (/^<div class="vw-view/.test(was.piece) ? keptStub(k, was.piece, was.stubs) : keptExpand(was.piece, was.stubs)) : Object.assign({}, was.piece, { html: keptStub(k, was.piece.html, was.stubs) });   /* 无外框的字符串不能只交一个根的壳：按自己的壳表交回完整内容 */
   }
-  const reads = new Set(), own = new Set(), own0 = READ_OWN, focus0 = PROJ_FOCUS, up = CT_UP.slice(), ctx = { tab: PV.tabKey, region: PV.region, nav: NAV_CTX, back: { page: BACK.page, detail: BACK.detail, placed: BACK.placed } };
-  READ_SCOPES.push(reads); READ_OWN = own; CT_UP.push(k);
+  ctPass(k, false);
+  const reads = new Set(), own = new Set(), own0 = READ_OWN, focus0 = PROJ_FOCUS, up = CT_UP.slice(), ctx = { tab: PV.tabKey, region: PV.region, nav: NAV_CTX, back: { page: BACK.page, detail: BACK.detail, placed: BACK.placed } }, pass = { k: k, drawn: new Set(), kept: new Set(), stubs: {} };
+  READ_SCOPES.push(reads); READ_OWN = own; CT_UP.push(k); CT_PASS.push(pass);
   let x;
   try { PROJ_FOCUS = false; x = draw(); delete LEAF_ERR[k]; }
   catch (err) {   /* 这一块画的时候出错（插件这类外部声明和数据）：留着上一次画好的，第一次就出错则空着；同一个错只报一次；别的块照常画。
                      记下的那一块不算画好：下次一定重画，错没了就回来 */
     if (LEAF_ERR[k] !== err.message) { LEAF_ERR[k] = err.message; console.error(err); }
     CT_UP.forEach(function (u) { LEAF_DIRTY.add(u); });
-    READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop(); PROJ_FOCUS = focus0;
+    READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop(); CT_PASS.pop(); PROJ_FOCUS = focus0;
     reads.forEach(function (r) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(r); });
     if (!was) return '';
-    was.sig = null;
-    return typeof was.piece === 'string' ? was.piece : Object.assign({}, was.piece);
+    was.sig = null; ctPass(k, true);   /* 交回的是上一次画好的整块：里面的块照旧在页面上 */
+    return typeof was.piece === 'string' ? keptExpand(was.piece, was.stubs) : Object.assign({}, was.piece, { html: keptExpand(was.piece.html, was.stubs) });
   }
-  READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop();
+  READ_SCOPES.pop(); READ_OWN = own0; CT_UP.pop(); CT_PASS.pop();
+  if (!CT_PASS.some(function (f) { return f.k; })) ctPrune(pass, k);   /* 外面还有块在画：由最外层画成以后一起清 */
   if (typeof x === 'string' && k.indexOf('view:') === 0) x = x.replace(/^(<[a-zA-Z][^>]*)>/, '$1 data-pv="' + h(k) + '">');   /* 子视图的根带上自己的键：只重画它时按键找到它的节点（有的视图画出来没有视图的外框） */
   const focus = PROJ_FOCUS; PROJ_FOCUS = focus0 || focus;
   reads.forEach(function (r) { for (let i = 0; i < READ_SCOPES.length; i++) READ_SCOPES[i].add(r); });
   const took = ['page', 'detail'].filter(function (r) { return ctx.back[r] && !BACK[r]; });
-  const full = typeof x === 'string' ? keptExpand(x) : x && Object.assign({}, x, { html: keptExpand(x.html) });   /* 记下的是完整的一块：里面没重画的子块交的是壳，换回它们的内容（下次整块交回时不缺） */
-  CT_PIECE[k] = x != null ? { sig: LEAF_DIRTY.delete(k) ? null : sig, back: back, took: took, reads: reads, own: own, up: up, ctx: ctx, draw: draw, focus: focus, piece: full } : null;
+  CT_PIECE[k] = x != null ? { sig: LEAF_DIRTY.delete(k) ? null : sig, back: back, took: took, reads: reads, own: own, up: up, ctx: ctx, draw: draw, focus: focus, piece: x, stubs: pass.stubs } : null;   /* 留下未展开的一块及它当时留用的引用：只在交回完整内容时展开 */
   /* 画出来是空的也照样记下（读过什么）：之后数据让它有了内容，命中它的那次变化才不会落空——页面上没有它的节点，局部重画就退回整页这一遍 */
   /* 重画出来和上一次一模一样（按时间重算了、显示没变）：当作没变，原来的节点整个留着——不比对，本地展开、滚动这类运行时的状态不受影响 */
-  if (RENDER_CHANGED && was && typeof x === 'string' && tickless(full) === tickless(was.piece) && /^<div class="vw-view/.test(full)) return keptStub(k, full);
+  if (RENDER_CHANGED && was && typeof x === 'string' && tickless(x) === tickless(was.piece) && /^<div class="vw-view/.test(x)) return keptStub(k, x, pass.stubs);
   return x;
 }
 /* 只重画子视图（数据推送的快路）：变了的来源只碰到页面上某几个子视图自己读的东西（外壳、容器、弹窗自己都没读）时，
@@ -775,11 +849,17 @@ function renderLocal(keep, changed) {
     const next = CT_PIECE[t.k], root = t.tpl.content.firstElementChild;
     if (next && t.tpl.content.childElementCount === 1 && root.getAttribute('data-pv') === t.k && !root.hasAttribute('data-kept')) next.one = true;
   });
-  if (targets.some(function (t) { return t.tpl.content.childElementCount !== 1; })) { RENDERING = false; return false; }   /* 重画出来不是正好一个根（多了，或者空了）：换不进它原来那一个节点，走整页这一遍——空了也就地删掉的话，外层记下的那一块还是删之前的样子，之后它再出现时会被当成没变（这几块已经是新的，整页照样认它们变了） */
+  if (targets.some(function (t) { return t.tpl.content.childElementCount !== 1; })) {   /* 换不进原来的一个节点：这轮还没改 DOM，记录也回到画之前；单元不能沿用这轮没交到页面上的结果 */
+    targets.forEach(function (t) { CT_PIECE[t.k] = t.p; });
+    RENDER_GEN++;
+    RENDER_CHANGED = null;   /* 目标里面的子块也可能已经记了新结果：整页这遍不按未提交的记录跳过 */
+    RENDERING = false;
+    return false;
+  }
   const fields = popFieldsTake(), keep0 = reuseNodes();   /* 节点复用（孤岛、组件自己的节点）：和整页那一遍一样，画完内容没变就换回原节点 */
   if (ov) paintOverlays(SHELL.el, overlaysRead());
   targets.forEach(function (t) {
-    if (CT_PIECE[t.k] && tickless(CT_PIECE[t.k].piece) === tickless(t.p.piece)) return;   /* 只有会走的字不同（节拍自己更新它）：和上一次一样，节点不碰 */
+    if (/^<\w+ data-kept="/.test(t.x)) return;   /* ctLeaf 交回整个留用的壳：节点不碰 */
     if (CT_PIECE[t.k]) CT_PIECE[t.k].reads.forEach(function (r) { SHELL_READS.add(r); });
     t.p.up.forEach(function (u) { if (CT_PIECE[u]) CT_PIECE[u].sig = null; });
     const n = t.tpl.content.firstElementChild; if (!n || !patchEl(t.el, n)) t.el.replaceWith(t.tpl.content);
@@ -790,6 +870,7 @@ function renderLocal(keep, changed) {
   popFieldsPut(fields);
   PAINT_SYNC.forEach(function (f) { f(); });
   scrimSync();
+  popSnap();   /* 这一次画出来的弹窗（浮层、刷新进栈的）：和整页那一遍一样记下打开时的表单值、给默认焦点——离开检查拿它比改没改过 */
   reuseApply(keep0);
   applyTheme();
   treeFlush();

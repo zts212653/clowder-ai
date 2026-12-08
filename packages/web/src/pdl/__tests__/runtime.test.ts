@@ -1175,6 +1175,35 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
+  it('retains settled message projections and DOM nodes while another message changes', async () => {
+    const { dom, w, data, push, errors } = await boot();
+    try {
+      const before = w.eval('VM.chatStream().items');
+      const node = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
+      expect(w.eval('VM.chatStream().items')[0]).toBe(before[0]);
+      data.connected = false;
+      push();
+      await w.__settled();
+      expect(w.eval('VM.chatStream().items')[0]).toBe(before[0]);
+      expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
+      data.messages[1] = { ...data.messages[1], content: 'New streamed content', isStreaming: true };
+      push();
+      await w.__settled();
+      const after = w.eval('VM.chatStream().items');
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).not.toBe(before[1]);
+      expect(after[1].md).toBe('New streamed content');
+      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md')?.textContent).toContain(
+        'New streamed content',
+      );
+      expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+
   it('keeps ordinary typing and draft updates local to the composer without rendering the stream', async () => {
     let source!: ReturnType<typeof fixtureData>, state!: ReturnType<typeof fixtureUi>;
     const { dom, w, push, errors } = await boot(
@@ -1347,7 +1376,8 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.eval('drawn')).toBe(1);
       expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(user);
-      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"]')).not.toBe(reply);
+      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"]')).toBe(reply);
+      expect(reply?.querySelector('.md')?.textContent).toContain('Changed reply');
       w.clowderChat.pushProject({ arrival: { rows: [{ id: 'one', value: 2 }] } });
       w.eval("A.set({path:'cs.queueOpen',v:true})");
       // nothing on screen reads this owner or queueOpen: no render pass
@@ -10541,19 +10571,198 @@ describe('W2 handler coverage', () => {
   });
 });
 
-it('renders message Markdown with the library once per unchanged message and invalidates only its changed Markdown', async () => {
-  const { dom, w } = await boot();
+it('renders unchanged Markdown once in the owned body, parses only the changed tail and never during projection', async () => {
+  const { dom, w, data, push } = await boot();
   try {
     w.eval(
-      'chatMarkdown.clear();window.mdCalls=0;window.realMsgMd=msgMd;msgMd=function(data){window.mdCalls++;return window.realMsgMd(data);}',
+      'window.mdCalls=[];window.realMdLite=mdLite;mdLite=function(source){window.mdCalls.push(source);return window.realMdLite.apply(this,arguments);};ENGINE_PARTS.md=mdLite;',
     );
-    expect(w.eval("chatMessageVM({mid:'raw-message',md:'**Raw body**'}).html")).toContain('<b>Raw body</b>');
-    for (let i = 0; i < 20; i++) w.eval("chatMessageVM({mid:'raw-message',md:'**Raw body**'})");
-    expect(w.mdCalls).toBe(1);
-    expect(w.eval("chatMessageVM({mid:'raw-message',md:'**Changed body**'}).html")).toContain('<b>Changed body</b>');
-    expect(w.mdCalls).toBe(2);
+    const unchanged = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
+    data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail', isStreaming: true };
+    push();
+    await w.__settled();
+    const body = w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const paragraph = body?.querySelector('p');
+    expect(paragraph?.querySelector('b')?.textContent).toBe('Stable paragraph');
+    expect(w.mdCalls.length).toBeGreaterThan(0);
+    w.mdCalls.length = 0;
+    for (let i = 0; i < 20; i++) w.eval('chatMessageVM(chatRead("chatStreamParts").item(1))');
+    push();
+    await w.__settled();
+    expect(w.mdCalls).toHaveLength(0);
+    data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail appended' };
+    push();
+    await w.__settled();
+    expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md')).toBe(body);
+    expect(body?.querySelector('p')).toBe(paragraph);
+    expect(body?.textContent).toContain('Tail appended');
+    expect(w.mdCalls.length).toBeGreaterThan(0);
+    expect(w.mdCalls.every((source: string) => !source.includes('Stable paragraph'))).toBe(true);
+    expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(unchanged);
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('keeps display-math delimiters literal inside a streamed code fence', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    const open = '```text\nintro\n$$\nx + y\n$$\n';
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    data.messages[1] = { ...data.messages[1], content: open, isStreaming: true };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('pre code')?.textContent).toContain('intro');
+
+    data.messages[1] = { ...data.messages[1], content: open + 'tail\n```\n\n$$\nz\n$$\n' };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector(':scope > pre code')?.textContent).toBe('intro\n$$\nx + y\n$$\ntail');
+    expect(
+      Array.from(body()?.querySelectorAll('[data-rich="math"]') ?? [], (node) => node.getAttribute('data-src')),
+    ).toEqual(['z']);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
+it.each([
+  '[Unfinished thread ID](/thread/example%E2%82?message=mid)',
+  '| --- |',
+])('keeps streaming Markdown after an incomplete fragment %s', async (fragment) => {
+  const { dom, w, data, push, errors } = await boot();
+  try {
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const initial = '**Stable paragraph**.\n\n';
+    data.messages[1] = { ...data.messages[1], content: initial, isStreaming: true };
+    push();
+    await w.__settled();
+    const stable = body()?.querySelector('p');
+
+    const malformed = initial + fragment + '\n\n';
+    data.messages[1] = { ...data.messages[1], content: malformed };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain(fragment);
+
+    data.messages[1] = {
+      ...data.messages[1],
+      content:
+        malformed + '**Continued**\n\n[Jump](/thread/valid%2Dthread?message=mid)\n\n| Header |\n| --- |\n| Cell |',
+    };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('p')).toBe(stable);
+    expect(body()?.textContent).toContain(fragment);
+    expect(body()?.querySelectorAll('b')[1]?.textContent).toBe('Continued');
+    expect(body()?.querySelector('[data-act="msgJump"]')?.textContent).toBe('Jump');
+    expect(body()?.querySelector('thead th')?.textContent).toBe('Header');
+    expect(body()?.querySelector('tbody td')?.textContent).toBe('Cell');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+}, 15_000);
+
+it('uses an imported theme Markdown renderer through streamed message updates', async () => {
+  const { dom, w, data, push, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+    const get = fixture.get;
+    fixture.get = async (path, params) => {
+      if (path === '/api/config/console-themes') return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (path === '/api/console-themes/packages/test-overlay')
+        return {
+          ...((await builtinThemes.read('test-overlay')) as object),
+          components: {
+            importedMarkdown: {
+              css: [],
+              js: [
+                "ENGINE_PARTS.md = function (source) { return '<p data-imported-markdown>' + h(source) + '</p>'; };",
+              ],
+            },
+          },
+        };
+      return get(path, params);
+    };
+  });
+  try {
+    expect(w.eval('PDL_THEME.id')).toBe('test-overlay');
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] [data-imported-markdown]');
+    const source = '# Theme-owned heading';
+    data.messages[1] = { ...data.messages[1], content: source, isStreaming: true };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toBe(source);
+
+    const next = source + '\n\n~~Tail~~';
+    data.messages[1] = { ...data.messages[1], content: next };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toBe(next);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+}, 15_000);
+
+it('renders a legacy theme content block bound only to the message html field, including copied rows', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    // JSON projection snapshots must stay lazy and never evaluate @html when the theme does not read it.
+    let mdCalls = 0;
+    w.eval(
+      `(() => {
+        const orig = ENGINE_PARTS.md;
+        window.__wrapMd = () => {
+          ENGINE_PARTS.md = (src) => { window.__mdCalls = (window.__mdCalls || 0) + 1; return orig(src); };
+        };
+        window.__restoreMd = () => { ENGINE_PARTS.md = orig; };
+      })()`,
+    );
+    w.eval('window.__mdCalls = 0; window.__wrapMd();');
+    const rawRow = w.eval('VM.chatStream().items.find((x) => x.mid === "reply-1")');
+    expect(w.eval('JSON.stringify(VM.chatStream().items.find((x) => x.mid === "reply-1"))')).not.toContain('"html"');
+    mdCalls = w.eval('window.__mdCalls');
+    expect(mdCalls).toBe(0);
+    expect(rawRow).toBeTruthy();
+    w.eval('window.__restoreMd();');
+
+    w.eval("pdlTyped('chat.node', 'cat').body = [{type: 'content', html: '@html'}]; renderForget();");
+    data.messages[1] = { ...data.messages[1], content: '**Legacy theme body**', isStreaming: true };
+    push();
+    await w.__settled();
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .msg-body');
+    expect(body()?.querySelector('b')?.textContent).toBe('Legacy theme body');
+
+    data.messages[1] = { ...data.messages[1], content: '**Legacy theme body** with a new tail' };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain('with a new tail');
+
+    // Legacy themes that clone message rows via Object.assign or object spread must keep @html across streaming chunks.
+    for (const cloneExpr of ['Object.assign({}, item, { legacyCopied: true })', '{ ...item, legacyCopied: true }']) {
+      w.eval(
+        `(() => {
+          const base = window.__baseChatStream || (window.__baseChatStream = VM.chatStream);
+          VM.chatStream = () => {
+            const s = base();
+            return { ...s, items: s.items.map((item) => (${cloneExpr})) };
+          };
+          renderForget();
+        })()`,
+      );
+      data.messages[1] = { ...data.messages[1], content: '**Copied legacy body**', isStreaming: true };
+      push();
+      await w.__settled();
+      expect(body()?.querySelector('b')?.textContent).toBe('Copied legacy body');
+
+      data.messages[1] = { ...data.messages[1], content: '**Copied legacy body** streamed tail' };
+      push();
+      await w.__settled();
+      expect(body()?.textContent).toContain('streamed tail');
+    }
+  } finally {
     dom.window.close();
   }
 });

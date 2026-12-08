@@ -9,6 +9,11 @@ function bundledThemeOwnsHooks() {
   return !bundledTools || VM.ynTools === bundledTools;
 }
 
+// Message projections can expose lazy fields for older theme declarations.
+function copyMessageProjection(item, changes) {
+  return Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(item)), changes);
+}
+
 /* Auto-built; edit modular theme sources in their own directories. */
 (function () {
   /* --- 01-theme-editable.js --- */
@@ -646,7 +651,7 @@ function bundledThemeOwnsHooks() {
           if (it.meta && it.meta.kind === 'typing') {
             touched = true;
             const hasStats = !!(it.exec || it.meta.toolCount || it.meta.recall);
-            return Object.assign({}, it, {
+            return copyMessageProjection(it, {
               kind: it.kind === 'typing' ? 'cat' : it.kind,
               meta: hasStats ? Object.assign({}, it.meta, { kind: 'cat' }) : null,
             });
@@ -657,7 +662,7 @@ function bundledThemeOwnsHooks() {
         const liveAct = (run && run.activity) || tr('正在回复…', 'Replying…');
         if (!it.meta) {
           touched = true;
-          return Object.assign({}, it, {
+          return copyMessageProjection(it, {
             tip: null,
             meta: {
               open: false,
@@ -669,7 +674,7 @@ function bundledThemeOwnsHooks() {
         }
         if (!it.meta.roll && !it.meta.quiet && !it.meta.stopping && !it.meta.activity && !it.meta.tip) {
           touched = true;
-          return Object.assign({}, it, {
+          return copyMessageProjection(it, {
             meta: Object.assign({}, it.meta, {
               activity: liveAct,
             }),
@@ -2684,7 +2689,7 @@ var ynMemoryReceiptNode = (function () {
         rich: Object.assign({}, block, { group: Object.assign({}, block.group, { rows: rows }) })
       });
     });
-    return changed ? Object.assign({}, node, { embeds: embeds }) : node;
+    return changed ? copyMessageProjection(node, { embeds: embeds }) : node;
   };
 })();
 
