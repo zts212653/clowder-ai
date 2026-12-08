@@ -1,15 +1,11 @@
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
-import { promisify } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import {
-  areWin32DirectoriesAclPrivate,
-  hardenWin32PrivateDirectoryAcl,
-} from '../../../../../config/win32-fs-security.js';
+import { areWin32DirectoriesAclPrivate } from '../../../../../config/win32-fs-security.js';
 import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
 import { readCliExecutionStopEvidence } from '../../../../../utils/cli-execution-stop-evidence.js';
@@ -18,7 +14,6 @@ import {
   type CliExecutionOwnerRef,
   resolveCatCafeDataRoot,
 } from '../../../../../utils/cli-process-ownership.js';
-import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../../utils/cli-supervised-process.js';
 import {
   type LivenessWarningEvent,
@@ -34,7 +29,6 @@ import type {
 } from '../../../../../utils/windows-provider-host.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 
-const execFileAsync = promisify(execFile);
 const STDERR_TAP_MAX_CHARS = 32 * 1024;
 const UNIX_KILL_GRACE_MS = 2_000;
 const log = createModuleLogger('plugin/native-process');
@@ -65,18 +59,6 @@ export async function confirmProviderRetired(
   }
 }
 
-export function hardenPrivateDirectory(directoryPath: string): void {
-  if (process.platform === 'win32') {
-    hardenWin32PrivateDirectoryAcl(directoryPath);
-    return;
-  }
-  try {
-    chmodSync(directoryPath, 0o700);
-  } catch {
-    /* Best-effort on POSIX filesystems that do not support chmod */
-  }
-}
-
 export function isPrivateDirectorySecure(directories: readonly string[]): boolean {
   if (process.platform === 'win32') return areWin32DirectoriesAclPrivate(directories);
   const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
@@ -91,53 +73,6 @@ export function isPrivateDirectorySecure(directories: readonly string[]): boolea
       return false;
     }
   });
-}
-
-const versionProbeSystemKeys = [
-  'PATH',
-  'PATHEXT',
-  'SystemRoot',
-  'WINDIR',
-  'ComSpec',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  'LANG',
-  'LC_ALL',
-];
-
-export async function probeCliVersion(
-  command: string,
-  signal: AbortSignal,
-  parseVersion: (banner: string) => string | undefined = (banner) =>
-    banner.match(/\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)\b/)?.[1],
-  { isolatedEnv = false }: { isolatedEnv?: boolean } = {},
-): Promise<string | undefined> {
-  try {
-    const cwd = process.cwd();
-    const { stdout, stderr } = await execFileAsync(command, ['--version'], {
-      cwd,
-      encoding: 'utf8',
-      timeout: 8_000,
-      maxBuffer: 16 * 1024,
-      signal,
-      ...(isolatedEnv
-        ? {
-            env: buildChildEnv(
-              Object.fromEntries(versionProbeSystemKeys.map((key) => [key, process.env[key] ?? null])),
-              {
-                inheritParentEnv: false,
-                workingDirectory: cwd,
-              },
-            ),
-          }
-        : {}),
-    });
-    return parseVersion(`${stdout ?? ''}\n${stderr ?? ''}`);
-  } catch {
-    signal.throwIfAborted();
-    return undefined;
-  }
 }
 
 export function launchPlatformAgentAdapterProcess(

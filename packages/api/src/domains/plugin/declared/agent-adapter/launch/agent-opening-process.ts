@@ -1,5 +1,3 @@
-import { dirname } from 'node:path';
-import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import {
   type AgentAdapterLaunchPlan,
   type AgentAdapterNativeRuntime,
@@ -11,7 +9,7 @@ import { HostProviderLaunchRejected } from '../../../../cats/services/agents/ses
 import type { AuditContext } from '../../../../cats/services/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
-import { createAgentLaunchProcess, readAgentAssetPaths } from './agent-launch-gatekeeper.js';
+import { createAgentLaunchProcess, readAgentHostScript } from './agent-launch-gatekeeper.js';
 
 export type RetainedAgentSessions<State> = Map<
   string,
@@ -223,12 +221,7 @@ export function openDeclaredAgentConnection(
           credentialNames[name] = slot;
         } else options[name] = value;
       }
-      const assets = secretHookAsset
-        ? await readAgentAssetPaths(
-            [{ id: 'secretHook', path: secretHookAsset }],
-            dirname(secretRuntimeScript(secretHookAsset)),
-          )
-        : undefined;
+      const assets = secretHookAsset && (await readAgentHostScript('secretHook', secretHookAsset));
       return {
         metadata: { ...assets, startup: { args, recipe, env: options, credentialNames } },
         credentialSlots,

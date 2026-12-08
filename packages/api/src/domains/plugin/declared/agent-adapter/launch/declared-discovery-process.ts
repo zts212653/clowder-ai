@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { isAbsolute } from 'node:path';
 import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { pathsEqual } from '../../../../../utils/project-path.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import { readAgentDirectoryEnvironment } from '../agent-file-resources.js';
 import { createAgentLaunchInspection, createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
 
 export async function declaredDiscoveryProcess(input: {
@@ -37,19 +36,10 @@ export async function declaredDiscoveryProcess(input: {
     activation: input.lifetime,
     assertCurrent: input.assertCurrent,
     async prepareHelperInput({ nativePathEnvironment, catalogEnvironment }, _runHome, _profileHome, signal) {
-      const nativeEnvironment = Object.fromEntries(
-        (
-          await Promise.all(
-            (nativePathEnvironment ?? []).map(async (name) => {
-              const path = process.env[name];
-              if (!path || !isAbsolute(path)) return [];
-              const physical = await realpath(path).catch(() => undefined);
-              return physical && pathsEqual(path, physical) && (await lstat(physical)).isDirectory()
-                ? [[name, physical]]
-                : [];
-            }),
-          )
-        ).flat(),
+      const nativeEnvironment = await readAgentDirectoryEnvironment(
+        nativePathEnvironment ?? [],
+        (name) => process.env[name],
+        true,
       );
       signal.throwIfAborted();
       return {

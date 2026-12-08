@@ -4,13 +4,12 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
-import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
-import { writeCredential } from '../dist/config/credentials.js';
-import { probeCliVersion } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
-import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { writeCatalogAccount } from '../../dist/config/catalog-accounts.js';
+import { writeCredential } from '../../dist/config/credentials.js';
+import { claudeV2CatalogRef } from '../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
+import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
+import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 
 test('the archived Claude SDK Worker serves an external program through the Host stdio port', async (t) => {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
@@ -21,7 +20,7 @@ test('the archived Claude SDK Worker serves an external program through the Host
   const windows = process.platform === 'win32';
   const launcher = join(workspace, windows ? 'claude.cmd' : 'claude');
   const program = join(workspace, 'claude-fixture.js');
-  await copyFile(fileURLToPath(new URL('./fixtures/fake-claude-sdk-external.cjs', import.meta.url)), program);
+  await copyFile(fileURLToPath(new URL('../fixtures/fake-claude-sdk-external.cjs', import.meta.url)), program);
   await writeFile(
     launcher,
     windows ? '@node "%~dp0\\claude-fixture.js" %*\r\n' : `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`,
@@ -151,16 +150,4 @@ test('the archived Claude SDK Worker serves an external program through the Host
       );
     }
   }
-});
-
-test('the current external version probe releases the event loop and honours cancellation', async () => {
-  const parseVersion = (text) => text.trim();
-  const controller = new AbortController();
-  const probe = probeCliVersion(process.execPath, controller.signal, parseVersion, { isolatedEnv: true });
-  queueMicrotask(() => controller.abort());
-  await assert.rejects(probe, { name: 'AbortError' });
-  assert.equal(
-    await probeCliVersion(process.execPath, new AbortController().signal, parseVersion, { isolatedEnv: true }),
-    process.version,
-  );
 });

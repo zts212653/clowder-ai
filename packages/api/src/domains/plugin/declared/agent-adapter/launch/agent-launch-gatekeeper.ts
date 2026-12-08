@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { isDeepStrictEqual } from 'node:util';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
@@ -173,6 +174,16 @@ export function agentProfileKey(identity: readonly (string | undefined)[]) {
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
 
+async function requirePrivateLaunchDirectory(path: string, stat?: Awaited<ReturnType<typeof lstat>>) {
+  if (
+    !(stat ?? (await lstat(path))).isDirectory() ||
+    !pathsEqual(path, await realpath(path)) ||
+    !isPrivateDirectorySecure([path])
+  )
+    refuse('Agent launch private directory is unsafe');
+  return path;
+}
+
 export async function openAgentNativeProfile(
   identity: readonly (string | undefined)[],
   legacy?: { directory: string; profileDirectory?: string; role?: string; privateContainer?: true },
@@ -192,9 +203,7 @@ export async function openAgentNativeProfile(
   const path = resolve(root, legacy?.role ?? digest);
   if (process.platform === 'win32') createWin32PrivateDirectory(path);
   else await mkdir(path, { recursive: true, mode: 0o700 });
-  if (!pathsEqual(path, await realpath(path)) || !isPrivateDirectorySecure([path]))
-    refuse('Agent launch private directory is unsafe');
-  return path;
+  return requirePrivateLaunchDirectory(path);
 }
 
 /** Adopt the member's existing profile without rekeying its native history. */
@@ -217,13 +226,7 @@ export async function openAgentAccountProfile(profile: { path: string; create?: 
     if (process.platform === 'win32') createWin32PrivateDirectory(path);
     else await mkdir(path, { recursive: true, mode: 0o700 });
   }
-  if (
-    !(existing ?? (await lstat(path))).isDirectory() ||
-    !pathsEqual(path, await realpath(path)) ||
-    !isPrivateDirectorySecure([path])
-  )
-    refuse('Agent launch private directory is unsafe');
-  return path;
+  return requirePrivateLaunchDirectory(path, existing);
 }
 
 export async function releaseAgentLaunchHome(home: string, base = tmpdir()): Promise<void> {
@@ -268,6 +271,10 @@ export async function readAgentAssetPaths(
     }),
   );
   return Object.fromEntries(entries);
+}
+
+export function readAgentHostScript(id: string, path: string) {
+  return readAgentAssetPaths([{ id, path }], dirname(secretRuntimeScript(path)));
 }
 
 async function verifyPlanExecutable(
@@ -521,12 +528,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         throw error;
       }));
     try {
-      if (
-        !(await lstat(home)).isDirectory() ||
-        !pathsEqual(home, await realpath(home)) ||
-        !isPrivateDirectorySecure([home])
-      )
-        refuse('Agent launch private directory is unsafe');
+      await requirePrivateLaunchDirectory(home);
       const privateCwd = plan.privateCwd;
       const cwd =
         plan.cwd === 'privateHome'

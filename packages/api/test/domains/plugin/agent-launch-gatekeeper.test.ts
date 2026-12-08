@@ -1278,6 +1278,44 @@ test(
   },
 );
 
+test('declared detect excludes ambient runtime options and observes caller abort', async (t) => {
+  const previous = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = '--no-warnings';
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previous;
+  });
+  const detect = (signal: AbortSignal) =>
+    declaredDiscoveryProcess({
+      action: 'detect',
+      plans: [
+        agentAdapterLaunchPlanSchema.parse({
+          ...node,
+          id: 'fixture-detect',
+          action: 'detect',
+          cwd: 'privateHome',
+          args: ['-p', 'JSON.stringify({ version: process.version, nodeOptions: process.env.NODE_OPTIONS })'],
+        }),
+      ],
+      signal,
+      lifetime: t.signal,
+      async assertCurrent() {},
+      async run({ requestId, planId }, { openProcess }) {
+        assert.ok(openProcess);
+        const child = await openProcess({ hostSessionId: requestId, planId }, signal);
+        await child.endInput();
+        const [stdout, [exit]] = await Promise.all([Array.fromAsync(child.stdout), Array.fromAsync(child.exit)]);
+        assert.deepEqual(exit, { code: 0, signal: null });
+        return JSON.parse(Buffer.concat(stdout).toString());
+      },
+    });
+  assert.deepEqual(await detect(t.signal), { version: process.version });
+  const controller = new AbortController();
+  const pending = detect(controller.signal);
+  queueMicrotask(() => controller.abort());
+  await assert.rejects(pending, { name: 'AbortError' });
+});
+
 test('a signed history plan projects only one physical database into its private helper', async (t) => {
   const fixture = await realpath(await mkdtemp(join(tmpdir(), 'agent-native-history-fixture-')));
   t.after(() => rm(fixture, { recursive: true, force: true }));

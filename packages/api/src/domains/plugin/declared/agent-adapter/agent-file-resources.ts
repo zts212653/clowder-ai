@@ -30,6 +30,24 @@ export async function ensureAgentProfileDirectory(root: string, relative: string
   return directory;
 }
 
+export async function readAgentDirectoryEnvironment(
+  names: readonly string[],
+  read: (name: string) => string | null | undefined,
+  allowUnresolved = false,
+) {
+  const entries = await Promise.all(
+    names.map(async (name) => {
+      const path = read(name);
+      if (!path || !isAbsolute(path)) return [];
+      const physical = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+        if (!allowUnresolved && error.code !== 'ENOENT') throw error;
+      });
+      return physical && pathsEqual(path, physical) && (await lstat(physical)).isDirectory() ? [[name, physical]] : [];
+    }),
+  );
+  return Object.fromEntries(entries.flat());
+}
+
 /** Keep static reads inside the physical root and pin the opened file before interpreting its bytes. */
 export async function readAgentResourceFile<T>(
   root: string,

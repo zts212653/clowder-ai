@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open as openFile, readFile, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
+import { isAbsolute, join, parse, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import type {
   AgentAdapterEntry,
@@ -48,7 +47,11 @@ import type { PluginInstanceRecord } from '../../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { admitNativeHistoryFiles } from '../admit-native-history-files.js';
 import { startAgentApprovalBridge } from '../agent-approval-bridge.js';
-import { createAgentFilePorts, ensureAgentProfileDirectory } from '../agent-file-resources.js';
+import {
+  createAgentFilePorts,
+  ensureAgentProfileDirectory,
+  readAgentDirectoryEnvironment,
+} from '../agent-file-resources.js';
 import { readAgentOriginalPreferences } from '../agent-original-preferences.js';
 import { captureAgentSessionFileAppend } from '../agent-session-file-append.js';
 import { acquireNativeProcessLease } from '../native-profile-lease/acquire.js';
@@ -61,6 +64,7 @@ import {
   openAgentAccountProfile,
   openAgentNativeProfile,
   readAgentAssetPaths,
+  readAgentHostScript,
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
 import { captureDeclaredWorkspaceMcp, stageDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
@@ -210,8 +214,9 @@ export function createAgentLaunchTransport({
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
     const scopedMemberLaunch = scopedMember ? context.scopedMemberLaunch : undefined;
-    const scopedExecutable = scopedPlans[0]?.executable;
-    const launchInput = scopedExecutable?.source === 'packageNode' ? scopedExecutable.nativeInput : undefined;
+    const primaryPlan = scopedPlans[0];
+    const launchInput =
+      primaryPlan?.executable.source === 'packageNode' ? primaryPlan.executable.nativeInput : undefined;
     const isolatedProfile = launchInput?.isolatedProfile === true;
     const scopedAuth = context.executionAccount?.authType;
     const scopedOAuth = scopedMember && scopedAuth === 'oauth';
@@ -231,9 +236,7 @@ export function createAgentLaunchTransport({
     )
       throw new HostProviderLaunchRejected('Agent scoped member launch is unavailable');
     const role = managedProfile && context.roleId ? catRegistry.tryGet(context.roleId)?.config : undefined;
-    const configured = scopedPlans[0]?.executable;
-    const configuredProfile =
-      configured?.source === 'packageNode' ? configured.nativeInput?.configuredProfile : undefined;
+    const configuredProfile = launchInput?.configuredProfile;
     async function assertCurrent() {
       if ((await currentRevision()) !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
@@ -244,7 +247,7 @@ export function createAgentLaunchTransport({
     }
     if (useFrozenAccount) context.nativeAccountHome?.assertCurrent?.();
     const { executionAccount, profileProjectRoot, profileOwner, roleId, registeredAcpLaunch } = context;
-    const registeredAcp = configured?.source === 'packageNode' ? configured.nativeInput?.registeredAcp : undefined;
+    const registeredAcp = launchInput?.registeredAcp;
     const savedAcp =
       registeredAcp &&
       (await (async () => {
@@ -346,8 +349,7 @@ export function createAgentLaunchTransport({
       )
     )
       throw new HostProviderLaunchRejected('Agent ACP API key requires an explicit frozen model');
-    const operation = scopedPlans[0]?.executable;
-    const configuration = operation?.source === 'packageNode' ? operation.nativeInput?.nativeConfiguration : undefined;
+    const configuration = launchInput?.nativeConfiguration;
     let nativeConfigurationHome: string | undefined;
     let nativeConfigurationRevision: string | undefined;
     if (configuration && (accountMode === 'native' || scopedOAuth)) {
@@ -550,7 +552,7 @@ export function createAgentLaunchTransport({
             roleId: context.roleId,
             model: context.model,
             ...(managedProfile ? { readOnly: mode === 'read_only' } : {}),
-            ...(scopedPlans[0]?.carrier ? { carrier: scopedPlans[0].carrier } : {}),
+            ...(primaryPlan?.carrier ? { carrier: primaryPlan.carrier } : {}),
             nativeSessionId:
               context.action === 'openSession'
                 ? context.requestedNativeSessionId
@@ -814,28 +816,14 @@ export function createAgentLaunchTransport({
               localRead && role && !localRead.forImport
                 ? captureExecutionEnvironment(role, localRead.account ?? null)
                 : undefined;
-            const nativeEnvironment =
-              nativePathEnvironment &&
-              Object.fromEntries(
-                (
-                  await Promise.all(
-                    nativePathEnvironment.map(async (name) => {
-                      const value = localRead
-                        ? (historyEnvironment?.[name] ?? (nativeHistory ? process.env[name] : undefined))
-                        : process.env[name];
-                      if (!value || !isAbsolute(value)) return [];
-                      const physical = await realpath(value).catch((error: NodeJS.ErrnoException) => {
-                        if (error.code !== 'ENOENT') throw error;
-                      });
-                      return physical && pathsEqual(value, physical) && (await lstat(physical)).isDirectory()
-                        ? [[name, physical]]
-                        : [];
-                    }),
-                  )
-                ).flat(),
-              );
             const readHistoryEnvironment = (name: string) =>
               historyEnvironment?.[name] ?? (nativeHistory ? process.env[name] : undefined);
+            const nativeEnvironment =
+              nativePathEnvironment &&
+              (await readAgentDirectoryEnvironment(
+                nativePathEnvironment,
+                localRead ? readHistoryEnvironment : (name) => process.env[name],
+              ));
             const historyEnvironmentProjection =
               localRead && nativeFileEnvironment
                 ? {
@@ -954,11 +942,7 @@ export function createAgentLaunchTransport({
               messageImagePaths,
               nativeEnvironment: historyEnvironmentProjection ?? nativeEnvironment,
               workspaceInstructions,
-              ...(secretHookAsset &&
-                (await readAgentAssetPaths(
-                  [{ id: 'secretHook', path: secretHookAsset }],
-                  dirname(secretRuntimeScript(secretHookAsset)),
-                ))),
+              ...(secretHookAsset && (await readAgentHostScript('secretHook', secretHookAsset))),
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
               ...(registeredAcp && profileOwner && { profileOwner }),
@@ -1055,11 +1039,7 @@ export function createAgentLaunchTransport({
                   }),
                 ),
               }),
-              ...(effectGuard &&
-                (await readAgentAssetPaths(
-                  [{ id: 'effectGuard', path: 'native-effect-target-guard.mjs' }],
-                  dirname(secretRuntimeScript('native-effect-target-guard.mjs')),
-                ))),
+              ...(effectGuard && (await readAgentHostScript('effectGuard', 'native-effect-target-guard.mjs'))),
               ...(directory && {
                 fileAccount: {
                   directory,
@@ -1097,6 +1077,13 @@ export function createAgentLaunchTransport({
             const { auditContext, runtimeInteractionPort } = context.nativeInteraction ?? {};
             let releaseAccount: (() => Promise<void>) | undefined;
             let releaseWorkspace: (() => Promise<void>) | undefined;
+            let releaseApproval: (() => Promise<void>) | undefined;
+            const dispose = () =>
+              Promise.resolve()
+                .then(() => releaseApproval?.())
+                .finally(() => releaseWorkspace?.())
+                .finally(() => lease?.close())
+                .finally(() => releaseAccount?.());
             try {
               if (accountHome && accountStorage?.lockFile && context.action === 'startTurn') {
                 const lockPath = join(accountHome, accountStorage.lockFile);
@@ -1125,6 +1112,7 @@ export function createAgentLaunchTransport({
                       signal: processSignal,
                     })
                   : undefined;
+              releaseApproval = approval?.dispose;
               if (lease && profileLease?.scope !== 'profile' && context.action === 'startTurn')
                 context.onNativeBound?.(lease.bindConversation);
               if (hook && recordCompactionCarrier) await recordCompactionCarrier(hook.identity);
@@ -1154,32 +1142,10 @@ export function createAgentLaunchTransport({
                   ]),
                 }),
                 bindWindowsJob: lease?.bindWindowsJob,
-                async dispose() {
-                  try {
-                    await approval?.dispose();
-                  } finally {
-                    try {
-                      await releaseWorkspace?.();
-                    } finally {
-                      try {
-                        await lease?.close();
-                      } finally {
-                        await releaseAccount?.();
-                      }
-                    }
-                  }
-                },
+                dispose,
               };
             } catch (error) {
-              try {
-                await releaseWorkspace?.();
-              } finally {
-                try {
-                  await lease?.close();
-                } finally {
-                  await releaseAccount?.();
-                }
-              }
+              await dispose();
               throw error;
             }
           }
