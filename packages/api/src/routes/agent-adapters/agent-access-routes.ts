@@ -3,6 +3,7 @@ import {
   type AgentAccessDetection,
   type AgentAccessReadiness,
   agentAccessClientDirectorySchema,
+  agentAccessDetectionSchema,
   agentAccessDetectRequestSchema,
   agentAdapterEntries,
 } from '@clowder-ai/agent-contract';
@@ -43,6 +44,7 @@ const bundledClientDirectory = agentAccessClientDirectorySchema.parse({
 });
 
 const detectionRequestSchema = agentAccessDetectRequestSchema.extend({ adapterRef: z.string().max(200).optional() });
+const candidateClient = agentAccessDetectionSchema.shape.candidates.element.shape.clientId;
 type AdapterDiscovery = Pick<
   ReturnType<typeof createAgentAdapterV2Access>,
   'list' | 'declaration' | 'detectWithBinding' | 'describe'
@@ -159,15 +161,14 @@ export function registerAgentAccessRoutes(
           const declaration = agentAdaptersV2?.declaration(probe.binding.pluginInstanceId, probe.binding.packageDigest);
           const entry = declaration && agentAdapterEntries(declaration).find(({ id }) => id === target.contributionId);
           if (!entry) return;
-          const clientId =
-            'clientId' in entry
-              ? (bundledClientDirectory.clients.find(({ id }) => id === entry.clientId)?.id ?? 'acp')
-              : 'acp';
-          const hasAcp = 'carriers' in entry ? entry.carriers.includes('acp') : true;
+          const client = candidateClient.safeParse('clientId' in entry ? entry.clientId : 'acp');
+          const carriers = 'carriers' in entry ? entry.carriers : undefined;
+          const hasAcp = !carriers || carriers.includes('acp');
           return {
             id: listed.ref,
             label: probe.row.label,
-            clientId,
+            clientId: client.success ? client.data : ('acp' as const),
+            ...(carriers ? { memberCarriers: carriers } : {}),
             installed: probe.row.state.status !== 'not-installed',
             models: [],
             ...(hasAcp ? { acp: { agentProvider: listed.ref, command: 'plugin-agent', startupArgs: [] } } : {}),

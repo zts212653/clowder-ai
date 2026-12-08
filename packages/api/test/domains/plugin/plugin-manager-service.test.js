@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
-import { PluginManagerService } from '../dist/domains/plugin/manager/plugin-manager-service.js';
+import { PluginManagerService } from '../../../dist/domains/plugin/manager/plugin-manager-service.js';
 
 function digest(value) {
   return `sha512-${createHash('sha512').update(value).digest('base64')}`;
@@ -245,6 +245,7 @@ describe('F202 terminal Plugin Manager service', () => {
         setEnabled: async (...args) => lifecycleCalls.push(args),
         uninstall: async () => {},
       },
+      operationChanged: (pluginId) => lifecycleCalls.push(pluginId),
     });
 
     const result = await Promise.race([
@@ -254,7 +255,7 @@ describe('F202 terminal Plugin Manager service', () => {
 
     assert.notEqual(result, 'remote-blocked-operation');
     assert.equal(catalogReads, 0);
-    assert.deepEqual(lifecycleCalls, [['instance:github', false, 1]]);
+    assert.deepEqual(lifecycleCalls, [['instance:github', false, 1], 'github']);
   });
 
   it('notifies open consoles after a local archive is installed and reconciled', async () => {

@@ -6,7 +6,7 @@ import type {
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
-import type { AgentAdapterV2HostContext } from './agent-adapter-session-provider.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
 
 type Invoke = (

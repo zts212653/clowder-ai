@@ -1,12 +1,13 @@
-import type {
-  AgyProfileConfig,
-  CatCarrier,
-  CatColor,
-  CatId,
-  CatVariant,
-  CliConfig,
-  ClientId,
-  VoiceConfig,
+import {
+  type AgyProfileConfig,
+  CAT_CARRIERS,
+  type CatCarrier,
+  type CatColor,
+  type CatId,
+  type CatVariant,
+  type CliConfig,
+  type ClientId,
+  type VoiceConfig,
 } from '@cat-cafe/shared';
 import { z } from 'zod';
 
@@ -503,6 +504,7 @@ export const agentAccessDetectionSchema = z.object({
       id: z.string(),
       label: z.string(),
       clientId: clientIdSchema.or(z.literal('a2a')),
+      memberCarriers: z.array(z.enum(CAT_CARRIERS)).nonempty().optional(),
       installed: z.boolean(),
       models: z.array(z.string()),
       command: z.string().optional(),

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
-import { registerAgentAccessRoutes } from '../dist/routes/agent-adapters/agent-access-routes.js';
-import { catsRoutes } from '../dist/routes/cats.js';
-import { registerDshSetupRoutes } from '../dist/routes/dsh-setup-route.js';
+import { registerAgentAccessRoutes } from '../../dist/routes/agent-adapters/agent-access-routes.js';
+import { catsRoutes } from '../../dist/routes/cats.js';
+import { registerDshSetupRoutes } from '../../dist/routes/dsh-setup-route.js';
 
 async function fixture(t, agentAdaptersV2, findDshDesktop, readCustomAcp = () => []) {
   const app = Fastify();
@@ -126,7 +126,7 @@ for (const { pluginId, contributionId, clientId, carrier, title } of [
     f.setSplitAuthority(pluginId, { instance });
     assert.deepEqual((await f.request()).json(), {
       readiness: { state: 'ready' },
-      candidates: [{ id: ref, label: title, clientId, installed: true, models: [] }],
+      candidates: [{ id: ref, label: title, clientId, installed: true, memberCarriers: [carrier], models: [] }],
     });
   });
 }
@@ -198,6 +198,7 @@ test('member discovery projects ready declarations alongside scoped saved ACP an
         label: 'Kimi Code',
         clientId: 'kimi',
         installed: true,
+        memberCarriers: ['cli', 'acp'],
         models: [],
         acp: { agentProvider: ref, command: 'plugin-agent', startupArgs: [] },
       },
