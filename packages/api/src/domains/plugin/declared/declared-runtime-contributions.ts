@@ -30,6 +30,7 @@ import {
   directToolSchema,
   invokeDeclaredDirectTool,
 } from './declared-direct-tool-call.js';
+import { admitLifecycleHooks, isLifecycleHook, type LifecycleHookRegistry } from './declared-lifecycle-hooks.js';
 import { resolvePackageFile } from './declared-resource-paths.js';
 import { scheduleTask } from './declared-schedule-task.js';
 import { type DeclaredPluginWebhook, resolveDeclaredWebhook, validateDeclaredWebhooks } from './declared-webhooks.js';
@@ -53,12 +54,14 @@ export interface DeclaredRuntimeContributionHost {
   readonly redis?: RedisClient;
   /** F202 W2-3 h3b: without it, a package declaring `cloud-conversation-host` fails to activate. */
   readonly cloudConversationHosts?: CloudConversationHostRegistry;
+  readonly lifecycleHooks?: LifecycleHookRegistry;
 }
 
 interface ActiveRuntimeContributions {
   readonly releaseAgentProvider?: () => Promise<void>;
   readonly unregisterAgentAdapter?: () => void;
   readonly lifetime: AbortController;
+  readonly releaseLifecycleHooks?: () => void;
   readonly pluginId: string;
   readonly pluginInstanceId: string;
   readonly packageDigest: string;
@@ -111,6 +114,7 @@ export class DeclaredRuntimeContributions {
     const tools = contributions.filter((value): value is DirectToolContribution => value.type === 'tool');
     const webhooks = contributions.filter((value): value is WebhookContribution => value.type === 'webhook');
     const cloudHosts = contributions.filter(isCloudConversationHost);
+    const lifecycleHooks = contributions.filter(isLifecycleHook);
     // Track every activation, including packages with only static MCP/skill resources.
     // An active package with no direct tools is distinct from an inactive package.
     if (limbs.length > 0 && !this.host.limbRegistry) {
@@ -130,6 +134,12 @@ export class DeclaredRuntimeContributions {
       for (const tool of tools) directToolSchema(tool);
       validateDeclaredWebhooks(webhooks);
       await admitCloudConversationHosts(admission, cloudHosts, cloudHostRegistry, actions);
+      const invokeLifecycleHook = await admitLifecycleHooks(
+        pluginInstanceId,
+        lifecycleHooks,
+        this.host.lifecycleHooks,
+        actions,
+      );
       if (limbs.length > 0) {
         await this.#activateLimbs(admission, limbs, limbNodeIds, invoke);
       }
@@ -141,10 +151,20 @@ export class DeclaredRuntimeContributions {
       registerCloudConversationHosts(admission, cloudHosts, cloudHostRegistry, actions, cloudHostLeases);
       releaseAgentProvider = await this.host.agentSessionProviders?.activate(admission);
       unregisterAgentAdapter = this.host.registerAgentAdapter?.(admission);
+      const lifetime = new AbortController();
+      const releaseLifecycleHooks = invokeLifecycleHook
+        ? this.host.lifecycleHooks?.register(
+            { pluginId: admission.packageRecord.pluginId, pluginInstanceId },
+            lifecycleHooks,
+            invokeLifecycleHook,
+            lifetime.signal,
+          )
+        : undefined;
       this.#active.set(pluginInstanceId, {
         releaseAgentProvider,
         unregisterAgentAdapter,
-        lifetime: new AbortController(),
+        lifetime,
+        releaseLifecycleHooks,
         pluginId: admission.packageRecord.pluginId,
         pluginInstanceId,
         packageDigest: admission.instance.packageDigest,
@@ -170,10 +190,19 @@ export class DeclaredRuntimeContributions {
     const active = this.#active.get(pluginInstanceId);
     if (!active) return;
     this.#active.delete(pluginInstanceId);
+    active.releaseLifecycleHooks?.();
     active.lifetime.abort();
     active.unregisterAgentAdapter?.();
     this.#remove(active);
     await active.releaseAgentProvider?.();
+  }
+
+  revokeLifecycleHooks(pluginInstanceId: string): void {
+    this.#active.get(pluginInstanceId)?.releaseLifecycleHooks?.();
+  }
+
+  revokeAllLifecycleHooks(): void {
+    for (const contribution of this.#active.values()) contribution.releaseLifecycleHooks?.();
   }
 
   async refreshAgentSessionProviders(admission: PluginRuntimeAdmission): Promise<void> {
