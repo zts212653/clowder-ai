@@ -103,6 +103,7 @@ export function scriptedAcpMember({ config, client, projectRoot, model = config.
     provider,
     implementationSnapshot: () => ({ key: 'builtin:acp', clientId: config.clientId, generation }),
     getMetrics: leases.getMetrics,
+    contextCapability: provider.contextCapability,
     captureInvocationOptions: provider.captureInvocationOptions,
     invoke: (prompt, options) => bridge.invoke(prompt, { invocationId: randomUUID(), ...options }),
     async stop() {

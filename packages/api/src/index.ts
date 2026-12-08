@@ -2439,6 +2439,19 @@ async function initializeApi(
 
   const configuredAcpMembers = new Map<string, ConfiguredAcpMember>();
   const catalogAcpMembers = new Map<string, ConfiguredAcpMember>();
+  const acpRetirements = new Map<string, Promise<void>>();
+  const retireAcpMember = (id: string, member?: ConfiguredAcpMember) => {
+    if (!member) return acpRetirements.get(id);
+    const retired = member.retire();
+    acpRetirements.set(id, retired);
+    void retired.then(
+      () => {
+        if (acpRetirements.get(id) === retired) acpRetirements.delete(id);
+      },
+      () => {},
+    );
+    return retired;
+  };
   const sessionContractSettings = readSessionContractSettings(process.env);
   for (const warning of sessionContractSettings.warnings) app.log.warn(warning);
   const sessionImplementations = new SessionImplementationRegistry();
@@ -2480,7 +2493,7 @@ async function initializeApi(
                 activeRegisteredSessionIds.add(id);
                 const previousCatalog = catalogAcpMembers.get(id);
                 if (previousCatalog) {
-                  await previousCatalog.retire();
+                  await retireAcpMember(id, previousCatalog);
                   catalogAcpMembers.delete(id);
                   if (configuredAcpMembers.get(id) === previousCatalog) configuredAcpMembers.delete(id);
                 }
@@ -2560,8 +2573,9 @@ async function initializeApi(
                   const previous = configuredAcpMembers.get(id);
                   if (previous && catalogAcpMembers.get(id) === previous && previous.matches(next))
                     return previous.service;
-                  await previous?.retire();
+                  const prior = retireAcpMember(id, previous);
                   const member = createConfiguredAcpMember(next);
+                  member.deferAcquireUntil(prior);
                   configuredAcpMembers.set(id, member);
                   catalogAcpMembers.set(id, member);
                   return member.service;
@@ -2590,7 +2604,7 @@ async function initializeApi(
       }
       for (const [id, member] of catalogAcpMembers) {
         if (activeCatalogAcpIds.has(id)) continue;
-        await member.retire();
+        retireAcpMember(id, member);
         catalogAcpMembers.delete(id);
         if (configuredAcpMembers.get(id) === member) configuredAcpMembers.delete(id);
       }
@@ -5873,9 +5887,9 @@ async function initializeApi(
                 acpConfig: declaration.acp,
               };
             },
-            async (member) => {
+            (member) => {
               const previous = configuredAcpMembers.get(catId);
-              if (previous !== member) await previous?.retire();
+              if (previous !== member) member.deferAcquireUntil(retireAcpMember(catId, previous));
               configuredAcpMembers.set(catId, member);
             },
           ),

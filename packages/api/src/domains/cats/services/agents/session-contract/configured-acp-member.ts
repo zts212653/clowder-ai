@@ -144,8 +144,10 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
   });
 
   const lifetime = new AbortController();
+  let predecessor: Promise<void> | undefined;
   const leases = createAcpStdioLeases({
     lifetime: lifetime.signal,
+    predecessor: () => predecessor,
     idleTtlMs: acpConfig.pool?.idleTtlMs ?? 1_800_000,
     maxProcesses: acpConfig.pool?.maxLiveProcesses ?? defaultAcpPoolMaxProcesses(config.clientId),
     multiplex: acpConfig.supportsMultiplexing === true,
@@ -194,7 +196,86 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
       resumeNativeSessionId: opts?.sessionId,
     }),
   });
-  const service: AgentService = {
+  let pins = 0;
+  let retiring: Promise<void> | undefined;
+  let resolveUnpinned: (() => void) | undefined;
+  const unpinned = new Promise<void>((resolve) => {
+    resolveUnpinned = resolve;
+  });
+  const retire = () => {
+    if (pins === 0) resolveUnpinned?.();
+    retiring ??= Promise.all([predecessor, unpinned.then(leases.retireWhenIdle)]).then(() => undefined);
+    void retiring.catch(() => {});
+    return retiring;
+  };
+  const pin = () => {
+    if (retiring) throw new StaleServiceSourceConflict('ACP member retired before admission');
+    pins++;
+    return async () => {
+      if (--pins === 0 && retiring) {
+        resolveUnpinned?.();
+        await retiring;
+      }
+    };
+  };
+  const invoke: AgentService['invoke'] = (prompt, options) =>
+    bridge.invoke(prompt, { ...options, invocationId: options?.invocationId ?? randomUUID() });
+  const forInvocation = (): AgentService => {
+    let owned: (() => Promise<void>) | undefined = pin();
+    let disposed = false;
+    let streams = 0;
+    const releasePin = async () => {
+      const release = owned;
+      owned = undefined;
+      await release?.();
+    };
+    const view: AgentService = {
+      ...service,
+      forInvocation: () => view,
+      async releaseInvocation() {
+        disposed = true;
+        if (!streams) await releasePin();
+      },
+      invoke(prompt, options) {
+        if (disposed) throw new Error('ACP invocation ownership released');
+        owned ??= pin();
+        streams++;
+        let finished = false;
+        const finish = async () => {
+          if (finished) return;
+          finished = true;
+          if (--streams === 0) await releasePin();
+        };
+        const stream = (async function* () {
+          try {
+            yield* invoke(prompt, options);
+          } finally {
+            await finish();
+          }
+        })();
+        const close = stream.return.bind(stream);
+        stream.return = async (value) => {
+          try {
+            return await close(value);
+          } finally {
+            // A return before the first next never enters the generator's finally.
+            await finish();
+          }
+        };
+        const fail = stream.throw.bind(stream);
+        stream.throw = async (cause) => {
+          try {
+            return await fail(cause);
+          } finally {
+            await finish();
+          }
+        };
+        return stream;
+      },
+    };
+    return view;
+  };
+  const service: AgentService & { disposeHostService(): Promise<void> } = {
     cancellationMode: 'drain',
     windowsProviderHosts: false,
     implementationSnapshot: () => ({
@@ -209,25 +290,19 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
       activeInvocationGuidance: 'unsupported',
     }),
     contextBinding: () => ({ model, source: 'service_spawn' }),
-    contextCapability: () => ({
-      provider: config.clientId,
-      carrier: 'acp',
-      reportsRuntimeWindow: true,
-      authoritativeUsage: true,
-      usageTelemetry: 'conditional',
-      nativeWindowControl: false,
-      nativeCompressionControl: false,
-      observesCompression: false,
-      reason: 'ACP context usage depends on the configured client.',
-    }),
+    contextCapability: provider.contextCapability,
     captureInvocationOptions(options) {
       if ('accountRef' in options && options.accountRef !== accountSource.account?.id)
         throw new StaleServiceSourceConflict('ACP selected account changed; refresh this member before admission.');
       return provider.captureInvocationOptions(options);
     },
-    invoke(prompt, options) {
-      return bridge.invoke(prompt, { ...options, invocationId: options?.invocationId ?? randomUUID() });
+    forInvocation,
+    async disposeHostService() {
+      const deferred = pins > 0 || leases.getMetrics().activeLeaseCount > 0 || predecessor !== undefined;
+      const stopped = retire();
+      if (!deferred) await stopped;
     },
+    invoke: (prompt, options) => forInvocation().invoke(prompt, options),
   };
   let stopping: Promise<void> | undefined;
   const stop = () => {
@@ -238,10 +313,16 @@ export function createConfiguredAcpMember(input: ConfiguredAcpMemberInput) {
     provider,
     service,
     stop,
-    retire: leases.retireWhenIdle,
+    retire,
+    deferAcquireUntil(retirement: Promise<void> | undefined) {
+      if (!retirement || retirement === predecessor) return;
+      predecessor = predecessor ? Promise.all([predecessor, retirement]).then(() => undefined) : retirement;
+      void predecessor.catch(() => {});
+    },
     getMetrics: leases.getMetrics,
     matches(next: ConfiguredAcpMemberInput) {
       if (
+        retiring ||
         projectRoot !== next.projectRoot ||
         model !== next.model ||
         !isDeepStrictEqual(config, next.config) ||
@@ -274,9 +355,10 @@ export function createDeclaredAcpMember(
       .then(async () => {
         const next = currentInput();
         if (current?.matches(next)) return current;
-        await current?.retire();
+        const prior = current?.retire();
         if (disposed) throw new Error('ACP member registration is unavailable');
         const member = createConfiguredAcpMember(next);
+        member.deferAcquireUntil(prior);
         await observe(member);
         current = member;
         return member;

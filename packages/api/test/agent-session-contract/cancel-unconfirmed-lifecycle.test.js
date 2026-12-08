@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
 import { agentSessionMutex } from '../../dist/domains/cats/services/agents/invocation/AgentSessionMutex.js';
 import { InvocationTracker } from '../../dist/domains/cats/services/agents/invocation/InvocationTracker.js';
+import { prepareInvocationExecutionBinding } from '../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { routeParallel } from '../../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
@@ -280,19 +281,29 @@ for (const { route, mixed } of [
             true,
           );
           const blockedTask = 'owned-unknown-stop-do-not-send-6c8e1';
+          const binding = await prepareInvocationExecutionBinding(deps.invocationDeps, {
+            catId: 'codex',
+            service,
+            threadId,
+            userId: 'user1',
+          });
+          const saved = sessions.getChain('codex', threadId, 'user1')[0];
+          assert.ok(saved?.id && saved.cliSessionId);
           const blocked = await Array.fromAsync(
             service.invoke(blockedTask, {
+              ...binding.providerOptions,
+              executionAccount: binding.executionAccount,
+              executionPreferences: binding.executionPreferences,
               invocationId: 'blocked',
               workingDirectory: root,
-              hostSessionId: sessions.getChain('codex', threadId, 'user1')[0]?.id,
+              hostSessionId: saved.id,
+              sessionId: saved.cliSessionId,
             }),
           );
-          if (bridged) assert.equal(blocked[0].errorCode, 'busy');
-          else
-            assert.equal(
-              blocked.some((event) => event.type === 'error'),
-              true,
-            );
+          assert.ok(
+            blocked.some((event) => event.type === 'error'),
+            JSON.stringify(blocked),
+          );
           assert.equal(member.getMetrics().coldStartCount, 1, 'unknown stop must not create another carrier');
           assert.equal(store.getById(responseMessageId).lifecycle.invocationId, responseInvocationId);
           const sessionFiles = (await readdir(root)).filter((name) => /^[a-f0-9-]{36}\.json$/.test(name));

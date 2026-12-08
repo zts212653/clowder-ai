@@ -19,6 +19,7 @@ export function createAcpStdioLeases(input: {
   idleTtlMs: number;
   multiplex: boolean;
   lifetime: AbortSignal;
+  predecessor?: () => Promise<void> | undefined;
 }) {
   const carriers = new Set<Carrier>();
   const owners = new Map<string, Carrier>();
@@ -61,7 +62,8 @@ export function createAcpStdioLeases(input: {
     }
     if (!carriers.size) resolveEmpty?.();
     await empty;
-    await retirement.wait(scope, AbortSignal.timeout(30_000));
+    // The successor bounds its own wait. Exact late child exit can still clear this shared fence.
+    await retirement.wait(scope, new AbortController().signal);
   };
 
   return {
@@ -69,6 +71,8 @@ export function createAcpStdioLeases(input: {
       if (retiring) throw new Error('ACP carrier is retiring');
       const admission = AbortSignal.any([input.lifetime, signal, AbortSignal.timeout(30_000)]);
       admission.throwIfAborted();
+      const predecessor = input.predecessor?.();
+      if (predecessor) await waitForAcpRetirement(predecessor, admission);
       await retirement.wait(scope, admission);
 
       for (const carrier of carriers) {

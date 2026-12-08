@@ -69,6 +69,20 @@ export function createAcpStdioSessionProvider({
     string,
     { nativeId?: string; resume?: Resume; active?: { controller: AbortController; invocationId: string } }
   >();
+  let observedUsage = false;
+  const contextCapability: NonNullable<AgentService['contextCapability']> = () => ({
+    provider: config.clientId,
+    carrier: 'acp',
+    reportsRuntimeWindow: true,
+    authoritativeUsage: true,
+    usageTelemetry: observedUsage ? 'available' : 'conditional',
+    nativeWindowControl: false,
+    nativeCompressionControl: false,
+    observesCompression: false,
+    reason: observedUsage
+      ? 'The active ACP client reported authoritative usage.'
+      : 'ACP context usage depends on the configured client.',
+  });
   const captureInvocationOptions: NonNullable<AgentService['captureInvocationOptions']> = async (input) => {
     assertCurrent();
     const declared = acpConfig();
@@ -313,6 +327,8 @@ export function createAcpStdioSessionProvider({
               for (const message of Array.isArray(result) ? result : result ? [result] : []) {
                 if (message.type === 'recall_input_update') await options?.onRecallInputUpdate?.(message);
                 else {
+                  const used = message.metadata?.usage?.contextUsedTokens;
+                  if (message.type === 'agent_loop' && used !== undefined && used >= 0) observedUsage = true;
                   visible ||= ['text', 'tool_use', 'tool_result'].includes(message.type);
                   yield { [hostAcpUpdate]: message };
                 }
@@ -471,5 +487,5 @@ export function createAcpStdioSessionProvider({
     lifetime,
     { hostAcpCompatibility: true },
   );
-  return { ...provider, usesSessionInstructions: false, captureInvocationOptions };
+  return { ...provider, usesSessionInstructions: false, captureInvocationOptions, contextCapability };
 }
