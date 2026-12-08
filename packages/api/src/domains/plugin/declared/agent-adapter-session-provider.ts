@@ -383,6 +383,11 @@ export function createAgentAdapterSessionProvider(
         }
       }
       if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
+      if (event.type === 'output' && event.message) {
+        const { nativeTurnId, ...message } = event.message;
+        yield { ...event, message, scope: 'turn', sessionId, turn: { ...turn, nativeTurnId }, seq: ++seq };
+        continue;
+      }
       const completed = event.type === 'done' && event.outcome === 'completed';
       if (completed) {
         for (const block of terminal.readNativeGeneratedImages?.() ?? [])

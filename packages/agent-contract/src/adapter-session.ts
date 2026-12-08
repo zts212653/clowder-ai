@@ -67,6 +67,16 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     type: z.literal('output'),
     text: z.string(),
     textMode: z.enum(['append', 'replace']).default('append'),
+    message: z
+      .strictObject({
+        nativeId: nativeId.max(256),
+        nativeTurnId: nativeId.max(256),
+        channel: z.enum(['final', 'commentary', 'unknown']),
+        complete: z.boolean(),
+        textMode: z.enum(['append', 'replace']),
+        displayPrefixLength: z.literal(2).optional(),
+      })
+      .optional(),
   }),
   z.strictObject({ type: z.literal('status'), detail: message }),
   z.strictObject({ type: z.literal('tool_call'), callId: toolId, name: toolId, input: z.unknown().optional() }),
