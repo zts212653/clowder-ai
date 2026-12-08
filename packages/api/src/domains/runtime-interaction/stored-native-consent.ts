@@ -16,7 +16,10 @@ export async function requireStoredNativeConsent(input: {
   cwd: string;
   profileRevision: string;
   fingerprint: string;
-  prompt: Pick<Parameters<RuntimeInteractionPort['request']>[0], 'provider' | 'title' | 'description' | 'decisions'>;
+  prompt: Pick<
+    Extract<Parameters<RuntimeInteractionPort['request']>[0], { kind: 'approval' }>,
+    'provider' | 'title' | 'description' | 'decisions'
+  >;
   port?: Pick<RuntimeInteractionPort, 'request'>;
   signal: AbortSignal;
   assertCurrent(): Promise<void>;
