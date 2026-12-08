@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import Fastify from 'fastify';
 import { resolveForClient } from '../src/config/account-resolver.js';
 import { readAccountStoreSnapshot } from '../src/config/account-store-snapshot.js';
+import { areWin32DirectoriesAclPrivate } from '../src/config/win32-fs-security.js';
 import { accountsRoutes } from '../src/routes/accounts.js';
 
 let root: string;
@@ -43,7 +44,9 @@ test('AGY accounts own independent official login directories; saving never bind
     assert.notEqual(av.agy.credentialHome, bv.agy.credentialHome);
     assert.equal(av.agyLoginStatus, 'not_logged_in');
     assert.ok(av.agyLoginCommand.includes('agy:account:login'));
-    assert.equal(lstatSync(av.agy.credentialHome).mode & 0o077, 0);
+    if (process.platform === 'win32')
+      assert.ok(areWin32DirectoriesAclPrivate([av.agy.credentialHome, bv.agy.credentialHome]));
+    else assert.equal(lstatSync(av.agy.credentialHome).mode & 0o077, 0);
     assert.deepEqual(readAccountStoreSnapshot(root).resolve(av.id).account?.agy, av.agy);
     assert.deepEqual(resolveForClient(root, 'google', av.id)?.agy, av.agy);
     assert.equal(resolveForClient(root, 'google', av.id)?.envVars, undefined);
