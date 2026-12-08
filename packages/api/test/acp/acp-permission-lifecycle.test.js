@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgyAcpPermissionHandler } from '../../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { createAcpPermissionHandler } from '../../dist/domains/cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import { RuntimeInteractionService } from '../../dist/domains/runtime-interaction/RuntimeInteractionService.js';
 import { InMemoryRuntimeInteractionStore } from '../../dist/domains/runtime-interaction/stores/InMemoryRuntimeInteractionStore.js';
@@ -47,16 +46,8 @@ async function pending(store) {
   assert.fail('missing pending confirmation');
 }
 
-test('ask user cannot broaden the real AGY guard from allow_once to allow_always', async () => {
-  const guard = createAgyAcpPermissionHandler({
-    sessionId: 's',
-    workspace: process.cwd(),
-    profileHome: process.cwd(),
-    autoApprove: false,
-    readOnly: false,
-    mcpServers: ['trusted'],
-    isActive: () => true,
-  });
+test('ask user cannot broaden allow_once from a carrier guard to allow_always', async () => {
+  const guard = (_request, respond) => respond({ optionId: 'once' });
   let card;
   let result;
   const handler = createAcpPermissionHandler({

@@ -131,7 +131,10 @@ export type AgentAdapterSessionInvocation = (
 ) => Promise<unknown>;
 
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
-function nativeAcpFacts(options?: HostOptions) {
+export function nativeAcpFacts(
+  options?: Pick<HostOptions, 'registeredAcpLaunch' | 'accountEnv' | 'cliConfigArgs' | 'executionAccount'>,
+  historyAccount?: LocalSessionReadInput['account'],
+) {
   const registration = options?.registeredAcpLaunch;
   if (!registration) return undefined;
   const { command, startupArgs, transport, permissionPolicy, protocolAdapter } = registration.config;
@@ -142,10 +145,14 @@ function nativeAcpFacts(options?: HostOptions) {
     permissionPolicy,
     hasProtocolAdapter: Boolean(protocolAdapter),
     hasEnvironmentOverrides: Boolean(
-      Object.keys(registration.environment ?? {}).length || Object.keys(options?.accountEnv ?? {}).length,
+      Object.keys(registration.environment ?? {}).length ||
+        Object.keys(options?.accountEnv ?? {}).length ||
+        Object.keys(historyAccount?.envVars ?? {}).length ||
+        historyAccount?.baseUrl ||
+        historyAccount?.nativeSourceRevision,
     ),
     hasArgumentOverrides: Boolean(options?.cliConfigArgs?.length),
-    authType: options?.executionAccount?.authType,
+    authType: options?.executionAccount?.authType ?? historyAccount?.authType,
   };
 }
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */

@@ -9,7 +9,6 @@ import { scopeOpenCodeHistory } from '../../../cats/services/session/import/Open
 import { captureTerminalInteraction } from '../../../terminal/capture-terminal-interaction.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
-import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
@@ -33,7 +32,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
       claude: () => ({ localSessions: grantClaudeLocalSessions(catId, localSession) }),
       codex: () => grantCodexLocalSessions(catId, localSession),
       opencode: () => ({ localSessions: scopeOpenCodeHistory(localSession) }),
-      agy: () => grantSavedAgyLocalSessions(request),
     };
     return histories[grant.command]?.();
   }

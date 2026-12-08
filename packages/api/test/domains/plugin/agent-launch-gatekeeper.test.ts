@@ -59,7 +59,8 @@ test('declared native controls bind an exact workspace, source and target', asyn
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'declared-rotation-')));
   const other = await mkdtemp(join(tmpdir(), 'declared-rotation-other-'));
   t.after(() => Promise.all([workspace, other].map((path) => rm(path, { recursive: true, force: true }))));
-  const role = catRegistry.get('opus').config;
+  const role = catRegistry.tryGet('opus')?.config;
+  assert.ok(role);
   const implementationKey = 'plugin:catalog.fixture/agent';
   const sessionId = 'original';
   const boundary = {

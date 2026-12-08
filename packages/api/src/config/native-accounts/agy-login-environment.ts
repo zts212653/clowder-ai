@@ -1,7 +1,6 @@
 import { accessSync, constants } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import type { AgentServiceOptions } from '../../../../types.js';
 
 const FORBIDDEN_ACCOUNT_ENV_EXACT = new Set([
   'GEMINI_API_KEY',
@@ -173,16 +172,4 @@ export function isolatedOAuthEnv(home: string, accountEnv?: Record<string, strin
     CAT_CAFE_HOST_NODE_ID: process.env.CAT_CAFE_HOST_NODE_ID ?? null,
   };
   return env;
-}
-
-export function executionOwnerEnv(options?: AgentServiceOptions): Record<string, string> {
-  const context = options?.auditContext;
-  if (!context) return {};
-  return {
-    CAT_CAFE_EXECUTION_ID: context.executionId ?? context.invocationId,
-    CAT_CAFE_INVOCATION_ID: context.invocationId,
-    CAT_CAFE_THREAD_ID: context.threadId,
-    CAT_CAFE_CAT_ID: context.catId,
-    CAT_CAFE_USER_ID: context.userId,
-  };
 }

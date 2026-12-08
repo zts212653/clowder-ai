@@ -7,9 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { acquireAgyNativeProfileTurn } from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-profile-turn.js';
-import { acquireAgyNativeProfileTurnAsync } from '../dist/domains/cats/services/agents/providers/agy-native/profile-turn/async.js';
-import { retiredProcessIdentity } from './helpers/retired-process-identity.js';
+import { acquireProfileTurn } from '../../helpers/native-profile-lease-fixture.js';
+import { retiredProcessIdentity } from '../../helpers/retired-process-identity.js';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'native-async-lease-'));
@@ -30,7 +29,7 @@ for (const redirected of [false, true]) {
       mkdirSync(join(run, '.gemini/config/cat-cafe-credentials'), { recursive: true });
       writeFileSync(credential(run), '{}');
     }
-    const release = acquireAgyNativeProfileTurn(home, 'old', { conversationId: 'A', runHome: a });
+    const release = await acquireProfileTurn(home, 'old', { conversationId: 'A', runHome: a });
     try {
       const db = new Database(path);
       const owner = JSON.parse(db.prepare('SELECT owner FROM native_conversation_turn').get().owner);
@@ -41,22 +40,16 @@ for (const redirected of [false, true]) {
       if (redirected) {
         rmSync(a, { recursive: true });
         symlinkSync(b, a, 'dir');
-        await assert.rejects(
-          acquireAgyNativeProfileTurnAsync(home, 'next', { conversationId: 'A' }),
-          /ancestor is unsafe/,
-        );
+        await assert.rejects(acquireProfileTurn(home, 'next', { conversationId: 'A' }), /ancestor is unsafe/);
       } else {
-        const finish = await acquireAgyNativeProfileTurnAsync(home, 'next', { conversationId: 'A' });
+        const finish = await acquireProfileTurn(home, 'next', { conversationId: 'A' });
         assert.equal(existsSync(credential(a)), false);
-        await assert.rejects(
-          acquireAgyNativeProfileTurnAsync(home, 'duplicate', { conversationId: 'A' }),
-          /Another native turn/,
-        );
+        await assert.rejects(acquireProfileTurn(home, 'duplicate', { conversationId: 'A' }), /Another native turn/);
         await finish();
       }
       assert.equal(existsSync(credential(b)), true);
     } finally {
-      release();
+      await release();
     }
   });
 }
@@ -64,7 +57,7 @@ for (const redirected of [false, true]) {
 test('a concurrent owner replacement fences async process evidence before takeover', async (t) => {
   const deadIdentity = await retiredProcessIdentity(t);
   const { home, path } = fixture(t);
-  const release = acquireAgyNativeProfileTurn(home, 'old');
+  const release = await acquireProfileTurn(home, 'old');
   const db = new Database(path);
   const live = db.prepare('SELECT owner FROM native_profile_turn').get().owner;
   const retired = JSON.parse(live);
@@ -85,7 +78,7 @@ test('a concurrent owner replacement fences async process evidence before takeov
   };
   syncBuiltinESMExports();
   try {
-    await assert.rejects(acquireAgyNativeProfileTurnAsync(home, 'takeover'), /ownership changed/);
+    await assert.rejects(acquireProfileTurn(home, 'takeover'), /ownership changed/);
     assert.equal(replaced, true);
     assert.deepEqual(db.prepare('SELECT token, owner FROM native_profile_turn').get(), {
       token: 'replacement-token',
@@ -95,14 +88,14 @@ test('a concurrent owner replacement fences async process evidence before takeov
     childProcess.execFile = original;
     syncBuiltinESMExports();
     db.close();
-    release();
+    await release();
   }
 });
 
 test('async lease release waits for its exact deletion without blocking other API work', async (t) => {
   const { home, path } = fixture(t);
-  const release = await acquireAgyNativeProfileTurnAsync(home, 'owner');
-  const child = childProcess.fork(new URL('./helpers/managed-job-lock-holder.mjs', import.meta.url), [path], {
+  const release = await acquireProfileTurn(home, 'owner');
+  const child = childProcess.fork(new URL('../../helpers/managed-job-lock-holder.mjs', import.meta.url), [path], {
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   t.after(() => {

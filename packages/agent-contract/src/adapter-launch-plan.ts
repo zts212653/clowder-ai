@@ -126,6 +126,7 @@ export const agentAdapterLaunchPlanSchema = z
                   path: packagePath,
                 }),
                 orphanCredentialDirectory: packagePath,
+                scope: z.enum(['profile', 'conversation']).optional(),
               })
               .optional(),
             effectGuard: z.literal(true).optional(),
@@ -234,7 +235,10 @@ export const agentAdapterLaunchPlanSchema = z
     ({ action, executable }) =>
       executable.source !== 'packageNode' ||
       !executable.nativeInput?.profileLease ||
-      (action === 'startTurn' && Boolean(executable.nativeInput.runDirectory)),
+      (Boolean(executable.nativeInput.runDirectory) &&
+        (action === 'startTurn' ||
+          (executable.nativeInput.profileLease.scope === 'profile' &&
+            (action === 'listLocalSessions' || action === 'inspectLocalSession')))),
     'A native profile lease requires a private turn directory',
   );
 

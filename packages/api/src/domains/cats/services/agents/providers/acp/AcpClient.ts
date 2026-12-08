@@ -112,7 +112,6 @@ export interface AcpClientConfig {
   /** Isolated subscription profiles must not inherit API keys or host credentials. */
   inheritParentEnv?: boolean;
   /** Official AGY 1.4 reports some errors as text + end_turn; exact provider stderr supplies failure provenance. */
-  antigravityDiagnostics?: boolean;
   /** The carrier sends the final usage notification after its successful prompt response. */
   waitForFinalUsage?: boolean;
   onSessionCommands?: (sessionId: string, commands: readonly string[]) => void;
@@ -247,8 +246,6 @@ interface PendingAcpRequest {
 const NATIVE_HOME_ENV_KEYS = ['HOME', 'USERPROFILE', 'KIMI_CODE_HOME', 'DSH_HOME'] as const;
 
 export class AcpClient {
-  private providerDiagnosticTail = '';
-  private readonly failedProviderSessions = new Set<string>();
   private readonly sessionPermissionHandlers = new Map<string, AcpPermissionHandler>();
 
   get agentCapabilities(): AcpInitializeResult['agentCapabilities'] | undefined {
@@ -498,20 +495,6 @@ export class AcpClient {
   ): Promise<AcpInitializeResult> {
     this.connection = child;
     this.childEnv = childEnv;
-    if (this.config.antigravityDiagnostics) {
-      child.stderr?.on('data', (chunk: Buffer) => {
-        this.providerDiagnosticTail = (this.providerDiagnosticTail + chunk.toString()).slice(-8192);
-        const lines = this.providerDiagnosticTail.split('\n');
-        this.providerDiagnosticTail = lines.pop() ?? '';
-        for (const line of lines) {
-          const session =
-            /(?:Antigravity SDK error processing prompt for session|Agent connection lost for session|Failed to rebuild agent for session)\s+([A-Za-z0-9_-]+)(?:\s|$)/.exec(
-              line,
-            )?.[1];
-          if (session && this.sessionPromptPendingIds.has(session)) this.failedProviderSessions.add(session);
-        }
-      });
-    }
     observeAcpStderr(child.stderr, childEnv, (text, capacity) => {
       const redacted = this.wireRedactor.text(text);
       log.warn({ pid: child.pid }, '[acp stderr] %s', redacted);
@@ -1162,13 +1145,6 @@ export class AcpClient {
         yield queue.shift()!;
       }
       if (promptError) throw promptError;
-      if (this.config.antigravityDiagnostics) {
-        // stdout/stderr use distinct pipes. Drain ready diagnostics emitted by
-        // this provider before accepting its otherwise-successful RPC result.
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        if (this.failedProviderSessions.has(sessionId))
-          throw new AcpProtocolError(-32000, 'AGY ACP provider execution failed (session-scoped stderr diagnostic)');
-      }
       return stopReason;
     } finally {
       finalUsage?.();
@@ -1176,7 +1152,6 @@ export class AcpClient {
       if (budgetTimer) clearTimeout(budgetTimer);
       this.sessionCancelCallbacks.delete(sessionId);
       this.sessionPromptPendingIds.delete(sessionId);
-      this.failedProviderSessions.delete(sessionId);
       this.capacityListeners.delete(capacityInjector);
       const idx = this.notificationListeners.indexOf(listener);
       if (idx >= 0) this.notificationListeners.splice(idx, 1);

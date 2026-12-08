@@ -366,6 +366,7 @@ export function createAgentLaunchTransport({
           });
           if (physical && !pathsEqual(root, physical))
             throw new HostProviderLaunchRejected('Configured agent profile root is linked');
+          if (history && !physical) throw new HostProviderLaunchRejected('Configured agent history is unavailable');
           if (!physical) {
             const volume = parse(root).root;
             await ensureAgentProfileDirectory(volume, relative(volume, root).split(/[/\\]/).join('/'));
@@ -374,6 +375,7 @@ export function createAgentLaunchTransport({
             if (error.code !== 'ENOENT') throw error;
             return undefined;
           });
+          if (history && !present) throw new HostProviderLaunchRejected('Configured agent history is unavailable');
           await ensureAgentProfileDirectory(root, [name, ...directory.split('/').slice(0, -1)].join('/'));
           if (!present) {
             if (process.platform === 'win32') createWin32PrivateDirectory(candidate);
@@ -833,11 +835,11 @@ export function createAgentLaunchTransport({
                   ),
                 }),
               reasoningEffortOverride: context.nativePreferences?.reasoningEffortOverride,
+              ...((resumeBinding || history) && { acpRegistration: context.nativeAcpRegistration }),
               ...(resumeBinding
                 ? {
                     nativeSessionBinding: context.nativePreferences?.nativeSessionBinding,
                     requiredTools: context.nativePreferences?.requiredTools,
-                    acpRegistration: context.nativeAcpRegistration,
                     legacyHistoryDirectory,
                   }
                 : {}),
@@ -904,7 +906,10 @@ export function createAgentLaunchTransport({
                     home: profileHome,
                     runHome,
                     accountHome: directory,
-                    conversationId: context.action === 'startTurn' ? context.nativeSessionId : undefined,
+                    conversationId:
+                      profileLease.scope !== 'profile' && context.action === 'startTurn'
+                        ? context.nativeSessionId
+                        : undefined,
                     invocationId: context.invocationId,
                     signal: processSignal,
                     layout: {
@@ -959,7 +964,8 @@ export function createAgentLaunchTransport({
                       signal: processSignal,
                     })
                   : undefined;
-              if (lease && context.action === 'startTurn') context.onNativeBound?.(lease.bindConversation);
+              if (lease && profileLease?.scope !== 'profile' && context.action === 'startTurn')
+                context.onNativeBound?.(lease.bindConversation);
               return {
                 metadata: { ...metadata, ...(approval && { approvalBridgeFile: approval.bridgeFile }) },
                 ...(servers && {

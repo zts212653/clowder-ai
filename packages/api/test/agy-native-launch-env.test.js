@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { isolatedOAuthEnv } from '../dist/domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
+import { isolatedOAuthEnv } from '../dist/config/native-accounts/agy-login-environment.js';
 
 test('isolated OAuth uses the native temporary directory for TMPDIR', () => {
   withEnv({ TMPDIR: process.platform === 'win32' ? '/tmp' : undefined }, () => {

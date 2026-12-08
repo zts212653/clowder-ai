@@ -6,16 +6,13 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  acquireAgyNativeProfileTurn,
-  waitForAgyNativeProfileTurn,
-} from '../dist/domains/cats/services/agents/providers/agy-native/agy-native-profile-turn.js';
-import { cleanupDurableManagedGateAttempt } from '../dist/infrastructure/managed-runner-durable-attempt.js';
+import { acquireProfileTurn, waitForProfileTurn } from '../../helpers/native-profile-lease-fixture.js';
+import { cleanupDurableManagedGateAttempt } from '../../../dist/infrastructure/managed-runner-durable-attempt.js';
 
 test('waiting for a known live Native owner never synchronously enumerates the host', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'native-loop-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const release = acquireAgyNativeProfileTurn(home, 'first', { conversationId: 'A' });
+  const release = await acquireProfileTurn(home, 'first', { conversationId: 'A' });
   const original = childProcess.spawnSync;
   let fullHostReads = 0;
   childProcess.spawnSync = function (command, args, ...rest) {
@@ -25,23 +22,23 @@ test('waiting for a known live Native owner never synchronously enumerates the h
   syncBuiltinESMExports();
   const abort = new AbortController();
   try {
-    const pending = waitForAgyNativeProfileTurn(home, 'waiting', abort.signal, { conversationId: 'A' });
+    const pending = waitForProfileTurn(home, 'waiting', abort.signal, { conversationId: 'A' });
     setImmediate(() => abort.abort());
     await assert.rejects(pending, { name: 'AbortError' });
     assert.equal(fullHostReads, 0, 'a live owner does not require a synchronous whole-host environment scan');
   } finally {
     childProcess.spawnSync = original;
     syncBuiltinESMExports();
-    release();
+    await release();
   }
 });
 
 test('Native lease lock contention yields to cancellation instead of blocking the API', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'native-lock-loop-'));
-  const release = acquireAgyNativeProfileTurn(home, 'seed');
-  release();
+  const release = await acquireProfileTurn(home, 'seed');
+  await release();
   const child = childProcess.fork(
-    new URL('./helpers/managed-job-lock-holder.mjs', import.meta.url),
+    new URL('../../helpers/managed-job-lock-holder.mjs', import.meta.url),
     [join(home, '.cat-cafe-native-turn.sqlite')],
     { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
   );
@@ -53,11 +50,11 @@ test('Native lease lock contention yields to cancellation instead of blocking th
   const abort = new AbortController();
   setImmediate(() => abort.abort());
   const start = performance.now();
-  const pending = waitForAgyNativeProfileTurn(home, 'waiting', abort.signal);
+  const pending = waitForProfileTurn(home, 'waiting', abort.signal);
   const synchronousMs = performance.now() - start;
   const outcome = await pending.then(
-    (finish) => {
-      finish();
+    async (finish) => {
+      await finish();
       return 'acquired';
     },
     (error) => error.name,

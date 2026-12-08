@@ -7,34 +7,28 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
-import { retiredProcessIdentity } from './helpers/retired-process-identity.js';
+import { retiredProcessIdentity } from '../../helpers/retired-process-identity.js';
 
-const moduleUrl = new URL(
-  '../dist/domains/cats/services/agents/providers/agy-native/agy-native-profile-turn.js',
-  import.meta.url,
-);
-const { acquireAgyNativeProfileTurn, waitForAgyNativeProfileTurn } = await import(moduleUrl.href);
-const { readUnixProcessSnapshotSync, sameUnixProcess } = await import('../dist/utils/cli-process-ownership.js');
+const moduleUrl = new URL('../../helpers/native-profile-lease-fixture.js', import.meta.url);
+const { acquireProfileTurn, waitForProfileTurn } = await import(moduleUrl.href);
+const { readUnixProcessSnapshotSync, sameUnixProcess } = await import('../../../dist/utils/cli-process-ownership.js');
 
 test('conversation leases allow other conversations and retain same-conversation cancellation/drain fencing', async () => {
   const home = mkdtempSync(join(tmpdir(), 'f325-conversation-lease-'));
   const releases = [];
   try {
-    releases.push(acquireAgyNativeProfileTurn(home, 'first', { conversationId: 'A' }));
-    releases.push(acquireAgyNativeProfileTurn(home, 'other', { conversationId: 'B' }));
-    assert.throws(() => acquireAgyNativeProfileTurn(home, 'duplicate', { conversationId: 'A' }), /Another native turn/);
+    releases.push(await acquireProfileTurn(home, 'first', { conversationId: 'A' }));
+    releases.push(await acquireProfileTurn(home, 'other', { conversationId: 'B' }));
+    await assert.rejects(acquireProfileTurn(home, 'duplicate', { conversationId: 'A' }), /Another native turn/);
     const cancel = new AbortController();
-    const canceledWait = waitForAgyNativeProfileTurn(home, 'canceled', cancel.signal, { conversationId: 'A' });
+    const canceledWait = waitForProfileTurn(home, 'canceled', cancel.signal, { conversationId: 'A' });
     cancel.abort();
     await assert.rejects(canceledWait, { name: 'AbortError' });
-    releases[0]();
-    releases.push(acquireAgyNativeProfileTurn(home, 'next-a', { conversationId: 'A' }));
-    assert.throws(
-      () => acquireAgyNativeProfileTurn(home, 'duplicate-b', { conversationId: 'B' }),
-      /Another native turn/,
-    );
+    await releases[0]();
+    releases.push(await acquireProfileTurn(home, 'next-a', { conversationId: 'A' }));
+    await assert.rejects(acquireProfileTurn(home, 'duplicate-b', { conversationId: 'B' }), /Another native turn/);
   } finally {
-    for (const release of releases) release();
+    for (const release of releases) await release();
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -52,8 +46,8 @@ test('Native profile takeover waits for dead owner descendants, then retires onl
       '-e',
       `
     import { spawn } from 'node:child_process';
-    import { acquireAgyNativeProfileTurn } from ${JSON.stringify(moduleUrl.href)};
-    acquireAgyNativeProfileTurn(process.env.HOME, 'orphan');
+    import { acquireProfileTurn } from ${JSON.stringify(moduleUrl.href)};
+    await acquireProfileTurn(process.env.HOME, 'orphan');
     const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
       detached: true, stdio: 'ignore', env: process.env,
     });
@@ -70,10 +64,10 @@ test('Native profile takeover waits for dead owner descendants, then retires onl
     const { pid } = JSON.parse(data.toString());
     descendant = readUnixProcessSnapshotSync({ pids: [pid] })?.get(pid);
     assert.ok(descendant);
-    assert.throws(() => acquireAgyNativeProfileTurn(home, 'successor'), /Another native turn/);
+    await assert.rejects(acquireProfileTurn(home, 'successor'), /Another native turn/);
     owner.kill('SIGTERM');
     await once(owner, 'exit');
-    assert.throws(() => acquireAgyNativeProfileTurn(home, 'successor'), /Another native turn/);
+    await assert.rejects(acquireProfileTurn(home, 'successor'), /Another native turn/);
     assert.ok(existsSync(credential), 'a live descendant can still use the credential');
     process.kill(pid, 'SIGTERM');
     for (
@@ -84,11 +78,11 @@ test('Native profile takeover waits for dead owner descendants, then retires onl
       await delay(20);
     }
     assert.equal(sameUnixProcess(descendant, readUnixProcessSnapshotSync({ pids: [pid] })?.get(pid)), false);
-    const release = acquireAgyNativeProfileTurn(home, 'successor');
+    const release = await acquireProfileTurn(home, 'successor');
     assert.equal(existsSync(credential), false);
-    release();
-    const next = acquireAgyNativeProfileTurn(home, 'next');
-    next();
+    await release();
+    const next = await acquireProfileTurn(home, 'next');
+    await next();
   } finally {
     owner.kill('SIGTERM');
     if (
@@ -112,8 +106,8 @@ for (const redirected of [false, true]) {
       mkdirSync(join(run, '.gemini/config/cat-cafe-credentials'), { recursive: true });
       writeFileSync(path(run), '{}');
     }
-    const releaseA = acquireAgyNativeProfileTurn(home, 'dead-a', { conversationId: 'A', runHome: a });
-    const releaseB = acquireAgyNativeProfileTurn(home, 'live-b', { conversationId: 'B', runHome: b });
+    const releaseA = await acquireProfileTurn(home, 'dead-a', { conversationId: 'A', runHome: a });
+    const releaseB = await acquireProfileTurn(home, 'live-b', { conversationId: 'B', runHome: b });
     try {
       const db = new Database(join(home, '.cat-cafe-native-turn.sqlite'));
       const owner = JSON.parse(
@@ -129,17 +123,17 @@ for (const redirected of [false, true]) {
       if (redirected) {
         rmSync(a, { recursive: true });
         symlinkSync(b, a, 'dir');
-        assert.throws(() => acquireAgyNativeProfileTurn(home, 'next-a', { conversationId: 'A' }), /ancestor is unsafe/);
+        await assert.rejects(acquireProfileTurn(home, 'next-a', { conversationId: 'A' }), /ancestor is unsafe/);
       } else {
-        const release = acquireAgyNativeProfileTurn(home, 'next-a', { conversationId: 'A' });
+        const release = await acquireProfileTurn(home, 'next-a', { conversationId: 'A' });
         assert.equal(existsSync(path(a)), false);
-        release();
+        await release();
       }
       assert.equal(existsSync(path(b)), true, 'unrelated live credential survives');
-      assert.throws(() => acquireAgyNativeProfileTurn(home, 'next-b', { conversationId: 'B' }), /Another native turn/);
+      await assert.rejects(acquireProfileTurn(home, 'next-b', { conversationId: 'B' }), /Another native turn/);
     } finally {
-      releaseA();
-      releaseB();
+      await releaseA();
+      await releaseB();
       rmSync(home, { recursive: true, force: true });
     }
   });

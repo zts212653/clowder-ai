@@ -33,6 +33,7 @@ import {
   type AgentAdapterSessionScope,
   type AgentAdapterV2HostContext,
   createAgentAdapterSessionProvider,
+  nativeAcpFacts,
 } from '../agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
 import {
@@ -428,11 +429,17 @@ export function createAgentAdapterV2Access(
             if (registered) return registered;
             const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
             const role = catRegistry.tryGet(catId)?.config;
-            const configuredPlans = launchPlans?.filter(({ configurationSource }) => configurationSource === undefined || configurationSource === role?.configurationSource);
-            const primaryPlans = configuredPlans?.filter(({ carrier }) => carrier === undefined || carrier === role?.carrier);
-            const fallbackPlans = nativeSession && !primaryPlans?.length
-              ? configuredPlans?.filter(({ carrierFallback }) => carrierFallback)
-              : undefined;
+            const configuredPlans = launchPlans?.filter(
+              ({ configurationSource }) =>
+                configurationSource === undefined || configurationSource === role?.configurationSource,
+            );
+            const primaryPlans = configuredPlans?.filter(
+              ({ carrier }) => carrier === undefined || carrier === role?.carrier,
+            );
+            const fallbackPlans =
+              nativeSession && !primaryPlans?.length
+                ? configuredPlans?.filter(({ carrierFallback }) => carrierFallback)
+                : undefined;
             const memberPlans = primaryPlans?.length ? primaryPlans : fallbackPlans;
             const fallbackScopes = fallbackPlans?.length ? new Map<string, AgentAdapterSessionScope>() : undefined;
             if (fallbackScopes) lifetime.addEventListener('abort', () => fallbackScopes.clear(), { once: true });
@@ -479,19 +486,22 @@ export function createAgentAdapterV2Access(
                   nativeAssets: shipped && 'nativeAssets' in entry ? entry.nativeAssets : undefined,
                   readAuthority: () => active(ref),
                   assertMember: (context) => assertPortableMemberAccess(catId, ref, context, managed),
-                  invoke: fallbackScopes && nativeSession
-                    ? async (method, input, signal, ports, context) => {
-                        const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined;
-                        if (sessionId && context?.legacyScope) fallbackScopes.set(sessionId, context.legacyScope);
-                        const scope = sessionId ? fallbackScopes.get(sessionId) : undefined;
-                        const legacy = scope ? nativeSession.grant(lifetime, method, { catId, hostSession: scope }) : undefined;
-                        try {
-                          return await invokeModule(method, input, signal, { ...legacy, ...ports });
-                        } finally {
-                          if (sessionId && method === 'release') fallbackScopes.delete(sessionId);
+                  invoke:
+                    fallbackScopes && nativeSession
+                      ? async (method, input, signal, ports, context) => {
+                          const sessionId = typeof input.sessionId === 'string' ? input.sessionId : undefined;
+                          if (sessionId && context?.legacyScope) fallbackScopes.set(sessionId, context.legacyScope);
+                          const scope = sessionId ? fallbackScopes.get(sessionId) : undefined;
+                          const legacy = scope
+                            ? nativeSession.grant(lifetime, method, { catId, hostSession: scope })
+                            : undefined;
+                          try {
+                            return await invokeModule(method, input, signal, { ...legacy, ...ports });
+                          } finally {
+                            if (sessionId && method === 'release') fallbackScopes.delete(sessionId);
+                          }
                         }
-                      }
-                    : invokeModule,
+                      : invokeModule,
                 })
               : undefined;
             const sessionTransport: SelectedTransport = {
@@ -516,7 +526,8 @@ export function createAgentAdapterV2Access(
             ) => {
               if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
               const historyScope = { ...scope, ...params };
-              let historyTransport = plannedTransport && nativeTransport ? { transport: nativeTransport } : sessionTransport;
+              let historyTransport =
+                plannedTransport && nativeTransport ? { transport: nativeTransport } : sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
                 const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
                 const localSessions = client.success
@@ -534,18 +545,28 @@ export function createAgentAdapterV2Access(
               } else if (plannedTransport && memberPlans?.some((plan) => plan.action === action)) {
                 const projectRoot = resolveActiveProjectRoot();
                 const config = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
-                return invoke(ref, action, { sessionId: randomUUID(), ...params }, {
-                  lifetime,
-                  transportFor: () => sessionTransport,
-                  hostContext: {
-                    action,
-                    cwd: scope.cwd,
-                    roleId: catId,
-                    profileProjectRoot: projectRoot,
-                    localSession: historyScope,
-                    registeredAcpLaunch: config && { config, projectRoot, environment: role?.env },
+                const registeredAcpLaunch = config && { config, projectRoot, environment: role?.env };
+                return invoke(
+                  ref,
+                  action,
+                  { sessionId: randomUUID(), ...params },
+                  {
+                    lifetime,
+                    transportFor: () => sessionTransport,
+                    hostContext: {
+                      action,
+                      cwd: scope.cwd,
+                      roleId: catId,
+                      profileProjectRoot: projectRoot,
+                      localSession: historyScope,
+                      registeredAcpLaunch,
+                      nativeAcpRegistration: nativeAcpFacts(
+                        { registeredAcpLaunch, cliConfigArgs: scope.cliConfigArgs },
+                        scope.account,
+                      ),
+                    },
                   },
-                });
+                );
               } else if (plannedTransport && nativeSession) {
                 historyTransport = {
                   transport: (method, input, signal) =>

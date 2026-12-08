@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { isolatedOAuthEnv } from '../../domains/cats/services/agents/providers/agy-native/launch/agy-native-launch-env.js';
+import { isolatedOAuthEnv } from './agy-login-environment.js';
 import type { AgentAdapterAccountScope } from '../../domains/plugin/declared/agent-adapter-access.js';
 import { resolveCliCommand } from '../../utils/cli-resolve.js';
 import {

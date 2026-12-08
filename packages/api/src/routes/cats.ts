@@ -115,13 +115,10 @@ import {
   getRuntimeOverrideRevision,
   setRuntimeOverride,
 } from '../config/session-strategy-overrides.js';
+import { isSavedAgyAcpTransport, resolveSavedAgyAcpCommand } from '../config/native-accounts/agy-profile-home.js';
 import type { InvocationCapacitySnapshot } from '../domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { sessionImplementationKey } from '../domains/cats/services/agents/session-contract/implementation-registry.js';
 import { resolveSavedAgentProvider } from '../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
-import {
-  isSavedAgyAcpTransport,
-  resolveSavedAgyAcpCommand,
-} from '../domains/plugin/declared/agent-adapter-native/agent-adapter-agy-saved-launch.js';
 import {
   agyAdapterRef,
   claudeAdapterRef,
