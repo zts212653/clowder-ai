@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, type Stats } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../../../config/acp-bootstrap/acp-bootstrap-windows-volume.js';
@@ -153,8 +153,7 @@ try {
         $settings = Get-AclMetadata ([IO.Path]::Combine($configuration, $file)) $false $true
         if ($null -ne $settings) {
           $hasSettings = $true
-          if ($settings.owner -notin $trusted -or ($settings.outside -band 0xD0116) -or
-              ($entry.outside -band 0xD0156)) { $writable = $true }
+          if ($settings.owner -notin $trusted -or ($settings.outside -band 0xD0116)) { $writable = $true }
         }
       }
     }
@@ -183,23 +182,17 @@ async function inspectPosixWorkspaceSettings({
   workspaceConfigDirectory,
   workspaceFiles,
 }: ProfileInspection): Promise<'user' | 'user,project,local' | 'profile_not_private' | 'workspace_unsafe'> {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-  const checkAncestors = async (target: string): Promise<boolean> => {
-    let dir = dirname(target);
-    const seen = new Set<string>();
-    while (dir && !seen.has(dir)) {
-      seen.add(dir);
+  const uid = process.getuid?.();
+  const isUserOwned = (info: Stats) => uid === undefined || info.uid === uid;
+  const isTrustedOwner = (info: Stats) => info.uid === 0 || isUserOwned(info);
+  const isWritableByOthers = (info: Stats) => (info.mode & 0o022) !== 0;
+  const checkAncestors = async (target: string) => {
+    for (let dir = dirname(target); ; dir = dirname(dir)) {
       const info = await lstat(dir).catch(() => undefined);
-      if (!info || info.isSymbolicLink()) return false;
-      if (uid !== undefined && info.uid !== 0 && info.uid !== uid) return false;
-      if ((info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0) {
-        return false;
-      }
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
+      if (!info || info.isSymbolicLink() || !isTrustedOwner(info)) return false;
+      if (isWritableByOthers(info) && (info.mode & 0o1000) === 0) return false;
+      if (dirname(dir) === dir) return true;
     }
-    return true;
   };
   const isPrivateEntry = async (target: string, directory: boolean, optional: boolean): Promise<boolean> => {
     const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
@@ -207,9 +200,8 @@ async function inspectPosixWorkspaceSettings({
       return undefined;
     });
     if (info === null) return true;
-    if (!info || (directory ? !info.isDirectory() : !info.isFile())) return false;
-    if (uid !== undefined && info.uid !== uid) return false;
-    if ((info.mode & 0o077) !== 0) return false;
+    if (!info || !isUserOwned(info) || (info.mode & 0o077) !== 0) return false;
+    if (directory ? !info.isDirectory() : !info.isFile()) return false;
     return (await realpath(target)) === target;
   };
   if (!(await checkAncestors(profile)) || !(await isPrivateEntry(profile, true, false))) {
@@ -237,29 +229,19 @@ async function inspectPosixWorkspaceSettings({
     for (const scope of scopes) {
       if (!(await checkAncestors(scope))) return 'workspace_unsafe';
       const entry = await lstat(scope);
-      if (!entry.isDirectory() || entry.isSymbolicLink()) return 'workspace_unsafe';
-      if (uid !== undefined && entry.uid !== 0 && entry.uid !== uid) return 'workspace_unsafe';
-      if ((entry.mode & 0o022) !== 0) writable = true;
+      if (!entry.isDirectory() || !isTrustedOwner(entry)) return 'workspace_unsafe';
+      writable ||= isWritableByOthers(entry);
       const configuration = join(scope, workspaceConfigDirectory);
       const dirInfo = await lstat(configuration).catch(() => undefined);
-      if (dirInfo) {
-        if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return 'workspace_unsafe';
-        if ((uid !== undefined && dirInfo.uid !== 0 && dirInfo.uid !== uid) || (dirInfo.mode & 0o022) !== 0) {
-          writable = true;
-        }
-        for (const name of workspaceFiles) {
-          const settingsInfo = await lstat(join(configuration, name)).catch(() => undefined);
-          if (settingsInfo) {
-            if (!settingsInfo.isFile()) return 'workspace_unsafe';
-            hasSettings = true;
-            if (
-              (uid !== undefined && settingsInfo.uid !== 0 && settingsInfo.uid !== uid) ||
-              (settingsInfo.mode & 0o022) !== 0
-            ) {
-              writable = true;
-            }
-          }
-        }
+      if (!dirInfo) continue;
+      if (!dirInfo.isDirectory()) return 'workspace_unsafe';
+      writable ||= !isTrustedOwner(dirInfo) || isWritableByOthers(dirInfo);
+      for (const name of workspaceFiles) {
+        const settings = await lstat(join(configuration, name)).catch(() => undefined);
+        if (!settings) continue;
+        if (!settings.isFile()) return 'workspace_unsafe';
+        hasSettings = true;
+        writable ||= !isTrustedOwner(settings) || isWritableByOthers(settings);
       }
     }
     if (writable && hasSettings) return 'workspace_unsafe';

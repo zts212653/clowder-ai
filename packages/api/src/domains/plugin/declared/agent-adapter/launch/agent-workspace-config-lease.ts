@@ -12,6 +12,16 @@ import { pathsEqual } from '../../../../../utils/project-path.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { ensureAgentProfileDirectory, readAgentResourceFile } from '../agent-file-resources.js';
 
+function optionalFileStat(path: string, inspect = lstat) {
+  return inspect(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 async function restore(source: string, target: string) {
   await link(source, target);
   await unlink(source);
@@ -36,10 +46,7 @@ export async function lendAgentWorkspaceConfig(workspace: string, relative: stri
   try {
     await owner.writeFile(JSON.stringify({ pid: process.pid, file: target, backup }));
     await owner.close();
-    const current = await lstat(target).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return undefined;
-    });
+    const current = await optionalFileStat(target);
     if (current) {
       if (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1)
         throw new HostProviderLaunchRejected('Agent workspace configuration is linked');
@@ -75,9 +82,7 @@ export async function maskUnapprovedWorkspaceMcp(
 ) {
   const servers = { ...approved };
   for (const layer of layers) {
-    const entryExists = await lstat(layer.path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
+    const entryExists = await optionalFileStat(layer.path);
     const raw =
       entryExists &&
       (await readAgentResourceFile(dirname(layer.path), basename(layer.path), signal, (handle, size) =>
@@ -87,18 +92,11 @@ export async function maskUnapprovedWorkspaceMcp(
       throw new HostProviderLaunchRejected('Agent native MCP file is linked or too large');
     observeInvocationMcpSource(layer.path, raw ?? null);
     if (!raw?.trim()) continue;
-    const manifest = JSON.parse(raw) as { mcpServers?: Record<string, Record<string, unknown>> };
-    if (
-      !manifest ||
-      typeof manifest !== 'object' ||
-      Array.isArray(manifest) ||
-      (manifest.mcpServers !== undefined &&
-        (!manifest.mcpServers || typeof manifest.mcpServers !== 'object' || Array.isArray(manifest.mcpServers)))
-    )
+    const manifest: unknown = JSON.parse(raw);
+    if (!isRecord(manifest) || (manifest.mcpServers !== undefined && !isRecord(manifest.mcpServers)))
       throw new HostProviderLaunchRejected('Agent native MCP configuration is invalid');
     for (const [name, entry] of Object.entries(manifest.mcpServers ?? {})) {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry))
-        throw new HostProviderLaunchRejected('Agent native MCP server is invalid');
+      if (!isRecord(entry)) throw new HostProviderLaunchRejected('Agent native MCP server is invalid');
       if (Object.hasOwn(approved, name) && approved[name]?.enabled !== false) continue;
       const transport = Object.hasOwn(entry, 'transport')
         ? entry.transport
@@ -127,9 +125,7 @@ async function workspaceProjectRoot(workingDirectory: string) {
   let directory = resolve(workingDirectory);
   while (true) {
     const marker = join(directory, '.git');
-    const info = await stat(marker).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
+    const info = await optionalFileStat(marker, stat);
     if (info?.isDirectory()) return directory;
     if (info) {
       if (info.isFile() && /^\s*(?:\uFEFF)?gitdir:\s*\S+/.test(await readFile(marker, 'utf8'))) return directory;
