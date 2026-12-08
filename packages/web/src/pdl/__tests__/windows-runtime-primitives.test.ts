@@ -30,6 +30,8 @@ function setup() {
     pdlEntry: () => ({ open: { node: 'tool' } }),
     pdlKids: () => ['workspace-tool'],
     argAttrs: () => '',
+    OWN: {},
+    treeIn() {},
     STATE_ROOTS: {},
     LOCAL_NORM: [],
     treeMatch() {},
