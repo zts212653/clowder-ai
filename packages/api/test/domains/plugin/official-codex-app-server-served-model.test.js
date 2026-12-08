@@ -157,7 +157,7 @@ test(
         "    if (params.threadId !== nativeId) throw Error('wrong thread start');",
         '    turnInputs.push({ input: params.input, context: params.additionalContext, role: params.collaborationMode });',
         "    const turnId = 'native-turn-' + plan.round + '-' + turnInputs.length;",
-        "    reply({ turn: { id: turnId, status: 'inProgress' } });",
+        "    reply({ turn: { id: turnId, status: 'inProgress', items: [] } });",
         '    fs.writeFileSync(proof, JSON.stringify({ round: plan.round, trace: process.env.RUST_LOG, threadId: params.threadId, args: process.argv.slice(2), resumeAttempts, turnInputs }));',
         "    if (plan.mode.startsWith('capacity') && turnInputs.length === 1) {",
         "      const error = { codexErrorInfo: 'serverOverloaded', message: 'Selected model is at capacity. Please try a different model.' };",
