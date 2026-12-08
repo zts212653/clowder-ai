@@ -26,7 +26,11 @@ export { resolveConfiguredMemberMcpFamilies as resolveMemberToolFamiliesForCat }
 import type { InvocationRecord, VerifyResult } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { toolExecutionPolicyAllowedToolNames } from '../domains/cats/services/agents/invocation/tool-execution-policy.js';
 import { measureMemberMcpToolList } from '../domains/cats/services/agents/invocation/tool-surface-telemetry.js';
-import { resolveMemberMcpToolSurface } from '../domains/cats/services/agents/providers/mcp-schema-delivery-capability.js';
+function resolveMemberMcpToolSurface(schemaDelivery?: AgentAdapterMcpSchemaDelivery, requestedFamily?: string) {
+  if (process.env.CAT_CAFE_MEMBER_TOOL_SURFACE === 'core') return 'core';
+  if (requestedFamily) return 'family';
+  return schemaDelivery === 'host-core' ? 'core' : 'default';
+}
 
 export const MEMBER_MCP_ROUTE_PATH = '/api/member-mcp/mcp';
 

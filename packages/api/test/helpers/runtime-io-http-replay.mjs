@@ -10,7 +10,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { getMemoizedMcpHostVersion } from '../../dist/domains/cats/services/agents/providers/mcp-schema-delivery-capability.js';
+import { getMemoizedMcpHostVersion } from '../../dist/scripts/f286-schema-delivery/probe.js';
 import { CanonicalTasteMemoryCueSource } from '../../dist/domains/memory/cue/sources/TasteMemoryCueSource.js';
 import {
   HostInventoryControlPlane,
