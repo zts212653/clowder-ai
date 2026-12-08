@@ -14,7 +14,7 @@ after(async () => {
   trace.disable();
 });
 const { invokeSingleCat } = await import('../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js');
-const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
+const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
 const { AgentSessionBridgeService } = await import(
   '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js'
 );
@@ -24,7 +24,7 @@ const { AcpSessionProvider } = await import(
 const { SessionChainStore } = await import('../../dist/domains/cats/services/stores/ports/SessionChainStore.js');
 const { toStoredToolEvent } = await import('../../dist/domains/cats/services/agents/routing/route-helpers.js');
 
-function acpService(updates, { workspace = '/tmp', home } = {}) {
+function acpService(updates, { workspace = '/tmp', home, AcpAgentService } = {}) {
   const resumes = [],
     sessionCalls = [],
     prompts = [];
@@ -61,27 +61,33 @@ function acpService(updates, { workspace = '/tmp', home } = {}) {
       return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: 'codex',
-    providerName: 'fixture-acp',
-    modelName: 'model',
-    sessionModel: 'model',
-    projectRoot: workspace,
-    poolKey: { projectPath: workspace, providerProfile: 'test' },
-    pool: {
-      acquire: async () => ({ client, release() {}, async closeTurn() {}, canResumeRequestedSession: true }),
-      rememberSession() {},
-    },
-    ...(home
-      ? {
-          antigravity: {
-            profile: { carrier: 'acp', enabled: true, profileId: 'fixture', model: 'model', autoApprove: true },
-            profileHome: home,
-            l0CompilerFn: async () => l0Body,
-          },
-        }
-      : {}),
-  });
+  const service = home
+    ? new AcpAgentService({
+        catId: 'codex',
+        providerName: 'fixture-acp',
+        modelName: 'model',
+        sessionModel: 'model',
+        projectRoot: workspace,
+        poolKey: { projectPath: workspace, providerProfile: 'test' },
+        pool: {
+          acquire: async () => ({ client, release() {}, async closeTurn() {}, canResumeRequestedSession: true }),
+          rememberSession() {},
+        },
+        ...(home
+          ? {
+              antigravity: {
+                profile: { carrier: 'acp', enabled: true, profileId: 'fixture', model: 'model', autoApprove: true },
+                profileHome: home,
+                l0CompilerFn: async () => l0Body,
+              },
+            }
+          : {}),
+      })
+    : scriptedAcpMember({
+        config: { id: 'codex', clientId: 'acp', provider: 'fixture-acp', defaultModel: 'model', mcpSupport: false },
+        client,
+        projectRoot: workspace,
+      });
   return {
     service,
     resumes,
@@ -165,6 +171,7 @@ const usageEvents = (messages) =>
     .map((m) => JSON.parse(m.content));
 
 test('AGY ACP resumes with live L0 while rejecting foreign bindings before native calls on both paths', async () => {
+  const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
   const root = await mkdtemp(join(tmpdir(), 'acp-binding-consumption-'));
   try {
     const workspace = join(root, 'work'),
@@ -177,7 +184,11 @@ test('AGY ACP resumes with live L0 while rejecting foreign bindings before nativ
     await mkdir(otherWorkspace);
     const results = [];
     for (const plugin of [false, true]) {
-      const { service, resumes, sessionCalls, prompts, setL0 } = acpService([answer], { workspace, home });
+      const { service, resumes, sessionCalls, prompts, setL0 } = acpService([answer], {
+        workspace,
+        home,
+        AcpAgentService,
+      });
       const c = consumer(service, plugin, workspace);
       const first = await c.run();
       assert.equal(

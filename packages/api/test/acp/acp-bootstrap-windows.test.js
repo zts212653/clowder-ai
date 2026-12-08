@@ -248,13 +248,20 @@ describe('native Windows ACP bootstrap privacy', { skip: process.platform !== 'w
     inspectOrChangeAcl(
       parent,
       `
+      # Canonicalize only the disposable fixture when the sandbox adds non-canonical inherited ACEs.
+      $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+      $acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;$sid)",
+        [System.Security.AccessControl.AccessControlSections]::Access)
       $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
         [System.Security.Principal.SecurityIdentifier]::new('S-1-1-0'), 'DeleteSubdirectoriesAndFiles', 'Allow')
       $acl.AddAccessRule($rule)
       Set-Acl -LiteralPath $path -AclObject $acl
     `,
     );
-    assert.throws(() => resolveAcpBootstrapCwd(project, 'unsafe-parent', root), /unsafe directory replacement/);
+    assert.throws(
+      () => resolveAcpBootstrapCwd(project, 'unsafe-parent', root),
+      (error) => /unsafe directory replacement/.test(error.message) && error.message.includes(parent),
+    );
     assert.equal(existsSync(root), false);
   });
 

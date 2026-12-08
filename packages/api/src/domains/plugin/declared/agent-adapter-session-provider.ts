@@ -73,6 +73,13 @@ function projectHostAcpUpdate(message: AgentMessage): Record<string, unknown> | 
         status: message.toolResultStatus ?? 'unknown',
         output: message.content,
       };
+    case 'recall_input_update':
+      return {
+        type: 'recall_input_update',
+        callId: message.toolUseId,
+        name: message.toolName,
+        input: message.toolInput,
+      };
     case 'status':
       return { type: 'status', detail: message.content };
     case 'system_info':

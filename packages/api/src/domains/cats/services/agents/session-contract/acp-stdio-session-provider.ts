@@ -11,7 +11,13 @@ import {
   hostAcpUpdate,
 } from '../../../../plugin/declared/agent-adapter-session-provider.js';
 import type { AgentService, MessageMetadata, PreparedProviderRequestV1 } from '../../types.js';
-import { type AcpClient, AcpProtocolError } from '../providers/acp/AcpClient.js';
+import {
+  type AcpClient,
+  AcpProtocolError,
+  AcpSessionCancelledError,
+  AcpStreamIdleError,
+  AcpTimeoutError,
+} from '../providers/acp/AcpClient.js';
 import {
   bindSessionCredentialFile,
   prepareSessionCredentialFile,
@@ -20,13 +26,16 @@ import {
 } from '../providers/acp/acp-credential-file.js';
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from '../providers/acp/acp-event-transformer.js';
 import { readAcpImageBlocks, withAcpImages } from '../providers/acp/acp-image-input.js';
+import { AcpImageInputError } from '../providers/acp/acp-prompt-content.js';
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
   supportsHttpMcpTransport,
 } from '../providers/acp/acp-session-env.js';
+import { settlePendingAcpRecalls } from '../providers/acp/acp-tool-events.js';
 import { AcpSessionBindingError } from '../providers/acp/active-session-cache.js';
 import { captureAcpMcpSources } from '../providers/acp/configuration/acp-mcp-source.js';
+import { AcpChildExitTimeout } from '../providers/acp/lifecycle/acp-child-shutdown.js';
 import { createAcpPermissionHandler } from '../providers/acp/permissions/acp-permission-interaction.js';
 import {
   applySessionConfiguration,
@@ -139,6 +148,7 @@ export function createAcpStdioSessionProvider({
     let outcome: 'completed' | 'cancelled' | 'failed' = 'failed';
     let errorCode: string | undefined;
     let stopUnconfirmed = false;
+    let sessionPrepared = false;
     const abort = () => {
       if (!cancelRequested && inPrompt && nativeId && client && !client.hasPromptFinalResponse(nativeId)) {
         cancelRequested = true;
@@ -239,6 +249,7 @@ export function createAcpStdioSessionProvider({
       if (scope.nativeSessionId && scope.nativeSessionId !== nativeId)
         scope.recordAcpResumeFallback?.(scope.nativeSessionId, nativeId);
       await configure(setup.session, resuming);
+      sessionPrepared = true;
       yield { type: 'native_bound', nativeSessionId: nativeId };
 
       const promptFor = (freshReplacement: boolean) => {
@@ -295,6 +306,9 @@ export function createAcpStdioSessionProvider({
               if (next.done) {
                 const thinking = flushAcpThinking(state, config.id, metadata);
                 if (thinking) yield { [hostAcpUpdate]: thinking };
+                if (next.value === 'cancelled' && wire.hasPromptFinalResponse(id))
+                  for (const result of settlePendingAcpRecalls(state, config.id, metadata, 'cancelled'))
+                    yield { [hostAcpUpdate]: result };
                 return { updates, visible, stopReason: next.value, elapsed: Date.now() - began };
               }
               const update = next.value.update;
@@ -325,16 +339,22 @@ export function createAcpStdioSessionProvider({
               updates++;
               const result = transformAcpEvent(next.value, config.id, metadata, state);
               for (const message of Array.isArray(result) ? result : result ? [result] : []) {
-                if (message.type === 'recall_input_update') await options?.onRecallInputUpdate?.(message);
-                else {
-                  const used = message.metadata?.usage?.contextUsedTokens;
-                  if (message.type === 'agent_loop' && used !== undefined && used >= 0) observedUsage = true;
-                  visible ||= ['text', 'tool_use', 'tool_result'].includes(message.type);
-                  yield { [hostAcpUpdate]: message };
-                }
+                const used = message.metadata?.usage?.contextUsedTokens;
+                if (message.type === 'agent_loop' && used !== undefined && used >= 0) observedUsage = true;
+                visible ||= ['text', 'tool_use', 'tool_result'].includes(message.type);
+                yield { [hostAcpUpdate]: message };
               }
             }
           } catch (error) {
+            const terminal =
+              error instanceof AcpStreamIdleError || error instanceof AcpTimeoutError
+                ? 'timeout'
+                : error instanceof AcpSessionCancelledError && wire.hasPromptFinalResponse(id)
+                  ? 'cancelled'
+                  : undefined;
+            if (terminal)
+              for (const result of settlePendingAcpRecalls(state, config.id, metadata, terminal))
+                yield { [hostAcpUpdate]: result };
             const backoff = retryDelays[attempt];
             if (
               updates ||
@@ -415,11 +435,24 @@ export function createAcpStdioSessionProvider({
     } catch (error) {
       if (active.aborted) outcome = 'cancelled';
       else {
-        errorCode = error instanceof AcpSessionBindingError ? 'resume_unavailable' : 'prompt_failure';
+        errorCode =
+          error instanceof AcpImageInputError
+            ? error.code
+            : error instanceof AcpSessionBindingError
+              ? 'resume_unavailable'
+              : sessionPrepared
+                ? 'prompt_failure'
+                : 'init_failure';
+        const diagnostic = error instanceof AcpProtocolError ? error.data : undefined;
+        const detail =
+          diagnostic && typeof diagnostic === 'object' && 'error' in diagnostic && typeof diagnostic.error === 'string'
+            ? diagnostic.error
+            : '';
+        const message = error instanceof Error ? error.message : 'ACP turn failed';
         yield {
           type: 'error',
           code: errorCode,
-          message: error instanceof Error ? error.message : 'ACP turn failed',
+          message: detail ? message + ' — ' + detail : message,
           disposition: 'terminal',
         };
       }
@@ -435,6 +468,23 @@ export function createAcpStdioSessionProvider({
       }
       try {
         if (await lease?.release()) stopUnconfirmed = false;
+      } catch (error) {
+        if (!lease || !client || !(error instanceof AcpChildExitTimeout) || !client.ownsShutdownTimeout(error))
+          throw error;
+        let confirmed = false;
+        if (outcome === 'completed' && !stopUnconfirmed) {
+          await error.waitForExit(active);
+          confirmed = !active.aborted && client.hasExited;
+        }
+        if (!confirmed) {
+          stopUnconfirmed = true;
+          const { id: leaseId } = lease;
+          if (error.nativeExit)
+            options?.onAcpCarrierLateExit?.(
+              error.nativeExit.then((event) => ({ v: 1, kind: 'acp_child_exit', leaseId, ...event })),
+            );
+          throw error;
+        }
       } finally {
         if (stopUnconfirmed) scope.recordAcpStopUnconfirmed?.();
         saved.active = undefined;

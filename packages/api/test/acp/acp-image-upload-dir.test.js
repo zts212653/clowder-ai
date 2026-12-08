@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { getDefaultUploadDir } from '../../dist/utils/upload-paths.js';
 import { imageFixture, SYNTHETIC_PNG } from '../helpers/acp-image-fixture.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const ENVIRONMENT_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC',
@@ -14,18 +14,10 @@ const ENVIRONMENT_PNG = Buffer.from(
 );
 
 function service(client, root) {
-  return new AcpAgentService({
-    catId: 'codex',
+  return scriptedAcpMember({
+    config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
+    initializedClient: client,
     projectRoot: root,
-    mcpSupport: false,
-    mcpServers: [],
-    poolKey: { projectPath: root, providerProfile: 'synthetic' },
-    pool: {
-      async acquire(poolKey) {
-        return { client, poolKey, release() {} };
-      },
-      rememberSession() {},
-    },
   });
 }
 

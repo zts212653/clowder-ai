@@ -60,23 +60,40 @@ export async function openAcpFixture(t, input, explicitlyBound) {
 }
 
 /** Run the production session and lease boundaries with an in-memory ACP wire. */
-export function scriptedAcpMember({ config, client, projectRoot, model = config.defaultModel, acpConfig = {} }) {
+export function scriptedAcpMember({
+  config,
+  client,
+  initializedClient,
+  projectRoot,
+  model = config.defaultModel,
+  acpConfig = {},
+}) {
   const lifetime = new AbortController();
   const leases = createAcpStdioLeases({
     lifetime: lifetime.signal,
     idleTtlMs: 60_000,
     maxProcesses: 1,
     multiplex: true,
-    createClient: () => ({
-      isAlive: true,
-      isCwdIntact: true,
-      initialize: async () => {},
-      close: async () => {},
-      setSessionPermissionHandler() {},
-      isSessionSafeForReuse: () => true,
-      hasPromptFinalResponse: () => true,
-      ...client,
-    }),
+    createClient: () => {
+      if (initializedClient)
+        return new Proxy(initializedClient, {
+          get(target, key) {
+            if (key === 'initialize') return async () => {};
+            const value = Reflect.get(target, key, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      return {
+        isAlive: true,
+        isCwdIntact: true,
+        initialize: async () => {},
+        close: async () => {},
+        setSessionPermissionHandler() {},
+        isSessionSafeForReuse: () => true,
+        hasPromptFinalResponse: () => true,
+        ...client,
+      };
+    },
   });
   const provider = createAcpStdioSessionProvider({
     config,

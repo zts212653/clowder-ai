@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const secret = 'fixture-only-value-this-does-not-belong-to-any-provider';
 const preparedEnv = { OPENAI_API_KEY: secret };
@@ -80,15 +80,10 @@ test(`ACP stdio preserves the active session while redacting a configured token 
 });
 test(`ACP stdio keeps JSON-RPC error context without exposing an echoed token to AgentMessage`, async (t) => {
   const client = await stdioClient(t, true);
-  const service = new AcpAgentService({
-    catId: 'acp-fixture',
+  const service = scriptedAcpMember({
+    config: { id: 'acp-fixture', clientId: 'acp', defaultModel: 'fixture', mcpSupport: false },
+    initializedClient: client,
     projectRoot: process.cwd(),
-    providerName: 'acp',
-    modelName: 'fixture',
-    mcpSupport: false,
-    mcpServers: [],
-    poolKey: { projectPath: process.cwd(), providerProfile: 'fixture' },
-    pool: { acquire: async () => ({ client, release() {} }), rememberSession() {} },
   });
   const messages = await Array.fromAsync(service.invoke('safe fixture prompt'));
   const error = messages.find((message) => message.type === 'error');

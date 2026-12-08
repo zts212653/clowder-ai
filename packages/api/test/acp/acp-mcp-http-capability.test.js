@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
+import { captureSessionMcpServers } from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const callback = (credentialFile) => ({
   CAT_CAFE_API_URL: 'http://127.0.0.1:59999',
@@ -39,22 +40,25 @@ async function newSessionServers(capabilities, credentialFile) {
         sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
       };
+      return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: 'http-capability-fixture',
+  const service = scriptedAcpMember({
+    config: { id: 'http-capability-fixture', clientId: 'acp', defaultModel: '' },
     projectRoot: process.cwd(),
-    poolKey: { projectPath: process.cwd(), providerProfile: 'fixture' },
-    pool: {
-      async acquire() {
-        return { client, release() {} };
-      },
-    },
-    mcpServers: [managedServer()],
+    client,
   });
-  for await (const _message of service.invoke('fixture', { callbackEnv: callback(credentialFile) })) {
-    // Drain the turn; the assertion target is what the service handed to newSession.
-  }
+  const output = await Array.fromAsync(
+    service.invoke('fixture', {
+      callbackEnv: callback(credentialFile),
+      frozenAcpMcpServers: captureSessionMcpServers([managedServer()]),
+    }),
+  );
+  assert.ok(
+    output.some((m) => m.type === 'text'),
+    JSON.stringify(output),
+  );
+  await service.stop();
   assert.ok(captured, 'the service must create a session');
   return captured;
 }

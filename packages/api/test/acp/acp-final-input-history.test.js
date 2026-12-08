@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { projectCliToolEventRows } from '@cat-cafe/shared';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import {
   createAcpSessionState,
   transformAcpEvent,
@@ -9,6 +8,7 @@ import {
 import { toStoredToolEvent } from '../../dist/domains/cats/services/agents/routing/route-helpers.js';
 import { RedisMessageStore } from '../../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { safeParseToolEvents } from '../../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 for (const initial of [undefined, { command: 'ech' }, { command: 'echo complete' }]) {
   it(`retains finalized input in visible cold history (initial=${JSON.stringify(initial)})`, () => {
@@ -66,20 +66,13 @@ it('preserves finalized input through the actual ACP service and RedisMessageSto
         { sessionUpdate: 'tool_call_update', toolCallId: 'fixture-call', status: 'completed', rawOutput: 'complete' },
       ])
         yield { sessionId, update };
+      return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: 'dsh',
-    providerName: 'dsh',
-    modelName: 'fixture-profile',
+  const service = scriptedAcpMember({
+    config: { id: 'dsh', clientId: 'acp', defaultModel: 'fixture-profile', mcpSupport: false },
+    client,
     projectRoot: process.cwd(),
-    poolKey: { projectPath: process.cwd(), providerProfile: 'fixture' },
-    pool: {
-      async acquire() {
-        return { client, release() {} };
-      },
-    },
-    mcpSupport: false,
   });
   const tools = [];
   for await (const msg of service.invoke('Deterministic transport fixture')) {

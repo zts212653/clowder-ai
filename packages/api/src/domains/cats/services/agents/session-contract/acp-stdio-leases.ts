@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AcpClient } from '../providers/acp/AcpClient.js';
 import { AcpRetirementBarrier, waitForAcpRetirement } from '../providers/acp/lifecycle/acp-retirement-barrier.js';
 
@@ -169,6 +170,7 @@ export function createAcpStdioLeases(input: {
       }
 
       return {
+        id: randomUUID(),
         client,
         resumeAvailable,
         remember(nativeId: string) {

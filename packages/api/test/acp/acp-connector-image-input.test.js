@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { readAcpImageBlocks } from '../../dist/domains/cats/services/agents/providers/acp/acp-image-input.js';
 import { FileMessagingMediaLedger } from '../../dist/domains/messaging/media-ledger.js';
 import { imageFixture, SYNTHETIC_PNG } from '../helpers/acp-image-fixture.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 for (const scenario of [
   'host-media-ledger',
@@ -38,11 +39,28 @@ for (const scenario of [
       let contentBlocks = [{ type: 'image', url: '/api/connector-media/downloaded.png' }];
       let resolveTrustedImagePath;
       if (scenario === 'host-media-ledger') {
-        const ledger = new FileMessagingMediaLedger(join(root, 'host-media'));
-        const hmrId = await ledger.register(SYNTHETIC_PNG, {
-          ownerInstanceId: 'fixture-plugin',
-          mimeType: 'image/png',
-        });
+        // Exercise ACP's read of an already committed HMR record. Ingress durability has its own tests.
+        const ledgerRoot = join(root, 'host-media');
+        const blobs = join(ledgerRoot, 'blobs');
+        const records = join(ledgerRoot, 'records');
+        const hmrId = 'hmr_' + randomBytes(24).toString('base64url');
+        const locator = join(blobs, hmrId);
+        const digest = 'sha256:' + createHash('sha256').update(SYNTHETIC_PNG).digest('hex');
+        await Promise.all([mkdir(blobs, { recursive: true }), mkdir(records, { recursive: true })]);
+        await writeFile(locator, SYNTHETIC_PNG);
+        await writeFile(
+          join(records, hmrId + '.json'),
+          JSON.stringify({
+            hmrId,
+            locator,
+            ownerInstanceId: 'fixture-plugin',
+            mimeType: 'image/png',
+            byteLength: SYNTHETIC_PNG.byteLength,
+            digest,
+            createdAt: Date.now(),
+          }),
+        );
+        const ledger = new FileMessagingMediaLedger(ledgerRoot);
         contentBlocks = [{ type: 'image', url: `hmr:${hmrId}` }];
         resolveTrustedImagePath = (id) => ledger.resolveTrustedBlobPath(id);
       }
@@ -65,18 +83,10 @@ for (const scenario of [
       }
       if (scenario === 'missing') contentBlocks = [{ type: 'image', url: '/api/connector-media/missing.png' }];
       fixture = await imageFixture(root);
-      const service = new AcpAgentService({
-        catId: 'codex',
+      const service = scriptedAcpMember({
+        config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
+        initializedClient: fixture.client,
         projectRoot: root,
-        mcpSupport: false,
-        mcpServers: [],
-        poolKey: { projectPath: root, providerProfile: 'synthetic' },
-        pool: {
-          async acquire(poolKey) {
-            return { client: fixture.client, poolKey, release() {} };
-          },
-          rememberSession() {},
-        },
       });
       const events = [];
       for await (const event of service.invoke('Describe this image.', {

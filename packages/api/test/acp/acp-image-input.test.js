@@ -4,8 +4,8 @@ import { mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { imageFixture, SYNTHETIC_PNG } from '../helpers/acp-image-fixture.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const directory = await mkdtemp(join(tmpdir(), 'acp-1598-'));
 process.env.UPLOAD_DIR = directory;
@@ -13,19 +13,10 @@ await writeFile(join(directory, 'synthetic.png'), SYNTHETIC_PNG);
 const images = [{ type: 'image', url: '/uploads/synthetic.png' }];
 const expectedImage = { type: 'image', mimeType: 'image/png', data: SYNTHETIC_PNG.toString('base64') };
 function service(client) {
-  return new AcpAgentService({
-    catId: 'codex',
+  return scriptedAcpMember({
+    config: { id: 'codex', clientId: 'acp', defaultModel: '', mcpSupport: false },
+    initializedClient: client,
     projectRoot: directory,
-    mcpSupport: false,
-    mcpServers: [],
-    poolKey: { projectPath: directory, providerProfile: 'synthetic' },
-    agentBusyRetryDelaysMs: [0],
-    pool: {
-      async acquire(poolKey) {
-        return { client, poolKey, release() {} };
-      },
-      rememberSession() {},
-    },
   });
 }
 const collect = async (iterator) => {

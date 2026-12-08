@@ -27,7 +27,10 @@ process.env.CAT_CAFE_MCP_CREDS_DIR = credsDir;
 const { prepareSessionCredentialFile, bindSessionCredentialFile } = await import(
   '../../dist/domains/cats/services/agents/providers/acp/acp-credential-file.js'
 );
-const { AcpAgentService } = await import('../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js');
+const { captureSessionMcpServers } = await import(
+  '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js'
+);
+const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
 
 after(() => {
   delete process.env.CAT_CAFE_MCP_CREDS_DIR;
@@ -117,9 +120,7 @@ describe('prepareSessionCredentialFile (unit)', () => {
   });
 });
 
-// ── Integration through AcpAgentService ──────────────────────
-
-const TEST_POOL_KEY = { projectPath: '/tmp', providerProfile: 'test' };
+// ── Integration through the configured ACP provider ─────────
 
 function makeCapturingClient({ failLoad = false, zeroEventResume = false } = {}) {
   const client = {
@@ -140,11 +141,12 @@ function makeCapturingClient({ failLoad = false, zeroEventResume = false } = {})
     cancelSession() {},
     async *promptStream(sessionId) {
       client.prompts.push(sessionId);
-      if (zeroEventResume && sessionId === 'sess-1') return;
+      if (zeroEventResume && sessionId === 'sess-1') return 'end_turn';
       yield {
         sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
       };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
@@ -155,27 +157,22 @@ function makeCapturingClient({ failLoad = false, zeroEventResume = false } = {})
 }
 
 function makeAdapter(client) {
-  return new AcpAgentService({
-    catId: 'kimi',
-    pool: {
-      async acquire(poolKey) {
-        return { client, poolKey, release() {} };
-      },
-      rememberSession() {},
-    },
-    poolKey: TEST_POOL_KEY,
+  const member = scriptedAcpMember({
+    config: { id: 'kimi', clientId: 'acp', defaultModel: 'kimi-acp' },
+    client,
     projectRoot: '/tmp',
-    providerName: 'kimi',
-    modelName: 'kimi-acp',
-    mcpServers: [
-      {
-        name: 'cat-cafe-collab',
-        command: process.execPath,
-        args: [fileURLToPath(new URL('../../../mcp-server/dist/collab.js', import.meta.url))],
-        env: [],
-      },
-    ],
   });
+  const frozenAcpMcpServers = captureSessionMcpServers([
+    {
+      name: 'cat-cafe-collab',
+      command: process.execPath,
+      args: [fileURLToPath(new URL('../../../mcp-server/dist/collab.js', import.meta.url))],
+      env: [],
+    },
+  ]);
+  return {
+    invoke: (prompt, options) => member.invoke(prompt, { frozenAcpMcpServers, ...options }),
+  };
 }
 
 function credentialPathFrom(mcpServers) {
@@ -189,7 +186,7 @@ async function drain(iterable) {
   return out;
 }
 
-describe('AcpAgentService session-scoped credential injection (integration)', () => {
+describe('ACP session-scoped credential injection (integration)', () => {
   it('does not start an ACP session after a stop during managed MCP credential read', async (t) => {
     const client = makeCapturingClient();
     const adapter = makeAdapter(client);

@@ -4,18 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { AcpAgentService } from '../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
-import {
-  captureNativeDefaults,
-  defaultsForNativeResume,
-} from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
 import {
   applySessionConfiguration,
+  captureNativeDefaults,
+  defaultsForNativeResume,
   resolveSessionOption,
 } from '../dist/domains/cats/services/agents/providers/acp/session-configuration.js';
 import { discoverNativeRuntimes } from '../dist/routes/native-runtimes.js';
 import { parseAcpCatalog } from '../dist/routes/runtime-model-catalog.js';
+import { scriptedAcpMember } from './helpers/configured-acp-member.js';
 
 [
   ['model', 'model'],
@@ -105,7 +102,6 @@ test('legacy model observations never become selectable, default or selected cat
         options: [{ value: `selectable-${category}` }],
       })),
     });
-    const poolKey = { projectPath: '/fixture', providerProfile: catId };
     const client = {
       async newSession() {
         calls.push('new');
@@ -125,18 +121,16 @@ test('legacy model observations never become selectable, default or selected cat
           sessionId: id,
           update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } },
         };
+        return 'end_turn';
       },
       onCapacity() {},
       offCapacity() {},
       clearRecentCapacitySignal() {},
     };
-    const service = new AcpAgentService({
-      catId,
-      pool: { acquire: async () => ({ client, poolKey, release() {} }) },
-      poolKey,
+    const service = scriptedAcpMember({
+      config: catRegistry.getAllConfigs()[catId],
+      client,
       projectRoot: '/fixture',
-      providerName: 'acp',
-      modelName: '',
     });
     if (path === 'warm resume') {
       for await (const message of service.invoke('first')) assert.notEqual(message.type, 'error');
@@ -235,35 +229,24 @@ test('plugin initialization recovery keeps unconfirmed defaults inherited and se
       };
     },
     setSessionConfigOption: () => assert.fail('recovery must not select an unconfirmed model'),
-    async *promptStream(_id, prompt) {
+    async *promptStream(sessionId, prompt) {
       prompts.push(prompt);
-      yield { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } };
+      yield { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } };
+      return 'end_turn';
     },
     onCapacity() {},
     offCapacity() {},
     clearRecentCapacitySignal() {},
   };
-  const service = new AcpAgentService({
-    catId,
+  const service = scriptedAcpMember({
+    config: catRegistry.getAllConfigs()[catId],
+    client,
     projectRoot: '/fixture',
-    mcpServers: [server],
-    poolKey: { projectPath: '/fixture', providerProfile: catId },
-    pool: { acquire: async () => ({ client, release() {} }) },
   });
-  const frozen = await withInvocationPluginMcpView(() => service.captureInvocationOptions({}), {
-    entries: [
-      {
-        capabilityId,
-        pluginId: 'issue1933',
-        isCurrent: () => current,
-        server: {
-          command: server.command,
-          args: server.args,
-          env: { CLOWDER_PLUGIN_ACTION_TOKEN: 'fixture-token' },
-        },
-      },
-    ],
-  });
+  const frozen = {
+    frozenAcpMcpServers: [server],
+    frozenAcpMcpCurrentness: [{ capabilityId, isCurrent: () => current }],
+  };
   const messages = [];
   for await (const message of service.invoke('business prompt', frozen)) messages.push(message);
   assert.deepEqual(initializations, [[server.name], []]);
