@@ -5,7 +5,7 @@ import type {
   PreparedProviderRequestV1,
   ProviderRequestGenerationCommitV1,
 } from '../../../cats/services/types.js';
-import { deferred } from '../live-call-async.js';
+import { deferred, record } from '../live-call-async.js';
 import { type LiveRunPort, LiveStartupCancelledError } from './live-native-port.js';
 
 const LIVE_CONTEXT_TRIGGER =
@@ -118,7 +118,17 @@ export function createLiveCompanionWorkerPort(
       await evidence.outcome?.({ request, outcome, ...(nativeTurnId ? { nativeTurnId } : {}) }).catch(() => {});
     },
     async observe(message) {
-      if (!active) throw new Error('Live Worker binding unavailable');
+      if (!active) {
+        // The final close callback may already be queued when an explicit Stop detaches the call.
+        if (
+          attached &&
+          call.startupSignal?.reason instanceof LiveStartupCancelledError &&
+          message.method === 'thread/realtime/closed' &&
+          record(message.params).threadId === scope.nativeSessionId
+        )
+          return;
+        throw new Error('Live Worker binding unavailable');
+      }
       await ready.promise;
       await call.observe(message);
     },
