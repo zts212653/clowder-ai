@@ -44,6 +44,7 @@ export const agentAdapterDiagnosticsSchema = z.strictObject({
 });
 
 export const agentAdapterExtendedEvents = [
+  z.strictObject({ type: z.literal('agent_loop') }),
   z.strictObject({ type: z.literal('thinking'), text: z.string().max(65536) }),
   z.strictObject({ type: z.literal('compaction_observed'), observation: agentAdapterCompactionSchema }),
   z.strictObject({

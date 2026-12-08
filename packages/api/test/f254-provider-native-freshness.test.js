@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CodexAppServerClient } from '../dist/domains/cats/services/agents/providers/CodexAppServerClient.js';
-import { ClaudeNativeToolBoundaryClassifier } from '../dist/domains/cats/services/agents/providers/claude-native-tool-boundary.js';
 import {
   classifyCodexProtocolItem,
   classifyCodexSafeBoundary,
@@ -444,31 +443,6 @@ describe('F254 D2 provider-native freshness truth', () => {
       activeInvocationGuidance: 'unsupported',
       deliverySemantics: 'unsupported',
     });
-  });
-
-  it('classifies Claude native tool completion without treating replay echo as delivery proof', () => {
-    const classifier = new ClaudeNativeToolBoundaryClassifier();
-    assert.deepEqual(
-      classifier.observe({
-        type: 'assistant',
-        message: { content: [{ type: 'tool_use', id: 'tool-1', name: 'Bash' }] },
-      }),
-      [],
-    );
-    assert.deepEqual(
-      classifier.observe({
-        type: 'user',
-        message: { content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'ok' }] },
-      }),
-      ['command_execution'],
-    );
-    assert.deepEqual(
-      classifier.observe({
-        type: 'user',
-        message: { content: [{ type: 'tool_result', tool_use_id: 'unknown', content: 'echo only' }] },
-      }),
-      [],
-    );
   });
 
   it(

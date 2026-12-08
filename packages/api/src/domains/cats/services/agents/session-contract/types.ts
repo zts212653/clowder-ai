@@ -213,7 +213,7 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
     }
   | { type: 'input_read'; deliveryId: string }
   | { type: 'input_completion'; deliveryId: string; completed: boolean }
-  | Exclude<AgentAdapterExtendedEvent, { type: 'compaction_observed' }>
+  | Exclude<AgentAdapterExtendedEvent, { type: 'compaction_observed' | 'agent_loop' }>
   | { type: 'error'; code: string; message: string; disposition: 'transient' | 'terminal' }
   | {
       type: 'done';

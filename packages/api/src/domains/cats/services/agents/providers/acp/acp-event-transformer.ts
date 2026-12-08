@@ -195,7 +195,6 @@ export function transformAcpEvent(
   }
 
   // Flush accumulated thinking before any non-thinking event.
-  // Mirrors claude-ndjson-parser's thinkingBuffer → content_block_stop pattern.
   const flushPending =
     state && state.thinkingBuffer && sessionUpdate !== 'agent_thought_chunk'
       ? flushAcpThinking(state, catId, metadata)

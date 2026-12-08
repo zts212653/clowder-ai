@@ -50,6 +50,8 @@ const adapterUsage = z.strictObject({
   totalTokens: tokenCount,
   cacheReadTokens: tokenCount,
   cacheCreationTokens: tokenCount,
+  cacheCreation5mTokens: tokenCount,
+  cacheCreation1hTokens: tokenCount,
   lastTurnInputTokens: tokenCount,
   contextUsedTokens: tokenCount,
   contextWindowSize: tokenCount,

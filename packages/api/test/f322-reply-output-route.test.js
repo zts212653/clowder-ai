@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { InvocationQueue } from '../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { settleResponseFromDraft } from '../dist/domains/cats/services/agents/invocation/response-draft-settlement.js';
-import { transformClaudeEvent } from '../dist/domains/cats/services/agents/providers/claude-ndjson-parser.js';
 import {
   finalizeCodexStream,
   transformCodexEvent,
 } from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
 import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
+import { projectSessionEvent } from '../dist/domains/cats/services/agents/session-contract/event-projection.js';
 import { InMemoryTurnExecutionStore } from '../dist/domains/cats/services/stores/memory/InMemoryTurnExecutionStore.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { RedisDraftStore } from '../dist/domains/cats/services/stores/redis/RedisDraftStore.js';
@@ -156,31 +156,14 @@ function fixture(realProducer = false, childFrames = [], childBeforeText = false
   return { deps, records, drafts, live };
 }
 
-function claudeFrames(summary, authored = '') {
-  const state = {
-    currentMessageId: undefined,
-    partialTextMessageIds: new Set(),
-    lastTurnInputTokens: undefined,
-    thinkingBuffer: '',
-  };
+function claudeFrames(summary, authored = '', middle = []) {
+  const context = { catId: 'opus', metadata: { provider: 'anthropic', model: 'fixture' } };
   return [
-    {
-      type: 'assistant',
-      narration_block_indexes: [0],
-      message: {
-        id: 'summary',
-        content: [{ type: 'thinking', thinking: summary, signature: 'opaque' }],
-      },
-    },
-    ...(authored
-      ? [{ type: 'assistant', message: { id: 'answer', content: [{ type: 'text', text: authored }] } }]
-      : []),
-  ]
-    .flatMap((event) => {
-      const result = transformClaudeEvent(event, 'opus', state);
-      return Array.isArray(result) ? result : result ? [result] : [];
-    })
-    .concat({ type: 'done', catId: 'opus', timestamp: 6 });
+    { type: 'provider_summary', text: summary },
+    ...middle,
+    ...(authored ? [{ type: 'output', text: '\n\n' + authored, textMode: 'append' }] : []),
+    { type: 'done', outcome: 'completed' },
+  ].flatMap((event) => projectSessionEvent(event, context));
 }
 
 for (const authored of ['', '@codex\n请接这项工作。']) {
@@ -357,35 +340,9 @@ for (const [name, route] of [
     assert.ok(!stored.content.includes('"authored-card"'), 'authored rich blocks keep ordinary extraction');
   });
   test(`${name}: Claude narration remains in the streamed reply and cold message readback`, async () => {
-    const state = {
-      currentMessageId: undefined,
-      partialTextMessageIds: new Set(),
-      lastTurnInputTokens: undefined,
-      thinkingBuffer: '',
-    };
-    const raw = [
-      {
-        type: 'assistant',
-        narration_block_indexes: [0],
-        message: {
-          id: 'purpose',
-          content: [{ type: 'thinking', thinking: '车票用来预览主画面。', signature: 'opaque' }],
-        },
-      },
-      {
-        type: 'assistant',
-        message: {
-          id: 'purpose',
-          content: [{ type: 'tool_use', id: 'read', name: 'Bash', input: {} }],
-        },
-      },
-      { type: 'assistant', message: { id: 'answer', content: [{ type: 'text', text: '候选图已经发上来了。' }] } },
-    ];
-    const frames = raw.flatMap((event) => {
-      const result = transformClaudeEvent(event, 'opus', state);
-      return Array.isArray(result) ? result : result ? [result] : [];
-    });
-    frames.push({ type: 'done', catId: 'opus', timestamp: 6 });
+    const frames = claudeFrames('车票用来预览主画面。', '候选图已经发上来了。', [
+      { type: 'tool_call', callId: 'read', name: 'Bash', input: {} },
+    ]);
     const { deps, records, live } = fixture(false, [], false, frames, 'opus');
     for await (const event of route(deps, ['opus'], 'hello', 'user-test', 'thread-test')) live.push(event);
     const stored = records.find((record) => record.catId === 'opus' && record.origin === 'stream');
