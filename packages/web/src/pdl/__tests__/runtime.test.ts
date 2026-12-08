@@ -16,6 +16,11 @@ import { artifactRoundRequestSource } from '@/components/content-review/artifact
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
 import { model as teamModel } from '@/components/routing-context/__tests__/team-panel-fixtures';
 import { type RuntimeChoice, runtimeDefaults } from '@/components/settings/members/member-runtime-draft';
+import {
+  getThreadIdFromPathname,
+  pushThreadRouteWithHistory,
+  subscribeBrowserThreadRoute,
+} from '@/components/ThreadSidebar/thread-navigation';
 import { apiFetch } from '@/utils/api-client';
 import type { ApiSessionIdentity } from '@/utils/api-session-identity';
 import { parseThemeManifest } from '../../../../api/src/domains/console-themes/packages';
@@ -3224,18 +3229,92 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('replaces a kept conversation when the sidebar opens the new conversation page', async () => {
-    const { dom, w } = await boot();
+  function subscribeFixtureThreadAddress(w: Window, publish: (threadId: string) => void) {
+    vi.stubGlobal('window', w);
+    const dispose = subscribeBrowserThreadRoute(() => publish(getThreadIdFromPathname(w.location.pathname)));
+    return () => {
+      dispose();
+      vi.unstubAllGlobals();
+    };
+  }
+
+  it('replaces a kept conversation with a default-bound Home even when the browser path is already root', async () => {
+    const { dom, w, data, port, push } = await boot();
+    let hostThreadId = port.threadId;
+    const release = subscribeFixtureThreadAddress(w, (id) => {
+      hostThreadId = id;
+    });
     try {
+      expect(w.location.pathname).toBe('/');
+      expect(port.threadId).toBe('pdl-test');
       expect(w.location.hash).toBe('#chat-pdl-test');
       const document: Document = w.document;
       document.querySelector<HTMLButtonElement>('[data-entry="home"]')!.click();
+      expect(hostThreadId).toBe('default');
+      expect(w.eval('S.route')).toBe('chat');
+      data.threadId = port.threadId = hostThreadId;
+      push();
       const home = document.querySelector('[data-view="cafe.home"]');
       expect(w.location.hash).toBe('#home');
       expect(home).not.toBeNull();
       expect(Boolean(home?.querySelector('[data-act="back"]'))).toBe(false);
       expect(w.eval('navDepth(ctPages())')).toBe(1);
     } finally {
+      release();
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('updates the host thread when global navigation replaces the path and reopens the same conversation', async () => {
+    const { dom, w, data, port, push } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      (fixture, window) => {
+        const action = fixture.action;
+        fixture.action = (name, args, element) => {
+          if (name === 'thread') {
+            pushThreadRouteWithHistory(args.id, {
+              history: window.history,
+              location: window.location,
+              dispatchEvent: (event) => window.dispatchEvent(new window.Event(event.type)),
+            });
+          }
+          return action(name, args, element);
+        };
+      },
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
+    const release = subscribeFixtureThreadAddress(w, (id) => {
+      if (id !== port.threadId) {
+        data.threadId = port.threadId = id;
+        push();
+      }
+    });
+    try {
+      for (const [open, target] of [
+        ["go('works', { address: true })", 'works'],
+        ["go('memory', { address: true })", 'memory'],
+        ["spaceOpen('settings')", 'members'],
+      ]) {
+        expect(w.location.pathname).toBe('/thread/pdl-test');
+        w.eval(open);
+        await vi.waitFor(() => expect(port.threadId).toBe('default'));
+        expect(w.location.pathname + w.location.hash).toBe('/#' + target);
+        expect(w.eval('S.route')).toBe(target);
+        await w.eval("A.thread({id:'pdl-test'})");
+        expect(port.threadId).toBe('pdl-test');
+        expect(w.location.pathname + w.location.hash).toBe('/thread/pdl-test#chat-pdl-test');
+        expect(w.eval('S.route')).toBe('chat');
+      }
+      await w.eval('A.newConversation()');
+      expect(port.threadId).toBe('default');
+      expect(w.location.pathname + w.location.hash).toBe('/#home');
+    } finally {
+      release();
       await closeUxFixture(dom);
     }
   });
