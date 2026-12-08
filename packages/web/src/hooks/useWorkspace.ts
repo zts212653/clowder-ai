@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { mergeSubtree } from '@/components/workbench/files-tree';
 import { useChatStore } from '@/stores/chatStore';
 import { apiFetch } from '@/utils/api-client';
@@ -13,6 +13,7 @@ export type { SearchResult } from './useWorkspaceSearch';
 
 export interface WorktreeEntry {
   id: string;
+  sourceKind?: 'worktree' | 'project' | 'linked';
   canonicalId?: string | null;
   rootIdentity?: string;
   root: string;
@@ -119,6 +120,7 @@ export function useWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const worktreeRequestSeq = useRef(0);
+  const openedProjectRoot = useRef<{ projectKey: string; root: string } | null>(null);
   const {
     results: searchResults,
     loading: searchLoading,
@@ -129,34 +131,72 @@ export function useWorkspace({
   const projectKey = projectPath === null ? null : projectPath || 'default';
   const worktreesReadyForProject = projectKey !== null && worktreesProjectPath === projectKey;
   const currentWorktrees = worktreesReadyForProject ? worktrees : EMPTY_WORKTREES;
+  const usableWorktrees = useMemo(
+    () => currentWorktrees.filter((entry) => entry.sourceKind !== 'project'),
+    [currentWorktrees],
+  );
 
-  // Fetch worktrees — re-fetches when project changes
-  const fetchWorktrees = useCallback(async () => {
-    const requestSeq = ++worktreeRequestSeq.current;
-    const isCurrentRequest = () => requestSeq === worktreeRequestSeq.current && projectPathRef.current === projectPath;
-    setWorktreesLoading(true);
-    setWorktreesError(null);
-    if (projectPath === null) return;
-    try {
-      const newList = await discoverWorktrees(projectPath);
-      if (!isCurrentRequest()) return;
+  // A historical project suggestion becomes usable only after the usual repoRoot registration.
+  const fetchWorktrees = useCallback(
+    async (selection?: { projectRoot?: string; id?: string }) => {
+      if (projectPath === null || projectKey === null) return false;
+      const requestSeq = ++worktreeRequestSeq.current;
+      const isCurrentRequest = () =>
+        requestSeq === worktreeRequestSeq.current && projectPathRef.current === projectPath;
+      const root =
+        selection?.projectRoot ??
+        (openedProjectRoot.current?.projectKey === projectKey ? openedProjectRoot.current.root : undefined);
+      setWorktreesLoading(true);
+      setWorktreesError(null);
+      try {
+        const [base, scoped] = await Promise.all([
+          discoverWorktrees(projectPath),
+          root && root !== projectPath ? discoverWorktrees(root) : Promise.resolve(null),
+        ]);
+        if (!isCurrentRequest()) return false;
 
-      setWorktrees(newList);
-      setWorktreesProjectPath(projectKey);
-      // The ordinary flow is discovery + choice, never filesystem-path entry.
-      reconcileDiscoveredWorktree(newList, projectPath, setWorktreeAliases, normalizeWorktreeId, setWorktreeId);
-    } catch {
-      if (isCurrentRequest()) {
-        setWorktrees([]);
+        const registered = (scoped ?? base).filter((entry) => entry.sourceKind !== 'project');
+        const coordinate = (path: string) => {
+          const trimmed = path.replace(/[\\/]+$/, '').replaceAll('\\', '/');
+          return /^[A-Za-z]:/.test(trimmed) || trimmed.startsWith('//') ? trimmed.toLowerCase() : trimmed;
+        };
+        const selectedRoot = selection?.projectRoot
+          ? registered.find(
+              (entry) => coordinate(entry.resolvedRoot ?? entry.root) === coordinate(selection.projectRoot!),
+            )
+          : undefined;
+        const merged = [...new Map([...registered, ...base].map((entry) => [entry.id, entry])).values()];
+        const usable = merged.filter((entry) => entry.sourceKind !== 'project');
+        const knownRoots = new Set(usable.map((entry) => coordinate(entry.resolvedRoot ?? entry.root)));
+        setWorktrees(
+          merged.filter((entry) => entry.sourceKind !== 'project' || !knownRoots.has(coordinate(entry.root))),
+        );
         setWorktreesProjectPath(projectKey);
-        setWorktreesError('暂时没能读取工作区');
+        if (selection) {
+          const selected = selection.id ? usable.find((entry) => entry.id === selection.id) : selectedRoot;
+          if (!selected) {
+            setWorktreesError('暂时没能读取工作区');
+            return false;
+          }
+          if (selection.projectRoot) openedProjectRoot.current = { projectKey, root: selection.projectRoot };
+          setWorktreeAliases(buildWorktreeAliasMap(usable), projectPath);
+          setWorktreeId(selected.id);
+        } else {
+          reconcileDiscoveredWorktree(usable, projectPath, setWorktreeAliases, normalizeWorktreeId, setWorktreeId);
+        }
+        return true;
+      } catch {
+        if (isCurrentRequest()) {
+          if (!selection) setWorktreesProjectPath(projectKey);
+          setWorktreesError('暂时没能读取工作区');
+        }
+        return false;
+      } finally {
+        if (isCurrentRequest()) setWorktreesLoading(false);
       }
-    } finally {
-      if (isCurrentRequest()) {
-        setWorktreesLoading(false);
-      }
-    }
-  }, [normalizeWorktreeId, projectKey, projectPath, setWorktreeAliases, setWorktreeId]);
+    },
+    [normalizeWorktreeId, projectKey, projectPath, setWorktreeAliases, setWorktreeId],
+  );
 
   useEffect(() => {
     if (loadRoots) void fetchWorktrees();
@@ -257,7 +297,8 @@ export function useWorkspace({
   });
 
   return {
-    worktrees: currentWorktrees,
+    worktrees: usableWorktrees,
+    projectRoots: currentWorktrees,
     worktreesLoading: !worktreesReadyForProject || worktreesLoading,
     worktreesError: worktreesReadyForProject ? worktreesError : null,
     worktreeId,

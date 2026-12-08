@@ -204,9 +204,10 @@ function scrimSync() {
      原节点留在原来的 DOM 里，占位只保留原有布局；普通弹窗仍按现有栈排列。 */
   const focused = Array.from(document.querySelectorAll('[data-focus]')).filter(function (n) { return !n.closest(POP_SEL) && !n.closest('.layer-covered'); });
   focused.forEach(function (n) { n.parentElement.style.setProperty('--u-focus-h', n.getBoundingClientRect().height + 'px'); });
-  const pops = focused.length ? S.popOrder.map(function (k) { return document.querySelector(POP_SEL + '[data-pop="' + CSS.escape(k) + '"]'); }) : [];
+  const pops = S.popOrder.map(function (k) { return document.querySelector(POP_SEL + '[data-pop="' + CSS.escape(k) + '"]'); }).filter(Boolean);
+  const elevated = pops.filter(function (n) { return PDL_POPUPS[n.dataset.pop]?.topLayer; });
   const groupEnd = pops.findLastIndex(function (n) { return !!n.querySelector('[data-focus]'); }) + 1;
-  const order = !focused.length ? [] : i < 0 ? pops.slice(0, groupEnd).concat(focused, pops.slice(groupEnd)) : pops.slice(0, i).concat(focused, [el], pops.slice(i));
+  const order = !focused.length ? elevated : i < 0 ? pops.slice(0, groupEnd).concat(focused, pops.slice(groupEnd)) : pops.slice(0, i).concat(focused, [el], pops.slice(i));
   if (order.length === SPOT_LAYERS.length && order.every(function (n, k) { return n === SPOT_LAYERS[k] && n.matches(':popover-open'); })) return;
   const active = document.activeElement;
   SPOT_LAYERS.forEach(function (n) { if (n.matches(':popover-open')) n.hidePopover(); n.removeAttribute('popover'); });
@@ -617,7 +618,13 @@ function renderAll(keep) {
     space(); ctGridSync();
     fresh = navCapture();   /* 投影：被盖住的层从 DOM 里记下（缓存），这一次要盖住的层记下滚动位置 */
     CT_SHOWN = {}; PROJ_FOCUS = false;
-    pieces = projPieces(pdlTree().key); ov = overlaysRead();
+    pieces = projPieces(pdlTree().key);
+    const headerView = pdlLayout().shellHeader;
+    if (headerView) {
+      const html = pdlView(headerView);
+      if (html) pieces.unshift({ key: 'shell:header', html: '<header class="app-topbar">' + html + '</header>' });
+    }
+    ov = overlaysRead();
     const inflow = pieces.filter(function (x) { return x.col; });
     const hasNav = inflow.some(function (x) { return x.drawer; });
     cls = ['app', hasNav ? '' : 'no-nav', PROJ_FOCUS ? 'occ-focus' : ''].concat(APP_CLASS.map(function (fn) { return fn(); }), [t.lines ? 't-lines' : '', t.sans ? 't-sans' : '', t.compact ? 't-compact' : '', bg.shell ? 'bg-shell' : '']).filter(Boolean).join(' ');

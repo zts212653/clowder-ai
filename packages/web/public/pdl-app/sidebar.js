@@ -269,7 +269,7 @@ function bindSidebar() {
           {
             key: CS.group,
             head: { kind: 'sec', n: listed.length },
-            rows: listed.map(row),
+            rows: listed.map(function (t) { return { ...row(t), hidePin: CS.group === 'pinned' }; }),
           },
         ],
       };
@@ -282,6 +282,15 @@ function bindSidebar() {
       projects.get(t.projectPath).push(t);
       if (open[t.projectPath] === undefined) open[t.projectPath] = true;
     });
+    const namesByPath = new Map(
+      Array.from(projects.keys(), function (path) {
+        const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
+        const name = names.get(path) || (path === 'default' ? tc('chat.sidebar.grouping.unnamed') : parts.at(-1) || path);
+        return [path, name];
+      }),
+    );
+    const nameCounts = new Map();
+    namesByPath.forEach(function (name) { nameCounts.set(name, (nameCounts.get(name) || 0) + 1); });
     return {
       ...none,
       sections: Array.from(projects)
@@ -291,10 +300,9 @@ function bindSidebar() {
         .map(function (entry) {
           const path = entry[0],
             list = entry[1],
-            parts = path.replace(/[\\/]+$/, '').split(/[\\/]/),
-            name =
-              names.get(path) ||
-              (path === 'default' ? '' : /^[a-z]:[\\/]+$/i.test(path) ? path : parts[parts.length - 1] || path);
+            shortName = namesByPath.get(path),
+            parent = path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-2),
+            name = nameCounts.get(shortName) > 1 ? shortName + ' · ' + (parent || path) : shortName;
           return {
             key: 'proj:' + path,
             override: open[path],
@@ -321,10 +329,10 @@ function bindSidebar() {
             anchor = 'group:' + g.id;
           return {
             id: g.id,
-            name: g.name,
+            name: g.name?.trim() || tc('chat.sidebar.grouping.unnamed'),
             ids: g.threadIds,
             open: p.open == null ? o.preferences.open[anchor] !== false : p.open,
-            peek: p.peek == null ? (o.preferences.collapsedPeek || {})[anchor] !== false : p.peek,
+            peek: p.peek == null ? (o.preferences.collapsedPeek || {})[anchor] === true : p.peek,
             sort:
               p.sort ||
               ((o.preferences.memberSort || {})[anchor] === 'running-first'
@@ -385,7 +393,7 @@ function bindSidebar() {
     const pinned = rows.filter(function (r) {
       return r.pinned && !groupedIds.has(r.id);
     });
-    const sections = pinned.length ? [{ key: 'pinned', head: { kind: 'sec', n: pinned.length }, rows: pinned }] : [];
+    const sections = pinned.length ? [{ key: 'pinned', head: { kind: 'sec', n: pinned.length }, rows: pinned.map(function (r) { return { ...r, hidePin: true }; }) }] : [];
     groupRows.forEach(function (g) {
       let list = g.ids
         .map(function (id) {
@@ -454,7 +462,7 @@ function bindSidebar() {
     const unread = owner()?.unread ?? 0;
     return {
       findOpen: !!CS.navFind,
-      tagName: tag ? tag.name : '',
+      tagName: CS.tag === '__none' ? tc('threadRow.unassigned') : tag?.name || '',
       tag: CS.tag,
       route: S.route,
       group: CS.group,
@@ -582,44 +590,115 @@ function bindSidebar() {
     navStale();
     render(true);
   };
-  // 🔍 opens / closes the search popup; ⌘K only opens it (stay; no trigger, so it anchors on 🔍); each opening starts empty
-  A.searchOpen = function (d) {
+  let searchTimer;
+  let searchRequest;
+  let remoteSearch = { q: '', items: [] };
+  A.searchOpen = function (d, el) {
     if (CS.navFind && !(d && d.stay)) {
       CS.navFind = false;
       render(true);
       return;
     }
     if (!CS.navFind) CS.navQ = '';
-    CS.navHidden = false;
+    if (CS.navHidden) pathSet('cs.navHidden', false);
     if (window.innerWidth <= 960) S.navOpen = true;
-    if (space() !== 'cafe') go('chat');
+    if (space() !== 'cafe') go(chatPort.threadId === 'default' ? 'home' : 'chat', { address: true });
     CS.navFind = true;
-    if (sidebarData().hasOlderThreads || sidebarData().load === 'loading') void A.sidebarLoadEarlier();
-    if (d && d.stay) {
-      render(true);
-      popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
-    }
     render(true);
+    if (!el?.isConnected) popAnchorAt('navFind', '.nav-head [data-act="searchOpen"]');
     focusField('nav-q');
   };
   VM.navFind = function () {
-    const q = (CS.navQ || '').trim(),
-      hits = q
+    const q = (CS.navQ || '').trim().slice(0, 200);
+    const hits = new Map(
+      q
         ? sidebarData().threads.filter(function (t) {
-            return !t.deletedAt && !t.systemKind && sidebarMatch(t, q);
-          })
-        : [];
+            return t.id !== 'default' && !t.deletedAt && !t.systemKind && sidebarMatch(t, q);
+          }).map(function (t) { return [t.id, t]; })
+        : [],
+    );
+    if (q && remoteSearch.q === q) {
+      remoteSearch.items.forEach(function (t) {
+        if (t.id !== 'default' && !t.deletedAt && !t.systemKind && !hits.has(t.id)) hits.set(t.id, t);
+      });
+    }
     return {
       q: CS.navQ || '',
-      matches: hits.length,
-      items: hits.map(function (t) {
-        return { id: t.id, title: t.title, time: t.lastActiveAt, projectPath: t.projectPath };
-      }),
+      matches: hits.size,
+      showItems: !!q && (hits.size > 0 || (!remoteSearch.loading && !remoteSearch.failed)),
+      searching: !!q && remoteSearch.q === q && !!remoteSearch.loading,
+      failed: !!q && remoteSearch.q === q && !!remoteSearch.failed,
+      items: Array.from(hits.values(), function (t) {
+        const path = t.projectPath && t.projectPath !== 'default' ? t.projectPath : '';
+        return {
+          id: t.id,
+          title: t.title || tc('threadRow.name'),
+          time: t.lastActiveAt,
+          projectName: path ? path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || path : '',
+        };
+      }).sort(function (a, b) { return b.time - a.time; }),
     };
   };
   INPUTS.navQ = function (e) {
     CS.navQ = e.target.value;
+    const q = CS.navQ.trim().slice(0, 200);
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    if (!q || !sidebarData().hasOlderThreads) {
+      remoteSearch = { q: '', items: [] };
+      render(true);
+      return;
+    }
+    remoteSearch = { q, items: [], loading: true };
     render(true);
+    searchTimer = setTimeout(async function () {
+      if (!CS.navFind) return;
+      const controller = new AbortController();
+      searchRequest = controller;
+      try {
+        const result = await chatPort.get('/api/threads', { view: 'sidebar', q }, { signal: controller.signal });
+        if (!controller.signal.aborted) remoteSearch = { q, items: result.threads };
+      } catch {
+        if (!controller.signal.aborted) remoteSearch = { q, items: [], failed: true };
+      }
+      if (!controller.signal.aborted && CS.navFind) render(true);
+    }, 180);
+  };
+  NAV_RESET.push(function () {
+    CS.navFind = false;
+    CS.navTags = false;
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+  });
+  A.navTagsToggle = function () {
+    CS.navTags = !CS.navTags;
+    if (CS.navTags) CS.navTagQ = '';
+    render(true);
+    if (CS.navTags) focusField('nav-tag-q');
+  };
+  INPUTS.navTagQ = function (e) {
+    CS.navTagQ = e.target.value;
+    render(true);
+  };
+  A.navTagPick = function (d) {
+    pathSet('cs.tag', d.id && CS.tag !== d.id ? d.id : null);
+    CS.navTags = false;
+    render(true);
+  };
+  VM.navTags = function () {
+    const model = VM.cafeNavShell(), q = (CS.navTagQ || '').trim().toLowerCase();
+    const tags = model.tags
+      .filter(function (tag) { return !q || tag.name.toLowerCase().includes(q); })
+      .sort(function (a, b) { return Number(b.n > 0) - Number(a.n > 0) || a.name.localeCompare(b.name); });
+    return {
+      q: CS.navTagQ || '',
+      items: (q ? [] : [
+        { id: '', name: tc('composerPop.options.allThreads'), on: model.noTag },
+        { id: '__none', name: tc('chat.sidebar.tags.unclassifiedCount', model.untagged), on: model.untaggedOn },
+      ]).concat(tags.map(function (tag) {
+        return { id: tag.id, name: tc('chat.tagCount', tag.name, tag.n), on: tag.on };
+      })),
+    };
   };
   A.locate = function () {
     const t = sidebarData().threads.find(function (t) {
@@ -693,7 +772,7 @@ function bindSidebar() {
   let homeRequest = null;
   A.homeOpen = function (d) {
     homeRequest = { id: d.id === '__none' ? '' : d.id || '' };
-    go('home');
+    return A.newConversation();
   };
   onRender(function () {
     if (homeRequest && chatPort.threadId === 'default' && !chatRead('chatComposer').locked) {

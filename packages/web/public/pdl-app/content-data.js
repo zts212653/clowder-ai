@@ -396,13 +396,9 @@ function reviewsModels() {
     const findBusy = globalScope && !!(source.find && !source.find.hit && !source.find.done && source.find.running);
     return {
       load: globalScope
-        ? !values.length && !findBusy
-          ? source.loading || source.loadingMore
-            ? 'loading'
-            : source.error
-              ? 'error'
-              : ''
-          : ''
+        ? !values.length && source.error
+          ? 'error'
+          : !values.length && !findBusy && (source.loading || source.loadingMore) ? 'loading' : ''
         : source.loading
           ? 'loading'
           : source.error

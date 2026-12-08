@@ -642,6 +642,12 @@ function chatUpdate(port) {
     S.ws.recallPages = 0;
     navStale();
     const target = chatPort.threadId === 'default' ? 'home' : 'chat';
+    // The host clears the thread coordinate when a global page moves to the site root.
+    // Keep the global page mounted during that address update.
+    if (target === 'home' && S.route !== 'chat' && ENGINE_PARTS.mainPage(S.route)) {
+      chatDataRender();
+      return;
+    }
     const priorFill = ENGINE_PARTS.deferUnitsFill;
     if (target === 'chat' && S.route === 'chat')
       ENGINE_PARTS.deferUnitsFill = function (id) {
@@ -950,8 +956,17 @@ window.clowderChat = {
     ENGINE_PARTS.navRestore = function (x) {
       if (x.thread) chatAction('thread', { id: x.thread });
     };
+    ENGINE_PARTS.normalizePage = function (route, id) {
+      return route === 'chat' && (id ?? chatPort.threadId) === 'default' ? 'home' : route;
+    };
+    ENGINE_PARTS.mainPage = function (route) {
+      return ['home', 'works', 'memory'].includes(route) || space() === 'settings';
+    };
     ENGINE_PARTS.addressParam = function (route, args) {
       return route === 'chat' ? S.thread : args.p;
+    };
+    ENGINE_PARTS.addressTarget = function (route, hash) {
+      return route !== 'chat' && ENGINE_PARTS.mainPage(route) ? '/' + hash : hash;
     };
     PAGES.chat = function () {
       return pdlView('page.chat');
@@ -1174,6 +1189,12 @@ window.clowderChat = {
       return chatAction('thread', d);
     };
     A.threadOpen = A.thread;
+    A.newConversation = function () {
+      if (chatPort.threadId !== 'default' && location.pathname.startsWith('/thread/')) {
+        return A.thread({ id: 'default' });
+      }
+      return go('home', { address: true });
+    };
     ['cardDecide', 'cardAskToggle', 'cardAsk', 'proposalReadback', 'entityResolve'].forEach(function (name) {
       A[name] = function (d) {
         return chatAction(name, d);

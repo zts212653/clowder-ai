@@ -256,11 +256,29 @@ function workbenchModels() {
     },
     get files() {
       const { workspace, fileSearch } = source;
-      const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId),
-        picker = wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null;
+      const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId);
+      const projectRoots = (workspace.projectRoots ?? workspace.worktrees).map(function (root) {
+        const name = root.root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.root;
+        return {
+          id: root.id,
+          root: root.root,
+          name: name,
+          label: root.sourceKind === 'worktree' && root.branch && root.branch !== 'exported'
+            ? name + ' · ' + root.branch
+            : name,
+          current: root.id === workspace.worktreeId,
+          suggested: root.sourceKind === 'project',
+          removable: root.sourceKind === 'linked' && root.removable,
+        };
+      });
       return {
         load: workspace.error || fileSearch.error ? 'error' : workspace.loading || fileSearch.loading ? 'loading' : '',
-        wt: picker,
+        rootsError: workspace.rootsError,
+        rootLabel: wt ? wt.root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || wt.root : tc('wsGit.worktrees'),
+        wt: wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null,
+        rootTip: wt?.root || tc('wsGit.worktrees'),
+        projectRoots: projectRoots,
+        removableRoots: projectRoots.filter(function (root) { return root.removable; }),
         q: ui.q,
         searching: !!ui.q,
         tree: fileTree(workspace.tree),
@@ -584,7 +602,7 @@ function executionModel(query) {
         : null,
       hasContext: !!ctx,
       context: ctx ? { used: ctx.usedTokens, ceiling: ctx.windowTokens, source: ctx.source } : null,
-      contextPercent: ctx ? ctx.fillRatio * 100 : 0,
+      contextPercent: ctx ? Math.round(ctx.fillRatio * 100) : 0,
       quota: VM.memberQuota(id, cat && cat.accountRef),
       contextWarn: !!ctx && ctx.fillRatio >= 0.8,
       run: {

@@ -161,6 +161,10 @@ function navCoverKept(c, k, f, a, then) {
    切走的栈是兄弟，不销毁（navHide）：隐藏 + inert 留在 DOM 里，数据变了记成过期，再切回来（同一个底层）时原样回来——滚动位置、展开状态、输入框里的东西都在。
    能覆盖的容器底层也被换掉（再关就回到底层），它的栈不留。before：在离开检查之后、换栈之前做的事（换空间） */
 function navSwitchC(c, f, a, then, force, before) {
+  if (c === ctPages()) {
+    const normalized = ENGINE_PARTS.normalizePage?.(f, a?.p) || f;
+    if (normalized !== f) { f = normalized; a = {}; }
+  }
   const k = force || before ? -1 : navKeptAt(c, f);
   if (k >= 0) { navCoverKept(c, k, f, a, then); return; }
   const own = navIdsFrom(c, 0), dirty = !force && navEls(own).some(leaveDirty);

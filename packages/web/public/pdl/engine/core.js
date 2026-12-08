@@ -578,7 +578,7 @@ function navIsPage(r) {
   return Object.keys(PDL_SPACES).some(function (k) { const s = PDL_SPACES[k]; return s.home === r || (s.routes || []).indexOf(r) >= 0 || (s.prefix && r.indexOf(s.prefix) === 0); });
 }
 /* 地址栏保存页面容器的底层路由及参数（底层是 keep 的页面、上面盖着一页时是那一页）；临时叠加内容不覆盖可恢复的地址。盖在上面、自己声明了路由的帧（从地址打开的那一层）例外，地址是它 */
-function navHash() { const fc = navCovers().find(function (c) { const l = navStack(c)[0]; return l && String(l.f).indexOf('node:') === 0 && navRouteOf(l); }), st = navStack(fc || ctPages()), base = st[navKeptLayer(st[0].f) && st[1] ? 1 : 0], r = navRouteOf(base), p = ENGINE_PARTS.addressParam(r, base.a), hash = '#' + (p != null ? r + '-' + p : r); try { ENGINE_PARTS.addressChanged?.(hash); history.replaceState(null, '', hash); } catch (e) { /* 某些环境不允许改地址 */ } }
+function navHash() { const fc = navCovers().find(function (c) { const l = navStack(c)[0]; return l && String(l.f).indexOf('node:') === 0 && navRouteOf(l); }), st = navStack(fc || ctPages()), base = st[navKeptLayer(st[0].f) && st[1] ? 1 : 0], r = navRouteOf(base), p = ENGINE_PARTS.addressParam(r, base.a), hash = '#' + (p != null ? r + '-' + p : r); try { ENGINE_PARTS.addressChanged?.(hash); history.replaceState(null, '', ENGINE_PARTS.addressTarget?.(r, hash) || hash); } catch (e) { /* 某些环境不允许改地址 */ } }
 /* 去一个路由（页面或详情，见 navIsPage）：
    - 触发处在投影的某一层里、去的是详情 → 打开（proj.js 的 navOpen：默认层级，盖住了触发处就压栈、有返回）；分栏的列表里选一项 → 分栏声明的 data-into（并排时换掉详情，不压栈；收起时压栈）；
    - 程序里去一个详情（没有触发元素）→ 换掉焦点那一层；
@@ -591,7 +591,7 @@ function go(to, o) {
   const fk = !PAGES[route] && Object.keys(PDL_VIEWS).find(function (k) { const r = PDL_VIEWS[k].route; return r && !PAGES[r] && (to === r || to.indexOf(r + '-') === 0); });
   if (fk) { const fr = PDL_VIEWS[fk], f = pdlNodeOpen(fk); navReset(); navReplace(f.target || ctPages(), 'node:' + fk, to === fr.route ? {} : { p: to.slice(fr.route.length + 1) }); navAfter(); return; }   /* 开到哪：打开它的入口（引用）说了算 */   /* 从地址进来就是这一层本身（换掉，不压栈） */
   const args = param != null ? { p: param } : {}, decl = pdlPageDecl(route);
-  if (decl) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
+  if (decl && !(o?.address && ENGINE_PARTS.mainPage?.(route))) { const d = pdlOpenOf(decl); if (d && d.target && d.target !== ctPages()) { pdlOpenNode(Object.assign({}, d, { args: Object.assign({}, d.args, args) }), ACT_FROM, decl); return; } }   /* 程序里的打开也是引用：真声明开在别处时照它开 */
   if (o && o.deferMissing && !PAGES[route]) return false;
   pagesOpen(route, args, ACT_FROM, o);
 }
@@ -600,6 +600,8 @@ function go(to, o) {
 function pagesOpen(route, a, t, o) {
   o = o || {}; let param = a.p != null ? a.p : null;
   if (!PAGES[route]) { route = startRoute(); param = null; a = {}; }
+  const normalized = ENGINE_PARTS.normalizePage?.(route, param) || route;
+  if (normalized !== route) { route = normalized; param = null; a = {}; }
   const sp0 = PDL_SPACES[routeSpace(route)] || {};
   if (sp0.prefix && route.indexOf(sp0.prefix) === 0 && !plugOn(route.slice(sp0.prefix.length))) route = PDL_SPACES[Object.keys(PDL_SPACES).find(function (k) { return PDL_SPACES[k].fallback; })].home;   /* 插件页面：插件没开就回到兜底空间的主页 */
   /* 打开内容不改空间；声明了 own 的空间单独算 */
@@ -621,7 +623,7 @@ function pagesOpen(route, a, t, o) {
   if (!t && !navIsPage(route) && !sp) { navReplace(navFocusC(), route, a); navAfter(); after(); return; }
   /* 从内容里（主区、工作台里的链接和按钮）打开页面（对话里点“记忆”、点插件去它的设置页）：和打开内容一样开到触发处的默认覆盖层级（触发处的祖先，返回规则），
      压在原来的内容上，返回回去；从内容外面的入口（窄栏、设置菜单）切换照旧 */
-  if (tc0.lc && navIsPage(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
+  if (tc0.lc && navIsPage(route) && !ENGINE_PARTS.mainPage?.(route) && tc0.chain.indexOf(ctParent(ctPages())) >= 0) { navOpen({ f: route, a: a, push: true }, t); after(); return; }   /* 返回规则：从内容里开的页面压在原处，返回回到原来的内容（对话里开的带「‹ 对话标题」） */
   navSwitchC(ctPages(), route, a, after, !t && !o.ask, sp ? function () { S.space = sp; } : null);   /* 程序里的跳转不问；动作（导航）总要过离开检查 */
 }
 const ROUTE_ANCHOR = {};
