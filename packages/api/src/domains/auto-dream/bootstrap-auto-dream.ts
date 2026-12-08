@@ -11,10 +11,9 @@ import {
 import { resolveCatTarget } from '../cats/services/agents/routing/cat-target-resolver.js';
 import type { IMessageStore } from '../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../cats/services/stores/ports/ThreadStore.js';
-import type { IEvidenceStore } from '../memory/interfaces.js';
-import type { LibraryCatalog } from '../memory/LibraryCatalog.js';
 import { type AutoDreamServices, createAutoDreamServices } from './AutoDreamServices.js';
 import { CatLifeSettingsService } from './CatLifeSettingsService.js';
+import type { DiaryReadWritePort } from './DiaryEvidenceProjector.js';
 import { PresentLoopService } from './PresentLoopService.js';
 import {
   type ProactiveCanonicalMessageBroadcaster,
@@ -31,8 +30,7 @@ export interface BootstrapAutoDreamOptions {
   app: FastifyInstance;
   dataDir: string;
   ownerUserId: string;
-  catalog: LibraryCatalog;
-  collectionStores: Map<string, IEvidenceStore>;
+  diary?: DiaryReadWritePort;
   registry: CallbackAutoDreamRouteDependencies['registry'];
   agentKeyRegistry?: CallbackAutoDreamRouteDependencies['agentKeyRegistry'];
   templateRegistry: TemplateRegistrar;
@@ -62,8 +60,7 @@ export async function bootstrapAutoDream(options: BootstrapAutoDreamOptions): Pr
   const services = await createAutoDreamServices({
     dataDir: options.dataDir,
     privateUserId: ownerUserId,
-    catalog: options.catalog,
-    collectionStores: options.collectionStores,
+    diary: options.diary,
     awakenedLeaseMs: options.awakenedLeaseMs,
   });
   const proactiveRelationshipService = new ProactiveRelationshipService({
