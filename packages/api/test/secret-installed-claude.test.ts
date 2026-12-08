@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { withClaudeSecretHooks } from '../src/domains/cats/services/agents/providers/claude-secret-hook-settings.js';
+import { claudeSecretHookFixture } from './helpers/native-auth-hook-contract.js';
 
 const fake = () => ['ghp', '_', 'C'.repeat(36)].join('');
 const cliAvailable = spawnSync('claude', ['--version'], { timeout: 5000 }).status === 0;
@@ -106,7 +106,7 @@ for (const carrier of ['cli', 'sdk'] as const)
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 35000);
         try {
-          const settings = withClaudeSecretHooks(undefined, root);
+          const settings = claudeSecretHookFixture();
           if (carrier === 'sdk') {
             for await (const _event of query({
               prompt: 'Perform the local fixture action.',
