@@ -1,14 +1,11 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
-import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
-import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import {
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
-  probeCliVersion,
 } from '../../agent-adapter/agent-adapter-platform-process.js';
 
 export interface CodexV2GatewayLaunch {
@@ -23,55 +20,6 @@ export interface CodexV2GatewayLaunch {
 
 export function codexV2LaunchRejected(reason: string): never {
   throw new Error(`Codex V2: ${reason}`);
-}
-
-export function parseCompatibleCodexVersion(output: string): string | undefined {
-  const version = /^codex-cli[ \t]+(\d+\.\d+\.\d+)[ \t]*\r?$/m.exec(output)?.[1];
-  if (!version) return;
-  const [major, minor] = version.split('.').map(Number);
-  if (major > 0 || minor >= 173) return version;
-}
-
-async function inspectCodexBinary(signal: AbortSignal) {
-  const discovered = resolveCliCommand('codex');
-  if (!discovered) return;
-  const entry = process.platform === 'win32' ? (resolveCmdShimScript(discovered) ?? discovered) : discovered;
-  const command =
-    process.platform !== 'win32' || /\.exe$/i.test(entry)
-      ? entry
-      : basename(entry) === 'codex.js' && process.arch === 'x64'
-        ? join(
-            dirname(dirname(entry)),
-            'node_modules',
-            '@openai',
-            'codex-win32-x64',
-            'vendor',
-            'x86_64-pc-windows-msvc',
-            'bin',
-            'codex.exe',
-          )
-        : undefined;
-  if (!command || !isAbsolute(command)) codexV2LaunchRejected('native executable path unavailable');
-  const executable = await realpath(command);
-  if (
-    !(await lstat(executable)).isFile() ||
-    (process.platform === 'win32' && basename(executable).toLowerCase() !== 'codex.exe')
-  )
-    codexV2LaunchRejected('native executable path unavailable');
-  const version = await probeCliVersion(executable, signal, parseCompatibleCodexVersion, { isolatedEnv: true });
-  if (!version) codexV2LaunchRejected('native executable requires Codex 0.173.0 or newer');
-  return { executable, version };
-}
-
-export async function inspectCodexExecutable(signal: AbortSignal) {
-  try {
-    const result = await inspectCodexBinary(signal);
-    if (!result) return { status: 'not-installed' as const };
-    return { status: 'ready' as const, version: result.version };
-  } catch {
-    signal.throwIfAborted();
-    return { status: 'unavailable' as const, reason: 'codex_v2_native_version_unavailable' };
-  }
 }
 
 export function codexV2SessionScopeKey(cwd: string, gateway: CodexV2GatewayLaunch) {

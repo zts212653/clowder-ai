@@ -54,7 +54,6 @@ import {
 import {
   codexV2SessionScopeKey,
   createPrivateCodexV2Home,
-  inspectCodexExecutable,
   codexV2LaunchRejected as rejected,
 } from './agent-adapter-codex-v2-process.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
@@ -859,8 +858,6 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
             failureHandlers.delete(params.sessionId);
           }
           break;
-        case 'detect':
-          return invokeModule(action, params, signal, { inspect: inspectCodexExecutable });
         case 'catalog':
           if (context?.action !== 'catalog' || !catalogProbe)
             rejected('catalog request is outside its authorized scope');

@@ -16,6 +16,7 @@ import {
   readAgentServedModelObservation,
   retainAgentDiagnosticLine,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-served-model-observation.js';
+import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/declared-discovery-process.js';
 import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
 import { withScopedCodexControlProcess } from '../../../dist/routes/local-session-readers.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
@@ -52,6 +53,7 @@ test(
       fixture,
       [
         ...(windows ? [] : ['#!/usr/bin/env node']),
+        "if (process.argv.includes('--version')) { console.log('codex-cli 0.173.0'); process.exit(0); }",
         "const { createInterface } = await import('node:readline');",
         "const { mkdir, writeFile } = await import('node:fs/promises');",
         "const { join } = await import('node:path');",
@@ -92,10 +94,24 @@ test(
     if (windows) await writeFile(join(commandHome, 'codex.cmd'), '@node "%~dp0\\app-server.js" %*\r\n');
 
     const adapter = manifest.adapters.find(({ id }) => id === 'codex-app-server');
-    const plan = adapter.launchPlan[0];
+    const plans = adapter.launchPlan;
+    const plan = plans.find(({ action }) => action === 'openSession');
     const lease = await new ModuleExecutionWorker().lease('declared-codex-app-server');
     t.after(() => lease.close());
     const worker = await (await lease.call('definition', join(packageRoot, 'src', 'index.mjs'), {})).start();
+    const version = await declaredDiscoveryProcess({
+      action: 'detect',
+      plans,
+      packageRoot,
+      lifetime: t.signal,
+      signal: t.signal,
+      assertCurrent: async () => {},
+      run(params, ports) {
+        const openProcess = projectAgentAdapterProcess(ports.openProcess, t.signal, t.signal);
+        return worker.actions['codex-app-server.detect'](params, { signal: t.signal, nativeRuntime: { openProcess } });
+      },
+    });
+    assert.deepEqual(version, { status: 'ready', version: '0.173.0' });
     const invocationId = 'fixture-app-server';
     const served = [];
     const opening = createAgentOpeningProcess({
