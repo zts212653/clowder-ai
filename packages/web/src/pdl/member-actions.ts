@@ -1,5 +1,6 @@
 import {
   type AssetCanonItem,
+  type CatCarrier,
   type CatVoiceOption,
   type CharacterAssetBinding,
   defaultAcpPoolMaxProcesses,
@@ -206,7 +207,20 @@ export async function readMemberSettings() {
     acpMaxDefault: defaultAcpPoolMaxProcesses(runtime.clientId),
     form: runtimeDefaults(runtime),
   }));
-  const clients = directory?.clients.map(({ id, label }) => ({ value: id, label })) ?? CLIENT_OPTIONS;
+  const labels = new Map(
+    (directory?.clients.map(({ id, label }) => ({ value: id, label })) ?? CLIENT_OPTIONS).map(({ value, label }) => [
+      value,
+      label,
+    ]),
+  );
+  const windowsPluginOnlyRouting = Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting);
+  const declared = runtimes.filter((runtime) => runtime.id.startsWith('plugin:'));
+  const saved = cats.map((cat) => initialState(cat));
+  const clients = new Set([
+    ...(windowsPluginOnlyRouting ? [] : labels.keys()),
+    ...declared.map((runtime) => runtime.clientId),
+    ...saved.map((form) => form.clientId),
+  ]);
   return {
     accounts: accounts.providers,
     l0,
@@ -217,24 +231,31 @@ export async function readMemberSettings() {
     libraries: libraries.libraries,
     implicitBindings: libraries.implicitBindings ?? [],
     runtimes,
-    windowsPluginOnlyRouting: Boolean(directory?.windowsPluginOnlyRouting ?? libraries.windowsPluginOnlyRouting),
+    windowsPluginOnlyRouting,
     dshMembers: cats.filter((cat) => isDshMember(cat, runtimes)).map((cat) => cat.id),
-    clients: clients.map((client) => ({
-      id: client.value,
-      acpMaxDefault: defaultAcpPoolMaxProcesses(client.value),
-      label: client.label,
-      carriers: carrierOptionsForClient(client.value).map((mode) => [mode.value, mode.label]),
-      accounts: filterAccounts(client.value, accounts.providers).map((account) => account.id),
-      ...(client.value === 'acp' || client.value === 'google'
-        ? {
-            accountsByAgentProvider: {
-              [agyAdapterRef]: filterAccounts(client.value, accounts.providers, agyAdapterRef).map(
-                (account) => account.id,
-              ),
-            },
-          }
-        : {}),
-    })),
+    clients: [...clients].map((id) => {
+      const adapters = declared.filter((runtime) => runtime.clientId === id);
+      const carriers = [...new Set(adapters.flatMap<CatCarrier>((runtime) => runtime.memberCarriers ?? ['acp']))];
+      const historicalOnly = windowsPluginOnlyRouting && !adapters.length;
+      return {
+        id,
+        acpMaxDefault: defaultAcpPoolMaxProcesses(id),
+        label: labels.get(id) ?? adapters[0]?.label ?? id,
+        historicalOnly,
+        carriers: carrierOptionsForClient(id, carriers.length || historicalOnly ? carriers : undefined).map((mode) => [
+          mode.value,
+          mode.label,
+        ]),
+        accounts: filterAccounts(id, accounts.providers).map((account) => account.id),
+        ...(id === 'acp' || id === 'google'
+          ? {
+              accountsByAgentProvider: {
+                [agyAdapterRef]: filterAccounts(id, accounts.providers, agyAdapterRef).map((account) => account.id),
+              },
+            }
+          : {}),
+      };
+    }),
   };
 }
 

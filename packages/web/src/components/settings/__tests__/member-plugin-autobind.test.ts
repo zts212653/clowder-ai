@@ -54,6 +54,7 @@ describe('Phase 3B member editor official plugin binding', () => {
       clientId: 'acp',
       carrier: 'acp',
       configurationSource: 'native_tool',
+      defaultModel: '',
       agentProvider: 'plugin:fixture.native/agent',
       acp: { command: 'fixture-native', startupArgs: ['serve'], transport: 'stdio' },
     };

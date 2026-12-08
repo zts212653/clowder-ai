@@ -505,6 +505,45 @@ it('derives account options from real account families and exposes only actual c
   expect(data.clients.find((client) => client.id === 'acp')?.acpMaxDefault).toBe(20);
 });
 
+it('projects loaded adapters as new choices and keeps legacy clients available for existing members only', async () => {
+  const base = vi.mocked(apiFetch).getMockImplementation()!;
+  const active = 'plugin:fixture.native/cli';
+  const inactive = 'plugin:fixture.disabled/cli';
+  vi.mocked(apiFetch).mockImplementation(async (path, init) => {
+    if (path === '/api/agent-access/v1/clients')
+      return Response.json({
+        windowsPluginOnlyRouting: true,
+        clients: [
+          { id: 'openai', label: 'Saved Codex' },
+          { id: 'kimi', label: 'Inactive directory client' },
+        ],
+      });
+    if (path === '/api/agent-providers')
+      return Response.json({
+        libraries: [
+          {
+            clients: [
+              { ref: active, name: 'Native fixture', available: true, clientId: 'new-native', carriers: ['cli'] },
+            ],
+          },
+          {
+            clients: [
+              { ref: inactive, name: 'Retired fixture', available: false, clientId: 'kimi', carriers: ['cli'] },
+            ],
+          },
+        ],
+      });
+    return base(path, init);
+  });
+  const result = await readMemberSettings();
+  expect(
+    result.clients.map(({ id, label, carriers, historicalOnly }) => ({ id, label, carriers, historicalOnly })),
+  ).toEqual([
+    { id: 'new-native', label: 'Native fixture', carriers: [['cli', 'CLI']], historicalOnly: false },
+    { id: 'openai', label: 'Saved Codex', carriers: [], historicalOnly: true },
+  ]);
+});
+
 it('creates the probed AGY member with its chosen model and effort and the current project as a restricted workspace', async () => {
   const read = vi.mocked(apiFetch).getMockImplementation()!;
   vi.mocked(apiFetch).mockImplementation(async (path, init) =>

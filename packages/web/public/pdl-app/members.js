@@ -1045,22 +1045,30 @@ function bindMembers() {
       clientChoice: isDsh ? 'dsh' : f.clientId,
       dsh: !!isDsh,
       clients: meta.clients
+        .filter((row) => !row.historicalOnly || (state.id && row.id === state.original.clientId))
         .map(function (c) {
           return { value: c.id, name: c.label, type: c.plugin ? 'plugin' : 'name', pluginName: c.plugin, why: '' };
         })
-        .concat({
-          value: 'dsh',
-          name: legacyDsh
-            ? 'DeepSeek Harness'
-            : desktop?.installed
-              ? dshClientName
-              : dshClientName + ' · ' + tc('common.status.notInstalled'),
-          type: 'name',
-          why: desktop?.installed || state.dshBinding || isDsh ? '' : tc('common.status.notInstalled'),
-        }),
-      via: (client ? client.carriers : []).map(function (c) {
-        return { value: c[0], name: c[0], type: 'name', why: '' };
-      }),
+        .concat(
+          !meta.windowsPluginOnlyRouting || desktop?.installed || (state.id && isDsh)
+            ? {
+                value: 'dsh',
+                name: legacyDsh
+                  ? 'DeepSeek Harness'
+                  : desktop?.installed
+                    ? dshClientName
+                    : dshClientName + ' · ' + tc('common.status.notInstalled'),
+                type: 'name',
+                why: desktop?.installed || state.dshBinding || isDsh ? '' : tc('common.status.notInstalled'),
+              }
+            : [],
+        ),
+      via: [
+        ...new Set([
+          ...(client?.carriers ?? []).map(([carrier]) => carrier),
+          ...(state.id && state.original.clientId === f.clientId ? [state.original.carrier] : []),
+        ]),
+      ].map((carrier) => ({ value: carrier, name: carrier, type: 'name', why: '' })),
       acp: f.carrier === 'acp',
       accounts: meta.accounts
         .filter(function (a) {
@@ -1289,7 +1297,7 @@ function bindMembers() {
       const client = meta.clients.find(function (row) {
         return row.id === state.form.clientId;
       });
-      state.form.carrier = client.carriers[0][0];
+      state.form.carrier = client?.carriers[0]?.[0] ?? state.original.carrier;
       state.form.accountRef = '';
       state.form.cliEffort = '';
     }

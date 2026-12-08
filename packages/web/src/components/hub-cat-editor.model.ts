@@ -144,8 +144,11 @@ const CARRIER_LABELS: Readonly<Record<CatCarrier, string>> = {
   acp: 'ACP',
 };
 
-export function carrierOptionsForClient(clientId: ClientId): Array<{ value: CatCarrier; label: string }> {
-  return getCatCarrierOptions(clientId).map((value) => ({ value, label: CARRIER_LABELS[value] }));
+export function carrierOptionsForClient(
+  clientId: ClientId,
+  carriers = getCatCarrierOptions(clientId),
+): Array<{ value: CatCarrier; label: string }> {
+  return carriers.map((value) => ({ value, label: CARRIER_LABELS[value] }));
 }
 
 export { defaultAcpCommandForClient, defaultAcpStartupArgsForClient };
