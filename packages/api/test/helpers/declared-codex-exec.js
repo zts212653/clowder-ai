@@ -46,6 +46,14 @@ export async function loadCodexFixturePackage(t) {
   return { packageRoot, manifest };
 }
 
+export async function signedCodexAppServerArgs(t, launch) {
+  const { packageRoot } = await loadCodexFixturePackage(t);
+  const { applyLaunchRecipe } = await import(
+    pathToFileURL(join(packageRoot, 'src', 'app-server', 'launch-recipe.mjs')).href
+  );
+  return applyLaunchRecipe(launch.args, launch.recipe);
+}
+
 export async function declaredCodexExecFixture(t, { worker = false } = {}) {
   const { packageRoot, manifest } = await loadCodexFixturePackage(t);
   const { runDeclaredExec } = await import(pathToFileURL(join(packageRoot, 'src', 'declared-exec.mjs')).href);

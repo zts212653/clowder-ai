@@ -3,9 +3,6 @@ import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-l
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { buildCodexNativeEffectGuardArgs } from '../../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
-import { buildCodexRealtimeFeatureArgs } from '../../../../cats/services/agents/providers/CodexRealtimeFeatureConfig.js';
-import { inlineToml } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
-import { CODEX_LIVE_POLICY_ARGS } from '../../../../cats/services/agents/providers/codex-live-policy.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
@@ -86,26 +83,25 @@ export async function planCodexV2LiveProcess(
   if (inheritedServers.some((name) => liveMcpServers.includes(name)))
     rejected('Live cannot share an inherited MCP server name');
   const nativePolicy = { sandbox: 'read-only', approvalPolicy: 'never' } as const;
-  const args = [
-    'app-server',
-    '--stdio',
-    ...CODEX_LIVE_POLICY_ARGS,
-    ...buildCodexRealtimeFeatureArgs(true),
-    ...buildCodexNativeEffectGuardArgs(),
-    ...Object.entries({
+  const args = ['app-server', '--stdio'];
+  const accountSettings = {
+    model_provider: 'openai',
+    forced_login_method: 'chatgpt',
+    cli_auth_credentials_store: 'file',
+    chatgpt_base_url: 'https://chatgpt.com/backend-api/',
+  };
+  const recipe = {
+    kind: 'live',
+    hooks: buildCodexNativeEffectGuardArgs(),
+    settings: {
       ...configured,
+      ...accountSettings,
       mcp_servers: {
         ...Object.fromEntries(inheritedServers.map((name) => [name, { enabled: false }])),
         ...servers,
       },
-      model_provider: 'openai',
-      forced_login_method: 'chatgpt',
-      cli_auth_credentials_store: 'file',
-      chatgpt_base_url: 'https://chatgpt.com/backend-api/',
-      sandbox_mode: nativePolicy.sandbox,
-      approval_policy: nativePolicy.approvalPolicy,
-    }).flatMap(([key, value]) => ['--config', `${key}=${inlineToml(value)}`]),
-  ];
+    },
+  };
   const account = resolveCodexAccountLaunch(
     { id: 'codex-native-tool', authType: 'oauth', syntheticNative: true },
     { cwd, env: inherited, authMode: 'oauth' },
@@ -113,6 +109,7 @@ export async function planCodexV2LiveProcess(
   const env = finalizeCodexAccountEnvironment(account, {
     cwd,
     args,
+    rpcConfig: accountSettings,
     env: {
       ...Object.fromEntries(envKeys.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
       ...codexLoopbackProxyEnvironment(inherited, {}),
@@ -122,6 +119,7 @@ export async function planCodexV2LiveProcess(
   signal.throwIfAborted();
   return {
     args,
+    recipe,
     env: Object.fromEntries(Object.entries(env).flatMap(([key, value]) => (value === null ? [] : [[key, value]]))),
     nativePolicy,
     liveMcpServers,

@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { planCodexV2LiveProcess } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-live-launch.js';
-import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
+import { declaredCodexExecFixture, signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { executionFixture } from './helpers/module-execution-fixture.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 
@@ -106,7 +106,7 @@ test('Live thread cannot revive Apps through its configure result', async (t) =>
     t.signal,
   );
   assert.equal(configurations, 1);
-  assertAppsDisabled(plan.args);
+  assertAppsDisabled(await signedCodexAppServerArgs(t, plan));
 
   const output = new PassThrough();
   const stderr = new PassThrough();

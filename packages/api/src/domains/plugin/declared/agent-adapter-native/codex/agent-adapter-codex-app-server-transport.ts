@@ -418,6 +418,7 @@ async function openOAuthSession(
         invocationId: sessionId,
         cwd: current.cwd,
         args: current.args,
+        recipe: livePlan?.recipe ?? watcherPlan?.recipe,
         env,
         signal: lifetime,
         onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),

@@ -56,7 +56,7 @@ test(
         "const { mkdir, writeFile } = await import('node:fs/promises');",
         "const { join } = await import('node:path');",
         'const nativeHome = process.env.CODEX_HOME;',
-        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')) };",
+        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')), argv: process.argv.slice(2) };",
         "await writeFile(join(nativeHome, 'observed-native.json'), JSON.stringify(seen));",
         `const thread = '${thread}';`,
         'let accountVerified = false;',
@@ -109,6 +109,7 @@ test(
             home: nativeHome,
             signal,
             args: ['app-server'],
+            recipe: { kind: 'live', settings: {}, hooks: [] },
             env: {
               CODEX_HOME: nativeHome,
               CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key',
@@ -174,6 +175,8 @@ test(
     const observed = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.equal(observed.hasKey, true);
     assert.equal(observed.hasPrivateSlots, false);
+    assert.match(observed.argv.join(' '), /--enable realtime_conversation/);
+    assert.match(observed.argv.join(' '), /--disable apps/);
     assert.deepEqual(served, [
       {
         nativeSessionId: thread,

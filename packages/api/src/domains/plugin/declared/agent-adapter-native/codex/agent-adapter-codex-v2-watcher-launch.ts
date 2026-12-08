@@ -6,8 +6,6 @@ import { readCodexLaunchProjection } from '../../../../../config/codex-launch-co
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { BoundedWatcherRunPort } from '../../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
 import { buildCodexNativeEffectGuardArgs } from '../../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
-import { inlineToml } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
-import { CODEX_LIVE_DISABLED_FEATURES } from '../../../../cats/services/agents/providers/codex-live-policy.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import type { AuditContext } from '../../../../cats/services/types.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
@@ -152,33 +150,14 @@ export async function planCodexV2WatcherProcess(
   const mcpServers: Record<string, { enabled: false }> = Object.fromEntries(
     ambientServers.map((name) => [name, { enabled: false }] as const),
   );
-  const guardArgs = [
-    ...buildCodexNativeEffectGuardArgs(),
-    ...[...CODEX_LIVE_DISABLED_FEATURES, 'hooks', 'multi_agent'].flatMap((feature) => ['--disable', feature]),
-    curation ? '--disable' : '--enable',
-    'code_mode_host',
-    ...Object.entries({
-      model_provider: curation || panel ? 'openai' : provider,
-      ...(curation || panel ? {} : { model_providers: { [provider]: providerConfig }, model_context_window: 30000 }),
-      forced_login_method: 'chatgpt',
-      cli_auth_credentials_store: 'file',
-      chatgpt_base_url: authEndpoint,
-      approval_policy: nativePolicy.approvalPolicy,
-      sandbox_mode: nativePolicy.sandbox,
-      web_search: 'disabled',
-      check_for_update_on_startup: false,
-      mcp_servers: mcpServers,
-      'agents.enabled': false,
-      'features.multi_agent_v2': { enabled: false, disable_native_tools: true },
-      project_doc_max_bytes: 0,
-      'skills.include_instructions': false,
-      'orchestrator.skills.enabled': false,
-      'orchestrator.mcp.enabled': false,
-      'features.enable_request_compression': false,
-    }).flatMap(([name, value]) => ['--config', `${name}=${inlineToml(value)}`]),
-  ];
-  const args =
-    account.mode === 'managed' ? [...account.scope.args, ...guardArgs] : ['app-server', '--stdio', ...guardArgs];
+  const accountSettings = {
+    model_provider: curation || panel ? 'openai' : provider,
+    ...(curation || panel ? {} : { model_providers: { [provider]: providerConfig } }),
+    forced_login_method: 'chatgpt',
+    cli_auth_credentials_store: 'file',
+    chatgpt_base_url: authEndpoint,
+  };
+  const args = account.mode === 'managed' ? account.scope.args : ['app-server', '--stdio'];
   const accountEnv =
     account.mode === 'managed'
       ? account.scope.env
@@ -190,6 +169,7 @@ export async function planCodexV2WatcherProcess(
           {
             cwd,
             args,
+            rpcConfig: accountSettings,
             env: Object.fromEntries(
               nativeEnvKeys.flatMap((name) => {
                 const value = account.scope.inherited[name];
@@ -214,6 +194,13 @@ export async function planCodexV2WatcherProcess(
   signal.throwIfAborted();
   return {
     args,
+    recipe: {
+      kind: 'watcher',
+      mode: scope.mode,
+      hooks: buildCodexNativeEffectGuardArgs(),
+      settings: accountSettings,
+      disabledServers: mcpServers,
+    },
     env,
     nativePolicy,
     mcpPolicy,

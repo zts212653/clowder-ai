@@ -55,6 +55,7 @@ export function openDeclaredAgentConnection(
     cwd,
     home,
     args,
+    recipe,
     env,
     signal,
     assertCurrent,
@@ -65,6 +66,7 @@ export function openDeclaredAgentConnection(
     cwd: string;
     home?: string;
     args: readonly string[];
+    recipe?: Readonly<Record<string, unknown>>;
     env: Readonly<Record<string, string | null | undefined>>;
     signal: AbortSignal;
     assertCurrent: () => Promise<void>;
@@ -96,7 +98,7 @@ export function openDeclaredAgentConnection(
           credentialNames[name] = slot;
         } else options[name] = value;
       }
-      return { metadata: { startup: { args, env: options, credentialNames } }, credentialSlots };
+      return { metadata: { startup: { args, recipe, env: options, credentialNames } }, credentialSlots };
     },
   });
   return open({ hostSessionId: invocationId, planId: declaration.plan.id, args: [] }, signal);

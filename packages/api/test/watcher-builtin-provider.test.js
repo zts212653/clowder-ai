@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
 import { watcherNativePort } from '../dist/domains/concierge/watcher/watcher-native-run.js';
 import { planCodexV2WatcherProcess } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
+import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { nativeWatcherAvailable } from './helpers/watcher-native-fixture.js';
 
 test(
@@ -15,7 +16,7 @@ test(
     timeout: 15000,
     skip: !nativeWatcherAvailable,
   },
-  async () => {
+  async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'watcher-builtin-provider-'));
     const controller = new AbortController();
     const run = { state: {}, session: {} };
@@ -48,7 +49,7 @@ test(
         },
         controller.signal,
       );
-      const initial = codexConfigObjectFromArgs(plan.args);
+      const initial = codexConfigObjectFromArgs(await signedCodexAppServerArgs(t, plan));
       assert.equal(initial.model_provider, 'openai_https');
       assert.equal(initial.model_providers.openai_https.requires_openai_auth, true);
       assert.equal(initial.model_context_window, 30000);
