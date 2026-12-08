@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
@@ -9,9 +9,10 @@ const nativeId = (suffix) => `session_60027e6e-69d2-4732-a5a5-${String(suffix).p
 
 test('the paired Kimi archive lists scoped native history through its signed projection', async (t) => {
   const { service, projectRoot } = await setupBundledKimiMember(t);
-  const home = join(projectRoot, 'fixture-native-home');
-  const cwd = join(projectRoot, 'workspace');
-  const foreign = join(projectRoot, 'foreign');
+  const physicalRoot = await realpath(projectRoot);
+  const home = join(physicalRoot, 'fixture-native-home');
+  const cwd = join(physicalRoot, 'workspace');
+  const foreign = join(physicalRoot, 'foreign');
   const previous = process.env.KIMI_CODE_HOME;
   process.env.KIMI_CODE_HOME = home;
   t.after(() => {
