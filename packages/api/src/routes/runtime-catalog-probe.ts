@@ -15,6 +15,7 @@ export interface CatalogTarget {
 }
 
 export type CatalogSource = CatalogTarget['kind'] | NonNullable<CatalogTarget['adapterRef']>;
+export const uncachedCatalogGenerationPrefix = 'uncached:';
 
 /** Fixture entry point for the native catalog without constructing a plugin inventory. */
 export async function probeRuntimeCatalog(

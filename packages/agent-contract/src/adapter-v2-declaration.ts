@@ -45,23 +45,33 @@ const catalogProbe = z.strictObject({
 });
 export type DeclaredCatalogProbe = z.infer<typeof catalogProbe>;
 
-const historyPathSegment = z.string().regex(/^\.?[a-z0-9][a-z0-9._-]{0,63}$/i);
-const historyPath = z
+const nativePathSegment = z.string().regex(/^\.?[a-z0-9][a-z0-9._-]{0,63}$/i);
+const nativeRelativePath = z
   .string()
   .max(192)
-  .refine((value) => value.split('/').every((part) => historyPathSegment.safeParse(part).success));
+  .refine((value) => value.split('/').every((part) => nativePathSegment.safeParse(part).success));
+const localNativeHome = z.strictObject({
+  directory: nativePathSegment,
+  overrideEnv: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
+    .optional(),
+});
+const catalogConfigInputs = z
+  .array(z.strictObject({ home: localNativeHome.optional(), path: nativeRelativePath }))
+  .min(1)
+  .max(8);
 const localSessionHistory = z.strictObject({
-  home: z.strictObject({
-    directory: historyPathSegment,
-    overrideEnv: z
-      .string()
-      .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
-      .optional(),
+  home: localNativeHome,
+  index: z.strictObject({
+    path: nativeRelativePath,
+    id: catalogField,
+    directory: catalogField,
+    workspace: catalogField,
   }),
-  index: z.strictObject({ path: historyPath, id: catalogField, directory: catalogField, workspace: catalogField }),
-  sessionsDirectory: historyPath,
+  sessionsDirectory: nativeRelativePath,
   state: z.strictObject({
-    path: historyPath,
+    path: nativeRelativePath,
     id: catalogField,
     workspace: catalogField,
     updatedAt: catalogField,
@@ -69,7 +79,7 @@ const localSessionHistory = z.strictObject({
     recentPrompt: catalogField.optional(),
   }),
   firstPrompt: z.strictObject({
-    path: historyPath,
+    path: nativeRelativePath,
     kind: catalogField,
     value: z.string().min(1).max(64),
     blocks: catalogField,
@@ -116,6 +126,7 @@ const adapterEntry = z
     implicitBinding: z.boolean().optional(),
     applies: agentAdapterAppliesSchema.optional(),
     catalogProbe: catalogProbe.optional(),
+    catalogConfigInputs: catalogConfigInputs.optional(),
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
@@ -146,8 +157,9 @@ const adapterEntry = z
       .optional(),
   })
   .refine(
-    (declaration) => !declaration.catalogProbe || declaration.operations.includes('catalog'),
-    'A native catalog probe requires a catalog operation',
+    (declaration) =>
+      !(declaration.catalogProbe || declaration.catalogConfigInputs) || declaration.operations.includes('catalog'),
+    'Native catalog configuration requires a catalog operation',
   )
   .refine(
     (declaration) =>

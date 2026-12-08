@@ -4,18 +4,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
-import { createRuntimeModelCatalog } from '../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
-import { codexAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
+import { createRuntimeModelCatalog } from '../../../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
+import { codexAdapter } from '../../../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import {
   OFFICIAL_BUNDLED_CATALOG_ENTRIES,
   OFFICIAL_BUNDLED_MANIFESTS,
-} from '../dist/domains/plugin/official-catalog.js';
+} from '../../../dist/domains/plugin/official-catalog.js';
 import {
   createDormantPluginRuntimeComposition,
   createPluginManagerRuntimeComposition,
-} from '../dist/domains/plugin/runtime-composition.js';
+} from '../../../dist/domains/plugin/runtime-composition.js';
 
 async function codexFixture(t) {
   const temp = resolve(tmpdir());
@@ -85,7 +85,7 @@ console.log(JSON.stringify({ models: [
     { mode: 0o755 },
   );
   const modelCatalog = createRuntimeModelCatalog(runtime.agentAdaptersV2);
-  const generation = await modelCatalog.modelCatalogGeneration('codex');
+  const generation = await modelCatalog.modelCatalogGeneration('codex', projectRoot);
   assert.ok(generation);
   const catalog = await modelCatalog.discoverModelCatalog({
     kind: 'codex',
@@ -104,24 +104,29 @@ console.log(JSON.stringify({ models: [
   const enabled = (await manager.get(pluginId)).plugin;
   await manager.setEnabled(pluginId, { enabled: false, expectedRevision: enabled.lifecycleRevision });
   assert.equal(plan.signal.aborted, true);
-  assert.equal(await modelCatalog.modelCatalogGeneration('codex'), undefined);
+  assert.equal(await modelCatalog.modelCatalogGeneration('codex', projectRoot), undefined);
 });
 
-test('the same catalog archive installed from a local file fails closed without native grants', async (t) => {
-  const { manager, runtime, registry, entry } = await codexFixture(t);
+test('the same catalog archive installed from a local file receives no native grants', async (t) => {
+  const { manager, runtime, registry, entry, projectRoot } = await codexFixture(t);
   const { pluginId } = codexAdapter;
   const archive = fileURLToPath(
-    new URL(`../dist/domains/plugin/bundled-packages/${pluginId}/${entry.version}/package.tgz`, import.meta.url),
+    new URL(`../../../dist/domains/plugin/bundled-packages/${pluginId}/${entry.version}/package.tgz`, import.meta.url),
   );
   await manager.install({ source: { kind: 'local-archive', path: archive }, expectedDigest: entry.packageDigest });
   const { plugin } = await manager.get(pluginId);
-  await assert.rejects(manager.setEnabled(pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision }), {
-    code: 'RUNTIME_START_FAILED',
-  });
+  await manager.setEnabled(pluginId, { enabled: true, expectedRevision: plugin.lifecycleRevision });
   const authority = await runtime.inventoryStore.readCurrentAuthority(pluginId);
   assert.equal(authority.instance.packageDigest, entry.packageDigest);
   assert.equal(authority.packageRecord.provenance.kind, 'local-archive');
-  assert.equal(authority.instance.runtimeState, 'stopped');
+  assert.equal(authority.instance.runtimeState, 'healthy');
   assert.equal(registry.has(codexAdapter), false);
-  assert.equal(await runtime.agentAdaptersV2.catalogGeneration(codexAdapter), undefined);
+  assert.equal(await runtime.agentAdaptersV2.catalogGeneration(codexAdapter, projectRoot), undefined);
+  assert.equal(
+    await runtime.agentAdaptersV2.catalog(codexAdapter, { cwd: projectRoot, command: 'never-execute-catalog' }),
+    undefined,
+  );
+  await assert.rejects(runtime.agentAdaptersV2.loginPlan(codexAdapter, { catalog: codexAdapter, signal: t.signal }), {
+    code: 'INSTANCE_NOT_RUNNABLE',
+  });
 });

@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join, parse, resolve } from 'node:path';
 import {
   type AgentAdapterEntry,
   type AgentAdapterOperation,
@@ -9,13 +13,15 @@ import {
   agentAdapterOptions,
   parseAgentAdapterQuota,
 } from '@clowder-ai/agent-contract';
+import { uncachedCatalogGenerationPrefix } from '../../../../routes/runtime-catalog-probe.js';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
-import type { PluginInstanceRecord, PluginPackageProvenance } from '../../host-inventory/types.js';
+import type { PluginInstanceRecord, PluginPackageProvenance, PluginPackageRecord } from '../../host-inventory/types.js';
 import type { AdapterCatalogIdentity, AgentAdapterAccountScope } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog } from '../agent-adapter-official-clients.js';
 import type { CallOptions, Ref, SelectedTransport } from './agent-adapter-access.js';
 import { type AccountSlot, agentAdapterAccountContext } from './portable-agent-adapter-scope.js';
+import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 export function createAgentAdapterV2Discovery({
   active,
@@ -28,6 +34,7 @@ export function createAgentAdapterV2Discovery({
         entry: AgentAdapterEntry;
         lifetime: AbortSignal;
         provenance?: PluginPackageProvenance;
+        packageRecord?: PluginPackageRecord;
       }
     | undefined
   >;
@@ -183,10 +190,10 @@ export function createAgentAdapterV2Discovery({
         binding: { ref: sessionImplementationKey(ref), pluginInstanceId, packageDigest, lifecycleRevision },
       };
     },
-    async catalogGeneration(ref: Ref) {
+    async catalogGeneration(ref: Ref, cwd?: string) {
       const current = await active(ref);
       if (!current?.entry.operations.includes('catalog') || !discoveryTransport(ref, current.lifetime)) return;
-      return generationOfCatalog(current.instance);
+      return generationOfCatalog(current, cwd);
     },
     async catalog(
       ref: Ref,
@@ -196,7 +203,7 @@ export function createAgentAdapterV2Discovery({
       const current = await active(ref);
       if (
         !current?.entry.operations.includes('catalog') ||
-        (target.generation && generationOfCatalog(current.instance) !== target.generation)
+        (target.generation && (await generationOfCatalog(current, target.cwd)) !== target.generation)
       )
         return;
       const selection = discoveryTransport(ref, current.lifetime);
@@ -234,6 +241,44 @@ export function createAgentAdapterV2Discovery({
   };
 }
 
-function generationOfCatalog({ pluginInstanceId, packageDigest, lifecycleRevision }: PluginInstanceRecord) {
-  return JSON.stringify([pluginInstanceId, packageDigest, lifecycleRevision]);
+async function generationOfCatalog(
+  {
+    instance,
+    entry,
+    packageRecord,
+  }: {
+    instance: PluginInstanceRecord;
+    entry: AgentAdapterEntry;
+    packageRecord?: PluginPackageRecord;
+  },
+  cwd?: string,
+) {
+  const { pluginInstanceId, packageDigest, lifecycleRevision } = instance;
+  const generation = JSON.stringify([pluginInstanceId, packageDigest, lifecycleRevision]);
+  if (
+    !cwd ||
+    !('catalogConfigInputs' in entry) ||
+    !entry.catalogConfigInputs ||
+    !packageRecord ||
+    !isVerifiedAgentArchive({ instance, packageRecord }, entry)
+  )
+    return uncachedCatalogGenerationPrefix + generation;
+
+  const metadata = await Promise.all(
+    entry.catalogConfigInputs.map(async ({ home, path }) => {
+      const override = home?.overrideEnv && process.env[home.overrideEnv];
+      const base = home ? override || join(homedir(), home.directory) : cwd;
+      // A native child and a Host config reader can resolve a relative override from different directories.
+      if (!isAbsolute(base) || (process.platform === 'win32' && parse(base).root.length === 1))
+        return { reusable: false, key: [base, path] };
+      const file = resolve(base, path);
+      const info = await lstat(file, { bigint: true }).catch(() => undefined);
+      return {
+        reusable: !info?.isSymbolicLink(),
+        key: info ? [file, info.mode, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String) : [file],
+      };
+    }),
+  );
+  const revision = generation + ':' + createHash('sha256').update(JSON.stringify(metadata)).digest('hex');
+  return metadata.every(({ reusable }) => reusable) ? revision : uncachedCatalogGenerationPrefix + revision;
 }

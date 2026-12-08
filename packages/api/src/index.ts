@@ -3816,7 +3816,7 @@ async function initializeApi(
     readAdapterModelCatalog: (...args) => pluginRuntime.agentAdaptersV2.modelCatalog(...args),
     readDshConnectionGeneration: () => readDshConnectionGeneration(),
     runtimeCatalog: {
-      modelCatalogGeneration: (kind) => runtimeModelCatalog.modelCatalogGeneration(kind),
+      modelCatalogGeneration: (kind, cwd) => runtimeModelCatalog.modelCatalogGeneration(kind, cwd),
       discoverModelCatalog: (target) => runtimeModelCatalog.discoverModelCatalog(target),
     },
     addressedPlugins: () => router.addressedPlugins,

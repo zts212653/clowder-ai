@@ -138,7 +138,10 @@ export function createAgentAdapterV2Access(
     const lifetime = runtime.operationActivationSignal(instance.pluginInstanceId);
     if (!declaration || !lifetime || lifetime.aborted) return;
     const entry = agentAdapterEntries(declaration).find(({ id }) => id === ref.contributionId);
-    if (entry) return { instance, declaration, entry, lifetime, provenance: authority?.packageRecord?.provenance };
+    if (entry) {
+      const packageRecord = authority?.packageRecord;
+      return { instance, declaration, entry, lifetime, packageRecord, provenance: packageRecord?.provenance };
+    }
   }
   async function invoke(
     ref: Ref,
