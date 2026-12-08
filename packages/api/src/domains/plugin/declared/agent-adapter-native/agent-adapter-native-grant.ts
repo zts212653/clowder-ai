@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveKimiQuotaExecutionOwner } from '../../../../config/kimi-quota-identity.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
@@ -10,11 +11,7 @@ import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-ada
 import { grantAgentAdapterAgy } from './agent-adapter-agy-native-grant.js';
 import { grantSavedAgyLocalSessions } from './agent-adapter-agy-saved-launch.js';
 import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
-import {
-  grantAgentAdapterKimiPrint,
-  grantKimiCatalog,
-  grantKimiLocalSessions,
-} from './agent-adapter-kimi-native-grant.js';
+import { grantAgentAdapterKimiPrint, grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterOpenCodeAcp, grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
 import { grantAgentAdapterClaudePrint } from './claude/agent-adapter-claude-native-grant.js';
@@ -38,14 +35,14 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   if (!grant) return;
   const { action, catId, localSession } = request;
   if (catId && localSession && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
-    const localSessions = {
+    const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime['localSessions']>> = {
       claude: () => grantClaudeLocalSessions(catId, localSession),
       codex: () => grantCodexLocalSessions(catId, localSession),
-      kimi: () => grantKimiLocalSessions(localSession),
       opencode: () => grantOpenCodeLocalSessions(catId, localSession),
       dsh: () => grantDshLocalSessions(request),
       agy: () => grantSavedAgyLocalSessions(request)?.localSessions,
-    }[grant.command]?.();
+    };
+    const localSessions = histories[grant.command]?.();
     return localSessions ? { localSessions } : undefined;
   }
   if (grant.command === 'dsh') return grantAgentAdapterDshCli(request) ?? grantAgentAdapterDshDesktopStdio(request);

@@ -52,8 +52,6 @@ import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.
 import { resolveKimiEffortLevel } from './kimi/kimi-effort.js';
 import { kimiAdapterPrivateConfig, resolveKimiAdapterAccount } from './kimi-adapter-account.js';
 
-export { createKimiLocalSessionReader as grantKimiLocalSessions } from '../../../cats/services/session/import/KimiLocalSessionReader.js';
-
 /** A verified catalog action can read only the native tool's model metadata, once. */
 export function grantKimiCatalog(activation: AbortSignal) {
   let started = false;

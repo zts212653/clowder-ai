@@ -3,6 +3,7 @@ import {
   type AgentAdapterEntry,
   type AgentAdapterNativeRuntime,
   type AgentAdapterOperation,
+  agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
 import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
@@ -16,6 +17,7 @@ import type { HostSessionImplementation } from '../../../cats/services/agents/se
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
+import { createDeclaredLocalSessionHistory } from '../agent-adapter/declared-local-session-history.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import {
@@ -271,6 +273,25 @@ export function createUnifiedSessionGrant({
       const action = supportedGrantActions[operation];
       if (!action || !entry.operations.includes(operation)) return;
       lifetime.throwIfAborted();
+      if (
+        (action === 'listLocalSessions' || action === 'inspectLocalSession') &&
+        'localSessionHistory' in entry &&
+        entry.localSessionHistory &&
+        entry.sessionIdPattern &&
+        context.localSession
+      ) {
+        const clientId = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
+        const localSessions = clientId.success
+          ? createDeclaredLocalSessionHistory(
+              entry.localSessionHistory,
+              entry.sessionIdPattern,
+              clientId.data,
+              context.localSession,
+              lifetime,
+            )
+          : undefined;
+        return localSessions ? { localSessions } : undefined;
+      }
       const quotaTerminal = context.account?.quotaTerminal;
       if (action === 'quota' && quotaTerminal) {
         return {

@@ -71,6 +71,7 @@ export {
   agentAdapterOptions,
   agentAdapterSessionIdPatternSchema,
   type DeclaredCatalogProbe,
+  type DeclaredLocalSessionHistory,
   matchesAgentAdapterSessionId,
   missingAgentAdapterAction,
   parseAgentAdapterDeclaration,

@@ -45,6 +45,41 @@ const catalogProbe = z.strictObject({
 });
 export type DeclaredCatalogProbe = z.infer<typeof catalogProbe>;
 
+const historyPathSegment = z.string().regex(/^\.?[a-z0-9][a-z0-9._-]{0,63}$/i);
+const historyPath = z
+  .string()
+  .max(192)
+  .refine((value) => value.split('/').every((part) => historyPathSegment.safeParse(part).success));
+const localSessionHistory = z.strictObject({
+  home: z.strictObject({
+    directory: historyPathSegment,
+    overrideEnv: z
+      .string()
+      .regex(/^[A-Z][A-Z0-9_]{0,63}$/)
+      .optional(),
+  }),
+  index: z.strictObject({ path: historyPath, id: catalogField, directory: catalogField, workspace: catalogField }),
+  sessionsDirectory: historyPath,
+  state: z.strictObject({
+    path: historyPath,
+    id: catalogField,
+    workspace: catalogField,
+    updatedAt: catalogField,
+    archived: catalogField,
+    recentPrompt: catalogField.optional(),
+  }),
+  firstPrompt: z.strictObject({
+    path: historyPath,
+    kind: catalogField,
+    value: z.string().min(1).max(64),
+    blocks: catalogField,
+    blockKind: catalogField,
+    blockValue: z.string().min(1).max(64),
+    text: catalogField,
+  }),
+});
+export type DeclaredLocalSessionHistory = z.infer<typeof localSessionHistory>;
+
 // The manifest may use fixed-width ASCII segments and one variable-width final
 // character class. This is enough for UUIDs and opaque IDs, without backtracking
 // constructs such as alternatives, groups, lookarounds, or backreferences.
@@ -83,6 +118,7 @@ const adapterEntry = z
     catalogProbe: catalogProbe.optional(),
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
+    localSessionHistory: localSessionHistory.optional(),
     launchPlan: z
       .array(agentAdapterLaunchPlanSchema)
       .min(1)
@@ -112,6 +148,14 @@ const adapterEntry = z
   .refine(
     (declaration) => !declaration.catalogProbe || declaration.operations.includes('catalog'),
     'A native catalog probe requires a catalog operation',
+  )
+  .refine(
+    (declaration) =>
+      !declaration.localSessionHistory ||
+      (declaration.sessionIdPattern &&
+        (declaration.operations.includes('listLocalSessions') ||
+          declaration.operations.includes('inspectLocalSession'))),
+    'A native history projection requires a session ID pattern and a read operation',
   );
 const packageAdapters = z.strictObject({
   protocolVersion: z.literal(2),
