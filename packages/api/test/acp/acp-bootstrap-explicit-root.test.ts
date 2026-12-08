@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { resolveAcpBootstrapRoot } from '../../src/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.ts';
-import { inspectAcpBootstrapDirectory } from '../../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.ts';
+import { resolveAcpBootstrapRoot } from '../../src/config/acp-bootstrap/acp-bootstrap-cwd.ts';
+import { inspectAcpBootstrapDirectory } from '../../src/config/acp-bootstrap/acp-bootstrap-inspect.ts';
 
 test(
   'an explicitly selected default-named root must not silently relocate',

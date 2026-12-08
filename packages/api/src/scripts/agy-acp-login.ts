@@ -2,11 +2,11 @@ import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { resolveAcpBootstrapCommand } from '../config/acp-bootstrap/acp-bootstrap-cwd.js';
 import { getAcpConfig, loadResolvedCatConfig, toAllCatConfigs } from '../config/cat-config-loader.js';
 import { isolatedOAuthEnv } from '../config/native-accounts/agy-login-environment.js';
 import { resolveAgyProfileHome } from '../config/native-accounts/agy-profile-home.js';
 import { AcpClient } from '../domains/cats/services/agents/providers/acp/AcpClient.js';
-import { resolveAcpBootstrapCommand } from '../domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
 import { ensureAgentProfileDirectory } from '../domains/plugin/declared/agent-adapter/agent-file-resources.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
 

@@ -1,11 +1,11 @@
 import { realpathSync } from 'node:fs';
 import { dirname, resolve, win32 } from 'node:path';
 import { isDshLauncher } from '@cat-cafe/shared';
-import { resolveAcpHostPolicy } from '../../../../../../../config/acp-host-policy.js';
-import type { AcpVariantConfig } from '../../../../../../../config/cat-config-loader.js';
-import { readDshCheckBinding } from '../../../../../../../routes/dsh-check-launch.js';
-import { buildChildEnv } from '../../../../../../../utils/cli-spawn.js';
-import { resolveAcpBootstrapArgs, resolveAcpBootstrapCommand, resolveAcpBootstrapCwd } from '../acp-bootstrap-cwd.js';
+import { resolveAcpHostPolicy } from '../acp-host-policy.js';
+import type { AcpVariantConfig } from '../cat-config-loader.js';
+import { readDshCheckBinding } from '../../routes/dsh-check-launch.js';
+import { buildChildEnv } from '../../utils/cli-spawn.js';
+import { resolveAcpBootstrapArgs, resolveAcpBootstrapCommand, resolveAcpBootstrapCwd } from './acp-bootstrap-cwd.js';
 import { isExplicitAcpBootstrapRoot } from './acp-bootstrap-root.js';
 import { auditedWindowsAcpStartup } from './acp-bootstrap-startup-policy.js';
 import { WindowsAcpBootstrapError } from './acp-bootstrap-windows-error.js';

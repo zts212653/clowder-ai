@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
-import { WindowsAcpBootstrapError } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-error.js';
+import { WindowsAcpBootstrapError } from '../../dist/config/acp-bootstrap/acp-bootstrap-windows-error.js';
 
 const {
   isPathWithinRoot,
@@ -21,7 +21,7 @@ const {
   resolveAcpBootstrapCommand,
   resolveAcpBootstrapCwd,
   resolveAcpBootstrapRoot,
-} = await import('../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.js');
+} = await import('../../dist/config/acp-bootstrap/acp-bootstrap-cwd.js');
 
 describe('acp bootstrap cwd', () => {
   const createdDirs = new Set();
@@ -370,7 +370,7 @@ describe('acp bootstrap cwd', () => {
 
   it('guards helper against TOCTTOU existsSync + mkdirSync creation', () => {
     const source = readFileSync(
-      new URL('../../src/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.ts', import.meta.url),
+      new URL('../../src/config/acp-bootstrap/acp-bootstrap-cwd.ts', import.meta.url),
       'utf-8',
     );
     assert.ok(

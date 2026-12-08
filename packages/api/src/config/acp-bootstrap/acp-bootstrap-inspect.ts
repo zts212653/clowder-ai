@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
-import { isTrustedHostCompatibilityEnabled } from '../../../../../../../config/trusted-host-compatibility.js';
-import { resolveAcpBootstrapCwd } from '../acp-bootstrap-cwd.js';
+import { isTrustedHostCompatibilityEnabled } from '../trusted-host-compatibility.js';
+import { resolveAcpBootstrapCwd } from './acp-bootstrap-cwd.js';
 import { isExplicitAcpBootstrapRoot } from './acp-bootstrap-root.js';
 
 export { isExplicitAcpBootstrapRoot } from './acp-bootstrap-root.js';

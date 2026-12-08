@@ -293,7 +293,18 @@ export function createAgentLaunchInspection(
 /** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
 export async function captureAgentLaunchInput(
   plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, role, resumeSessionId, prompt, instructions, sessionHome, registeredAcpLaunch }: LaunchScope,
+  {
+    packageRoot,
+    workspace,
+    sessionId,
+    model,
+    role,
+    resumeSessionId,
+    prompt,
+    instructions,
+    sessionHome,
+    registeredAcpLaunch,
+  }: LaunchScope,
 ) {
   if (plan.requiresNativeProfile && !sessionHome) refuse('Agent launch requires a scoped native profile');
   const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
@@ -303,8 +314,9 @@ export async function captureAgentLaunchInput(
   const candidate = await verifyPlanExecutable(plan.executable, packageRoot);
   if (!candidate) refuse('Agent launch executable is unavailable');
   const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
-  const helperCommand = !nativeInput ? undefined :
-    nativeInput.registeredAcp
+  const helperCommand = !nativeInput
+    ? undefined
+    : nativeInput.registeredAcp
       ? registeredAcpLaunch && {
           executable: await physicalFile(registeredAcpLaunch.command),
           script: undefined,
@@ -506,9 +518,9 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       let inputFile: string | undefined;
       const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
       if (nativeInput && frozen.helperCommand && scope.prepareHelperInput) {
-        helperBase = nativeInput.runDirectory
-          ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory)
-          : undefined;
+        helperBase =
+          scope.registeredAcpLaunch?.cwd ??
+          (nativeInput.runDirectory ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory) : undefined);
         helperHome = await createAgentLaunchHome(helperBase);
         inputFile = resolve(helperHome, 'input.json');
         preparedHelper = await scope.prepareHelperInput(nativeInput, helperHome, home, signal);
@@ -517,7 +529,9 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           JSON.stringify({
             ...preparedHelper.metadata,
             command: frozen.helperCommand.executable.path,
-            args: scope.registeredAcpLaunch?.args ?? (frozen.helperCommand.script ? [frozen.helperCommand.script.path] : []),
+            args:
+              scope.registeredAcpLaunch?.args ??
+              (frozen.helperCommand.script ? [frozen.helperCommand.script.path] : []),
             ...(scope.registeredAcpLaunch && {
               registeredAcp: {
                 cwd: scope.registeredAcpLaunch.cwd,
@@ -620,12 +634,17 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           async write(chunk) {
             const methods = plan.frozenStdin?.controlMethods;
             if (!methods) refuse('Agent launch process accepts only its frozen input');
-            const control = JSON.parse(Buffer.from(chunk).toString('utf8')) as
-              { id?: number; method?: string; params?: unknown } | null;
+            const control = JSON.parse(Buffer.from(chunk).toString('utf8')) as {
+              id?: number;
+              method?: string;
+              params?: unknown;
+            } | null;
             if (!control || !Number.isSafeInteger(control.id) || !methods.some((method) => method === control.method))
               refuse('Agent launch control method is unavailable');
             signal.throwIfAborted();
-            await child.write(Buffer.from(JSON.stringify({ id: control.id, method: control.method, params: control.params }) + '\n'));
+            await child.write(
+              Buffer.from(JSON.stringify({ id: control.id, method: control.method, params: control.params }) + '\n'),
+            );
           },
         }),
         exit: (async function* () {

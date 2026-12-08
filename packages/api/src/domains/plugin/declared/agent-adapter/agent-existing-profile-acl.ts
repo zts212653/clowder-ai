@@ -4,7 +4,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../config/win32-fs-security.js';
 import { powershellArgs } from '../../../../utils/windows-job-native.js';
-import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-windows-volume.js';
+import { WINDOWS_VOLUME_IDENTITY_SCRIPT } from '../../../../config/acp-bootstrap/acp-bootstrap-windows-volume.js';
 
 const inspect = String.raw`
 $ErrorActionPreference = 'Stop'

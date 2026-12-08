@@ -4,7 +4,7 @@ import { allowsAcpBootstrapConfigAuditWarning } from '../../src/config/acp-boots
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from '../../src/config/acp-host-policy.js';
 import { ENV_VARS } from '../../src/config/env-registry.js';
 import { isTrustedHostCompatibilityEnabled } from '../../src/config/trusted-host-compatibility.js';
-import { inspectAcpBootstrapDirectory } from '../../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
+import { inspectAcpBootstrapDirectory } from '../../src/config/acp-bootstrap/acp-bootstrap-inspect.js';
 
 const keys = [
   'CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE',

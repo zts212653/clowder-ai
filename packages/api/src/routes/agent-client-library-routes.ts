@@ -6,7 +6,7 @@ import { resolveByAccountRef } from '../config/account-resolver.js';
 import {
   inspectAcpBootstrapDirectory,
   isExplicitAcpBootstrapRoot,
-} from '../domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-inspect.js';
+} from '../config/acp-bootstrap/acp-bootstrap-inspect.js';
 import {
   type SessionImplementationRegistry,
   sessionImplementationKey,

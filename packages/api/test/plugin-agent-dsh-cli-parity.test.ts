@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { inspectDshNativeLaunch } from '../src/config/native-accounts/dsh-installation.js';
-import { resolveAcpBootstrap } from '../src/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
+import { resolveAcpBootstrap } from '../src/config/acp-bootstrap/acp-bootstrap-context.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
 import { grantAgentAdapterNativeRuntime as grant } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 

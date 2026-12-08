@@ -6,12 +6,12 @@ import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from 'node:p
 import { pathToFileURL } from 'node:url';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { z } from 'zod';
-import { isSupportedStandaloneDshVersion } from '../../../../../../../config/native-accounts/dsh-installation.js';
-import { verifyDshDesktopStartupPatch } from '../../../../../../../routes/dsh-check-launch.js';
-import { resolveCliCommandOrBare } from '../../../../../../../utils/cli-resolve.js';
-import { resolveWindowsSpawnPlan } from '../../../../../../../utils/cli-spawn-win.js';
-import { dshDesktopL0Compatibility } from '../../../../../../../utils/dsh-desktop-launch.js';
-import { verifyDshSecretPatch } from '../../dsh-secret-patch.js';
+import { isSupportedStandaloneDshVersion } from '../native-accounts/dsh-installation.js';
+import { verifyDshDesktopStartupPatch } from '../../routes/dsh-check-launch.js';
+import { resolveCliCommandOrBare } from '../../utils/cli-resolve.js';
+import { resolveWindowsSpawnPlan } from '../../utils/cli-spawn-win.js';
+import { dshDesktopL0Compatibility } from '../../utils/dsh-desktop-launch.js';
+import { verifyDshSecretPatch } from '../../domains/cats/services/agents/providers/dsh-secret-patch.js';
 
 const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
 type DesktopIsolation = `dsh-desktop-${string}`;

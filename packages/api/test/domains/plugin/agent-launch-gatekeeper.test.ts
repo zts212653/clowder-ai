@@ -1067,3 +1067,64 @@ test(
     assert.equal(await realpath(homes[0]), homes[0]);
   },
 );
+
+test(
+  'a signed helper admits declared control frames and sends only the frozen prompt bytes',
+  { timeout: 35_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-frozen-control-')));
+    const savedPath = process.env.PATH;
+    process.env.PATH = [dirname(process.execPath), savedPath].filter(Boolean).join(delimiter);
+    t.after(async () => {
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+      await rm(root, { recursive: true, force: true });
+    });
+    await writeFile(
+      join(root, 'helper.mjs'),
+      [
+        'import { createInterface } from "node:readline";',
+        'for await (const line of createInterface(process.stdin)) console.log(line);',
+      ].join('\n'),
+    );
+    const plan = agentAdapterLaunchPlanSchema.parse({
+      ...node,
+      action: 'startTurn',
+      executable: {
+        source: 'packageNode',
+        command: 'helper.mjs',
+        nativeInput: { command: basename(process.execPath) },
+      },
+      args: [],
+      frozenStdin: { input: 'prompt', jsonLine: '{"prompt":{{input}}}', controlMethods: ['readConfiguration'] },
+    });
+    const open = createAgentLaunchProcess({
+      plans: [plan],
+      action: 'startTurn',
+      packageRoot: root,
+      workspace: root,
+      sessionId: 'session',
+      prompt: 'admitted',
+      activation: t.signal,
+      assertCurrent: async () => {},
+      prepareHelperInput: async () => ({ metadata: {} }),
+    });
+    const child = await open({ hostSessionId: 'session', planId: plan.id }, t.signal);
+    t.after(() => child.terminate());
+    const stdout = Array.fromAsync(child.stdout);
+    const write = (value: unknown) => child.write(Buffer.from(JSON.stringify(value) + '\n'));
+    await assert.rejects(write({ id: 1, method: 'input' }), /control method is unavailable/);
+    await write({ id: 2, method: 'readConfiguration', prompt: 'different' });
+    await child.writeFrozenInput!();
+    await child.endInput();
+    assert.deepEqual((await Array.fromAsync(child.exit))[0], { code: 0, signal: null });
+    assert.deepEqual(
+      Buffer.concat(await stdout)
+        .toString()
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => JSON.parse(line)),
+      [{ id: 2, method: 'readConfiguration' }, { prompt: 'admitted' }],
+    );
+  },
+);

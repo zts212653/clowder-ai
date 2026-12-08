@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
-import { auditedWindowsAcpStartup } from '../../dist/domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-startup-policy.js';
+import { auditedWindowsAcpStartup } from '../../dist/config/acp-bootstrap/acp-bootstrap-startup-policy.js';
 import { dshDesktopL0Compatibility } from '../../dist/utils/dsh-desktop-launch.js';
 
 const selection = '["deepseek-official","deepseek-flash"]';

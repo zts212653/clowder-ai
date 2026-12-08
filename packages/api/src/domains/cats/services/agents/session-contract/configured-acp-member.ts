@@ -20,7 +20,7 @@ import { prepareWindowsProviderHost } from '../../../../../utils/windows-provide
 import type { AgentService } from '../../types.js';
 import { AcpClient } from '../providers/acp/AcpClient.js';
 import { prepareAcpProcessEnv } from '../providers/acp/acp-spawn-env.js';
-import { resolveAcpBootstrap, verifyAcpBootstrap } from '../providers/acp/bootstrap/acp-bootstrap-context.js';
+import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import { captureAcpConstructionEnvironment } from '../providers/acp/configuration/acp-construction-environment.js';
 import {
   acpAccountConstructionSource,

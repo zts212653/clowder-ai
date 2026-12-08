@@ -34,10 +34,7 @@ import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
 } from '../../../cats/services/agents/providers/provider-mcp-config.js';
-import {
-  resolveAcpBootstrap,
-  verifyAcpBootstrap,
-} from '../../../cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
+import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import {

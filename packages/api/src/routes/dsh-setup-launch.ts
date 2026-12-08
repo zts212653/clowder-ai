@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import {
   resolveAcpBootstrap,
   verifyAcpBootstrap,
-} from '../domains/cats/services/agents/providers/acp/bootstrap/acp-bootstrap-context.js';
+} from '../config/acp-bootstrap/acp-bootstrap-context.js';
 import { CLI_PROCESS_OWNER_ENV } from '../utils/cli-process-environment.js';
 import { resolveCliCommandOrBare } from '../utils/cli-resolve.js';
 import { buildChildEnv } from '../utils/cli-spawn.js';

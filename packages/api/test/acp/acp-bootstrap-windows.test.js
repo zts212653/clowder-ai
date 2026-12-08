@@ -5,8 +5,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import { resolveAcpBootstrapCwd } from '../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-cwd.js';
-import { ensureWindowsAcpBootstrapDirectories } from '../../dist/domains/cats/services/agents/providers/acp/acp-bootstrap-windows-directory.js';
+import { resolveAcpBootstrapCwd } from '../../dist/config/acp-bootstrap/acp-bootstrap-cwd.js';
+import { ensureWindowsAcpBootstrapDirectories } from '../../dist/config/acp-bootstrap/acp-bootstrap-windows-directory.js';
 
 const powershell = join(
   process.env.SystemRoot ?? 'C:\\Windows',
