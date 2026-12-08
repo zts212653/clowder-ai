@@ -1,0 +1,22 @@
+/* 石墨 · 新对话页、设置页和其它整页（常态隐藏、悬停才出的那些在 g9-reveal.css） */
+
+/* ── 新对话页 ── */
+/* 不写问候语：一页空白、中间一个输入框，本身就说明了这里做什么 */
+.g-shell [data-view="cafe.home"] .cafe-greet { display: none; }
+/* 输入框下面的两个入口（协作引导、接上已有会话）：不描边的灰字，指到才亮 */
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn { background: none; box-shadow: none; border-color: transparent; color: var(--fg-muted); font-weight: 400; }
+.g-shell [data-view="cafe.home"] .vw-hero > .toolbar > .btn:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--fg); }
+
+/* ── 列表 ── */
+/* 整张列表没有一行带行首图标时，不留那一格空白（默认留着是为了和带图标的行对齐） */
+.g-shell .lr-list:not(:has(.lr-lead:not(:empty))) .lr-lead:empty { display: none; }
+
+/* ── 设置页 ── */
+
+/* 主题页里在石墨下没有意义的两项不出现：
+   - 「布局：三栏 / 两栏」——石墨只有一条侧栏，没有窄栏可收；
+   - 「背景」——石墨不用壁纸，各个面都是不透明的，选了也看不见。 */
+.g-shell .row.setting:has(#st-layout),
+.g-shell .section:has([data-change="bgPick"]) { display: none; }
+/* 「固定到窄栏」同理（菜单画在 .app 外面） */
+:root[data-look="graphite"] [data-act="rail"] { display: none; }

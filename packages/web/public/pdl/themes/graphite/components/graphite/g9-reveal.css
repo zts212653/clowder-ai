@@ -1,0 +1,61 @@
+/* 石墨 · 常态隐藏、悬停才出的东西，全在这一个文件里
+   规矩：
+   - 只收"次要的、知道在哪儿的人才会用"的东西；主操作和状态不藏。
+   - 只在有悬停能力的设备上藏；触屏上照常显示。
+   - 键盘走到它、或它正处在按下 / 展开的状态时，一直显示。
+   - 用透明度藏（位置留着，出现时版面不跳）。
+   每一组两条：先藏，再写什么时候出。 */
+
+@media (hover: hover) {
+  /* ── 侧栏 ── */
+  /* 标题行上的操作；分组 / 标签筛选（正在筛选时一直在）；分组的条数和操作 */
+  .g-shell .nav-head > .btn,
+  .g-shell .cafe-navbar,
+  .g-shell .nav .cafe-ghead :is(.c, .tw) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .nav:hover .nav-head > .btn,
+  .g-shell .nav-head > .btn:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]),
+  .g-shell .nav:hover .cafe-navbar,
+  .g-shell .cafe-navbar:is(:focus-within, :has([aria-pressed="true"], [aria-expanded="true"])),
+  .g-shell .nav .cafe-ghead:is(:hover, :focus-within) :is(.c, .tw) { opacity: 1; }
+
+  /* ── 对话 ── */
+  /* 顶栏右边的图标（.citem 是 display: contents，透明度要落在按钮自己身上） */
+  .g-shell .chat-head > .citem > .btn-icon:not(.nav-toggle) { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .chat-head:hover > .citem > .btn-icon,
+  .g-shell .chat-head > .citem > .btn-icon:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) { opacity: 1; }
+
+  /* 一条消息的时间、召回和轨迹、送达状态 */
+  .g-shell .msg .msg-head .time,
+  .g-shell .msg .msg-meta-end,
+  .g-shell .msg.user-msg .msg-deliv { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .cafe-m:is(:hover, :focus-within) :is(.msg-head .time, .msg-meta-end, .msg-deliv) { opacity: 1; }
+
+  /* 输入框里的麦克风 */
+  .g-shell .composer [data-act="cafeMic"] { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .composer:is(:hover, :focus-within) [data-act="cafeMic"] { opacity: 1; }
+
+  /* ── 新对话页 ── */
+  /* 「建好后置顶」（勾上了就一直在）；「最近的作品」右边的「全部作品」（侧栏里已经有这个入口） */
+  .g-shell .composer .target[role="checkbox"]:not([aria-checked="true"]),
+  .g-shell [data-view="works.recent"] .section-head > .btn { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .composer:is(:hover, :focus-within) .target[role="checkbox"],
+  .g-shell [data-view="works.recent"] .section:is(:hover, :focus-within) .section-head > .btn { opacity: 1; }
+
+  /* ── 设置页和其它整页 ── */
+  /* 说明用的问号：指到它所在的标题或那一行才出 */
+  .g-shell .help-q { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell :is(.page-head, .section-head, .row, .lr, .lr-section-label):hover .help-q { opacity: 1; }
+
+  /* 页头的「更多操作」（加号、探测这类主操作不藏） */
+  .g-shell .page-head .page-actions > [data-act="menu"] { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .page-head:hover .page-actions > [data-act="menu"],
+  .g-shell .page-head .page-actions > [data-act="menu"]:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
+
+  /* 只读配置行的「只读 / 需重启」：值一直在，这两个标记指到那一行才出（这一组的说明里已经讲过） */
+  .g-shell .row-trail > :is(.sys-v, .status) ~ .status { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .row:hover > .row-trail > :is(.sys-v, .status) ~ .status { opacity: 1; }
+
+  /* 可排序的行：拖动手柄 */
+  .g-shell .lr .lr-grip { opacity: 0; transition: opacity var(--dur-fast); }
+  .g-shell .lr:is(:hover, :focus-within) .lr-grip { opacity: 1; }
+}

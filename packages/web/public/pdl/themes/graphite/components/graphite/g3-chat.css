@@ -1,4 +1,7 @@
-/* 石墨 · 对话：消息、输入框 */
+/* 石墨 · 对话：消息、输入框（常态隐藏、悬停才出的那些在 g9-reveal.css） */
+
+/* 翻到头了不写「没有更多消息了」（文案包里把这句留空，空的标记不占位置；加载中的那句照常显示） */
+.g-shell .stream .vw-marker:empty { display: none; }
 
 /* 猫的消息：小头像加名字，正文和头像左边对齐；不用竖条、不上颜色 */
 .g-shell .msg.cat > .author-row { --av-l: 22px; gap: 8px; min-height: 24px; margin-bottom: 6px; }
@@ -6,24 +9,19 @@
 .g-shell .msg .cat-bubble { border-left: 0; padding: 0; }
 .g-shell .msg .cat-bubble .msg-body pre { background: var(--bg-code); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--r-m); }
 
-/* 句柄不出现（名字已经在了）；时间指到这条消息才出 */
+/* 句柄不出现（名字已经在了） */
 .g-shell .msg .msg-head .h { display: none; }
-.g-shell .msg .msg-head .time { opacity: 0; transition: opacity var(--dur-fast); font-size: var(--fs-xs); color: var(--fg-faint); }
-.g-shell .cafe-m:is(:hover, :focus-within) .msg-head .time { opacity: 1; }
+.g-shell .msg .msg-head .time { font-size: var(--fs-xs); color: var(--fg-faint); }
 
-/* 消息下面那一行：左边「用了几次工具」留着、调淡；右边的召回和轨迹悬停才出 */
+/* 消息下面那一行：「用了几次工具」留着、调淡 */
 .g-shell .msg .msg-meta { margin-top: 6px; font-size: var(--fs-xs); color: var(--fg-faint); }
 .g-shell .msg .msg-meta .meta-btn { color: inherit; }
 .g-shell .msg .msg-meta .meta-btn:hover { color: var(--fg); }
-.g-shell .msg .msg-meta-end { opacity: 0; transition: opacity var(--dur-fast); }
-.g-shell .cafe-m:is(:hover, :focus-within) .msg-meta-end { opacity: 1; }
 
 /* 我的消息：一块比纸面深一档的填色，不描边 */
 .g-shell .msg.user-msg .bubble { background: var(--bg-bubble); border-radius: 12px; padding: 8px 12px; }
-.g-shell .msg.user-msg .msg-deliv { opacity: 0; transition: opacity var(--dur-fast); }
-.g-shell .cafe-m:is(:hover, :focus-within) .msg-deliv { opacity: 1; }
 
-/* 输入框：页面上最亮的一块，一圈细线；工具都在下面一行，次要的悬停才出 */
+/* 输入框：页面上最亮的一块，一圈细线；工具都在下面一行 */
 .g-shell .composer-wrap .composer { border-radius: 14px; background: var(--bg-raised); box-shadow: var(--yn-composer-shadow); }
 .g-shell .composer-wrap .composer { border: 0; }
 .g-shell .composer-wrap .composer:is(:focus-within, :has(textarea:focus)) { box-shadow: var(--yn-composer-shadow), 0 0 0 1px var(--line-strong); }
@@ -31,8 +29,6 @@
 .g-shell .composer .target { color: var(--fg-muted); font-size: var(--fs-xs); }
 .g-shell .composer .target > .hide-sm:first-child:not(.picker-value) { display: none; }
 .g-shell .composer .auto-tag { display: none; }
-.g-shell .composer [data-act="cafeMic"] { opacity: 0; transition: opacity var(--dur-fast); }
-.g-shell .composer:is(:hover, :focus-within) [data-act="cafeMic"] { opacity: 1; }
 .g-shell .composer .send { background: var(--accent); color: var(--fg-on-accent); border-radius: 50%; }
 .g-shell .composer .send:disabled { background: var(--bg-selected); color: var(--fg-faint); }
 

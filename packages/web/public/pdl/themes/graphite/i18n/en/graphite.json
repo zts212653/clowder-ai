@@ -3,5 +3,10 @@
     "fontOptions": {
       "bundled": "Bundled (Geist)"
     }
+  },
+  "chat": {
+    "older": {
+      "done": ""
+    }
   }
 }
