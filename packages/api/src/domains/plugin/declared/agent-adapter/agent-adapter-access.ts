@@ -414,6 +414,8 @@ export function createAgentAdapterV2Access(
             const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
             const carrier = catRegistry.tryGet(catId)?.config.carrier;
             const memberPlans = launchPlans?.filter((plan) => plan.carrier === undefined || plan.carrier === carrier);
+            const declaredTurn =
+              shipped && memberPlans?.length && 'sessionLifetime' in entry && entry.sessionLifetime === 'turn';
             const managed =
               profileScope && memberPlans?.length
                 ? { readOnly: memberPlans.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only') }
@@ -462,7 +464,7 @@ export function createAgentAdapterV2Access(
             ) => {
               if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
               const historyScope = { ...scope, ...params };
-              let historyTransport = nativeSession ? { transport } : sessionTransport;
+              let historyTransport = plannedTransport && nativeSession ? { transport } : sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
                 const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
                 const localSessions = client.success
@@ -548,7 +550,13 @@ export function createAgentAdapterV2Access(
                   negotiatesInitialReadReceipt: nativeTransport?.negotiatesInitialReadReceipt === true,
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
-                  acceptsNativeImages: nativeTransport?.acceptsNativeImages === true,
+                  acceptsNativeImages:
+                    nativeTransport?.acceptsNativeImages === true ||
+                    (managed !== undefined &&
+                      memberPlans?.some(
+                        ({ executable }) =>
+                          executable.source === 'packageNode' && executable.nativeInput?.messageImages === true,
+                      ) === true),
                   recordsPreparedInput: (mode) =>
                     managed !== undefined &&
                     memberPlans?.some(
@@ -576,13 +584,17 @@ export function createAgentAdapterV2Access(
               get contextIdentity() {
                 return lifetime.aborted ? undefined : contextIdentity;
               },
-              ...(leasedTurn ? { sessionLifetime: 'turn' as const } : sessionLifetime ? { sessionLifetime } : {}),
+              ...(leasedTurn || declaredTurn
+                ? { sessionLifetime: 'turn' as const }
+                : sessionLifetime
+                  ? { sessionLifetime }
+                  : {}),
               ...(supportsToolExecutionPolicy
                 ? { supportsToolExecutionPolicy }
                 : managed?.readOnly
                   ? { supportsToolExecutionPolicy: ({ mode }) => !lifetime.aborted && mode === 'read_only' }
                   : {}),
-              ...(leasedTurn || (sessionLifetime === 'turn' && windowsProviderHosts === true)
+              ...(leasedTurn || declaredTurn || (sessionLifetime === 'turn' && windowsProviderHosts === true)
                 ? { windowsProviderHosts: true as const }
                 : {}),
               get codexWatcherModes() {
@@ -603,7 +615,14 @@ export function createAgentAdapterV2Access(
                   ? memoryCurationFor?.(catId)
                   : undefined;
               },
-              ...(usesSessionInstructions === true ? { usesSessionInstructions } : {}),
+              ...(usesSessionInstructions === true ||
+              (managed &&
+                memberPlans?.some(
+                  ({ executable }) =>
+                    executable.source === 'packageNode' && executable.nativeInput?.workspaceInstructions,
+                ))
+                ? { usesSessionInstructions: true as const }
+                : {}),
               get captureInvocationOptions() {
                 return captureInvocationOptionsFor?.(catId);
               },

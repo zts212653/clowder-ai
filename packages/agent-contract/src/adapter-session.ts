@@ -36,7 +36,7 @@ export const agentAdapterOpenResultSchema = z.discriminatedUnion('ok', [
   }),
   z.strictObject({
     ok: z.literal(false),
-    code: z.enum(['resume_unavailable', 'failed']),
+    code: z.enum(['resume_unavailable', 'session_busy', 'failed']),
     reason: message,
     identityStatus: z.enum(['stale', 'unverifiable']).optional(),
   }),

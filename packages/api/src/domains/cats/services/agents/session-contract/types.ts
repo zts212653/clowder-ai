@@ -77,7 +77,7 @@ export type OpenSessionResult =
       binding: NativeBinding;
       resumeFallback?: { previousSessionId: string; reason: 'stale' | 'unverifiable' | 'unavailable' };
     }
-  | { ok: false; code: 'resume_unavailable' | 'resume_requires_history' | 'failed'; reason: string };
+  | { ok: false; code: 'resume_unavailable' | 'resume_requires_history' | 'session_busy' | 'failed'; reason: string };
 
 export type NativeBinding = { state: 'bound'; nativeSessionId: string } | { state: 'pending_first_input' };
 

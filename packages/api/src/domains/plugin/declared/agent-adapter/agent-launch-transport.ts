@@ -1,3 +1,8 @@
+import { lstat, readFile, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
+import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
+import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import type {
   AgentAdapterEntry,
   AgentAdapterFileResource,
@@ -6,11 +11,6 @@ import type {
   AgentAdapterOperation,
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
-import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
-import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
-import { lstat, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
@@ -25,6 +25,10 @@ import {
 } from '../../../cats/services/agents/providers/provider-mcp-config.js';
 import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import {
+  readVerifiedMessageImages,
+  writeVerifiedMessageImages,
+} from '../../../cats/services/agents/verified-message-image-input.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
@@ -139,11 +143,19 @@ export function createAgentLaunchTransport({
     const scopedPlans = actionPlans.filter((plan) => (plan.mode ?? 'normal') === mode);
     if (actionPlans.length && scopedPlans.length === 0)
       throw new HostProviderLaunchRejected('Agent launch policy has no admitted plan');
+    const imageInput = context?.nativeLaunch?.messageImageInput;
     if (
       context?.hasNonTextContent &&
-      scopedPlans.some(({ executable }) => executable.source === 'packageNode' && executable.nativeInput)
+      scopedPlans.some(
+        ({ executable }) =>
+          executable.source === 'packageNode' &&
+          executable.nativeInput &&
+          ((action === 'startTurn' && !executable.nativeInput.messageImages) ||
+            !imageInput?.images.length ||
+            context.nativeLaunch?.unsupportedFeatures),
+      )
     )
-      throw new HostProviderLaunchRejected('The admitted native input format accepts only text');
+      throw new HostProviderLaunchRejected('The admitted native input format does not accept these attachments');
     const canLaunch = scopedPlans.length > 0;
     if (!canLaunch && !hasProfile && !fileResources?.length) return invoke(action, params, signal);
     if (context?.action !== action || !context.cwd || typeof sessionId !== 'string')
@@ -298,12 +310,15 @@ export function createAgentLaunchTransport({
               fileAccount,
               mcpConfiguration,
               profileFields,
+              messageImages,
+              workspaceInstructions: workspaceInstructionsFile,
+              secretHookAsset,
+              nativePathEnvironment,
               effectGuard,
               skillMount,
               approvalBridge,
               profileLease,
               runDirectory,
-              configurationHome,
               nativeSettings,
             },
             runHome,
@@ -351,16 +366,60 @@ export function createAgentLaunchTransport({
             const mountRules = skillMount
               ? await readEffectiveMountRules(workspace, await resolveInvokeCapabilityRoot(hostRuntimeRoot))
               : undefined;
-            const configOverride =
-              configurationHome && accountMode === 'native' ? process.env[configurationHome] : undefined;
-            if (
-              configOverride &&
-              (!isAbsolute(configOverride) ||
-                !(await lstat(configOverride)).isDirectory() ||
-                !pathsEqual(configOverride, await realpath(configOverride)))
-            )
-              throw new HostProviderLaunchRejected('Agent configuration directory is unsafe');
+            const messageImagePaths =
+              messageImages && imageInput?.images.length
+                ? await writeVerifiedMessageImages(
+                    runHome,
+                    await readVerifiedMessageImages(
+                      imageInput.images,
+                      processSignal,
+                      imageInput.uploadDir,
+                      imageInput.resolveTrustedImagePath,
+                    ),
+                    processSignal,
+                  )
+                : undefined;
+            const nativeEnvironment =
+              nativePathEnvironment &&
+              Object.fromEntries(
+                (
+                  await Promise.all(
+                    nativePathEnvironment.map(async (name) => {
+                      const value = process.env[name];
+                      if (!value || !isAbsolute(value)) return [];
+                      const physical = await realpath(value).catch((error: NodeJS.ErrnoException) => {
+                        if (error.code !== 'ENOENT') throw error;
+                      });
+                      return physical && pathsEqual(value, physical) && (await lstat(physical)).isDirectory()
+                        ? [[name, physical]]
+                        : [];
+                    }),
+                  )
+                ).flat(),
+              );
+            const workspaceInstructions =
+              workspaceInstructionsFile &&
+              (await (async () => {
+                const root = context.profileProjectRoot ?? workspace;
+                const path = join(root, workspaceInstructionsFile);
+                try {
+                  const stat = await lstat(path);
+                  if (!stat.isFile() || !pathsEqual(path, await realpath(path)))
+                    throw new HostProviderLaunchRejected('Agent instruction file is linked');
+                  return await readFile(path, 'utf8');
+                } catch (error) {
+                  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+                }
+              })());
             const metadata = {
+              messageImagePaths,
+              nativeEnvironment,
+              workspaceInstructions,
+              ...(secretHookAsset &&
+                (await readAgentAssetPaths(
+                  [{ id: 'secretHook', path: secretHookAsset }],
+                  dirname(secretRuntimeScript(secretHookAsset)),
+                ))),
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
               ...context.nativePreferences,
@@ -368,7 +427,6 @@ export function createAgentLaunchTransport({
               hostHome,
               hostRuntimeRoot,
               ...(managedProfile?.legacyAccount && { accountMode }),
-              ...(configOverride && { configurationHome: configOverride }),
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(skillMount && {
                 skillMounts:

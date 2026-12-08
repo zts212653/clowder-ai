@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +16,7 @@ import {
   readAgentAssetPaths,
 } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
+import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
   id: 'fixture',
@@ -383,6 +384,9 @@ test(
     await Promise.all([mkdir(workspace), mkdir(packageRoot)]);
     const hookPath = join(packageRoot, 'hook.mjs');
     await writeFile(hookPath, '');
+    await writeFile(join(root, 'build-instructions.md'), 'bound workspace instructions');
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJVcAAAAASUVORK5CYII=';
+    await writeFile(join(root, 'fixture.png'), Buffer.from(png, 'base64'));
     await writeFile(
       join(packageRoot, 'agent.mjs'),
       [
@@ -403,6 +407,9 @@ test(
         '    && launch.prompt === JSON.parse(input).text && launch.workspace === process.argv[3]',
         '    && launch.command === process.execPath && launch.args.length === 0 && launch.role === "member"',
         '    && Object.keys(launch.mcpConfiguration.mcpServers).length === 0',
+        '    && launch.workspaceInstructions === "bound workspace instructions"',
+        '    && launch.messageImagePaths[0] === join(launch.runHome, "0.png")',
+        '    && readFileSync(launch.messageImagePaths[0]).toString("base64") === ' + JSON.stringify(png),
         '    && !JSON.stringify(launch).includes("fixture-callback-only")',
         '    && JSON.parse(readFileSync(launch.credentialFile, "utf8")).callbackToken === "fixture-callback-only";',
         '  process.exitCode = pass ? 0 : 1;',
@@ -420,6 +427,8 @@ test(
           command: basename(process.execPath),
           mcpConfiguration: true,
           recordPreparedInput: true,
+          messageImages: true,
+          workspaceInstructions: 'build-instructions.md',
           runDirectory: '.launches',
           profileLease: {
             runMarker: { prefix: '--profile=', path: 'settings' },
@@ -529,6 +538,16 @@ test(
       roleId: 'member',
       profileProjectRoot: root,
       profileOwner: { userId: 'owner', threadId: 'thread' },
+      hasNonTextContent: true,
+      nativeLaunch: projectNativeLaunch(
+        'member',
+        {
+          contentBlocks: [{ type: 'image', url: '/uploads/fixture.png' }],
+          uploadDir: root,
+        },
+        false,
+        true,
+      ),
       onNativeBound(listener: (id: string) => Promise<void>) {
         bindConversation = listener;
       },

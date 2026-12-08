@@ -1,5 +1,5 @@
-import { z } from 'zod';
 import { CAT_CARRIERS } from '@cat-cafe/shared';
+import { z } from 'zod';
 
 const planId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 const packagePath = z
@@ -53,9 +53,15 @@ export const agentAdapterLaunchPlanSchema = z
               .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
               .optional(),
             nativeSettings: z.literal(true).optional(),
-            configurationHome: credentialName.optional(),
             fileAccount: z.literal(true).optional(),
             mcpConfiguration: z.literal(true).optional(),
+            messageImages: z.literal(true).optional(),
+            workspaceInstructions: packagePath.optional(),
+            secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-plugin\.mjs$/.test(path)).optional(),
+            nativePathEnvironment: z
+              .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$/))
+              .max(8)
+              .optional(),
             profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),
             runDirectory: packagePath.optional(),
             profileLease: z

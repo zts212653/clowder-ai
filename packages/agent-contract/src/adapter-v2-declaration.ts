@@ -209,6 +209,7 @@ const adapterEntry = z
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
     profileScope: z.enum(['session', 'member']).optional(),
+    sessionLifetime: z.literal('turn').optional(),
     legacyProfile: legacyProfile.optional(),
     legacyAccountProfiles: legacyAccountProfiles.optional(),
     nativeFileResources: z
