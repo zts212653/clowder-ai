@@ -19,8 +19,14 @@ import {
   createCollectiveMaterialSourceProxy,
 } from './collective-material-source.js';
 import type { ConversationStorageSources } from './conversation-storage-sources.js';
+import {
+  createPluginIsolatedTextHost,
+  type PluginIsolatedTextHost,
+  type PluginIsolatedTextServices,
+} from './plugin-isolated-text.js';
 import { createPluginMembersHost, type PluginMembersHost, type PluginMembersServices } from './plugin-members-host.js';
 import type { PluginUsageHost } from './plugin-usage-host.js';
+import { createPluginWorkspaceTextHost, type PluginWorkspaceTextHost } from './plugin-workspace-text.js';
 
 type StorageRead = { state: 'idle' | 'running' | 'error' } | { state: 'ready'; sources: ConversationStorageSources };
 
@@ -52,6 +58,8 @@ export interface PluginNeutralHost {
   readonly ownerChat?: import('./plugin-owner-chat.js').PluginOwnerChatHost;
   readonly runtimeInfo?: { get(): Promise<PluginRuntimeInfo> };
   readonly memberSessions?: import('../member-sessions/host.js').PluginMemberSessionsHost;
+  readonly isolatedText?: PluginIsolatedTextHost;
+  readonly workspace?: PluginWorkspaceTextHost;
   readonly collectiveMaterialSource?: CollectiveMaterialSourcePort;
   readonly collectiveArtifactOwner?: CollectiveArtifactOwnerPort;
   readonly members: PluginMembersHost;
@@ -65,6 +73,8 @@ interface Deps {
   readonly ownerChat?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['ownerChat'];
   readonly runtimeInfo?: () => PluginRuntimeInfo;
   readonly memberSessions?: (assertCurrent: () => Promise<void>) => PluginNeutralHost['memberSessions'];
+  readonly isolatedText?: PluginIsolatedTextServices;
+  readonly workspaceOwnerUserId?: string;
   readonly collectiveMaterialSource?: CollectiveMaterialSourceHolder;
   readonly collectiveArtifactOwner?: CollectiveArtifactOwnerHolder;
   readonly activationSignal?: AbortSignal;
@@ -108,6 +118,10 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
       authority?.packageRecord?.packageDigest === deps.packageDigest ? authority.packageRecord : undefined,
     );
   }
+  const declares = (id: string) =>
+    pkg.manifest?.features.some((feature) =>
+      feature.resources?.some((resource) => resource.type === 'host-capability' && resource.id === id),
+    );
   const collective = pkg.pluginId === 'official.collective-connector' && instance.pluginId === pkg.pluginId;
   const storage = pkg.pluginId === 'official.storage-governance' && instance.pluginId === pkg.pluginId;
   const conversationStorage = storage ? conversationStorageFor(deps, current) : undefined;
@@ -135,6 +149,24 @@ export async function createPluginNeutralHost(deps: Deps): Promise<PluginNeutral
         }
       : {}),
     ...(deps.memberSessions ? { memberSessions: deps.memberSessions(current) } : {}),
+    ...(deps.isolatedText && declares('isolated-text')
+      ? {
+          isolatedText: createPluginIsolatedTextHost({
+            services: deps.isolatedText,
+            assertCurrent: current,
+            activationSignal: deps.activationSignal,
+          }),
+        }
+      : {}),
+    ...(deps.workspaceOwnerUserId && declares('workspace-text')
+      ? {
+          workspace: createPluginWorkspaceTextHost({
+            pluginInstanceId: deps.pluginInstanceId,
+            ownerUserId: deps.workspaceOwnerUserId,
+            assertCurrent: current,
+          }),
+        }
+      : {}),
     ...(collective && deps.collectiveMaterialSource
       ? {
           collectiveMaterialSource: createCollectiveMaterialSourceProxy({

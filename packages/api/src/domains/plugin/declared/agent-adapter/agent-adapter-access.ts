@@ -25,6 +25,7 @@ import {
   agentAdapterActionName,
   agentAdapterEntries,
 } from './agent-adapter-contract.js';
+import type { IsolatedAgentAdapterLauncher } from './agent-adapter-isolated-text.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterV2SessionProvider,
@@ -115,6 +116,7 @@ export function createAgentAdapterV2Access(
   >,
   resolveTransport?: ResolveAgentAdapterV2Transport,
   createNativeSession?: typeof createUnifiedSessionGrant,
+  launchIsolatedText?: IsolatedAgentAdapterLauncher,
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
   const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
@@ -407,6 +409,41 @@ export function createAgentAdapterV2Access(
               },
             };
             const registeredProvider = Object.assign(provider, {
+              ...(launchIsolatedText &&
+              capabilities?.isolatedText === true &&
+              entry.operations.includes('runIsolatedText')
+                ? {
+                    prepareIsolatedText: (): ReturnType<
+                      NonNullable<HostSessionImplementation['prepareIsolatedText']>
+                    > => {
+                      if (lifetime.aborted || discoveryLifetime.signal.aborted) return undefined;
+                      try {
+                        assertPortableMemberAccess(catId, ref);
+                      } catch {
+                        return undefined;
+                      }
+                      const action = agentAdapterActionName(declaration, entry, 'runIsolatedText');
+                      return async (text, { signal: requested, assertCurrent }) => {
+                        const signal = AbortSignal.any([lifetime, discoveryLifetime.signal, requested]);
+                        const admitted = await active(ref);
+                        if (!admitted || admitted.lifetime !== lifetime) return undefined;
+                        const assertLaunchCurrent = async () => {
+                          signal.throwIfAborted();
+                          await assertCurrent();
+                          assertPortableMemberAccess(catId, ref);
+                          const current = await active(ref);
+                          if (
+                            current?.lifetime !== lifetime ||
+                            current.instance.lifecycleRevision !== admitted.instance.lifecycleRevision
+                          )
+                            throw new HostProviderLaunchRejected('Isolated adapter activation changed');
+                          signal.throwIfAborted();
+                        };
+                        return launchIsolatedText(admission.packageRecord, action, text, signal, assertLaunchCurrent);
+                      };
+                    },
+                  }
+                : {}),
               mcpSchemaDelivery: capabilities?.mcp?.schemaDelivery,
               nativeControl: nativeControlPorts(
                 entry.operations,
