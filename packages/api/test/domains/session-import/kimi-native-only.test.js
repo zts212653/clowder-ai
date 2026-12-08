@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { appendLocalImagePathHints } from '../../../dist/domains/cats/services/agents/providers/image-cli-bridge.js';
-import { isKimiNativeL0ChannelAvailable } from '../../../dist/domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
-import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { resolveKimiCliRuntime } from '../../../dist/utils/kimi-cli-runtime.js';
 import { isolateKimiTestEnvironment } from '../../helpers/kimi-test-environment.js';
 
@@ -35,14 +34,14 @@ test('discovery and native identity choose Kimi Code when an obsolete shim also 
   const bin = fixture(t);
   const [found] = discoverAdditionalRuntimes();
   assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(isKimiNativeL0ChannelAvailable(), true);
+  assert.equal(resolveCliCommand('kimi') !== null, true);
 });
 
 test('an obsolete kimi-cli shim alone is not a supported Kimi installation', (t) => {
   fixture(t, false);
   assert.equal(resolveKimiCliRuntime(), null);
   assert.equal(discoverAdditionalRuntimes()[0].installed, false);
-  assert.equal(isKimiNativeL0ChannelAvailable(), false);
+  assert.equal(resolveCliCommand('kimi') !== null, false);
 });
 
 test('the prompt image bridge retains original text and adds only specified local image paths', () => {

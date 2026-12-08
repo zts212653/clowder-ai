@@ -734,7 +734,7 @@ export function createAgentLaunchTransport({
                   const server = descriptor as { enabled?: boolean; deferred?: boolean };
                   return [name, server.enabled === false || server.deferred !== undefined ? server : { ...server, deferred: true }];
                 }));
-                const masked = await maskUnapprovedWorkspaceMcp(approved, context.nativeMcp?.workspaceLayers ?? []);
+                const masked = await maskUnapprovedWorkspaceMcp(approved, context.nativeMcp?.workspaceLayers ?? [], processSignal);
                 releaseWorkspace = await lendAgentWorkspaceConfig(workspace, workspaceMcpFile, JSON.stringify({ mcpServers: masked }, null, 2) + '\n');
               }
               const approval =

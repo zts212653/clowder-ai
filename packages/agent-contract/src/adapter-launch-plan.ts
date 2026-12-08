@@ -81,7 +81,7 @@ export const agentAdapterLaunchPlanSchema = z
               })
               .optional(),
             accountStorage: z
-              .strictObject({ homeEnvironment: credentialName, lockFile: packagePath.optional() })
+              .strictObject({ homeEnvironment: credentialName, lockFile: z.string().regex(/^\.[a-z0-9][a-z0-9._-]{0,95}$/i).optional() })
               .optional(),
             nativePathEnvironment: z
               .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^PROGRAMDATA$/))

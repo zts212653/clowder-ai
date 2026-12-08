@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, link, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
-import { basename, join, posix, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { ensureAgentProfileDirectory } from './agent-file-resources.js';
+import { ensureAgentProfileDirectory, readAgentResourceFile } from './agent-file-resources.js';
 
 async function restore(source: string, target: string) {
   await link(source, target);
@@ -60,13 +60,12 @@ export async function lendAgentWorkspaceConfig(workspace: string, relative: stri
 export async function maskUnapprovedWorkspaceMcp(
   approved: Readonly<Record<string, unknown>>,
   layers: readonly { path: string; cwd: string }[],
+  signal: AbortSignal,
 ) {
   const servers = { ...approved };
   for (const layer of layers) {
-    const raw = await readFile(layer.path, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return undefined;
-    });
+    const raw = await readAgentResourceFile(dirname(layer.path), basename(layer.path), signal,
+      (handle, size) => size <= 1024 * 1024 ? handle.readFile('utf8') : Promise.resolve(undefined));
     if (!raw?.trim()) continue;
     const manifest = JSON.parse(raw) as { mcpServers?: Record<string, Record<string, unknown>> };
     for (const [name, entry] of Object.entries(manifest.mcpServers ?? {})) {

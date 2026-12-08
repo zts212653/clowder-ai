@@ -435,7 +435,7 @@ export const grantKimiStandardAcp: AgentAdapterRuntimeGrant = (request) => {
           try {
             active.throwIfAborted();
             const frames = await runtime.prompt(
-              { hostSessionId: key, prompt: effectivePrompt },
+              { ...input, hostSessionId: key, prompt: effectivePrompt },
               active,
               refresh,
               withAcpImages(effectivePrompt, images),

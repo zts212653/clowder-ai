@@ -9,11 +9,6 @@ import Fastify from 'fastify';
 import { callbacksRoutes } from '../../../dist/routes/callbacks.js';
 import '../../helpers/setup-cat-registry.js';
 import { InvocationRegistry } from '../../../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import {
-  computeKimiL0Fingerprint,
-  lookupKimiL0Fingerprint,
-  recordKimiL0Fingerprint,
-} from '../../../dist/domains/cats/services/agents/providers/kimi-l0-session-fingerprint.js';
 import { routeSerial } from '../../../dist/domains/cats/services/agents/routing/route-serial.js';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
@@ -29,6 +24,13 @@ import { SessionChainStore } from '../../../dist/domains/cats/services/stores/po
 import { createAgentAdapterNativeProcess } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-native-process.js';
 import { setupAgentAdapterV1Archive } from '../../helpers/agent-adapter-v1-archive.js';
 import { canonicalTestMessageInput } from '../../helpers/message-from-fixtures.js';
+
+async function readFixtureFingerprints(home) {
+  return JSON.parse(await readFile(join(home, 'cat-cafe-l0-session-fingerprints.json'), 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '{"sessions":{}}';
+    throw error;
+  })).sessions;
+}
 
 const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
 const cli = process.env.CLOWDER_KIMI_CANDIDATE_EXECUTABLE;
@@ -94,7 +96,8 @@ testRecoveryCases(
                       ?.causal?.coveredMessageIds;
                     lateInput = await append(null, lateContext, threadId, owner, recoveryInput.timestamp - 1);
                   }
-                  const sessionFingerprint = lookupKimiL0Fingerprint(home, catId, input.resumeNativeSessionId);
+                  const saved = await readFixtureFingerprints(home);
+                  const sessionFingerprint = saved[catId + ':' + input.resumeNativeSessionId]?.fingerprint;
                   return { nativeSessionId: input.resumeNativeSessionId, sessionFingerprint };
                 }
                 const agentFile = join(home, 'role-' + (identity === originalL0 ? 'old' : 'current') + '.md');
@@ -109,7 +112,9 @@ testRecoveryCases(
           if (request.action === 'startTurn') {
             return {
               async recordSessionFingerprint(input) {
-                recordKimiL0Fingerprint(home, catId, input.nativeSessionId, input.fingerprint);
+                const sessions = await readFixtureFingerprints(home);
+                sessions[catId + ':' + input.nativeSessionId] = { fingerprint: input.fingerprint, catId, updatedAt: Date.now() };
+                await writeFile(join(home, 'cat-cafe-l0-session-fingerprints.json'), JSON.stringify({ version: 1, sessions }));
               },
               run: createAgentAdapterNativeProcess(async ({ args }) => {
                 const scope = request.hostSession;

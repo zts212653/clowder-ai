@@ -364,7 +364,7 @@ export const grantKimiWorkspaceAcp: AgentAdapterRuntimeGrant = (request) => {
           try {
             launch.resident?.linkExecution({ ...audit, executionId: audit.executionId ?? audit.invocationId });
             yield* await runtime.prompt(
-              { hostSessionId: key, prompt: input.prompt },
+              { ...input, hostSessionId: key },
               active,
               undefined,
               withAcpImages(input.prompt, images),

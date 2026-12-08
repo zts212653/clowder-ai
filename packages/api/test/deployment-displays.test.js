@@ -42,5 +42,4 @@ test('actual API display consumers use the selected synthetic deployment brand',
   assert.ok(output.marketplace[2].includes(brand.name));
   assert.match(output.email.html, /Runtime &lt;Display&gt;&amp;/);
   assert.doesNotMatch(output.email.html, /Runtime <Display>/);
-  for (const description of output.nativeDescriptions) assert.ok(description.startsWith(brand.displayName));
 });

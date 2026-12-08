@@ -14,6 +14,7 @@ import {
 import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
 import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
 import { deferred } from '../../external-runtime/runtime-execution.js';
+import { watchAgentSessionFile } from './agent-acp-terminal-ledger.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
 
@@ -34,11 +35,13 @@ type NativeClient = Pick<
   | 'closeSession'
   | 'setSessionConfigOption'
   | 'close'
->;
+> &
+  Partial<Pick<AcpClient, 'spawnContext'>>;
 
 type Session = {
   client: NativeClient;
   nativeId: string;
+  cwd: string;
   startup: Parameters<AcpRuntime['open']>[0]['startup'];
   configurationScope?: string;
   configOptions?: unknown;
@@ -113,6 +116,7 @@ export function createAgentAdapterAcpRuntime(
       sessions.set(input.hostSessionId, {
         client,
         nativeId: native.sessionId,
+        cwd,
         startup: input.startup,
         configurationScope,
         configOptions: native.configOptions,
@@ -220,6 +224,10 @@ export function createAgentAdapterAcpRuntime(
       return (async function* () {
         const session = await ready(hostSessionId, scope, refresh);
         const { client, nativeId, turnBridge } = session;
+        const ledger = input.declaredLedger;
+        const readTerminal = ledger && client.spawnContext
+          ? await watchAgentSessionFile(ledger, client.spawnContext.env, session.cwd, nativeId, scope)
+          : undefined;
         const receipts = turnBridge ? new PassThrough({ objectMode: true }) : undefined;
         const turnEnded = turnBridge ? deferred<void>() : undefined;
         let observedTurnId: number | undefined;
@@ -283,7 +291,10 @@ export function createAgentAdapterAcpRuntime(
               throw error;
             });
           else yield* updates;
-          if (terminal) yield terminal;
+          if (terminal?.kind === 'terminal') {
+            const terminalLedger = !scope.aborted && terminal.stopReason === 'end_turn' ? await readTerminal?.() : undefined;
+            yield terminalLedger ? { ...terminal, terminalLedger } : terminal;
+          }
         } catch (error) {
           if (!onSettledIdle || !(error instanceof AcpStreamIdleError) || scope.aborted) throw error;
           await client.close();
