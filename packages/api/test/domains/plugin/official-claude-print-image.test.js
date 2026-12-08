@@ -13,6 +13,12 @@ import { RegisteredSessionAgentService } from '../../../dist/domains/cats/servic
 import { RemoteValues } from '../../../dist/domains/plugin/execution-worker/remote-values.js';
 import { saveUploadedImages } from '../../../dist/routes/image-upload.js';
 import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
+import { readWindowsJobNamesLinkedTo } from '../../../dist/utils/windows-job-execution-links.js';
+import { queryWindowsJobStopEvidence } from '../../../dist/utils/windows-job-queries.js';
+import {
+  bindWindowsProviderHostScope,
+  createWindowsProviderHostScope,
+} from '../../../dist/utils/windows-provider-host.js';
 import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
 import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
@@ -121,6 +127,7 @@ async function createClaudeImageFixture(t, hold = false) {
     prompt,
     options,
     service,
+    projectRoot,
     receipt,
     png,
     requests,
@@ -224,8 +231,41 @@ for (const endFirst of [false, true]) {
 }
 
 test('disabling the official Claude worker drains the physical image reader before removing its copy', async (t) => {
-  const { prompt, options, service, receipt, png, scratch, disable } = await createClaudeImageFixture(t, true);
-  const messages = Array.fromAsync(service.invoke(prompt, options));
+  const { prompt, options, service, projectRoot, receipt, png, scratch, disable } = await createClaudeImageFixture(
+    t,
+    true,
+  );
+  let scope;
+  let job;
+  const state = join(projectRoot, 'job-proof');
+  if (process.platform === 'win32') {
+    assert.equal(service.windowsProviderHosts, true);
+    assert.equal(service.forInvocation().windowsProviderHosts, true);
+    const owned = await createWindowsProviderHostScope({
+      dataDir: state,
+      execution: {
+        invocationId: options.invocationId,
+        executionId: options.invocationId,
+        catId: 'fixture-claude-print-image',
+        threadId: 'fixture-image-thread',
+        userId: 'fixture-user',
+      },
+    });
+    t.after(async () => {
+      assert.equal(await owned.close(), true);
+      owned.clearEvidence();
+    });
+    scope = {
+      ...owned,
+      async take() {
+        const host = await owned.take();
+        job = host.job;
+        return host;
+      },
+    };
+  }
+  const iterator = bindWindowsProviderHostScope(() => service.invoke(prompt, options)[Symbol.asyncIterator](), scope);
+  const messages = Array.fromAsync({ [Symbol.asyncIterator]: () => iterator });
   const deadline = AbortSignal.timeout(8_000);
   let launch;
   await until(async () => {
@@ -239,8 +279,14 @@ test('disabling the official Claude worker drains the physical image reader befo
   }, deadline);
   assert.ok(Number.isSafeInteger(launch.pid) && launch.pid > 1 && launch.pid !== process.pid);
   assert.equal(processExists(launch.pid), true);
-  if (process.platform === 'win32') assert.equal(areWin32DirectoriesAclPrivate([launch.addDir]), true);
-  else {
+  if (process.platform === 'win32') {
+    assert.ok(job, 'the declared launch must acquire the invocation-owned Windows host');
+    assert.deepEqual(await readWindowsJobNamesLinkedTo(options.invocationId, state), [job.jobName]);
+    const evidence = await queryWindowsJobStopEvidence(job);
+    assert.equal(evidence.verdict, 'present');
+    assert.ok(evidence.activeProcesses >= 2);
+    assert.equal(areWin32DirectoriesAclPrivate([launch.addDir]), true);
+  } else {
     assert.equal((await stat(launch.addDir)).mode & 0o077, 0);
     assert.equal((await stat(launch.image)).mode & 0o077, 0);
   }
@@ -264,6 +310,7 @@ test('disabling the official Claude worker drains the physical image reader befo
     await messages;
   }
   assert.equal(removedBeforeExit, false, 'the staged image was removed while its Node child was alive');
+  if (job) assert.equal((await queryWindowsJobStopEvidence(job)).verdict, 'absent');
   await assert.rejects(readdir(launch.addDir), { code: 'ENOENT' });
   imageDirectoryIsTurnOwned(launch, scratch);
 });

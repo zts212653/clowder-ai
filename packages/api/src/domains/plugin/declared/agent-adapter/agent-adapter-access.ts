@@ -516,6 +516,7 @@ export function createAgentAdapterV2Access(
             );
             const declaredTurn =
               shipped && memberPlans?.length && 'sessionLifetime' in entry && entry.sessionLifetime === 'turn';
+            const plannedTurnProcess = shipped && memberPlans?.some(({ action }) => action === 'startTurn');
             const managed =
               profileScope && memberPlans?.length
                 ? {
@@ -787,7 +788,10 @@ export function createAgentAdapterV2Access(
                           (policy.mode === 'plugin_native' && managed.scopedMemberMcp && !!policy.memberSession)),
                     }
                   : {}),
-              ...(leasedTurn || declaredTurn || (sessionLifetime === 'turn' && windowsProviderHosts === true)
+              ...(leasedTurn ||
+              declaredTurn ||
+              plannedTurnProcess ||
+              (sessionLifetime === 'turn' && windowsProviderHosts === true)
                 ? { windowsProviderHosts: true as const }
                 : {}),
               get codexWatcherModes() {
