@@ -9,7 +9,11 @@ import { agentAdapterDeclaration, agentAdapterLaunchPlanSchema } from '@clowder-
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { inspectAgentExistingProfile } from '../../../dist/domains/plugin/declared/agent-adapter/agent-existing-profile-acl.js';
+import {
+  createDeclaredNativeControls,
+  createProcessNativeControls,
+} from '../../../dist/domains/plugin/declared/agent-adapter/declared-native-controls.js';
+import { inspectAgentExistingProfile } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-existing-profile-acl.js';
 import {
   admitsAgentLaunchPlans,
   captureAgentLaunchInput,
@@ -17,14 +21,10 @@ import {
   createAgentLaunchProcess,
   materializeAgentLaunchArguments,
   readAgentAssetPaths,
-} from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
-import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/declared-discovery-process.js';
-import {
-  createDeclaredNativeControls,
-  createProcessNativeControls,
-} from '../../../dist/domains/plugin/declared/agent-adapter/declared-native-controls.js';
-import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+} from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
+import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
+import { projectNativeLaunch } from '../../../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 
 const node = agentAdapterLaunchPlanSchema.parse({
   id: 'fixture',

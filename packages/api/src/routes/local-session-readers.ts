@@ -16,7 +16,7 @@ import { codexManagedLaunchArgs } from '../config/codex-managed-launch.js';
 import { resolveCodexSharedStateRoots } from '../config/codex-shared-state.js';
 import { captureExecutionEnvironment } from '../domains/cats/services/agents/invocation/execution-environment.js';
 import type { LocalSessionReadInput, ProviderNativeControlScope } from '../domains/cats/services/types.js';
-import { openDeclaredAgentConnection } from '../domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { openDeclaredAgentConnection } from '../domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { codexAppServerClientId } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { pathsEqual } from '../utils/project-path.js';

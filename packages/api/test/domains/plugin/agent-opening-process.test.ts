@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentOpeningProcess } from '../../../src/domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { createAgentOpeningProcess } from '../../../src/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import type { WindowsJobStopEvidence } from '../../../src/utils/windows-job-owner.js';
 
 const launch = { hostSessionId: 'session', args: ['stdio'] };

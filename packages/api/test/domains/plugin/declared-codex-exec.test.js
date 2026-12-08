@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { writeCatalogAccount } from '../../../dist/config/catalog-accounts.js';
 import { writeCredential } from '../../../dist/config/credentials.js';
-import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { declaredCodexExecFixture } from '../../helpers/declared-codex-exec.js';
 
 test(

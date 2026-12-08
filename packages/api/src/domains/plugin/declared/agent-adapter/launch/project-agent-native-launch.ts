@@ -1,4 +1,4 @@
-import type { OpenSessionInput } from '../../../cats/services/agents/session-contract/types.js';
+import type { OpenSessionInput } from '../../../../cats/services/agents/session-contract/types.js';
 
 type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 

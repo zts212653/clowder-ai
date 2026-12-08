@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
-import { openDeclaredAgentConnection } from '../src/domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { openDeclaredAgentConnection } from '../src/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { createDshConnectionDiagnostic } from '../src/routes/agent-adapters/dsh-connection-diagnostic.js';
 
 test('diagnostics admit only a signed-helper plan isolated from ordinary turns', () => {

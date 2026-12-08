@@ -16,23 +16,23 @@ import {
 import type { ResolveAgentAdapterV2Transport } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import type { createAgentGeneratedImagePort } from '../../domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { createAgentInteractionPort } from '../../domains/plugin/declared/agent-adapter/agent-interaction-port.js';
-import {
-  agentProfileKey,
-  refuseAgentLaunch as rejected,
-} from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import {
-  createAgentOpeningProcess,
-  createRetainedAgentTransport,
-  finishAgentOpening,
-  openDeclaredAgentConnection,
-  type RetainedAgentSessions,
-} from '../../domains/plugin/declared/agent-adapter/agent-opening-process.js';
 import { invokeRetainedAgentTurn } from '../../domains/plugin/declared/agent-adapter/agent-turn-resources.js';
 import {
   boundCatalogProbe,
   createDeclaredCatalogReader,
 } from '../../domains/plugin/declared/agent-adapter/declared-catalog-reader.js';
 import { createProcessNativeControls } from '../../domains/plugin/declared/agent-adapter/declared-native-controls.js';
+import {
+  agentProfileKey,
+  refuseAgentLaunch as rejected,
+} from '../../domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import {
+  createAgentOpeningProcess,
+  createRetainedAgentTransport,
+  finishAgentOpening,
+  openDeclaredAgentConnection,
+  type RetainedAgentSessions,
+} from '../../domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { isVerifiedAgentArchive } from '../../domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import {
   codexAdapter,

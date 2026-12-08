@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import {
   createAgentLaunchHome,
   readAgentAssetPaths,
-} from '../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { createAgentLaunchTransport } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
+} from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 
 test('an admitted callback carrier is persisted before the native process reads its settings', async (t) => {
   const root = await createAgentLaunchHome();

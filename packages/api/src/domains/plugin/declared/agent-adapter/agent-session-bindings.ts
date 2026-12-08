@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
-import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { readAgentResourceFile } from './agent-file-resources.js';
+import { isPrivateDirectorySecure } from './launch/agent-adapter-platform-process.js';
 
 /** A durable native binding can include one opaque account owner, in the same record. */
 export function createAgentSessionBindings(directory: string, sessionIdPattern: RegExp) {

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { planCodexV2LiveProcess } from '../dist/config/native-accounts/codex-restricted-app-server-profile.js';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
-import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { declaredCodexExecFixture, signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { executionFixture } from './helpers/module-execution-fixture.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';

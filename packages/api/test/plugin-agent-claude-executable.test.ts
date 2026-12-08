@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { probeCliVersion } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { probeCliVersion } from '../src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
+
 test('the opt-in version probe uses the selected parser and excludes ambient runtime options', async (t) => {
   const saved = process.env.NODE_OPTIONS;
   t.after(() => {

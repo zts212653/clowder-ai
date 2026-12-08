@@ -3,8 +3,8 @@ import { lstat, realpath } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { pathsEqual } from '../../../../utils/project-path.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+import { pathsEqual } from '../../../../../utils/project-path.js';
+import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import { createAgentLaunchInspection, createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
 
 export async function declaredDiscoveryProcess(input: {

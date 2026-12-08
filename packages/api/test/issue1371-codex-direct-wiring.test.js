@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import { getCliExecutionExit } from '../dist/utils/CliExecutionObservation.js';
 import { readWindowsJobLinkSnapshot } from '../dist/utils/windows-job-execution-links.js';
 import { createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';

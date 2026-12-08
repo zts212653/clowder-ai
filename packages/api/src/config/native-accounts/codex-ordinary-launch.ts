@@ -6,8 +6,8 @@ import type { AgentService } from '../../domains/cats/services/types.js';
 import {
   readAgentAssetPaths,
   refuseAgentLaunch as rejected,
-} from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { agentNativeEffectScripts } from '../../domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
+} from '../../domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { agentNativeEffectScripts } from '../../domains/plugin/declared/agent-adapter/launch/agent-native-effect-scripts.js';
 import {
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,

@@ -3,7 +3,7 @@ import { mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createScopedAcpGrant } from '../../dist/domains/plugin/declared/agent-adapter/agent-scoped-acp-runtime.js';
+import { createScopedAcpGrant } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-scoped-acp-runtime.js';
 
 const sessionId = 'native-member';
 const hostSessionId = 'host-scope';

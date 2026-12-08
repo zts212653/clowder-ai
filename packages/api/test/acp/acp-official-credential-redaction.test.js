@@ -5,10 +5,10 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { symbols } from 'pino';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-acp-runtime.js';
 import { logger } from '../../dist/infrastructure/logger.js';
-import { prepareWindowsProviderHost } from '../../dist/utils/windows-provider-host.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
 import { queryWindowsJobStopEvidence, readWindowsJobOwnerRecords } from '../../dist/utils/windows-job-owner.js';
+import { prepareWindowsProviderHost } from '../../dist/utils/windows-provider-host.js';
 
 test('the native ACP grant redacts only admitted credentials and keeps its exact session binding', async (t) => {
   const parent = await realpath(tmpdir());

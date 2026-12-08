@@ -156,11 +156,11 @@ import {
   type AsrPersonMemoryPresentationEnvelope,
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
-import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import {
   readAgentServedModelObservation,
   retainAgentDiagnosticLine,
 } from '../../../../plugin/declared/agent-adapter/agent-served-model-observation.js';
+import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import {
   classifyRoutingDispatchFailure,
   type RoutingDispatchFailureClass,
@@ -232,6 +232,7 @@ import { captureScopedMemberLaunch, scopedMemberInvocationDeps } from './scoped-
 import { resolveManagedSessionPolicySnapshot } from './session-policy-snapshot.js';
 import { prepareSharedMcpLaunch } from './shared-mcp-launch.js';
 import { isProviderEvidenceMessage, toToolSurfaceUsage } from './tool-surface-telemetry.js';
+import { appendTranscriptPathHints } from './transcript-path-hints.js';
 
 const log = createModuleLogger('invoke');
 const tracer = trace.getTracer('cat-cafe-api', '0.1.0');

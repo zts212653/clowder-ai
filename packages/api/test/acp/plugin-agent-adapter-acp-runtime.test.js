@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AcpProtocolError } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-acp-runtime.js';
+import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-acp-runtime.js';
 import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 test(
@@ -91,7 +91,8 @@ test('an ACP adapter can report a resume failure that keeps the old binding inst
       },
     }),
     signal,
-    (error) => (error.code === -32603 ? 'dsh_resume_file_access: 无法打开原会话文件（EBUSY），已保留原历史。' : undefined),
+    (error) =>
+      error.code === -32603 ? 'dsh_resume_file_access: 无法打开原会话文件（EBUSY），已保留原历史。' : undefined,
   );
   const provider = createAgentAdapterSessionProvider(async (_, input) => {
     const result = await runtime.open(

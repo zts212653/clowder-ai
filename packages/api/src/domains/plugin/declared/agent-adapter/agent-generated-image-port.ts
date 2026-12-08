@@ -5,7 +5,7 @@ import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder
 import { IMAGE_MIME_BY_EXTENSION } from '../../../../utils/image-storage.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
 import { publishGeneratedImage } from '../../../cats/services/agents/providers/generated-image-publication.js';
-import { readAgentAssetPaths } from './agent-launch-gatekeeper.js';
+import { readAgentAssetPaths } from './launch/agent-launch-gatekeeper.js';
 
 export function createAgentGeneratedImagePort(
   source: { root: string; sharedStateRoot?: string; plan: AgentAdapterLaunchPlan } | undefined,

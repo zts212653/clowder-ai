@@ -3,7 +3,7 @@ import {
   readLiveAgentLaunch,
 } from '../../domains/concierge/live/companion/live-agent-launch.js';
 import { readWatcherAgentLaunch } from '../../domains/concierge/watcher/watcher-agent-launch.js';
-import { agentNativeEffectScripts } from '../../domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
+import { agentNativeEffectScripts } from '../../domains/plugin/declared/agent-adapter/launch/agent-native-effect-scripts.js';
 import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
 import { loopbackProxyEnvironment } from '../../utils/loopback-proxy-environment.js';
 import type { WindowsProviderHostScope } from '../../utils/windows-provider-host.js';

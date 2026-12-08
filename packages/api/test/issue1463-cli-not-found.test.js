@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
 const { buildCliNotFoundDiagnostic } = await import('../dist/utils/cli-diagnostics.js');

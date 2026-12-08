@@ -7,8 +7,8 @@ import { InMemorySpanExporter, NodeTracerProvider, SimpleSpanProcessor } from '@
 import { AgentSessionBridgeService } from '../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { projectAgentAdapterProcess } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
-import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { createAgentLaunchTransport } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 import { createAgentAdapterSessionProvider } from '../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 import { ModuleExecutionWorker } from '../dist/domains/plugin/execution-worker/client.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';

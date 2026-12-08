@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { isAgentReadWorkspaceSeparated } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { isAgentReadWorkspaceSeparated } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 
 test('native Read excludes any workspace overlapping Host accounts, runtime data, or protected paths', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-read-boundary-')));

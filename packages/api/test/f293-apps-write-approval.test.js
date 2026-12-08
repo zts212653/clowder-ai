@@ -11,7 +11,7 @@ import {
   readOrdinaryCodexScope,
 } from '../dist/config/native-accounts/codex-ordinary-launch.js';
 import { captureCodexOrdinaryNativeProfile } from '../dist/config/native-accounts/codex-ordinary-native-profile.js';
-import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+import { projectNativeLaunch } from '../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 
 const configSpellings = [

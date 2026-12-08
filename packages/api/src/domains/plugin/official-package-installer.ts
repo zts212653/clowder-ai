@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { fetchOfficialPackageArchive, registeredBundledArchive } from './bundled-package-source.js';
 import { BUNDLED_AGENT_DEFINITIONS } from './bundled-plugin-definitions.js';
 import { isStaticContentProviderType, staticContentProviderContributions } from './content-editor-runtime/admission.js';
-import { preflightAgentAdapterActivation } from './declared/agent-adapter/agent-adapter-activation-preflight.js';
+import { preflightAgentAdapterActivation } from './declared/agent-adapter/launch/agent-adapter-activation-preflight.js';
 import { readAgentClientMetadata } from './declared/agent-client-metadata.js';
 import { desktopWindowContribution } from './desktop-window-runtime/admission.js';
 import { FilesystemVerifiedPluginPackageLocator, type VerifiedPluginPackage } from './external-runtime/index.js';

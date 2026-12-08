@@ -22,13 +22,13 @@ import {
   resolveCodexImportedHistory,
 } from '../../../src/domains/cats/services/agents/invocation/host-execution-boundary.js';
 import { SessionChainStore } from '../../../src/domains/cats/services/stores/ports/SessionChainStore.js';
-import { openAgentNativeProfile } from '../../../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import {
   type InspectHistorySnapshot,
   inspectedLegacyHistorySource,
   inspectLegacyHistory,
   prepareLegacyHistoryImport,
 } from '../../../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+import { openAgentNativeProfile } from '../../../src/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import {
   codexV2F322RoleRef,
   prepareCodexV2F322Import,

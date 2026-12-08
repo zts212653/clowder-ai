@@ -11,7 +11,7 @@ import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-acc
 import { codexManagedLaunchArgs } from '../src/config/codex-managed-launch.js';
 import { assertCodexSharedStateRoots } from '../src/config/codex-shared-state.js';
 import { readCodexV2OAuthScope } from '../src/config/native-accounts/codex-managed-app-server-scope.js';
-import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { ownedManagedFixture } from './helpers/f320-owned-account.js';
 

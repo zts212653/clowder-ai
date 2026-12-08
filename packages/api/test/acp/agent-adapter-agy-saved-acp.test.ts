@@ -3,9 +3,9 @@ import { rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AgentAdapterLaunchPlan } from '@clowder-ai/agent-contract';
+import { createAgentLaunchHome } from '../../src/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from '../../src/domains/plugin/declared/agent-adapter/launch/agent-launch-transport.js';
 import type { AgentAdapterV2HostContext } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
-import { createAgentLaunchHome } from '../../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { createAgentLaunchTransport } from '../../src/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
 
 test('saved ACP launch admits the original durable session and rejects a mismatched owner, native ID or path', async (t) => {
   const root = await createAgentLaunchHome();

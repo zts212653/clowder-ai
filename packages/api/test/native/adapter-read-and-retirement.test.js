@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { confirmProviderRetired } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { confirmProviderRetired } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 
 test('provider retirement succeeds only after the process owner reports absent', async () => {
   const evidence = ['present', 'absent'];

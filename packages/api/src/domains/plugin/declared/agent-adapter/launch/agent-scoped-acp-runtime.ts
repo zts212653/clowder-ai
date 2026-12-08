@@ -1,12 +1,12 @@
 import { watch } from 'node:fs';
 import type { AgentAdapterNativeRuntime, AgentAdapterOperation } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
-import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
-import { AcpClient } from '../../../cats/services/agents/providers/acp/AcpClient.js';
-import { AcpChildExitTimeout } from '../../../cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import type { AgentServiceOptions } from '../../../cats/services/types.js';
-import type { AgentAdapterSessionScope } from '../agent-adapter-session-provider.js';
+import { prepareWindowsProviderHost } from '../../../../../utils/windows-provider-host.js';
+import { AcpClient } from '../../../../cats/services/agents/providers/acp/AcpClient.js';
+import { AcpChildExitTimeout } from '../../../../cats/services/agents/providers/acp/lifecycle/acp-child-shutdown.js';
+import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import type { AgentServiceOptions } from '../../../../cats/services/types.js';
+import type { AgentAdapterSessionScope } from '../../agent-adapter-session-provider.js';
 import { createAgentAdapterAcpRuntime } from './agent-adapter-acp-runtime.js';
 
 export type PrepareScopedAcpLaunch = (

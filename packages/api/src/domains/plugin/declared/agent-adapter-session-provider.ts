@@ -35,7 +35,7 @@ import type { AgentMessage, LocalSessionReadInput } from '../../cats/services/ty
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { createActiveWorkContinuationRecorder } from './agent-adapter/agent-continuation-recorder.js';
-import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
+import { projectNativeLaunch } from './agent-adapter/launch/project-agent-native-launch.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
 type SessionAction =

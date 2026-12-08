@@ -2,15 +2,15 @@ import { createHash } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
 import { type AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { createModuleLogger } from '../../../../infrastructure/logger.js';
+import { createModuleLogger } from '../../../../../infrastructure/logger.js';
 import {
   type AcpClient,
   AcpProtocolError,
   AcpSessionCancelledError,
   AcpStreamIdleError,
-} from '../../../cats/services/agents/providers/acp/AcpClient.js';
-import { resolveSessionOption } from '../../../cats/services/agents/providers/acp/session-configuration.js';
-import type { AcpMcpServer } from '../../../cats/services/agents/providers/acp/types.js';
+} from '../../../../cats/services/agents/providers/acp/AcpClient.js';
+import { resolveSessionOption } from '../../../../cats/services/agents/providers/acp/session-configuration.js';
+import type { AcpMcpServer } from '../../../../cats/services/agents/providers/acp/types.js';
 
 const log = createModuleLogger('plugin/agent-adapter-acp');
 

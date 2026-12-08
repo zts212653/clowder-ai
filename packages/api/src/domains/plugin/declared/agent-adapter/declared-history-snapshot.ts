@@ -16,7 +16,7 @@ import type {
 } from '../../../cats/services/agents/invocation/import-execution-boundary.js';
 import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../cats/services/types.js';
 import { ensureAgentProfileDirectory } from './agent-file-resources.js';
-import { agentProfileKey, openAgentNativeProfile } from './agent-launch-gatekeeper.js';
+import { agentProfileKey, openAgentNativeProfile } from './launch/agent-launch-gatekeeper.js';
 
 const copyScript = [
   "$ErrorActionPreference = 'Stop'",

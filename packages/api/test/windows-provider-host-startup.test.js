@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
-import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import { prepareWindowsProviderHost } from '../dist/utils/windows-provider-host.js';
 
 function startupFixture(reasons) {

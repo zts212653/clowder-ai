@@ -9,13 +9,13 @@ import {
   agentProfileKey,
   openAgentNativeProfile,
   refuseAgentLaunch as rejected,
-} from '../../domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+} from '../../domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
 import {
   createAgentOpeningProcess,
   finishAgentOpening,
   openDeclaredAgentConnection,
   type RetainedAgentSessions,
-} from '../../domains/plugin/declared/agent-adapter/agent-opening-process.js';
+} from '../../domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { hasCodexAppServerBinding } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
 import {

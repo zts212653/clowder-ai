@@ -1,7 +1,7 @@
 import type { CliExecutionOwnerRef } from '../../../../utils/cli-process-ownership.js';
 import { asJsonRecord } from '../../../../utils/json-record.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { matchesAgentCallbackOwner } from '../../../plugin/declared/agent-adapter/agent-opening-process.js';
+import { matchesAgentCallbackOwner } from '../../../plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import type { AgentAdapterV2HostContext } from '../../../plugin/declared/agent-adapter-session-provider.js';
 
 export async function readLiveAgentLaunch(context: AgentAdapterV2HostContext | undefined, owner: CliExecutionOwnerRef) {

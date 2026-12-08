@@ -6,11 +6,11 @@ import {
   type AgentAdapterProcess,
   agentAdapterOpenResultSchema,
 } from '@clowder-ai/agent-contract';
-import type { CliExecutionOwnerRef } from '../../../../utils/cli-process-ownership.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import type { AuditContext } from '../../../cats/services/types.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import type { ResolveAgentAdapterV2Transport } from './agent-adapter-access.js';
+import type { CliExecutionOwnerRef } from '../../../../../utils/cli-process-ownership.js';
+import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import type { AuditContext } from '../../../../cats/services/types.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
+import type { ResolveAgentAdapterV2Transport } from '../agent-adapter-access.js';
 import { createAgentLaunchProcess, readAgentAssetPaths } from './agent-launch-gatekeeper.js';
 
 export type RetainedAgentSessions<State> = Map<

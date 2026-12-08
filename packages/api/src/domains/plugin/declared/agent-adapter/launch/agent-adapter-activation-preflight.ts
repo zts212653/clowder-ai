@@ -1,9 +1,9 @@
 import { agentAdapterDeclaration, missingAgentAdapterAction } from '@clowder-ai/agent-contract';
-import { ModuleExecutionWorker } from '../../execution-worker/client.js';
-import { verifyPackageEntrypoint } from '../../external-runtime/package-entrypoint-authority.js';
-import { ExternalPluginRuntimeError, type VerifiedPluginPackage } from '../../external-runtime/types.js';
-import { readPackageAgentAdapterDeclaration } from '../../read-package-capabilities.js';
-import { handlesVerifiedNativeControl } from './verified-agent-archive.js';
+import { ModuleExecutionWorker } from '../../../execution-worker/client.js';
+import { verifyPackageEntrypoint } from '../../../external-runtime/package-entrypoint-authority.js';
+import { ExternalPluginRuntimeError, type VerifiedPluginPackage } from '../../../external-runtime/types.js';
+import { readPackageAgentAdapterDeclaration } from '../../../read-package-capabilities.js';
+import { handlesVerifiedNativeControl } from '../verified-agent-archive.js';
 
 /** Inspect the Worker ABI before suspending the installed Agent. */
 export async function preflightAgentAdapterActivation(

@@ -6,12 +6,12 @@ import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../../../src/config/codex-cli.js';
 import { codexCliConfig, codexConfigRecord } from '../../../src/config/codex-launch-config.js';
+import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import {
   planCodexV2LiveProcess,
   readCodexV2LiveScope,
 } from '../../../src/config/native-accounts/codex-restricted-app-server-profile.js';
-import { projectNativeLaunch } from '../../../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
-import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
+import { projectNativeLaunch } from '../../../src/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 

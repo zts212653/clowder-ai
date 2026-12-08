@@ -8,7 +8,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import {
   createUnixProviderHostScope,
   probeCliVersion,
-} from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+} from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import { sourceSemver } from '../dist/domains/plugin/manager/local-directory-semver.js';
 import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { resolveWindowsSpawnPlan } from '../dist/utils/cli-spawn-win.js';

@@ -6,30 +6,33 @@ import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
-import { createModuleLogger } from '../../../../infrastructure/logger.js';
-import { observeCliExecutionProcess } from '../../../../utils/CliExecutionObservation.js';
-import { readCliExecutionStopEvidence } from '../../../../utils/cli-execution-stop-evidence.js';
+import {
+  areWin32DirectoriesAclPrivate,
+  hardenWin32PrivateDirectoryAcl,
+} from '../../../../../config/win32-fs-security.js';
+import { createModuleLogger } from '../../../../../infrastructure/logger.js';
+import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
+import { readCliExecutionStopEvidence } from '../../../../../utils/cli-execution-stop-evidence.js';
 import {
   CLI_EXECUTION_OWNER_BINDING_ENV,
   type CliExecutionOwnerRef,
   resolveCatCafeDataRoot,
-} from '../../../../utils/cli-process-ownership.js';
-import { buildChildEnv } from '../../../../utils/cli-spawn.js';
-import { buildUnixSupervisedSpawnPlan } from '../../../../utils/cli-supervised-process.js';
+} from '../../../../../utils/cli-process-ownership.js';
+import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
+import { buildUnixSupervisedSpawnPlan } from '../../../../../utils/cli-supervised-process.js';
 import {
   type LivenessWarningEvent,
   type ProbeConfig,
   ProcessLivenessProbe,
-} from '../../../../utils/ProcessLivenessProbe.js';
-import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
-import { createStderrTail } from '../../../../utils/stderr-tail.js';
+} from '../../../../../utils/ProcessLivenessProbe.js';
+import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
+import { createStderrTail } from '../../../../../utils/stderr-tail.js';
 import type {
   WindowsProviderHost,
   WindowsProviderHostScope,
   WindowsProviderLaunch,
-} from '../../../../utils/windows-provider-host.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+} from '../../../../../utils/windows-provider-host.js';
+import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 
 const execFileAsync = promisify(execFile);
 const STDERR_TAP_MAX_CHARS = 32 * 1024;

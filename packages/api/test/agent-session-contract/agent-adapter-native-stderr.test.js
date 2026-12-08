@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createAgentAdapterNativeProcess } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-native-process.js';
 import { createAgentAdapterSessionProvider } from '../../dist/domains/plugin/declared/agent-adapter-session-provider.js';
 
 test('surfaces sanitized native stderr detail when plugin fails without emitting an error event', async () => {

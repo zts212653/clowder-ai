@@ -11,7 +11,7 @@ import type { ResolveAgentAdapterV2Transport } from './agent-adapter-access.js';
 import { createAgentContinuationRecorder } from './agent-continuation-recorder.js';
 import { createAgentGeneratedImagePort } from './agent-generated-image-port.js';
 import type { createAgentInteractionPort } from './agent-interaction-port.js';
-import { refuseAgentLaunch as rejected } from './agent-launch-gatekeeper.js';
+import { refuseAgentLaunch as rejected } from './launch/agent-launch-gatekeeper.js';
 
 type Continuation = Parameters<typeof createAgentContinuationRecorder>[0];
 

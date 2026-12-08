@@ -38,7 +38,9 @@ if (!INSTALL_ROOT) {
   const installRoot = realpathSync(INSTALL_ROOT);
   const apiDist = join(installRoot, 'packages', 'api', 'dist');
   const { readAgentAssetPaths } = await import(
-    pathToFileURL(join(apiDist, 'domains', 'plugin', 'declared', 'agent-adapter', 'agent-launch-gatekeeper.js')).href
+    pathToFileURL(
+      join(apiDist, 'domains', 'plugin', 'declared', 'agent-adapter', 'launch', 'agent-launch-gatekeeper.js'),
+    ).href
   );
   const installedHook = async (root = installRoot) =>
     (await readAgentAssetPaths([{ id: 'script', path: CARRIER_RELATIVE }], realpathSync(root))).script;

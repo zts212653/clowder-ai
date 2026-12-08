@@ -21,15 +21,17 @@ import { InMemoryContextEpochStore } from '../../../dist/domains/cats/services/s
 import { DeliveryCursorStore } from '../../../dist/domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { SessionChainStore } from '../../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
-import { createAgentAdapterNativeProcess } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-native-process.js';
 import { setupAgentAdapterV1Archive } from '../../helpers/agent-adapter-v1-archive.js';
 import { canonicalTestMessageInput } from '../../helpers/message-from-fixtures.js';
 
 async function readFixtureFingerprints(home) {
-  return JSON.parse(await readFile(join(home, 'cat-cafe-l0-session-fingerprints.json'), 'utf8').catch((error) => {
-    if (error.code === 'ENOENT') return '{"sessions":{}}';
-    throw error;
-  })).sessions;
+  return JSON.parse(
+    await readFile(join(home, 'cat-cafe-l0-session-fingerprints.json'), 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return '{"sessions":{}}';
+      throw error;
+    }),
+  ).sessions;
 }
 
 const archive = process.env.CLOWDER_KIMI_APPROVED_LOCAL_ARCHIVE;
@@ -113,8 +115,15 @@ testRecoveryCases(
             return {
               async recordSessionFingerprint(input) {
                 const sessions = await readFixtureFingerprints(home);
-                sessions[catId + ':' + input.nativeSessionId] = { fingerprint: input.fingerprint, catId, updatedAt: Date.now() };
-                await writeFile(join(home, 'cat-cafe-l0-session-fingerprints.json'), JSON.stringify({ version: 1, sessions }));
+                sessions[catId + ':' + input.nativeSessionId] = {
+                  fingerprint: input.fingerprint,
+                  catId,
+                  updatedAt: Date.now(),
+                };
+                await writeFile(
+                  join(home, 'cat-cafe-l0-session-fingerprints.json'),
+                  JSON.stringify({ version: 1, sessions }),
+                );
               },
               run: createAgentAdapterNativeProcess(async ({ args }) => {
                 const scope = request.hostSession;

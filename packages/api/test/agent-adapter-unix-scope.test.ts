@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createUnixProviderHostScope } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../src/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import { persistCliExecutionStopEvidence } from '../src/utils/cli-execution-stop-evidence.js';
 import { CLI_EXECUTION_OWNER_BINDING_ENV, createCliExecutionOwnerService } from '../src/utils/cli-process-ownership.js';
 

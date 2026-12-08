@@ -1,4 +1,5 @@
 import { catRegistry, type SessionRecord, type TurnExecutionRecord } from '@cat-cafe/shared';
+import { extractUserEnvTemplates, resolveEnvMap } from '../../../config/account-environment-templates.js';
 import { getCatModel } from '../../../config/cat-models.js';
 import { captureCodexLaunchPolicy } from '../../../config/codex-cli.js';
 import {
@@ -11,14 +12,13 @@ import {
   freezeExecutionAccountBinding,
 } from '../../cats/services/agents/invocation/execution-account-binding.js';
 import { freezeExecutionWorkspace } from '../../cats/services/agents/invocation/execution-workspace.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../../../config/account-environment-templates.js';
 import { watcherPanelSessionChainKey, watcherSessionChainKey } from '../../cats/services/session/session-scope.js';
 import type { ISessionChainStore } from '../../cats/services/stores/ports/SessionChainStore.js';
 import { awaitStoreRead } from '../../cats/services/stores/ports/StoreReadOptions.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions, AuditContext } from '../../cats/services/types.js';
-import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherSourceExecution, watcherSourceParent } from './watcher-source-result.js';
 import { watcherToolSurface } from './watcher-surface.js';

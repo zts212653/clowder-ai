@@ -10,8 +10,8 @@ import {
   createUnixProviderHostScope,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
-} from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
-import { inspectAgentExistingProfile } from '../../dist/domains/plugin/declared/agent-adapter/agent-existing-profile-acl.js';
+} from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
+import { inspectAgentExistingProfile } from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-existing-profile-acl.js';
 import { findDshAdapterDesktop } from '../../dist/utils/dsh-desktop-launch.js';
 import { makePrivateAgentTestDirectory } from '../helpers/private-agent-test-directory.js';
 

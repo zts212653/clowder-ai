@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   launchPlatformAgentAdapterProcess,
   probeCliVersion,
-} from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+} from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 

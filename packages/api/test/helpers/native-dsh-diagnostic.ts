@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
-import { openDeclaredAgentConnection } from '../../src/domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import { openDeclaredAgentConnection } from '../../src/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { createDshConnectionDiagnostic } from '../../src/routes/agent-adapters/dsh-connection-diagnostic.js';
 
 /** The opt-in installed CLI checks need the paired built signed helper as well. */

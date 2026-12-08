@@ -8,13 +8,13 @@ import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-r
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentFilePorts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-file-resources.js';
 import { createAgentGeneratedImagePort } from '../../../dist/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
-import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { agentNativeEffectScripts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
+import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { agentNativeEffectScripts } from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-native-effect-scripts.js';
 import {
   createAgentOpeningProcess,
   openDeclaredAgentConnection,
-} from '../../../dist/domains/plugin/declared/agent-adapter/agent-opening-process.js';
-import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/declared-discovery-process.js';
+} from '../../../dist/domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
+import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/agent-adapter/launch/declared-discovery-process.js';
 import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
 import { withScopedCodexControlProcess } from '../../../dist/routes/local-session-readers.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';

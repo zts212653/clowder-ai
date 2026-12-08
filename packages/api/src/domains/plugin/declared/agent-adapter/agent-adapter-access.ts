@@ -38,24 +38,24 @@ import {
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
 import { createAgentFilePorts } from './agent-file-resources.js';
 import {
-  admitsAgentLaunchPlans,
-  createAgentLaunchInspection,
-  requiresBoundNativeProfile,
-} from './agent-launch-gatekeeper.js';
-import { createAgentLaunchTransport } from './agent-launch-transport.js';
-import { openDeclaredAgentConnection } from './agent-opening-process.js';
-import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
-import { captureDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
-import {
   boundCatalogProbe,
   createDeclaredCatalogReader,
   createDeclaredConfigCatalogReader,
 } from './declared-catalog-reader.js';
-import { declaredDiscoveryProcess } from './declared-discovery-process.js';
 import { captureDeclaredHistoryFile } from './declared-history-snapshot.js';
 import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { createDeclaredNativeControls } from './declared-native-controls.js';
-import { freezeAcpInvocationOptions } from './frozen-acp-invocation-options.js';
+import {
+  admitsAgentLaunchPlans,
+  createAgentLaunchInspection,
+  requiresBoundNativeProfile,
+} from './launch/agent-launch-gatekeeper.js';
+import { createAgentLaunchTransport } from './launch/agent-launch-transport.js';
+import { openDeclaredAgentConnection } from './launch/agent-opening-process.js';
+import { createScopedAcpGrant } from './launch/agent-scoped-acp-runtime.js';
+import { captureDeclaredWorkspaceMcp } from './launch/agent-workspace-config-lease.js';
+import { declaredDiscoveryProcess } from './launch/declared-discovery-process.js';
+import { freezeAcpInvocationOptions } from './launch/frozen-acp-invocation-options.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 

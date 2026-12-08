@@ -30,8 +30,8 @@ import type { AgentServiceOptions } from '../src/domains/cats/services/types.js'
 import {
   createAgentLaunchHome,
   openAgentNativeProfile,
-} from '../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
-import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
+} from '../src/domains/plugin/declared/agent-adapter/launch/agent-launch-gatekeeper.js';
+import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js';
 import { bindCodexAccountConfiguration, validateCodexAccountConfiguration } from './helpers/codex-control-account.js';
 import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';

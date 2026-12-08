@@ -8,7 +8,7 @@ import { resolveBinaryRoot } from '../../dist/config/capabilities/capability-orc
 import {
   captureDeclaredWorkspaceMcp,
   stageDeclaredWorkspaceMcp,
-} from '../../dist/domains/plugin/declared/agent-adapter/agent-workspace-config-lease.js';
+} from '../../dist/domains/plugin/declared/agent-adapter/launch/agent-workspace-config-lease.js';
 
 const declaration = {
   defaultDirectory: '.kimi-code',

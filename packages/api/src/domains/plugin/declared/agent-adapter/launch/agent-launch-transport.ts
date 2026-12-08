@@ -13,44 +13,47 @@ import type {
   AgentAdapterOperation,
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
-import { resolveByAccountRef } from '../../../../config/account-resolver.js';
-import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../config/acp-bootstrap/acp-bootstrap-context.js';
+import { resolveByAccountRef } from '../../../../../config/account-resolver.js';
+import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
-} from '../../../../config/capabilities/agent-mcp/acp-mcp-materialization.js';
-import { writeSessionCredentialFile } from '../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
+} from '../../../../../config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { resolveInvokeCapabilityRoot } from '../../../../../config/capabilities/invoke-capability-root.js';
+import { writeSessionCredentialFile } from '../../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
-} from '../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
-import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
-import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
-import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
-import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
-import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
-import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
-import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
-import { findGitBashPath, resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
-import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
-import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
-import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
-import { windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
-import { captureExecutionEnvironment } from '../../../cats/services/agents/invocation/execution-environment.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
+} from '../../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
+import { pluginMcpEnvironment } from '../../../../../config/capabilities/plugin-mcp-environment.js';
+import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
+import { getRegisteredAcpConfig } from '../../../../../config/cat-config-loader.js';
+import { readEffectiveMountRules } from '../../../../../config/mount/mount-rules-store.js';
+import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import { resolveDefaultMcpServerPath } from '../../../../../mcp/mcp-server-path.js';
+import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
+import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
+import { findGitBashPath, resolveWindowsSpawnPlan } from '../../../../../utils/cli-spawn-win.js';
+import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
+import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../../utils/project-path.js';
+import { buildSkillMountTargets } from '../../../../../utils/skill-mount.js';
+import { windowsWorkingDirectory } from '../../../../../utils/windows-provider-host.js';
+import { captureExecutionEnvironment } from '../../../../cats/services/agents/invocation/execution-environment.js';
+import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import {
   readVerifiedMessageImages,
   writeVerifiedMessageImages,
-} from '../../../cats/services/agents/verified-message-image-input.js';
-import type { PluginInstanceRecord } from '../../host-inventory/types.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
-import { admitNativeHistoryFiles } from './admit-native-history-files.js';
+} from '../../../../cats/services/agents/verified-message-image-input.js';
+import type { PluginInstanceRecord } from '../../../host-inventory/types.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
+import { admitNativeHistoryFiles } from '../admit-native-history-files.js';
+import { startAgentApprovalBridge } from '../agent-approval-bridge.js';
+import { createAgentFilePorts, ensureAgentProfileDirectory } from '../agent-file-resources.js';
+import { readAgentOriginalPreferences } from '../agent-original-preferences.js';
+import { captureAgentSessionFileAppend } from '../agent-session-file-append.js';
+import { acquireNativeProcessLease } from '../native-profile-lease/acquire.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
-import { startAgentApprovalBridge } from './agent-approval-bridge.js';
 import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
-import { createAgentFilePorts, ensureAgentProfileDirectory } from './agent-file-resources.js';
 import {
   createAgentLaunchHome,
   createAgentLaunchProcess,
@@ -60,10 +63,7 @@ import {
   readAgentAssetPaths,
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
-import { readAgentOriginalPreferences } from './agent-original-preferences.js';
-import { captureAgentSessionFileAppend } from './agent-session-file-append.js';
 import { captureDeclaredWorkspaceMcp, stageDeclaredWorkspaceMcp } from './agent-workspace-config-lease.js';
-import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 
 type Invoke = (
   action: AgentAdapterOperation,

@@ -6,32 +6,32 @@ import { StringDecoder } from 'node:string_decoder';
 import { isDeepStrictEqual } from 'node:util';
 import { escapeRegExp } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { resolveAccountStoreTopology } from '../../../../config/account-store-topology.js';
-import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
-import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
-import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
-import { startCliSessionSpan } from '../../../../utils/cli-session-span.js';
-import { buildChildEnv } from '../../../../utils/cli-spawn.js';
-import { parseShimFile } from '../../../../utils/cli-spawn-win.js';
-import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
-import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
-import type { WindowsJobOwnerRecord } from '../../../../utils/windows-job-owner.js';
+import { resolveAccountStoreTopology } from '../../../../../config/account-store-topology.js';
+import { createWin32PrivateDirectory } from '../../../../../config/win32-fs-security.js';
+import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
+import { resolveCliPathEntry } from '../../../../../utils/cli-resolve.js';
+import { startCliSessionSpan } from '../../../../../utils/cli-session-span.js';
+import { buildChildEnv } from '../../../../../utils/cli-spawn.js';
+import { parseShimFile } from '../../../../../utils/cli-spawn-win.js';
+import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../../utils/project-path.js';
+import { sanitizeCliStderr } from '../../../../../utils/sanitize-cli-stderr.js';
+import type { WindowsJobOwnerRecord } from '../../../../../utils/windows-job-owner.js';
 import {
   prepareWindowsProviderHost,
   windowsProviderHostScopeFor,
   windowsWorkingDirectory,
-} from '../../../../utils/windows-provider-host.js';
-import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
-import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
-import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+} from '../../../../../utils/windows-provider-host.js';
+import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
+import { BUNDLED_AGENT_DEFINITIONS } from '../../../bundled-plugin-definitions.js';
+import type { PluginRuntimeAdmission } from '../../../carrier/runtime-carrier.js';
+import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
+import { ensureAgentProfileDirectory } from '../agent-file-resources.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from './agent-adapter-platform-process.js';
-import { ensureAgentProfileDirectory } from './agent-file-resources.js';
 
 type Source = Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest' | 'lifecycleState'>;
 type PackageRecord = Pick<

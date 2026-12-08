@@ -11,11 +11,11 @@ import {
 import { parse } from 'smol-toml';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
-import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
+import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
-import { createUnixProviderHost } from './agent-adapter-platform-process.js';
 import { readAgentResourceFile } from './agent-file-resources.js';
+import { createUnixProviderHost } from './launch/agent-adapter-platform-process.js';
 
 const CAPTURE_TIMEOUT_MS = 20_000;
 const MAX_STDOUT_BYTES = 4_000_000;

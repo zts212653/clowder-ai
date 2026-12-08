@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { loadCodexEffectGuard } from '../../helpers/declared-codex-exec.js';
 
-const launchProjection = import('../../../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js');
+const launchProjection = import(
+  '../../../dist/domains/plugin/declared/agent-adapter/launch/project-agent-native-launch.js'
+);
 
 describe('F306 AC-C7 Codex native guard launch contract', () => {
   test('builds an exact-trusted hook configuration', async (t) => {
