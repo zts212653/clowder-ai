@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rmdir, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, mkdtempDisposable, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+
+function captureHostLogs(args, logDir) {
+  return execFileSync(process.execPath, ['--import', import.meta.resolve('tsx'), ...args], {
+    env: { ...process.env, NODE_ENV: 'test', LOG_LEVEL: 'warn', LOG_CLI_STDERR: '1', LOG_DIR: logDir },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+}
 
 test('isolated text failures log only the lifecycle phase and a fixed reason', async (t) => {
   const logDir = await mkdtemp(join(tmpdir(), 'isolated-text-diagnostics-'));
@@ -42,15 +50,7 @@ test('isolated text failures log only the lifecycle phase and a fixed reason', a
     AbortSignal.timeout = () => AbortSignal.abort(error);
     assert.deepEqual(await host.run(request), unavailable);
   `;
-  const stdout = execFileSync(
-    process.execPath,
-    ['--import', import.meta.resolve('tsx'), '--input-type=module', '--eval', fixture],
-    {
-      env: { ...process.env, NODE_ENV: 'test', LOG_LEVEL: 'warn', LOG_DIR: logDir },
-      encoding: 'utf8',
-      windowsHide: true,
-    },
-  );
+  const stdout = captureHostLogs(['--input-type=module', '--eval', fixture], logDir);
   assert.doesNotMatch(stdout, /fixture-private-|discarded result/);
   const events = stdout
     .trim()
@@ -69,4 +69,80 @@ test('isolated text failures log only the lifecycle phase and a fixed reason', a
     { phase: 'admission', reason: 'cancelled' },
     { phase: 'admission', reason: 'deadline' },
   ]);
+});
+
+test('a real isolated child forwards only its first allowed stderr diagnostic and keeps no stderr tail', async () => {
+  await using root = await mkdtempDisposable(join(tmpdir(), 'isolated-text-child-diagnostics-'));
+  const packageDir = join(root.path, 'package');
+  const logDir = join(root.path, 'logs');
+  await mkdir(packageDir);
+  await writeFile(
+    join(packageDir, 'adapter.mjs'),
+    `
+      export default { create() { return { start() { return { actions: {
+        async 'fixture.runIsolatedText'({ text }) {
+          const newline = String.fromCharCode(10);
+          for (const line of [
+            'fixture-private-stderr',
+            'isolated-text-diagnostic unapproved_reason',
+            'isolated-text-diagnostic http_error 099',
+            'isolated-text-diagnostic http_error 600',
+            'isolated-text-diagnostic http_error 403 fixture-private-suffix',
+            'isolated-text-diagnostic timeout ',
+            'extra isolated-text-diagnostic invalid_input',
+            'isolated-text-diagnostic ' + text,
+            'isolated-text-diagnostic request_failed',
+          ]) process.stderr.write(line + newline);
+          process.exitCode = 17;
+          return { status: 'unavailable' };
+        },
+      } }; } }; } };
+    `,
+  );
+  const launcherUrl = new URL(
+    '../../../src/domains/plugin/declared/agent-adapter/agent-adapter-isolated-text.ts',
+    import.meta.url,
+  );
+  const fixture = `
+    import assert from 'node:assert/strict';
+    import { createIsolatedAgentAdapterLauncher } from ${JSON.stringify(launcherUrl.href)};
+    const manifest = { runtime: { entrypoint: './adapter.mjs' } };
+    const launcher = createIsolatedAgentAdapterLauncher({
+      dataDir: ${JSON.stringify(root.path)},
+      packages: {
+        async resolveInstalledPackage() {
+          return { rootDir: ${JSON.stringify(packageDir)}, manifest, async verifyIntegrity() {}, async release() {} };
+        },
+      },
+    });
+    for (const text of ['http_error 403', 'invalid_response']) {
+      const result = await launcher(
+        { pluginId: 'fixture.diagnostics', packageDigest: 'fixture-digest', manifest },
+        'fixture.runIsolatedText', text, AbortSignal.timeout(30_000), async () => {},
+      );
+      assert.equal(result, undefined);
+    }
+  `;
+  const fixturePath = join(root.path, 'host.mjs');
+  await writeFile(fixturePath, fixture);
+  const stdout = captureHostLogs([fixturePath], logDir);
+  const entries = stdout
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const exits = entries.filter((entry) => entry.msg === 'CLI abnormal exit');
+  assert.deepEqual(
+    exits.map((entry) => entry.exitCode),
+    [17, 17],
+  );
+  const diagnostics = entries
+    .filter((entry) => entry.module === 'plugin-isolated-text')
+    .map(({ level, time, pid, hostname, module, msg, ...fields }) => {
+      assert.equal(msg, 'Isolated text adapter diagnostic');
+      return fields;
+    });
+  assert.deepEqual(diagnostics, [{ type: 'http_error', httpStatus: 403 }, { type: 'invalid_response' }]);
+  assert.ok(exits.every((entry) => entry.stderrEmpty === true));
+  assert.doesNotMatch(stdout, /fixture-private-|unapproved_reason|isolated-text-diagnostic /);
 });

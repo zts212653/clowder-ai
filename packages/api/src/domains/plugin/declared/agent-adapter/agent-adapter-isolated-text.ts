@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { createModuleLogger } from '../../../../infrastructure/logger.js';
 import { isCliError, isCliTimeout, spawnCli } from '../../../../utils/cli-spawn.js';
 import { clearWindowsJobOwner } from '../../../../utils/windows-job-owner.js';
 import {
@@ -14,6 +15,9 @@ import { verifyPackageEntrypoint } from '../../external-runtime/package-entrypoi
 import type { VerifiedPluginPackageLocator } from '../../external-runtime/types.js';
 import type { resolveIsolatedTextAccount } from './isolated-text-account.js';
 
+const log = createModuleLogger('plugin-isolated-text');
+const stderrDiagnostic =
+  /^isolated-text-diagnostic (?:(invalid_input|invalid_response|cancelled|timeout|request_failed)|http_error ([1-5][0-9]{2}))$/;
 const output = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('completed'), text: z.string().min(1).max(16_384) }),
   z.strictObject({ status: z.literal('unavailable') }),
@@ -90,6 +94,7 @@ export function createIsolatedAgentAdapterLauncher(deps: {
         ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
       };
       let textResult: string | undefined;
+      let reportedDiagnostic = false;
       for await (const event of spawnCli(
         {
           command: process.execPath,
@@ -107,6 +112,18 @@ export function createIsolatedAgentAdapterLauncher(deps: {
           bindExecutionOwner: false,
           inheritParentEnv: false,
           stdinInput: JSON.stringify({ entrypoint, manifest: packageRecord.manifest, action, text, account }),
+          retainStderrLine: () => false,
+          onStderrLine(line) {
+            if (reportedDiagnostic) return;
+            const match = stderrDiagnostic.exec(line);
+            if (!match) return;
+            reportedDiagnostic = true;
+            const [, type, status] = match;
+            log.warn(
+              status === undefined ? { type } : { type: 'http_error', httpStatus: Number(status) },
+              'Isolated text adapter diagnostic',
+            );
+          },
         },
         {
           spawnFn: (command, args, options) =>
