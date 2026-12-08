@@ -330,8 +330,13 @@ function bindSetup() {
     if (CS.pop?.mode === 'workspace-root') {
       const path = CS.ppPick || CS.ppRoot;
       if (!path) return false;
-      const basename = path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || 'folder';
-      const name = (basename.replace(/[^a-zA-Z0-9_-]+/g, '').slice(0, 40) || 'folder') + '-' + PLATFORM.uuid().slice(0, 8);
+      const basename =
+        path
+          .replace(/[\\/]+$/, '')
+          .split(/[\\/]/)
+          .at(-1) || 'folder';
+      const name =
+        (basename.replace(/[^a-zA-Z0-9_-]+/g, '').slice(0, 40) || 'folder') + '-' + PLATFORM.uuid().slice(0, 8);
       if ((await chatAction('workspaceRootAdd', { path: path, name: name })) === false) return false;
     } else {
       await chatPort.action('newProject', { id: CS.ppPick });

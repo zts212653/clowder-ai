@@ -398,7 +398,9 @@ function reviewsModels() {
       load: globalScope
         ? !values.length && source.error
           ? 'error'
-          : !values.length && !findBusy && (source.loading || source.loadingMore) ? 'loading' : ''
+          : !values.length && !findBusy && (source.loading || source.loadingMore)
+            ? 'loading'
+            : ''
         : source.loading
           ? 'loading'
           : source.error

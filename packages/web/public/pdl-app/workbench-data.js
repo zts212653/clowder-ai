@@ -258,14 +258,19 @@ function workbenchModels() {
       const { workspace, fileSearch } = source;
       const wt = workspace.worktrees.find((w) => w.id === workspace.worktreeId);
       const projectRoots = (workspace.projectRoots ?? workspace.worktrees).map(function (root) {
-        const name = root.root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || root.root;
+        const name =
+          root.root
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .at(-1) || root.root;
         return {
           id: root.id,
           root: root.root,
           name: name,
-          label: root.sourceKind === 'worktree' && root.branch && root.branch !== 'exported'
-            ? name + ' · ' + root.branch
-            : name,
+          label:
+            root.sourceKind === 'worktree' && root.branch && root.branch !== 'exported'
+              ? name + ' · ' + root.branch
+              : name,
           current: root.id === workspace.worktreeId,
           selectionRoot: root.sourceKind === 'project' ? root.root : '',
           removable: root.sourceKind === 'linked' && root.removable,
@@ -274,11 +279,18 @@ function workbenchModels() {
       return {
         load: workspace.error || fileSearch.error ? 'error' : workspace.loading || fileSearch.loading ? 'loading' : '',
         rootsError: workspace.rootsError,
-        rootLabel: wt ? wt.root.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || wt.root : tc('wsGit.worktrees'),
+        rootLabel: wt
+          ? wt.root
+              .replace(/[\\/]+$/, '')
+              .split(/[\\/]/)
+              .at(-1) || wt.root
+          : tc('wsGit.worktrees'),
         wt: wt ? { root: wt.root, branch: wt.branch, head: wt.head, worktrees: workspace.worktrees } : null,
         rootTip: wt?.root || tc('wsGit.worktrees'),
         projectRoots: projectRoots,
-        removableRoots: projectRoots.filter(function (root) { return root.removable; }),
+        removableRoots: projectRoots.filter(function (root) {
+          return root.removable;
+        }),
         q: ui.q,
         searching: !!ui.q,
         tree: fileTree(workspace.tree),
