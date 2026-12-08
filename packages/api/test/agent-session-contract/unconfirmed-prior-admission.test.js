@@ -85,11 +85,23 @@ for (const change of ['other-user', 'other-thread', 'other-cat', 'not-started', 
   });
 }
 
-test('the retired prior-owner lookup is not a new admission dependency', async (t) => {
+test('a prior-owner lookup failure fences Windows admission without changing the earlier execution', async (t) => {
   const f = await fixture(t, 'unreadable');
-  await collect(routeSerial(f.deps, [f.catId], 'ordinary work', 'owner', 'thread', { thinkingMode: 'play' }));
-  assert.equal(f.calls(), 1);
-  assert.equal(f.priorReads(), 0);
-  assert.equal((await f.store.get('journey-1')).status, 'succeeded');
-  assert.equal((await f.store.get('prior-native-owner')).providerTeardownAt, undefined);
+  const messages = collect(
+    routeSerial(f.deps, [f.catId], 'ordinary work', 'owner', 'thread', { thinkingMode: 'play' }),
+  );
+  if (process.platform === 'win32') {
+    await assert.rejects(messages, /prior execution read unavailable/);
+    assert.equal(f.calls(), 0);
+    assert.equal(f.priorReads(), 1);
+    assert.equal(await f.store.get('journey-1'), null);
+  } else {
+    await messages;
+    assert.equal(f.calls(), 1);
+    assert.equal(f.priorReads(), 0);
+    assert.equal((await f.store.get('journey-1')).status, 'succeeded');
+  }
+  const prior = await f.store.get('prior-native-owner');
+  assert.equal(prior.status, 'running');
+  assert.equal(prior.providerTeardownAt, undefined);
 });
