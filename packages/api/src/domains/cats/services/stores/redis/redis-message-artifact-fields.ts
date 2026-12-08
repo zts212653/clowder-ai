@@ -41,7 +41,7 @@ function skimLargeArtifactExtra(raw: string): string | undefined {
   let i = 0;
   const space = /[\t\n\r ]*/y;
   const special = /["\\\x00-\x1f]/g;
-  const escape = /(?:["\\/bfnrt]|u[\da-fA-F]{4})/y;
+  const jsonEscape = /(?:["\\/bfnrt]|u[\da-fA-F]{4})/y;
   const scalar = /(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
   const consume = (pattern: RegExp) => {
     pattern.lastIndex = i;
@@ -59,7 +59,7 @@ function skimLargeArtifactExtra(raw: string): string | undefined {
       }
       if (next?.[0] !== '\\') throw new Error('Invalid extra JSON');
       i = special.lastIndex;
-      consume(escape);
+      consume(jsonEscape);
       special.lastIndex = i;
     }
   };

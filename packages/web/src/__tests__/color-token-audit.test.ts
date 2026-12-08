@@ -7,7 +7,6 @@ const { globSync, readFileSync } = fs as typeof fs & {
   globSync(patterns: string[], options: { cwd: string; exclude: string[] }): string[];
 };
 
-
 const WEB_SRC = path.resolve(__dirname, '..');
 
 const REDUNDANT_PATTERNS = [

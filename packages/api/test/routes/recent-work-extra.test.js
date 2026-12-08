@@ -11,7 +11,7 @@ const projectedExtra = (raw) => {
 };
 
 test('work-only hashes keep rich publications and visibility fields while skipping massive telemetry', () => {
-  const rich = { v: 1, blocks: [{ kind: 'file', name: '[]\" report.md' }] };
+  const rich = { v: 1, blocks: [{ kind: 'file', name: '[]" report.md' }] };
   const scheduler = { hiddenTrigger: true };
   const systemKind = 'content_modification_receipt';
   const telemetry = { rich: 'untrusted nested key', text: 'large trace payload. '.repeat(250_000) };

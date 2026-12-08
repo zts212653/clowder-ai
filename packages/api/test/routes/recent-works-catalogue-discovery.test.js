@@ -4,8 +4,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { ContentPublicationIndex } from '../../dist/domains/content-owner/state/publication-index.js';
 import { withWorkCatalogueRead } from '../../dist/domains/collaborative-content/works/catalogue-read.js';
+import { ContentPublicationIndex } from '../../dist/domains/content-owner/state/publication-index.js';
 
 test('request discovers empty threads without opening their on-disk buckets', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'publication-index-'));

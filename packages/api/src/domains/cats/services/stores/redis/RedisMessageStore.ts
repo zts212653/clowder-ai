@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { recoveryRedis } from '../../../../../infrastructure/recovery/recovery-redis.js';
+import type { RecentWorkHistoryBatch } from '../../agents/routing/recent-global-work-reader.js';
 import {
   type CompanionDeliveryAcceptance,
   companionDeliveryMatches,
   readCompanionDraftSubmissions,
   readStoredCompanionDelivery,
 } from '../companion-submission-state.js';
-import type { RecentWorkHistoryBatch } from '../../agents/routing/recent-global-work-reader.js';
 import { type MessageEvidenceProjection, projectMessageEvidence } from '../message-evidence-projection.js';
 import type { UserMentionHandlingRef } from '../ports/MessageStore.js';
 import { messageIdempotencyScope } from '../ports/MessageStore.js';
