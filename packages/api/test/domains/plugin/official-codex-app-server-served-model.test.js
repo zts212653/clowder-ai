@@ -10,7 +10,10 @@ import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../../../dist/config/codex-cli.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../dist/config/native-accounts/codex-ordinary-native-profile.js';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../../../dist/utils/windows-provider-host.js';
+import {
+  bindWindowsProviderHostScope,
+  createWindowsProviderHostScope,
+} from '../../../dist/utils/windows-provider-host.js';
 import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
 
 const transportUrl = new URL(

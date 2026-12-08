@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { BUNDLED_PACKAGE_ARCHIVES } from '../../../dist/domains/plugin/bundled-package-index.js';
+import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 const controlModule = import(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
+  '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
 );
 
 test('the verified Codex archive runs goal and compact with only their current control grant', async (t) => {

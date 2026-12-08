@@ -118,19 +118,23 @@ async function runAppServerProbe(command: string): Promise<{ hookStatuses: strin
       }
     },
     run: async (client) => {
-      const started = asRecord(await client.request('thread/start', {
-        cwd: fixtureRoot,
-        sandbox: 'danger-full-access',
-        approvalPolicy: 'never',
-        developerInstructions: 'Execute exactly the requested single shell command. Never retry or use another tool.',
-      }));
+      const started = asRecord(
+        await client.request('thread/start', {
+          cwd: fixtureRoot,
+          sandbox: 'danger-full-access',
+          approvalPolicy: 'never',
+          developerInstructions: 'Execute exactly the requested single shell command. Never retry or use another tool.',
+        }),
+      );
       const id = asRecord(started?.thread)?.id;
       if (typeof id !== 'string' || !id) throw new Error('F306 App Server thread was not acknowledged');
       threadId = id;
-      const accepted = asRecord(await client.request('turn/start', {
-        threadId,
-        input: [{ type: 'text', text: exactShellPrompt(command), text_elements: [] }],
-      }));
+      const accepted = asRecord(
+        await client.request('turn/start', {
+          threadId,
+          input: [{ type: 'text', text: exactShellPrompt(command), text_elements: [] }],
+        }),
+      );
       const acceptedId = asRecord(accepted?.turn)?.id;
       if (typeof acceptedId !== 'string' || !acceptedId) throw new Error('F306 App Server turn was not acknowledged');
       turnId = acceptedId;
