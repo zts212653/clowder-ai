@@ -54,7 +54,7 @@ export const agentAdapterLaunchPlanSchema = z
               .optional(),
             nativeSettings: z.literal(true).optional(),
             fileAccount: z.literal(true).optional(),
-            mcpConfiguration: z.literal(true).optional(),
+            mcpConfiguration: z.union([z.literal(true), planId]).optional(),
             messageImages: z.literal(true).optional(),
             workspaceInstructions: packagePath.optional(),
             secretHookAsset: packagePath.refine((path) => /^secret-[a-z0-9-]+-plugin\.mjs$/.test(path)).optional(),

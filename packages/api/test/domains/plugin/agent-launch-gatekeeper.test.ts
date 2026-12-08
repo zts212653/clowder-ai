@@ -507,7 +507,15 @@ test(
         await assert.rejects(child.write(Buffer.from('unchecked')), /only its frozen input/);
         await assert.rejects(child.writeFrozenInput(), /prepared native input is not recorded/);
         assert.ok(ports?.recordPreparedInput);
-        await ports.recordPreparedInput({ nativeInstructions: 'exact native instructions' }, signal);
+        await ports.recordPreparedInput(
+          {
+            nativeInstructions: 'exact native instructions',
+            appendInstructions: 'route instructions',
+            declaredServerNames: [],
+            promptSuffix: '\n\nauthorized suffix',
+          },
+          signal,
+        );
         await assert.rejects(
           ports.recordPreparedInput({ nativeInstructions: 'another draft' }, signal),
           /outside its admitted recording action/,
@@ -566,8 +574,13 @@ test(
           catCafeMcpServerNames: [],
         },
       },
-      async recordPreparedWorkerTurn(instructions: string) {
+      async recordPreparedWorkerTurn(instructions: string, facts: unknown) {
         assert.equal(instructions, 'exact native instructions');
+        assert.deepEqual(facts, {
+          appendInstructions: 'route instructions',
+          declaredServerNames: [],
+          promptSuffix: '\n\nauthorized suffix',
+        });
       },
     } as const;
     await assert.rejects(

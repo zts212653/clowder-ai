@@ -14,7 +14,6 @@ import { grantKimiWorkspaceAcp } from './agent-adapter-kimi-acp-grant.js';
 import { grantAgentAdapterKimiPrint, grantKimiCatalog } from './agent-adapter-kimi-native-grant.js';
 import { grantKimiStandardAcp } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterOpenCodeAcp, grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
-import { grantAgentAdapterClaudePrint } from './claude/agent-adapter-claude-native-grant.js';
 import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
@@ -54,8 +53,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   }
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
     return grantAgentAdapterCodexExec(request);
-  if (grant.command === 'claude' && ['openSession', 'startTurn', 'release'].includes(request.action))
-    return grantAgentAdapterClaudePrint(request);
   if (grant.command === 'opencode' && ['openSession', 'startTurn', 'cancel', 'release'].includes(request.action))
     return grantAgentAdapterOpenCodeAcp(request);
   if (grant.command === 'kimi' && action === 'modelCatalog') return grantKimiCatalog(request.activationSignal);

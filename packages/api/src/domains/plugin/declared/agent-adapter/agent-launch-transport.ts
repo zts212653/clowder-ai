@@ -358,6 +358,7 @@ export function createAgentLaunchTransport({
                   credentialFile,
                   workingDirectory: workspace,
                   projectMcpRoot: context.profileProjectRoot,
+                  provider: typeof mcpConfiguration === 'string' ? mcpConfiguration : undefined,
                 });
               }
             }

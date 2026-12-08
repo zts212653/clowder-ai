@@ -9,6 +9,8 @@ import {
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
+import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
+import { captureProviderMcpConfig } from '../../../cats/services/agents/providers/provider-mcp-config.js';
 import {
   type HostSessionImplementation,
   type SessionImplementationRegistry,
@@ -414,6 +416,13 @@ export function createAgentAdapterV2Access(
             const scopedAcp = shipped && capabilities?.scopedMemberAcp ? createScopedAcpGrant(lifetime) : undefined;
             const carrier = catRegistry.tryGet(catId)?.config.carrier;
             const memberPlans = launchPlans?.filter((plan) => plan.carrier === undefined || plan.carrier === carrier);
+            const mcpPlan = memberPlans?.find(
+              ({ action, mode, executable }) =>
+                action === 'startTurn' &&
+                mode !== 'read_only' &&
+                executable.source === 'packageNode' &&
+                executable.nativeInput?.mcpConfiguration,
+            );
             const declaredTurn =
               shipped && memberPlans?.length && 'sessionLifetime' in entry && entry.sessionLifetime === 'turn';
             const managed =
@@ -489,6 +498,15 @@ export function createAgentAdapterV2Access(
               });
             };
             const legacyCarrier = plannedTransport ? undefined : nativeSession;
+            const preparedNativeModes = managed
+              ? (memberPlans?.flatMap(({ action, mode, executable }) =>
+                  action === 'startTurn' &&
+                  executable.source === 'packageNode' &&
+                  executable.nativeInput?.recordPreparedInput
+                    ? [mode ?? 'normal']
+                    : [],
+                ) ?? [])
+              : [];
             const leasedTurn = memberPlans?.some(
               ({ executable }) =>
                 executable.source === 'packageNode' && executable.nativeInput?.profileLease !== undefined,
@@ -557,15 +575,7 @@ export function createAgentAdapterV2Access(
                         ({ executable }) =>
                           executable.source === 'packageNode' && executable.nativeInput?.messageImages === true,
                       ) === true),
-                  recordsPreparedInput: (mode) =>
-                    managed !== undefined &&
-                    memberPlans?.some(
-                      ({ action, mode: planMode, executable }) =>
-                        action === 'startTurn' &&
-                        (planMode ?? 'normal') === mode &&
-                        executable.source === 'packageNode' &&
-                        executable.nativeInput?.recordPreparedInput === true,
-                    ) === true,
+                  recordsPreparedInput: (mode) => preparedNativeModes.includes(mode),
                   acceptsNativeGoals: shipped && entry.operations.includes('goal'),
                 },
                 lifetime,
@@ -616,6 +626,7 @@ export function createAgentAdapterV2Access(
                   : undefined;
               },
               ...(usesSessionInstructions === true ||
+              preparedNativeModes.length > 0 ||
               (managed &&
                 memberPlans?.some(
                   ({ executable }) =>
@@ -624,7 +635,21 @@ export function createAgentAdapterV2Access(
                 ? { usesSessionInstructions: true as const }
                 : {}),
               get captureInvocationOptions() {
-                return captureInvocationOptionsFor?.(catId);
+                const capture = captureInvocationOptionsFor?.(catId);
+                if (capture || mcpPlan?.executable.source !== 'packageNode') return capture;
+                const provider = mcpPlan.executable.nativeInput?.mcpConfiguration;
+                return async ({ mcpSupport, signal, toolExecutionPolicy, workingDirectory }) => {
+                  if (mcpSupport === false || toolExecutionPolicy?.mode === 'read_only') return {};
+                  signal?.throwIfAborted();
+                  return {
+                    frozenNativeMcpConfig: await captureProviderMcpConfig({
+                      callbackEnv: { CAT_CAFE_CAT_ID: catId },
+                      workingDirectory,
+                      mcpServerPath: process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath(),
+                      provider: typeof provider === 'string' ? provider : undefined,
+                    }),
+                  };
+                };
               },
             };
             const registeredProvider = Object.assign(provider, {

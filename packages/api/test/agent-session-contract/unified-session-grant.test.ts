@@ -18,7 +18,10 @@ import type { AgentAdapterRuntimeGrant } from '../../src/domains/plugin/declared
 import { grantAgentAdapterNativeRuntime } from '../../src/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
 import { createUnifiedSessionGrant } from '../../src/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 import { matchesOfficialNativeSession } from '../../src/domains/plugin/declared/agent-adapter-native/verified-native-session-behavior.js';
-import type { AgentAdapterSessionScope } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
+import {
+  type AgentAdapterSessionScope,
+  createAgentAdapterSessionProvider,
+} from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
 
 function fixture(catalogId: string, contributionId: string) {
   const definition = BUNDLED_AGENT_DEFINITIONS.find((item) => item.catalogId === catalogId);
@@ -219,17 +222,21 @@ test('a Kimi carrier change releases the old session before reclaiming history f
   }
 });
 
-test('official Claude Print pins its history restore policy and distinguishes strict identity drift', async () => {
-  const { admission, entry } = fixture('official.agent-claude-code', 'claude-code');
-  const bridge = createUnifiedSessionGrant({ admission, entry });
-  assert.ok(bridge);
+test('a declared stale-identity policy restores history only on ordinary resume', async () => {
   const lifetime = new AbortController();
-  const provider = bridge.createProvider('claude-fixture', lifetime.signal, async () => ({
-    ok: false,
-    code: 'resume_unavailable',
-    reason: 'Fixture identity changed',
-    identityStatus: 'stale',
-  }));
+  const provider = createAgentAdapterSessionProvider(
+    {
+      catId: 'claude-fixture',
+      invoke: async () => ({
+        ok: false,
+        code: 'resume_unavailable',
+        reason: 'Fixture identity changed',
+        identityStatus: 'stale',
+      }),
+    },
+    lifetime.signal,
+    { restoreHistoryOnIdentityChange: true },
+  );
   assert.equal(provider.restoresHistoryOnIdentityChange, true);
   const registry = new SessionImplementationRegistry();
   const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };

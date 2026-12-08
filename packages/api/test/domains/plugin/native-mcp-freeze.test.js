@@ -1,15 +1,15 @@
-import './helpers/setup-cat-registry.js';
+import '../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { resolveClaudeMcpConfig } from '../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
-import { grantAgentAdapterClaudePrint } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-grant.js';
-import { claudeNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
-import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
+import { prepareInvocationExecutionBinding } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
+import { resolveClaudeMcpConfig } from '../../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
+import { materializeProviderMcpConfig } from '../../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+import { claudeNativeMemberPreparation } from '../../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
+import { ensureFakeCliOnPath } from '../../helpers/fake-cli-path.js';
 
 ensureFakeCliOnPath('claude');
 
@@ -138,76 +138,23 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
       },
     };
     let launchedServers;
-    let recorded;
     if (scenario === 'official-sdk') {
       assert.ok(binding.providerOptions?.frozenNativeMcpConfig);
       const mcp = await resolveClaudeMcpConfig({ ...options, mcpServerPath });
       assert.ok(mcp);
       launchedServers = mcp.servers;
-    } else {
-      const activation = new AbortController();
-      t.after(() => activation.abort());
-      const credentialFile = join(root, 'invocation-fixture');
-      const scope = { sessionId: 'host-fixture', cwd: project, instructions: 'fixture L0', prompt: 'isolated task' };
-      const request = {
-        pluginId: 'official.agent-claude-code',
-        contributionId: 'claude-code',
-        packageDigest: 'fixture-digest',
-        pluginInstanceId: 'fixture-instance',
-        catId: id,
-        activationSignal: activation.signal,
-        hostSession: {
-          ...scope,
-          hostOptions: {
-            ...options,
-            executionAccountProjectRoot: host,
-            callbackEnv: { ...options.callbackEnv, CAT_CAFE_CREDENTIAL_FILE: credentialFile },
-            async beforeProviderLaunch(prepared) {
-              recorded = prepared;
-              throw new Error('fixture stops before launch');
-            },
-          },
+    } else if (scenario !== 'read-only') {
+      const { CAT_CAFE_CALLBACK_TOKEN: _token, ...callbackEnv } = options.callbackEnv;
+      ({ servers: launchedServers } = await materializeProviderMcpConfig(
+        binding.providerOptions.frozenNativeMcpConfig,
+        {
+          callbackEnv,
+          credentialFile: join(root, 'invocation-fixture'),
         },
-      };
-      const preparation = grantAgentAdapterClaudePrint({ ...request, action: 'openSession' });
-      const { agentFile } = await preparation.prepare(
-        { hostSessionId: scope.sessionId, instructions: scope.instructions },
-        activation.signal,
-      );
-      const grant = grantAgentAdapterClaudePrint({ ...request, action: 'startTurn' });
-      await assert.rejects(
-        grant.run(
-          {
-            hostSessionId: scope.sessionId,
-            stdin: scope.prompt,
-            args: [
-              '--print',
-              '--verbose',
-              '--output-format',
-              'stream-json',
-              '--system-prompt-file',
-              agentFile,
-              '--tools',
-              '',
-              '--strict-mcp-config',
-              '--setting-sources',
-              '',
-            ],
-          },
-          activation.signal,
-        ),
-        /fixture stops before launch/,
-      );
-      if (scenario !== 'read-only') {
-        launchedServers = JSON.parse(readFileSync(`${credentialFile}.mcp.json`, 'utf8')).mcpServers;
-        assert.deepEqual(recorded.tools.declaredServerNames, Object.keys(launchedServers).sort());
-      }
+      ));
     }
     if (scenario === 'read-only') {
       assert.equal(launchedServers, undefined);
-      assert.equal(recorded.runtime.toolExecutionPolicy, 'read_only');
-      assert.deepEqual(recorded.tools.declaredServerNames, []);
-      assert.throws(() => readFileSync(join(root, 'invocation-fixture.mcp.json')), { code: 'ENOENT' });
       assert.equal(
         binding.providerOptions?.frozenNativeMcpConfig,
         undefined,
@@ -218,7 +165,7 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
       assert.equal(launchedServers[serverName].env.FIXTURE_SCOPE, 'before');
       if (scenario === 'plugin-mcp') {
         assert.equal(launchedServers[serverName].env.CAT_CAFE_INVOCATION_ID, 'current-invocation');
-        assert.equal(launchedServers[serverName].env.CAT_CAFE_CALLBACK_TOKEN, 'current-fixture-token');
+        assert.equal(launchedServers[serverName].env.CAT_CAFE_CALLBACK_TOKEN, undefined);
       }
       assert.ok(Object.isFrozen(binding.providerOptions.frozenNativeMcpConfig.servers));
     }

@@ -214,8 +214,7 @@ jobs:
           pnpm --filter @cat-cafe/api exec node ./scripts/with-test-home.mjs
           --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1
           node --import ./test/helpers/setup-cat-registry.js --test --test-timeout=60000
-          test/native-claude-print-defaults.test.js
-          test/official-claude-print-image.test.js
+          test/domains/plugin/official-claude-print-image.test.js
       - name: Desktop isolation and installer profile contracts
         run: >-
           node --test

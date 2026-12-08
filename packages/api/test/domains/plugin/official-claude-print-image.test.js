@@ -1,4 +1,4 @@
-import './helpers/setup-cat-registry.js';
+import '../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
@@ -8,28 +8,18 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { catRegistry } from '@cat-cafe/shared';
 import sharp from 'sharp';
-import { areWin32DirectoriesAclPrivate } from '../dist/config/win32-fs-security.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
-import { RemoteValues } from '../dist/domains/plugin/execution-worker/remote-values.js';
-import { saveUploadedImages } from '../dist/routes/image-upload.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { areWin32DirectoriesAclPrivate } from '../../../dist/config/win32-fs-security.js';
+import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { RemoteValues } from '../../../dist/domains/plugin/execution-worker/remote-values.js';
+import { saveUploadedImages } from '../../../dist/routes/image-upload.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
+import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 async function createClaudeImageFixture(t, hold = false) {
   t.after(isolateAccountAuthEnvironment());
   const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
-  let releaseIdentity;
-  const { registry, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
-    grantAgentAdapterNativeRuntime(request) {
-      const grant = grantAgentAdapterNativeRuntime(request);
-      if (hold && request.action === 'startTurn' && grant?.run) {
-        releaseIdentity = () => grantAgentAdapterNativeRuntime({ ...request, action: 'release' });
-      }
-      return grant;
-    },
-  });
+  const { registry, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   const scratch = await realpath(tmpdir());
   assert.ok(registry.has(ref));
 
@@ -135,17 +125,14 @@ async function createClaudeImageFixture(t, hold = false) {
     requests,
     uploadDir,
     scratch,
-    release() {
-      assert.ok(releaseIdentity, 'the running process must use the verified native grant');
-      releaseIdentity();
-    },
     disable: () => setEnabled(ref.pluginId, false),
   };
 }
 
 function imageDirectoryIsTurnOwned(launch, scratch) {
   assert.equal(dirname(launch.addDir), scratch);
-  assert.ok(basename(launch.addDir).startsWith('claude-image-'));
+  assert.ok(basename(launch.addDir).startsWith('agent-launch-'));
+  assert.equal(dirname(launch.identity), launch.addDir);
 }
 
 test('official Claude Print confines uploaded image access to its turn-owned copy', async (t) => {
@@ -187,7 +174,11 @@ test('official Claude Print confines uploaded image access to its turn-owned cop
       toolExecutionPolicy: readOnly,
     }),
   );
-  assert.ok(restricted.some(({ type, error }) => type === 'error' && error?.includes('原生会话授权')));
+  assert.ok(
+    restricted.some(
+      ({ type, error }) => type === 'error' && /原生会话授权|attachments|accepts only text/i.test(error ?? ''),
+    ),
+  );
   assert.deepEqual(requests, [{ body: launch.stdin }]);
   assert.equal(await readFile(receipt, 'utf8'), originalReceipt);
 });
@@ -232,7 +223,7 @@ for (const endFirst of [false, true]) {
 }
 
 test('disabling the official Claude worker drains the physical image reader before removing its copy', async (t) => {
-  const { prompt, options, service, receipt, png, scratch, release, disable } = await createClaudeImageFixture(t, true);
+  const { prompt, options, service, receipt, png, scratch, disable } = await createClaudeImageFixture(t, true);
   const messages = Array.fromAsync(service.invoke(prompt, options));
   const deadline = AbortSignal.timeout(8_000);
   let launch;
@@ -255,44 +246,21 @@ test('disabling the official Claude worker drains the physical image reader befo
   assert.deepEqual(await readFile(launch.image), png);
 
   let removedBeforeExit = false;
+  const stopping = disable();
   try {
-    // Release the Host identity files independently while the real child is still gated.
-    release();
-    await until(
-      () =>
-        realpath(dirname(launch.identity)).then(
-          () => false,
-          (error) => {
-            assert.equal(error.code, 'ENOENT');
-            return true;
-          },
-        ),
-      deadline,
-    );
-    assert.equal(processExists(launch.pid), true);
-    const readable = await readFile(launch.image).catch((error) => {
-      assert.equal(error.code, 'ENOENT');
-      assert.equal(processExists(launch.pid), true);
-      assert.fail('releasing the identity removed the staged image while its Node child was alive');
-    });
-    assert.deepEqual(readable, png);
+    await until(async () => {
+      if (!processExists(launch.pid)) return true;
+      try {
+        await realpath(launch.image);
+      } catch (error) {
+        assert.equal(error.code, 'ENOENT');
+        removedBeforeExit ||= processExists(launch.pid);
+      }
+      return false;
+    }, deadline);
   } finally {
-    const stopping = disable();
-    try {
-      await until(async () => {
-        if (!processExists(launch.pid)) return true;
-        try {
-          await realpath(launch.image);
-        } catch (error) {
-          assert.equal(error.code, 'ENOENT');
-          removedBeforeExit ||= processExists(launch.pid);
-        }
-        return false;
-      }, deadline);
-    } finally {
-      await stopping;
-      await messages;
-    }
+    await stopping;
+    await messages;
   }
   assert.equal(removedBeforeExit, false, 'the staged image was removed while its Node child was alive');
   await assert.rejects(readdir(launch.addDir), { code: 'ENOENT' });
