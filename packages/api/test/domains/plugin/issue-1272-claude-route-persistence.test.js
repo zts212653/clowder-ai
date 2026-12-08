@@ -1,57 +1,78 @@
 import assert from 'node:assert/strict';
+import { realpath, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../../dist/utils/cli-resolve.js';
+import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
 import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 const CAT = 'opus';
 
 async function createClaudeEventService(t) {
+  t.after(isolateAccountAuthEnvironment());
   const ref = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' };
-  const nativeSessionId = '7c606b22-27ee-4f43-a580-704e7316403f';
-  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
-    grantAgentAdapterNativeRuntime(request) {
-      if (request.action === 'openSession') return { prepare: async () => ({ agentFile: 'fixture-role.md' }) };
-      if (request.action !== 'startTurn') return;
-      return {
-        async *run() {
-          for (const value of [
-            { type: 'system', subtype: 'init', session_id: nativeSessionId },
-            { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-1272-route' } } },
-            {
-              type: 'stream_event',
-              event: {
-                type: 'content_block_delta',
-                index: 0,
-                delta: { type: 'input_json_delta', partial_json: 'ignored' },
-              },
-            },
-            {
-              type: 'stream_event',
-              event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '持久化正文。' } },
-            },
-            {
-              type: 'assistant',
-              message: { id: 'msg-1272-route', content: [{ type: 'thinking', thinking: 'private' }] },
-            },
-            { type: 'assistant', message: { id: 'msg-1272-route', content: [{ type: 'text', text: '持久化正文。' }] } },
-            { type: 'stream_event', event: { type: 'message_stop' } },
-            {
-              type: 'result',
-              subtype: 'success',
-              usage: { cache_creation: { ephemeral_1h_input_tokens: 70, ephemeral_5m_input_tokens: 0 } },
-            },
-          ])
-            yield { kind: 'record', value };
-          yield { kind: 'exit', code: 0 };
-        },
-      };
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+  assert.ok(registry.has(ref));
+  const frames = [
+    { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-1272-route' } } },
+    {
+      type: 'stream_event',
+      event: {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: 'ignored' },
+      },
     },
+    {
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '持久化正文。' } },
+    },
+    {
+      type: 'assistant',
+      message: { id: 'msg-1272-route', content: [{ type: 'thinking', thinking: 'private' }] },
+    },
+    { type: 'assistant', message: { id: 'msg-1272-route', content: [{ type: 'text', text: '持久化正文。' }] } },
+    { type: 'stream_event', event: { type: 'message_stop' } },
+    {
+      type: 'result',
+      subtype: 'success',
+      usage: { cache_creation: { ephemeral_1h_input_tokens: 70, ephemeral_5m_input_tokens: 0 } },
+    },
+  ];
+  const windows = process.platform === 'win32';
+  const cli = join(projectRoot, windows ? 'claude.cmd' : 'claude');
+  const script = join(projectRoot, windows ? 'fixture-claude.js' : 'claude');
+  if (windows) await writeFile(cli, '@node "%~dp0\\fixture-claude.js" %*\r\n');
+  await writeFile(
+    script,
+    [
+      '#!/usr/bin/env node',
+      "const sessionId = process.argv[process.argv.indexOf('--session-id') + 1];",
+      "const send = (frame) => process.stdout.write(JSON.stringify(frame) + '\\n');",
+      "process.stdin.on('end', () => {",
+      "  send({ type: 'system', subtype: 'init', session_id: sessionId });",
+      `  ${JSON.stringify(frames)}.forEach(send);`,
+      '});',
+      'process.stdin.resume();',
+    ].join('\n'),
+    { mode: 0o700 },
+  );
+  const oldPath = process.env.PATH;
+  process.env.PATH = projectRoot + delimiter + (oldPath ?? '');
+  invalidateCliCommand('claude');
+  t.after(() => {
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    invalidateCliCommand('claude');
   });
+  assert.equal(await realpath(resolveCliCommand('claude')), await realpath(cli));
+  const model = 'claude-sonnet-4-6';
   const service = new RegisteredSessionAgentService({
     catId: CAT,
     ref,
     registry,
-    metadata: { provider: 'anthropic', model: 'fixture' },
+    metadata: { provider: 'anthropic', model },
     resolveInstructions: async () => 'fixture instructions',
   });
   t.after(() => service.releaseAll('fixture-close'));
@@ -61,6 +82,13 @@ async function createClaudeEventService(t) {
         ...options,
         hostSessionId: 'fixture-1272-session',
         workingDirectory: projectRoot,
+        // The route fixture has no callback server.
+        callbackEnv: undefined,
+        executionAccountProjectRoot: projectRoot,
+        executionPreferences: { clientId: 'anthropic', carrier: 'cli', model, nativeAuthentication: true },
+        async beforeProviderLaunch({ message }) {
+          assert.match(message.body, /排查重复回复/);
+        },
       });
     },
   };
