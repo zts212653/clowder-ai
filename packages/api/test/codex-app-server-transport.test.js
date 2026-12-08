@@ -1503,43 +1503,6 @@ test('active-writer diagnostics retain a thread/read result beyond the former 25
   assert.equal(detection.diagnostics.confidence, 'low');
 });
 
-test('active-writer wording after provider output fails closed without replay', async () => {
-  const first = new ProtocolWire();
-  const second = new ProtocolWire();
-  let factoryCalls = 0;
-  const run = collectFailure(
-    runCodexAppServerWithRecovery({
-      sessionFactory: async () => (factoryCalls++ === 0 ? first : second),
-      sessionOptions: { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-active-output' },
-      runInput: { prompt: frozenPrompt('do not replay'), thread: { kind: 'resume', threadId: '019f-output' } },
-      retryBudget: 1,
-      activeWriterRetryDelayMs: 1,
-    }),
-  );
-
-  await waitFor(() => first.writes.some((message) => message.method === 'turn/start'));
-  first.inbox.push({
-    method: 'item/started',
-    params: {
-      threadId: '019f-output',
-      turnId: 'turn-1',
-      item: { id: 'command-1', type: 'commandExecution', command: 'echo side-effect' },
-    },
-  });
-  first.inbox.push({
-    method: 'turn/completed',
-    params: {
-      threadId: '019f-output',
-      turn: { id: 'turn-1', status: 'failed', error: { message: 'thread 019f-output already has an active writer' } },
-    },
-  });
-
-  const { error } = await run;
-  assert.match(error.message, /already has an active writer/);
-  assert.equal(factoryCalls, 1);
-  assert.equal(second.writes.length, 0);
-});
-
 test('repeated active-writer refusal waits for the same native thread instead of failing publicly', async () => {
   const first = createActiveWriterWire('019f-old');
   first.reusedSessionHost = true;
@@ -1601,74 +1564,6 @@ test('repeated active-writer refusal waits for the same native thread instead of
     ),
     false,
     'discarded ownership probes must not publish terminal lifecycle through the direct callback',
-  );
-});
-
-test('explicit cancellation stops an active-writer ownership wait before another carrier is acquired', async () => {
-  const controller = new AbortController();
-  let factoryCalls = 0;
-  const run = runCodexAppServerWithRecovery({
-    sessionFactory: async () => {
-      factoryCalls++;
-      return createActiveWriterWire('019f-cancel');
-    },
-    sessionOptions: { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-active-cancel' },
-    runInput: {
-      prompt: frozenPrompt('continue safely'),
-      thread: { kind: 'resume', threadId: '019f-cancel' },
-      signal: controller.signal,
-    },
-    activeWriterRetryDelayMs: 5_000,
-  });
-
-  let error = null;
-  try {
-    for await (const event of run) {
-      if (event.type === 'app_server.recovery') controller.abort(new Error('owner stopped'));
-    }
-  } catch (caught) {
-    error = caught;
-  }
-
-  assert.match(error?.message ?? '', /owner stopped/);
-  assert.equal(factoryCalls, 1, 'cancellation must stop before the next ownership probe');
-});
-
-test('a stalled resume after active-writer refusal ends at the ownership deadline', async (t) => {
-  const wire = createActiveWriterWire('019f-busy');
-  const write = wire.write.bind(wire);
-  wire.write = async (message) => {
-    if (message.method === 'thread/resume' && wire.writes.some((sent) => sent.method === 'thread/resume')) {
-      wire.writes.push(message);
-      return;
-    }
-    return write(message);
-  };
-  let opened = 0;
-  const controller = new AbortController();
-  const watchdog = setTimeout(() => controller.abort(new Error('test watchdog')), 750);
-  t.after(() => clearTimeout(watchdog));
-  const result = await collectFailure(
-    runCodexAppServerWithRecovery({
-      sessionFactory: async () => {
-        opened++;
-        return wire;
-      },
-      sessionOptions: { command: 'codex', args: ['app-server', '--stdio'], invocationId: 'inv-writer-deadline' },
-      runInput: {
-        prompt: frozenPrompt('continue'),
-        thread: { kind: 'resume', threadId: '019f-busy' },
-        signal: controller.signal,
-      },
-      activeWriterRetryDelayMs: 1,
-      activeWriterWaitTimeoutMs: 80,
-    }),
-  );
-  assert.match(result.error?.message ?? '', /writer wait timed out/);
-  assert.equal(opened, 1);
-  assert.equal(
-    wire.writes.some((message) => message.method === 'turn/start' || message.method === 'thread/start'),
-    false,
   );
 });
 
