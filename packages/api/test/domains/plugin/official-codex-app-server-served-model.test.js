@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import { test } from 'node:test';
+import { after, before, describe, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../../../dist/config/codex-cli.js';
@@ -25,10 +25,9 @@ const requestedModel = 'gpt-5.6-sol';
 const servedModel = 'gpt-5.3-codex';
 const upstreamRequestId = '7ab62694-a1b3-4ef6-977e-7edb76b44640';
 
-const testObservations = (name, cases) => {
-  return test(name, { skip: process.platform !== 'win32', timeout: 60_000 }, async (t) => {
+const testObservations = (name, groups) => {
+  async function setup(t, workerStderr) {
     t.after(isolateAccountAuthEnvironment());
-    const workerStderr = [];
     const resolve = createCodexAppServerTransport();
     const resolveObserved = (admission, declaration, invoke, packageRoot) =>
       resolve(
@@ -181,7 +180,7 @@ const testObservations = (name, cases) => {
     });
     t.after(() => service.releaseAll('fixture-close'));
     const threadId = randomUUID();
-    for (const [round, plan] of cases.entries()) {
+    return async (testSignal, round, plan) => {
       await writeFile(configPath, JSON.stringify({ ...plan, round }));
       const invocationId = randomUUID();
       const execution = { executionId: invocationId, invocationId, threadId, catId, userId: 'fixture' };
@@ -202,7 +201,7 @@ const testObservations = (name, cases) => {
         },
       };
       const controller = new AbortController();
-      const signal = AbortSignal.any([t.signal, controller.signal]);
+      const signal = AbortSignal.any([t.signal, testSignal, controller.signal]);
       const recordedRequests = [];
       const iterator = bindWindowsProviderHostScope(
         () =>
@@ -271,7 +270,7 @@ const testObservations = (name, cases) => {
           assert.equal(messages.find(({ type }) => type === 'error')?.error, 'fixture durable recorder rejected');
           const lastProof = JSON.parse(await readFile(proofPath, 'utf8'));
           assert.equal(lastProof.round, round - 1, 'a rejected recorder must prevent turn/start');
-          continue;
+          return;
         } else await consume;
         const proofText = await readFile(proofPath, 'utf8').catch(() => '');
         assert.ok(proofText, `${plan.mode} never reached turn/start: ${JSON.stringify(messages)}`);
@@ -362,30 +361,91 @@ const testObservations = (name, cases) => {
         assert.equal(await realScope.close(), true);
         realScope.clearEvidence();
       }
+    };
+  }
+
+  return describe(name, { skip: process.platform !== 'win32', concurrency: false }, () => {
+    const cleanups = [];
+    const workerStderr = [];
+    let runCase;
+    before(async ({ signal }) => {
+      runCase = await setup({ signal, after: (cleanup) => cleanups.push(cleanup) }, workerStderr);
+    });
+    after(async () => {
+      const errors = [];
+      for (const cleanup of cleanups) {
+        await Promise.resolve()
+          .then(cleanup)
+          .catch((error) => errors.push(error));
+      }
+      if (errors.length) throw new AggregateError(errors, 'F319 fixture cleanup failed');
+    });
+
+    // Keep each suite's original native owner and resume sequence across the independently timed groups.
+    let round = 0;
+    for (const { name: groupName, cases } of groups) {
+      const scheduled = cases.map((plan) => ({ plan, round: round++ }));
+      test(groupName, { timeout: 60_000 }, async (t) => {
+        const stderrOffset = workerStderr.length;
+        for (const { plan, round } of scheduled) await runCase(t.signal, round, plan);
+        const stderr = workerStderr.slice(stderrOffset).join('');
+        assert.doesNotMatch(stderr, /sensitive-response-text|private-app-turn-state|tungstenite/);
+        if (cases.some(({ mode }) => !mode.startsWith('diagnostics'))) {
+          assert.match(stderr, /fixture-ordinary-diagnostic/);
+        }
+      });
     }
-    assert.doesNotMatch(workerStderr.join(''), /sensitive-response-text|private-app-turn-state|tungstenite/);
-    assert.match(workerStderr.join(''), /fixture-ordinary-diagnostic/);
   });
 };
 
 testObservations('registered Codex App Server reports accepted RPC models and attributed recovery diagnostics', [
-  { mode: 'on', model: servedModel, expected: servedModel },
-  { mode: 'writer', model: servedModel, expected: servedModel },
-  { mode: 'capacity', model: servedModel, expected: servedModel },
-  { mode: 'capacity-no-anchor', model: servedModel },
-  { mode: 'capacity-recorder-rejects', model: servedModel },
-  { mode: 'diagnostics', model: servedModel },
-  { mode: 'diagnostics-eof', model: servedModel },
+  {
+    name: 'accepted RPC models and same-wire writer recovery',
+    cases: [
+      { mode: 'on', model: servedModel, expected: servedModel },
+      { mode: 'writer', model: servedModel, expected: servedModel },
+    ],
+  },
+  {
+    name: 'capacity recovery and its recorder gates',
+    cases: [
+      { mode: 'capacity', model: servedModel, expected: servedModel },
+      { mode: 'capacity-no-anchor', model: servedModel },
+      { mode: 'capacity-recorder-rejects', model: servedModel },
+    ],
+  },
+  {
+    name: 'redacted diagnostics for terminal failure and EOF',
+    cases: [
+      { mode: 'diagnostics', model: servedModel },
+      { mode: 'diagnostics-eof', model: servedModel },
+    ],
+  },
 ]);
 
 testObservations('registered Codex App Server fences observed models to the exact accepted turn', [
-  { mode: 'on', model: requestedModel, expected: requestedModel },
-  { mode: 'sse', model: servedModel, expected: servedModel },
-  { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
-  { mode: 'foreign', model: servedModel },
-  { mode: 'prior', model: servedModel },
-  { mode: 'off', model: servedModel },
-  { mode: 'fail', model: servedModel },
-  { mode: 'abort', model: servedModel },
-  { mode: 'recorder-rejects', model: servedModel },
+  {
+    name: 'exact turn attribution across WebSocket and SSE',
+    cases: [
+      { mode: 'on', model: requestedModel, expected: requestedModel },
+      { mode: 'sse', model: servedModel, expected: servedModel },
+      { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
+    ],
+  },
+  {
+    name: 'foreign and prior turns and disabled observation',
+    cases: [
+      { mode: 'foreign', model: servedModel },
+      { mode: 'prior', model: servedModel },
+      { mode: 'off', model: servedModel },
+    ],
+  },
+  {
+    name: 'failed, aborted, and rejected turns',
+    cases: [
+      { mode: 'fail', model: servedModel },
+      { mode: 'abort', model: servedModel },
+      { mode: 'recorder-rejects', model: servedModel },
+    ],
+  },
 ]);
