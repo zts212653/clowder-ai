@@ -1,5 +1,6 @@
 import type { CatId } from '@cat-cafe/shared';
 import type { AgentMessage, AgentService, AgentServiceOptions, ProviderContinuityPreflight } from '../../types.js';
+import { providerProfileAccountSnapshot } from '../invocation/execution-account-binding.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
 import { AgentSessionBridgeService } from './AgentSessionBridgeService.js';
@@ -15,6 +16,7 @@ interface RegisteredInput {
   catId: CatId;
   ref: SessionImplementationRef;
   registry: SessionImplementationRegistry;
+  prepareScopedAcpLaunch?: AgentServiceOptions['prepareScopedAcpLaunch'];
   nativePreparation?: Pick<
     AgentService,
     | 'injectsL0Natively'
@@ -24,7 +26,6 @@ interface RegisteredInput {
     | 'assertScopedMemberAccount'
     | 'resolveScopedNativeAccount'
   >;
-  prepareScopedAcpLaunch?: AgentServiceOptions['prepareScopedAcpLaunch'];
   authorizeScopedMemberTools?(): boolean;
   resolveInstructions?(options: AgentServiceOptions): Promise<string>;
   metadata?: { provider: string; model: string };
@@ -114,7 +115,10 @@ export class RegisteredSessionAgentService implements AgentService {
     if (!authorizeScopedMemberTools) return supports;
     return (policy) =>
       policy.mode === 'plugin_native' && policy.memberSession
-        ? (!this.input.prepareScopedAcpLaunch || Boolean(source?.scopedAcpProvider)) && authorizeScopedMemberTools()
+        ? (this.input.prepareScopedAcpLaunch
+            ? Boolean(source?.scopedAcpProvider)
+            : !this.input.nativePreparation?.resolveScopedNativeAccount || supports?.(policy) === true) &&
+          authorizeScopedMemberTools()
         : supports?.(policy) === true;
   }
   get supportsToolExecutionPolicy(): AgentService['supportsToolExecutionPolicy'] {
@@ -343,18 +347,35 @@ export class RegisteredSessionAgentService implements AgentService {
     binding: PreparedBinding,
   ): AsyncIterable<AgentMessage> {
     const source = binding.source;
-    const scopedAcp =
-      options?.toolExecutionPolicy?.mode === 'plugin_native' &&
-      options.pluginNativeLaunch &&
-      this.input.prepareScopedAcpLaunch;
-    const provider = scopedAcp
+    const scoped = options?.toolExecutionPolicy?.mode === 'plugin_native' && options.pluginNativeLaunch;
+    const legacyScopedAcp = scoped && this.input.prepareScopedAcpLaunch;
+    const provider = legacyScopedAcp
       ? source?.scopedAcpProvider
-      : options?.toolExecutionPolicy?.mode === 'plugin_native' && options.pluginNativeLaunch
+      : scoped
         ? (source?.scopedMemberProvider ?? binding.provider)
         : binding.provider;
     const metadata = { ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }) };
     let code: string | undefined;
     const toolPolicy = options?.toolExecutionPolicy;
+    const resolveScopedAccount = this.input.nativePreparation?.resolveScopedNativeAccount;
+    const providerClient = options?.executionPreferences?.clientId;
+    const account = options?.executionAccount;
+    if (!legacyScopedAcp && scoped && resolveScopedAccount && providerClient && account && options.workingDirectory) {
+      const cwd = options.workingDirectory;
+      const assertCurrent = options.assertSessionBindingCurrent;
+      options = {
+        ...options,
+        async assertSessionBindingCurrent() {
+          await assertCurrent?.();
+          const profile = await resolveScopedAccount({ workingDirectory: cwd, accountRef: account.accountRef });
+          if (
+            !profile ||
+            providerProfileAccountSnapshot(providerClient, profile).accountRevision !== account.accountRevision
+          )
+            throw new ExecutionAdmissionConflict('The selected native account changed');
+        },
+      };
+    }
     const watcherAuthorized =
       (toolPolicy?.mode === 'watcher' && source?.codexWatcherModes?.bounded && options?.boundedWatcher) ||
       (toolPolicy?.mode === 'watcher_panel' && source?.watcherPanel && options?.panelWatcher);
@@ -365,7 +386,11 @@ export class RegisteredSessionAgentService implements AgentService {
     } else if (source?.prepareHostService && !binding?.service) code = 'session_host_service_unavailable';
     else if (!provider) code = 'session_host_service_unavailable';
     else if (options?.liveCompanion && !source?.liveCompanion) code = 'live_carrier_unavailable';
-    else if (toolPolicy?.mode === 'plugin_native' && this.input.prepareScopedAcpLaunch && !options?.pluginNativeLaunch)
+    else if (
+      toolPolicy?.mode === 'plugin_native' &&
+      ((this.input.prepareScopedAcpLaunch && !scoped) ||
+        (resolveScopedAccount && (!scoped || !account || !providerClient || !options?.workingDirectory)))
+    )
       code = 'scoped_member_launch_unavailable';
     else if (
       toolPolicy &&
@@ -394,12 +419,13 @@ export class RegisteredSessionAgentService implements AgentService {
         };
       return;
     }
-    if (options && scopedAcp) options = { ...options, prepareScopedAcpLaunch: scopedAcp };
+    if (options && legacyScopedAcp) options = { ...options, prepareScopedAcpLaunch: legacyScopedAcp };
+    const isolatedTurn = legacyScopedAcp || (scoped && resolveScopedAccount);
     // Saved ACP transports with a linked Job own a dedicated session bridge for the turn.
     if (
       provider &&
       options &&
-      (scopedAcp ||
+      (isolatedTurn ||
         source?.sessionLifetime === 'turn' ||
         (options.registeredAcpLaunch && source?.windowsProviderHostForTurn?.(options)))
     ) {
@@ -411,7 +437,7 @@ export class RegisteredSessionAgentService implements AgentService {
         requireExactResume: true,
         resolveHostSession: () => ({
           sessionId: options.invocationId ?? '',
-          resumeNativeSessionId: scopedAcp ? undefined : options.sessionId,
+          resumeNativeSessionId: isolatedTurn ? undefined : options.sessionId,
         }),
       });
       const instance = { bridge, lifetime: new AbortController() };

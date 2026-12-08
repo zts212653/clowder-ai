@@ -346,9 +346,12 @@ export function createAgentAdapterSessionProvider(
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
     const admitted = bindings.get(sessionId)?.hostBinding;
-    const ephemeral = bindings.get(sessionId)?.scope.hostOptions?.prepareScopedAcpLaunch
-      ? { ephemeralSession: true }
-      : {};
+    const hostOptions = bindings.get(sessionId)?.scope.hostOptions;
+    const ephemeral =
+      hostOptions?.prepareScopedAcpLaunch ||
+      (hostOptions?.registeredAcpLaunch && hostOptions.toolExecutionPolicy?.mode === 'plugin_native')
+        ? { ephemeralSession: true }
+        : {};
     let publishedTurnBinding = false;
     let emittedTerminalError = false;
     let emittedOutput = false;

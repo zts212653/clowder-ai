@@ -7,9 +7,9 @@ import { type CatConfig, createCatId } from '@cat-cafe/shared';
 import { readKimiNativeAccount } from '../../src/config/native-accounts/kimi-account.js';
 import { inspectKimiNativeLaunch } from '../../src/config/native-accounts/kimi-installation.js';
 import { freezeExecutionAccountBinding } from '../../src/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { kimiScopedAcpMemberPreparation } from '../../src/domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { ensureKimiSecretHooks } from '../../src/domains/cats/services/agents/providers/kimi-secret-hooks.js';
 import { SessionImplementationRegistry } from '../../src/domains/cats/services/agents/session-contract/implementation-registry.js';
+import { kimiScopedAcpMemberPreparation } from '../../src/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { RegisteredSessionAgentService } from '../../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createAgentAdapterSessionProvider } from '../../src/domains/plugin/declared/agent-adapter-session-provider.js';
 import { createMemberResourceDescription } from '../../src/domains/plugin/member-sessions/resources.js';
@@ -21,13 +21,17 @@ async function fixture(t: TestContext, scoped = true) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kimi-native-account-'))),
     home = join(root, 'native');
   const previousRoot = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
+    previousConfigRoot = process.env.CAT_CAFE_CONFIG_ROOT,
     previousHome = process.env.KIMI_CODE_HOME;
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+  process.env.CAT_CAFE_CONFIG_ROOT = root;
   process.env.KIMI_CODE_HOME = home;
   let spawns = 0;
   t.after(() => {
     if (previousRoot === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
     else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = previousRoot;
+    if (previousConfigRoot === undefined) delete process.env.CAT_CAFE_CONFIG_ROOT;
+    else process.env.CAT_CAFE_CONFIG_ROOT = previousConfigRoot;
     if (previousHome === undefined) delete process.env.KIMI_CODE_HOME;
     else process.env.KIMI_CODE_HOME = previousHome;
     rmSync(root, { recursive: true, force: true });
@@ -38,6 +42,11 @@ async function fixture(t: TestContext, scoped = true) {
   const entry = join(root, 'program/dist/main.mjs');
   const command = process.execPath;
   const args = [entry, 'acp'];
+  const registered = { command, startupArgs: args, transport: 'stdio' };
+  writeFileSync(
+    join(root, 'cat-template.json'),
+    JSON.stringify({ breeds: [{ variants: [{ catId: 'member', acp: registered }] }] }),
+  );
   writeFileSync(entry, 'process.exit(1);\n');
   writeFileSync(
     join(root, 'program/package.json'),
@@ -71,6 +80,7 @@ async function fixture(t: TestContext, scoped = true) {
     carrier: 'acp',
     defaultModel: 'kimi-code/k3.1-pro',
     accountRef: 'existing',
+    agentProvider: 'plugin:official.agent-kimi/kimi',
   } as CatConfig;
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
   const registry = new SessionImplementationRegistry();
@@ -80,7 +90,7 @@ async function fixture(t: TestContext, scoped = true) {
   }, t.signal);
   registry.register(ref, () => ({
     ...provider,
-    ...(scoped ? { scopedAcpProvider: provider } : {}),
+    supportsToolExecutionPolicy: (policy) => scoped && policy.mode === 'plugin_native' && Boolean(policy.memberSession),
     contextCapability: () => ({
       provider: 'kimi',
       carrier: 'acp',
@@ -117,7 +127,19 @@ async function fixture(t: TestContext, scoped = true) {
     service: () => service,
     workspace: async () => workspace,
   });
-  return { root, home, configPath, native, config, service, workspace, describe, runtime, spawns: () => spawns };
+  return {
+    root,
+    home,
+    configPath,
+    native,
+    config,
+    registered,
+    service,
+    workspace,
+    describe,
+    runtime,
+    spawns: () => spawns,
+  };
 }
 
 test('owner discovery and runtime share the original native OAuth source revision without writes', async (t) => {
@@ -169,6 +191,8 @@ test('native config changes invalidate the saved choice while the ordinary accou
   const account = await readKimiNativeAccount(f.native, f.config.defaultModel);
   const bound = freezeExecutionAccountBinding({ ...options, nativeAccount: account.profile });
   assert.ok(bound.executionAccount);
+  assert.deepEqual(bound.registeredAcpLaunch?.config, f.registered);
+  assert.equal(ordinary.registeredAcpLaunch, undefined);
   writeFileSync(f.configPath, readFileSync(f.configPath, 'utf8') + '\n# changed native configuration\n');
   const changed = await readKimiNativeAccount(f.native, f.config.defaultModel);
   assert.throws(

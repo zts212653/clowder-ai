@@ -22,7 +22,7 @@ mock.module(new URL('../../dist/config/native-accounts/kimi-account.js', import.
   namedExports: { readKimiNativeAccount: async () => account },
 });
 const { kimiScopedAcpMemberPreparation } = await import(
-  '../../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js'
+  '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js'
 );
 const catId = 'programmatic-native-frozen-member';
 const member = { displayName: 'Frozen native', roleDescription: 'captured-native-role', personality: 'precise' };

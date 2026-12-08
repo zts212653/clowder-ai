@@ -8,12 +8,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { stringify } from 'smol-toml';
 import { catRegistry } from '@cat-cafe/shared';
+import { stringify } from 'smol-toml';
 import { readKimiNativeAccount } from '../../dist/config/native-accounts/kimi-account.js';
 import { inspectKimiNativeLaunch } from '../../dist/config/native-accounts/kimi-installation.js';
 import { providerProfileAccountSnapshot } from '../../dist/domains/cats/services/agents/invocation/execution-account-binding.js';
-import { kimiScopedAcpMemberPreparation } from '../../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
+import { kimiScopedAcpMemberPreparation } from '../../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createMemberResourceDescription } from '../../dist/domains/plugin/member-sessions/resources.js';
 import { createMemberRuntime } from '../../dist/domains/plugin/member-sessions/runtime.js';
@@ -47,10 +47,12 @@ const home = join(root, 'native-source'),
 const previous = {
   KIMI_CODE_HOME: process.env.KIMI_CODE_HOME,
   CAT_CAFE_GLOBAL_CONFIG_ROOT: process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT,
+  CAT_CAFE_CONFIG_ROOT: process.env.CAT_CAFE_CONFIG_ROOT,
   CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
 };
 process.env.KIMI_CODE_HOME = home;
 process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = root;
+process.env.CAT_CAFE_CONFIG_ROOT = root;
 process.env.CAT_CAFE_DATA_DIR = join(root, 'data');
 await mkdir(join(home, 'credentials'), { recursive: true });
 await mkdir(join(root, '.cat-cafe'));
@@ -189,7 +191,19 @@ await writeFile(
 let timer, memberFrame, service, bundled;
 try {
   const command = process.env.KIMI_MEMBER_WIRE_BINARY ?? '/opt/homebrew/bin/kimi';
-  const cat = { id: 'kimi31-pro', clientId: 'kimi', carrier: 'acp', defaultModel: modelAlias, accountRef: 'existing' };
+  const acp = { command, startupArgs: ['acp'], transport: 'stdio' };
+  const cat = {
+    id: 'kimi31-pro',
+    clientId: 'kimi',
+    carrier: 'acp',
+    defaultModel: modelAlias,
+    accountRef: 'existing',
+    agentProvider: 'plugin:official.agent-kimi/kimi',
+  };
+  await writeFile(
+    join(root, 'cat-template.json'),
+    JSON.stringify({ breeds: [{ variants: [{ catId: cat.id, acp }] }] }),
+  );
   catRegistry.register(cat.id, cat);
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
   bundled = await openBundledAgentRuntime({ projectRoot: root, pluginIds: [ref.pluginId] });
@@ -272,6 +286,9 @@ try {
     workingDirectory: workspace,
     signal: controller.signal,
     executionAccount: snapshot,
+    executionPreferences: memberFrame.binding.executionPreferences,
+    executionAccountProjectRoot: memberFrame.binding.projectRoot,
+    registeredAcpLaunch: memberFrame.binding.registeredAcpLaunch,
     frozenL0Input: memberFrame.binding.frozenL0Input,
     accountEnv: account.accountEnv,
     toolExecutionPolicy: {
@@ -296,7 +313,7 @@ try {
     },
     beforeProviderLaunch: async (request) => {
       prepared++;
-      assert.equal(request.nativeInstructions[0].body, identity);
+      assert.match(request.nativeInstructions[0].body, new RegExp(identity));
     },
   }))
     messages.push(message);

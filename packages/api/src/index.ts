@@ -1,13 +1,16 @@
 import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
-import { kimiScopedAcpMemberPreparation } from './domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
 import { agyAcpMemberPreparation } from './domains/cats/services/agents/session-contract/agy-acp-role-instructions.js';
 import {
   SessionImplementationRegistry,
   sessionImplementationKey,
 } from './domains/cats/services/agents/session-contract/implementation-registry.js';
+import {
+  kimiNativeMemberPreparation,
+  kimiScopedAcpMemberPreparation,
+} from './domains/cats/services/agents/session-contract/kimi-member-preparation.js';
 import { parsePluginAgentRef } from './domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import {
   RegisteredSessionAgentService,

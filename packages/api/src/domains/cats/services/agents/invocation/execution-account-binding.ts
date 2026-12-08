@@ -296,8 +296,9 @@ export function freezeExecutionAccountBinding(input: {
       Object.keys(resolvedAccount.envVars ?? {}).length)
   )
     throw new Error('保存的 AGY ACP 成员需要原官方 ACP 配置和个人 OAuth 账号。');
+  const scopedKimiAcp = chosenAcp === kimiAdapterRef && input.nativeAccount?.nativeSourceRevision !== undefined;
   const registeredAcpLaunch =
-    registeredAcp && (chosenAcp === dshDesktopAdapterRef || savedAgyAcp)
+    registeredAcp && (chosenAcp === dshDesktopAdapterRef || savedAgyAcp || scopedKimiAcp)
       ? deepFreeze({
           projectRoot,
           config: structuredClone(registeredAcp),

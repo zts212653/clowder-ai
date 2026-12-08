@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { prepareKimiMemberLaunch } from '../dist/domains/cats/services/agents/providers/acp/kimi/kimi-member-launch.js';
 import { prepareKimiMemberProfile } from '../dist/domains/cats/services/agents/providers/kimi-scoped-native.js';
 
 // These tests exercise the Native config consumers. No CLI, account, provider,
@@ -37,17 +36,6 @@ async function fixture(t) {
 }
 
 const materializers = {
-  async 'Kimi ACP'(t, { member }, callbackEnv) {
-    const launch = await prepareKimiMemberLaunch({
-      native: { command: 'not-executed-kimi', args: ['acp'] },
-      account: { env: {}, foreignServers: [] },
-      identity: '# Own identity',
-      member,
-      callbackEnv,
-    });
-    t.after(launch.dispose);
-    return join(launch.cwd, '.kimi-code/mcp.json');
-  },
   async 'Kimi CLI'(t, { root, member }, callbackEnv) {
     const profile = await prepareKimiMemberProfile({
       options: { pluginNativeLaunch: member, callbackEnv },

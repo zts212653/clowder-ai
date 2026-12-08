@@ -14,10 +14,11 @@ import type {
   AgentAdapterProcess,
 } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
-import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
-import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
+import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
+import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
 import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
+import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
@@ -28,16 +29,15 @@ import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
 import { windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
+import { captureExecutionEnvironment } from '../../../cats/services/agents/invocation/execution-environment.js';
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
 } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
-import { captureExecutionEnvironment } from '../../../cats/services/agents/invocation/execution-environment.js';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
 } from '../../../cats/services/agents/providers/provider-mcp-config.js';
-import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../config/acp-bootstrap/acp-bootstrap-context.js';
 import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import {
@@ -61,8 +61,8 @@ import {
 } from './agent-launch-gatekeeper.js';
 import { readAgentOriginalPreferences } from './agent-original-preferences.js';
 import { captureAgentSessionFileAppend } from './agent-session-file-append.js';
-import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 import { lendAgentWorkspaceConfig, maskUnapprovedWorkspaceMcp } from './agent-workspace-config-lease.js';
+import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 
 type Invoke = (
   action: AgentAdapterOperation,
@@ -181,7 +181,7 @@ export function createAgentLaunchTransport({
     const scopedPlans = actionPlans.filter(
       ({ mode: planMode, executable }) =>
         (planMode ?? 'normal') === mode &&
-        (executable.source === 'packageNode' && executable.nativeInput?.scopedMemberMcp === true) === scopedMember,
+        Boolean(executable.source === 'packageNode' && executable.nativeInput?.scopedMemberMcp) === scopedMember,
     );
     if (actionPlans.length && scopedPlans.length === 0)
       throw new HostProviderLaunchRejected('Agent launch policy has no admitted plan');
@@ -207,11 +207,16 @@ export function createAgentLaunchTransport({
     if (!workspace || !pathsEqual(context.cwd, workspace))
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
     const scopedMemberLaunch = scopedMember ? context.scopedMemberLaunch : undefined;
+    const scopedExecutable = scopedPlans[0]?.executable;
+    const scopedOAuth =
+      scopedMember &&
+      scopedExecutable?.source === 'packageNode' &&
+      scopedExecutable.nativeInput?.scopedMemberMcp === 'oauth';
     if (
       scopedMember &&
       (!scopedMemberLaunch ||
         !pathsEqual(scopedMemberLaunch.sandbox.workspaceRoot, workspace) ||
-        context.executionAccount?.authType !== 'api_key' ||
+        context.executionAccount?.authType !== (scopedOAuth ? 'oauth' : 'api_key') ||
         context.nativePreferences?.requiredTools?.length ||
         (context.action === 'openSession' && context.requestedNativeSessionId) ||
         (context.action === 'startTurn' && context.nativeSessionId))
@@ -307,14 +312,14 @@ export function createAgentLaunchTransport({
       usesSavedAccount &&
       accountRef &&
       profileProjectRoot &&
-      (useFrozenAccount || !context.nativePreferences?.executionPreferences?.nativeAuthentication)
+      (useFrozenAccount || scopedMember || !context.nativePreferences?.executionPreferences?.nativeAuthentication)
         ? resolveByAccountRef(profileProjectRoot, accountRef)
         : undefined;
     if (
       (managedProfile?.legacyAccount || useFrozenAccount) &&
       executionAccount &&
       !savedAccount &&
-      !context.nativePreferences?.executionPreferences?.nativeAuthentication
+      (scopedMember || !context.nativePreferences?.executionPreferences?.nativeAuthentication)
     )
       throw new HostProviderLaunchRejected('Agent launch account is unavailable');
     const accountMode = savedAccount && !savedAccount.syntheticNative ? savedAccount.authType : 'native';
@@ -322,8 +327,10 @@ export function createAgentLaunchTransport({
     const configuration = operation?.source === 'packageNode' ? operation.nativeInput?.nativeConfiguration : undefined;
     let nativeConfigurationHome: string | undefined;
     let nativeConfigurationRevision: string | undefined;
-    if (configuration && accountMode === 'native') {
-      const path = process.env[configuration.overrideEnvironment] || join(homedir(), configuration.defaultDirectory);
+    if (configuration && (accountMode === 'native' || scopedOAuth)) {
+      const scopedHome = scopedOAuth && savedAccount?.envVars?.[configuration.overrideEnvironment];
+      const path =
+        scopedHome || process.env[configuration.overrideEnvironment] || join(homedir(), configuration.defaultDirectory);
       if (!isAbsolute(path))
         throw new HostProviderLaunchRejected('Agent native configuration is outside its declared scope');
       const home = await realpath(path);
@@ -1009,7 +1016,9 @@ export function createAgentLaunchTransport({
               if (workspaceMcpFile && workspaceMcpStaged && context.action === 'startTurn') {
                 const protectedDirectory = context.nativeMcp?.protectedConfigDirectory ?? nativeConfigurationHome;
                 if (protectedDirectory && pathsEqual(dirname(join(workspace, workspaceMcpFile)), protectedDirectory))
-                  throw new HostProviderLaunchRejected('Agent workspace configuration cannot replace the native configuration');
+                  throw new HostProviderLaunchRejected(
+                    'Agent workspace configuration cannot replace the native configuration',
+                  );
                 const approved = Object.fromEntries(
                   Object.entries(servers ?? {}).map(([name, descriptor]) => {
                     const server = descriptor as { enabled?: boolean; deferred?: boolean };
