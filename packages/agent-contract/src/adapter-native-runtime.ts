@@ -182,7 +182,15 @@ export interface AgentAdapterControlConnection {
 
 export interface AgentAdapterControlProcess {
   readonly process: AgentAdapterProcess;
-  verifyAccount(request: AgentAdapterControlConnection['request']): Promise<void>;
+  readonly account: {
+    mode: 'oauth' | 'api_key' | 'auto';
+    cwd: string;
+    stateDirectory: string;
+    principalScopeId?: string;
+    credentialSlot?: true;
+  };
+  /** Live non-secret identity from the owned credential store. */
+  readCurrentPrincipal?(): Promise<{ email?: string }>;
   publishReview?: AgentAdapterControlConnection['publishReview'];
 }
 

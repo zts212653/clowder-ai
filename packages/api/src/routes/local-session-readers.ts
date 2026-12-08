@@ -2,13 +2,13 @@ import { stat } from 'node:fs/promises';
 import type { CatConfig } from '@cat-cafe/shared';
 import type { AgentAdapterControlProcess } from '@clowder-ai/agent-contract';
 import { finalizeCodexAccountEnvironment } from '../config/codex-account-environment.js';
+import { readCodexAccountIdentity, sameCodexIdentity } from '../config/codex-account-identity.js';
 import {
   CODEX_API_DEFAULT_BASE_URL,
   codexApiSharesConversationState,
   resolveCodexAccountLaunch,
   resolveCodexApiExecutionHome,
 } from '../config/codex-account-launch.js';
-import { validateCodexNativeAccount } from '../config/codex-account-native-validation.js';
 import { codexManagedLaunchArgs } from '../config/codex-managed-launch.js';
 import { resolveCodexSharedStateRoots } from '../config/codex-shared-state.js';
 import { captureExecutionEnvironment } from '../domains/cats/services/agents/invocation/execution-environment.js';
@@ -81,11 +81,13 @@ export async function withScopedCodexControlProcess<Result>(
     env: system,
     ...(executionHome ? { executionHome } : {}),
   });
+  const credentialSlot = descriptor.authMode === 'api_key' && Boolean(accountEnv.CODEX_API_KEY);
   const child = await openDeclaredAgentConnection(declared, {
     args,
     cwd,
     invocationId: input.invocationId,
     signal,
+    recipe: { kind: 'control' },
     env: { ...accountEnv, CODEX_HOME: home, CODEX_SQLITE_HOME: sqliteHome },
     assertCurrent: async () => signal.throwIfAborted(),
   });
@@ -99,14 +101,20 @@ export async function withScopedCodexControlProcess<Result>(
     return await Promise.race([
       run({
         process: child,
-        verifyAccount: (request) =>
-          validateCodexNativeAccount(request, {
-            authMode: descriptor.authMode,
-            sqliteHome,
-            cwd,
-            apiKey: accountEnv.CODEX_API_KEY ?? undefined,
-            credentialHome: descriptor.credentialHome,
-            identity: descriptor.identity,
+        account: {
+          mode: descriptor.authMode,
+          cwd,
+          stateDirectory: sqliteHome,
+          principalScopeId: descriptor.identity?.workspaceId,
+          ...(credentialSlot && { credentialSlot: true as const }),
+        },
+        readCurrentPrincipal:
+          descriptor.identity &&
+          (async () => {
+            const current = readCodexAccountIdentity(descriptor.credentialHome);
+            if (!current || !sameCodexIdentity(descriptor.identity, current))
+              throw new Error('codex_native_account_configuration_conflict:account_identity');
+            return { email: current.email };
           }),
         publishReview,
       }),

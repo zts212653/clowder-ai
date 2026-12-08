@@ -25,7 +25,7 @@ import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
 
 test(
   'the declared App Server keeps one retained native wire across Worker actions and retires its Job',
-  { timeout: 90_000 },
+  { timeout: 120_000 },
   async (t) => {
     const { packageRoot, manifest } = await loadCodexFixturePackage(t);
     const commandHome = await createAgentLaunchHome();
@@ -65,6 +65,7 @@ test(
         "await writeFile(join(nativeHome, 'observed-native.json'), JSON.stringify(seen));",
         `const thread = '${thread}';`,
         'let accountVerified = false;',
+        'let apiCredentialActive = false;',
         'const send = (event) => console.log(JSON.stringify(event));',
         'for await (const line of createInterface({input: process.stdin})) {',
         '  const {id, method, params} = JSON.parse(line);',
@@ -73,7 +74,8 @@ test(
         "  if (method === 'initialize') respond({userAgent:'codex/0.173.0'});",
         "  else if (method === 'config/read') respond({config:{model_provider:'custom',mcp_servers:{}}});",
         "  else if (method === 'configRequirements/read') respond({requirements:null});",
-        "  else if (method === 'account/read') { accountVerified = true; respond({account:null}); }",
+        "  else if (method === 'account/login/start') { if (params.apiKey !== 'fixture-ephemeral-key' || process.env.CODEX_API_KEY) process.exit(23); apiCredentialActive = true; respond({type:'apiKey'}); }",
+        "  else if (method === 'account/read') { accountVerified = true; respond({account:apiCredentialActive ? {type:'apiKey'} : null}); }",
         "  else if (method === 'thread/start') respond({thread:{id:thread}});",
         "  else if (method === 'thread/resume' && params.threadId === thread) respond({thread:{id:thread}});",
         "  else if (method === 'thread/list' && accountVerified && params.useStateDbOnly) respond({data:[{id:thread,cwd:" +
@@ -277,5 +279,39 @@ test(
     );
     const controlNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.throws(() => process.kill(controlNative.pid, 0), /ESRCH/);
+
+    const privateKeyControl = await worker.actions['codex-app-server.goal'](
+      { sessionId: thread, request: { action: 'get' } },
+      {
+        signal: t.signal,
+        nativeRuntime: {
+          async withControlProcess(signal, run) {
+            const process = await openDeclaredAgentConnection(
+              { plan, packageRoot },
+              {
+                invocationId: 'fixture-credential-control',
+                cwd: commandHome,
+                signal,
+                args: ['app-server'],
+                recipe: { kind: 'control' },
+                env: { CODEX_HOME: nativeHome, CODEX_API_KEY: 'fixture-ephemeral-key' },
+                assertCurrent: async () => {},
+              },
+            );
+            try {
+              return await run({
+                process,
+                account: { mode: 'api_key', cwd: commandHome, stateDirectory: nativeHome, credentialSlot: true },
+              });
+            } finally {
+              await process.terminate();
+            }
+          },
+        },
+      },
+    );
+    assert.deepEqual(privateKeyControl, control);
+    const credentialNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
+    assert.throws(() => process.kill(credentialNative.pid, 0), /ESRCH/);
   },
 );

@@ -67,6 +67,14 @@ export async function loadCodexEffectGuard(t) {
   };
 }
 
+export async function loadCodexControlAccount(t) {
+  const { packageRoot } = await loadCodexFixturePackage(t);
+  const { verifyControlAccount } = await import(
+    pathToFileURL(join(packageRoot, 'src', 'app-server', 'control-account.mjs')).href
+  );
+  return verifyControlAccount;
+}
+
 export async function declaredCodexExecFixture(t, { worker = false } = {}) {
   const { packageRoot, manifest } = await loadCodexFixturePackage(t);
   const { runDeclaredExec } = await import(pathToFileURL(join(packageRoot, 'src', 'declared-exec.mjs')).href);

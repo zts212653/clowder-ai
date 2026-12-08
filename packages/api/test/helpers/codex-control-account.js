@@ -1,4 +1,5 @@
-import { validateCodexNativeAccount } from '../../dist/config/codex-account-native-validation.js';
+import { readCodexAccountIdentity, sameCodexIdentity } from '../../dist/config/codex-account-identity.js';
+import { loadCodexControlAccount } from './declared-codex-exec.js';
 
 // A protocol observation input, not a resource/admission owner. The connection retains its launch snapshot.
 const expectedByWire = new WeakMap();
@@ -24,9 +25,37 @@ export function bindCodexAccountConfiguration(wire, options) {
   return wire;
 }
 /** Called on the same initialized connection before any thread, control or inventory business RPC. */
-export async function validateCodexAccountConfiguration(wire, request, config = {}) {
+export async function validateCodexAccountConfiguration(wire, request) {
   const expected = expectedByWire.get(wire);
   if (!expected) return;
   if (!expected.sqliteHome) throw new Error('codex_native_account_configuration_unavailable');
-  await validateCodexNativeAccount(request, expected, config);
+  const cleanup = [];
+  const verify = await loadCodexControlAccount({ after: (action) => cleanup.push(action) });
+  try {
+    await verify(
+      (method, params) =>
+        method === 'clowder/account/activate'
+          ? request('account/login/start', { type: 'apiKey', apiKey: expected.apiKey })
+          : request(method, params),
+      {
+        account: {
+          mode: expected.authMode,
+          stateDirectory: expected.sqliteHome,
+          cwd: expected.cwd,
+          principalScopeId: expected.identity?.workspaceId,
+          ...(expected.apiKey && { credentialSlot: true }),
+        },
+        ...(expected.identity && {
+          async readCurrentPrincipal() {
+            const current = readCodexAccountIdentity(expected.credentialHome);
+            if (!current || !sameCodexIdentity(expected.identity, current))
+              throw new Error('codex_native_account_configuration_conflict:account_identity');
+            return { email: current.email };
+          },
+        }),
+      },
+    );
+  } finally {
+    await Promise.all(cleanup.map((action) => action()));
+  }
 }
