@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { projectCliToolEventRows } from '@cat-cafe/shared';
+import { toStoredToolEvent } from '../../dist/domains/cats/services/agents/routing/route-helpers.js';
 import {
   createAcpSessionState,
   transformAcpEvent,
-} from '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
-import { toStoredToolEvent } from '../../dist/domains/cats/services/agents/routing/route-helpers.js';
+} from '../../dist/domains/cats/services/agents/session-contract/acp-event-projection.js';
 import { RedisMessageStore } from '../../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { safeParseToolEvents } from '../../dist/domains/cats/services/stores/redis/redis-message-parsers.js';
 import { scriptedAcpMember } from '../helpers/configured-acp-member.js';

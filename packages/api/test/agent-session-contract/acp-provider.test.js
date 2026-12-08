@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { transformAcpEvent } from '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
+import { transformAcpEvent } from '../../dist/domains/cats/services/agents/session-contract/acp-event-projection.js';
 import { AcpSessionProvider } from '../../dist/domains/cats/services/agents/session-contract/acp-session-provider.js';
 import {
   createConfiguredAcpMember,

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 const [{ isProviderSemanticEvent }, acp] = await Promise.all([
   import('@cat-cafe/shared'),
-  import('../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js'),
+  import('../../dist/domains/cats/services/agents/session-contract/acp-event-projection.js'),
 ]);
 
 const catId = 'codex';

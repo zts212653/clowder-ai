@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import {
   createAcpSessionState,
   transformAcpEvent,
-} from '../../dist/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
+} from '../../dist/domains/cats/services/agents/session-contract/acp-event-projection.js';
 
 const metadata = { provider: 'acp', model: 'dsh-profile' };
 const event = (update, state) => transformAcpEvent({ sessionId: 'dsh-session', update }, 'dsh', metadata, state);

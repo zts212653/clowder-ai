@@ -1,9 +1,22 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { CatConfig } from '@cat-cafe/shared';
 import {
+  currentAcpMcpServers,
+  materializeSessionMcpServers,
+  supportsHttpMcpTransport,
+} from '../../../../../config/capabilities/acp-mcp-materialization.js';
+import { captureAcpMcpSources } from '../../../../../config/capabilities/acp-mcp-source.js';
+import {
   captureInvocationPluginMcpCurrentness,
   invocationPluginMcpIssues,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
+import {
+  bindSessionCredentialFile,
+  isInvocationBoundMcpLaunch,
+  prepareSessionCredentialFile,
+  resolveSessionCredentialFile,
+  writeSessionCredentialFile,
+} from '../../../../../config/capabilities/mcp-session-credentials.js';
 import type { AcpVariantConfig } from '../../../../../config/cat-config-loader.js';
 import { buildCliDiagnosticContext } from '../../../../../utils/cli-diagnostics.js';
 import {
@@ -19,24 +32,9 @@ import {
   AcpStreamIdleError,
   AcpTimeoutError,
 } from '../providers/acp/AcpClient.js';
-import {
-  bindSessionCredentialFile,
-  prepareSessionCredentialFile,
-  resolveSessionCredentialFile,
-  writeSessionCredentialFile,
-  isInvocationBoundMcpLaunch,
-} from '../../../../../config/capabilities/mcp-session-credentials.js';
-import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from '../providers/acp/acp-event-transformer.js';
 import { readAcpImageBlocks, withAcpImages } from '../providers/acp/acp-image-input.js';
 import { AcpImageInputError } from '../providers/acp/acp-prompt-content.js';
-import {
-  currentAcpMcpServers,
-  materializeSessionMcpServers,
-  supportsHttpMcpTransport,
-} from '../../../../../config/capabilities/acp-mcp-materialization.js';
-import { settlePendingAcpRecalls } from '../providers/acp/acp-tool-events.js';
 import { AcpSessionBindingError } from '../providers/acp/active-session-cache.js';
-import { captureAcpMcpSources } from '../../../../../config/capabilities/acp-mcp-source.js';
 import { AcpChildExitTimeout } from '../providers/acp/lifecycle/acp-child-shutdown.js';
 import { createAcpPermissionHandler } from '../providers/acp/permissions/acp-permission-interaction.js';
 import {
@@ -48,7 +46,9 @@ import {
 } from '../providers/acp/session-configuration.js';
 import type { AcpMcpServer, AcpNewSessionResult } from '../providers/acp/types.js';
 import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
+import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from './acp-event-projection.js';
 import { createAcpStdioLeases } from './acp-stdio-leases.js';
+import { settlePendingAcpRecalls } from './acp-tool-projection.js';
 
 type Pool = ReturnType<typeof createAcpStdioLeases>;
 type Lease = Awaited<ReturnType<Pool['acquire']>>;

@@ -13,7 +13,7 @@ import { protectNativeProviderResult } from '../src/domains/cats/services/agents
 import {
   createAcpSessionState,
   transformAcpEvent,
-} from '../src/domains/cats/services/agents/providers/acp/acp-event-transformer.js';
+} from '../src/domains/cats/services/agents/session-contract/acp-event-projection.js';
 import { startNativeProbeApi } from './helpers/secret-native-api.js';
 
 for (const provider of ['opencode', 'kimi'] as const)
