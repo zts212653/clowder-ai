@@ -11,7 +11,6 @@ const existingNativeLaunchModules = new Set([
   'agent-adapter-acp-client-helpers.ts',
   'agent-adapter-acp-runtime.ts',
   'agent-adapter-agy-acp-grant.ts',
-  'agent-adapter-agy-acp-workspace.ts',
   'agent-adapter-agy-native-grant.ts',
   'agent-adapter-agy-resident-launcher.ts',
   'agent-adapter-agy-saved-launch.ts',
