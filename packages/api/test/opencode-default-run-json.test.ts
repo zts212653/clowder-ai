@@ -5,10 +5,6 @@ import {
   RegisteredSessionAgentService,
   selectSessionAgentService,
 } from '../src/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import {
-  openCodeDataAuthority,
-  usesDefaultOpenCodeRunJson,
-} from '../src/domains/plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import { resolveRuntimeMemberSessionRef } from '../src/domains/plugin/declared/agent-adapter-official-clients.js';
 
 const member = {
@@ -47,36 +43,6 @@ for (const [settings, description] of [
   });
 }
 
-test('implicit macOS and Linux roles use the native data home and retain the same binding restrictions', () => {
-  const env = { HOME: '/fixture/profile', USERPROFILE: '/fixture/other-profile' };
-  for (const platform of ['darwin', 'linux'] as const) {
-    assert.equal(usesDefaultOpenCodeRunJson(member, { HOME: env.HOME }, platform), true);
-    assert.deepEqual(openCodeDataAuthority(env, platform), { root: env.HOME, parts: ['.local', 'share'] });
-    assert.deepEqual(openCodeDataAuthority({ ...env, XDG_DATA_HOME: '/fixture/xdg' }, platform), {
-      root: '/fixture/xdg',
-      parts: [],
-    });
-    assert.deepEqual(
-      openCodeDataAuthority(
-        { ...env, XDG_DATA_HOME: '/fixture/xdg', CAT_CAFE_OPENCODE_DATA_HOME: '/fixture/bound' },
-        platform,
-      ),
-      { root: '/fixture/bound', parts: [] },
-    );
-    assert.equal(openCodeDataAuthority({ ...env, CAT_CAFE_OPENCODE_DATA_HOME: 'relative' }, platform), undefined);
-    assert.equal(openCodeDataAuthority({ USERPROFILE: env.USERPROFILE }, platform), undefined);
-    assert.equal(openCodeDataAuthority({ ...env, OPENCODE_DB: 'other.db' }, platform), undefined);
-    assert.equal(usesDefaultOpenCodeRunJson({ ...member, agentProvider: null }, env, platform), false);
-    assert.equal(usesDefaultOpenCodeRunJson({ ...member, mcpSupport: true }, env, platform), false);
-    assert.equal(usesDefaultOpenCodeRunJson(member, { ...env, OPENCODE_API_KEY: 'fixture-key' }, platform), false);
-    assert.equal(
-      usesDefaultOpenCodeRunJson(member, { ...env, OPENCODE_BASE_URL: 'https://example.invalid' }, platform),
-      false,
-    );
-  }
-  assert.deepEqual(openCodeDataAuthority(env, 'win32'), { root: env.USERPROFILE, parts: ['.local', 'share'] });
-});
-
 test('explicit carriers, unsafe configuration and unavailable choices stay on the selected contract', () => {
   const acp = { pluginId: 'official.agent-opencode', contributionId: 'opencode' };
   const acpRef = 'plugin:official.agent-opencode/opencode';
@@ -95,5 +61,4 @@ test('explicit carriers, unsafe configuration and unavailable choices stay on th
   assert.deepEqual(resolveRuntimeMemberSessionRef(member, acp), { pluginId: '!invalid', contributionId: '!invalid' });
   const unsupported = { ...member, mcpSupport: true };
   assert.deepEqual(resolveRuntimeMemberSessionRef(unsupported), archive);
-  assert.equal(usesDefaultOpenCodeRunJson(unsupported), false);
 });

@@ -1,10 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
-import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
@@ -21,20 +19,15 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   );
   if (!grant) return;
   const { action, catId, localSession } = request;
-  if (catId && localSession && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
-    const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime | undefined>> = {
-      codex: () => {
-        const entry = request.packageAdapters?.find(({ id }) => id === 'codex-app-server');
-        const plan = entry && 'launchPlan' in entry && entry.launchPlan?.find(({ action }) => action === 'openSession');
-        return grantCodexLocalSessions(
-          catId,
-          localSession,
-          plan && request.packageRoot ? { plan, packageRoot: request.packageRoot } : undefined,
-        );
-      },
-      opencode: () => ({ localSessions: scopeOpenCodeHistory(localSession) }),
-    };
-    return histories[grant.command]?.();
+  if (grant.command === 'codex' && catId && localSession &&
+      (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
+    const entry = request.packageAdapters?.find(({ id }) => id === 'codex-app-server');
+    const plan = entry && 'launchPlan' in entry && entry.launchPlan?.find(({ action }) => action === 'openSession');
+    return grantCodexLocalSessions(
+      catId,
+      localSession,
+      plan && request.packageRoot ? { plan, packageRoot: request.packageRoot } : undefined,
+    );
   }
 
   if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))

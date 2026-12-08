@@ -5,8 +5,6 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
-import { inspectOpenCodeLocalSession } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
 import {
   createUnixProviderHostScope,
   probeCliVersion,
@@ -177,10 +175,14 @@ test('the bundled OpenCode Worker adopts the installed CLI history and invokes t
   const first = await invoke('f322-first', `Remember ${original}.`);
   const nativeId = first.find(({ type }) => type === 'native_bound')?.nativeSessionId;
   assert.match(nativeId, /^ses_/);
-  const database = join(data, 'opencode', 'opencode.db');
-  const indexed = readOpenCodeLocalSessions(database, { limit: 10 });
+  const scope = { cwd, timeoutMs: 8000, invocationId: 'f322-read' };
+  assert.equal(typeof provider.listLocalSessions, 'function');
+  assert.equal(typeof provider.inspectLocalSession, 'function');
+  const indexed = await provider.listLocalSessions({ ...scope, limit: 10 });
   assert.equal(indexed.sessions[0].sessionId, nativeId);
-  assert.equal((await inspectOpenCodeLocalSession(database, nativeId)).sessionId, nativeId);
+  const inspected = await provider.inspectLocalSession({ ...scope, sessionId: nativeId });
+  assert.equal(inspected.sessionId, nativeId);
+  assert.equal(await realpath(inspected.projectPath), cwd);
   const before = requests.length;
   const resumed = await invoke('f322-resume', 'What was the original code word?', nativeId);
   assert.ok(resumed.some((event) => event.type === 'output' && event.text === original));

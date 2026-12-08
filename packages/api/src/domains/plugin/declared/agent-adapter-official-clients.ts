@@ -32,6 +32,7 @@ export const openCodeAdapter = {
   packageName: '@clowder-ai/agent-opencode',
   command: 'opencode',
 } as const;
+export const openCodeRunJsonAdapterRef = 'plugin:official.agent-opencode/opencode-run-json';
 export const openCodeAdapterRef = `plugin:${openCodeAdapter.pluginId}/${openCodeAdapter.contributionId}` as const;
 export const kimiAdapter = { pluginId: 'official.agent-kimi', contributionId: 'kimi' } as const;
 export const kimiAdapterRef = `plugin:${kimiAdapter.pluginId}/${kimiAdapter.contributionId}` as const;

@@ -26,7 +26,7 @@ export const agentAdapterLocalSessionInspectionSchema = z.union([
       )
       .optional(),
   }),
-  z.strictObject({ blocked: z.literal('SESSION_ACTIVE_WRITER') }),
+  z.strictObject({ blocked: z.enum(['SESSION_ACTIVE_WRITER', 'SESSION_NOT_TOP_LEVEL']) }),
 ]);
 
 export const agentAdapterLocalSessionListSchema = z.strictObject({

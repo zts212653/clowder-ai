@@ -51,7 +51,6 @@ const existingNativeLaunchModules = new Set([
   'kimi-workspace-write.ts',
   'kimi/kimi-effort.ts',
   'opencode-run-json-execution.ts',
-  'opencode-run-json-role.ts',
   'unified-session-grant.ts',
   'verified-native-session-behavior.ts',
 ]);

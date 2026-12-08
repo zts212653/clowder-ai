@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { loadCatConfig, toAllCatConfigs } from '../src/config/cat-config-loader.js';
-import { hasOpenCodeSessionProcess } from '../src/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
 import { SessionChainStore } from '../src/domains/cats/services/stores/ports/SessionChainStore.js';
 import { ThreadStore } from '../src/domains/cats/services/stores/ports/ThreadStore.js';
 import { sessionChainRoutes } from '../src/routes/session-chain.js';
@@ -96,14 +95,6 @@ test('known Cafe rows are omitted without leaking another user’s bound name', 
   } finally {
     await app.close();
   }
-});
-
-test('OpenCode writer detection matches the exact session rather than another carrier', () => {
-  assert.equal(hasOpenCodeSessionProcess('/bin/opencode run --session ses_original prompt', 'ses_original'), true);
-  assert.equal(hasOpenCodeSessionProcess('/bin/opencode run --session=ses_original prompt', 'ses_original'), true);
-  assert.equal(hasOpenCodeSessionProcess('/bin/opencode run -s ses_original prompt', 'ses_original'), true);
-  assert.equal(hasOpenCodeSessionProcess('/bin/opencode run --session ses_other prompt', 'ses_original'), false);
-  assert.equal(hasOpenCodeSessionProcess('/bin/codex run --session ses_original', 'ses_original'), false);
 });
 
 test('OpenCode child-session preflight and external binding explain rejection without creating a claim', async () => {

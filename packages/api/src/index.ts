@@ -7860,14 +7860,6 @@ async function initializeApi(
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
-    if (catConfig.clientId === 'opencode') {
-      const { readOpenCodeImport } = await import(
-        './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
-      );
-      const metadata = (await readOpenCodeImport({ sessionId })).sessions[0];
-      const { realpath } = await import('node:fs/promises');
-      return { ...metadata, projectPath: await realpath(metadata.projectPath) };
-    }
     if (legacyGateway) {
       const [{ resolveCodexV2F322Gateway }, { inspectCodexV2LegacyLocalSession }] = await Promise.all([
         import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'),
@@ -7905,12 +7897,6 @@ async function initializeApi(
     const service = agentRegistry.has(catId) ? agentRegistry.get(catId) : undefined;
     const list = service?.listLocalSessions?.bind(service);
     if (!list && !catConfig.cli) throw new Error('Session tool unavailable');
-    if (!list && catConfig.clientId === 'opencode') {
-      const { readOpenCodeImport } = await import(
-        './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
-      );
-      return readOpenCodeImport({ limit });
-    }
     if (!list) throw new Error('Session tool unavailable');
     const scope = resolveLocalSessionScope(catConfig);
     if (usesLegacyCodexGateway(catConfig, scope.account)) {

@@ -333,7 +333,9 @@ export function createAgentAdapterV2Access(
           profileScope ||
           declaredPlans?.some(
             ({ credentialEnv, executable }) =>
-              credentialEnv || (executable.source === 'packageNode' && executable.nativeInput?.compactionHook),
+              credentialEnv ||
+              (executable.source === 'packageNode' &&
+                (executable.nativeInput?.nativeFileEnvironment || executable.nativeInput?.compactionHook)),
           );
         const launchPlans =
           declaredPlans && (!needsShipped || shipped) && admitsAgentLaunchPlans(instance, admission.packageRecord)
@@ -881,10 +883,13 @@ export function createAgentAdapterV2Access(
                       const inspected = agentAdapterLocalSessionInspectionSchema.parse(
                         await readLocalHistory('inspectLocalSession', { sessionId }, scope),
                       );
-                      if ('blocked' in inspected)
-                        throw Object.assign(new Error('The native session is still being written'), {
-                          code: inspected.blocked,
-                        });
+                      if ('blocked' in inspected) {
+                        const message =
+                          inspected.blocked === 'SESSION_NOT_TOP_LEVEL'
+                            ? 'Subagent sessions cannot be imported'
+                            : 'The native session is still being written';
+                        throw Object.assign(new Error(message), { code: inspected.blocked });
+                      }
                       const { historyFile, ...result } = inspected;
                       if (result.sessionId !== sessionId)
                         throw new ExternalPluginRuntimeError(

@@ -48,6 +48,7 @@ import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { startAgentApprovalBridge } from './agent-approval-bridge.js';
+import { admitNativeHistoryFiles } from './admit-native-history-files.js';
 import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
 import { createAgentFilePorts, ensureAgentProfileDirectory } from './agent-file-resources.js';
 import {
@@ -602,6 +603,7 @@ export function createAgentLaunchTransport({
               workspaceInstructions: workspaceInstructionsFile,
               secretHookAsset,
               nativePathEnvironment,
+              nativeFileEnvironment,
               effectGuard,
               skillMount,
               approvalBridge,
@@ -783,6 +785,27 @@ export function createAgentLaunchTransport({
                   )
                 ).flat(),
               );
+            const readHistoryEnvironment = (name: string) =>
+              historyEnvironment?.[name] ?? (nativeHistory ? process.env[name] : undefined);
+            const historyEnvironmentProjection =
+              localRead && nativeFileEnvironment
+                ? {
+                    ...Object.fromEntries(
+                      (nativePathEnvironment ?? [])
+                        .filter((name) => readHistoryEnvironment(name) !== undefined)
+                        .map((name) => [name, null]),
+                    ),
+                    ...nativeEnvironment,
+                    ...Object.fromEntries(
+                      await admitNativeHistoryFiles(
+                        nativeFileEnvironment,
+                        nativeEnvironment ?? {},
+                        readHistoryEnvironment,
+                        nativeHistory ? hostHome : profileHome,
+                      ),
+                    ),
+                  }
+                : undefined;
             const workspaceInstructions =
               workspaceInstructionsFile &&
               (await (async () => {
@@ -880,7 +903,7 @@ export function createAgentLaunchTransport({
               );
             const metadata = {
               messageImagePaths,
-              nativeEnvironment,
+              nativeEnvironment: historyEnvironmentProjection ?? nativeEnvironment,
               workspaceInstructions,
               ...(secretHookAsset &&
                 (await readAgentAssetPaths(

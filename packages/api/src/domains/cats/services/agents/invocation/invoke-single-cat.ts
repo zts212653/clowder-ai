@@ -15,6 +15,7 @@ import {
   agyAdapterRef,
   kimiAdapterRef,
   matchesRuntimeOfficialAgentProvider,
+  openCodeRunJsonAdapterRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
@@ -155,7 +156,6 @@ import {
   retainAgentDiagnosticLine,
 } from '../../../../plugin/declared/agent-adapter/agent-served-model-observation.js';
 import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
-import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import {
   classifyRoutingDispatchFailure,
   type RoutingDispatchFailureClass,
@@ -1698,7 +1698,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
   const isScopedMember = scopedMemberLaunch !== undefined;
   const usesOpenCodeRunJson =
     !isScopedMember &&
-    matchesRuntimeOfficialAgentProvider(frozenExecutionBinding.implementation?.key, openCodeV2CanaryRoleRef);
+    matchesRuntimeOfficialAgentProvider(frozenExecutionBinding.implementation?.key, openCodeRunJsonAdapterRef);
   const requiresStrictSavedResume =
     !isScopedMember &&
     service.requiresExactSavedResume?.({

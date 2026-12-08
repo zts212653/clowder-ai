@@ -11,6 +11,16 @@ const packagePath = z
 const positionalInput = z.enum(['sessionId', 'resumeSessionId', 'model', 'workspace', 'privateHome', 'prompt']);
 const flaggedInput = z.enum(['resumeSessionId', 'model', 'messageImagePaths']);
 const credentialName = z.string().regex(/^[A-Z][A-Z0-9_]{0,95}$/);
+const nativeDirectoryName = credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^(?:PROGRAMDATA|LOCALAPPDATA)$/);
+const historyRelativeRoot = z.strictObject({
+  directory: z
+    .string()
+    .max(512)
+    .regex(/^[\w. -]+(?:\/[\w. -]+)*$/)
+    .refine((value) => value.split('/').every((piece) => piece.trim() === piece && piece !== '.' && piece !== '..')),
+  environment: nativeDirectoryName.optional(),
+  environmentDirectory: packagePath.optional(),
+});
 const option = z.string().regex(/^--?[a-zA-Z][\w-]{0,62}$/);
 const pathCommand = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/);
 export const agentAdapterProfileFieldSchema = z
@@ -121,9 +131,21 @@ export const agentAdapterLaunchPlanSchema = z
                   .optional(),
               })
               .optional(),
-            nativePathEnvironment: z
-              .array(credentialName.regex(/(?:_HOME|_DIR|_ROOT)$|^PROGRAMDATA$/))
-              .max(8)
+            nativePathEnvironment: z.array(nativeDirectoryName).max(8).optional(),
+            nativeFileEnvironment: z
+              .array(
+                z.strictObject({
+                  name: credentialName.regex(/(?:_DB|_FILE)$/),
+                  relativeTo: z
+                    .strictObject({
+                      win32: historyRelativeRoot.optional(),
+                      darwin: historyRelativeRoot.optional(),
+                      default: historyRelativeRoot.optional(),
+                    })
+                    .optional(),
+                }),
+              )
+              .max(4)
               .optional(),
             configuredProfile: z
               .strictObject({
@@ -247,6 +269,14 @@ export const agentAdapterLaunchPlanSchema = z
     ({ executable, frozenStdin }) =>
       !frozenStdin?.controlMethods || (executable.source === 'packageNode' && !!executable.nativeInput),
     'Frozen input controls require a declared native helper',
+  )
+  .refine(
+    ({ action, executable }) =>
+      executable.source !== 'packageNode' ||
+      !executable.nativeInput?.nativeFileEnvironment ||
+      action === 'listLocalSessions' ||
+      action === 'inspectLocalSession',
+    'Native history files require a local history operation',
   )
   .refine(({ cwd, privateCwd }) => !privateCwd || cwd === 'privateHome', 'A private cwd must belong to the profile')
   .refine(

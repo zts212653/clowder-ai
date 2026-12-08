@@ -1191,3 +1191,91 @@ test(
     });
   },
 );
+
+test('a signed history plan projects only one physical database into its private helper', async (t) => {
+  const fixture = await realpath(await mkdtemp(join(tmpdir(), 'agent-native-history-fixture-')));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  const nativeRoot = join(fixture, 'native');
+  const packageRoot = join(fixture, 'package');
+  const workspace = join(fixture, 'workspace');
+  await Promise.all([nativeRoot, packageRoot, workspace].map((path) => mkdir(path)));
+  const database = join(nativeRoot, 'member.db');
+  const outside = join(fixture, 'outside.db');
+  await Promise.all([writeFile(database, 'native history fixture'), writeFile(outside, 'outside fixture')]);
+  const names = ['FIXTURE_HOME', 'FIXTURE_DB'];
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  t.after(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.FIXTURE_HOME = nativeRoot;
+  process.env.FIXTURE_DB = 'member.db';
+  await writeFile(
+    join(packageRoot, 'history.mjs'),
+    [
+      'import { readFileSync } from "node:fs";',
+      'const input = JSON.parse(readFileSync(process.env.AGENT_ADAPTER_INPUT_FILE));',
+      'console.log(JSON.stringify({ files: input.nativeEnvironment, scope: input.localSession }));',
+    ].join('\n'),
+  );
+  const plan = agentAdapterLaunchPlanSchema.parse({
+    id: 'history',
+    action: 'listLocalSessions',
+    executable: {
+      source: 'packageNode',
+      command: 'history.mjs',
+      nativeInput: {
+        nativePathEnvironment: ['FIXTURE_HOME'],
+        nativeFileEnvironment: [
+          {
+            name: 'FIXTURE_DB',
+            relativeTo: { default: { directory: '.native', environment: 'FIXTURE_HOME' } },
+          },
+        ],
+      },
+    },
+    transport: 'stdio',
+    cwd: 'workspace',
+    args: [],
+  });
+  assert.equal(agentAdapterLaunchPlanSchema.safeParse({ ...plan, action: 'startTurn' }).success, false);
+  const instance = { packageDigest: 'signed-history-fixture', lifecycleRevision: 1 };
+  const transport = createAgentLaunchTransport({
+    activation: t.signal,
+    packageDigest: instance.packageDigest,
+    packageRoot,
+    plans: [plan],
+    managedProfile: { scope: 'member', implementation: 'fixture/history' },
+    readAuthority: async () => ({ instance, lifetime: t.signal }),
+    assertMember: () => {},
+    async invoke(_action, params, signal, ports) {
+      const child = await ports.openProcess({ hostSessionId: String(params.sessionId), planId: plan.id }, signal);
+      try {
+        await child.endInput();
+        const [stdout, [exit]] = await Promise.all([Array.fromAsync(child.stdout), Array.fromAsync(child.exit)]);
+        assert.deepEqual(exit, { code: 0, signal: null });
+        return JSON.parse(Buffer.concat(stdout).toString());
+      } finally {
+        await child.terminate();
+      }
+    },
+  });
+  const run = (sessionId: string) =>
+    transport('listLocalSessions', { sessionId, limit: 2 }, t.signal, {
+      action: 'listLocalSessions',
+      cwd: workspace,
+      roleId: 'opus',
+      localSession: { cwd: workspace, invocationId: sessionId, timeoutMs: 8000, limit: 2, forImport: true },
+    });
+  assert.deepEqual(await run('within-root'), {
+    scope: { limit: 2 },
+    files: { FIXTURE_HOME: nativeRoot, FIXTURE_DB: database },
+  });
+  process.env.FIXTURE_DB = outside;
+  assert.deepEqual(await run('elsewhere'), {
+    scope: { limit: 2 },
+    files: { FIXTURE_HOME: nativeRoot, FIXTURE_DB: null },
+  });
+});
