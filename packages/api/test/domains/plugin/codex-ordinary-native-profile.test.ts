@@ -250,7 +250,7 @@ test('an ordinary saved UUID with no matching native account receipt never enter
   const mcpArgs: string[] = await signedCodexAppServerArgs(t, mcpPlan);
   assert.ok(mcpArgs.some((arg) => arg.includes('env_http_headers')));
   assert.ok(!mcpArgs.some((arg) => arg.includes(launchCredential)));
-  assert.ok(Object.values(mcpPlan.env).includes(launchCredential));
+  assert.ok(mcpPlan.credentials.includes(launchCredential));
   assert.equal(mcpPlan.env.NO_PROXY, '.internal.example,second.example,localhost,127.0.0.1,::1');
   assert.equal(mcpPlan.env.no_proxy, mcpPlan.env.NO_PROXY);
   const result = await bindWindowsProviderHostScope(async function* () {

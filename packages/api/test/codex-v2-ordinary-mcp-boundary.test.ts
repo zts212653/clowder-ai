@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { projectNodeReplMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-approved-inventory.js';
 import { projectLegacyCodexNodeRepl } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.js';
-import { projectCodexV2OrdinaryHttpMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-mcp.js';
 
 test('recognized ambient names stay suppressed, with only the four separately approved Node REPL tools', () => {
   const node = { name: 'node_repl', commandAndArgsOnly: false, verifiedDesktopNodeRepl: true };
@@ -25,41 +24,6 @@ test('recognized ambient names stay suppressed, with only the four separately ap
   ]) {
     assert.equal(projectNodeReplMcp(true, invalid), undefined);
   }
-});
-
-test('shared HTTP credentials reach only native MCP and remain outside native config and shell env', () => {
-  const credential = 'fixture-private-host-token';
-  const launch = projectCodexV2OrdinaryHttpMcp(
-    {
-      'cat-cafe-collab': {
-        url: 'http://127.0.0.1:8080/mcp/collab',
-        enabled: true,
-        http_headers: { 'x-invocation-id': 'fixture-invocation', 'x-callback-token': credential },
-        default_tools_approval_mode: 'approve',
-      },
-      'cat-cafe': { command: 'echo', args: ['disabled'], enabled: false },
-    },
-    ['EXISTING_EXCLUSION'],
-  );
-  assert.ok(!JSON.stringify(launch.config).includes(credential));
-  assert.deepEqual(launch.config.mcp_servers['cat-cafe-collab'], {
-    url: 'http://127.0.0.1:8080/mcp/collab',
-    enabled: true,
-    env_http_headers: {
-      'x-invocation-id': 'CLOWDER_CODEX_V2_MCP_HEADER_0',
-      'x-callback-token': 'CLOWDER_CODEX_V2_MCP_HEADER_1',
-    },
-    default_tools_approval_mode: 'approve',
-  });
-  assert.deepEqual(launch.env, {
-    CLOWDER_CODEX_V2_MCP_HEADER_0: 'fixture-invocation',
-    CLOWDER_CODEX_V2_MCP_HEADER_1: credential,
-  });
-  assert.deepEqual(launch.config.shell_environment_policy.exclude, [
-    'EXISTING_EXCLUSION',
-    'CLOWDER_CODEX_V2_MCP_HEADER_0',
-    'CLOWDER_CODEX_V2_MCP_HEADER_1',
-  ]);
 });
 
 test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GUIDs while rejecting spoofed commands', async () => {
@@ -105,18 +69,6 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test('refuses a materialization that needs to hand a private stdio environment or unowned env to the package', () => {
-  assert.throws(() =>
-    projectCodexV2OrdinaryHttpMcp({ external: { command: 'external-child', env: { SECRET: 'private' } } }, []),
-  );
-  assert.throws(() =>
-    projectCodexV2OrdinaryHttpMcp(
-      { external: { url: 'https://example.invalid', env_http_headers: { authorization: 'OPENAI_API_KEY' } } },
-      [],
-    ),
-  );
 });
 
 test(

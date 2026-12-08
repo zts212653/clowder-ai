@@ -76,6 +76,7 @@ export function openDeclaredAgentConnection(
     args,
     recipe,
     env,
+    credentials,
     signal,
     assertCurrent,
     onFailure,
@@ -86,6 +87,7 @@ export function openDeclaredAgentConnection(
     home?: string;
     args: readonly string[];
     recipe?: Readonly<Record<string, unknown>>;
+    credentials?: readonly string[];
     env: Readonly<Record<string, string | null | undefined>>;
     signal: AbortSignal;
     assertCurrent: () => Promise<void>;
@@ -95,7 +97,7 @@ export function openDeclaredAgentConnection(
 ) {
   const open = createAgentLaunchProcess({
     plans: [declaration.plan],
-    action: 'openSession',
+    action: declaration.plan.action,
     packageRoot: declaration.packageRoot,
     workspace: cwd,
     sessionId: invocationId,
@@ -117,7 +119,7 @@ export function openDeclaredAgentConnection(
           credentialNames[name] = slot;
         } else options[name] = value;
       }
-      return { metadata: { startup: { args, recipe, env: options, credentialNames } }, credentialSlots };
+      return { metadata: { startup: { args, recipe, env: options, credentialNames } }, credentialSlots, credentials };
     },
   });
   return open({ hostSessionId: invocationId, planId: declaration.plan.id, args: [] }, signal);

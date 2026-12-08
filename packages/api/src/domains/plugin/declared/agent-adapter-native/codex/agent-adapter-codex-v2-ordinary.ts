@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
+import { materializeMemberHttpMcp } from '../../../../../config/capabilities/managed-mcp-config.js';
 import { prepareNativeMemberMcpSources } from '../../../../../config/capabilities/native-member-mcp-sources.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
@@ -12,7 +13,6 @@ import { captureCodexOrdinaryNativeProfile } from '../../../../../config/native-
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
-import { codexMcpThreadConfigFromSources } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
 import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { AgentService } from '../../../../cats/services/types.js';
@@ -29,7 +29,6 @@ import {
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
 import { projectNodeReplMcp } from './codex-v2-ordinary-approved-inventory.js';
 import { projectLegacyCodexNodeRepl } from './codex-v2-ordinary-legacy-node-repl.js';
-import { projectCodexV2OrdinaryHttpMcp } from './codex-v2-ordinary-mcp.js';
 
 export function ordinaryCodexRole(catId: string | undefined) {
   if (!catId) return;
@@ -268,14 +267,13 @@ export async function planOrdinaryCodexProcess(
     )
       rejected('external bearer MCP is outside the current grant');
     const sources = prepareNativeMemberMcpSources({ ...mcp, servers: selected }, callback);
-    const materialized = await codexMcpThreadConfigFromSources(
+    servers = await materializeMemberHttpMcp(
       {
         'cat-cafe': { command: 'echo', args: ['legacy-shim'], enabled: false },
         ...sources,
       },
       callback,
     );
-    servers = materialized.mcp_servers;
   }
 
   const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);
@@ -287,7 +285,7 @@ export async function planOrdinaryCodexProcess(
       target.origin !== origin.origin ||
       !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
       target.pathname !== '/api/member-mcp/mcp' ||
-      typeof codexConfigRecord(value.http_headers)['x-callback-token'] !== 'string'
+      typeof codexConfigRecord(value.headers)['x-callback-token'] !== 'string'
     )
       rejected('MCP server is outside the admitted Host member gateway');
     return { name, approvalMode: 'approve', scopedGateway: true };
@@ -297,23 +295,11 @@ export async function planOrdinaryCodexProcess(
   const mcpPolicy = [...sharedMcpPolicy, ...(ambient ?? [])];
 
   const { shellEnvironmentExclusions } = projection;
-  const projected = projectCodexV2OrdinaryHttpMcp(servers, [
-    ...shellEnvironmentExclusions,
-    ...Object.keys(legacyProjection?.env ?? {}),
-  ]);
   const disabledNative = projectOnly
     ? Object.fromEntries(
         projectOnly.disabled.map((name) => [name, { command: 'echo', args: ['disabled'], enabled: false }]),
       )
     : {};
-  const mcpConfig = {
-    ...projected.config,
-    mcp_servers: {
-      ...projected.config.mcp_servers,
-      ...disabledNative,
-      ...(legacyProjection ? { node_repl: legacyProjection.server } : {}),
-    },
-  };
   const args = ['app-server', '--stdio'];
   const accountSettings = {
     model_provider: profile.provider,
@@ -329,8 +315,15 @@ export async function planOrdinaryCodexProcess(
       ...accountSettings,
       approval_policy: nativePolicy.approvalPolicy,
       sandbox_mode: nativePolicy.sandbox,
-      ...(Object.keys(servers).length || legacyProjection || projectOnly ? mcpConfig : {}),
     },
+    ...((Object.keys(servers).length || legacyProjection || projectOnly) && {
+      memberMcp: {
+        servers,
+        shellExclusions: [...shellEnvironmentExclusions, ...Object.keys(legacyProjection?.env ?? {})],
+        disabledNative,
+        legacy: legacyProjection?.server,
+      },
+    }),
   };
   const nativeLaunch = resolveCodexAccountLaunch(
     { id: 'codex-native-tool', authType: 'oauth', syntheticNative: true },
@@ -361,7 +354,6 @@ export async function planOrdinaryCodexProcess(
     rpcConfig: accountSettings,
     env: {
       ...Object.fromEntries(allowedEnv.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
-      ...projected.env,
       ...legacyProjection?.env,
       ...(active.length ? loopbackProxyEnvironment(inherited, inherited) : {}),
     },
@@ -369,5 +361,8 @@ export async function planOrdinaryCodexProcess(
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
-  return { args, recipe, env: childEnv, nativePolicy, mcpPolicy, assertLegacyCurrent };
+  const credentials = active.flatMap(([, server]) =>
+    Object.values(codexConfigRecord(server.headers)).filter((value): value is string => typeof value === 'string'),
+  );
+  return { args, recipe, env: childEnv, nativePolicy, mcpPolicy, assertLegacyCurrent, credentials };
 }

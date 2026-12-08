@@ -10,7 +10,7 @@ import {
   releaseInvocationCredentialFile,
 } from '../dist/config/capabilities/mcp-session-credentials.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexConfigObjectFromArgs } from './helpers/codex-launch-config.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';
 import { pluginNativeActionRoutes } from '../dist/routes/plugin-native-action-routes.js';
 import { callMcpProbe, writeMcpProbe } from './helpers/mcp-probe.js';

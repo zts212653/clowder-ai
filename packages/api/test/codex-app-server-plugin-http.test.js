@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
 import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
-import { codexMcpThreadConfigFromSources } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
 import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
 import { prepareCodexEnvironment } from '../dist/utils/codex-network-environment.js';

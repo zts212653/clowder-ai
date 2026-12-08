@@ -167,9 +167,7 @@ async function installRegisteredFixtureCli({ root, origin, command, lines }) {
       `const receipt = ${JSON.stringify(receipt)};`,
       `const origin = ${JSON.stringify(origin)};`,
       'const codexConfigParser = ' +
-        JSON.stringify(
-          new URL('../../dist/domains/cats/services/agents/providers/codex-config-overrides.js', import.meta.url).href,
-        ) +
+        JSON.stringify(new URL('../helpers/codex-launch-config.js', import.meta.url).href) +
         ';',
       'const run = async () => {',
       ...lines,

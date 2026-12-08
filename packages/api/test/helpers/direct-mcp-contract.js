@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { codexConfigObjectFromArgs } from '../../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexConfigObjectFromArgs } from './codex-launch-config.js';
 
 /** External servers retain their exact transport; no resident wrapper exists. */
 export function directMcpContract(server) {

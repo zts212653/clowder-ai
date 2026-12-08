@@ -52,7 +52,7 @@ export async function signedCodexAppServerArgs(t, launch) {
   const { applyLaunchRecipe } = await import(
     pathToFileURL(join(packageRoot, 'src', 'app-server', 'launch-recipe.mjs')).href
   );
-  return applyLaunchRecipe(launch.args, launch.recipe);
+  return applyLaunchRecipe(launch.args, launch.recipe, { ...launch.env });
 }
 
 export async function loadCodexEffectGuard(t) {

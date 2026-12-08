@@ -6,7 +6,7 @@ import test from 'node:test';
 import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
 import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
 import { SHARED_BROWSER_HTTP_PATH } from '../dist/domains/browser/shared-browser-descriptor.js';
-import { codexMcpThreadConfigFromSources } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import { captureCodexMcpInput } from '../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
 import './helpers/setup-cat-registry.js';
 

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { codexConfigObjectFromArgs } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexConfigObjectFromArgs } from './helpers/codex-launch-config.js';
 import { watcherNativePort } from '../dist/domains/concierge/watcher/watcher-native-run.js';
 import { planCodexV2WatcherProcess } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-watcher-launch.js';
 import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';

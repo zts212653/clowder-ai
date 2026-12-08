@@ -35,7 +35,6 @@ const existingNativeLaunchModules = new Set([
   'codex/codex-v2-legacy-node-repl-consent.ts',
   'codex/codex-v2-ordinary-approved-inventory.ts',
   'codex/codex-v2-ordinary-legacy-node-repl.ts',
-  'codex/codex-v2-ordinary-mcp.ts',
   'declared-catalog-reader.ts',
   'dsh/agent-adapter-dsh-acp-client.ts',
   'dsh/agent-adapter-dsh-cli-grant.ts',

@@ -14,10 +14,7 @@ import {
   SHARED_BROWSER_HTTP_PATH,
   sharedBrowserStdioServer,
 } from '../dist/domains/browser/shared-browser-descriptor.js';
-import {
-  codexConfigObjectFromArgs,
-  codexMcpThreadConfigFromSources,
-} from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
+import { codexConfigObjectFromArgs, codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import { resolveKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { resolveProviderMcpConfig } from './helpers/native-mcp-resolution.js';
 

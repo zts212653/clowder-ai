@@ -69,7 +69,13 @@ export function boundNativeProfileLaunchPlans(pluginId: string, entry: AgentAdap
   if (
     !('launchPlan' in entry) ||
     !entry.launchPlan?.every(
-      (plan) => plan.requiresNativeProfile || plan.action === 'detect' || plan.action === 'catalog',
+      ({ requiresNativeProfile, action, executable }) =>
+        requiresNativeProfile ||
+        action === 'detect' ||
+        action === 'catalog' ||
+        ((action === 'listLocalSessions' || action === 'inspectLocalSession') &&
+          executable.source === 'packageNode' &&
+          executable.nativeInput?.accountHistoryControl),
     )
   )
     return;
