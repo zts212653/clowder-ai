@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
-import { createDeclaredCatalogReader } from '../../dist/domains/plugin/declared/agent-adapter-native/declared-catalog-reader.js';
+import { createDeclaredCatalogReader } from '../../dist/domains/plugin/declared/agent-adapter/declared-catalog-reader.js';
 
 const probe = {
   args: ['debug', 'models'],

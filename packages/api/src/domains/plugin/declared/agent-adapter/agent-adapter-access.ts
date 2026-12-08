@@ -353,6 +353,9 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, HostSessionImplementation>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
+        const shipped =
+          admission.packageRecord.provenance?.kind === 'catalog' &&
+          admission.packageRecord.provenance.dependencyClosure === 'shipped';
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -365,6 +368,7 @@ export function createAgentAdapterV2Access(
                 packageDigest: instance.packageDigest,
                 packageRoot,
                 plans: launchPlans,
+                fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
                 readAuthority: () => active(ref),
                 assertMember: (context) => assertPortableMemberAccess(catId, ref, context),
                 invoke: invokeModule,
@@ -439,6 +443,7 @@ export function createAgentAdapterV2Access(
                   declaresResumeFallbackInstructions: capabilities?.resumeFallbackInstructions === true,
                   acceptsNativeFileEvidence: nativeIdentity,
                   acceptsNativeImages: nativeTransport?.acceptsNativeImages === true,
+                  acceptsNativeCompaction: shipped && capabilities?.nativeCompaction === true,
                 },
                 lifetime,
                 {

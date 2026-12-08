@@ -9,6 +9,21 @@ const packagePath = z
 
 const positionalInput = z.enum(['sessionId', 'resumeSessionId', 'model', 'workspace', 'privateHome', 'prompt']);
 const flaggedInput = z.enum(['resumeSessionId', 'model', 'messageImagePaths']);
+const inputToken = '{{input}}';
+const frozenInputTemplate = z
+  .string()
+  .min(1)
+  .max(2_048)
+  .refine((template) => {
+    const pieces = template.split(inputToken);
+    if (pieces.length !== 2 || template.includes('\n') || template.includes('\r')) return false;
+    try {
+      const value: unknown = JSON.parse(pieces.join('""'));
+      return value !== null && typeof value === 'object' && !Array.isArray(value);
+    } catch {
+      return false;
+    }
+  });
 
 export const agentAdapterLaunchPlanSchema = z.strictObject({
   id: planId,
@@ -38,6 +53,12 @@ export const agentAdapterLaunchPlanSchema = z.strictObject({
     ),
   cwd: z.enum(['workspace', 'privateHome']),
   transport: z.literal('stdio'),
+  frozenStdin: z
+    .strictObject({
+      input: z.enum(['prompt', 'instructions']),
+      jsonLine: frozenInputTemplate,
+    })
+    .optional(),
 });
 
 export type AgentAdapterLaunchPlan = z.infer<typeof agentAdapterLaunchPlanSchema>;

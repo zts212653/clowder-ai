@@ -18,7 +18,7 @@ import { awaitStoreRead } from '../../cats/services/stores/ports/StoreReadOption
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions, AuditContext } from '../../cats/services/types.js';
-import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import type { WatcherInvocationOwners, WatcherRunState } from './watcher-invocation-contract.js';
 import { watcherSourceExecution, watcherSourceParent } from './watcher-source-result.js';
 import { watcherToolSurface } from './watcher-surface.js';

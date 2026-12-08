@@ -13,7 +13,8 @@ export type AuthoritativeCompactionEventSource =
    */
   | 'codex_app_server_context_compaction'
   /** Fixed AGY 1.3.5 /compact and post-compaction request wire qualification (F325). */
-  | 'agy_native_checkpoint';
+  | 'agy_native_checkpoint'
+  | 'adapter_native_checkpoint';
 
 export type AuthoritativeCompactionSupport =
   | { readonly status: 'supported'; readonly eventSource: AuthoritativeCompactionEventSource }
@@ -57,7 +58,7 @@ function resolveClaudeHookSupport(input: {
  * checkpoint through an observation from the verified native turn (F325).
  */
 export function resolveAuthoritativeCompactionSupport(input: {
-  readonly capability: Pick<AgentContextCapability, 'provider' | 'carrier'>;
+  readonly capability?: Pick<AgentContextCapability, 'provider' | 'carrier'>;
   readonly eventSource: AuthoritativeCompactionEventSource;
   /** Live readiness of the authenticated project hook that mints Claude's sequence. */
   readonly hookAuthenticationReady?: boolean;
@@ -65,6 +66,8 @@ export function resolveAuthoritativeCompactionSupport(input: {
   readonly hookCarrierReady?: boolean;
   /** This exact invocation has a fresh authenticated seal observation. */
   readonly hookInvocationAttested?: boolean;
+  /** Attached to a declared observation from the active shipped adapter and bound native session. */
+  readonly adapterAttested?: boolean;
 }): AuthoritativeCompactionSupport {
   const {
     capability,
@@ -72,7 +75,10 @@ export function resolveAuthoritativeCompactionSupport(input: {
     hookAuthenticationReady = false,
     hookCarrierReady = false,
     hookInvocationAttested = false,
+    adapterAttested = false,
   } = input;
+  if (eventSource === 'adapter_native_checkpoint' && adapterAttested) return { status: 'supported', eventSource };
+  if (!capability) return { status: 'unsupported', reason: 'typed_event_unroutable' };
   if (
     capability.provider === 'anthropic' &&
     (capability.carrier === 'print_sdk' || capability.carrier === 'agent_sdk') &&

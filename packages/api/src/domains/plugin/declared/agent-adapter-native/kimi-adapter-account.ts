@@ -11,7 +11,7 @@ import { writeFileAtomic } from '../../../../config/write-file-atomic.js';
 import { resolveCatCafeDataRoot } from '../../../../utils/cli-process-ownership.js';
 import { resolveKimiRuntimePaths } from '../../../../utils/kimi-cli-runtime.js';
 import { providerProfileAccountSnapshot } from '../../../cats/services/agents/invocation/execution-account-binding.js';
-import { hardenPrivateDirectory } from './agent-adapter-platform-process.js';
+import { hardenPrivateDirectory } from '../agent-adapter/agent-adapter-platform-process.js';
 
 export async function resolveKimiAdapterAccount(
   projectRoot: string,

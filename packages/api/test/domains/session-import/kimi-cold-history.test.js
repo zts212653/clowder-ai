@@ -26,7 +26,7 @@ import { InMemoryContextEpochStore } from '../../../dist/domains/cats/services/s
 import { DeliveryCursorStore } from '../../../dist/domains/cats/services/stores/ports/DeliveryCursorStore.js';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { SessionChainStore } from '../../../dist/domains/cats/services/stores/ports/SessionChainStore.js';
-import { createAgentAdapterNativeProcess } from '../../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-native-process.js';
 import { setupAgentAdapterV1Archive } from '../../helpers/agent-adapter-v1-archive.js';
 import { canonicalTestMessageInput } from '../../helpers/message-from-fixtures.js';
 

@@ -20,7 +20,10 @@ import {
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { hardenPrivateDirectory, isPrivateDirectorySecure } from '../agent-adapter-platform-process.js';
+import {
+  hardenPrivateDirectory,
+  isPrivateDirectorySecure,
+} from '../../agent-adapter/agent-adapter-platform-process.js';
 import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';

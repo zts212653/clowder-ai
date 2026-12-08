@@ -7,7 +7,7 @@ import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { sourceSemver } from '../../manager/local-directory-semver.js';
-import { probeCliVersion } from './agent-adapter-platform-process.js';
+import { probeCliVersion } from '../agent-adapter/agent-adapter-platform-process.js';
 
 export const openCodeNativeId = /^ses_[a-zA-Z0-9]+$/;
 export const readOnlyAgent = 'cat-cafe-read-only';

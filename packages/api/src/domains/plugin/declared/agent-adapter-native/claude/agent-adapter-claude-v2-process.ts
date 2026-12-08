@@ -35,7 +35,7 @@ import {
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
-} from '../agent-adapter-platform-process.js';
+} from '../../agent-adapter/agent-adapter-platform-process.js';
 import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
 
 export const claudeV2CanaryRoleRef = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';

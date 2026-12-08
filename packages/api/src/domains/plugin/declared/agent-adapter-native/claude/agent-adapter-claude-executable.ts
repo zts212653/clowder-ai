@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
-import { probeCliVersion } from '../agent-adapter-platform-process.js';
+import { probeCliVersion } from '../../agent-adapter/agent-adapter-platform-process.js';
 
 const minimumClaudePatch = { managed: 334, 'native-profile': 335 } as const;
 type ClaudeExecutablePurpose = keyof typeof minimumClaudePatch;

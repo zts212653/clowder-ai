@@ -13,7 +13,7 @@ import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { agyAdapterRef, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import { grantSavedAgyAcp, grantSavedAgyStdio } from './agent-adapter-agy-acp-grant.js';
-import { createAgentAdapterNativeProcess } from './agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../agent-adapter/agent-adapter-native-process.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
 
 const nativeId = /^[a-z0-9][a-z0-9_-]{0,127}$/i;
@@ -239,7 +239,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
         const { prepareAgyNativeLaunch } = await import(
           '../../../cats/services/agents/providers/agy-native/agy-native-launch.js'
         );
-        const { asRecord, readAgyNativeEnvelope, verifiedInitSessionId, verifyAgyNativeResult } = await import(
+        const { readAgyNativeEnvelope, verifiedInitSessionId, verifyAgyNativeResult } = await import(
           '../../../cats/services/agents/providers/agy-native/agy-native-stream-validation.js'
         );
         const plan = await prepareAgyNativeLaunch({
@@ -297,7 +297,6 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
           }));
           const stream = await run(input, active);
           let bound: string | undefined;
-          let terminal = false;
           for await (const frame of stream) {
             if (frame.kind === 'record') {
               const record = readAgyNativeEnvelope(frame.value);
@@ -327,29 +326,7 @@ export const grantAgentAdapterAgy: AgentAdapterRuntimeGrant = (request) => {
                 await opts.beforeProviderLaunch?.(plan.preparedRequest);
                 await assertLaunchCurrent();
                 writeInput(stdinInput);
-              } else if (record.event === 'result') {
-                verifyAgyNativeResult(record, bound ?? null);
-                terminal = true;
-              } else if (bundled && !active.aborted && bound && !terminal && record.event === 'step_update') {
-                const step = asRecord(record.step_update);
-                const index = step?.step_index;
-                if (
-                  step?.conversation_id === bound &&
-                  step.step_type === 'checkpoint' &&
-                  step.state === 'DONE' &&
-                  typeof index === 'number' &&
-                  Number.isSafeInteger(index) &&
-                  index >= 0
-                )
-                  scope.recordNativeCompaction?.(
-                    {
-                      eventId: `agy-native:${bound}:checkpoint:${index}`,
-                      runtimeSessionId: bound,
-                      evidenceRef: `agy_native_checkpoint:${bound}:${index}`,
-                    },
-                    { eventSource: 'agy_native_checkpoint', provider: 'google', carrier: 'agy_stream_json' },
-                  );
-              }
+              } else if (record.event === 'result') verifyAgyNativeResult(record, bound ?? null);
             }
             yield frame;
           }

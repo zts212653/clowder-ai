@@ -25,11 +25,7 @@ import type {
   TurnRef,
 } from '../../cats/services/agents/session-contract/types.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
-import type {
-  LocalSessionReadInput,
-  NativeCompactionCarrier,
-  ProviderCompactionObservation,
-} from '../../cats/services/types.js';
+import type { LocalSessionReadInput } from '../../cats/services/types.js';
 import { deferred } from '../external-runtime/runtime-execution.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
 import { projectNativeLaunch } from './agent-adapter/project-agent-native-launch.js';
@@ -54,7 +50,6 @@ export type AgentAdapterSessionScope = Readonly<
     'sessionId' | 'cwd' | 'config' | 'executionAccount' | 'instructions' | 'model' | 'hostOptions'
   > & {
     recordNativeBinding?(binding: NativeSessionBinding): void;
-    recordNativeCompaction?(observation: ProviderCompactionObservation, carrier: NativeCompactionCarrier): void;
     recordNativeLaunchRejected?(reason: string): void;
     recordNativeExitDiagnostic?(code: NativeExitDiagnostic): void;
     recordNativeExitDetail?(detail: NativeExitDetail): void;
@@ -79,6 +74,7 @@ type HostOptions = NonNullable<OpenSessionInput['hostOptions']>;
 export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | 'accountEnv' | 'toolExecutionPolicy'> & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
   roleId?: string;
+  model?: string;
 } & (
     | {
         action: 'openSession';
@@ -90,6 +86,7 @@ export type AgentAdapterV2HostContext = Pick<HostOptions, 'executionAccount' | '
         action: 'startTurn';
         cwd?: HostOptions['workingDirectory'];
         invocationId: TurnInput['invocation']['invocationId'];
+        nativeSessionId?: string;
         prepareWorkerTurn?: () => Promise<unknown>;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
@@ -132,6 +129,7 @@ interface PortableSessionTransport {
   readonly declaresResumeFallbackInstructions?: boolean;
   readonly acceptsNativeFileEvidence?: boolean;
   readonly acceptsNativeImages?: boolean;
+  readonly acceptsNativeCompaction?: boolean;
 }
 
 function protocolError(): never {
@@ -185,10 +183,6 @@ export function createAgentAdapterSessionProvider(
     terminal: {
       readNativeUsage?: () => NativeContextUsage | undefined;
       readNativeServedModel?: () => NativeServedModel | undefined;
-      consumeNativeCompaction?: (
-        observation: ProviderCompactionObservation,
-        binding: NativeSessionBinding | undefined,
-      ) => NativeCompactionCarrier | undefined;
       readNativeGeneratedImages?: () => Iterable<RichMediaGalleryBlock>;
       initialReceipt?: { deliveryId: string; acknowledge: () => void };
     },
@@ -264,10 +258,12 @@ export function createAgentAdapterSessionProvider(
         publishedTurnBinding = true;
       }
       if (event.type === 'compaction_observed') {
-        const nativeCarrier = terminal.consumeNativeCompaction?.(event.observation, verified);
+        const adapterAttested =
+          portable?.acceptsNativeCompaction &&
+          (verified?.cliSessionId ?? prior?.nativeId) === event.observation.runtimeSessionId;
         yield {
           ...event,
-          ...(nativeCarrier ? { nativeCarrier } : {}),
+          ...(adapterAttested ? { adapterAttested: true as const } : {}),
           scope: 'session',
           sessionId,
           nativeTurnRef: turn.nativeTurnId,
@@ -412,6 +408,8 @@ export function createAgentAdapterSessionProvider(
               signal,
               {
                 action: 'openSession',
+                roleId: portable.catId,
+                model,
                 ...(portable.declaresRemoteHttp ? { roleId: portable.catId } : {}),
                 cwd,
                 invocationId: hostOptions?.invocationId,
@@ -508,10 +506,6 @@ export function createAgentAdapterSessionProvider(
         signal.throwIfAborted();
       }
       let verifiedBinding: NativeSessionBinding | undefined;
-      const nativeCompactions = new Map<
-        string,
-        { observation: ProviderCompactionObservation; carrier: NativeCompactionCarrier } | undefined
-      >();
       let nativeExitDiagnostic: NativeExitDiagnostic | undefined;
       let nativeExitDetail: NativeExitDetail | undefined;
       let nativeUsage: NativeContextUsage | undefined;
@@ -569,6 +563,9 @@ export function createAgentAdapterSessionProvider(
             signal,
             {
               action: 'startTurn',
+              roleId: portable.catId,
+              model: liveModel ? preferences?.model : binding.scope.model,
+              nativeSessionId: binding.nativeId,
               ...(portable.declaresRemoteHttp
                 ? {
                     roleId: portable.catId,
@@ -621,10 +618,6 @@ export function createAgentAdapterSessionProvider(
               if (verifiedBinding && verifiedBinding.cliSessionId !== nativeBinding.cliSessionId) protocolError();
               verifiedBinding = nativeBinding;
             },
-            recordNativeCompaction(observation, carrier) {
-              if (!nativeCompactions.has(observation.eventId))
-                nativeCompactions.set(observation.eventId, { observation, carrier });
-            },
             recordNativeLaunchRejected(reason) {
               launch.rejection = new HostProviderLaunchRejected(reason);
             },
@@ -666,20 +659,6 @@ export function createAgentAdapterSessionProvider(
         () => (signal?.aborted ? undefined : nativeExitDiagnostic),
         () => (signal?.aborted ? undefined : nativeExitDetail),
         {
-          consumeNativeCompaction(observation, nativeBinding) {
-            const admitted = nativeCompactions.get(observation.eventId);
-            if (
-              signal.aborted ||
-              !admitted ||
-              nativeBinding?.carrier !== admitted.carrier.carrier ||
-              nativeBinding.cliSessionId !== observation.runtimeSessionId ||
-              admitted.observation.runtimeSessionId !== observation.runtimeSessionId ||
-              admitted.observation.evidenceRef !== observation.evidenceRef
-            )
-              return;
-            nativeCompactions.set(observation.eventId, undefined);
-            return admitted.carrier;
-          },
           readNativeUsage: options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeUsage) : undefined,
           readNativeServedModel: () => (signal?.aborted ? undefined : nativeServedModel),
           readNativeGeneratedImages: portable

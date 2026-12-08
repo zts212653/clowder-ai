@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { readOpenCodeLocalSessions } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionIndex.js';
 import { inspectOpenCodeLocalSession } from '../dist/domains/cats/services/session/import/OpenCodeLocalSessionInspection.js';
 import { createOpenCodeRunJsonTransport } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
-import { createUnixProviderHostScope } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { resolveOpenCodeExecutable } from '../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
 import { resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';

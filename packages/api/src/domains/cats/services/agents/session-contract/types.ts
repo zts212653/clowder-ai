@@ -171,7 +171,7 @@ export type SessionEvent = { scope: 'session'; sessionId: HostSessionId; seq: nu
   | {
       type: 'compaction_observed';
       observation: Service.ProviderCompactionObservation;
-      nativeCarrier?: Service.NativeCompactionCarrier;
+      adapterAttested?: true;
     }
   | { type: 'context'; usage?: Service.TokenUsage; windowTokens?: number; model?: string }
 );

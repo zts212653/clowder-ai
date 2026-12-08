@@ -28,8 +28,8 @@ import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import { grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';
-import { launchPlatformAgentAdapterProcess } from './agent-adapter-platform-process.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
+import { launchPlatformAgentAdapterProcess } from '../agent-adapter/agent-adapter-platform-process.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from '../agent-adapter/declared-catalog-reader.js';
 import {
   finalizerAgent,
   isCompatibleOpenCodeVersion,

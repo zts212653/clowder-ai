@@ -19,7 +19,7 @@ import {
   createUnixProviderHost,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
-} from '../agent-adapter-native/agent-adapter-platform-process.js';
+} from './agent-adapter-platform-process.js';
 
 type Source = Pick<PluginRuntimeAdmission['instance'], 'pluginId' | 'packageDigest' | 'lifecycleState'>;
 type PackageRecord = Pick<
@@ -67,6 +67,8 @@ type LaunchScope = {
   resumeSessionId?: string;
   model?: string;
   prompt?: string;
+  instructions?: string;
+  sessionHome?: string;
   activation: AbortSignal;
   assertCurrent: () => Promise<void>;
   onRetired?: () => void;
@@ -74,6 +76,25 @@ type LaunchScope = {
 
 function refuse(reason: string): never {
   throw new HostProviderLaunchRejected(reason);
+}
+
+export async function createAgentLaunchHome(): Promise<string> {
+  const root = await realpath(tmpdir());
+  if (process.platform !== 'win32') return mkdtemp(resolve(root, 'agent-launch-'));
+  const home = resolve(root, `agent-launch-${randomUUID()}`);
+  createWin32PrivateDirectory(home);
+  return home;
+}
+
+export async function releaseAgentLaunchHome(home: string): Promise<void> {
+  const root = await realpath(tmpdir());
+  const physical = await realpath(home).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!physical) return;
+  if (!isPathUnderRoots(home, [root]) || !pathsEqual(home, physical))
+    refuse('Agent launch private directory is outside its admitted scope');
+  await rm(home, { recursive: true, force: true, maxRetries: 2 });
 }
 
 async function physicalFile(path: string) {
@@ -127,7 +148,7 @@ export function createAgentLaunchInspection(
 /** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
 export async function captureAgentLaunchInput(
   plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, resumeSessionId, prompt }: LaunchScope,
+  { packageRoot, workspace, sessionId, model, resumeSessionId, prompt, instructions }: LaunchScope,
 ) {
   if (plan.requiresNativeProfile) refuse('Agent launch requires a scoped native profile');
   const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
@@ -144,6 +165,12 @@ export async function captureAgentLaunchInput(
     workspace: directory,
     prompt,
   });
+  const frozenInput = plan.frozenStdin && (plan.frozenStdin.input === 'prompt' ? prompt : instructions);
+  if (plan.frozenStdin && frozenInput === undefined) refuse('Agent launch frozen input is unavailable');
+  const stdin =
+    plan.frozenStdin && frozenInput !== undefined
+      ? plan.frozenStdin.jsonLine.replace('{{input}}', () => JSON.stringify(frozenInput))
+      : undefined;
   const fingerprint = createHash('sha256')
     .update(
       JSON.stringify([
@@ -155,10 +182,11 @@ export async function captureAgentLaunchInput(
         String(directoryIdentity.dev),
         String(directoryIdentity.ino),
         args,
+        stdin,
       ]),
     )
     .digest('hex');
-  return { executable: executable.path, script: script?.path, workspace: directory, args, fingerprint };
+  return { executable: executable.path, script: script?.path, workspace: directory, args, stdin, fingerprint };
 }
 
 /** Expand declared arguments from Host-owned inputs. A flagged optional input contributes nothing when absent. */
@@ -210,24 +238,20 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
     const frozen = await captureAgentLaunchInput(plan, scope);
     signal.throwIfAborted();
     // session.prepare starts here. All writes belong to this process and remain private until its tree is gone.
-    const tempRoot = await realpath(tmpdir());
     const windows = process.platform === 'win32';
-    const home = windows
-      ? resolve(tempRoot, `agent-launch-${randomUUID()}`)
-      : await mkdtemp(resolve(tempRoot, 'agent-launch-'));
+    const home = scope.sessionHome ?? (await createAgentLaunchHome());
     let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
     let retired: Promise<void> | undefined;
     const retire = () =>
       (retired ??= (async () => {
         if (host) await confirmProviderRetired(host, 'Agent launch');
-        await rm(home, { recursive: true, force: true, maxRetries: 2 });
+        if (!scope.sessionHome) await releaseAgentLaunchHome(home);
         scope.onRetired?.();
       })().catch((error) => {
         retired = undefined;
         throw error;
       }));
     try {
-      if (windows) createWin32PrivateDirectory(home);
       if (
         !(await lstat(home)).isDirectory() ||
         !pathsEqual(home, await realpath(home)) ||
@@ -269,8 +293,23 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           redactStderr: (line) => sanitizeCliStderr(line, { additionalHomePaths: [home] }),
         },
       );
+      let frozenInput = frozen.stdin;
       return {
         ...child,
+        ...(plan.frozenStdin && {
+          async writeFrozenInput() {
+            signal.throwIfAborted();
+            if (frozenInput === undefined) refuse('Agent launch frozen input has already been consumed');
+            const stdin = frozenInput;
+            frozenInput = undefined;
+            await scope.assertCurrent();
+            signal.throwIfAborted();
+            await child.write(Buffer.from(stdin + '\n'));
+          },
+          async write() {
+            refuse('Agent launch process accepts only its frozen input');
+          },
+        }),
         exit: (async function* () {
           try {
             for await (const result of child.exit) {

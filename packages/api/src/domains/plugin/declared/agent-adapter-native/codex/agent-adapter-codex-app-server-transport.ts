@@ -31,14 +31,12 @@ import {
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
+import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from '../declared-catalog-reader.js';
-import {
-  CODEX_CAPACITY_RECOVERY_CONTEXT,
-  createCodexAppServerObservation,
-} from './agent-adapter-codex-app-server-observation.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
+import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
 import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import {
@@ -653,8 +651,7 @@ async function startTurn(
     const assertBinding = context?.nativeLaunch?.assertSessionBindingCurrent;
     const record = beforeProviderLaunch;
     const job = questionScope?.job;
-    const capacityRecovery =
-      observation &&
+    const recordContinuation =
       prior.exactSavedResume &&
       prior.instructions &&
       !imageInput &&
@@ -668,48 +665,25 @@ async function startTurn(
       anchor.invocationId === job.execution.invocationId &&
       anchor.promptMessageIds.length > 0 &&
       anchor.promptMessageIds.every((id) => id.trim())
-        ? {
-            originalPrompt: prompt,
-            async record() {
-              signal.throwIfAborted();
-              if (admitted.get(sessionId) !== prior) rejected('capacity continuation lost its admitted session');
+        ? createAgentContinuationRecorder({
+            signal,
+            invocationId: sessionId,
+            prepared: { runtime, tools, providerNativeVisibility: 'unknown' },
+            record,
+            onRecorded: observation?.resetTurn,
+            async assertCurrent() {
               await assertBinding();
-              signal.throwIfAborted();
-              await record({
-                v: 1,
-                boundaryReason: 'provider_capacity_recovery',
-                message: { body: '' },
-                nativeInstructions: [
-                  {
-                    body: CODEX_CAPACITY_RECOVERY_CONTEXT,
-                    injectionDecision: 'app_server_capacity_recovery_context',
-                    sourceRefs: [{ owner: 'runtime_context', ref: `capacity-recovery:${sessionId}` }],
-                  },
-                ],
-                runtime,
-                tools,
-                providerNativeVisibility: 'unknown',
-              });
-              await assertBinding();
-              const current = await readOrdinaryCodexScope(context, job);
-              signal.throwIfAborted();
-              if (admitted.get(sessionId) !== prior || current.key !== scopeKey)
+              if (admitted.get(sessionId) !== prior || windowsProviderHostScopeFor(sessionId) !== job)
                 rejected('capacity continuation lost its admitted session');
             },
-          }
+          })
         : undefined;
-    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal, paths, capacityRecovery);
-    if (!question && !observation) return invokeModule('startTurn', params, signal);
-    const stream = (await invokeModule(
-      'startTurn',
-      capacityRecovery ? { ...params, capacityRecoveryContext: CODEX_CAPACITY_RECOVERY_CONTEXT } : params,
-      signal,
-      question
-        ? {
-            requestInteraction: question.requestInteraction,
-          }
-        : undefined,
-    ).catch(async (error) => {
+    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal, paths);
+    if (!question && !observation && !recordContinuation) return invokeModule('startTurn', params, signal);
+    const stream = (await invokeModule('startTurn', params, signal, {
+      requestInteraction: question?.requestInteraction,
+      recordContinuation,
+    }).catch(async (error) => {
       await question?.close();
       throw error;
     })) as AsyncIterable<unknown> | undefined;
@@ -826,10 +800,6 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
             return { status: 'rejected', reason: 'invalid_input' };
           break;
         }
-        case 'cancel':
-          if (typeof params.sessionId === 'string' && params.sessionId === params.invocationId)
-            admitted.get(params.sessionId)?.observation?.cancelCapacity();
-          break;
         case 'release':
           if (typeof params.sessionId === 'string') {
             admitted.delete(params.sessionId);

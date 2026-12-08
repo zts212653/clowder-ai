@@ -24,7 +24,7 @@ import {
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
-} from '../agent-adapter-platform-process.js';
+} from '../../agent-adapter/agent-adapter-platform-process.js';
 import { resolveClaudeExecutable } from './agent-adapter-claude-executable.js';
 import { claudeNativeWorkspaceSettings } from './agent-adapter-claude-native-acl.js';
 

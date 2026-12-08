@@ -18,7 +18,7 @@ import {
   confirmProviderRetired,
   createUnixProviderHost,
   launchPlatformAgentAdapterProcess,
-} from './agent-adapter-platform-process.js';
+} from '../agent-adapter/agent-adapter-platform-process.js';
 
 const log = createModuleLogger('plugin/agy-acp-resident');
 const closeWaitMs = 10_000;

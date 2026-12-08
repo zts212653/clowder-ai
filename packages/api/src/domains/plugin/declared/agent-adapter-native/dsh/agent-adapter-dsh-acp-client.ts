@@ -29,7 +29,7 @@ import {
 import type { AgentServiceOptions } from '../../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { createTappedAcpClient } from '../agent-adapter-acp-client-helpers.js';
-import { confirmProviderRetired } from '../agent-adapter-platform-process.js';
+import { confirmProviderRetired } from '../../agent-adapter/agent-adapter-platform-process.js';
 import { prepareDshDesktop } from './agent-adapter-dsh-native-grant.js';
 
 export type DshAcpAudit = NonNullable<AgentServiceOptions['auditContext']>;

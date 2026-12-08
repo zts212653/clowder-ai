@@ -49,7 +49,7 @@ import {
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
-import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../../agent-adapter/agent-adapter-native-process.js';
 import { matchesOfficialNativeSession } from '../verified-native-session-behavior.js';
 import { captureCodexCliContext } from './agent-adapter-codex-cli-context.js';
 

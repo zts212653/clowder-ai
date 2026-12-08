@@ -5,7 +5,7 @@ import {
   inspectAcpLocalSession,
   readAcpLocalSessions,
 } from '../../dist/domains/cats/services/session/import/AcpLocalSessionReader.js';
-import { confirmProviderRetired } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { confirmProviderRetired } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 
 test('ACP session inspection matches the requested ID and authorized workspace across pages', async (t) => {
   const cwd = resolve('selected-workspace');

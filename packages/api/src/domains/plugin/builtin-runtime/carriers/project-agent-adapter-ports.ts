@@ -1,4 +1,7 @@
 import {
+  agentAdapterContinuationRequestSchema,
+  agentAdapterFileRequestSchema,
+  agentAdapterProfileFileSchema,
   type AgentAdapterEntry,
   type AgentAdapterNativeRuntime,
   type AgentAdapterOperation,
@@ -71,6 +74,18 @@ export function projectAgentAdapterPorts(
     ports.prepare = native.prepare?.bind(native);
     ports.run = native.run?.bind(native);
     ports.recordSessionFingerprint = native.recordSessionFingerprint?.bind(native);
+    const read = native.readNativeFile?.bind(native);
+    const list = native.listNativeFiles?.bind(native);
+    const stage = native.stageProfileFile?.bind(native);
+    if (read)
+      ports.readNativeFile = (input, requested) =>
+        read(agentAdapterFileRequestSchema.parse(input), scopedSignal(requested));
+    if (list)
+      ports.listNativeFiles = (input, requested) =>
+        list(agentAdapterFileRequestSchema.pick({ resourceId: true }).parse(input), scopedSignal(requested));
+    if (stage)
+      ports.stageProfileFile = (input, requested) =>
+        stage(agentAdapterProfileFileSchema.parse(input), scopedSignal(requested));
   }
   if (!legacy && (sessionAction || action === 'cancel' || action === 'release')) {
     ports.acp = native.acp;
@@ -81,6 +96,10 @@ export function projectAgentAdapterPorts(
   }
   if (!legacy && action === 'startTurn') {
     ports.authorizeTurn = native.authorizeTurn?.bind(native);
+    const record = native.recordContinuation?.bind(native);
+    if (record)
+      ports.recordContinuation = (input, requested) =>
+        record(agentAdapterContinuationRequestSchema.parse(input), scopedSignal(requested));
     const requestJson = native.requestJson?.bind(native);
     if (requestJson && capability?.remoteHttp) {
       ports.requestJson = (input, requested) => requestJson(input, scopedSignal(requested));

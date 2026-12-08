@@ -32,7 +32,7 @@ import { kimiNativeMemberPreparation } from './agent-adapter-kimi-native-grant.j
 import { grantKimiNativeControl } from './agent-adapter-kimi-standard-acp-grant.js';
 import { grantAgentAdapterNativeRuntime } from './agent-adapter-native-grant.js';
 import { grantOpenCodeNativeControl } from './agent-adapter-opencode-acp-grant.js';
-import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
+import { boundCatalogProbe, createDeclaredCatalogReader } from '../agent-adapter/declared-catalog-reader.js';
 import { verifyOfficialNativeSession } from './verified-native-session-behavior.js';
 
 type GrantRequest = Parameters<AgentAdapterRuntimeGrant>[0];

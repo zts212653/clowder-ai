@@ -32,7 +32,10 @@ import {
 import { HostProviderLaunchRejected } from '../../../../cats/services/agents/session-contract/types.js';
 import type { AgentServiceOptions, AuditContext } from '../../../../cats/services/types.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
-import { confirmProviderRetired, launchPlatformAgentAdapterProcess } from '../agent-adapter-platform-process.js';
+import {
+  confirmProviderRetired,
+  launchPlatformAgentAdapterProcess,
+} from '../../agent-adapter/agent-adapter-platform-process.js';
 
 type SavedLaunch = NonNullable<AgentServiceOptions['registeredAcpLaunch']>;
 type SessionLaunch = {

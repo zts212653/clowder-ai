@@ -153,7 +153,7 @@ import {
   type AsrPersonMemoryPresentationEnvelope,
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
-import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import {
@@ -6664,10 +6664,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
         // never do (F149, F198 Phase C), so a member cannot keep itself alive without working.
         memberTimeout?.observe(msg);
         if (msg.contextCompaction) {
-          const compactionCapability =
-            'event' in msg.contextCompaction
-              ? (msg.contextCompaction.attestedCarrier ?? contextCapability)
-              : contextCapability;
+          const adapterAttested = 'event' in msg.contextCompaction && msg.contextCompaction.adapterAttested === true;
           // F117 K2: in-process hooks are authenticated by construction and registered by the
           // carrier itself; only a project hook depends on callback auth and the workspace files.
           const hookAuthenticationReady =
@@ -6681,15 +6678,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
           // Ask the state machine with no attestation first. Only its specific
           // "attestation unavailable" edge authorizes the session read below;
           // auth/carrier/capability failures stop before sequence state.
-          let support = compactionCapability
-            ? resolveAuthoritativeCompactionSupport({
-                capability: compactionCapability,
-                eventSource: msg.contextCompaction.eventSource,
-                hookAuthenticationReady,
-                hookCarrierReady,
-                hookInvocationAttested: false,
-              })
-            : { status: 'unsupported' as const, reason: 'typed_event_unroutable' as const };
+          let support =
+            contextCapability || adapterAttested
+              ? resolveAuthoritativeCompactionSupport({
+                  capability: contextCapability,
+                  eventSource: msg.contextCompaction.eventSource,
+                  hookAuthenticationReady,
+                  hookCarrierReady,
+                  hookInvocationAttested: false,
+                  adapterAttested,
+                })
+              : { status: 'unsupported' as const, reason: 'typed_event_unroutable' as const };
           let activeClaudeRecord: Awaited<ReturnType<ISessionChainStore['getActive']>> = null;
           let claudeObservationKey: string | undefined;
           if (

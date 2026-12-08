@@ -10,7 +10,7 @@ import {
 } from '../../../utils/windows-provider-host.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
 import type { AgentService, AgentServiceOptions } from '../../cats/services/types.js';
-import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { createUnixProviderHostScope } from '../../plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { memoryOperationsThreadId } from '../MemoryOperationsThread.js';
 import { lunaReadOnlyToolPolicy } from './LunaNativeRun.js';
 

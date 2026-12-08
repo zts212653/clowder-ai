@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { AcpContentBlock, AcpInitializeResult, AcpSessionUpdate, AcpStopReason } from './acp.js';
 import type { AgentAdapterDetection } from './adapter-declaration.js';
 import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './adapter-local-session.js';
@@ -60,6 +61,8 @@ export interface AgentAdapterProcess {
   readonly stdout: AsyncIterable<Uint8Array>;
   readonly stderr: AsyncIterable<Uint8Array>;
   write(chunk: Uint8Array): Promise<void>;
+  /** Send the Host's fixed input once after the adapter has completed its native handshake. */
+  writeFrozenInput?(): Promise<void>;
   endInput(): Promise<void>;
   /** The Host reports one result after the child has exited. */
   readonly exit: AsyncIterable<{ code: number | null; signal: string | null }>;
@@ -156,6 +159,25 @@ export type AgentAdapterControlObserver = (
   event: unknown,
 ) => boolean | AgentAdapterReviewSnapshot | Promise<boolean | AgentAdapterReviewSnapshot>;
 
+export const agentAdapterContinuationRequestSchema = z.strictObject({
+  boundaryReason: z.literal('provider_capacity_recovery'),
+  nativeInstruction: z
+    .string()
+    .min(1)
+    .max(2_048)
+    .refine((value) => value.trim().length > 0 && !value.includes('\0')),
+});
+export const agentAdapterFileRequestSchema = z.strictObject({
+  resourceId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+  path: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/i)
+    .optional(),
+});
+export const agentAdapterProfileFileSchema = agentAdapterFileRequestSchema
+  .pick({ resourceId: true })
+  .extend({ text: z.string().max(1024 * 1024) });
+
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   acp?: AgentAdapterAcpRuntime;
@@ -166,6 +188,14 @@ export interface AgentAdapterNativeRuntime {
     list?(limit: number, signal: AbortSignal): Promise<AgentAdapterLocalSessionList>;
     inspect?(sessionId: string, signal: AbortSignal): Promise<AgentAdapterLocalSession>;
   };
+  /** Read or enumerate only named files and directories scoped by the Host. */
+  readNativeFile?(
+    input: z.infer<typeof agentAdapterFileRequestSchema>,
+    signal: AbortSignal,
+  ): Promise<string | undefined>;
+  listNativeFiles?(input: { resourceId: string }, signal: AbortSignal): Promise<readonly string[]>;
+  /** Stage one declared resource inside the Host-owned session profile. */
+  stageProfileFile?(input: z.infer<typeof agentAdapterProfileFileSchema>, signal: AbortSignal): Promise<void>;
   watcher?: AgentAdapterWatcherRuntime;
   live?: AgentAdapterLiveRuntime;
   /** The abort signal cancels launch. Activation and session release own the opened process. */
@@ -191,6 +221,9 @@ export interface AgentAdapterNativeRuntime {
     allowTools?: boolean;
     readOnly?: boolean;
     cwd?: string;
+    profileHome?: string;
+    roleId?: string;
+    model?: string;
     configurationScope?: string;
     turnBridge?: boolean;
   }>;
@@ -199,6 +232,8 @@ export interface AgentAdapterNativeRuntime {
     input: { hostSessionId: string; nativeSessionId: string; prompt: string },
     signal: AbortSignal,
   ): Promise<{ ok: true }>;
+  /** Persist the bounded follow-up before emitting it on the already admitted process. */
+  recordContinuation?(input: z.infer<typeof agentAdapterContinuationRequestSchema>, signal: AbortSignal): Promise<void>;
   recordSessionFingerprint?(
     input: { hostSessionId: string; nativeSessionId: string; fingerprint: string },
     signal: AbortSignal,

@@ -24,7 +24,7 @@ import {
   type StageMessageImages,
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
-import { createAgentAdapterNativeProcess } from '../agent-adapter-native-process.js';
+import { createAgentAdapterNativeProcess } from '../../agent-adapter/agent-adapter-native-process.js';
 import {
   appendClaudePrintSettings,
   buildClaudePrintAccountEnv,

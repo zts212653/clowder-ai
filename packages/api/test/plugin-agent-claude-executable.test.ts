@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { probeCliVersion } from '../src/domains/plugin/declared/agent-adapter-native/agent-adapter-platform-process.js';
+import { probeCliVersion } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import {
   parseClaudeStableVersion,
   resolveClaudeExecutable,

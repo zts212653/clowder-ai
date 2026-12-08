@@ -80,6 +80,12 @@ export function projectAgentAdapterProcess(
         if (!(chunk instanceof Uint8Array)) throw new TypeError('Agent process input must contain bytes');
         await child.write(chunk);
       },
+      ...(child.writeFrozenInput && {
+        async writeFrozenInput() {
+          assertOpen();
+          await child.writeFrozenInput?.();
+        },
+      }),
       async endInput() {
         assertOpen();
         await child.endInput();

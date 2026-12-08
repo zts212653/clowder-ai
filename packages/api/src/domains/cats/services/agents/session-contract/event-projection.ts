@@ -29,14 +29,14 @@ export function projectSessionEvent(
     case 'input_completion':
       return [];
     case 'compaction_observed':
-      if (!event.nativeCarrier) return [];
+      if (!event.adapterAttested) return [];
       message = {
         type: 'status',
         content: 'thinking',
         contextCompaction: {
-          eventSource: event.nativeCarrier.eventSource,
+          eventSource: 'adapter_native_checkpoint',
           event: event.observation,
-          attestedCarrier: event.nativeCarrier,
+          adapterAttested: true,
         },
       };
       break;

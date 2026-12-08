@@ -53,6 +53,12 @@ export type {
   AgentAdapterProcess,
 } from './adapter-native-runtime.js';
 export {
+  agentAdapterContinuationRequestSchema,
+  agentAdapterFileRequestSchema,
+  agentAdapterProfileFileSchema,
+} from './adapter-native-runtime.js';
+export type { AgentAdapterFileResource } from './adapter-v2-declaration.js';
+export {
   agentAdapterCancelResultSchema,
   agentAdapterContinuitySchema,
   agentAdapterEventSchema,

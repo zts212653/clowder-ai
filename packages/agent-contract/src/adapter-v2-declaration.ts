@@ -50,6 +50,42 @@ const nativeRelativePath = z
   .string()
   .max(192)
   .refine((value) => value.split('/').every((part) => nativePathSegment.safeParse(part).success));
+const nativeJsonField = z
+  .string()
+  .regex(/^[a-z0-9_-]+(\.[a-z0-9_-]+){0,7}$/i)
+  .max(192);
+const nativeJsonProjection = z
+  .strictObject({
+    values: z.array(nativeJsonField).max(32).optional(),
+    presence: z.array(nativeJsonField).max(32).optional(),
+  })
+  .refine(({ values, presence }) => Boolean(values?.length || presence?.length));
+const nativeFileResource = z
+  .discriminatedUnion('access', [
+    z.strictObject({
+      id: z.string().regex(segment),
+      root: z.enum(['workspace', 'configuration', 'history', 'profile']),
+      path: nativeRelativePath,
+      access: z.literal('file'),
+      json: nativeJsonProjection.optional(),
+    }),
+    z.strictObject({
+      id: z.string().regex(segment),
+      root: z.enum(['workspace', 'configuration', 'history', 'profile']),
+      path: nativeRelativePath,
+      access: z.literal('directory'),
+      suffix: z.string().regex(/^\.[a-z0-9]{1,12}$/i),
+      json: nativeJsonProjection.optional(),
+    }),
+    z.strictObject({
+      id: z.string().regex(segment),
+      root: z.literal('profile'),
+      path: nativeRelativePath,
+      access: z.literal('stage'),
+    }),
+  ])
+  .refine((resource) => resource.root !== 'configuration' || ('json' in resource && resource.json !== undefined));
+export type AgentAdapterFileResource = z.infer<typeof nativeFileResource>;
 const localNativeHome = z.strictObject({
   directory: nativePathSegment,
   overrideEnv: z
@@ -130,6 +166,12 @@ const adapterEntry = z
     sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
     legacyAcp: agentAdapterLegacyAcpSchema.optional(),
     localSessionHistory: localSessionHistory.optional(),
+    nativeFileResources: z
+      .array(nativeFileResource)
+      .min(1)
+      .max(24)
+      .refine((resources) => new Set(resources.map(({ id }) => id)).size === resources.length)
+      .optional(),
     launchPlan: z
       .array(agentAdapterLaunchPlanSchema)
       .min(1)
@@ -152,6 +194,7 @@ const adapterEntry = z
         remoteHttp: z.boolean().optional(),
         requiredToolsPreflight: z.boolean().optional(),
         resumeFallbackInstructions: z.boolean().optional(),
+        nativeCompaction: z.boolean().optional(),
         mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),

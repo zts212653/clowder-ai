@@ -1,5 +1,4 @@
-import { constants } from 'node:fs';
-import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
+import { type FileHandle, lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
@@ -13,6 +12,7 @@ import {
 import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import type { LocalSessionReadInput } from '../../../cats/services/types.js';
+import { readAgentResourceFile } from './agent-file-resources.js';
 
 const SESSION_FILE_BUDGET = 256 * 1024;
 const READ_TIMEOUT_MS = 8_000;
@@ -29,39 +29,6 @@ function parseRecord(line: string) {
   } catch {
     // An append-only index or event log can end with a partial record.
     return undefined;
-  }
-}
-
-async function readHistoryFile<T>(
-  root: string,
-  file: string,
-  signal: AbortSignal,
-  read: (handle: FileHandle, size: number) => Promise<T>,
-): Promise<T | undefined> {
-  signal.throwIfAborted();
-  const path = resolve(root, file);
-  if (path === root || !isPathUnderRoots(path, [root])) return;
-  try {
-    if (!pathsEqual(await realpath(path), path)) return;
-    const before = await lstat(path);
-    if (!before.isFile() || before.isSymbolicLink()) return;
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const opened = await handle.stat();
-      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return;
-      const result = await read(handle, opened.size);
-      const linked = await lstat(path);
-      if (linked.isSymbolicLink() || linked.ino !== opened.ino || linked.dev !== opened.dev) return;
-      if (!pathsEqual(await realpath(path), path)) return;
-      signal.throwIfAborted();
-      return result;
-    } finally {
-      await handle.close();
-    }
-  } catch (error) {
-    signal.throwIfAborted();
-    if (!(error instanceof Error) || !('code' in error) || !['ENOENT', 'ENOTDIR', 'ELOOP'].includes(String(error.code)))
-      throw error;
   }
 }
 
@@ -127,7 +94,7 @@ export function createDeclaredLocalSessionHistory(
     signal.throwIfAborted();
     const [cwd, physicalRoot] = await Promise.all([realpath(scope.cwd), realpath(root).catch(() => undefined)]);
     if (!physicalRoot || !pathsEqual(physicalRoot, root)) return [];
-    const entries = await readHistoryFile(root, index.path, signal, async (handle, size) => {
+    const entries = await readAgentResourceFile(root, index.path, signal, async (handle, size) => {
       const result = new Map<string, string>();
       await readHistoryRecords(handle, size, signal, (record) => {
         const id = record[index.id];
@@ -152,7 +119,7 @@ export function createDeclaredLocalSessionHistory(
       if (!isPathUnderRoots(directory, [allowedSessions]) || basename(directory) !== id) return [];
       const physical = await realpath(directory).catch(() => undefined);
       if (!physical || !pathsEqual(physical, directory)) return [];
-      const record = await readHistoryFile(directory, state.path, signal, async (handle, size) => {
+      const record = await readAgentResourceFile(directory, state.path, signal, async (handle, size) => {
         if (size > SESSION_FILE_BUDGET) return;
         const buffer = Buffer.alloc(size);
         let offset = 0;
@@ -193,7 +160,7 @@ export function createDeclaredLocalSessionHistory(
     { directory, sessionId, projectPath, lastActivityAt, recent }: Awaited<ReturnType<typeof candidates>>[number],
     signal: AbortSignal,
   ): Promise<AgentAdapterLocalSession> {
-    const prompt = await readHistoryFile(directory, firstPrompt.path, signal, async (handle, size) => {
+    const prompt = await readAgentResourceFile(directory, firstPrompt.path, signal, async (handle, size) => {
       let text = '';
       await readHistoryRecords(handle, size, signal, (record) => {
         const items = record[firstPrompt.blocks];

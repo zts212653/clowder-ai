@@ -13,7 +13,7 @@ import {
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
   probeCliVersion,
-} from '../agent-adapter-platform-process.js';
+} from '../../agent-adapter/agent-adapter-platform-process.js';
 
 export const codexV2AppServerArgs = ['app-server'] as const;
 

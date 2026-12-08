@@ -1,0 +1,164 @@
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { type FileHandle, lstat, mkdir, open, opendir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import type { AgentAdapterFileResource, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js';
+import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
+
+export type AgentFileRoots = Partial<Record<AgentAdapterFileResource['root'], string>>;
+
+const fileBudget = 1024 * 1024;
+const listBudget = 256;
+const scanBudget = 4096;
+const absent = (error: unknown) =>
+  error instanceof Error && 'code' in error && ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(String(error.code));
+
+/** Keep static reads inside the physical root and pin the opened file before interpreting its bytes. */
+export async function readAgentResourceFile<T>(
+  root: string,
+  file: string,
+  signal: AbortSignal,
+  read: (handle: FileHandle, size: number) => Promise<T>,
+): Promise<T | undefined> {
+  signal.throwIfAborted();
+  const path = resolve(root, file);
+  if (pathsEqual(path, root) || !isPathUnderRoots(path, [root])) return;
+  try {
+    if (!pathsEqual(await realpath(path), path)) return;
+    const before = await lstat(path);
+    if (!before.isFile() || before.isSymbolicLink()) return;
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return;
+      const result = await read(handle, opened.size);
+      const linked = await lstat(path);
+      if (linked.isSymbolicLink() || linked.ino !== opened.ino || linked.dev !== opened.dev) return;
+      if (!pathsEqual(await realpath(path), path)) return;
+      signal.throwIfAborted();
+      return result;
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!absent(error)) throw error;
+  }
+}
+
+export function createAgentFilePorts(
+  resources: readonly AgentAdapterFileResource[],
+  roots: AgentFileRoots,
+  assertCurrent: () => Promise<void>,
+): Pick<AgentAdapterNativeRuntime, 'readNativeFile' | 'listNativeFiles' | 'stageProfileFile'> {
+  const selected = new Map(resources.map((resource) => [resource.id, resource]));
+  const select = async (resourceId: string, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    await assertCurrent();
+    const resource = selected.get(resourceId);
+    const root = resource && roots[resource.root];
+    if (!resource || !root || !isAbsolute(root)) return;
+    try {
+      if (!pathsEqual(await realpath(root), root)) return;
+      signal.throwIfAborted();
+      return { root, resource };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!absent(error)) throw error;
+    }
+  };
+  return {
+    async readNativeFile({ resourceId, path }, signal) {
+      const allowed = await select(resourceId, signal);
+      if (!allowed || allowed.resource.access === 'stage') return;
+      const { root, resource } = allowed;
+      if (resource.access === 'file' ? path !== undefined : !path?.endsWith(resource.suffix)) return;
+      const file = path ? resolve(root, resource.path, path) : resource.path;
+      const text = await readAgentResourceFile(root, file, signal, async (handle, size) => {
+        if (size > fileBudget) return;
+        const content = Buffer.alloc(size);
+        let position = 0;
+        while (position < size) {
+          signal.throwIfAborted();
+          const { bytesRead } = await handle.read(content, position, size - position, position);
+          if (!bytesRead) break;
+          position += bytesRead;
+        }
+        const source = content.toString('utf8', 0, position);
+        if (!resource.json) return sanitizeCliStderr(source);
+        const document: unknown = JSON.parse(source);
+        const field = (path: string) =>
+          path.split('.').reduce<unknown>((value, segment) => {
+            if (value && typeof value === 'object' && Object.hasOwn(value, segment))
+              return (value as Record<string, unknown>)[segment];
+          }, document);
+        return JSON.stringify({
+          values: Object.fromEntries(
+            (resource.json.values ?? []).flatMap<[string, string | number | boolean]>((path) => {
+              const value = field(path);
+              if (typeof value === 'string') return [[path, sanitizeCliStderr(value)]];
+              return typeof value === 'boolean' || typeof value === 'number' ? [[path, value]] : [];
+            }),
+          ),
+          presence: Object.fromEntries((resource.json.presence ?? []).map((path) => [path, field(path) !== undefined])),
+        });
+      });
+      await assertCurrent();
+      signal.throwIfAborted();
+      return text;
+    },
+    async listNativeFiles({ resourceId }, signal) {
+      const allowed = await select(resourceId, signal);
+      if (!allowed || allowed.resource.access !== 'directory') return [];
+      const { root, resource } = allowed;
+      const path = resolve(root, resource.path);
+      if (!isPathUnderRoots(path, [root])) return [];
+      const result: string[] = [];
+      let scanned = 0;
+      try {
+        if (!pathsEqual(await realpath(path), path)) return [];
+        const entries = await opendir(path);
+        for await (const entry of entries) {
+          signal.throwIfAborted();
+          if (++scanned > scanBudget) break;
+          if (entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(resource.suffix)) {
+            result.push(entry.name);
+            if (result.length === listBudget) break;
+          }
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!absent(error)) throw error;
+      }
+      await assertCurrent();
+      signal.throwIfAborted();
+      return result.sort();
+    },
+    async stageProfileFile({ resourceId, text }, signal) {
+      const allowed = await select(resourceId, signal);
+      if (!allowed || allowed.resource.access !== 'stage' || Buffer.byteLength(text) > fileBudget)
+        throw new Error('Agent profile file is outside its declared scope');
+      const { root, resource } = allowed;
+      const target = resolve(root, resource.path);
+      if (!isPathUnderRoots(target, [root])) throw new Error('Agent profile file is outside its declared scope');
+      const parent = dirname(target);
+      await mkdir(parent, { recursive: true, mode: 0o700 });
+      if (!pathsEqual(await realpath(parent), parent)) throw new Error('Agent profile directory is linked');
+      const previous = await lstat(target).catch((error: unknown) => {
+        if (!absent(error)) throw error;
+      });
+      if (previous && (!previous.isFile() || previous.isSymbolicLink() || previous.nlink !== 1))
+        throw new Error('Agent profile file is linked');
+      const temporary = resolve(parent, `.stage-${randomUUID()}`);
+      try {
+        await writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
+        await assertCurrent();
+        signal.throwIfAborted();
+        await rename(temporary, target);
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    },
+  };
+}
