@@ -13,7 +13,6 @@ import { join } from 'node:path';
 import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
-  expandManagedMcpNamesForUserMerge,
   isExternalMcpServerAllowedForCarrier,
   isMcpEnabledForCat,
   resolveBinaryRoot,
@@ -21,7 +20,6 @@ import {
   resolveClientIdForCat,
   resolveDiscoveredVariant,
   resolvePencilCommand,
-  SENSITIVE_KEY_PATTERNS,
 } from '../../../../../../config/capabilities/capability-orchestrator.js';
 import {
   invocationPluginMcpConfig,
@@ -172,18 +170,6 @@ function expandAcpMcpWhitelist(whitelist: readonly string[]): Set<string> {
   return expanded;
 }
 
-export function resolveAcpUserProjectExcludeNames(
-  whitelist: readonly string[],
-  disabledServerIds?: ReadonlySet<string>,
-): Set<string> {
-  const names = expandAcpMcpWhitelist(whitelist);
-  for (const name of whitelist) names.add(name);
-  if (disabledServerIds) {
-    for (const name of disabledServerIds) names.add(name);
-  }
-  return expandManagedMcpNamesForUserMerge(names);
-}
-
 // ─── Main resolver ───────────────────────────────────────────────
 
 /**
@@ -192,18 +178,15 @@ export function resolveAcpUserProjectExcludeNames(
  * Three-layer priority (F145 Phase E):
  *   1. Built-in cat-cafe* — the API's installed MCP package (highest)
  *   2. Whitelist externals — from projectRoot/.cat-cafe/capabilities.json (#712)
- *   3. User project servers — from userProjectRoot/.mcp.json (lowest, additive)
  *
  * @param projectRoot — monorepo root
  * @param whitelist — server names from cat-config.json mcpWhitelist
- * @param userProjectRoot — user's project directory (reads .mcp.json, merges all servers)
  * @returns AcpMcpServer[] ready for newSession()
  * @throws when whitelist is non-empty but zero servers could be resolved
  */
 export async function resolveAcpMcpServers(
   projectRoot: string,
   whitelist: string[],
-  userProjectRoot: string | undefined,
   opts: {
     disabledServerIds?: ReadonlySet<string>;
     mcpSupport?: boolean;
@@ -220,10 +203,7 @@ export async function resolveAcpMcpServers(
 ): Promise<AcpMcpServer[]> {
   // F161: when mcpSupport is explicitly disabled, skip ALL MCP servers
   if (opts.mcpSupport === false) {
-    log.info(
-      { catId: opts.catId, mcpSupport: opts.mcpSupport, hasUserProject: !!userProjectRoot },
-      'MCP support disabled for ACP member',
-    );
+    log.info({ catId: opts.catId, mcpSupport: opts.mcpSupport }, 'MCP support disabled for ACP member');
     return [];
   }
   const disabled = opts.disabledServerIds;
@@ -297,7 +277,7 @@ export async function resolveAcpMcpServers(
     effectiveWhitelist = [];
   }
 
-  if (!effectiveWhitelist.length && !userProjectRoot) return [];
+  if (!effectiveWhitelist.length) return [];
 
   // Expand legacy monolith "cat-cafe" to split server IDs so old catalogs
   // resolve to builtins instead of falling through to .mcp.json lookup.
@@ -436,36 +416,8 @@ export async function resolveAcpMcpServers(
     );
   }
 
-  // Phase 3 (F145 Phase E): merge user project .mcp.json servers
-  if (userProjectRoot) {
-    // A carrier-blocked whitelist name must not shadow an explicit project
-    // `.mcp.json` entry: the project file is the user's own authorization.
-    const projectMergeWhitelist = effectiveWhitelist.filter(
-      (name) => !carrierBlockedIds.has(name) && name !== retiredManagedId,
-    );
-    const resolvedNames = resolveAcpUserProjectExcludeNames(projectMergeWhitelist, disabled);
-    for (const server of servers) resolvedNames.add(server.name);
-    const userMcpJsonPath = join(userProjectRoot, '.mcp.json');
-    const userServers = readMcpJson(userMcpJsonPath);
-
-    for (const [name, entry] of Object.entries(userServers)) {
-      if (isRetiredGithubMcpConfigEntry(name, entry)) continue;
-      if (resolvedNames.has(name)) {
-        log.debug({ name }, 'User project server shadowed by higher-priority server');
-        continue;
-      }
-      const server = toAcpMcpServer(name, entry);
-      if (server && !('command' in server && isRetiredHostMcpDescriptor(name, server, binaryRoot))) {
-        servers.push(server);
-      }
-    }
-  }
-
   log.debug(summarizeAcpMcpServers(servers), '#712: MCP init-time resolution');
-  log.info(
-    { count: servers.length, names: servers.map((s) => s.name), missing, hasUserProject: !!userProjectRoot },
-    'Resolved MCP servers for ACP',
-  );
+  log.info({ count: servers.length, names: servers.map((s) => s.name), missing }, 'Resolved MCP servers for ACP');
   return servers;
 }
 
@@ -536,46 +488,11 @@ export function resolveUserProjectMcpServers(userProjectRoot: string, exclude: R
   return servers;
 }
 
-// ─── Debug summary ─────────────────────────────────────────────
-
-/**
- * #712: Build a debug-safe summary of ACP MCP servers.
- * AcpMcpServer[] uses {name, value} env pairs (unlike Record<string,string>
- * in other providers), so this handles the format conversion + redaction.
- */
-export function summarizeAcpMcpServers(
-  servers: AcpMcpServer[],
-  opts?: { catId?: string; resolvedFrom?: string },
-): Record<string, unknown> {
-  const entries = servers.map((s) => {
-    if ('url' in s) {
-      return {
-        name: s.name,
-        transport: ('type' in s ? s.type : 'http') as string,
-        url: s.url,
-        headerKeys: 'headers' in s ? s.headers.map((h) => h.name) : [],
-      };
-    }
-    const safeEnv =
-      s.env.length > 0
-        ? s.env.map((e) => ({
-            name: e.name,
-            value: SENSITIVE_KEY_PATTERNS.some((p) => e.name.toUpperCase().includes(p)) ? '***' : e.value,
-          }))
-        : undefined;
-    return {
-      name: s.name,
-      transport: 'stdio',
-      command: s.command,
-      args: s.args,
-      ...(safeEnv ? { env: safeEnv } : {}),
-    };
-  });
+/** Native launch arguments, environment and endpoints stay out of diagnostics. */
+export function summarizeAcpMcpServers(servers: readonly AcpMcpServer[]) {
   return {
     provider: 'acp',
-    ...(opts?.catId ? { catId: opts.catId } : {}),
-    ...(opts?.resolvedFrom ? { resolvedFrom: opts.resolvedFrom } : {}),
-    serverCount: entries.length,
-    servers: entries,
+    serverCount: servers.length,
+    servers: servers.map((server) => ({ name: server.name, transport: 'url' in server ? server.type : 'stdio' })),
   };
 }

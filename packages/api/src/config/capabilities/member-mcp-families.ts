@@ -29,7 +29,7 @@ export async function resolveConfiguredMemberMcpFamilies(
   let names: string[];
   if (acp) {
     const whitelist = acp.mcpWhitelist ?? [];
-    const servers = await resolveAcpMcpServers(memberRoot, whitelist, undefined, {
+    const servers = await resolveAcpMcpServers(memberRoot, whitelist, {
       mcpSupport: true,
       catId,
       capabilitiesConfig: config,

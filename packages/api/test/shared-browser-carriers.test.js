@@ -79,7 +79,7 @@ test('Claude/AGY and Kimi resolve playwright to the shared route under the share
 test('ACP and Codex app-server nominate the same pinned launch to the shared route', async (t) => {
   const { host, project, shared } = fixture(t);
   const config = readInvocationMcpConfig(host, project).config;
-  const acp = await resolveAcpMcpServers(host, ['playwright'], undefined, {
+  const acp = await resolveAcpMcpServers(host, ['playwright'], {
     capabilitiesConfig: config,
     configSourceRoot: project,
   });

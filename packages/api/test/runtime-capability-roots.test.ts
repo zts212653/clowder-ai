@@ -79,7 +79,7 @@ test('a declared invalid configuration root is rejected instead of falling back 
 
 test('ACP builtins use the API package while external MCP paths remain relative to their configuration', async (t) => {
   const f = await fixture(t);
-  const result = await resolveAcpMcpServers(f.config, ['cat-cafe-collab', 'external'], undefined, {
+  const result = await resolveAcpMcpServers(f.config, ['cat-cafe-collab', 'external'], {
     capabilitiesConfig: {
       version: 1,
       capabilities: [
@@ -110,7 +110,7 @@ test('empty and unreadable explicit registries do not fall back to enabled runti
   await writeFile(f.file, '{"version":2,"capabilities":[]}');
   assert.deepEqual((await resolveProviderMcpConfigResolution(input)).servers, {});
   assert.deepEqual(
-    await resolveAcpMcpServers(f.config, [], undefined, {
+    await resolveAcpMcpServers(f.config, [], {
       mcpSupport: true,
       capabilitiesConfig: { version: 2, capabilities: [] },
     }),
@@ -142,7 +142,7 @@ test('ACP rejects a missing explicitly selected registry even when binary and co
   const f = await fixture(t);
   process.env.CAT_CAFE_CONFIG_ROOT = f.binary;
   await assert.rejects(
-    resolveAcpMcpServers(f.binary, [], undefined, { mcpSupport: true, capabilitiesConfig: null }),
+    resolveAcpMcpServers(f.binary, [], { mcpSupport: true, capabilitiesConfig: null }),
     /missing or unreadable/,
   );
 });

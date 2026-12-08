@@ -123,7 +123,7 @@ async function readAcp(selected, policy = config()) {
   const iterator = bindInvocationPluginMcpView(
     () =>
       (async function* () {
-        yield await resolveAcpMcpServers(process.cwd(), [], undefined, {
+        yield await resolveAcpMcpServers(process.cwd(), [], {
           mcpSupport: true,
           catId: 'codex',
           capabilitiesConfig: policy,

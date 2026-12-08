@@ -57,7 +57,7 @@ export async function assertSharedPluginMcpAccess(
     const memberRoot = resolveActiveProjectRoot();
     const acp = getRegisteredAcpConfig(record.catId, memberRoot);
     if (!acp) throw deny();
-    const servers = await resolveAcpMcpServers(memberRoot, acp.mcpWhitelist ?? [], undefined, {
+    const servers = await resolveAcpMcpServers(memberRoot, acp.mcpWhitelist ?? [], {
       mcpSupport: true,
       catId: record.catId,
       capabilitiesConfig: projected,

@@ -164,7 +164,7 @@ test('ordinary ACP discovery consumes the same new local installation policy', a
   const iterator = bindInvocationPluginMcpView(
     () =>
       (async function* () {
-        yield await resolveAcpMcpServers(root, [], undefined, {
+        yield await resolveAcpMcpServers(root, [], {
           mcpSupport: true,
           catId: 'codex',
           capabilitiesConfig: config(),

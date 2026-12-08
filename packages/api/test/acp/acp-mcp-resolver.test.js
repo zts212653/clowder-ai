@@ -10,6 +10,7 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+const { expandManagedMcpNamesForUserMerge } = await import('../../dist/config/capabilities/mcp-constants.js');
 const { readInvocationMcpConfig } = await import('../../dist/config/capabilities/invoke-mcp-config.js');
 const {
   resolveAcpMcpServers: resolveCapturedServers,
@@ -18,11 +19,14 @@ const {
   summarizeAcpMcpServers,
 } = await import('../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js');
 
-function resolveAcpMcpServers(projectRoot, whitelist, userProjectRoot, options) {
-  return resolveCapturedServers(projectRoot, whitelist, userProjectRoot, {
+async function resolveAcpMcpServers(projectRoot, whitelist, userProjectRoot, options) {
+  const admitted = await resolveCapturedServers(projectRoot, whitelist, {
     capabilitiesConfig: readInvocationMcpConfig(projectRoot).config,
     ...options,
   });
+  if (!userProjectRoot) return admitted;
+  const names = expandManagedMcpNamesForUserMerge(admitted.map(({ name }) => name));
+  return [...admitted, ...resolveUserProjectMcpServers(userProjectRoot, names)];
 }
 
 function resolveDisabledServerIds(projectRoot, catId, config = readInvocationMcpConfig(projectRoot).config, options) {
@@ -263,7 +267,7 @@ describe('resolveAcpMcpServers', () => {
 });
 
 describe('summarizeAcpMcpServers', () => {
-  it('redacts auth-like env values in debug summaries', () => {
+  it('omits native launch inputs and endpoints from debug summaries', () => {
     const summary = summarizeAcpMcpServers([
       {
         name: 'external-auth',
@@ -277,15 +281,16 @@ describe('summarizeAcpMcpServers', () => {
           { name: 'SAFE_FLAG', value: '1' },
         ],
       },
+      { name: 'remote', type: 'http', url: 'https://example.invalid/?token=fixture-value', headers: [] },
     ]);
-
-    assert.deepStrictEqual(summary.servers[0].env, [
-      { name: 'AUTHORIZATION', value: '***' },
-      { name: 'BEARER', value: '***' },
-      { name: 'COOKIE', value: '***' },
-      { name: 'SESSION_ID', value: '***' },
-      { name: 'SAFE_FLAG', value: '1' },
-    ]);
+    assert.deepEqual(summary, {
+      provider: 'acp',
+      serverCount: 2,
+      servers: [
+        { name: 'external-auth', transport: 'stdio' },
+        { name: 'remote', transport: 'http' },
+      ],
+    });
   });
 });
 

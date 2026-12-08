@@ -27,7 +27,7 @@ export async function captureAcpMcpSources(input: {
     const { config, configSourceRoot, accessScope } = readInvocationMcpConfig(capabilitiesRoot, userProjectRoot);
     assertMappedCapabilitySource(config !== null, binaryRoot, capabilitiesRoot);
     const disabled = resolveDisabledServerIds(projectRoot, catId, config, { accessScope });
-    servers = await resolveAcpMcpServers(projectRoot, [...mcpWhitelist], undefined, {
+    servers = await resolveAcpMcpServers(projectRoot, [...mcpWhitelist], {
       mcpSupport,
       disabledServerIds: disabled,
       catId,

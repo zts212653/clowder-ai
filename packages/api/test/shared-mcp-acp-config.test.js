@@ -53,7 +53,7 @@ for (const whitelist of [[], ['cat-cafe-memory']]) {
 
       // These are the invoke-time ACP config and resolver used by AcpAgentService.
       const { config: invocationConfig, configSourceRoot } = readInvocationMcpConfig(root, workspace);
-      const injected = await resolveAcpMcpServers(root, whitelist, undefined, {
+      const injected = await resolveAcpMcpServers(root, whitelist, {
         mcpSupport: true,
         catId: 'codex',
         capabilitiesConfig: invocationConfig,

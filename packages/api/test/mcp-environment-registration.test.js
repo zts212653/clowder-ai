@@ -165,7 +165,7 @@ test('client config adapters expand env references before ACP session callback m
   assert.equal(kimiContract.upstream.command, entry.mcpServer.command);
   assert.deepEqual(kimiContract.upstream.args, entry.mcpServer.args);
   const config = readInvocationMcpConfig(host, project).config;
-  const acp = await resolveAcpMcpServers(host, ['fixture'], undefined, {
+  const acp = await resolveAcpMcpServers(host, ['fixture'], {
     capabilitiesConfig: config,
     configSourceRoot: project,
   });

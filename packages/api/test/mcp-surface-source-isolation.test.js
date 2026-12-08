@@ -15,6 +15,7 @@ import {
 import {
   resolveAcpMcpServers,
   resolveDisabledServerIds,
+  resolveUserProjectMcpServers,
 } from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 
 const ANALYSIS_ID = 'plugin:dev.clowder.video-analysis:video-analysis-toolset';
@@ -157,7 +158,7 @@ test('video plugin negative fixture: off -> analysis on -> both on -> analysis o
   assert.equal(resolveDisabledServerIds(root, 'codex', config).has(ANALYSIS_ID), true);
   assert.equal(resolveDisabledServerIds(root, 'codex', config).has(GENERATION_ID), true);
   assert.deepEqual(
-    await resolveAcpMcpServers(root, [ANALYSIS_ID, GENERATION_ID], undefined, {
+    await resolveAcpMcpServers(root, [ANALYSIS_ID, GENERATION_ID], {
       mcpSupport: true,
       catId: 'codex',
       capabilitiesConfig: config,
@@ -172,7 +173,7 @@ test('video plugin negative fixture: off -> analysis on -> both on -> analysis o
   assert.deepEqual(surface(), { analysis: true, generation: false, core: true });
   assert.equal(resolveDisabledServerIds(root, 'codex', config).has(ANALYSIS_ID), false);
   assert.equal(resolveDisabledServerIds(root, 'codex', config).has(GENERATION_ID), true);
-  const analysisOnly = await resolveAcpMcpServers(root, [ANALYSIS_ID, GENERATION_ID], undefined, {
+  const analysisOnly = await resolveAcpMcpServers(root, [ANALYSIS_ID, GENERATION_ID], {
     mcpSupport: true,
     catId: 'codex',
     capabilitiesConfig: config,
@@ -193,7 +194,7 @@ test('video plugin negative fixture: off -> analysis on -> both on -> analysis o
   // 4. Analysis off again: generation keeps its own explicit switch.
   setAnalysis(false);
   assert.deepEqual(surface(), { analysis: false, generation: true, core: true });
-  const afterReclose = await resolveAcpMcpServers(root, [ANALYSIS_ID, GENERATION_ID], undefined, {
+  const afterReclose = await resolveAcpMcpServers(root, [ANALYSIS_ID, GENERATION_ID], {
     mcpSupport: true,
     catId: 'codex',
     capabilitiesConfig: config,
@@ -352,8 +353,8 @@ test('ACP carrier filtering stays consistent with explicit project authorization
   const base = { mcpSupport: true, catId: 'opus', capabilitiesConfig: config };
 
   // A carrier-blocked whitelist entry is "inactive", not "missing": no throw.
-  assert.deepEqual(await resolveAcpMcpServers(root, ['node_repl'], undefined, base), []);
-  const allEnabled = await resolveAcpMcpServers(root, [], undefined, base);
+  assert.deepEqual(await resolveAcpMcpServers(root, ['node_repl'], base), []);
+  const allEnabled = await resolveAcpMcpServers(root, [], base);
   assert.equal(
     allEnabled.some((server) => server.name === 'node_repl'),
     false,
@@ -362,7 +363,8 @@ test('ACP carrier filtering stays consistent with explicit project authorization
 
   // An explicit project `.mcp.json` entry with the same name is the user's own
   // authorization and must still be merged.
-  const merged = await resolveAcpMcpServers(root, ['node_repl'], userProject, base);
+  const admitted = await resolveAcpMcpServers(root, ['node_repl'], base);
+  const merged = [...admitted, ...resolveUserProjectMcpServers(userProject, new Set(admitted.map(({ name }) => name)))];
   assert.deepEqual(
     merged.map((server) => server.name),
     ['node_repl'],
@@ -411,7 +413,7 @@ test('a source-disabled whitelist entry is inactive, not missing', async (t) => 
     }),
   ]);
   assert.deepEqual(
-    await resolveAcpMcpServers(root, ['node_repl'], undefined, {
+    await resolveAcpMcpServers(root, ['node_repl'], {
       mcpSupport: true,
       catId: 'codex',
       capabilitiesConfig: config,
