@@ -2021,6 +2021,7 @@
     );
     const browse = {
       cat: cat,
+      tasteUnpublished: cat === 'taste' && page?.publicationStatus === 'not_published' && entries.length === 0,
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
       load:

@@ -58,6 +58,7 @@ test('correcting a rejected item with the same request key refreshes the persist
     },
     markerQueue: { enqueue() {} },
     reflectionService: { async run() {} },
+    profileMemory: { get: async () => null },
     profileUpdateProposalStore: new InMemoryProfileUpdateProposalStore(),
     profileRepository: new FileProfileRepository({ dataDir: directory, relationshipKeyForCat: () => 'maine-coon' }),
     approvalIngress: new ApprovalIngress({ messageStore: messages, socketManager: sockets }),

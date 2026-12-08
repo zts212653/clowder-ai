@@ -27,7 +27,7 @@ export { distillationRoutes as dossierDistillationRoutes } from './dossier-disti
 export { dossierObservationRoutes } from './dossier-observations.js';
 export { registerEntrustedWorkReadRoutes } from './entrusted-work-read-routes.js';
 export { eventsRoutes } from './events.js';
-export { evidenceRoutes } from './evidence.js';
+export { evidenceRoutes, readEmbeddedIndexStatus } from './evidence.js';
 export { executionDigestRoutes } from './execution-digests.js';
 export { exportRoutes } from './export.js';
 export { externalRuntimeSessionsRoutes } from './external-runtime-sessions.js';

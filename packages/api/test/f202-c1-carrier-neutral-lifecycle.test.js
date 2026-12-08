@@ -4,9 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { memoryDescriptor } from '@clowder-ai/plugin-memory-contract';
 import { readCapabilitiesConfig } from '../dist/config/capabilities/capability-orchestrator.js';
 import { BundledPluginRuntimeCarrier } from '../dist/domains/plugin/builtin-runtime/carriers/bundled-runtime-carrier.js';
 import { PluginRuntimeCarrierRouter } from '../dist/domains/plugin/carrier/runtime-carrier.js';
+import {
+  MEMORY_HOST_REQUIRED_OPERATIONS,
+  MemoryPluginHost,
+} from '../dist/domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { snapshotInventoryFixture } from './helpers/snapshot-inventory-fixture.js';
 
 /**
@@ -135,6 +140,55 @@ test('media revocation hook settles before carrier stop and fences a failed stop
     false,
     'stop cannot finish before revoke is durable',
   );
+});
+
+test('memory recall compatibility starts only after the old carrier actually closes', async () => {
+  const memoryProvider = new MemoryPluginHost();
+  const instanceId = 'instance-0';
+  const inventory = inventoryOf(manifest({ pluginId: 'official.memory' }));
+  await memoryProvider.admit(
+    {
+      instance: { pluginInstanceId: instanceId },
+      packageRecord: {
+        pluginId: 'official.memory',
+        provenance: { kind: 'catalog', catalogId: 'official.memory', packageName: '@clowder-ai/memory-plugin' },
+      },
+    },
+    {
+      exposes: async () => true,
+      attempt: async () => ({
+        status: 'returned',
+        value: { ...memoryDescriptor(), operations: [...MEMORY_HOST_REQUIRED_OPERATIONS, 'index.threads.recall'] },
+      }),
+    },
+  );
+  memoryProvider.markReady(instanceId);
+  const router = new PluginRuntimeCarrierRouter(inventory, undefined, { memoryProvider }, async (id) => {
+    memoryProvider.deactivate(id);
+  });
+  const entered = Promise.withResolvers();
+  const close = Promise.withResolvers();
+  let fail = true;
+  router.register({
+    ...recordingCarrier('memory-fixture', () => true, []),
+    async stop() {
+      if (!fail) return;
+      entered.resolve();
+      await close.promise;
+      throw new Error('write queue did not close');
+    },
+  });
+  const stopping = router.stop(instanceId);
+  const refused = assert.rejects(stopping, /write queue did not close/);
+  await entered.promise;
+  const eligibleWhileClosing = memoryProvider.usesLegacyRecallProtection();
+  close.resolve();
+  await refused;
+  assert.equal(eligibleWhileClosing, false);
+  assert.equal(memoryProvider.usesLegacyRecallProtection(), false);
+  fail = false;
+  await router.stop(instanceId);
+  assert.equal(memoryProvider.usesLegacyRecallProtection(), true);
 });
 
 test('declared skills activate independently of the selected runtime carrier', async (t) => {

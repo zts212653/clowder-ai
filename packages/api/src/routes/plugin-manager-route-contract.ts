@@ -53,6 +53,7 @@ export const catalogInstallSchema = z
     source: z.object({ kind: z.literal('catalog'), catalogId: catalogIdSchema }).strict(),
     expectedVersion: z.string().trim().min(1).max(128),
     expectedDigest: canonicalDigestSchema,
+    rollback: z.object({ confirmation: PluginArchiveReplacementConfirmationSchema.optional() }).strict().optional(),
   })
   .strict();
 export const localInstallSchema = z
@@ -191,7 +192,13 @@ export async function appendContributionCallAudit(
 
 export function officialInstallStatus(code: OfficialPluginInstallError['code']): number {
   if (code === 'UNKNOWN_CATALOG_ID' || code === 'INSTANCE_NOT_FOUND') return 404;
-  if (code === 'STALE_CATALOG' || code === 'STALE_REVISION' || code === 'DATA_DIRECTORY_IN_USE') return 409;
+  if (
+    code === 'STALE_CATALOG' ||
+    code === 'STALE_REVISION' ||
+    code === 'DATA_DIRECTORY_IN_USE' ||
+    code === 'MEMORY_ROLLBACK_BUSY'
+  )
+    return 409;
   if (code === 'QUARANTINE_UNAVAILABLE') return 503;
   return 422;
 }

@@ -83,6 +83,7 @@ describe('MemoryEmbeddingLifecycle', () => {
 
   it('activates vector indexing after the API starts with embedding off', async () => {
     const { createMemoryServices } = await import('../../dist/domains/memory/factory.js');
+    const { IndexBuilder } = await import('../../dist/domains/memory/IndexBuilder.js');
     const root = mkdtempSync(join(tmpdir(), 'embedding-lifecycle-'));
     const docsRoot = join(root, 'docs');
     mkdirSync(join(docsRoot, 'features'), { recursive: true });
@@ -127,7 +128,7 @@ The local embedding service can become ready after API startup.
       throw new Error(`Unexpected embedding request: ${url}`);
     };
 
-    let services;
+    let services, fixtureProjection;
     try {
       services = await createMemoryServices({
         type: 'sqlite',
@@ -139,7 +140,13 @@ The local embedding service can become ready after API startup.
         memoryRoot: join(root, 'memory'),
         dataDir: join(root, 'data'),
         embed: { embedMode: 'off', embedDim: 4 },
+        projectIndex: async (input) => {
+          assert.deepEqual(input, { kind: 'rebuild', force: true });
+          return fixtureProjection.rebuild({ force: true, deferThreadIndexing: true, deferDocumentEmbedding: true });
+        },
       });
+      // Seed the project through the explicit fixture port; production needs a live plugin.
+      fixtureProjection = new IndexBuilder(services.store, docsRoot);
 
       assert.equal(services.embeddingService, undefined, 'off startup must stay lightweight');
       assert.ok(services.embeddingLifecycle, 'factory must expose a runtime lifecycle controller');

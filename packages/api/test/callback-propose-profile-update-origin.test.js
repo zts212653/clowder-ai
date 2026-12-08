@@ -39,6 +39,7 @@ describe('F231 approval origin authentication', () => {
       proposalStore,
       messageStore,
       socketManager,
+      profileMemory: { get: async () => null },
       repository,
     });
     const rememberMod = await import('../dist/routes/callback-remember-routes.js');

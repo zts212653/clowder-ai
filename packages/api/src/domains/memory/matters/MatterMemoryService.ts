@@ -44,13 +44,13 @@ export interface MatterMemoryDeps extends MatterSourceReaders {
   runWrite: <T>(operation: () => T | Promise<T>) => Promise<T>;
   onChanged?: (ownerUserId: string) => void;
 }
-function publicMatter({
-  ownerUserId: _owner,
-  accessGuards: _guards,
-  descriptionEntryId: _seed,
-  ...matter
-}: StoredMatter): MemoryMatter {
-  return matter;
+function publicMatter(
+  { ownerUserId: _owner, accessGuards: _guards, descriptionEntryId: _seed, descriptionAuthor, ...matter }: StoredMatter,
+  actor: MatterActor,
+): MemoryMatter {
+  return descriptionAuthor && (actor.viewer.type === 'user' || !matter.descriptionAuthorRole)
+    ? { ...matter, descriptionAuthor }
+    : matter;
 }
 const cursorSchema = z.object({ scope: z.string(), after: z.string().max(200) }).strict();
 function readCursor(cursor: string | undefined, scope: string): string {
@@ -127,7 +127,7 @@ export class MatterMemoryService {
     }
     const sourcesChanged = entries.some((entry) => entry.status === 'active' && entry.sourceStatus === 'changed');
     return {
-      matter: publicMatter(matter),
+      matter: publicMatter(matter, actor),
       entries,
       ...(sourcesChanged ? { summaryStatus: 'sources_changed' as const } : {}),
     };

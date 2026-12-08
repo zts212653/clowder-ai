@@ -161,6 +161,7 @@ export interface MessagesRoutesOptions {
   /** F192 Phase G AC-G12 / F227 归一: callback when magic words detected in a user
    * message. messageId is the stored user-message id — the Event Memory teleport
    * coordinate. */
+  atomicMemoryEvents?: boolean;
   onMagicWordDetected?: (
     hits: Array<{ word: string }>,
     threadId: string,
@@ -168,15 +169,15 @@ export interface MessagesRoutesOptions {
     messageId: string,
     ownerUserId: string,
     messageExcerpt?: string,
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 const log = createModuleLogger('routes/messages');
 
 /**
  * F192 Phase G AC-G12: detect magic words in user message content.
- * Best-effort, fire-and-forget — failures are silently swallowed.
- * Called only after the durable Queue source record exists.
+ * Called after the durable Queue source record exists. Await the Host outbox,
+ * not plugin delivery, before acknowledging the message.
  */
 async function tryDetectMagicWords(
   content: string | null | undefined,
@@ -203,12 +204,10 @@ async function tryDetectMagicWords(
       // 砚砚 (non-blocking): pass a short excerpt of the triggering message so the
       // Event summary carries 原话 context, not just the magic word itself.
       const excerpt = content.length > 200 ? `${content.slice(0, 200)}…` : content;
-      onMagicWordDetected(hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, excerpt);
+      await onMagicWordDetected(hits, threadId, targetCats[0] ?? null, messageId, ownerUserId, excerpt);
     }
-  } catch {
-    // Best-effort: the detection/dispatch wrapper must not fail message send. The
-    // Event-write fail-loud policy lives inside onMagicWordDetected itself (it logs
-    // + observes rather than throwing), so it is not swallowed here.
+  } catch (error) {
+    log.error({ err: error, threadId, messageId }, 'could not persist the committed message event intent');
   }
 }
 
@@ -740,6 +739,10 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
 
     if (opts.invocationQueue) {
       const admissionQueue = opts.invocationQueue;
+      if (opts.atomicMemoryEvents) {
+        const { detectMagicWords } = await import('../domains/memory/magic-word-detector.js');
+        sourceMessageInput.memoryEventWords = detectMagicWords(content).map(({ word }) => word);
+      }
       return observeMessageSend(
         request.log,
         reply.raw,
@@ -753,6 +756,7 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             userId,
             kind: 'conversation_input' as const,
             ownerAuthProvenance,
+            ownerOpening: ownerAuthProvenance === 'strict',
             idempotencyKey: resolvedIdempotencyKey,
             content,
             targetCats,
@@ -828,9 +832,9 @@ export const messagesRoutes: FastifyPluginAsync<MessagesRoutesOptions> = async (
             );
           }
           const storedUserMessageId = enqueueResult.message?.id ?? null;
-          if (!enqueueResult.deduped && storedUserMessageId) {
+          if (!opts.atomicMemoryEvents && !enqueueResult.deduped && storedUserMessageId) {
             // F192 Phase G AC-G12 / F227: detect magic words after the atomic admission commits.
-            void tryDetectMagicWords(
+            await tryDetectMagicWords(
               content,
               resolvedThreadId,
               targetCats,

@@ -81,6 +81,7 @@ describe('RFC #1356 Redis Queue ledger', { skip: redisIsolationSkipReason(REDIS_
       content: source.content,
       kind: 'conversation_input',
       ownerAuthProvenance: 'strict',
+      ownerOpening: true,
       targetCats: ['opus'],
       exactTargets: true,
       intent: 'execute',
@@ -89,11 +90,16 @@ describe('RFC #1356 Redis Queue ledger', { skip: redisIsolationSkipReason(REDIS_
     const first = await queue.send(messageStore, source, input);
     assert.equal(first.outcome, 'enqueued');
     assert.equal(first.message.id, reservedId);
+    const [persisted] = await store.list(source.threadId);
+    assert.equal(persisted.delivery.ownerOpeningGeneration, queue.ownerOpeningGeneration);
+    const restarted = new InvocationQueue(store);
+    assert.notEqual(persisted.delivery.ownerOpeningGeneration, restarted.ownerOpeningGeneration);
     assert.equal((await messageStore.getById(reservedId)).content, 'revise');
     assert.equal(first.entries[0].payload.messageId, reservedId);
-    const replay = await queue.send(messageStore, source, input);
+    const replay = await restarted.send(messageStore, source, input);
     assert.equal(replay.deduped, true);
     assert.equal(replay.message.id, reservedId);
+    assert.equal(replay.entries[0].delivery.ownerOpeningGeneration, queue.ownerOpeningGeneration);
     assert.equal((await store.list('thread-redis')).length, 1);
   });
 

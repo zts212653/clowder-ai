@@ -10,7 +10,10 @@ import { captureCodexLaunchPolicy } from '../../../../config/codex-cli.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import type { InvocationRegistry } from '../../../cats/services/agents/invocation/InvocationRegistry.js';
 import { classifyResumeFailure } from '../../../cats/services/agents/invocation/invoke-helpers.js';
-import { captureInvocationL0Input } from '../../../cats/services/agents/providers/l0-input-capture.js';
+import {
+  captureInvocationL0Input,
+  type OpeningCapsuleReader,
+} from '../../../cats/services/agents/providers/l0-input-capture.js';
 import { watcherPanelSessionChainKey } from '../../../cats/services/session/session-scope.js';
 import type { TranscriptWriter } from '../../../cats/services/session/TranscriptWriter.js';
 import type { IMessageStore, StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
@@ -33,6 +36,7 @@ export interface WatcherPanelMemberOwners {
   transcript: TranscriptWriter;
   apiUrl: string;
   service(catId: string): AgentService | undefined;
+  readOpeningCapsule?: OpeningCapsuleReader;
 }
 
 export interface WatcherPanelMemberInput {
@@ -175,7 +179,12 @@ export async function runWatcherPanelMember(
       input.signal,
       accountSelection,
     );
-    const frozenL0Input = captureInvocationL0Input({ catId, catConfig, userId: round.userId });
+    const frozenL0Input = captureInvocationL0Input({
+      catId,
+      catConfig,
+      userId: round.userId,
+      openingCapsule: (await owners.readOpeningCapsule?.(round.userId)) ?? null,
+    });
     const prompt = watcherPanelPrompt({
       threadId: round.threadId,
       ...(input.threadTitle ? { threadTitle: input.threadTitle } : {}),

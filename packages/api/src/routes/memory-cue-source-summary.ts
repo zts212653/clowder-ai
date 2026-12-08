@@ -2,12 +2,13 @@ import { RECALL_RESOLVER_FAMILIES, type RecallResolverFamily } from '@cat-cafe/s
 import type Database from 'better-sqlite3';
 import type { FastifyPluginAsync } from 'fastify';
 import { MemoryCueSourceSummaryReader } from '../domains/memory/cue/MemoryCueSourceSummaryReader.js';
-import type { MatterMemoryService } from '../domains/memory/matters/MatterMemoryService.js';
+import { MemoryProviderCallError } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import { resolveDirectLocalAuthorizationUserId } from '../utils/request-identity.js';
+import type { createMatterCueReadProvider } from './memory-matter-provider.js';
 
 export interface MemoryCueSourceSummaryOptions {
   evidenceDb: Database.Database;
-  matterMemoryService?: MatterMemoryService;
+  projectMatter?: ReturnType<typeof createMatterCueReadProvider>['projectMatter'];
 }
 
 /** F321 A1b: owner-local, content-free source-anchor read model. */
@@ -27,13 +28,17 @@ export const memoryCueSourceSummaryRoutes: FastifyPluginAsync<MemoryCueSourceSum
         return reply.status(400).send({ error: 'Invalid sourceAnchor' });
       }
       if (resolverFamily === 'matter') {
-        const page = sourceAnchor.startsWith('matter:')
-          ? await opts.matterMemoryService?.project(
-              { userId: ownerUserId, viewer: { type: 'user' } },
-              sourceAnchor.slice('matter:'.length),
-            )
-          : null;
-        if (!page) return reply.status(404).send({ error: 'not_available' });
+        const matterId = sourceAnchor.startsWith('matter:') ? sourceAnchor.slice('matter:'.length) : '';
+        if (!matterId || matterId !== matterId.trim() || matterId.length > 200)
+          return reply.status(404).send({ error: 'not_available' });
+        try {
+          if (!(await opts.projectMatter?.(ownerUserId, matterId)))
+            return reply.status(404).send({ error: 'not_available' });
+        } catch (error) {
+          if (error instanceof MemoryProviderCallError)
+            return reply.status(503).send({ error: 'Cue source unavailable' });
+          throw error;
+        }
       }
       return reader.summarize(ownerUserId, resolverFamily as RecallResolverFamily, sourceAnchor.trim());
     },

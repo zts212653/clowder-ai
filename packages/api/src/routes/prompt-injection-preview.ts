@@ -15,6 +15,10 @@ import { loadCatConfig, toAllCatConfigs } from '../config/cat-config-loader.js';
 import { resolveDefaultClaudeMcpServerPath } from '../domains/cats/services/agents/providers/ClaudeAgentService.js';
 import { isKimiNativeL0ChannelAvailable } from '../domains/cats/services/agents/providers/kimi-l0-agent-file.js';
 import { compileL0ViaSubprocess } from '../domains/cats/services/agents/providers/l0-compiler.js';
+import {
+  captureInvocationL0Input,
+  type OpeningCapsuleReader,
+} from '../domains/cats/services/agents/providers/l0-input-capture.js';
 import { getTemplateRawContent, stripComments } from '../domains/cats/services/context/prompt-template-loader.js';
 import { buildStaticIdentity } from '../domains/cats/services/context/SystemPromptBuilder.js';
 import { findMonorepoRoot } from '../utils/monorepo-root.js';
@@ -34,7 +38,10 @@ function isNativeL0Client(clientId: string): boolean {
   return false;
 }
 
-export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
+export const promptInjectionPreviewRoutes: FastifyPluginAsync<{ readOpeningCapsule?: OpeningCapsuleReader }> = async (
+  app,
+  opts,
+) => {
   app.get<{ Querystring: { catId?: string } }>('/api/prompt-injection/compiled-preview', async (request, reply) => {
     const userId = resolveUserId(request);
     if (!userId) {
@@ -64,9 +71,11 @@ export const promptInjectionPreviewRoutes: FastifyPluginAsync = async (app) => {
       // For native-L0: show actual compiled L0 (includes L1-L7, identity, governance, etc.)
       // For non-native: show S-segment view from buildStaticIdentity
       let systemPromptContent = compiled;
-      if (isNativeL0) {
+      if (isNativeL0 && catConfig) {
         try {
-          systemPromptContent = await compileL0ViaSubprocess({ catId, userId });
+          const openingCapsule = (await opts.readOpeningCapsule?.(userId)) ?? null;
+          const frozenInput = captureInvocationL0Input({ catId, catConfig, userId, openingCapsule });
+          systemPromptContent = await compileL0ViaSubprocess({ catId, userId, frozenInput });
         } catch (e) {
           const nativeL0CompileError = e instanceof Error ? e.message : String(e);
           reply.status(500);

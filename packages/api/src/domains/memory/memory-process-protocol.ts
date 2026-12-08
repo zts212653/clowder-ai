@@ -30,6 +30,29 @@ export type MemoryProcessJob =
       flags: Record<string, string>;
     }
   | ({ kind: 'project-mentions'; dbPath: string; stagingPath: string } & MentionProjectionInput)
+  | ({ kind: 'publish-entity-approval'; dbPath: string } & EntityApprovalPublication)
+  | {
+      kind: 'persist-embedded-recall';
+      dbPath: string;
+      arguments: Parameters<import('./recall-correlation-hook.js').PersistRecallEvents>;
+    }
+  | {
+      kind: 'record-profile-read';
+      dbPath: string;
+      input: Parameters<typeof import('./profile/ProfileReadEvidence.js').recordProfileRead>[1];
+    }
+  | {
+      kind: 'record-memory-cue';
+      dbPath: string;
+      receipt:
+        | { kind: 'event'; input: import('./cue/MemoryCueEpisodeStore.js').MemoryCueEventInput }
+        | {
+            kind: 'preparation-read';
+            input: Parameters<
+              import('./cue/MemoryCueEpisodeStore.js').MemoryCueEpisodeStore['appendPreparationRead']
+            >[0];
+          };
+    }
   | { kind: 'checkpoint'; dbPath: string }
   | { kind: 'taste-recall-read'; dbPath: string }
   | { kind: 'vector-repack'; dbPath: string; generationId?: import('./vector-generation-tables.js').VectorGenerationId }
@@ -91,6 +114,7 @@ export type MentionProjectionInput =
       context: EntityMutationContext;
     }
   | { operation: 'mentions'; docAnchors?: string[] };
+export type EntityApprovalPublication = Exclude<MentionProjectionInput, { operation: 'mentions' }>;
 export interface MentionProjectionResult {
   sourceRevision: number;
   entityIds?: string[];

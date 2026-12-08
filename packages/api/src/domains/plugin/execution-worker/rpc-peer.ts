@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { isMainThread, MessageChannel, type MessagePort, receiveMessageOnPort } from 'node:worker_threads';
+import type { ExecutionProcessPort } from './process-port.js';
 import {
   MAX_PENDING_EXECUTION_REQUESTS,
   PluginExecutionWorkerError,
@@ -13,6 +14,7 @@ import { messageTransfers, valueTransfers } from './transfer-values.js';
 
 export type RestoreExecutionContext = <T>(run: () => T) => T;
 export interface RpcPeerOptions {
+  readonly host?: boolean;
   readonly baseContext?: RestoreExecutionContext;
   readonly captureContext?: () => RestoreExecutionContext | undefined;
   readonly reserve?: (teardown: boolean) => (() => void) | undefined;
@@ -40,26 +42,41 @@ export class ExecutionRpcPeer {
   readonly #pendingCounts = { business: 0, teardown: 0 };
   readonly #closeListeners = new Set<(error: Error) => void>();
   readonly #synchronousState: Int32Array;
+  readonly #host: boolean;
+  readonly #detachTransport: () => void;
 
   constructor(
-    private readonly port: MessagePort,
+    private readonly port: MessagePort | ExecutionProcessPort,
     private readonly options: RpcPeerOptions = {},
   ) {
+    this.#host = options.host ?? isMainThread;
     this.#synchronousState = new Int32Array(
       options.synchronousState ?? new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * 2),
     );
-    this.#values = new RemoteValues({
-      call: (id, args, teardown) => this.call(id, args, teardown),
-      callSync: (id, args) => this.#callSync(id, args),
-      abort: (id, reason) => this.#post({ kind: 'abort', id, reason }),
-      release: (id) => this.#post({ kind: 'release', ids: [id] }),
-    });
-    port.on('message', (message: RemoteMessage) => this.#receive(message));
-    port.on('messageerror', () =>
-      this.#transportLost(new PluginExecutionWorkerError('Execution message could not be decoded')),
+    this.#values = new RemoteValues(
+      {
+        call: (id, args, teardown) => this.call(id, args, teardown),
+        callSync: (id, args) => this.#callSync(id, args),
+        abort: (id, reason) => this.#post({ kind: 'abort', id, reason }),
+        release: (id) => this.#post({ kind: 'release', ids: [id] }),
+      },
+      this.#host,
+      'listen' in port,
     );
-    port.on('close', () => this.#transportLost(new PluginExecutionWorkerError('Execution lease closed')));
-    port.start();
+    if ('listen' in port) {
+      this.#detachTransport = port.listen(
+        (message) => this.#receive(message),
+        (error) => this.#transportLost(error),
+      );
+    } else {
+      port.on('message', (message: RemoteMessage) => this.#receive(message));
+      port.on('messageerror', () =>
+        this.#transportLost(new PluginExecutionWorkerError('Execution message could not be decoded')),
+      );
+      port.on('close', () => this.#transportLost(new PluginExecutionWorkerError('Execution lease closed')));
+      port.start();
+      this.#detachTransport = () => port.close();
+    }
   }
 
   expose(id: string, fn: (...args: unknown[]) => unknown): void {
@@ -76,7 +93,8 @@ export class ExecutionRpcPeer {
   #post(message: RemoteMessage): void {
     if (this.#closed) return;
     try {
-      this.port.postMessage(message, messageTransfers(message));
+      if ('listen' in this.port) this.port.postMessage(message);
+      else this.port.postMessage(message, messageTransfers(message));
     } catch (error) {
       this.#transportLost(error instanceof Error ? error : new PluginExecutionWorkerError('Execution message failed'));
     }
@@ -126,7 +144,7 @@ export class ExecutionRpcPeer {
     const authorityId = restore ? randomUUID() : inherited?.authorityId;
     if (restore && authorityId) this.#contexts.set(authorityId, restore);
     const context: RemoteCallContext = {
-      ...(inherited && !isMainThread ? inherited : { rootId: id }),
+      ...(inherited && !this.#host ? inherited : { rootId: id }),
       ...(authorityId ? { authorityId } : {}),
       ...(teardown ? { teardown: true } : {}),
     };
@@ -140,7 +158,9 @@ export class ExecutionRpcPeer {
   }
 
   #callSync(target: string, args: readonly unknown[]): unknown {
-    if (isMainThread) throw new PluginExecutionWorkerError('API execution cannot synchronously wait on a plugin');
+    if (this.#host) throw new PluginExecutionWorkerError('API execution cannot synchronously wait on a plugin');
+    if ('listen' in this.port)
+      throw new PluginExecutionWorkerError('Synchronous execution calls require a worker thread');
     if (this.#closed) throw this.#closed;
     const id = randomUUID();
     const context = this.#inheritedContext() ?? { rootId: id };
@@ -199,6 +219,10 @@ export class ExecutionRpcPeer {
       }
       return;
     }
+    if ('listen' in this.port && message.synchronous) {
+      this.#transportLost(new PluginExecutionWorkerError('Execution process cannot send synchronous calls'));
+      return;
+    }
     void this.#serve(message);
   }
 
@@ -210,12 +234,12 @@ export class ExecutionRpcPeer {
       incoming.active = false;
     };
     let retain = false;
-    const scope = isMainThread && this.#pending.has(message.context.rootId) ? message.context.rootId : 'retained';
+    const scope = this.#host && this.#pending.has(message.context.rootId) ? message.context.rootId : 'retained';
     try {
       const restore = message.context.authorityId
         ? this.#contexts.get(message.context.authorityId)
         : this.options.baseContext;
-      if (isMainThread && message.context.authorityId && !restore)
+      if (this.#host && message.context.authorityId && !restore)
         throw new PluginExecutionWorkerError('Calling authority has ended');
       const run = () =>
         this.#context.run(incoming, () =>
@@ -271,7 +295,7 @@ export class ExecutionRpcPeer {
     this.#pendingCounts.teardown = 0;
     this.#contexts.clear();
     this.#values.close();
-    this.port.close();
+    this.#detachTransport();
     for (const listener of this.#closeListeners) listener(error);
     this.#closeListeners.clear();
   }

@@ -9,8 +9,10 @@ import type {
 } from '../abstractive-summary-types.js';
 import {
   commitSummaryProjection,
+  commitSummaryProjectionThrough,
   countCoveredSummaryMessages,
   readRecallSuppressionFence,
+  type SummaryWriter,
 } from '../summary-compaction-effects.js';
 import { planHistoricalSummaryInputSettlement, type SummaryReadBatch } from '../summary-input-batch.js';
 import { settleSkippedSummaryInput } from '../summary-skipped-input.js';
@@ -36,10 +38,13 @@ export class ThreadOverviewBackfill {
       onAttempt?: (attempt: SummaryAttempt) => Promise<void>;
       liveSinceMs?: () => number | null;
       runExclusive?: <T>(fn: () => T) => Promise<T>;
+      summaryWriter?: SummaryWriter;
     },
   ) {}
 
   async initialize(onlyThreadId?: string): Promise<BackfillState[]> {
+    const writer = this.deps.summaryWriter;
+    if (writer && !writer.available()) return [];
     const { db, ownerUserId, threadStore, messageStore } = this.deps.repository.deps;
     const single = onlyThreadId ? await threadStore.get(onlyThreadId) : null;
     const threads = onlyThreadId ? (single ? [single] : []) : await threadStore.list(ownerUserId);
@@ -54,6 +59,12 @@ export class ThreadOverviewBackfill {
       )
         continue;
       const latest = await messageStore.getLatestVisibleCursor(thread.id, { viewerUserId: ownerUserId });
+      const started = this.deps.liveSinceMs?.();
+      const complete = !latest || (started != null && thread.createdAt >= started);
+      if (writer) {
+        await writer.maintain({ kind: 'backfill-init', threadId: thread.id, target: latest?.cursor ?? null, complete });
+        continue;
+      }
       const row = db.prepare('SELECT summary FROM evidence_docs WHERE anchor=?').get(`thread-${thread.id}`) as
         | { summary: string | null }
         | undefined;
@@ -64,7 +75,7 @@ export class ThreadOverviewBackfill {
         thread.id,
         overviewRevision(row?.summary ?? null),
         latest?.cursor ?? null,
-        !latest || (this.deps.liveSinceMs?.() != null && thread.createdAt >= this.deps.liveSinceMs()!) ? 1 : 0,
+        Number(complete),
       );
     }
     const pending = db
@@ -78,17 +89,21 @@ export class ThreadOverviewBackfill {
 
   async process(state: BackfillState, signal?: AbortSignal) {
     signal?.throwIfAborted();
+    const writer = this.deps.summaryWriter;
+    if (writer && !writer.available()) return false;
     const { db, ownerUserId } = this.deps.repository.deps;
     const thread = await this.deps.repository.deps.threadStore.get(state.threadId);
     if (!thread || !canAccessThread(thread, ownerUserId) || thread.deletedAt || thread.systemKind) return false;
     signal?.throwIfAborted();
     // Persist the rotation before I/O: rejection, timeout or a process crash still gives later threads a turn.
-    const attempted = db
-      .prepare(`UPDATE thread_curation_state SET backfill_attempt_order=
+    const attempted = writer
+      ? await writer.maintain({ kind: 'backfill-attempt', threadId: state.threadId, cursor: state.cursor }, signal)
+      : db
+          .prepare(`UPDATE thread_curation_state SET backfill_attempt_order=
       (SELECT COALESCE(MAX(backfill_attempt_order),0)+1 FROM thread_curation_state WHERE owner_user_id=?)
       WHERE owner_user_id=? AND thread_id=? AND backfill_complete=0 AND backfill_cursor IS ?`)
-      .run(ownerUserId, ownerUserId, state.threadId, state.cursor);
-    if (!attempted.changes) return false;
+          .run(ownerUserId, ownerUserId, state.threadId, state.cursor).changes > 0;
+    if (!attempted) return false;
     let usage: SummaryGenerationUsage | undefined;
     let success = false;
     try {
@@ -106,6 +121,7 @@ export class ThreadOverviewBackfill {
     signal: AbortSignal | undefined,
     onUsage: (usage: SummaryGenerationUsage) => void,
   ) {
+    const writer = this.deps.summaryWriter;
     const { db, ownerUserId, messageStore, threadStore } = this.deps.repository.deps;
     const thread = await threadStore.get(state.threadId);
     if (!thread || !canAccessThread(thread, ownerUserId) || thread.deletedAt || thread.systemKind) return false;
@@ -114,12 +130,10 @@ export class ThreadOverviewBackfill {
     const row = db.prepare('SELECT summary FROM evidence_docs WHERE anchor=?').get(`thread-${state.threadId}`) as
       | { summary: string | null }
       | undefined;
-    const waterAtRead =
-      (
-        db
-          .prepare('SELECT last_summarized_message_id AS id FROM summary_state WHERE thread_id=?')
-          .get(state.threadId) as { id: string | null } | undefined
-      )?.id ?? null;
+    const inputState = db
+      .prepare('SELECT last_summarized_message_id AS id FROM summary_state WHERE thread_id=?')
+      .get(state.threadId) as { id: string | null } | undefined;
+    const waterAtRead = inputState?.id ?? null;
     const canonicalize = async (cursor: string | null) => {
       if (!cursor || parseCursor(cursor)?.version === 2) return cursor;
       const result = await messageStore.canonicalizeCursor?.(cursor, state.threadId);
@@ -128,7 +142,20 @@ export class ThreadOverviewBackfill {
     };
     const [target, canonicalWatermark] = await Promise.all([canonicalize(state.target), canonicalize(waterAtRead)]);
     // If scanner coverage is missing, the initializer creates its canonical thread row here.
-    if (!row)
+    if (!row && writer) {
+      if (
+        !(await writer.maintain(
+          {
+            kind: 'ensure-document',
+            threadId: state.threadId,
+            title: thread.title || state.threadId,
+            now: new Date().toISOString(),
+          },
+          signal,
+        ))
+      )
+        return false;
+    } else if (!row)
       db.prepare(`INSERT OR IGNORE INTO evidence_docs(anchor,kind,status,title,summary,updated_at)
       VALUES (?,'thread','active',?,NULL,?)`).run(
         `thread-${state.threadId}`,
@@ -164,6 +191,23 @@ export class ThreadOverviewBackfill {
     if (!material.length) {
       const cursor = scanned.length ? cursorFor(scanned.at(-1)!) : state.cursor;
       signal?.throwIfAborted();
+      if (writer) {
+        const settlement =
+          inputState && planHistoricalSummaryInputSettlement(batch, 0, waterAtRead, canonicalWatermark);
+        return writer.maintain(
+          {
+            kind: 'skip',
+            threadId: state.threadId,
+            fence,
+            expectedWatermark: waterAtRead,
+            backfill: { expectedCursor: state.cursor, cursor, complete: page.length < 200 || reachesTarget },
+            settlement: settlement
+              ? { cursor: settlement.lastMessageId, processed: settlement.processed, pending: settlement.pending }
+              : null,
+          },
+          signal,
+        );
+      }
       const commit = () =>
         db
           .transaction(() => {
@@ -216,6 +260,33 @@ export class ThreadOverviewBackfill {
     )
       return false;
     const complete = covered === inputMessages.length && (page.length < 200 || reachesTarget);
+    if (writer) {
+      const settlement = planHistoricalSummaryInputSettlement(batch, covered, waterAtRead, canonicalWatermark);
+      const summary = result.segments.map((segment) => segment.summary).join('\n\n');
+      return commitSummaryProjectionThrough(
+        { db },
+        writer.commit,
+        {
+          threadId: state.threadId,
+          lastMessageId:
+            canonicalWatermark && compareCursors(canonicalWatermark, scanEnd) > 0 ? canonicalWatermark : scanEnd,
+          settlement: settlement ?? undefined,
+          result,
+          now: new Date().toISOString(),
+          mergedSummary: summary,
+          totalTokens: summary.length / 4,
+          suppressionFence: fence,
+          expectedSummary: previousSummary,
+          processedMessages: [],
+          pendingMessages: [],
+        },
+        signal,
+        {
+          expectedWatermark: waterAtRead,
+          backfill: { expectedCursor: state.cursor, cursor: scanEnd, complete },
+        },
+      );
+    }
     const commit = () =>
       db
         .transaction(() => {

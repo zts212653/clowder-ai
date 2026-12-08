@@ -77,10 +77,11 @@ test('explicit parent target retains lesson anchor/kind/authority while foreign 
         .getDb()
         .prepare('SELECT anchor, kind, authority FROM evidence_docs WHERE anchor LIKE ?')
         .all(`%${marker.id}`);
+      const foreignAnchor = `domain:foreign:doc/${join('lessons', `lesson-${marker.id}`)}`;
       assert.deepEqual(
         rows,
         targetCollectionId === 'domain:foreign'
-          ? [{ anchor: `domain:foreign:doc/lessons/lesson-${marker.id}`, kind: 'research', authority: 'validated' }]
+          ? [{ anchor: foreignAnchor, kind: 'research', authority: 'validated' }]
           : [{ anchor: `lesson-${marker.id}`, kind: 'lesson', authority: 'observed' }],
       );
       if (targetCollectionId) {
@@ -95,6 +96,67 @@ test('explicit parent target retains lesson anchor/kind/authority while foreign 
     await app.close();
     store.close();
     foreignStore.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an explicit built-in project uses its normal writer even before the docs directory exists', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'builtin-parent-index-'));
+  const docsRoot = join(root, 'docs');
+  const store = new SqliteEvidenceStore(':memory:');
+  const app = Fastify();
+  try {
+    await store.initialize();
+    const queue = new MarkerQueue(join(root, 'markers'));
+    const calls = [];
+    const service = new MaterializationService(queue, docsRoot, {
+      async incrementalUpdate(paths) {
+        calls.push(paths);
+        throw new Error('project index offline');
+      },
+    });
+    const catalog = new LibraryCatalog();
+    const id = 'project:cat-cafe';
+    catalog.register({
+      id,
+      root: docsRoot,
+      kind: 'project',
+      name: 'cat-cafe',
+      displayName: id,
+      sensitivity: 'internal',
+      scannerLevel: 0,
+      status: 'active',
+      indexPolicy: { autoRebuild: true },
+      reviewPolicy: { authorityCeiling: 'validated', requireOwnerApproval: false },
+      createdAt: '2026-10-03',
+      updatedAt: '2026-10-03',
+    });
+    await knowledgeFeedRoutes(app, {
+      markerQueue: queue,
+      db: store.getDb(),
+      materializationService: service,
+      catalog,
+      collectionStores: new Map([[id, store]]),
+    });
+    const marker = await queue.submit({
+      content: 'Synthetic proof',
+      source: 'test',
+      targetKind: 'lesson',
+      status: 'captured',
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/knowledge/approve',
+      payload: { markerId: marker.id, targetCollectionId: id },
+    });
+    assert.equal(res.statusCode, 200);
+    const { materialized } = res.json();
+    assert.equal(store.getDb().prepare('SELECT count(*) FROM evidence_docs').pluck().get(), 0);
+    assert.deepEqual(calls, [[materialized.outputPath]]);
+    assert.equal(materialized.reindexed, false);
+  } finally {
+    await app.close();
+    store.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

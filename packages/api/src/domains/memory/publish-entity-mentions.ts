@@ -15,6 +15,17 @@ import { type ProjectionCheckpoints, withProjectionCheckpoints } from './project
 const columns = 'entity_id, doc_anchor, passage_id, surface, surface_norm, source, provenance_json, created_at';
 const BATCH_SIZE = 256;
 
+class EntityMentionSourceRevisionChangedError extends EntityMentionProjectionConflictError {
+  constructor(
+    readonly expectedRevision: number,
+    readonly actualRevision: number,
+  ) {
+    super(
+      `Entity mention source revision changed during projection; retry against current truth (expectedRevision=${expectedRevision}, actualRevision=${actualRevision})`,
+    );
+  }
+}
+
 /** Caller holds the evidence writer queue. Staging yields between bounded writes;
  * a single short transaction publishes source mutation, revision and heads. */
 export async function publishEntityMentions(
@@ -27,9 +38,16 @@ export async function publishEntityMentions(
     db.prepare('DELETE FROM entity_mention_pending_docs').run();
     return;
   }
-  return withProjectionCheckpoints(db, dbPath, (checkpoints) =>
-    publishWithCheckpoints(db, dbPath, input, applyMutation, checkpoints),
-  );
+  const publish = () =>
+    withProjectionCheckpoints(db, dbPath, (checkpoints) =>
+      publishWithCheckpoints(db, dbPath, input, applyMutation, checkpoints),
+    );
+  if (input.operation !== 'mentions') return publish();
+  return publish().catch((error: unknown) => {
+    // Only a changed source snapshot calls for rebuilding the derived projection.
+    if (!(error instanceof EntityMentionSourceRevisionChangedError)) throw error;
+    return publish();
+  });
 }
 
 async function publishWithCheckpoints(
@@ -52,13 +70,16 @@ async function publishWithCheckpoints(
       ...input,
     });
     if (!projection.changed) return;
-    const currentRevision = () =>
-      (db.prepare('SELECT revision FROM memory_source_revision WHERE id=1').get() as { revision: number }).revision;
+    const expectedRevision = projection.sourceRevision;
     const assertCurrent = () => {
-      if (currentRevision() !== projection.sourceRevision)
-        throw new EntityMentionProjectionConflictError(
-          'Entity mention source revision changed during projection; retry against current truth',
-        );
+      const { revision: actualRevision } = db
+        .prepare('SELECT revision FROM memory_source_revision WHERE id=1')
+        .get() as {
+        revision: number;
+      };
+      if (actualRevision !== expectedRevision) {
+        throw new EntityMentionSourceRevisionChangedError(expectedRevision, actualRevision);
+      }
     };
     assertCurrent();
     generation = Number(

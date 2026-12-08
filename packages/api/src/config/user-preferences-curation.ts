@@ -18,14 +18,14 @@ export function readCurationPreference(projectRoot: string, env: NodeJS.ProcessE
 
 export function saveCurationPreference(
   projectRoot: string,
-  db: Database.Database,
+  db: Database.Database | undefined,
   input: { enabled: boolean; curatorCatId?: string },
   now = Date.now(),
   env: NodeJS.ProcessEnv = process.env,
 ): CurationPreference {
   const previous = readCurationPreference(projectRoot, env);
   const startedAt = previous.startedAt ?? (input.enabled ? now : null);
-  if (input.enabled && previous.startedAt === null) {
+  if (db && input.enabled && previous.startedAt === null) {
     // No await between the boundary and reset: subsequent append deltas remain pending.
     // Old summary text and segments remain available; historical pending work is outside v1.
     db.prepare(`UPDATE summary_state SET last_summarized_message_id=NULL, pending_message_count=0, pending_token_count=0,

@@ -4,6 +4,10 @@ import { extractDocLinkEdges, extractFeatureRefEdges, extractWikiLinkEdges } fro
 import type { Edge, EvidenceItem } from './interfaces.js';
 
 type DocumentSource = Pick<EvidenceItem, 'anchor' | 'sourcePath'>;
+type DocumentSourceEdge = Pick<Edge, 'fromAnchor' | 'toAnchor'> & {
+  relation: 'related' | 'related_to' | 'supersedes' | 'wikilink' | 'doc_link' | 'feature_ref';
+  provenance: 'frontmatter' | 'content';
+};
 
 /** Only these projections belong to document indexing; manual/promoted and inbound edges have other owners. */
 export const DOCUMENT_SOURCE_EDGE_PREDICATE =
@@ -31,11 +35,11 @@ export function extractDocumentSourceEdges(
   rawContent: string,
   pathToAnchor: Map<string, string>,
   scanRoot: string,
-): Edge[] {
+): DocumentSourceEdge[] {
   const { anchor } = source;
   const body = rawContent.replace(/^---\n[\s\S]*?\n---\n?/, '');
   const path = source.sourcePath ? sourcePathKey(source.sourcePath, scanRoot) : undefined;
-  const edges: Edge[] = [
+  const edges: DocumentSourceEdge[] = [
     ...extractWikiLinkEdges(body, anchor),
     ...extractFeatureRefEdges(body, anchor),
     ...extractDocLinkEdges(body, anchor, pathToAnchor, path),
