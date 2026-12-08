@@ -66,7 +66,16 @@ const reworded = (viewId, words) => {
   if (left.size) throw new Error(`The default theme's ${viewId} no longer says: ${[...left].join(' / ')}`);
   return view;
 };
+// Panel titles and descriptions are translated once, while the default theme loads, so this package's
+// wording cannot reach them through i18n alone. Declaring the entry again here translates it a second
+// time, after this package's strings are in place.
+const panel = (id, key) => {
+  const entry = base.panels[id];
+  if (!entry?.includes(`t:${key}`)) throw new Error(`The default theme's ${id} panel no longer uses ${key}`);
+  return entry;
+};
 const delta = {
+  panels: { ops: panel('ops', 'workbench.panels.operationsHelp') },
   views: {
     ynOpsQuota: reworded('ynOpsQuota', {
       实时额度池: '各账号的猫粮',

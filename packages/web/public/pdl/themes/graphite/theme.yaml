@@ -39,6 +39,13 @@ pdl:
   # 额度在石墨里叫「猫粮」：走文案包的在 i18n 里改；额度面板有两个小节标题写在视图里，这个视图抄一份改掉标题。
   # 布局树、插槽、视图只能整条替换，这一段由脚本从默认主题的声明推出来，默认主题变了就重跑，不要手改。
   # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs
+  panels:
+    ops:
+      - t:workbench.panels.ops
+      - wrench
+      - ""
+      - yn-home
+      - t:workbench.panels.operationsHelp
   views:
     ynOpsQuota:
       vm: ynOpsQuota
