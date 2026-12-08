@@ -12,7 +12,7 @@ import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/
 import { InvocationRecordStore } from '../../dist/domains/cats/services/stores/ports/InvocationRecordStore.js';
 import { MessageStore } from '../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { createAgentAdapterAcpRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-acp-runtime.js';
-import { grantAgentAdapterDshDesktop } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
+import { assertDshDesktopTextInput } from '../../dist/domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
 import { bundledAgentRegistry } from './bundled-agent-registry.js';
 import { canonicalTestMessageInput, canonicalTestQueueInput } from './message-from-fixtures.js';
 import { routingJourneyDeps } from './routing-journey-deps.js';
@@ -139,7 +139,7 @@ export function fixture(
         return;
       }
       const { hostSession } = request;
-      if (hostSession.hostOptions?.contentBlocks?.length) return grantAgentAdapterDshDesktop(request);
+      assertDshDesktopTextInput(hostSession.hostOptions?.contentBlocks);
       return {
         acp: {
           open(input, signal) {
