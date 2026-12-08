@@ -1,11 +1,10 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { AgentAdapterEntry, AgentAdapterNativeRuntime, AgentAdapterOperation } from '@clowder-ai/agent-contract';
-import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
+import { freezeAcpInvocationOptions } from '../agent-adapter/frozen-acp-invocation-options.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
 import { dshDesktopL0Compatibility } from '../../../../utils/dsh-desktop-launch.js';
-import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import { captureClaudeMcpConfig } from '../../../cats/services/agents/providers/claude-mcp-config.js';
 import { captureCodexMcpInput } from '../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
@@ -47,24 +46,6 @@ type SessionPolicy = {
   configureStdio?: boolean;
 };
 
-async function freezeAcpOptions(catId: string, input: Parameters<CaptureOptions>[0]) {
-  const member = catRegistry.tryGet(catId)?.config;
-  if (member?.carrier !== 'acp') return {};
-  const projectRoot = resolveActiveProjectRoot();
-  const acp = getRegisteredAcpConfig(catId, projectRoot, { persistMigrations: false });
-  const frozenAcpMcpServers = await captureAcpMcpSources({
-    projectRoot,
-    catId,
-    mcpSupport: input.mcpSupport ?? member.mcpSupport !== false,
-    mcpWhitelist: input.mcpWhitelist ?? acp?.mcpWhitelist ?? [],
-    userProjectRoot: input.workingDirectory,
-  });
-  return {
-    frozenAcpMcpServers,
-    frozenAcpMcpCurrentness: captureInvocationPluginMcpCurrentness(frozenAcpMcpServers),
-  };
-}
-
 const supportsReadOnlyCli: NonNullable<SessionPolicy['supportsToolExecutionPolicy']> = (catId, policy, adapter) => {
   const member = catRegistry.tryGet(catId)?.config;
   if (policy.mode !== 'read_only' || member?.carrier !== 'cli') return false;
@@ -79,7 +60,7 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
   agy: {
     requireExactSavedResume: 'always',
     sessionLifetime: 'turn',
-    captureOptions: freezeAcpOptions,
+    captureOptions: freezeAcpInvocationOptions,
     supportsToolExecutionPolicy: supportsReadOnlyCli,
   },
   claude: {
@@ -122,7 +103,7 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
   },
   dsh: {
     requireExactSavedResume: 'registered-acp',
-    captureOptions: freezeAcpOptions,
+    captureOptions: freezeAcpInvocationOptions,
     configureStdio: true,
     windowsProviderHostForTurn(options) {
       const saved = options.registeredAcpLaunch;
@@ -150,10 +131,10 @@ const sessionPolicies: Record<(typeof officialNativeClients)[number]['command'],
     captureOptions(catId, input) {
       return catRegistry.tryGet(catId)?.config.carrier === 'cli'
         ? kimiNativeMemberPreparation(createCatId(catId)).nativePreparation.captureInvocationOptions(input)
-        : freezeAcpOptions(catId, input);
+        : freezeAcpInvocationOptions(catId, input);
     },
   },
-  opencode: { captureOptions: freezeAcpOptions },
+  opencode: { captureOptions: freezeAcpInvocationOptions },
 };
 
 const supportedGrantActions: Partial<Record<AgentAdapterOperation, GrantRequest['action']>> = {

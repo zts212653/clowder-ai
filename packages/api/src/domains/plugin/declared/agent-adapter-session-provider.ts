@@ -186,6 +186,14 @@ export type AgentAdapterV2HostContext = Pick<
         prepareActiveWorkContinuation?: AgentAdapterNativeRuntime['prepareActiveWorkContinuation'];
       }
     | {
+        action: 'fork' | 'compact';
+        cwd: string;
+        invocationId: string;
+        nativeSessionId: string;
+        controlAccountRef?: string;
+        publishCompaction?: AgentAdapterNativeRuntime['publishCompaction'];
+      }
+    | {
         action: 'catalog';
         cwd: string;
         command: string;

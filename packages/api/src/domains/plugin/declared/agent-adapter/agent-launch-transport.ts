@@ -137,7 +137,8 @@ export function createAgentLaunchTransport({
     context?: AgentAdapterV2HostContext,
   ) => {
     const { sessionId } = params;
-    if (action !== 'openSession' && action !== 'startTurn') {
+    const control = (action === 'fork' || action === 'compact') && context?.action === action;
+    if (action !== 'openSession' && action !== 'startTurn' && !control) {
       try {
         return await invoke(action, params, signal);
       } finally {
@@ -183,10 +184,14 @@ export function createAgentLaunchTransport({
       await context?.assertSessionBindingCurrent?.();
     }
     const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
-    const savedAccount =
-      managedProfile?.legacyAccount && executionAccount && profileProjectRoot
-        ? resolveByAccountRef(profileProjectRoot, executionAccount.accountRef)
-        : undefined;
+    const accountRef = 'controlAccountRef' in context ? context.controlAccountRef : executionAccount?.accountRef;
+    const usesSavedAccount = managedProfile?.legacyAccount || scopedPlans.some(
+      ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.accountModels,
+    );
+    const savedAccount = usesSavedAccount && accountRef && profileProjectRoot &&
+      !context.nativePreferences?.executionPreferences?.nativeAuthentication
+      ? resolveByAccountRef(profileProjectRoot, accountRef)
+      : undefined;
     if (
       managedProfile?.legacyAccount &&
       executionAccount &&
@@ -277,7 +282,7 @@ export function createAgentLaunchTransport({
           workspace,
           profileOwner?.userId,
           managedProfile.scope === 'session' ? (profileOwner?.threadId ?? sessionId) : undefined,
-          executionAccount?.accountRef,
+          accountRef,
         ]);
       } else if (!managedProfile) {
         profile = createAgentLaunchHome();
@@ -359,7 +364,7 @@ export function createAgentLaunchTransport({
       sessionId,
       invocationId: context.invocationId,
       resumeSessionId: context.action === 'openSession' ? context.requestedNativeSessionId : context.nativeSessionId,
-      model: context.model ?? (typeof params.model === 'string' ? params.model : undefined),
+      model: context.model || role?.defaultModel || (typeof params.model === 'string' ? params.model : undefined),
       role: context.roleId,
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
@@ -371,6 +376,7 @@ export function createAgentLaunchTransport({
         ? async (
             {
               fileAccount,
+              accountModels,
               mcpConfiguration,
               acpMcpConfiguration,
               resumeBinding,
@@ -575,6 +581,13 @@ export function createAgentLaunchTransport({
               hostRuntimeRoot,
               ...(managedProfile?.legacyAccount && { accountMode }),
               ...(existingProfileScope && { existingProfile: existingProfileScope }),
+              ...(accountModels && savedAccount && !savedAccount.syntheticNative && {
+                accountModels: {
+                  authType: savedAccount.authType,
+                  models: savedAccount.models,
+                  aliases: savedAccount.modelAliases,
+                },
+              }),
               ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(skillMount && {
                 skillMounts:
@@ -607,7 +620,11 @@ export function createAgentLaunchTransport({
                 },
               }),
               ...(servers && { mcpConfiguration: { mcpServers: servers }, credentialFile }),
-              ...(acpMcpServers && { acpMcpServers, credentialFile }),
+              ...(acpMcpConfiguration && {
+                acpMcpServers,
+                ...(credentialFile && { credentialFile }),
+                systemPrompt: context.nativeSettings?.systemPrompt,
+              }),
             };
             const lease =
               profileLease && runDirectory
@@ -667,6 +684,7 @@ export function createAgentLaunchTransport({
     try {
       return await invoke(action, params, signal, {
         ...coordinates,
+        ...(control && 'publishCompaction' in context && { publishCompaction: context.publishCompaction }),
         ...(needsRecord &&
           record && {
             async recordPreparedInput({ nativeInstructions, ...facts }, requested) {

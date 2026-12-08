@@ -4,13 +4,13 @@ import type { AcpContentBlock, AcpInitializeResult, AcpSessionUpdate, AcpStopRea
 import type { AgentAdapterDetection } from './adapter-declaration.js';
 import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './adapter-local-session.js';
 import type { AgentAdapterReviewSnapshot } from './adapter-native-review.js';
+import type { agentAdapterCompactionSchema } from './adapter-session-events.js';
 import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
 export const agentAdapterTurnBridgeFrameKind = 'dsh_turn';
 export const agentAdapterPreparedInputSchema = z.strictObject({
   nativeInstructions: z
     .string()
-    .min(1)
     .max(256 * 1024),
   promptSuffix: z
     .string()
@@ -228,6 +228,7 @@ export interface AgentAdapterNativeRuntime {
   /** Execute the admitted control with its optional compaction decision or review update observer. */
   executeControl?(signal: AbortSignal, observe?: AgentAdapterControlObserver): Promise<unknown>;
   /** Run provider protocol on the current action's initialized, Host-owned connection. */
+  publishCompaction?(event: z.infer<typeof agentAdapterCompactionSchema>, signal: AbortSignal): Promise<void>;
   withControlConnection?<Result>(
     signal: AbortSignal,
     run: (connection: AgentAdapterControlConnection) => Promise<Result>,

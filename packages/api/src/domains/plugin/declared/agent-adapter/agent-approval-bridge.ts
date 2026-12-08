@@ -6,6 +6,14 @@ import type { AddressInfo } from 'node:net';
 import type { RuntimeInteractionPort } from '../../../runtime-interaction/ports/RuntimeInteractionPort.js';
 import type { AuditContext } from '../../../cats/services/types.js';
 
+const decisions = [
+  { id: 'allow_once', label: '允许本次执行', outcome: 'accept' },
+  { id: 'allow_always', label: '始终允许', outcome: 'accept' },
+  { id: 'reject_once', label: '拒绝', outcome: 'decline' },
+  { id: 'reject_always', label: '始终拒绝', outcome: 'decline' },
+  { id: 'cancel', label: '取消', outcome: 'cancel' },
+] as const;
+
 export interface AgentApprovalBridge {
   readonly bridgeFile: string;
   dispose(): Promise<void>;
@@ -20,6 +28,7 @@ interface BridgeRequestPayload {
   readonly args?: unknown;
   readonly cwd?: unknown;
   readonly approvedTask?: unknown;
+  readonly choiceIds?: unknown;
 }
 
 function safeTokenMatch(expectedHex: string, candidate: unknown): boolean {
@@ -92,6 +101,10 @@ export async function startAgentApprovalBridge(input: {
         2,
       );
 
+      const requestedChoices: readonly unknown[] = Array.isArray(parsed.choiceIds)
+        ? parsed.choiceIds
+        : ['allow_once', 'reject_once'];
+      const available = decisions.filter(({ id }) => id === 'cancel' || requestedChoices.includes(id));
       const response = await input.runtimeInteractionPort.request(
         {
           version: 1,
@@ -114,17 +127,17 @@ export async function startAgentApprovalBridge(input: {
           createdAt: Date.now(),
           title: `${input.titlePrefix} ${toolName}`,
           description,
-          decisions: [
-            { id: 'allow_once', label: '允许本次执行', outcome: 'accept' },
-            { id: 'reject_once', label: '拒绝', outcome: 'decline' },
-            { id: 'cancel', label: '取消', outcome: 'cancel' },
-          ],
+          decisions: available,
         },
         { signal },
       );
-      const approved = response.kind === 'decision' && response.decisionId === 'allow_once' && !signal.aborted;
+      const decision = response.kind === 'decision' && !signal.aborted
+        ? available.find(({ id }) => id === response.decisionId)
+        : undefined;
+      const approved = decision?.outcome === 'accept';
       reply(200, {
         approved,
+        ...(decision && { decisionId: decision.id }),
         ...(approved
           ? {}
           : {

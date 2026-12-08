@@ -36,7 +36,7 @@ const frozenInputTemplate = z
 export const agentAdapterLaunchPlanSchema = z
   .strictObject({
     id: planId,
-    action: z.enum(['openSession', 'startTurn']),
+    action: z.enum(['openSession', 'startTurn', 'fork', 'compact']),
     carrier: z.enum(CAT_CARRIERS).optional(),
     configurationSource: z.enum(['managed_account', 'native_tool']).optional(),
     mode: z.enum(['normal', 'read_only']).optional(),
@@ -53,6 +53,7 @@ export const agentAdapterLaunchPlanSchema = z
             accountSlots: z
               .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
               .optional(),
+            accountModels: z.literal(true).optional(),
             nativeSettings: z.literal(true).optional(),
             scopedWorkspaceRead: z.literal(true).optional(),
             existingProfile: z.strictObject({

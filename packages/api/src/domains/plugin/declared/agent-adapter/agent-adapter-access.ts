@@ -41,6 +41,8 @@ import { projectOriginalPreferences } from './agent-original-preferences.js';
 import { createScopedAcpGrant } from './agent-scoped-acp-runtime.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
 import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
+import { createDeclaredNativeControls } from './declared-native-controls.js';
+import { freezeAcpInvocationOptions } from './frozen-acp-invocation-options.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
 export type Ref = { pluginId: string; contributionId: string };
@@ -431,7 +433,7 @@ export function createAgentAdapterV2Access(
                 action === 'startTurn' &&
                 mode !== 'read_only' &&
                 executable.source === 'packageNode' &&
-                executable.nativeInput?.mcpConfiguration,
+                (executable.nativeInput?.mcpConfiguration || executable.nativeInput?.acpMcpConfiguration),
             );
             const declaredTurn =
               shipped && memberPlans?.length && 'sessionLifetime' in entry && entry.sessionLifetime === 'turn';
@@ -661,7 +663,9 @@ export function createAgentAdapterV2Access(
               get captureInvocationOptions(): HostSessionImplementation['captureInvocationOptions'] {
                 const capture = captureInvocationOptionsFor?.(catId);
                 if (capture || mcpPlan?.executable.source !== 'packageNode') return capture;
-                const provider = mcpPlan.executable.nativeInput?.mcpConfiguration;
+                const nativeInput = mcpPlan.executable.nativeInput;
+                if (nativeInput?.acpMcpConfiguration) return (input) => freezeAcpInvocationOptions(catId, input);
+                const provider = nativeInput?.mcpConfiguration;
                 return async ({ mcpSupport, signal, toolExecutionPolicy, workingDirectory }) => {
                   if (mcpSupport === false || toolExecutionPolicy?.mode === 'read_only') return {};
                   signal?.throwIfAborted();
@@ -704,7 +708,22 @@ export function createAgentAdapterV2Access(
               mcpSchemaDelivery: capabilities?.mcp?.schemaDelivery,
               nativeControl: nativeControlPorts(
                 entry.operations,
-                provider.nativeControl ?? transport.nativeControlFor?.(catId),
+                (shipped && memberPlans && 'nativeControls' in entry && entry.nativeControls && entry.sessionIdPattern
+                  ? createDeclaredNativeControls({
+                      catId,
+                      implementationKeys: [key, ...(entry.legacyRefs ?? [])],
+                      pattern: entry.sessionIdPattern,
+                      source: entry.nativeControls.source,
+                      plans: memberPlans,
+                      lifetime,
+                      invoke: (action, params, hostContext, signal) => invoke(ref, action, params, {
+                        signal,
+                        lifetime,
+                        transportFor: () => sessionTransport,
+                        hostContext,
+                      }),
+                    })
+                  : undefined) ?? provider.nativeControl ?? transport.nativeControlFor?.(catId),
               ),
               ...(entry.operations.includes('listLocalSessions')
                 ? {

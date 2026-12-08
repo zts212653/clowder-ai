@@ -3,6 +3,7 @@ import {
   type AgentAdapterNativeRuntime,
   type AgentAdapterOperation,
   agentAdapterActiveWorkContinuationSchema,
+  agentAdapterCompactionSchema,
   agentAdapterContinuationRequestSchema,
   agentAdapterFileRequestSchema,
   agentAdapterPreparedInputSchema,
@@ -46,6 +47,16 @@ export function projectAgentAdapterPorts(
     'clientId' in entry &&
     entry.operations.includes(action)
   ) {
+    if ((action === 'fork' || action === 'compact') && entry.nativeControls && native.openProcess) {
+      const open = native.openProcess.bind(native);
+      const publish = action === 'compact' ? native.publishCompaction?.bind(native) : undefined;
+      return {
+        openProcess: (input, requested) => open(input, scopedSignal(requested)),
+        ...(publish && {
+          publishCompaction: (event, requested) => publish(agentAdapterCompactionSchema.parse(event), scopedSignal(requested)),
+        }),
+      };
+    }
     if (withConnection)
       return {
         withControlConnection: (requested, run, listener) => withConnection(scopedSignal(requested), run, listener),
