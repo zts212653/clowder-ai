@@ -2,31 +2,21 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, link, lstat, realpath, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import {
-  catRegistry,
-  humanSessionFirstLine,
-  isLocalSessionId,
-  LOCAL_SESSION_CANDIDATE_LIMIT,
-  type SessionRecord,
-} from '@cat-cafe/shared';
-import { resolveClaudeLocalHistoryRoot } from '../../../../../routes/local-session-readers.js';
+import { catRegistry, isLocalSessionId, type SessionRecord } from '@cat-cafe/shared';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
-import { readClaudeRecentSessionIndex } from '../../../../cats/services/session/import/ClaudeRecentSessionIndex.js';
-import { readClaudeSdkSessionInfo } from '../../../../cats/services/session/import/ClaudeSdkHistory.js';
 import { claudeSessionTranscriptPath } from '../../../../cats/services/session/import/claude-transcript-path.js';
 import {
   type ClaudeInspectedLocalSession,
   claudeInspectedTranscript,
   hasClaudeRegisteredSessionWriter,
-  hasClaudeSessionWriter,
 } from '../../../../cats/services/session/import/LocalSessionInspection.js';
-import type { LocalSessionList, LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
+import type { LocalSessionMetadata } from '../../../../cats/services/types.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import {
   assertClaudeV2ImportRoleCurrent,
@@ -204,43 +194,6 @@ export async function prepareClaudeV2LocalImport(
         },
         existing ? 'appended' : 'exact',
       );
-    },
-  };
-}
-
-export function grantClaudeLocalSessions(catId: string, scope: LocalSessionReadInput) {
-  const config = catRegistry.tryGet(catId)?.config;
-  if (config?.clientId !== 'anthropic' || (config.carrier !== 'sdk' && config.carrier !== 'cli'))
-    throw new Error('Claude local history is outside the selected member');
-  const root = resolveClaudeLocalHistoryRoot({ ...config, carrier: 'cli' }, scope.account);
-  return {
-    async list(limit: number, signal: AbortSignal): Promise<LocalSessionList> {
-      signal.throwIfAborted();
-      if (!Number.isInteger(limit) || limit < 1 || limit > LOCAL_SESSION_CANDIDATE_LIMIT)
-        throw new Error('Invalid recent-session limit');
-      return root ? readClaudeRecentSessionIndex(limit, root) : { sessions: [], limited: false };
-    },
-    async inspect(sessionId: string, signal: AbortSignal): Promise<LocalSessionMetadata> {
-      if (!root || !isLocalSessionId('anthropic', sessionId)) throw new Error('Claude local session is unavailable');
-      const info = await readClaudeSdkSessionInfo(
-        root,
-        sessionId,
-        AbortSignal.any([signal, AbortSignal.timeout(scope.timeoutMs)]),
-      );
-      if (info?.sessionId !== sessionId || !info.cwd || !isAbsolute(info.cwd))
-        throw new Error('The original Claude Code session metadata is unavailable');
-      const path = claudeSessionTranscriptPath(root, info.cwd, sessionId);
-      if ((await hasClaudeRegisteredSessionWriter(root, sessionId)) || (await hasClaudeSessionWriter(path)))
-        activeWriter();
-      signal.throwIfAborted();
-      return {
-        sessionId,
-        clientId: 'anthropic',
-        projectPath: info.cwd,
-        firstPrompt: humanSessionFirstLine(info.firstPrompt ?? ''),
-        lastActivityAt: info.lastModified,
-        turnCount: null,
-      };
     },
   };
 }

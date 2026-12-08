@@ -17,6 +17,7 @@ import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
+import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
@@ -31,6 +32,7 @@ import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
 } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
+import { captureExecutionEnvironment } from '../../../cats/services/agents/invocation/execution-environment.js';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
@@ -342,7 +344,11 @@ export function createAgentLaunchTransport({
         .digest('hex');
     }
     let profile = profiles.get(sessionId);
-    if (hasProfile && !profile) {
+    if (
+      hasProfile &&
+      !profile &&
+      (!history || scopedPlans.some(({ requiresNativeProfile }) => requiresNativeProfile))
+    ) {
       const layout = managedProfile?.legacy;
       const accountLayout = managedProfile?.legacyAccount?.[accountMode];
       if (useFrozenAccount) {
@@ -727,13 +733,20 @@ export function createAgentLaunchTransport({
                     processSignal,
                   )
                 : undefined;
+            const localRead = 'localSession' in context ? context.localSession : undefined;
+            const nativeHistory =
+              localRead && role ? localRead.account?.syntheticNative || usesNativeToolConfiguration(role) : undefined;
+            const historyEnvironment =
+              localRead && role ? captureExecutionEnvironment(role, localRead.account ?? null) : undefined;
             const nativeEnvironment =
               nativePathEnvironment &&
               Object.fromEntries(
                 (
                   await Promise.all(
                     nativePathEnvironment.map(async (name) => {
-                      const value = process.env[name];
+                      const value = localRead
+                        ? (historyEnvironment?.[name] ?? (nativeHistory ? process.env[name] : undefined))
+                        : process.env[name];
                       if (!value || !isAbsolute(value)) return [];
                       const physical = await realpath(value).catch((error: NodeJS.ErrnoException) => {
                         if (error.code !== 'ENOENT') throw error;
@@ -858,6 +871,7 @@ export function createAgentLaunchTransport({
                   'limit' in context.localSession
                     ? { limit: context.localSession.limit }
                     : { sessionId: context.localSession.sessionId },
+                useNativeHistoryHome: nativeHistory === true,
               }),
               ...(originalPreferenceDirectory &&
                 context.action === 'startTurn' &&

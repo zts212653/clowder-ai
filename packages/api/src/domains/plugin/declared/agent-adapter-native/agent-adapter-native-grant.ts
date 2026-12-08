@@ -10,7 +10,6 @@ import { captureTerminalInteraction } from '../../../terminal/capture-terminal-i
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
 import { grantKimiCatalog } from '../../../cats/services/agents/session-contract/kimi-member-preparation.js';
-import { grantClaudeLocalSessions } from './claude/agent-adapter-claude-v2-import.js';
 import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-f322.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
@@ -27,7 +26,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   const { action, catId, localSession } = request;
   if (catId && localSession && (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
     const histories: Partial<Record<typeof grant.command, () => AgentAdapterNativeRuntime | undefined>> = {
-      claude: () => ({ localSessions: grantClaudeLocalSessions(catId, localSession) }),
       codex: () => grantCodexLocalSessions(catId, localSession),
       opencode: () => ({ localSessions: scopeOpenCodeHistory(localSession) }),
     };

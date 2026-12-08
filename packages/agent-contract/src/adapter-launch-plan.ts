@@ -36,7 +36,16 @@ const frozenInputTemplate = z
 export const agentAdapterLaunchPlanSchema = z
   .strictObject({
     id: planId,
-    action: z.enum(['openSession', 'startTurn', 'fork', 'compact', 'listLocalSessions', 'inspectLocalSession', 'detect', 'catalog']),
+    action: z.enum([
+      'openSession',
+      'startTurn',
+      'fork',
+      'compact',
+      'listLocalSessions',
+      'inspectLocalSession',
+      'detect',
+      'catalog',
+    ]),
     carrier: z.enum(CAT_CARRIERS).optional(),
     configurationSource: z.enum(['managed_account', 'native_tool']).optional(),
     carrierFallback: z.literal(true).optional(),
@@ -50,7 +59,7 @@ export const agentAdapterLaunchPlanSchema = z
         command: packagePath.refine((path) => /\.[cm]js$/.test(path)),
         nativeInput: z
           .strictObject({
-            command: pathCommand,
+            command: pathCommand.optional(),
             useFrozenAccountProfile: z.literal(true).optional(),
             historyAppend: z
               .strictObject({ directory: packagePath, suffix: z.string().regex(/^\.[a-z0-9]{1,16}$/) })
@@ -64,7 +73,10 @@ export const agentAdapterLaunchPlanSchema = z
               .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
               .optional(),
             accountModels: z.literal(true).optional(),
-            catalogEnvironment: z.array(credentialName.regex(/(?:_MODEL|_EFFORT_LEVEL)$/)).max(4).optional(),
+            catalogEnvironment: z
+              .array(credentialName.regex(/(?:_MODEL|_EFFORT_LEVEL)$/))
+              .max(4)
+              .optional(),
             nativeSettings: z.literal(true).optional(),
             scopedWorkspaceRead: z.literal(true).optional(),
             existingProfile: z
@@ -118,7 +130,11 @@ export const agentAdapterLaunchPlanSchema = z
               .optional(),
             acpMcpConfiguration: z.literal(true).optional(),
             scopedMemberMcp: z.literal(true).optional(),
-            legacyStorageRoots: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/)).min(1).max(4).optional(),
+            legacyStorageRoots: z
+              .array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/))
+              .min(1)
+              .max(4)
+              .optional(),
             resumeBinding: z.literal(true).optional(),
             profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),
             runDirectory: packagePath.optional(),

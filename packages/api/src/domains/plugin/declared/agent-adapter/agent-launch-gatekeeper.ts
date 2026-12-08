@@ -247,10 +247,14 @@ export async function readAgentAssetPaths(
   return Object.fromEntries(entries);
 }
 
-async function verifyPlanExecutable(selection: AgentAdapterLaunchPlan['executable'], packageRoot?: string, selectedPath?: string) {
+async function verifyPlanExecutable(
+  selection: AgentAdapterLaunchPlan['executable'],
+  packageRoot?: string,
+  selectedPath?: string,
+) {
   if (selectedPath && (selection.source !== 'path' || !isAbsolute(selectedPath)))
     refuse('Agent discovery command is outside its admitted executable path');
-  const candidate = selectedPath ?? await resolvePlanExecutable(selection, packageRoot);
+  const candidate = selectedPath ?? (await resolvePlanExecutable(selection, packageRoot));
   if (!candidate) return;
   const declared = await physicalFile(candidate);
   if (selection.source === 'packageNode') {
@@ -277,7 +281,7 @@ export function createAgentLaunchInspection(
     signal.throwIfAborted();
     try {
       const executables = plans.flatMap(({ executable }): AgentAdapterLaunchPlan['executable'][] =>
-        executable.source === 'packageNode' && executable.nativeInput
+        executable.source === 'packageNode' && executable.nativeInput?.command
           ? [executable, { source: 'path', command: executable.nativeInput.command }]
           : [executable],
       );
@@ -325,8 +329,11 @@ export async function captureAgentLaunchInput(
           executable: await physicalFile(registeredAcpLaunch.command),
           script: undefined,
         }
-      : await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand);
-  if (nativeInput && !helperCommand) refuse('Agent helper native executable is unavailable');
+      : nativeInput.command
+        ? await verifyPlanExecutable({ source: 'path', command: nativeInput.command }, undefined, nativeCommand)
+        : undefined;
+  if ((nativeInput?.registeredAcp || nativeInput?.command) && !helperCommand)
+    refuse('Agent helper native executable is unavailable');
   const { declared, executable, script } = candidate;
   const args = materializeAgentLaunchArguments(plan, {
     sessionId,
@@ -351,7 +358,7 @@ export async function captureAgentLaunchInput(
         script,
         helperCommand,
         registeredAcpLaunch,
-    nativeCommand,
+        nativeCommand,
         directory,
         String(directoryIdentity.dev),
         String(directoryIdentity.ino),
@@ -522,7 +529,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       if (frozen.script) args.unshift(frozen.script);
       let inputFile: string | undefined;
       const nativeInput = plan.executable.source === 'packageNode' ? plan.executable.nativeInput : undefined;
-      if (nativeInput && frozen.helperCommand && scope.prepareHelperInput) {
+      if (nativeInput && scope.prepareHelperInput) {
         helperBase =
           scope.registeredAcpLaunch?.cwd ??
           (nativeInput.runDirectory ? await ensureAgentProfileDirectory(home, nativeInput.runDirectory) : undefined);
@@ -533,10 +540,10 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           inputFile,
           JSON.stringify({
             ...preparedHelper.metadata,
-            command: frozen.helperCommand.executable.path,
+            command: frozen.helperCommand?.executable.path,
             args:
               scope.registeredAcpLaunch?.args ??
-              (frozen.helperCommand.script ? [frozen.helperCommand.script.path] : []),
+              (frozen.helperCommand?.script ? [frozen.helperCommand.script.path] : []),
             ...(scope.registeredAcpLaunch && {
               registeredAcp: {
                 cwd: scope.registeredAcpLaunch.cwd,

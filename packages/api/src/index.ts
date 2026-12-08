@@ -7881,7 +7881,7 @@ async function initializeApi(
       const { realpath } = await import('node:fs/promises');
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
-    if (catConfig.clientId === 'anthropic') {
+    if (inspect && snapshotImport && catConfig.clientId === 'anthropic') {
       const { inspectClaudeLocalSession } = await import(
         './domains/cats/services/session/import/LocalSessionInspection.js'
       );
@@ -7931,14 +7931,6 @@ async function initializeApi(
         './domains/cats/services/session/import/OpenCodeLocalSessionReader.js'
       );
       return readOpenCodeImport({ limit });
-    }
-    if (!list && catConfig.clientId === 'anthropic') {
-      const [{ readClaudeRecentSessionIndex }, { resolveClaudeLocalHistoryRoot }] = await Promise.all([
-        import('./domains/cats/services/session/import/ClaudeRecentSessionIndex.js'),
-        import('./routes/local-session-readers.js'),
-      ]);
-      const root = resolveClaudeLocalHistoryRoot(catConfig, resolveLocalSessionScope(catConfig).account);
-      return root === undefined ? { sessions: [], limited: false } : readClaudeRecentSessionIndex(limit, root);
     }
     if (!list) throw new Error('Session tool unavailable');
     const scope = resolveLocalSessionScope(catConfig);
