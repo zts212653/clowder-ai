@@ -43,6 +43,10 @@ export async function probeCodexNativePolicy({
   codeMode = false,
   nativeSubtask = false,
   carrier = 'exec_json',
+  sandboxMode,
+  credentialCanary,
+  inspectSessionHooks = false,
+  verifyWindowsJob = false,
   credentialFile = false,
   identity = { invocationId: 'probe-invocation', callbackToken: 'probe-token', threadId: 'probe-thread' },
   requestedCall,
@@ -63,6 +67,9 @@ export async function probeCodexNativePolicy({
   await writeFile(join(root, '.codex', 'config.toml'), 'developer_instructions="' + privateCanary + '"\n');
   const requests = [];
   const callbacks = [];
+  const sends = [];
+  const completedHooks = [];
+  let sessionHooks = [];
   const startedAt = Date.now();
   let firstRequestAt = null;
   let firstCallbackAt = null;
@@ -72,6 +79,11 @@ export async function probeCodexNativePolicy({
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
+    if (req.method === 'POST' && req.url === '/fixture-send') {
+      sends.push(body);
+      res.writeHead(204).end();
+      return;
+    }
     if (req.method === 'POST' && req.url === '/api/callbacks/post-message') {
       callbacks.push({ path: req.url, headers: req.headers, body: JSON.parse(body) });
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -96,7 +108,12 @@ export async function probeCodexNativePolicy({
     let call;
     let finalText;
     if (requestedCall) {
-      call = requestedCall({ parsed, ordinal: requests.length, marker });
+      call = requestedCall({
+        parsed,
+        ordinal: requests.length,
+        marker,
+        sendUrl: `http://127.0.0.1:${port}/fixture-send`,
+      });
     } else if (nativeSubtask) {
       const user = [...(parsed.input ?? [])].reverse().find((row) => row.role === 'user');
       const child = JSON.stringify(user?.content ?? '').includes('F317_CHILD_FIXED_INPUT');
@@ -248,11 +265,17 @@ export async function probeCodexNativePolicy({
   const port = server.address().port;
   const isolatedHome = join(root, 'isolated-home');
   await mkdir(join(isolatedHome, '.codex'), { recursive: true });
-  const projectedHome = { HOME: isolatedHome, CODEX_HOME: join(isolatedHome, '.codex') };
+  const projectedHome = { HOME: isolatedHome, USERPROFILE: isolatedHome, CODEX_HOME: join(isolatedHome, '.codex') };
   const env = {
     PATH: process.env.PATH,
+    ...(process.platform === 'win32' && {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      PATHEXT: process.env.PATHEXT,
+    }),
     ...projectedHome,
     OPENAI_API_KEY: 'f290-test-only',
+    ...(credentialCanary && { FIXTURE_API_KEY: credentialCanary }),
     NO_PROXY: '127.0.0.1,localhost',
     no_proxy: '127.0.0.1,localhost',
     CAT_CAFE_API_URL: 'http://127.0.0.1:' + port,
@@ -290,6 +313,7 @@ export async function probeCodexNativePolicy({
       ? ['app-server', '--listen', 'stdio://']
       : ['exec', '--json', ...(policyArgs.includes('--skip-git-repo-check') ? [] : ['--skip-git-repo-check'])]),
     ...policyArgs.filter((arg) => carrier !== 'app_server' || arg !== '--ignore-user-config'),
+    ...(sandboxMode ? ['--config', 'sandbox_mode=' + JSON.stringify(sandboxMode)] : []),
     ...(codeMode ? ['--enable', 'code_mode', '--enable', 'code_mode_only'] : []),
     ...mcp,
     '--config',
@@ -311,8 +335,15 @@ export async function probeCodexNativePolicy({
   let timedOut = false;
   let killSent = false;
   let childExitAt = null;
+  let providerHost;
   try {
-    const child = spawn('codex', args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    if (verifyWindowsJob && process.platform === 'win32') {
+      const { prepareWindowsProviderHost } = await import('../../dist/utils/windows-provider-host.js');
+      providerHost = await prepareWindowsProviderHost({ dataDir: join(isolatedHome, 'fixture-host') });
+    }
+    const child = providerHost
+      ? providerHost.launch({ command: 'codex', args, cwd: root, env })
+      : spawn('codex', args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
     child.on('exit', () => {
       childExitAt = Date.now();
     });
@@ -327,10 +358,11 @@ export async function probeCodexNativePolicy({
           buffer = buffer.slice(line + 1);
           if (message.id === 1 && message.result) {
             send({ method: 'initialized' });
+            if (inspectSessionHooks) send({ id: 4, method: 'hooks/list', params: { cwds: [root] } });
             send({
               id: 2,
               method: 'thread/start',
-              params: { cwd: root, model: 'gpt-5', approvalPolicy: 'never', sandbox: 'workspace-write' },
+              params: { cwd: root, model: 'gpt-5', approvalPolicy: 'never', sandbox: sandboxMode ?? 'workspace-write' },
             });
           } else if (message.id === 2 && message.result) {
             send({
@@ -343,6 +375,13 @@ export async function probeCodexNativePolicy({
                 ],
               },
             });
+          } else if (message.id === 4 && message.result) {
+            sessionHooks = message.result.data
+              .flatMap(({ hooks }) => hooks)
+              .filter(({ source }) => source === 'sessionFlags');
+          } else if (inspectSessionHooks && message.method === 'hook/completed') {
+            const { eventName, source, status } = message.params.run;
+            if (source === 'sessionFlags') completedHooks.push({ eventName, status });
           } else if (message.method === 'turn/completed' || message.error) {
             child.stdin.end();
           }
@@ -381,6 +420,9 @@ export async function probeCodexNativePolicy({
       requests,
       childRequestCount,
       callbacks,
+      sends,
+      sessionHooks,
+      completedHooks,
       stdout,
       stderr,
       forbiddenEffect,
@@ -397,6 +439,9 @@ export async function probeCodexNativePolicy({
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
+    if (providerHost && (await providerHost.close()).verdict !== 'absent') {
+      throw new Error('isolated Codex Windows Job did not retire');
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
   }
 }
