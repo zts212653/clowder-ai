@@ -20,7 +20,6 @@ import {
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { CodexLiveRunPort } from '../../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
-import { mergeRustLogDirective } from '../../../../cats/services/agents/providers/codex-served-model.js';
 import {
   launchWithVerifiedMessageImages,
   VerifiedMessageImageError,
@@ -394,7 +393,7 @@ async function openOAuthSession(
           : undefined;
       if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
         observation = createCodexAppServerObservation(codexHome);
-      const env = observeServedModel ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env;
+      const env = observeServedModel ? { ...current.env, CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' } : current.env;
       const observeStderr =
         observeServedModel && observation
           ? { onLine: observation.observeStderr, retainLine: retainAgentDiagnosticLine }

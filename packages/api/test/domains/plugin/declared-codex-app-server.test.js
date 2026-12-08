@@ -94,7 +94,11 @@ test(
             home: nativeHome,
             signal,
             args: ['app-server'],
-            env: { CODEX_HOME: nativeHome, CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key', RUST_LOG: 'fixture' },
+            env: {
+              CODEX_HOME: nativeHome,
+              CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key',
+              CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1',
+            },
             observeStderr: {
               retainLine: retainAgentDiagnosticLine,
               onLine(line) {
@@ -135,6 +139,7 @@ test(
       {
         nativeSessionId: thread,
         facts: {
+          provider: 'codex',
           carrier: 'app_server',
           eventType: 'response.completed',
           servedModel: 'observed-model',

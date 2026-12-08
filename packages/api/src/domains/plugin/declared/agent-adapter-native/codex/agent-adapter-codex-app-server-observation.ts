@@ -6,7 +6,7 @@ import { createStderrTail } from '../../../../../utils/stderr-tail.js';
 import { CodexErrorEvidence } from '../../../../cats/services/agents/providers/codex-error-evidence.js';
 import { scanAndPublishCodexImages } from '../../../../cats/services/agents/providers/codex-image-scanner.js';
 import { codexImageOriginEnvelope } from '../../../../cats/services/agents/providers/codex-native-image-origin.js';
-import type { CodexServedModelFacts } from '../../../../cats/services/agents/providers/codex-served-model.js';
+import type { ServedModelFacts } from '../../../../cats/services/agents/session-contract/served-model.js';
 import { readAgentServedModelObservation } from '../../agent-adapter/agent-served-model-observation.js';
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -34,7 +34,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
         turnId?: string;
         completed?: boolean;
         invalid?: boolean;
-        servedModel?: CodexServedModelFacts;
+        servedModel?: ServedModelFacts;
         imageEnvelopes: unknown[];
         evidence: CodexErrorEvidence;
         upstreamAccepted?: boolean;
@@ -146,7 +146,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
       if (observed?.facts.carrier === 'app_server' && observed.nativeSessionId === active.threadId)
         active.servedModel = observed.facts;
     },
-    snapshot(): CodexServedModelFacts | undefined {
+    snapshot(): ServedModelFacts | undefined {
       if (!active?.completed || active.invalid || active.signal.aborted) return;
       const result = active.servedModel;
       if (result?.eventType !== 'response.failed') return result;

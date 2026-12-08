@@ -1227,7 +1227,7 @@ export interface AgentServiceOptions {
           retainLine(line: string): boolean;
           result(
             nativeSessionId: string,
-          ): import('./agents/providers/codex-served-model.js').CodexServedModelFacts | undefined;
+          ): import('./agents/session-contract/served-model.js').ServedModelFacts | undefined;
         }
       | undefined;
   };

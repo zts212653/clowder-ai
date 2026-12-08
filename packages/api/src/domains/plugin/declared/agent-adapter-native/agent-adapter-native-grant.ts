@@ -19,8 +19,12 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
   );
   if (!grant) return;
   const { action, catId, localSession } = request;
-  if (grant.command === 'codex' && catId && localSession &&
-      (action === 'listLocalSessions' || action === 'inspectLocalSession')) {
+  if (
+    grant.command === 'codex' &&
+    catId &&
+    localSession &&
+    (action === 'listLocalSessions' || action === 'inspectLocalSession')
+  ) {
     const entry = request.packageAdapters?.find(({ id }) => id === 'codex-app-server');
     const plan = entry && 'launchPlan' in entry && entry.launchPlan?.find(({ action }) => action === 'openSession');
     return grantCodexLocalSessions(

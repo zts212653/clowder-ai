@@ -194,7 +194,7 @@ import {
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
-import { mergeRustLogDirective, servedFactsPayload } from '../providers/codex-served-model.js';
+import { servedFactsPayload } from '../session-contract/served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
 import { prepareSessionCredentialFile, releaseInvocationCredentialFile } from '../providers/session-credential-file.js';
@@ -4450,7 +4450,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 }
                 let latest: ReturnType<typeof readAgentServedModelObservation>;
                 return {
-                  env: { RUST_LOG: mergeRustLogDirective(undefined) },
+                  env: { CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' },
                   onLine(line: string) {
                     latest = readAgentServedModelObservation(line) ?? latest;
                   },

@@ -2,7 +2,7 @@
 import type { CliDiagnostics, ProviderOutputMessage, RichMediaGalleryBlock } from '@cat-cafe/shared';
 import type { AgentAdapterExtendedEvent } from '@clowder-ai/agent-contract';
 import type * as Service from '../../types.js';
-import type { CodexServedModelFacts } from '../providers/codex-served-model.js';
+import type { ServedModelFacts } from './served-model.js';
 export type Support = 'supported' | 'unsupported';
 export interface McpServerDescriptor {
   name: string;
@@ -240,5 +240,5 @@ export type AgentSessionEvent = (SessionEvent | TurnEvent) & {
   /** Usage belongs to this emitted message, never to the cached session context. */
   messageUsage?: Service.TokenUsage;
   /** Terminal facts issued by the trusted native Host, never accepted from Worker wire. */
-  nativeServedModel?: CodexServedModelFacts;
+  nativeServedModel?: ServedModelFacts;
 };

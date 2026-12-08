@@ -3,6 +3,7 @@ import { z } from 'zod';
 const prefix = 'agent-adapter:served-model:';
 const servedModelObservation = z.strictObject({
   nativeSessionId: z.string().min(1).max(512).optional(),
+  provider: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
   carrier: z.enum(['exec', 'app_server']),
   eventType: z.enum(['response.created', 'response.completed', 'response.failed']),
   servedModel: z.string().min(1).max(512),

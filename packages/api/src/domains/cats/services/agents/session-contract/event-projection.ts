@@ -2,7 +2,7 @@ import type { CatId } from '@cat-cafe/shared';
 import { estimateCostFromTokens } from '../../../../../config/model-pricing.js';
 import { type AgentMessage, appendProviderSubexecutionEvent, type MessageMetadata } from '../../types.js';
 import { withNativeSignatureRemoval } from '../message-output-native-finalization.js';
-import { buildCodexServedModelMismatchEvent } from '../providers/codex-served-model.js';
+import { buildServedModelMismatchEvent } from './served-model.js';
 import type { AgentSessionEvent } from './types.js';
 
 export function projectSessionEvent(
@@ -188,14 +188,15 @@ export function projectSessionEvent(
   if (event.type === 'output' && event.nativeSignatureSuffix)
     return [withNativeSignatureRemoval(projected, event.nativeSignatureSuffix)];
   if (event.type !== 'done' || !servedModel) return [projected];
-  const { carrier, eventType, ...observation } = servedModel;
+  const { provider, carrier, eventType, ...observation } = servedModel;
   Object.assign(projectedMetadata, observation, { modelVerified: true });
   const warning =
     metadata.model &&
-    buildCodexServedModelMismatchEvent({
+    buildServedModelMismatchEvent({
       catId: ctx.catId,
       requestedModel: metadata.model,
       ...observation,
+      provider,
       carrier,
       eventType,
       occurredAt: timestamp,
