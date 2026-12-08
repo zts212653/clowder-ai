@@ -388,6 +388,12 @@ export function withWindowsProviderHostScope<T>(scope: WindowsProviderHostScope 
   return scope ? currentScope.run(scope, run) : run();
 }
 
+/** Restore only the Host-owned Job when a native port crosses the plugin execution boundary. */
+export function captureWindowsProviderHostContext() {
+  const scope = currentScope.getStore();
+  if (scope) return <T>(run: () => T) => currentScope.run(scope, run);
+}
+
 /** Iterators execute lazily, so next/return/throw each run inside the scope, not just construction. */
 export function bindWindowsProviderHostScope<T>(
   create: () => AsyncIterator<T>,

@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { currentPluginCallContext, withPluginCallContext } from '../dist/domains/plugin/carrier/plugin-call-context.js';
+import {
+  bindWindowsProviderHostScope,
+  windowsProviderHostScopeFor,
+  withWindowsProviderHostScope,
+} from '../dist/utils/windows-provider-host.js';
 import { executionFixture } from './helpers/module-execution-fixture.js';
 
 function nativeCall(f, method) {
@@ -44,6 +49,35 @@ test('a custom async iterator factory executes once inside the current native ca
   } finally {
     await stream.return();
   }
+});
+
+test('native callbacks retain only the same invocation Job across the installed Worker boundary', async (t) => {
+  const invocationId = 'fixture-job-invocation';
+  const scope = { execution: { invocationId } };
+  const f = await executionFixture(
+    t,
+    `export default {create(){return {start(host){return {actions:{
+      async open(){return host.config.get('JOB');},
+      async *stream(){yield await host.config.get('JOB');},
+    },stop(){}};}};}};`,
+    {
+      configuration: [{ key: 'JOB', label: 'Job', kind: 'string', required: false }],
+      readConfig: async () => [
+        windowsProviderHostScopeFor(invocationId) === scope,
+        windowsProviderHostScopeFor('foreign-invocation') === undefined,
+        currentPluginCallContext('instance') === undefined,
+      ].join(':'),
+    },
+  );
+  await f.runtime.start('instance', f.record);
+  assert.equal(
+    await withWindowsProviderHostScope(scope, () => f.runtime.invoke('instance', 'open', {})),
+    'true:true:true',
+  );
+  const stream = await withWindowsProviderHostScope(scope, () => f.runtime.invoke('instance', 'stream', {}));
+  const iterator = bindWindowsProviderHostScope(() => stream[Symbol.asyncIterator](), scope);
+  assert.deepEqual(await Array.fromAsync({ [Symbol.asyncIterator]: () => iterator }), ['true:true:true']);
+  assert.equal(await f.runtime.invoke('instance', 'open', {}), 'false:true:true');
 });
 
 test('a response getter is evaluated once and its transmitted Readable owns the caller lifetime', async (t) => {
