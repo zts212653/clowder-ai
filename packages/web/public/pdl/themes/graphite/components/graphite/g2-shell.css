@@ -1,0 +1,58 @@
+/* 石墨 · 外壳：窄栏、侧栏、对话行、主区顶栏 */
+
+/* 窄栏和侧栏是同一张纸：中间不留缝，也不各自描边 */
+.g-shell > .rail { background: var(--bg-rail); }
+.g-shell > .nav { background: var(--bg-nav); box-shadow: 1px 0 0 var(--line); }
+.g-shell .rail-mark img { filter: grayscale(1) contrast(1.1); opacity: .9; }
+
+/* 侧栏标题行：更多操作悬停才出 */
+.g-shell .nav-head .nav-title { font-size: var(--fs-s); font-weight: 600; letter-spacing: 0; }
+.g-shell .nav-head > .btn { opacity: 0; transition: opacity var(--dur-fast); }
+.g-shell .nav:hover .nav-head > .btn, .g-shell .nav-head > .btn:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) { opacity: 1; }
+
+.g-shell .nav-item { height: 30px; border-radius: 7px; font-size: var(--fs-s); color: var(--fg); }
+.g-shell .nav-item:is([aria-current="page"], [aria-current="true"]) { font-weight: 500; }
+
+/* 分组和标签的筛选：指到侧栏才出；正在筛选时一直在 */
+.g-shell .cafe-navbar { opacity: 0; transition: opacity var(--dur-fast); }
+.g-shell .nav:hover .cafe-navbar, .g-shell .cafe-navbar:is(:focus-within, :has([aria-pressed="true"], [aria-expanded="true"])) { opacity: 1; }
+
+/* 分组标题：小字、不抢；条数悬停才出 */
+.g-shell .nav .cafe-ghead .n { font-size: var(--fs-xs); font-weight: 500; color: var(--fg-faint); }
+/* 有名字的分组不带图标；没名字的那组（不属于任何项目）留着图标，不然这一行是空的 */
+.g-shell .nav .cafe-ghead .cafe-glead:has(.n:not(:empty)) > svg { display: none; }
+.g-shell .nav .cafe-ghead :is(.c, .tw) { opacity: 0; transition: opacity var(--dur-fast); }
+.g-shell .nav .cafe-ghead:hover :is(.c, .tw) { opacity: 1; }
+
+/* 对话行：一行一个标题。谁在场不写出来；在跑的前面转一圈，等你决定的前面一个点 */
+.g-shell .nav .cafe-trow { border-radius: 7px; }
+.g-shell .nav .cafe-trow.selected { background: var(--bg-selected); box-shadow: none; }
+.g-shell .nav .cafe-trow:not(.selected):hover { background: var(--bg-hover); }
+.g-shell .nav .cafe-trow .lr-head { min-height: 30px; padding-block: 0; }
+.g-shell .nav .cafe-trow .lr-title { font-size: var(--fs-s); font-weight: 400; letter-spacing: 0; color: var(--fg); }
+.g-shell .nav .cafe-trow.selected .lr-title { font-weight: 500; color: var(--fg-strong); }
+.g-shell .nav .cafe-trow .lr-main { position: relative; }
+.g-shell .nav .cafe-trow .yn-lr-sub { display: none; }
+.g-shell .nav .cafe-trow .lr-aside-t { display: none; }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) > .lr-head::before { content: ""; position: absolute; left: 8px; top: 50%; translate: 0 -50%; border-radius: 50%; pointer-events: none; }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase) > .lr-head::before { width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--line-strong); border-top-color: var(--info); animation: g-spin 0.9s linear infinite; }
+.g-shell .nav .cafe-trow:has(.yn-trow-pending):not(:has(.yn-run-phrase)) > .lr-head::before { left: 10px; width: 6px; height: 6px; background: var(--warn); }
+.g-shell .nav .cafe-trow:has(.yn-run-phrase, .yn-trow-pending) .lr-pin { opacity: 0; }
+.g-shell .nav .cafe-trow .badge.count { background: none; color: var(--fg-faint); font-weight: 400; padding: 0; }
+@keyframes g-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .g-shell .nav .cafe-trow > .lr-head::before { animation: none; } }
+
+/* 主区顶栏：标题在左；右边只留谁在跑和工作台，其余悬停才出 */
+.g-shell .chat-head .chat-title { font-size: var(--fs-s); font-weight: 500; }
+/* （.citem 是 display: contents，透明度要落在按钮自己身上） */
+.g-shell .chat-head > .citem > .btn-icon:not(.nav-toggle) { opacity: 0; transition: opacity var(--dur-fast); }
+.g-shell .chat-head:hover > .citem > .btn-icon, .g-shell .chat-head > .citem > .btn-icon:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) { opacity: 1; }
+.g-shell .chat-head .cafe-people { color: var(--fg-muted); font-size: var(--fs-xs); }
+
+/* 右边的消息刻度：平时很淡 */
+.g-shell .cafe-mini { opacity: .35; transition: opacity var(--dur-fast); }
+.g-shell .cafe-mini:hover { opacity: 1; }
+
+/* 待办的入口从窄栏底部挪到了侧栏上面：浮层改成贴着入口往下展开（默认是往上） */
+/* （浮层画在 .app 外面，前缀用根节点上的 data-look） */
+:root[data-look="graphite"] .inbox { position-area: right span-bottom; }

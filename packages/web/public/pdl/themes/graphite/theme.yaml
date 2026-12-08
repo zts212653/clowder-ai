@@ -1,0 +1,375 @@
+id: graphite
+name: 石墨
+version: "2"
+contractVersion: 0.4.0
+# 叠在系统默认主题上的增量：只写和它不一样的地方（颜色、字体、不用壁纸），页面、组件和文案沿用默认主题
+uses:
+  - graphite
+assets:
+  font.geist:
+    family: Geist
+    weight: 100 900
+    license: OFL-1.1
+    copyright: Copyright (c) 2023 Vercel, in collaboration with basement.studio
+  font.geist-mono:
+    family: Geist Mono
+    weight: 100 900
+    license: OFL-1.1
+    copyright: Copyright (c) 2023 Vercel, in collaboration with basement.studio
+  # 八只猫的照片头像（256 见方）：随产品发的卡通头像在石墨里按品种换成它们，见 components/graphite/g1-portrait.js
+  portrait.xian:
+    label: 布偶
+  portrait.yan:
+    label: 缅因
+  portrait.shuo:
+    label: 暹罗
+  portrait.mo:
+    label: 梵花
+  portrait.jing:
+    label: 蓝猫
+  portrait.li:
+    label: 狸花
+  portrait.ban:
+    label: 孟加拉
+  portrait.jin:
+    label: 金渐层
+pdl:
+  # 只有一条侧栏：去掉窄栏，它上面的入口（待办、设置）并进侧栏，设置里第一行是回到对话；不用壁纸。
+  # 布局树和插槽只能整条替换，这一段由脚本从默认主题的声明推出来，默认主题变了就重跑，不要手改。
+  # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs
+  layout:
+    background:
+      image: none
+      veil: 100
+    tree:
+      key: window
+      dir: row
+      grid:
+        cols: 12
+        gap: xl
+      kids:
+        - key: shell
+          dir: row
+          flat: true
+          grid:
+            cols: 11
+            gap: xl
+            gutter: main
+          kids:
+            - key: nav
+              dir: column
+              space: true
+              surface:
+                blur: 18
+              grid:
+                cols: 1
+                gap: s
+              slots:
+                - nav.cafe
+                - nav.settings
+            - key: body
+              dir: row
+              opens:
+                anchor: body
+                as: cover
+              grid:
+                cols: 11
+                gap: xl
+                gutter: main
+              kids:
+                - key: main
+                  dir: column
+                  pages: true
+                  surface:
+                    mode: relative
+                    opacity: 57
+                  grid:
+                    cols: 11
+                    gap: xl
+                    gutter: main
+                - key: panel
+                  dir: column
+                  tabs: true
+                  surface:
+                    blur: 18
+                  grid:
+                    cols: 12
+                    gap: xl
+                  slots:
+                    - panel.tools
+  slots:
+    rail.mark:
+      display: mark
+      label: t:entryLayout.slot.label
+      accepts: brand
+      extensible: false
+      kids: []
+    rail.bottom:
+      display: icon
+      label: t:entryLayout.slot.railBottom
+      accepts: "*"
+      opens:
+        anchor: main
+        as: cover
+      kids: []
+    nav.cafe:
+      display: row
+      label: t:entryLayout.slot.conversationSidebar
+      accepts: "*"
+      opens:
+        anchor: main
+        as: cover
+      kids:
+        - id: home
+          title: t:workbench.route.new
+          icon: newchat
+          open:
+            page: home
+          essential: true
+        - id: inbox
+          title: t:inbox.title
+          icon: inbox
+          open:
+            action: inboxToggle
+          on: inboxOpen
+          badge: inbox
+        - id: works
+          title: t:home.allWorks
+          icon: works
+          open:
+            page: works
+          also:
+            - work
+        - id: memory
+          title: t:common.memory
+          icon: memory
+          open:
+            page: memory
+            node: mem
+            anchor: panel
+            as: beside
+        - id: settings
+          title: t:ext.settings
+          icon: gear
+          open:
+            space: settings
+          essential: true
+    nav.settings:
+      display: row
+      label: t:entryLayout.slot.settingsMenu
+      accepts: "*"
+      itemActions:
+        - pin
+      extensible: false
+      opens:
+        anchor: main
+        as: cover
+      kids:
+        - id: cafe
+          title: t:chat.sidebar.title
+          open:
+            space: cafe
+          icon: left
+        - id: members
+          title: t:member.title
+          icon: users
+          open:
+            page: members
+          also:
+            - member
+            - memberNew
+        - id: accounts
+          title: t:accounts.title
+          icon: key
+          open:
+            page: accounts
+        - id: profiles
+          title: t:profiles.title
+          icon: person
+          open:
+            page: profiles
+        - id: skills
+          title: Skill
+          icon: bolt
+          open:
+            page: skills
+          also:
+            - skill
+        - id: mcp
+          title: MCP
+          icon: box
+          open:
+            page: mcp
+          also:
+            - mcpItem
+            - mcpNew
+        - id: market
+          title: t:mcp.market
+          icon: store
+          open:
+            page: market
+          also:
+            - marketItem
+        - id: ext
+          title: t:ext.title
+          icon: puzzle
+          open:
+            page: ext
+          also:
+            - extItem
+        - id: rules
+          title: t:rules.title
+          icon: rules
+          open:
+            page: rules
+        - id: system
+          title: t:env.title
+          icon: sliders
+          open:
+            page: system
+          also:
+            - general
+            - network
+            - notify
+            - env
+        - id: appearance
+          title: t:system.theme
+          icon: palette
+          open:
+            page: appearance
+        - id: voice
+          title: t:voice.title
+          icon: wave
+          open:
+            page: voice
+  # <<< derived
+  tokens:
+    # 取值填进默认主题自己的变量名，它的样式直接生效，不用再压一遍优先级。
+    # 浅色：四层纸——侧栏最沉、主区亮一点、卡片（输入框、弹层）纯白；灰都带一点蓝。强调色就是墨色，彩色只留给状态。
+    base:
+      --accent: "#18181b"
+      --accent-hover: "#000000"
+      --accent-fg: "#18181b"
+      --accent-soft: "#ececf0"
+      --focus: "#8b8b95"
+      --fg-on-accent: "#ffffff"
+      --switch-on: "#18181b"
+      --bg-rail: "#f4f4f6"
+      --bg-nav: "#f4f4f6"
+      --bg-page: "#fbfbfc"
+      --bg-group: "#ffffff"
+      --bg-raised: "#ffffff"
+      --bg-bubble: "#eeeef1"
+      --fg-strong: "#18181b"
+      --fg: "#27272a"
+      --fg-muted: "#6b6b75"
+      --fg-faint: "#85858f"
+      --fg-disabled: "#a8a8b1"
+      --fg-muted-glass: "#6b6b75"
+      --fg-faint-glass: "#85858f"
+      --fg-disabled-glass: "#a8a8b1"
+      --ok: "#1a7f37"
+      --warn: "#a35f00"
+      --danger: "#cf222e"
+      --info: "#6f4fc0"
+      --proto: "#6f4fc0"
+      --warn-soft: "#f7ecd9"
+      --danger-soft: "#fbe4e4"
+      # 猫的名字不上色：身份由头像和名字本身承担
+      --name-1: "#3a3a41"
+      --name-2: "#3a3a41"
+      --name-3: "#3a3a41"
+      --name-4: "#3a3a41"
+      --name-5: "#3a3a41"
+      --name-6: "#3a3a41"
+      --tint-1: "#e0e0e5"
+      --tint-2: "#e0e0e5"
+      --tint-3: "#e0e0e5"
+      --tint-4: "#e0e0e5"
+      --tint-5: "#e0e0e5"
+      --tint-6: "#e0e0e5"
+      --d-hover: 5%
+      --d-btn: 7%
+      --d-selected: 8%
+      --d-inset: 4%
+      --d-code: 5%
+      --d-line: 8%
+      --d-line-strong: 14%
+      --d-wash: 9%
+      # 没有壁纸，也就不需要毛玻璃：各层直接用自己的底色
+      --blur-glass: 0px
+      --blur-soft: 0px
+      --glass-rail: var(--bg-rail)
+      --glass-nav: var(--bg-nav)
+      --glass-panel: var(--bg-nav)
+      --glass-raised: var(--bg-raised)
+      --glass-group: var(--bg-group)
+      --glass-secondary: var(--bg-page)
+      --glass-head: var(--bg-page)
+      --glass-inline: var(--bg-group)
+      --yn-blue: "#6f4fc0"
+      --yn-glass-bg: var(--bg-page)
+      --yn-composer-glass: var(--bg-raised)
+      --yn-composer-focus-glass: var(--bg-raised)
+      --yn-composer-shadow: 0 0 0 1px rgb(24 24 27 / 0.09), 0 10px 28px rgb(24 24 27 / 0.07)
+      --yn-shadow-pill: 0 0 0 1px rgb(24 24 27 / 0.08), 0 4px 12px rgb(24 24 27 / 0.06)
+      --font-display: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
+      --font-text: Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif
+      --font-mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace'
+    dark:
+      --shade: "#000000"
+      --accent: "#ececee"
+      --accent-hover: "#ffffff"
+      --accent-fg: "#ececee"
+      --accent-soft: "#1c1c1f"
+      --focus: "#6d6d78"
+      --fg-on-accent: "#0d0d0f"
+      --switch-on: "#ececee"
+      --bg-rail: "#0b0b0c"
+      --bg-nav: "#0b0b0c"
+      --bg-page: "#101011"
+      --bg-group: "#151517"
+      --bg-raised: "#18181b"
+      --bg-bubble: "#1c1c1f"
+      --fg-strong: "#ececee"
+      --fg: "#dcdce0"
+      --fg-muted: "#8e8e97"
+      --fg-faint: "#71717a"
+      --fg-disabled: "#5c5c64"
+      --fg-muted-glass: "#8e8e97"
+      --fg-faint-glass: "#71717a"
+      --fg-disabled-glass: "#5c5c64"
+      --ok: "#6fcf8b"
+      --warn: "#f5b54a"
+      --danger: "#ef8a8a"
+      --info: "#b79ce0"
+      --proto: "#b79ce0"
+      --on-proto: "#0d0d0f"
+      --warn-soft: "#2a2110"
+      --danger-soft: "#2e1a1a"
+      --name-1: "#c9c9cf"
+      --name-2: "#c9c9cf"
+      --name-3: "#c9c9cf"
+      --name-4: "#c9c9cf"
+      --name-5: "#c9c9cf"
+      --name-6: "#c9c9cf"
+      --tint-1: "#27272b"
+      --tint-2: "#27272b"
+      --tint-3: "#27272b"
+      --tint-4: "#27272b"
+      --tint-5: "#27272b"
+      --tint-6: "#27272b"
+      --d-hover: 6%
+      --d-selected: 10%
+      --d-inset: 5%
+      --d-code: 6%
+      --d-line: 8%
+      --d-line-strong: 14%
+      --d-wash: 14%
+      --glass-inline: var(--bg-group)
+      --yn-blue: "#b79ce0"
+      --yn-glass-bg: var(--bg-page)
+      --yn-composer-glass: var(--bg-raised)
+      --yn-composer-focus-glass: var(--bg-raised)
+      --yn-composer-shadow: "0 0 0 1px #27272b, 0 16px 40px rgb(0 0 0 / 0.4)"
+      --yn-shadow-pill: "0 0 0 1px #27272b, 0 6px 16px rgb(0 0 0 / 0.3)"

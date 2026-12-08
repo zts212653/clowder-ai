@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+// Graphite is a delta over the default theme. A theme package replaces a layout tree or a slot as a whole,
+// so the two parts graphite restructures are derived from the default theme's own declarations instead of
+// being copied by hand: run this again after the default theme changes.
+//   node test/browser/theme-preview/derive-graphite.mjs [--check]
+import { readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const themes = new URL('../../../public/pdl/themes/', import.meta.url);
+const { parse, stringify } = createRequire(new URL('../../../../api/package.json', import.meta.url))('yaml');
+const base = parse(await readFile(new URL('default/theme.yaml', themes), 'utf8')).pdl;
+
+// A package cannot reference the default theme's fragments, so a copied declaration carries them inline
+// (same rule as the engine: a fragment that is a list is spliced into the list it is referenced from).
+const inline = (value) => {
+  if (Array.isArray(value))
+    return value.flatMap((entry) => {
+      const result = inline(entry);
+      return entry?.$frag && Array.isArray(result) ? result : [result];
+    });
+  if (!value || typeof value !== 'object') return value;
+  if (value.$frag) return inline(base.frags[value.$frag]);
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, inline(entry)]));
+};
+const slot = (id, kids) => ({ ...inline(base.slots[id]), kids });
+const entry = (slotId, id, change = (found) => found) => {
+  const found = base.slots[slotId].kids.find((kid) => kid.id === id);
+  if (!found) throw new Error(`The default theme no longer has ${id} in ${slotId}`);
+  return change(inline(found));
+};
+
+// One sidebar: no rail. Its entries move into the sidebar, and settings gets a way back as its first row.
+const back = entry('rail.mark', 'cafe', ({ asset: _asset, move: _move, ...rest }) => ({ ...rest, icon: 'left' }));
+const delta = {
+  layout: {
+    background: { image: 'none', veil: 100 },
+    tree: { ...inline(base.layout.tree), kids: inline(base.layout.tree.kids).filter((kid) => kid.key !== 'rail') },
+  },
+  slots: {
+    'rail.mark': slot('rail.mark', []),
+    'rail.bottom': slot('rail.bottom', []),
+    'nav.cafe': slot('nav.cafe', [
+      entry('nav.cafe', 'home'),
+      entry('rail.bottom', 'inbox'),
+      entry('nav.cafe', 'works', ({ hidden: _hidden, ...rest }) => rest),
+      entry('nav.cafe', 'memory'),
+      entry('rail.bottom', 'settings'),
+    ]),
+    'nav.settings': slot('nav.settings', [back, ...inline(base.slots['nav.settings'].kids)]),
+  },
+};
+
+const file = new URL('graphite/theme.yaml', themes);
+const begin = '  # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs';
+const end = '  # <<< derived';
+const current = await readFile(file, 'utf8');
+const from = current.indexOf(begin);
+const to = current.indexOf(end);
+if (from < 0 || to < from) throw new Error(`${fileURLToPath(file)} has no derived block`);
+const block = stringify(delta, { lineWidth: 0 })
+  .trimEnd()
+  .split('\n')
+  .map((line) => `  ${line}`)
+  .join('\n');
+const next = `${current.slice(0, from)}${begin}\n${block}\n${current.slice(to)}`;
+if (next === current) console.log('graphite/theme.yaml is up to date');
+else if (process.argv.includes('--check')) {
+  console.error('graphite/theme.yaml is behind the default theme: run derive-graphite.mjs');
+  process.exitCode = 1;
+} else {
+  await writeFile(file, next);
+  console.log('graphite/theme.yaml updated');
+}
