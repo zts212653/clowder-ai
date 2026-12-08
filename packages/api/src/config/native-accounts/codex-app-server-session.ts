@@ -35,7 +35,7 @@ import {
   hasCodexAppServerBinding,
 } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../domains/plugin/declared/agent-adapter-session-provider.js';
-import { grantCodexLocalSessions, withSelectedCodexControlAccount } from '../../routes/local-session-readers.js';
+import { withSelectedCodexControlAccount } from '../../routes/local-session-readers.js';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
 import { sameCodexAccountProxyEnvironment } from '../../utils/codex-network-environment.js';
 import { windowsProviderHostScopeFor } from '../../utils/windows-provider-host.js';
@@ -453,18 +453,14 @@ async function startTurn(
 /** The package owns App Server RPC; this resolver binds the Host transport to the admitted package. */
 export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport {
   return (admission, declaration, invokeModule, packageRoot) => {
-    if (!isVerifiedAgentArchive(admission, declaration, memberRef)) return;
-    const processPlan =
-      'launchPlan' in declaration ? declaration.launchPlan?.find(({ action }) => action === 'openSession') : undefined;
-    const declared =
-      processPlan && packageRoot
-        ? {
-            plan: processPlan,
-            packageRoot,
-            files: 'nativeFileResources' in declaration ? declaration.nativeFileResources : undefined,
-          }
-        : undefined;
-    const capabilities = 'capabilities' in declaration ? declaration.capabilities : undefined;
+    if (!('clientId' in declaration) || !isVerifiedAgentArchive(admission, declaration, memberRef)) return;
+    const processPlan = declaration.launchPlan?.find(({ action }) => action === 'openSession');
+    if (!processPlan?.carrier) return;
+    const { carrier } = processPlan;
+    const declared = packageRoot
+      ? { plan: processPlan, packageRoot, files: declaration.nativeFileResources }
+      : undefined;
+    const { capabilities } = declaration;
     const supportsWatcher = capabilities?.watcher === true;
     const supportsPanel = capabilities?.watcherPanel === true;
     const supportsLive = capabilities?.liveCompanion === true;
@@ -495,36 +491,22 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
           ordinary,
         );
       },
-      async other(action, params, signal, context) {
-        switch (action) {
-          case 'listLocalSessions':
-          case 'inspectLocalSession':
-            if (context?.action !== action || !context.roleId) rejected('local history is outside the selected member');
-            return invokeModule(
-              action,
-              params,
-              signal,
-              grantCodexLocalSessions(context.roleId, context.localSession, declared),
-            );
-        }
-        return invokeModule(action, params, signal);
-      },
     });
     return Object.assign(transport, {
-      contextIdentity: { provider: 'openai', carrier: 'app_server' } as const,
+      contextIdentity: { provider: declaration.clientId, carrier },
       sessionLifetime: 'turn' as const,
       windowsProviderHosts: true as const,
       usesSessionInstructions: true as const,
       startTurnDeadlineAtWorker: true as const,
       nativeControlFor: (catId: string) =>
-        'clientId' in declaration && declaration.sessionIdPattern
+        declaration.sessionIdPattern
           ? createProcessNativeControls({
               catId,
               implementationKeys: [
                 `plugin:${admission.instance.pluginId}/${declaration.id}`,
                 ...(declaration.legacyRefs ?? []),
               ],
-              carrier: 'app_server',
+              carrier,
               clientId: declaration.clientId,
               pattern: declaration.sessionIdPattern,
               invoke: invokeModule,

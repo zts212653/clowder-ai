@@ -27,7 +27,7 @@ import { resolveCodexAccountLaunch } from '../codex-account-launch.js';
 import { readCodexLaunchProjection } from '../codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../codex-managed-support.js';
 import { admitCodexNativeRepl } from '../codex-native-repl-admission.js';
-import { codexV2OAuthBindings, codexV2OAuthNativeId } from './codex-app-server-history-owner.js';
+import { codexV2OAuthBindings, isCodexAppServerNativeId } from './codex-app-server-history-owner.js';
 import { captureCodexOrdinaryNativeProfile } from './codex-ordinary-native-profile.js';
 
 export function ordinaryCodexRole(catId: string | undefined) {
@@ -119,7 +119,7 @@ export async function canRecoverOrdinaryCodexHistory(record: SessionRecord, bind
     !matchesRuntimeOfficialAgentProvider(binding.implementation?.key, codexV2OAuthRoleRef) ||
     !ordinaryCodexRole(record.catId) ||
     !record.cliSessionId ||
-    !codexV2OAuthNativeId.test(record.cliSessionId)
+    !isCodexAppServerNativeId(record.cliSessionId)
   )
     return false;
   const cwd = await realpath(workingDirectory);

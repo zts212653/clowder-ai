@@ -30,7 +30,6 @@ export function createRetainedAgentTransport<State>(
       isCurrent: () => boolean,
       ...input: RetainedActionInput
     ): Promise<unknown>;
-    other: RetainedTransport;
   },
 ): RetainedTransport {
   const sessions: RetainedAgentSessions<State> = new Map();
@@ -59,7 +58,7 @@ export function createRetainedAgentTransport<State>(
         if (typeof params.sessionId === 'string') sessions.delete(params.sessionId);
         return invoke(action, params, signal);
       default:
-        return actions.other(action, params, signal, context);
+        return invoke(action, params, signal);
     }
   };
 }

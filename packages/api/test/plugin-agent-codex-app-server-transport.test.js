@@ -102,10 +102,11 @@ test('a Codex OAuth native ID binds one private record and can read the previous
   try {
     process.env.CAT_CAFE_DATA_DIR = root;
     const oldId = '019a643b-2c83-7d82-81fc-b1b6498e2f8a';
-    const newId = '019a643b-2c83-7d82-81fc-b1b6498e2f8b';
+    const newId = '019A643B-2C83-7D82-81FC-B1B6498E2F8B';
     const oldAccount = 'a'.repeat(64);
     const newAccount = 'b'.repeat(64);
     assert.equal(await codexV2OAuthBindings.inspect('old-thread-scope', oldId), undefined);
+    assert.equal(await codexV2OAuthBindings.record('successor-thread-scope', `${newId}\n`, newAccount), false);
     assert.equal(await codexV2OAuthBindings.record('successor-thread-scope', newId, newAccount), true);
     assert.equal((await readdir(join(root, 'codex-v2-oauth-bindings'))).length, 1);
     const current = await codexV2OAuthBindings.inspect('successor-thread-scope', newId);

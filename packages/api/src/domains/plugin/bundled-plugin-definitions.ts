@@ -21,6 +21,7 @@ interface BundledAgentArchiveInput {
       readonly id: string;
       readonly clientId: string;
       readonly carriers: readonly string[];
+      readonly sessionIdPattern?: string;
       readonly legacyRefs?: readonly string[];
       readonly implicitBinding?: boolean;
       readonly legacyAcp?: unknown;

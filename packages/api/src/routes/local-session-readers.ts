@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
-import { type CatConfig, catRegistry } from '@cat-cafe/shared';
-import type { AgentAdapterControlProcess, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import type { CatConfig } from '@cat-cafe/shared';
+import type { AgentAdapterControlProcess } from '@clowder-ai/agent-contract';
 import { validateRuntimeProviderBinding } from '../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../config/cat-runtime-account.js';
@@ -17,26 +17,8 @@ import { resolveCodexSharedStateRoots } from '../config/codex-shared-state.js';
 import { captureExecutionEnvironment } from '../domains/cats/services/agents/invocation/execution-environment.js';
 import type { LocalSessionReadInput, ProviderNativeControlScope } from '../domains/cats/services/types.js';
 import { openDeclaredAgentConnection } from '../domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
-import { codexAppServerClientId } from '../domains/plugin/declared/agent-adapter-official-clients.js';
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { pathsEqual } from '../utils/project-path.js';
-
-export function grantCodexLocalSessions(
-  catId: string,
-  scope: LocalSessionReadInput,
-  declared: Parameters<typeof withScopedCodexControlProcess>[2],
-): AgentAdapterNativeRuntime {
-  const config = catRegistry.tryGet(catId)?.config;
-  if (
-    !config ||
-    config.clientId !== codexAppServerClientId ||
-    (config.carrier !== 'cli' && config.carrier !== 'app_server')
-  )
-    throw new Error('Codex local history is outside the selected member');
-  return {
-    withControlProcess: (signal, run) => withScopedCodexControlProcess(config, scope, declared, signal, run),
-  };
-}
 
 /** Open the caller's already-admitted member account and working directory. */
 export async function withScopedCodexControlProcess<Result>(

@@ -8,9 +8,9 @@ import { readAgentResourceFile } from './agent-file-resources.js';
 import { isPrivateDirectorySecure } from './launch/agent-adapter-platform-process.js';
 
 /** A durable native binding can include one opaque account owner, in the same record. */
-export function createAgentSessionBindings(directory: string, sessionIdPattern: RegExp) {
+export function createAgentSessionBindings(directory: string, matchesNativeId: (sessionId: string) => boolean) {
   async function binding(scope: string, sessionId: string, create: boolean) {
-    if (!sessionIdPattern.test(sessionId)) return;
+    if (!matchesNativeId(sessionId)) return;
     const root = join(await realpath(resolveCatCafeDataRoot()), directory);
     const entry = await lstat(root).catch(async (error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;

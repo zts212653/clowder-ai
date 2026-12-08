@@ -3,13 +3,17 @@ import { createHash } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { catRegistry } from '@cat-cafe/shared';
 import sharp from 'sharp';
 import { resolveByAccountRef } from '../../../dist/config/account-resolver.js';
 import { writeCatalogAccount } from '../../../dist/config/catalog-accounts.js';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../../dist/config/codex-account-launch.js';
 import { writeCredential } from '../../../dist/config/credentials.js';
+import { createCodexAppServerTransport } from '../../../dist/config/native-accounts/codex-app-server-session.js';
+import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentAdapterV2Access } from '../../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
 import { createAgentFilePorts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-file-resources.js';
 import { createAgentGeneratedImagePort } from '../../../dist/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import {
@@ -25,6 +29,7 @@ import { declaredDiscoveryProcess } from '../../../dist/domains/plugin/declared/
 import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
 import { withScopedCodexControlProcess } from '../../../dist/routes/local-session-readers.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
+import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 test(
   'the declared App Server keeps one retained native wire across Worker actions and retires its Job',
@@ -89,7 +94,7 @@ test(
           ",preview:'fixture history',updatedAt:1000}});",
         "  else if (method === 'thread/resume' && params.threadId === thread) {",
         '    const selectedGateway = seen.argv.includes(\'model_providers.custom.base_url="http://127.0.0.1:9/v1"\');',
-        "    if (params.excludeTurns && (!seen.cliKey || !selectedGateway || seen.argv.some(arg => arg.includes('fixture-cli-key')))) {",
+        `    if (params.excludeTurns && nativeHome !== ${JSON.stringify(nativeHome)} && (!seen.cliKey || !selectedGateway || seen.argv.some(arg => arg.includes('fixture-cli-key')))) {`,
         "      send({id,error:{code:-32600,message:'missing selected private provider'}});",
         '      continue;',
         '    }',
@@ -255,6 +260,47 @@ test(
       },
     );
     assert.deepEqual(control, { action: 'get', runtimeSessionId: thread, goal: null });
+
+    const { admission } = officialAgentArchiveFixture('official.agent-codex', adapter.id);
+    admission.packageRecord.provenance.dependencyClosure = 'shipped';
+    const registry = new SessionImplementationRegistry();
+    const catId = 'declared-app-server-history-fixture';
+    const previousRoles = catRegistry.getAllConfigs();
+    catRegistry.register(catId, { id: catId, clientId: 'openai', carrier: 'app_server' });
+    t.after(() => {
+      catRegistry.reset();
+      for (const [id, config] of Object.entries(previousRoles)) catRegistry.register(id, config);
+    });
+    const access = createAgentAdapterV2Access(
+      { readCurrentAuthority: async () => admission },
+      {
+        agentAdapterV2: () => manifest,
+        agentAdapterPackageRoot: () => packageRoot,
+        operationActivationSignal: () => t.signal,
+        invoke: (_instance, action, params, context) => worker.actions[action](params, context),
+      },
+      createCodexAppServerTransport(),
+    );
+    const unregister = access.registerSession(admission, registry);
+    t.after(unregister);
+    const appServer = registry.resolve(
+      { pluginId: admission.instance.pluginId, contributionId: adapter.id },
+      { catId },
+    );
+    const historyScope = { invocationId: 'fixture-app-server-history', cwd: commandHome, timeoutMs: 20_000 };
+    const appHistory = await appServer.listLocalSessions({ ...historyScope, limit: 5 });
+    assert.deepEqual(
+      appHistory.sessions.map(({ sessionId, projectPath, firstPrompt }) => [sessionId, projectPath, firstPrompt]),
+      [[thread, commandHome, 'fixture history']],
+    );
+    const appInspected = await appServer.inspectLocalSession({ ...historyScope, sessionId: thread });
+    assert.equal(appInspected.sessionId, thread);
+    assert.equal(appInspected.projectPath, commandHome);
+    const appNative = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
+    assert.equal(appNative.cliKey, false);
+    assert.ok(appNative.argv.includes('features.hooks=false'));
+    assert.throws(() => process.kill(appNative.pid, 0), /ESRCH/);
+
     const cli = manifest.adapters.find(({ id }) => id === 'codex');
     const cliVersion = await declaredDiscoveryProcess({
       action: 'detect',
