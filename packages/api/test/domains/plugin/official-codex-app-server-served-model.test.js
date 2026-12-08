@@ -131,6 +131,7 @@ test(
         `const proof = ${JSON.stringify(proofPath)};`,
         "const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n');",
         "const log = (value) => process.stderr.write(value + '\\n');",
+        'let resumeAttempts = 0;',
         "const cacheKey = plan.mode === 'foreign' ? foreignId : nativeId;",
         "const prefix = plan.mode === 'sse' ? 'TRACE codex_api::sse::responses: SSE event: ' : 'TRACE \\x1b[34mtungstenite::protocol\\x1b[0m: Received message ';",
         "const trace = prefix + JSON.stringify({ type: 'response.completed',",
@@ -145,6 +146,10 @@ test(
         "  else if (method === 'mcpServerStatus/list') reply({ data: [], nextCursor: null });",
         "  else if (['thread/start', 'thread/read', 'thread/resume'].includes(method)) {",
         "    if (method !== 'thread/start' && params.threadId !== nativeId) throw Error('fixture native ID changed');",
+        "    if (method === 'thread/resume' && ++resumeAttempts === 1 && plan.mode === 'writer') {",
+        "      send({ id, error: { code: -32600, message: 'thread ' + nativeId + ' already has an active writer' } });",
+        '      return;',
+        '    }',
         "    if (plan.mode === 'prior' && process.env.RUST_LOG) log(trace);",
         "    reply({ thread: { id: nativeId, cwd: process.cwd(), modelProvider: 'openai' }, model: 'gpt-5.6-sol', reasoningEffort: 'medium' });",
         "  } else if (method === 'turn/start') {",
@@ -158,7 +163,7 @@ test(
         '      log(trace);',
         '    }',
         "    log('ERROR fixture-ordinary-diagnostic');",
-        '    fs.writeFileSync(proof, JSON.stringify({ round: plan.round, trace: process.env.RUST_LOG, threadId: params.threadId, args: process.argv.slice(2) }));',
+        '    fs.writeFileSync(proof, JSON.stringify({ round: plan.round, trace: process.env.RUST_LOG, threadId: params.threadId, args: process.argv.slice(2), resumeAttempts }));',
         "    if (plan.mode === 'foreign') complete('unrelated-turn', 'completed');",
         "    setTimeout(() => complete(turnId, plan.mode === 'fail' ? 'failed' : 'completed'), plan.mode === 'abort' ? 600 : 30);",
         "  } else if (method === 'turn/interrupt') reply({});",
@@ -178,6 +183,7 @@ test(
     const cases = [
       { mode: 'on', model: servedModel, expected: servedModel },
       { mode: 'on', model: requestedModel, expected: requestedModel },
+      { mode: 'writer', model: servedModel, expected: servedModel },
       { mode: 'sse', model: servedModel, expected: servedModel },
       { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
       { mode: 'foreign', model: servedModel },
@@ -192,6 +198,7 @@ test(
       const invocationId = randomUUID();
       const execution = { executionId: invocationId, invocationId, threadId, catId, userId: 'fixture' };
       const realScope = await createWindowsProviderHostScope({ dataDir: data, execution });
+      let launches = 0;
       const job = {
         ...realScope,
         async take() {
@@ -199,6 +206,7 @@ test(
           return {
             ...host,
             launch(plan) {
+              launches++;
               assert.equal(plan.command, process.execPath, 'fixture must never run the installed Codex binary');
               return host.launch({ ...plan, args: [script, ...plan.args] });
             },
@@ -265,6 +273,10 @@ test(
         const proof = JSON.parse(proofText);
         assert.equal(proof.round, round, JSON.stringify(messages));
         assert.equal(proof.threadId, nativeId);
+        if (plan.mode === 'writer') {
+          assert.equal(launches, 1);
+          assert.equal(proof.resumeAttempts, 2);
+        }
         const done = messages.find((msg) => msg.type === 'done');
         if (plan.mode !== 'abort') {
           assert.equal(done?.providerOutcome, plan.mode === 'fail' ? 'failed' : 'completed', JSON.stringify(messages));

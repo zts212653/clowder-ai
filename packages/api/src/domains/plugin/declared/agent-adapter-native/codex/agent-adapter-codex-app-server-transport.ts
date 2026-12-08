@@ -243,8 +243,15 @@ async function openSession(
   const instructions = params.instructions;
   let used = false;
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
+  const waitForActiveWriter =
+    context?.action === 'openSession' &&
+    Boolean(context.requestedNativeSessionId) &&
+    !imported &&
+    !context.nativeLaunch?.watcher &&
+    !context.nativeLaunch?.live &&
+    !context.nativeLaunch?.memoryCuration;
   const result = agentAdapterOpenResultSchema.parse(
-    await invokeModule('openSession', { ...params, cwd }, signal, {
+    await invokeModule('openSession', { ...params, cwd, waitForActiveWriter }, signal, {
       async openProcess(request, requested) {
         if (
           used ||
@@ -346,6 +353,8 @@ async function openOAuthSession(
         instructions,
         planMode: nativeScope?.ordinary.explicitIdeate,
         resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
+        waitForActiveWriter:
+          Boolean(requested) && !background && !liveScope && !context.nativeLaunch?.codexImportedHistory,
         ...(livePlan
           ? { nativePolicy: livePlan.nativePolicy, liveMcpServers: livePlan.liveMcpServers }
           : processPlan
