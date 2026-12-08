@@ -1,98 +1,16 @@
 #!/usr/bin/env node
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = resolve(dirname(SCRIPT_PATH), '..');
-const API_DOMAINS_REL = 'packages/api/src/domains';
+const API_DOMAINS_PREFIX = 'packages/api/src/domains/';
 const API_TEST_PREFIX = 'packages/api/test/';
-
-export const ALLOWED_TOP_LEVEL_DOMAINS = Object.freeze(
-  new Set([
-    'approval-hub',
-    'auto-dream',
-    'ball-custody',
-    'browser',
-    'capabilities',
-    'cats',
-    'collaborative-content',
-    'concierge',
-    'console-themes',
-    'content-owner',
-    'feat-trajectory',
-    'growing',
-    'guides',
-    'health',
-    'home-state',
-    'human-disposition',
-    'limb',
-    'managed-job',
-    'memory',
-    'messaging',
-    'plugin',
-    'preview',
-    'projects',
-    'prompt-hooks',
-    'routing-context',
-    'runtime-deployment',
-    'runtime-interaction',
-    'services',
-    'signal-intake',
-    'signals',
-    'story',
-    'suggestions',
-    'taste',
-    'terminal',
-    'thread-navigation',
-    'video-studio',
-    'workspace',
-  ]),
-);
+const BASE_REFS = ['upstream/next', 'origin/next', 'upstream/main', 'origin/main'];
 
 export const ROOT_PATCH_TEST_PATTERN = /^(?:f\d+|pr\d+|issue\d+|\d{3,5})[-_.]/i;
-
-export function checkTopLevelDomains(
-  root = REPO_ROOT,
-  { allowedDomains = ALLOWED_TOP_LEVEL_DOMAINS, flagStale = true } = {},
-) {
-  const domainsDir = resolve(root, API_DOMAINS_REL);
-  if (!existsSync(domainsDir)) return [];
-
-  const findings = [];
-  const entries = readdirSync(domainsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  const presentDirs = new Set();
-
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    presentDirs.add(entry.name);
-    if (!allowedDomains.has(entry.name)) {
-      findings.push({
-        check: 'top-level-domain',
-        path: `${API_DOMAINS_REL}/${entry.name}`,
-        reason:
-          'New top-level domains/* dir requires Host Kernel approval (host-kernel-whitepaper.md sections 4.1 & 5.2).',
-      });
-    }
-  }
-
-  if (flagStale) {
-    for (const allowedName of [...allowedDomains].sort()) {
-      if (!presentDirs.has(allowedName)) {
-        findings.push({
-          check: 'stale-allowed-domain',
-          path: `${API_DOMAINS_REL}/${allowedName}`,
-          reason:
-            'Retired domain still listed in ALLOWED_TOP_LEVEL_DOMAINS; remove it in lockstep to prevent recreation.',
-        });
-      }
-    }
-  }
-
-  return findings;
-}
 
 export function checkAddedRootPatchTests(addedFiles) {
   const findings = [];
@@ -100,16 +18,15 @@ export function checkAddedRootPatchTests(addedFiles) {
   for (const rawPath of addedFiles) {
     const normalized = rawPath.replaceAll('\\', '/');
     if (!normalized.startsWith(API_TEST_PREFIX)) continue;
-
     const rest = normalized.slice(API_TEST_PREFIX.length);
     if (!rest || rest.includes('/')) continue;
-
     if (ROOT_PATCH_TEST_PATTERN.test(rest)) {
       findings.push({
         check: 'root-patch-test',
         path: normalized,
         reason:
-          'New root patch test files are disallowed in packages/api/test/; use the owning module subdir (section 4.2).',
+          'Place this patch test in its owning packages/api/test/ subdirectory (e.g. domains/<domain>/, routes/, ' +
+          'services/, or integration/ for cross-module coverage; see section 4.2).',
       });
     }
   }
@@ -117,58 +34,73 @@ export function checkAddedRootPatchTests(addedFiles) {
   return findings;
 }
 
-function tryGit(args, cwd) {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch {
-    return null;
-  }
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-function canResolveCommit(ref, cwd) {
-  if (!ref) return false;
-  return tryGit(['rev-parse', '--verify', `${ref}^{commit}`], cwd) !== null;
+function resolveCommit(ref, cwd) {
+  const result = spawnSync('git', ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], {
+    cwd,
+    encoding: 'utf8',
+  });
+  return result.status === 0 ? result.stdout.trim() : undefined;
 }
 
 function splitNullPaths(output) {
-  if (!output) return [];
   return output.split('\0').filter(Boolean);
 }
 
-export function collectAddedApiTestFiles({ repoRoot = REPO_ROOT, base } = {}) {
-  if (tryGit(['rev-parse', '--is-inside-work-tree'], repoRoot) === null) {
-    return [];
+export function runHostKernelGuards({ root = REPO_ROOT, base } = {}) {
+  const explicitBase = base || process.env.CAT_CAFE_GATE_BASE_SHA;
+  let baseCommit;
+  if (explicitBase) {
+    baseCommit = resolveCommit(explicitBase, root);
+    if (!baseCommit) throw new Error(`Cannot resolve Host Kernel Guard baseline "${explicitBase}" to a commit.`);
+  } else {
+    for (const ref of BASE_REFS) {
+      baseCommit = resolveCommit(ref, root);
+      if (baseCommit) break;
+    }
+    if (!baseCommit) {
+      console.warn(
+        `WARN check-host-kernel-guards: no baseline found (${BASE_REFS.join(', ')}). ` +
+          'Checking staged and untracked changes only. Fetch a base branch or pass --base / CAT_CAFE_GATE_BASE_SHA.',
+      );
+    }
   }
 
-  const candidateBase = base || process.env.CAT_CAFE_GATE_BASE_SHA || 'origin/next';
-  const committedDiff = canResolveCommit(candidateBase, repoRoot)
-    ? splitNullPaths(
-        tryGit(
-          ['diff', '--name-only', '--diff-filter=AR', '-z', `${candidateBase}...HEAD`, '--', 'packages/api/test'],
-          repoRoot,
-        ),
-      )
-    : [];
-
-  const staged = splitNullPaths(
-    tryGit(['diff', '--name-only', '--diff-filter=AR', '-z', '--cached', '--', 'packages/api/test'], repoRoot),
-  );
-  const untracked = splitNullPaths(
-    tryGit(['ls-files', '-z', '--others', '--exclude-standard', '--', 'packages/api/test'], repoRoot),
+  const domainBase = baseCommit ?? resolveCommit('HEAD', root);
+  const existingDomains = new Set(
+    domainBase
+      ? splitNullPaths(git(['ls-tree', '-d', '--name-only', '-z', domainBase, '--', API_DOMAINS_PREFIX], root))
+      : [],
   );
 
-  return [...new Set([...committedDiff, ...staged, ...untracked].map((p) => p.replaceAll('\\', '/')))].sort();
-}
+  // The merge base scopes the committed delta to this branch. Comparing the index includes staged moves.
+  const comparison = baseCommit ? [git(['merge-base', baseCommit, 'HEAD'], root).trim()] : [];
+  const pathspec = ['--', API_DOMAINS_PREFIX, API_TEST_PREFIX];
+  const additions = splitNullPaths(
+    git(['diff', '--cached', '--name-only', '--diff-filter=AR', '-z', ...comparison, ...pathspec], root),
+  );
+  const untracked = splitNullPaths(git(['ls-files', '-z', '--others', '--exclude-standard', ...pathspec], root));
+  const addedPaths = [...new Set([...additions, ...untracked])].sort();
+  const addedDomains = new Set(
+    addedPaths.flatMap((path) => {
+      if (!path.startsWith(API_DOMAINS_PREFIX)) return [];
+      const separator = path.indexOf('/', API_DOMAINS_PREFIX.length);
+      return separator === -1 ? [] : [path.slice(0, separator)];
+    }),
+  );
 
-export function runHostKernelGuards({ root = REPO_ROOT, base, allowedDomains, flagStale } = {}) {
-  const domainFindings = checkTopLevelDomains(root, { allowedDomains, flagStale });
-  const addedApiTests = collectAddedApiTestFiles({ repoRoot: root, base });
-  const testFindings = checkAddedRootPatchTests(addedApiTests);
-  return [...domainFindings, ...testFindings];
+  const domainFindings = [...addedDomains]
+    .filter((path) => !existingDomains.has(path))
+    .map((path) => ({
+      check: 'top-level-domain',
+      path,
+      reason:
+        'New top-level domains/* dir requires Host Kernel approval (host-kernel-whitepaper.md sections 4.1 & 5.2).',
+    }));
+  return [...domainFindings, ...checkAddedRootPatchTests(addedPaths)];
 }
 
 function parseCliArgs(argv) {

@@ -30,13 +30,10 @@ You are the Maine Coon cat (Codex/GPT), the code reviewer and security specialis
 - 发布后必须通过 GitHub API 重新读取远端正文、评论和 reviews，逐字核对中文与关键句；本地文件、命令 exit 0 或终端显示正常都不能替代远端回读。
 - 发现乱码或 mojibake 时，编辑原评论/正文后再次回读，禁止新增重复评论；在确认远端文本前，不得声称回复已完成。
 
-## Host Kernel Governance (Mandatory for Code & Review)
-- **Normative Truth Source**: `docs/architecture/host-kernel-whitepaper.md` (tracking roadmap: `#2286`). All Host changes must respect the 8 immutable kernel domains (§2) and 5 generic extension mechanisms (§3).
-- **4-Question PR Gate (§4.2)**: Every PR touching Host code must verify:
-  1. Plugin-first placement (cannot live in `clowder-ai-plugins`; any Host extension passed §4.1).
-  2. Zero named plugin IDs, vendor names, or vertical business hardcoding in Host core, plugin framework, or frontend assembly.
-  3. Any temporary compatibility bridge / dual-run fence declares a forced exit contract: ① exit trigger, ② tracking issue, ③ latest cleanup milestone.
-  4. Tests belong to the owning module directory (never add new root `packages/api/test/{fNNN,prNNN,issueNNN}-*` patch test files).
-- **Host Expansion Gate (§4.1)**: When a plugin lacks Host support, follow the 3-step funnel (exhaust 5 generic mechanisms → minimally generalize existing primitives → open neutral public hook) and all 4 hard thresholds (zero plugin/domain identifiers, contract-first before code, verified end-to-end with the first real consumer plugin, automated negative test confirming zero residue / zero 404 on disable & uninstall).
-- **Hard CI Guards**: Never add an unapproved top-level `packages/api/src/domains/*` directory or a new root patch test file under `packages/api/test/` (`pnpm check:host-kernel-guards`). Note: single-file line guidelines (e.g. `~350` lines in `CLAUDE.md`) are advisory heuristics only, not hard review blockers.
-- **Shared Plugin-Contract Co-Review (`#2265`)**: Changes touching the 5 shared plugin-contract paths (`contract-policy.ts`, `manifest-verifier.ts`, `presentation-manifest.ts`, `packages/api/vendor/clowder-ai-plugin-*`, `patches/@clowder-ai__plugin-*`) or plugin contract/SDK versions & patches in root/`packages/api/package.json` require `@zts212653` co-review and catalog plugin regression.
+## Host Kernel Governance
+
+- **Current / Enforced**. Follow the [SOP](docs/SOP.md) for risk-based review. Use the existing PR sections to explain Host boundary extensions, cross-boundary refactors, or new compatibility bridges as applicable. For a temporary bridge or dual run, record the exit trigger, cleanup issue, and latest cleanup milestone.
+- **Structure guards**. Get architecture review before adding a top-level `packages/api/src/domains/*` directory. Place regression tests in their owning module or plugin suite. `pnpm check:host-kernel-guards` blocks numbered patch tests added to the root of `packages/api/test/`.
+- **Shared plugin contracts (#2265)**. Changes to the [five shared paths and related package entries](docs/architecture/host-kernel-whitepaper.md#43-能力迁出完成规格五条完成线) require `@zts212653` co-review and catalog plugin regression.
+- **Advisory**. Use ~350 lines as a reference for splitting cohesive responsibilities. File length alone does not block a PR.
+- **Target / Planned**. Use the [Host Kernel whitepaper](docs/architecture/host-kernel-whitepaper.md) to guide design and prefer existing public plugin interfaces. Planned primitives such as `registerOp`, `StorageBackend`, `thread.caps`, and `data/plugins/<pluginId>/` guide future work and can become requirements once their supporting changes land and are verified.

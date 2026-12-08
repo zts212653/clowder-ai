@@ -25,10 +25,8 @@ See `cat-cafe-skills/` for the full skill-based workflow:
 - Types: `pnpm lint`
 
 ## Host Kernel Governance
-- **Normative Truth Source**: Follow `docs/architecture/host-kernel-whitepaper.md` (`#2286`). Default to implementing new capabilities in `clowder-ai-plugins` using the 5 generic Host mechanisms (`registerOp`, 3-layer lifecycle hooks, `AgentSessionProvider`/`StorageBackend`, frontend anchors/sandbox container, `data/plugins/<pluginId>/`).
-- **Host Expansion Gate (§4.1)**: If Host lacks support, pass the 3-step funnel (exhaust existing mechanisms → generalize existing primitives → add neutral public hook) and 4 hard thresholds (zero plugin/business identifiers in Host, contract-first, validated with the first real plugin, negative tests for zero residue / zero 404 after disable/uninstall).
-- **4-Question PR Gate (§4.2) & Hard CI Guards**:
-  - Zero named plugin IDs / vendor hardcoding in Host core, plugin framework, or frontend shell.
-  - Temporary compatibility/dual-run bridges must declare exit trigger + tracking issue + latest milestone.
-  - Never add new top-level `packages/api/src/domains/*` directories without architecture review or new root `packages/api/test/{fNNN,prNNN,issueNNN}-*` patch test files (`pnpm check:host-kernel-guards`).
-- **Shared Plugin-Contract Co-Review (`#2265`)**: Any edit to the 5 shared plugin-contract paths (`contract-policy.ts`, `manifest-verifier.ts`, `presentation-manifest.ts`, `vendor/clowder-ai-plugin-*`, `patches/@clowder-ai__plugin-*`) or plugin contract/SDK version/patch entries in `package.json` requires `@zts212653` co-review.
+
+- **Current / Enforced**. Follow the [SOP](docs/SOP.md) for risk-based review. Use the existing PR sections to explain Host boundary extensions, cross-boundary refactors, or new compatibility bridges as applicable. For a temporary bridge or dual run, record the exit trigger, cleanup issue, and latest cleanup milestone.
+- **Structure guards**. Get architecture review before adding a top-level `packages/api/src/domains/*` directory. Place regression tests in their owning module or plugin suite. `pnpm check:host-kernel-guards` blocks numbered patch tests added to the root of `packages/api/test/`.
+- **Shared plugin contracts (#2265)**. Changes to the [five shared paths and related package entries](docs/architecture/host-kernel-whitepaper.md#43-能力迁出完成规格五条完成线) require `@zts212653` co-review and catalog plugin regression.
+- **Target / Planned**. Use the [Host Kernel whitepaper](docs/architecture/host-kernel-whitepaper.md) to guide design and prefer existing public plugin interfaces. Planned primitives such as `registerOp`, `StorageBackend`, `thread.caps`, and `data/plugins/<pluginId>/` guide future work and can become requirements once their supporting changes land and are verified.
