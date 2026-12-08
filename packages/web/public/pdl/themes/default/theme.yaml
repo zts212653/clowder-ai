@@ -1496,7 +1496,6 @@ pdl:
           args:
             menu: menu
   layout:
-    shellHeader: panels.topbar
     background:
       image: bg.dusk
       veil: 72
@@ -1558,7 +1557,7 @@ pdl:
                 when: $.wide
           stripe:
             label: t:frame.menuStripe
-            pinned: false
+            pinned: true
             pins:
               - exec
             itemAct: wsTool
@@ -1566,6 +1565,11 @@ pdl:
               - $.menuPinned
               - "!$.narrow"
               - $.closed
+          handle:
+            icon: tabLeft
+            label: t:frame.workbench
+            act: wsReopen
+            when: $.closed
           actions:
             - type: button
               iconOnly: true
@@ -9045,6 +9049,27 @@ pdl:
     cafe.home:
       vm: cafeHome
       blocks:
+        - type: toolbar
+          variant: head
+          items:
+            - type: button
+              variant: drawer
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.openList
+              act: toggle
+              args:
+                path: s.navOpen
+            - type: button
+              variant: reveal
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.expandNav
+              act: toggle
+              args:
+                path: cs.navHidden
+              when: $.navHidden
+            - type: grow
         - type: box
           variant: hero
           blocks:
@@ -14212,6 +14237,27 @@ pdl:
           key: chat.header.bar
           kind: actions
           items:
+            - key: navToggle
+              locked: true
+              type: button
+              variant: drawer
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.openList
+              act: toggle
+              args:
+                path: s.navOpen
+            - key: navExpand
+              locked: true
+              type: button
+              variant: reveal
+              iconOnly: true
+              icon: menu
+              label: t:chatHeader.expandNav
+              act: toggle
+              args:
+                path: cs.navHidden
+              when: $.navHidden
             - type: button
               variant: title
               label: $.title
@@ -14341,6 +14387,13 @@ pdl:
                   "true": false
                   _: true
               when: "!$.projectIndex.noProject"
+            - type: button
+              key: ynWorkbench
+              move: chat.header.bar
+              icon: panel
+              label: 工作台
+              act: wsReopen
+              when: "!$.panelOpen"
     memory.matters:
       vm: memoryMatters
       error: t:memoryOwners.matter.readError
@@ -20989,6 +21042,10 @@ pdl:
                   - label: $.markAllRead
                     act: cafeReadAll
                     when: $.markAllRead
+                  - label: t:chat.sidebar.menu.collapseSidebar
+                    act: toggle
+                    args:
+                      path: cs.navHidden
             bar:
               key: nav.cafe.bar
               note:

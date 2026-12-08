@@ -3415,8 +3415,29 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('keeps the panel switches symmetric and publishes a global address', async () => {
-    const { dom, w } = await boot(undefined, undefined, undefined, {}, undefined, {}, ownerData(), 'thread/pdl-test');
+  const preferencesPath = '/api/config/console-themes';
+  const themePackPath = '/api/console-themes/packages/test-overlay';
+  const configurePanelTheme = (port: FixtureApi) => {
+    const get = port.get;
+    port.get = async (pathname, params) => {
+      if (pathname === preferencesPath) return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (pathname === themePackPath)
+        return { ...((await get(pathname, params)) as object), pdl: { layout: { shellHeader: 'panels.topbar' } } };
+      return get(pathname, params);
+    };
+  };
+
+  it('keeps the opt-in panel switches symmetric and publishes a global address', async () => {
+    const { dom, w } = await boot(
+      undefined,
+      undefined,
+      undefined,
+      {},
+      configurePanelTheme,
+      {},
+      ownerData(),
+      'thread/pdl-test',
+    );
     try {
       const document: Document = w.document;
       const container = () => document.querySelector('.app > .app-topbar')!;
@@ -3431,6 +3452,11 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(left().getAttribute('aria-pressed')).toBe('false');
       expect(right().getAttribute('aria-pressed')).toBe('true');
+      w.eval('window.innerWidth = 840');
+      left().click();
+      await w.__settled();
+      expect(left().getAttribute('aria-pressed')).toBe('true');
+      expect(document.querySelector('.app')?.classList.contains('nav-open')).toBe(true);
       expect(w.eval("ENGINE_PARTS.mainPage('members')")).toBe(true);
       w.eval("go('works', { address: true })");
       expect(w.location.pathname + w.location.hash).toBe('/#works');
@@ -3439,6 +3465,101 @@ describe('unmodified runtime and project chat bindings', () => {
       w.eval("spaceOpen('settings')");
       expect(w.location.pathname + w.location.hash).toBe('/#members');
       expect(w.eval("ENGINE_PARTS.mainPage('work')")).toBe(false);
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('does not enable the shell header in a theme without the opt-in', async () => {
+    const { dom, w, errors } = await boot(
+      undefined,
+      (data) => {
+        data.threadId = 'default';
+      },
+      undefined,
+      {},
+      (port) => {
+        const get = port.get;
+        port.get = async (pathname, params) =>
+          pathname === preferencesPath
+            ? { themes: { active: 'pkg:test-overlay', customs: [] } }
+            : get(pathname, params);
+      },
+    );
+    try {
+      w.eval("go('home')");
+      expect(w.eval('PACK_LOADED')).toBe('test-overlay');
+      expect(w.document.querySelectorAll('.app > .app-topbar')).toHaveLength(0);
+      expect(w.document.querySelector('[data-view="cafe.home"] .nav-toggle')).not.toBeNull();
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      await closeUxFixture(dom);
+    }
+  });
+
+  it('restores the default panel controls after uninstalling the opt-in theme', async () => {
+    let active = 'pkg:test-overlay';
+    let installed = true;
+    const readTheme = vi.fn();
+    const open = () =>
+      boot(
+        undefined,
+        undefined,
+        undefined,
+        {},
+        (port) => {
+          configurePanelTheme(port);
+          const { get, post } = port;
+          port.get = async (pathname, params) => {
+            if (pathname === preferencesPath) return { themes: { active, customs: [] } };
+            if (pathname === themePackPath) readTheme();
+            if (pathname === '/api/console-themes/packages' && !installed)
+              return { packages: (await builtinThemes.list()).filter((pack) => pack.id !== 'test-overlay') };
+            return get(pathname, params);
+          };
+          port.post = async (pathname, params, body) => {
+            if (pathname === themePackPath && params.method === 'DELETE') installed = false;
+            else if (pathname === preferencesPath) active = (body as { themes: { active: string } }).themes.active;
+            else return post(pathname, params, body);
+          };
+        },
+        {},
+        ownerData(),
+        'thread/pdl-test',
+      );
+
+    const optedIn = await open();
+    const reload = vi.fn();
+    optedIn.dom.virtualConsole.removeAllListeners('jsdomError');
+    optedIn.dom.virtualConsole.on('jsdomError', reload);
+    try {
+      expect(optedIn.w.document.querySelectorAll('.app > .app-topbar')).toHaveLength(1);
+      expect(optedIn.w.eval('PACK_LOADED')).toBe('test-overlay');
+      await optedIn.w.eval("ENT.themePack.remove(PACK_LIST.find((pack) => pack.id === 'test-overlay'))");
+      await optedIn.w.eval('THEMES_WRITE');
+      expect(installed).toBe(false);
+      expect(active).toBe('sys:1');
+      expect(reload).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: 'Not implemented: navigation to another Document' }),
+      );
+      expect(optedIn.errors).not.toHaveBeenCalled();
+    } finally {
+      await closeUxFixture(optedIn.dom);
+    }
+
+    // Uninstall reloads the real console with the saved default selection. JSDOM emulates that with a fresh document.
+    const { dom, w, errors } = await open();
+    try {
+      expect(w.eval('PDL_THEME.id')).toBe('default');
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(readTheme).toHaveBeenCalledTimes(1);
+      expect(w.document.querySelectorAll('.app > .app-topbar')).toHaveLength(0);
+      expect(w.document.querySelector('.main-col .nav-toggle[data-path="s.navOpen"]')).not.toBeNull();
+      expect(w.document.querySelector('.rt-handle[data-act="wsReopen"]')).not.toBeNull();
+      expect(w.eval("rtCfg('panel').stripe.pinned")).toBe(true);
+      w.eval("pathSet('cs.navHidden', true); render(true)");
+      expect(w.document.querySelector('.main-col .cafe-expand[data-path="cs.navHidden"]')).not.toBeNull();
+      expect(errors).not.toHaveBeenCalled();
     } finally {
       await closeUxFixture(dom);
     }
