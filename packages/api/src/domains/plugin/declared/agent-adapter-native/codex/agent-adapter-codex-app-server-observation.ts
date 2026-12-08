@@ -50,9 +50,8 @@ const capacityError = (value: unknown) => {
 // unresolved or unrecognized item, tool, request or turn blocks the wire write.
 function observeCapacity(capacity: CapacityState, record: Record<string, unknown>, threadId: string) {
   const { method, id } = record;
-  if (!method) return;
   const params = object(record.params);
-  if (id !== undefined || !params) {
+  if (typeof method !== 'string' || id !== undefined || !params) {
     capacity.blocked = true;
     return;
   }
@@ -115,13 +114,15 @@ export function createCodexAppServerObservation(codexHome?: string) {
       if (capacity && !capacity.restarted) capacity.blocked = true;
       return;
     }
-    if (record.id === active.requestId && !record.method) {
+    if (record.id === active.requestId && record.method === undefined) {
       const turn = object(object(record.result)?.turn);
       if (capacity && !capacity.restarted) {
         if (
           record.error !== undefined ||
           !nativeId(turn?.id) ||
           turn.status !== 'inProgress' ||
+          !Array.isArray(turn.items) ||
+          turn.items.length > 0 ||
           capacity.acceptedTurnId !== undefined ||
           (capacity.pendingTurnId !== undefined && capacity.pendingTurnId !== turn.id)
         )
@@ -244,6 +245,9 @@ export function createCodexAppServerObservation(codexHome?: string) {
       }) + '\n',
     );
   }
+  function blockCapacity() {
+    if (active?.capacity) active.capacity.blocked = true;
+  }
   return {
     begin(
       threadId: string,
@@ -264,9 +268,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
         ...(capacityGrant ? { capacity: { ...capacityGrant } } : {}),
       };
     },
-    cancelCapacity() {
-      if (active?.capacity) active.capacity.blocked = true;
-    },
+    cancelCapacity: blockCapacity,
     observeStderr(line: string) {
       if (active?.requestId === undefined || active.invalid || active.completed !== undefined || active.signal.aborted)
         return;
@@ -301,15 +303,16 @@ export function createCodexAppServerObservation(codexHome?: string) {
         // Native image bytes are base64 inside an NDJSON envelope.
         ...(codexHome ? { maxLineChars: Math.ceil(MAX_IMAGE_FILE_SIZE / 3) * 4 + 16_384 } : {}),
         onLine: observeResponse,
+        onDroppedLine: blockCapacity,
       });
       return {
         ...process,
         endInput() {
-          if (active?.capacity) active.capacity.blocked = true;
+          blockCapacity();
           return process.endInput();
         },
         terminate() {
-          if (active?.capacity) active.capacity.blocked = true;
+          blockCapacity();
           return process.terminate();
         },
         async write(bytes) {
@@ -318,13 +321,16 @@ export function createCodexAppServerObservation(codexHome?: string) {
           return process.write((await prepared)());
         },
         stdout: (async function* () {
-          for await (const bytes of process.stdout) {
-            frames.append(decoder.write(Buffer.from(bytes)));
-            yield bytes;
+          try {
+            for await (const bytes of process.stdout) {
+              frames.append(decoder.write(Buffer.from(bytes)));
+              yield bytes;
+            }
+            frames.append(decoder.end());
+            frames.flush();
+          } finally {
+            blockCapacity();
           }
-          frames.append(decoder.end());
-          frames.flush();
-          if (active?.capacity) active.capacity.blocked = true;
         })(),
       };
     },

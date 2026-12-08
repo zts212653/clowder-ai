@@ -29,7 +29,7 @@ const next = {
     },
   },
 };
-const ack = { id: 1, result: { turn: { id: 'turn-1', status: 'inProgress' } } };
+const ack = { id: 1, result: { turn: { id: 'turn-1', status: 'inProgress', items: [] } } };
 const terminal = {
   method: 'turn/completed',
   params: { threadId, turn: { id: 'turn-1', status: 'failed', error: overload, items: [] } },
@@ -60,6 +60,11 @@ function fixture(t, beforeWrite, authorized = true) {
     observation,
     controller,
     wire,
+    failOutput() {
+      const reading = reader.next();
+      stdout.destroy(new Error('fixture stdout read failure'));
+      return reading;
+    },
     write: (frame) => wire.write(toBytes(frame)),
     async receive(frame) {
       stdout.write(toBytes(frame));
@@ -109,13 +114,20 @@ test('scope, exact ACK, terminal and pre-tool evidence gate the retry before F29
     ['unaccepted terminal', [terminal], next, true],
     [
       'different accepted turn',
-      [{ id: 1, result: { turn: { id: 'foreign', status: 'inProgress' } } }, terminal],
+      [{ id: 1, result: { turn: { id: 'foreign', status: 'inProgress', items: [] } } }, terminal],
       next,
       true,
     ],
     ['near matching provider cause', [ack, changedTerminal({ error: exactError })], next, true],
     ['active command', [ack, command, terminal], next, true],
+    [
+      'command in acknowledgement',
+      [{ id: 1, result: { turn: { ...ack.result.turn, items: [command.params.item] } } }, terminal],
+      next,
+      true,
+    ],
     ['anonymous item', [ack, anonymous, terminal], next, true],
+    ['unknown frame', [ack, {}, terminal], next, true],
     [
       'unrecognized method',
       [ack, { method: 'item/newEvent', params: { threadId, turnId: 'turn-1' } }, terminal],
@@ -139,7 +151,15 @@ test('scope, exact ACK, terminal and pre-tool evidence gate the retry before F29
 });
 
 test('abort, native uncertainty or recorder failure after authorization leave no second wire delivery', async (t) => {
-  for (const state of ['abort', 'cancel', 'terminate', 'late-tool', 'recorder-rejects']) {
+  for (const state of [
+    'abort',
+    'cancel',
+    'terminate',
+    'stdout-error',
+    'late-tool',
+    'oversized-tool',
+    'recorder-rejects',
+  ]) {
     await t.test(state, async (caseTest) => {
       const recorderStarted = Promise.withResolvers();
       const recorded = Promise.withResolvers();
@@ -156,11 +176,18 @@ test('abort, native uncertainty or recorder failure after authorization leave no
       if (state === 'abort') f.controller.abort();
       if (state === 'cancel') f.observation.cancelCapacity();
       if (state === 'terminate') await f.wire.terminate();
+      if (state === 'stdout-error') await assert.rejects(f.failOutput(), /fixture stdout read failure/);
       if (state === 'late-tool')
         await f.receive({
           method: 'item/tool/call',
           id: 'unexpected',
           params: { threadId, turnId: 'turn-1' },
+        });
+      if (state === 'oversized-tool')
+        await f.receive({
+          method: 'item/tool/call',
+          id: 'unexpected',
+          params: { threadId, detail: 'x'.repeat(4 * 1024 * 1024) },
         });
       if (state === 'recorder-rejects') recorded.reject(new Error('receipt denied'));
       else recorded.resolve();

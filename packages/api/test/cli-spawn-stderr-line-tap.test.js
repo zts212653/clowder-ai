@@ -66,7 +66,15 @@ test('createStderrTail keeps a bounded tail and delivers each complete line once
 
 test('createStderrTail drops a newline-less run longer than maxLineChars instead of retaining it', () => {
   const lines = [];
-  const tail = createStderrTail({ maxChars: 32, maxLineChars: 16, onLine: (line) => lines.push(line) });
+  let drops = 0;
+  const tail = createStderrTail({
+    maxChars: 32,
+    maxLineChars: 16,
+    onLine: (line) => lines.push(line),
+    onDroppedLine: () => {
+      drops++;
+    },
+  });
   tail.append('y'.repeat(10));
   tail.append('y'.repeat(10)); // carry would reach 20 > 16 → dropped, now discarding until newline
   tail.append('yyy\nnext\n');
@@ -76,6 +84,8 @@ test('createStderrTail drops a newline-less run longer than maxLineChars instead
   assert.deepEqual(lines, ['next'], 'flush of an oversized carry delivers nothing');
   tail.append('after\n');
   assert.deepEqual(lines, ['next', 'after'], 'observer resumes after the oversized run ends');
+  tail.append('x'.repeat(20) + '\n');
+  assert.equal(drops, 3, 'each oversized line is reported once whether it arrives complete or across chunks');
   assert.ok(tail.value.length <= 32, `tail stays bounded, got ${tail.value.length}`);
 });
 
