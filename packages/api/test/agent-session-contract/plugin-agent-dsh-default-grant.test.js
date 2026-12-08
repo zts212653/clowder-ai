@@ -375,7 +375,7 @@ test(
       sessionId: nativeId,
       contentBlocks: [{ type: 'image', data: 'aW1hZ2U=', mediaType: 'image/png' }],
     });
-    assert.match(unsupported.find(({ type }) => type === 'error')?.error ?? '', /仅支持文本输入/);
+    assert.match(unsupported.find(({ type }) => type === 'error')?.error ?? '', /未声明图片输入能力，图片未发送/);
     assert.equal(requests.length, 2);
 
     const missing = await invoke('Must not create a replacement', 'missing', { sessionId: randomUUID() });

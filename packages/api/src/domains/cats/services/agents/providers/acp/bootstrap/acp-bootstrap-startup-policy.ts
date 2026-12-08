@@ -114,7 +114,7 @@ function verifyDshDesktopL0Patch(
     if (
       secret.name !== pathToFileURL(secretRuntimeScript('secret-dsh-plugin.mjs')).href ||
       turn.name !== pathToFileURL(secretRuntimeScript('dsh-turn-bridge.mjs')).href ||
-      turn.config.nativeScope !== dirname(startup.nativeScope) ||
+      turn.config.nativeScope !== startup.nativeScope ||
       !verifyDshDesktopStartupPatch(startup.patch, startup.nativeScope, startup.home, turn.config)
     )
       return false;
