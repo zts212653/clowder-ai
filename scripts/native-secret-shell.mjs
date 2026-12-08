@@ -69,7 +69,10 @@ function contextualInvocations(parts, contexts, builtinContexts) {
 }
 
 function invocationDenial(invocation) {
-  const program = commandName(invocation.program ?? invocation.name);
+  const selected = invocation.program ?? invocation.name;
+  const program = commandName(selected)?.replace(/\.exe$/, '');
+  // Calling a Windows executable by suffix selects it directly, outside the managed bare-command route.
+  const explicit = /[/\\]|\.exe$/i.test(selected ?? '');
   const operands = invocation.programOperands ?? invocation.operands;
   if (
     program === 'git' &&
@@ -77,13 +80,13 @@ function invocationDenial(invocation) {
     operands.some((arg) => arg === '--no-verify' || /core\.hooksPath/i.test(arg))
   )
     return 'secret_git_hook_bypass_blocked';
-  if (['gh', 'curl'].includes(program) && unguardedSender(invocation, program))
+  if (['gh', 'curl'].includes(program) && unguardedSender(invocation, program, explicit))
     return 'secret_send_requires_managed_command';
   return null;
 }
 
-function unguardedSender(invocation, program) {
-  if (program === 'gh' && plainGhRead(invocation)) return false;
+function unguardedSender(invocation, program, explicit) {
+  if (program === 'gh' && plainGhRead(invocation, explicit)) return false;
   if (program === 'gh') {
     if (
       !invocation.namespaceStable ||
@@ -94,13 +97,13 @@ function unguardedSender(invocation, program) {
       return true;
     // Bare gh retains the launcher-owned carrier contract, not a new program
     // certificate. No inline environment or delegated carrier inherits it.
-    if (!(invocation.program ?? '').includes('/')) return false;
+    if (!explicit) return false;
     return !(
       managedGhOperation(invocation.programOperands ?? invocation.operands) && provedManagedGhInvocation(invocation)
     );
   }
   if (invocation.environment?.some((item) => item.startsWith('PATH='))) return true;
-  if (!(invocation.program ?? '').includes('/'))
+  if (!explicit)
     return invocation.wrappers?.some(
       (wrapper) => commandName(wrapper.program) === 'command' && wrapper.options.includes('-p'),
     );
@@ -116,7 +119,7 @@ function unguardedSender(invocation, program) {
   return true;
 }
 
-function plainGhRead(invocation) {
+function plainGhRead(invocation, explicit) {
   const args = invocation.programOperands ?? invocation.operands;
   const operation = ghOperation(args);
   if (
@@ -132,7 +135,7 @@ function plainGhRead(invocation) {
   // Bare, payload-free API observations share the launcher's existing read
   // carrier (including readonly loops). This never certifies an explicit path.
   if (
-    !(invocation.program ?? '').includes('/') &&
+    !explicit &&
     invocation.argvComplete &&
     !invocation.environment?.length &&
     !invocation.delegated &&
