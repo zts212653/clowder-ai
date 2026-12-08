@@ -5,27 +5,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { createAcpServiceForConfig } from '../../dist/domains/cats/services/agents/providers/acp/AcpServiceFactory.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
 } from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import { NativePluginActions } from '../../dist/domains/plugin/declared/native-plugin-actions.js';
+import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 
-for (const [clientId, transport] of [
-  ['kimi', 'stdio'],
-  ['opencode', 'stdio'],
-  ['acp', 'httpstream'],
-])
-  test(`${clientId}/${transport} admission survives real plugin activation without changing its process plan`, async (t) => {
+for (const clientId of ['kimi', 'opencode', 'acp'])
+  test(`${clientId} stdio admission survives plugin activation without changing its process plan`, async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'acp-plugin-startup-'));
     const profileId = `plugin-startup-${clientId}`;
-    const pools = new Map();
-    const services = [];
     const input = {
       projectRoot: root,
-      bootstrapRoot: join(root, 'bootstrap'),
-      profileId,
       config: {
         ...catRegistry.getAllConfigs().codex,
         id: profileId,
@@ -35,10 +28,8 @@ for (const [clientId, transport] of [
         accountRef: undefined,
         mcpSupport: false,
       },
-      effectiveModel: 'fixture-model',
-      acpConfig: { command: process.execPath, startupArgs: [], transport, experimental: transport === 'httpstream' },
-      poolRegistry: pools,
-      log: { info() {}, warn() {} },
+      model: 'fixture-model',
+      acpConfig: { command: process.execPath, startupArgs: [], bootstrapRoot: join(root, 'bootstrap') },
     };
     const admission = {
       instance: { pluginInstanceId: `isolated-${profileId}` },
@@ -46,23 +37,19 @@ for (const [clientId, transport] of [
     };
     const actions = new NativePluginActions(async () => admission);
     const keysBefore = new Set(Object.keys(process.env));
+    const bootstrapMode = process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+    if (process.platform === 'win32') process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = 'trusted-host';
     t.after(async () => {
       actions.deactivateAll();
       for (const key of Object.keys(process.env)) if (!keysBefore.has(key)) delete process.env[key];
-      await Promise.allSettled(services.map((service) => service.disposeHostService()));
-      await Promise.allSettled([...pools.values()].map((pool) => pool.closeAll()));
+      if (bootstrapMode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
+      else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = bootstrapMode;
       rmSync(root, { recursive: true, force: true });
     });
-    const create = async () => {
-      const service = await createAcpServiceForConfig(input);
-      assert.ok(service);
-      services.push(service);
-      return service;
-    };
-    const service = await create();
+    const member = configuredAcpMemberForAdmission(t, input);
+    const { service } = member;
     const options = { workingDirectory: root, mcpSupport: false };
     await service.captureInvocationOptions(options);
-    const originalPool = pools.get(profileId);
     actions.activate(admission, 0, async () => undefined);
     const references = actions.environmentReferences(admission.instance.pluginInstanceId, 'isolated-mcp');
     const hostKeys = Object.values(references).map((reference) => reference.slice(2, -1));
@@ -72,12 +59,16 @@ for (const [clientId, transport] of [
       'real plugin activation must publish its host references',
     );
     await service.captureInvocationOptions(options);
-    await service.captureInvocationOptions(options);
-    const refreshed = await create();
-    await refreshed.captureInvocationOptions(options);
-    assert.equal(pools.get(profileId), originalPool, 'host-only plugin references cannot change ACP process identity');
-    const client = originalPool.clientFactory();
-    assert.ok(hostKeys.every((key) => client.config.preparedEnv[key] === undefined));
+    assert.equal(member.matches(input), true, 'host-only plugin references cannot change ACP process identity');
+    let childEnvironment;
+    t.mock.method(AcpClient.prototype, 'initialize', async function () {
+      childEnvironment = this.config.preparedEnv;
+      throw new Error('fixture stopped before OS launch');
+    });
+    const output = await Array.fromAsync(service.invoke('fixture', options));
+    assert.match(output.find(({ type }) => type === 'error')?.error ?? '', /fixture stopped before OS launch/);
+    assert.ok(childEnvironment);
+    assert.ok(hostKeys.every((key) => childEnvironment[key] === undefined));
     const selected = actions.environment(admission.instance.pluginInstanceId, 'isolated-mcp');
     const [server] = await materializeSessionMcpServers(
       captureSessionMcpServers([

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AcpAgentService } from '../../dist/domains/cats/services/agents/providers/acp/AcpAgentService.js';
 import { createAgyAcpPermissionHandler } from '../../dist/domains/cats/services/agents/providers/acp/agy/agy-acp-permission.js';
 import { createAcpPermissionHandler } from '../../dist/domains/cats/services/agents/providers/acp/permissions/acp-permission-interaction.js';
 import { RuntimeInteractionService } from '../../dist/domains/runtime-interaction/RuntimeInteractionService.js';
 import { InMemoryRuntimeInteractionStore } from '../../dist/domains/runtime-interaction/stores/InMemoryRuntimeInteractionStore.js';
+import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const owner = { userId: 'user-a', threadId: 'thread-a', catId: 'kimi', invocationId: 'inv-a' };
 const permission = (sessionId) => ({
@@ -82,7 +82,7 @@ test('ask user cannot broaden the real AGY guard from allow_once to allow_always
   );
 });
 
-test('replacement session cancels the old confirmation before accepting fresh work', async () => {
+test('replacement session cancels the old confirmation before accepting fresh work', async (t) => {
   const { store, service: port } = interactions();
   const handlers = new Map();
   const requests = [];
@@ -114,16 +114,12 @@ test('replacement session cancels the old confirmation before accepting fresh wo
       return 'end_turn';
     },
   };
-  const service = new AcpAgentService({
-    catId: owner.catId,
-    executionApproval: 'ask_user',
+  const service = scriptedAcpMember({
+    config: { id: owner.catId, clientId: 'acp', executionApproval: 'ask_user', defaultModel: '', mcpSupport: false },
     projectRoot: process.cwd(),
-    modelName: 'fixture',
-    mcpSupport: false,
-    mcpServers: [],
-    poolKey: { projectPath: process.cwd(), providerProfile: 'fixture' },
-    pool: { acquire: async () => ({ client, release() {} }), rememberSession() {} },
+    client,
   });
+  t.after(() => service.stop());
   const messages = await Array.fromAsync(
     service.invoke('hello', { sessionId: 'resumed', auditContext: owner, runtimeInteractionPort: port }),
   );

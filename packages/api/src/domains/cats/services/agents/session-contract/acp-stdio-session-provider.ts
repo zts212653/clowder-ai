@@ -144,6 +144,7 @@ export function createAcpStdioSessionProvider({
     let nativeId: string | undefined;
     let inPrompt = false;
     let cancelRequested = false;
+    let permissionLifetime = new AbortController();
     let lastPromptSession: string | undefined;
     let outcome: 'completed' | 'cancelled' | 'failed' = 'failed';
     let errorCode: string | undefined;
@@ -388,7 +389,7 @@ export function createAcpStdioSessionProvider({
               defaultDecision: acpConfig().permissionPolicy === 'deny' ? 'reject' : 'allow',
               ...(guard ? { owner: guard } : {}),
               port: options?.runtimeInteractionPort,
-              signal: active,
+              signal: AbortSignal.any([active, permissionLifetime.signal]),
               isActive: () => inPrompt,
             })
           : undefined;
@@ -410,6 +411,8 @@ export function createAcpStdioSessionProvider({
         result.elapsed < 3_000
       ) {
         const replaced = nativeId;
+        permissionLifetime.abort('provider_cancelled');
+        permissionLifetime = new AbortController();
         wire.setSessionPermissionHandler(replaced, (_request, respond) => respond({ cancelled: true }));
         setup = await provision();
         nativeId = setup.session.sessionId;
@@ -421,16 +424,19 @@ export function createAcpStdioSessionProvider({
         result = yield* streamPrompt(nativeId, decorate(promptFor(true)), setup.tools, true);
       }
       if (active.aborted) outcome = 'cancelled';
-      else if (result.stopReason === 'end_turn' && result.visible && wire.hasPromptFinalResponse(nativeId))
-        outcome = 'completed';
       else {
-        errorCode = 'prompt_failure';
-        yield {
-          type: 'error',
-          code: errorCode,
-          message: 'ACP did not return a completed response',
-          disposition: 'terminal',
-        };
+        const acknowledged = wire.hasPromptFinalResponse(nativeId);
+        if (acknowledged && result.stopReason === 'end_turn' && result.visible) outcome = 'completed';
+        else {
+          const empty = acknowledged && result.stopReason === 'end_turn';
+          errorCode = empty ? 'empty_response' : 'prompt_failure';
+          const message = empty
+            ? `${metadata.provider} 未返回可用回复或工具调用，无法确认本轮成功。上游未提供失败原因；请检查该成员的额度、登录状态及执行记录后重试。`
+            : acknowledged
+              ? `ACP prompt stopped: ${result.stopReason}`
+              : 'ACP did not return a completed response';
+          yield { type: 'error', code: errorCode, message, disposition: 'terminal' };
+        }
       }
     } catch (error) {
       if (active.aborted) outcome = 'cancelled';
@@ -457,6 +463,7 @@ export function createAcpStdioSessionProvider({
         };
       }
     } finally {
+      permissionLifetime.abort('provider_cancelled');
       active.removeEventListener('abort', abort);
       if (nativeId && client) {
         if (lastPromptSession === nativeId && !client.hasPromptFinalResponse(nativeId) && !client.hasExited) {
