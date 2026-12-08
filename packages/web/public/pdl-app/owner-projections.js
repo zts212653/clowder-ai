@@ -1857,14 +1857,29 @@
   // Read-only list projection. Navigation still belongs to the existing owner actions.
   function memoryCard(family, r) {
     const layerNames = { capsule: '开场摘要', corpus: '共同背景与事实', primer: '专属相处约定' };
-    const dimensions = { 'relationship-stance': '关系姿态', 'cognitive-honesty': '认知诚实', 'architecture-aesthetics': '架构审美', 'visual-quality': '视觉品质', 'authentic-expression': '表达真实', 'system-philosophy': '系统哲学', 'creative-craft': '创作手法', design: '设计', ui: '界面', writing: '表达', engineering: '工程', workflow: '协作', architecture: '架构', other: '其他' };
+    const dimensions = {
+      'relationship-stance': '关系姿态',
+      'cognitive-honesty': '认知诚实',
+      'architecture-aesthetics': '架构审美',
+      'visual-quality': '视觉品质',
+      'authentic-expression': '表达真实',
+      'system-philosophy': '系统哲学',
+      'creative-craft': '创作手法',
+      design: '设计',
+      ui: '界面',
+      writing: '表达',
+      engineering: '工程',
+      workflow: '协作',
+      architecture: '架构',
+      other: '其他',
+    };
     const entityNames = { person: '人物', cat: '猫猫', feature: '功能', concept: '概念', external: '外部事物' };
     const card = { label: '', body: '', sections: [], quotes: [], tags: [], meta: '', sources: [] };
     let title = r.displayName ?? r.canonicalName ?? r.title ?? r.summary ?? r.type;
     const meta = [];
     if (family === 'profile') {
       title = layerNames[r.layer] || r.title;
-      card.label = r.layer === 'primer' ? (r.relationshipKey || '专属约定') : '全猫共享';
+      card.label = r.layer === 'primer' ? r.relationshipKey || '专属约定' : '全猫共享';
       const body = splitProfileBody(r.content || '').body;
       let section = { title: '', body: '' };
       for (const line of body.split(/\r?\n/)) {
@@ -1874,18 +1889,20 @@
         } else section.body += line + '\n';
       }
       if (section.title || section.body.trim()) card.sections.push({ ...section, body: section.body.trim() });
-      card.sections = card.sections.slice(0, 3).map(x => ({ title: x.title, body: x.body.length > 700 ? x.body.slice(0, 700) + '…' : x.body }));
+      card.sections = card.sections
+        .slice(0, 3)
+        .map((x) => ({ title: x.title, body: x.body.length > 700 ? x.body.slice(0, 700) + '…' : x.body }));
       if (Number.isSafeInteger(r.preview?.readCount)) meta.push('已记录读取 ' + r.preview.readCount + ' 次');
     } else if (family === 'taste') {
       title = r.takeaway || r.title;
       card.label = dimensions[r.dimension] || r.dimension || '偏好';
       card.body = r.scene || '';
-      card.quotes = (r.quotes || []).slice(0, 3).map(text => ({ text }));
+      card.quotes = (r.quotes || []).slice(0, 3).map((text) => ({ text }));
       const hits = r.recall?.search?.hits;
       if (Number.isSafeInteger(hits)) meta.push('检索命中 ' + hits + ' 次');
     } else if (family === 'entity') {
       card.label = entityNames[r.entityType] || '实体';
-      card.tags = (r.aliases || []).map(label => ({ label }));
+      card.tags = (r.aliases || []).map((label) => ({ label }));
       card.body = r.stance || '';
       if (r.provenanceCount) meta.push(r.provenanceCount + ' 个出处');
     } else if (family === 'event') {
@@ -1895,10 +1912,12 @@
       card.cat = r.cat || null;
     } else if (family === 'person') {
       card.label = '人物';
-      card.tags = (r.aliases || []).map(label => ({ label }));
+      card.tags = (r.aliases || []).map((label) => ({ label }));
       meta.push((r.currentClaimCount || 0) + ' 条近况', (r.activeInteractionCount || 0) + ' 次互动');
     }
-    card.sources = (r.preview?.sources?.sources || []).filter(x => x.canOpen && x.threadId && x.messageId).map(x => ({ title: x.label, act: 'msgJump', args: { t: x.threadId, mid: x.messageId } }));
+    card.sources = (r.preview?.sources?.sources || [])
+      .filter((x) => x.canOpen && x.threadId && x.messageId)
+      .map((x) => ({ title: x.label, act: 'msgJump', args: { t: x.threadId, mid: x.messageId } }));
     if (r.status === 'retired') meta.push('已归档');
     card.meta = meta.join(' · ');
     card.time = r.updatedAt || r.timestamp || r.when || null;
@@ -2069,12 +2088,14 @@
         ];
       }),
     );
-    const counts = Object.fromEntries(Object.keys(paths).map(family => {
-      const read = raw.reads[family];
-      if (!read?.data || read.error) return [family, null];
-      const n = (read.data.entries ?? read.data.events ?? []).length;
-      return [family, read.data.meta?.hasMore ? String(n) + '+' : n];
-    }));
+    const counts = Object.fromEntries(
+      Object.keys(paths).map((family) => {
+        const read = raw.reads[family];
+        if (!read?.data || read.error) return [family, null];
+        const n = (read.data.entries ?? read.data.events ?? []).length;
+        return [family, read.data.meta?.hasMore ? String(n) + '+' : n];
+      }),
+    );
     counts.matters = typeof matterDirectoryCount === 'function' ? matterDirectoryCount() : null;
     const browse = {
       cat: cat,
@@ -2105,10 +2126,14 @@
           act: 'memOpen',
           args: { family: cat, id: r.personId ?? r.eventId ?? r.id, revision: r.revision },
         })),
-      profileLayers: cat === 'profile' && page ? ['capsule', 'corpus', 'primer'].map(layer => ({
-        layer, title: { capsule: '开场摘要', corpus: '共同背景与事实', primer: '专属相处约定' }[layer],
-        configured: entries.some(r => r.layer === layer),
-      })) : [],
+      profileLayers:
+        cat === 'profile' && page
+          ? ['capsule', 'corpus', 'primer'].map((layer) => ({
+              layer,
+              title: { capsule: '开场摘要', corpus: '共同背景与事实', primer: '专属相处约定' }[layer],
+              configured: entries.some((r) => r.layer === layer),
+            }))
+          : [],
       more: !!page?.meta?.hasMore,
       allLoaded: !page?.meta?.hasMore,
       limitPath: 'cs.m.limits.' + cat,
@@ -2127,7 +2152,10 @@
         q: m.q,
         counts,
         hubTab: m.hubTab,
-        deferred: !selected && view === 'all' && m.cat === 'person' && (raw.deferred?.entries?.length || raw.deferred?.load) ? raw.deferred : null,
+        deferred:
+          !selected && view === 'all' && m.cat === 'person' && (raw.deferred?.entries?.length || raw.deferred?.load)
+            ? raw.deferred
+            : null,
         personMaintenance: raw.personMaintenance,
         people: pages.person,
         profiles: { ...pages.profile, selected: d?.family === 'profile' ? d.id : null },

@@ -20,14 +20,18 @@ function matterCard(item) {
     ...item,
     key: item.matterId,
     title: item.title || tc('memoryOwners.matter.unavailable'),
-    act: 'matterOpen', args: { id: item.matterId },
+    act: 'matterOpen',
+    args: { id: item.matterId },
     card: {
       label: item.summaryStatus === 'sources_changed' ? '来源有更新' : item.status === 'retired' ? '已归档' : '',
       body: item.description || '',
       cat: author?.kind === 'agent' ? author.catId : null,
       meta: Number.isSafeInteger(item.entryCount) ? item.entryCount + ' 条记录' : '',
       time: item.updatedAt,
-      sections: [], quotes: [], tags: [], sources: [],
+      sections: [],
+      quotes: [],
+      tags: [],
+      sources: [],
     },
   };
 }
@@ -138,9 +142,9 @@ VM.memoryMatters = function () {
     cursor: data && data.nextCursor,
     items,
     groups: [
-      { title: '与当前对话相关', items: items.filter(item => item.hasThreadSource) },
-      { title: '其他对话近期更新', items: items.filter(item => !item.hasThreadSource) },
-    ].filter(group => group.items.length),
+      { title: '与当前对话相关', items: items.filter((item) => item.hasThreadSource) },
+      { title: '其他对话近期更新', items: items.filter((item) => !item.hasThreadSource) },
+    ].filter((group) => group.items.length),
     matter: detail && data ? data.matter : null,
     entries:
       detail && data
