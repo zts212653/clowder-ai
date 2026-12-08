@@ -1857,7 +1857,7 @@
   // Read-only list projection. Navigation still belongs to the existing owner actions.
   function memoryCard(family, r) {
     const card = { label: '', body: '', sections: [], quotes: [], tags: [], meta: '', sources: [] };
-    let title = r.displayName ?? r.canonicalName ?? r.title ?? r.summary ?? r.type;
+    let title = r.title;
     const meta = [];
     if (family === 'profile') {
       title = tc('memoryOwners.card.layer', r.layer);
@@ -1884,6 +1884,7 @@
       const hits = r.recall?.search?.hits;
       if (Number.isSafeInteger(hits)) meta.push(tc('memoryOwners.card.searchHits', hits));
     } else if (family === 'entity') {
+      title = r.canonicalName;
       card.label = tc('memoryOwners.card.entityType', r.entityType);
       card.tags = (r.aliases || []).map((label) => ({ label }));
       card.body = !r.stance || r.stance === 'unknown' ? '' : tc('memoryOwners.card.stance', r.stance);
@@ -1894,6 +1895,7 @@
       card.body = (r.summary || '').slice(0, 200) + ((r.summary || '').length > 200 ? '…' : '');
       card.cat = r.cat || null;
     } else if (family === 'person') {
+      title = r.displayName;
       card.label = tc('memoryOwners.category.person');
       card.tags = (r.aliases || []).map((label) => ({ label }));
       meta.push(

@@ -103,6 +103,7 @@ it('projects quotes, dimensions, entity aliases and bounded event context into d
   const entity = memoryConsole('entity', [
     { id: 'e', canonicalName: '纸面', entityType: 'concept', aliases: ['暖纸', '磨砂纸'], stance: 'endorsed' },
   ]);
+  expect(entity.project().all.items[0].title).toBe('纸面');
   expect(entity.project().all.items[0].card).toMatchObject({
     label: '概念',
     tags: [{ label: '暖纸' }, { label: '磨砂纸' }],
@@ -153,7 +154,7 @@ it('localizes real entity stance values, omits unknown and searches only visible
 });
 
 it('keeps unread/error counts unknown and represents incomplete pages as lower bounds', () => {
-  const c = memoryConsole('person', [{ personId: 'one' }]);
+  const c = memoryConsole('person', [{ personId: 'one', displayName: '熟人' }]);
   c.push({
     memory: {
       ...c.raw,
