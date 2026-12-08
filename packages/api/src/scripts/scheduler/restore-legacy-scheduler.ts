@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import {
   recoverLegacySchedulerBaseline,
   restoreLegacySchedulerDatabase,
-} from '../infrastructure/scheduler/host-scheduler-database.js';
+} from '../../infrastructure/scheduler/host-scheduler-database.js';
 
 const [flag, evidencePath, confirmation, baselineFlag, baselinePath, ...extra] = process.argv.slice(2);
 if (

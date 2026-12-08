@@ -33,7 +33,7 @@
     "migrate:f231-profile": "node dist/scripts/migrate-f231-profile.js",
     "backfill:f276-history": "node dist/scripts/f276-approval-history/backfill-settled-index.js",
     "downgrade:runtime-interaction": "pnpm run build && node dist/scripts/prepare-runtime-interaction-downgrade.js",
-    "downgrade:scheduler": "node dist/scripts/restore-legacy-scheduler.js",
+    "downgrade:scheduler": "node dist/scripts/scheduler/restore-legacy-scheduler.js",
     "rebuild-index": "node dist/scripts/rebuild-index.js",
     "project:init": "node dist/scripts/project-init.js",
     "test:redis": "node ./scripts/with-test-home.mjs node ./scripts/run-isolated-redis-tests.mjs",
