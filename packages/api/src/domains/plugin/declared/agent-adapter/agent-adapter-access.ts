@@ -410,6 +410,14 @@ export function createAgentAdapterV2Access(
                     },
                   }),
                 }),
+              (action, params, signal, ports) =>
+                invoke(ref, action, params, {
+                  signal,
+                  lifetime,
+                  transportFor: () => ({
+                    transport: (method, input, actionSignal) => invokeModule(method, input, actionSignal, ports),
+                  }),
+                }),
             ) ?? {
               ...createAgentAdapterSessionProvider(
                 {

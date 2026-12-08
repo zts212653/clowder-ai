@@ -3,14 +3,10 @@ import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { getRegisteredAcpConfig } from '../dist/config/cat-config-loader.js';
-import { grantAgentAdapterNativeRuntime } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
-import {
-  grantAgentAdapterOpenCodeAcp,
-  grantOpenCodeNativeControl,
-} from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-acp-grant.js';
-import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { getRegisteredAcpConfig } from '../../dist/config/cat-config-loader.js';
+import { grantAgentAdapterNativeRuntime } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js';
+import { invalidateCliCommand, resolveCliCommand } from '../../dist/utils/cli-resolve.js';
+import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 
 async function setupOpenCodeAcpFixture(t, compaction) {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
@@ -80,6 +76,12 @@ async function setupOpenCodeAcpFixture(t, compaction) {
   assert.equal(await realpath(command), await realpath(shim));
 
   const catId = 'fixture-opencode-acp';
+  const prior = catRegistry.getAllConfigs();
+  catRegistry.register(catId, { id: catId, clientId: 'opencode', carrier: 'acp', mcpSupport: false });
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, config] of Object.entries(prior)) catRegistry.register(id, config);
+  });
   const owner = { userId: 'synthetic', threadId: 'fixture-thread' };
   const provider = registry.resolve(ref, { catId });
   assert.ok(provider);
@@ -154,30 +156,19 @@ test('the bundled OpenCode ACP reloads the same native session for changed froze
 
 for (const status of ['completed', 'failed']) {
   test(`the OpenCode ACP native compaction honors its scoped ${status} marker`, async (t) => {
-    const { projectRoot, catId, options, callsFile, nativeId } = await setupOpenCodeAcpFixture(t, status);
-    const prior = catRegistry.getAllConfigs();
-    catRegistry.register(catId, { id: catId, clientId: 'opencode', carrier: 'acp', mcpSupport: false });
-    t.after(() => {
-      catRegistry.reset();
-      for (const [id, config] of Object.entries(prior)) catRegistry.register(id, config);
-    });
-    const activation = new AbortController();
-    const pluginInstanceId = 'fixture-opencode-instance';
+    const { provider, projectRoot, options, callsFile, nativeId } = await setupOpenCodeAcpFixture(t, status);
     const durableSessionId = 'fixture-host-session';
-    const req = {
-      pluginInstanceId,
-      catId,
-      activationSignal: activation.signal,
-      hostSession: {
+    const opened = await provider.openSession(
+      {
         sessionId: durableSessionId,
         cwd: projectRoot,
-        instructions: '',
+        instructions: 'fixture identity',
         hostOptions: { ...options, frozenAcpMcpServers: [] },
       },
-    };
+      t.signal,
+    );
+    assert.deepEqual(opened.binding, { state: 'bound', nativeSessionId: nativeId });
     try {
-      const { acp } = grantAgentAdapterOpenCodeAcp({ ...req, action: 'openSession' });
-      assert.equal((await acp.open({ hostSessionId: durableSessionId }, t.signal)).ok, true);
       const scope = {
         userId: options.auditContext.userId,
         source: {
@@ -206,7 +197,7 @@ for (const status of ['completed', 'failed']) {
           observed.push(event);
         },
       };
-      const compact = grantOpenCodeNativeControl(catId, pluginInstanceId, activation.signal).requestNativeCompaction;
+      const compact = provider.nativeControl?.requestNativeCompaction;
       assert.equal(typeof compact, 'function');
       await assert.rejects(compact({ ...request, scope: { ...scope, userId: 'other' } }), /unavailable/);
       if (status === 'completed') {
@@ -225,8 +216,7 @@ for (const status of ['completed', 'failed']) {
         [[nativeId, '/compact']],
       );
     } finally {
-      await grantAgentAdapterOpenCodeAcp({ ...req, action: 'release' }).acp.release(durableSessionId);
-      activation.abort();
+      await provider.release(durableSessionId, 'fixture complete');
     }
   });
 }

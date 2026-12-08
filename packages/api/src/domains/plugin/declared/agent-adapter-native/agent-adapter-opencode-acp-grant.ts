@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
 import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
+import type { AgentAdapterControlObserver } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
@@ -13,6 +14,7 @@ import { prepareOpenCodeAcpSpawnConfig } from '../../../cats/services/agents/pro
 import { ExecutionAdmissionConflict } from '../../../cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { scopeOpenCodeHistory } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { AgentService, ProviderCompactionObservation } from '../../../cats/services/types.js';
+import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider, openCodeAdapterRef } from '../agent-adapter-official-clients.js';
 import {
@@ -41,6 +43,7 @@ interface OpenCodeAcpLaunch {
   fork?: (signal: AbortSignal) => Promise<string>;
   compact?: (
     signal: AbortSignal,
+    observe: AgentAdapterControlObserver,
     onObserved?: Parameters<Compact>[0]['onObserved'],
   ) => Promise<ProviderCompactionObservation>;
   compacting?: boolean;
@@ -174,7 +177,7 @@ function openCodeAcpState(activation: AbortSignal) {
               return client.forkNativeSession({ sessionId: id, cwd: launch.workspace, mcpServers: [] }, signal);
             }
           : undefined;
-        launch.compact = async (active, onObserved) => {
+        launch.compact = async (active, observe, onObserved) => {
           if (advertisedCompactId !== id || launch.turn || launch.compacting || !client.isSafeForSingleFlightReuse)
             throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
           active.throwIfAborted();
@@ -182,21 +185,20 @@ function openCodeAcpState(activation: AbortSignal) {
           launch.compacting = true;
           active.addEventListener('abort', cancel, { once: true });
           try {
-            let started: string | undefined;
             let observed: ProviderCompactionObservation | undefined;
-            for await (const { update } of promptStream(id, '/compact')) {
+            for await (const { sessionId, update } of promptStream(id, '/compact')) {
               active.throwIfAborted();
-              if (observed || update?.sessionUpdate !== 'session_info_update') continue;
+              if (observed || sessionId !== id || update?.sessionUpdate !== 'session_info_update') continue;
               const meta = update._meta as Record<string, unknown> | undefined;
               if (meta?.['opencode/child-session']) continue;
               const marker = meta?.['opencode/compaction'] as Record<string, unknown> | undefined;
               const messageId = marker?.messageId;
               if (marker?.reason !== 'manual' || typeof messageId !== 'string' || !/^[\w-]{1,128}$/.test(messageId))
                 continue;
-              if (marker.status === 'started') started = messageId;
-              if (messageId !== started) continue;
-              if (marker.status === 'failed') started = undefined;
-              if (marker.status !== 'completed') continue;
+              const status = marker.status;
+              if (status !== 'started' && status !== 'failed' && status !== 'completed') continue;
+              if ((await observe({ messageId, status })) !== true || status !== 'completed') continue;
+              active.throwIfAborted();
               const eventId = `opencode_acp:${id}:${messageId}`;
               observed = { eventId, runtimeSessionId: id, evidenceRef: `opencode/acp/${id}/${messageId}` };
               await onObserved?.(observed);
@@ -226,7 +228,12 @@ function openCodeAcpState(activation: AbortSignal) {
   return state;
 }
 
-export function grantOpenCodeNativeControl(catId: string, pluginInstanceId: string, activation: AbortSignal) {
+export function grantOpenCodeNativeControl(
+  catId: string,
+  pluginInstanceId: string,
+  activation: AbortSignal,
+  invokeWorker: Parameters<ResolveAgentAdapterV2Transport>[2],
+) {
   const lookup = (sessionId: string) =>
     activations.get(activation)?.launches.get(JSON.stringify([pluginInstanceId, catId, sessionId]));
   const readLaunch = (sessionId: string, boundary: NonNullable<SessionRecord['hostExecutionBoundary']>) => {
@@ -252,10 +259,12 @@ export function grantOpenCodeNativeControl(catId: string, pluginInstanceId: stri
     const boundary = scope?.source.hostExecutionBoundary;
     const cwd = scope?.source.workingDirectory;
     if (!scope || !boundary || !cwd) throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
-    const active = () => readLaunch(scope.source.durableSessionId, boundary);
-    const launch = active();
+    const current = () => readLaunch(scope.source.durableSessionId, boundary);
+    const launch = current();
+    const compact = launch?.compact;
     if (
-      !launch?.compact ||
+      !launch ||
+      !compact ||
       launch.id !== sessionId ||
       launch.owner !== scope.userId ||
       launch.thread !== scope.source.threadId ||
@@ -264,9 +273,30 @@ export function grantOpenCodeNativeControl(catId: string, pluginInstanceId: stri
     )
       throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
     const workspaces = await Promise.all([cwd, boundary.workspaceRoot].map((path) => realpath(path)));
-    if (active() !== launch || !workspaces.every((workspace) => pathsEqual(workspace, launch.workspace)))
+    if (current() !== launch || !workspaces.every((workspace) => pathsEqual(workspace, launch.workspace)))
       throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
-    return launch.compact(AbortSignal.any([activation, AbortSignal.timeout(timeoutMs)]), onObserved);
+
+    const control = new AbortController();
+    const active = AbortSignal.any([activation, AbortSignal.timeout(timeoutMs), control.signal]);
+    let dispatched: ReturnType<typeof compact> | undefined;
+    try {
+      await invokeWorker('compact', { sessionId }, active, {
+        executeControl(requested, observe) {
+          if (dispatched || !observe || current() !== launch)
+            throw new ExecutionAdmissionConflict('OpenCode ACP compaction is unavailable');
+          dispatched = compact(AbortSignal.any([active, requested]), observe, onObserved);
+          void dispatched.catch(() => {});
+          return dispatched;
+        },
+      });
+      if (!dispatched) throw new Error('OpenCode ACP compaction was not dispatched');
+      const result = await dispatched;
+      active.throwIfAborted();
+      return result;
+    } finally {
+      control.abort();
+      await dispatched?.catch(() => {});
+    }
   };
   return {
     requestNativeCompaction,

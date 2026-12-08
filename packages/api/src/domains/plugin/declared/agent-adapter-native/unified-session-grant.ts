@@ -17,6 +17,7 @@ import type { HostSessionImplementation } from '../../../cats/services/agents/se
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
+import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import { createDeclaredLocalSessionHistory } from '../agent-adapter/declared-local-session-history.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
@@ -213,6 +214,7 @@ export function createUnifiedSessionGrant({
       catId: string,
       lifetime: AbortSignal,
       invoke: AgentAdapterSessionInvocation,
+      invokeControl: Parameters<ResolveAgentAdapterV2Transport>[2],
     ): HostSessionImplementation {
       const provider = createAgentAdapterSessionProvider(invoke, lifetime, {
         ...options,
@@ -238,7 +240,7 @@ export function createUnifiedSessionGrant({
           ? client.command === 'kimi'
             ? grantKimiNativeControl(catId, lifetime)
             : client.command === 'opencode'
-              ? grantOpenCodeNativeControl(catId, instance.pluginInstanceId, lifetime)
+              ? grantOpenCodeNativeControl(catId, instance.pluginInstanceId, lifetime, invokeControl)
               : undefined
           : undefined;
       return {
