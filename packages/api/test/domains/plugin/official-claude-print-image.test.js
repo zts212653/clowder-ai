@@ -39,6 +39,7 @@ async function createClaudeImageFixture(t, hold = false) {
       'const value = (flag) => args[args.indexOf(flag) + 1];',
       "const dirs = args.flatMap((arg, index) => arg === '--add-dir' ? [args[index + 1]] : []);",
       "if (dirs.length !== 1 || args.includes('--images')) throw new Error('unexpected image flags');",
+      "if (args.includes('--effort')) throw new Error('native Claude effort must remain inherited');",
       "const identity = await realpath(value('--system-prompt-file'));",
       'const addDir = await realpath(dirs[0]);',
       `const imagePathFromScratch = relative(${JSON.stringify(scratch)}, addDir);`,

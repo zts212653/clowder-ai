@@ -3,14 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
-import { resolveClaudeEffortLevel } from '../dist/config/claude-cli-launch.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { resolveRuntimeMemberSessionRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
-test('saved native Claude carrier selects its registered contribution and leaves inherited effort unset', () => {
+test('each saved native Claude carrier selects its registered contribution', () => {
   assert.deepEqual(resolveRuntimeMemberSessionRef({ clientId: 'anthropic', carrier: 'sdk' }), {
     pluginId: 'official.agent-claude-code',
     contributionId: 'claude-sdk',
@@ -19,15 +18,6 @@ test('saved native Claude carrier selects its registered contribution and leaves
     pluginId: 'official.agent-claude-code',
     contributionId: 'claude-code',
   });
-  assert.equal(
-    resolveClaudeEffortLevel('native-claude', '', undefined, {
-      clientId: 'anthropic',
-      carrier: 'cli',
-      configurationSource: 'native_tool',
-      effort: '',
-    }),
-    '',
-  );
 });
 
 test('registered native Codex CLI keeps local provider and effort without admitting ambient API authentication', async (t) => {

@@ -582,7 +582,8 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       const slots = nativeInput?.accountSlots;
       const slotValues = Object.fromEntries(
         Object.entries(slots ?? {}).flatMap(([slot, name]) => {
-          const value = slot === 'apiKey' ? scope.accountSlots?.apiKey : scope.accountSlots?.endpoint;
+          const value =
+            slot === 'apiKey' ? scope.accountSlots?.apiKey : (scope.accountEnv?.[name] ?? scope.accountSlots?.endpoint);
           return value ? [[name, value]] : [];
         }),
       );

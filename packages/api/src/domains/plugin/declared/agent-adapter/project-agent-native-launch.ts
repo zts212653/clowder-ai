@@ -35,7 +35,18 @@ export function projectNativeLaunch(
           callbackEnv: options.callbackEnv,
         } as const)
       : undefined;
+  const unsupportedFeatures = Boolean(
+    (options.pluginNativeLaunch && !acceptsScopedMemberMcp) ||
+      (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || options.frozenCodexMcpInput)) ||
+      (options.boundedWatcher && mode !== 'watcher') ||
+      (options.panelWatcher && mode !== 'watcher_panel') ||
+      (live && Boolean(watcher || memoryCuration || mode || options.frozenCodexMcpInput)) ||
+      (!adapterChecksRequiredTools && options.requiredTools?.length) ||
+      (!ignoresNativeCliConfig && options.cliConfigArgs?.length) ||
+      options.contentBlocks?.some((block) => block.type !== 'text' && !(acceptsNativeImages && block.type === 'image')),
+  );
   if (
+    !unsupportedFeatures &&
     !watcher &&
     !live &&
     !memoryCuration &&
@@ -90,17 +101,6 @@ export function projectNativeLaunch(
     ...(options.assertSessionBindingCurrent
       ? { assertSessionBindingCurrent: options.assertSessionBindingCurrent }
       : {}),
-    unsupportedFeatures: Boolean(
-      (options.pluginNativeLaunch && !acceptsScopedMemberMcp) ||
-        (memoryCuration && (mode !== 'read_only' || options.runtimeInteractionPort || options.frozenCodexMcpInput)) ||
-        (options.boundedWatcher && mode !== 'watcher') ||
-        (options.panelWatcher && mode !== 'watcher_panel') ||
-        (live && Boolean(watcher || memoryCuration || mode || options.frozenCodexMcpInput)) ||
-        (!adapterChecksRequiredTools && options.requiredTools?.length) ||
-        (!ignoresNativeCliConfig && options.cliConfigArgs?.length) ||
-        options.contentBlocks?.some(
-          (block) => block.type !== 'text' && !(acceptsNativeImages && block.type === 'image'),
-        ),
-    ),
+    unsupportedFeatures,
   };
 }

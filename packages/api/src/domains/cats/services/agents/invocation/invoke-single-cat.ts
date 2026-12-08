@@ -3688,8 +3688,17 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     // Note: google protocol branch no longer needs explicit credential injection
     // — fully handled by resolveEnvMap above.
 
-    // Account overrides were filtered once by the admission owner, separately from callback authority.
-    const accountEnv = frozenExecutionBinding.accountEnv;
+    // Preserve the selected account's resolved gateway and bearer in the declared process slots.
+    const anthropicEndpoint = callbackEnv.CAT_CAFE_ANTHROPIC_BASE_URL ?? callbackEnv.ANTHROPIC_BASE_URL;
+    const anthropicBearer = callbackEnv.ANTHROPIC_AUTH_TOKEN;
+    const accountEnv =
+      provider === 'anthropic' && resolvedAccount?.authType === 'api_key'
+        ? {
+            ...(anthropicEndpoint && { ANTHROPIC_BASE_URL: anthropicEndpoint }),
+            ...(anthropicBearer && { ANTHROPIC_AUTH_TOKEN: anthropicBearer }),
+            ...frozenExecutionBinding.accountEnv,
+          }
+        : frozenExecutionBinding.accountEnv;
 
     const trimmedDefaultModel = typeof defaultModel === 'string' ? defaultModel.trim() : undefined;
     const modelProviderName = catConfig?.provider?.trim() || undefined;

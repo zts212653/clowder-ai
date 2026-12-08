@@ -1085,6 +1085,7 @@ test(
       join(root, 'helper.mjs'),
       [
         'import { createInterface } from "node:readline";',
+        'if (process.env.FIXTURE_KEY !== "canonical-key" || process.env.FIXTURE_ENDPOINT !== "http://127.0.0.1:9007/fixture" || process.env.FIXTURE_BEARER !== "selected-bearer") throw new Error("wrong account slots");',
         'for await (const line of createInterface(process.stdin)) console.log(line);',
       ].join('\n'),
     );
@@ -1094,9 +1095,13 @@ test(
       executable: {
         source: 'packageNode',
         command: 'helper.mjs',
-        nativeInput: { command: basename(process.execPath) },
+        nativeInput: {
+          command: basename(process.execPath),
+          accountSlots: { apiKey: 'FIXTURE_KEY', endpoint: 'FIXTURE_ENDPOINT' },
+        },
       },
       args: [],
+      credentialEnv: ['FIXTURE_KEY', 'FIXTURE_ENDPOINT', 'FIXTURE_BEARER'],
       frozenStdin: { input: 'prompt', jsonLine: '{"prompt":{{input}}}', controlMethods: ['readConfiguration'] },
     });
     const open = createAgentLaunchProcess({
@@ -1106,6 +1111,12 @@ test(
       workspace: root,
       sessionId: 'session',
       prompt: 'admitted',
+      accountSlots: { apiKey: 'canonical-key', endpoint: 'https://canonical.invalid' },
+      accountEnv: {
+        FIXTURE_KEY: 'unselected-key',
+        FIXTURE_ENDPOINT: 'http://127.0.0.1:9007/fixture',
+        FIXTURE_BEARER: 'selected-bearer',
+      },
       activation: t.signal,
       assertCurrent: async () => {},
       prepareHelperInput: async () => ({ metadata: {} }),
@@ -1198,11 +1209,13 @@ test('a signed history plan projects only one physical database into its private
   const nativeRoot = join(fixture, 'native');
   const packageRoot = join(fixture, 'package');
   const workspace = join(fixture, 'workspace');
-  await Promise.all([nativeRoot, packageRoot, workspace].map((path) => mkdir(path)));
+  const userHome = join(fixture, 'home');
+  await Promise.all([nativeRoot, packageRoot, workspace, userHome].map((path) => mkdir(path)));
   const database = join(nativeRoot, 'member.db');
   const outside = join(fixture, 'outside.db');
   await Promise.all([writeFile(database, 'native history fixture'), writeFile(outside, 'outside fixture')]);
-  const names = ['FIXTURE_HOME', 'FIXTURE_DB'];
+  const homeName = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+  const names = ['FIXTURE_HOME', 'FIXTURE_DB', homeName];
   const saved = names.map((name) => [name, process.env[name]] as const);
   t.after(() => {
     for (const [name, value] of saved) {
@@ -1210,6 +1223,7 @@ test('a signed history plan projects only one physical database into its private
       else process.env[name] = value;
     }
   });
+  process.env[homeName] = userHome;
   process.env.FIXTURE_HOME = nativeRoot;
   process.env.FIXTURE_DB = 'member.db';
   await writeFile(
