@@ -120,6 +120,7 @@ export function createAgentLaunchTransport({
 }) {
   const processes = new Map<string, Set<AgentAdapterProcess>>();
   const profiles = new Map<string, Promise<string>>();
+  const isolatedProfiles = new Set<string>();
   const hasProfile = managedProfile || fileResources?.some(({ root }) => root === 'profile');
   const useFrozenAccount = plans.some(
     ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.useFrozenAccountProfile,
@@ -129,8 +130,9 @@ export function createAgentLaunchTransport({
     await Promise.all([...(processes.get(sessionId) ?? [])].map((child) => child.terminate()));
     const profile = release ? profiles.get(sessionId) : undefined;
     if (profile) {
-      if (!managedProfile) await releaseAgentLaunchHome(await profile);
+      if (!managedProfile || isolatedProfiles.has(sessionId)) await releaseAgentLaunchHome(await profile);
       profiles.delete(sessionId);
+      isolatedProfiles.delete(sessionId);
     }
   }
 
@@ -209,15 +211,20 @@ export function createAgentLaunchTransport({
       throw new HostProviderLaunchRejected('Agent launch workspace is outside its admitted scope');
     const scopedMemberLaunch = scopedMember ? context.scopedMemberLaunch : undefined;
     const scopedExecutable = scopedPlans[0]?.executable;
-    const scopedOAuth =
-      scopedMember &&
-      scopedExecutable?.source === 'packageNode' &&
-      scopedExecutable.nativeInput?.scopedMemberMcp === 'oauth';
+    const launchInput = scopedExecutable?.source === 'packageNode' ? scopedExecutable.nativeInput : undefined;
+    const isolatedProfile = launchInput?.isolatedProfile === true;
+    const scopedAuth = context.executionAccount?.authType;
+    const scopedOAuth = scopedMember && scopedAuth === 'oauth';
+    const scopedAccountAllowed =
+      launchInput?.scopedMemberMcp === 'selected-account'
+        ? scopedAuth === 'oauth' || scopedAuth === 'api_key'
+        : scopedAuth === (launchInput?.scopedMemberMcp === 'oauth' ? 'oauth' : 'api_key');
     if (
       scopedMember &&
       (!scopedMemberLaunch ||
         !pathsEqual(scopedMemberLaunch.sandbox.workspaceRoot, workspace) ||
-        context.executionAccount?.authType !== (scopedOAuth ? 'oauth' : 'api_key') ||
+        !scopedAccountAllowed ||
+        (isolatedProfile && !isPrivateDirectorySecure([workspace])) ||
         context.nativePreferences?.requiredTools?.length ||
         (context.action === 'openSession' && context.requestedNativeSessionId) ||
         (context.action === 'startTurn' && context.nativeSessionId))
@@ -360,7 +367,10 @@ export function createAgentLaunchTransport({
     ) {
       const layout = managedProfile?.legacy;
       const accountLayout = managedProfile?.legacyAccount?.[accountMode];
-      if (useFrozenAccount) {
+      if (isolatedProfile) {
+        profile = createAgentLaunchHome();
+        isolatedProfiles.add(sessionId);
+      } else if (useFrozenAccount) {
         if (!context.nativeAccountHome) throw new HostProviderLaunchRejected('Agent account profile is unavailable');
         profile = openAgentAccountProfile(context.nativeAccountHome);
       } else if (configuredProfile && roleId) {
@@ -466,7 +476,10 @@ export function createAgentLaunchTransport({
         throw new HostProviderLaunchRejected('Agent launch legacy profile role is unavailable');
       }
       profiles.set(sessionId, profile);
-      void profile.catch(() => profiles.delete(sessionId));
+      void profile.catch(() => {
+        profiles.delete(sessionId);
+        isolatedProfiles.delete(sessionId);
+      });
     }
     const sessionHome = await profile;
     const filePorts =
@@ -509,7 +522,9 @@ export function createAgentLaunchTransport({
           return {
             cwd: workspace,
             profileHome: sessionHome,
-            ...(scopedMember ? { scopedMember: true as const } : {}),
+            ...(scopedMemberLaunch
+              ? { scopedMember: true as const, scopedMcpServer: scopedMemberLaunch.server.name }
+              : {}),
             ...(assetPaths ? { nativeAssets: assetPaths } : {}),
             ...(workspaceRead ? { workspaceRead: true as const } : {}),
             ...(scopedPlans.some(
@@ -754,6 +769,12 @@ export function createAgentLaunchTransport({
               )
                 throw new HostProviderLaunchRejected('Agent history directory is unsafe');
             }
+            const scopedServer = scopedMemberLaunch?.server;
+            const scopedServerEnv = scopedServer
+              ? pluginMcpEnvironment({ source: 'plugin', env: { ...scopedServer.env } }, fileBackedCallback ?? {})
+              : undefined;
+            if (scopedServer && (!fileBackedCallback || !scopedServerEnv?.CLOWDER_PLUGIN_ACTION_TOKEN))
+              throw new HostProviderLaunchRejected('Agent scoped transport credential is unavailable');
             const hostHome = homedir();
             const hostRuntimeRoot = findMonorepoRoot();
             const mountRules = skillMount
@@ -961,7 +982,17 @@ export function createAgentLaunchTransport({
               hostHome,
               hostRuntimeRoot,
               ...((managedProfile?.legacyAccount || useFrozenAccount) && { accountMode }),
-              accountDatabasePath: accountLaunch?.databasePath,
+              accountDatabasePath: isolatedProfile ? undefined : accountLaunch?.databasePath,
+              ...(isolatedProfile &&
+                launchInput?.accountCredentialFile &&
+                accountMode === 'oauth' && {
+                  accountCredentialFile: (
+                    await readAgentAssetPaths(
+                      [{ id: 'credential', path: launchInput.accountCredentialFile }],
+                      context.nativeAccountHome?.path,
+                    )
+                  ).credential,
+                }),
               ...(existingProfileScope && { existingProfile: existingProfileScope }),
               ...(accountModels &&
                 savedAccount &&
@@ -975,16 +1006,13 @@ export function createAgentLaunchTransport({
               nativeConfigurationHome,
               accountHome,
               workspaceMcpStaged,
-              ...(scopedMemberLaunch && {
+              ...(scopedServer && {
                 scopedMemberMcp: {
-                  name: scopedMemberLaunch.server.name,
-                  command: scopedMemberLaunch.server.command,
-                  args: scopedMemberLaunch.server.args,
-                  cwd: scopedMemberLaunch.server.workingDirectory,
-                  env: pluginMcpEnvironment(
-                    { source: 'plugin', env: { ...scopedMemberLaunch.server.env } },
-                    fileBackedCallback ?? {},
-                  ),
+                  name: scopedServer.name,
+                  command: scopedServer.command,
+                  args: scopedServer.args,
+                  cwd: scopedServer.workingDirectory,
+                  env: scopedServerEnv,
                 },
               }),
               ...(legacyStorage && {
@@ -1090,8 +1118,11 @@ export function createAgentLaunchTransport({
               if (hook && recordCompactionCarrier) await recordCompactionCarrier(hook.identity);
               return {
                 metadata: { ...metadata, ...(approval && { approvalBridgeFile: approval.bridgeFile }) },
-                ...(servers && {
-                  credentials: Object.values(servers).flatMap(({ env, headers }) => [
+                ...((servers || scopedServerEnv) && {
+                  credentials: [
+                    ...Object.values(servers ?? {}),
+                    ...(scopedServerEnv ? [{ env: scopedServerEnv, headers: undefined }] : []),
+                  ].flatMap(({ env, headers }) => [
                     ...(headers && typeof headers === 'object'
                       ? Object.values(headers).flatMap((value) =>
                           typeof value === 'string' && value

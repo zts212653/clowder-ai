@@ -3,7 +3,6 @@ import type { RedisClient } from '@cat-cafe/shared/utils';
 import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { getCatModel } from '../../../config/cat-models.js';
 import type { InvocationDeps } from '../../cats/services/agents/invocation/invoke-single-cat.js';
-import { CODEX_SIGNATURE_BOUNDARY_INSTRUCTION } from '../../cats/services/agents/providers/codex-plugin-native-launch.js';
 import { compileL0ViaSubprocess } from '../../cats/services/agents/providers/l0-compiler.js';
 import type { AgentRegistry } from '../../cats/services/agents/registry/AgentRegistry.js';
 import type { SessionImplementationRegistry } from '../../cats/services/agents/session-contract/implementation-registry.js';
@@ -129,7 +128,11 @@ export function createRootMemberSessions(deps: {
             frozenInput: options.frozenL0Input,
             requireFrozenInput: true,
           });
-          return identity + (identity.endsWith('\n') ? '\n' : '\n\n') + CODEX_SIGNATURE_BOUNDARY_INSTRUCTION;
+          return (
+            identity +
+            (identity.endsWith('\n') ? '\n' : '\n\n') +
+            'Codex output boundary: do not append the cat signature to commentary/progress messages; append it exactly once, only at the end of the final response.'
+          );
         },
       });
     },

@@ -758,7 +758,6 @@ export function createAgentAdapterV2Access(
               get contextCapability() {
                 return lifetime.aborted ? undefined : legacyProvider?.contextCapability;
               },
-              ...(managed?.frozenAccount && legacyProvider ? { scopedMemberProvider: legacyProvider } : {}),
               ...(leasedTurn || declaredTurn
                 ? { sessionLifetime: 'turn' as const }
                 : sessionLifetime

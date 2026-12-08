@@ -158,7 +158,9 @@ export const agentAdapterLaunchPlanSchema = z
               })
               .optional(),
             acpMcpConfiguration: z.literal(true).optional(),
-            scopedMemberMcp: z.union([z.literal(true), z.literal('oauth')]).optional(),
+            scopedMemberMcp: z.union([z.literal(true), z.literal('oauth'), z.literal('selected-account')]).optional(),
+            isolatedProfile: z.literal(true).optional(),
+            accountCredentialFile: packagePath.optional(),
             legacyStorageRoots: z
               .array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/))
               .min(1)

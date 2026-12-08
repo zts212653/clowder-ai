@@ -9,6 +9,7 @@ import {
 import { inspectCodexLogin, readCodexAccountIdentity, sameCodexIdentity } from './codex-account-identity.js';
 import type { CodexAccountLaunchDescriptor } from './codex-account-launch.js';
 import {
+  CODEX_API_DEFAULT_BASE_URL,
   codexApiSharesConversationState,
   codexCanonicalPath,
   resolveCodexAccountLaunch,
@@ -273,6 +274,7 @@ export function captureCodexCliAccount({
   cwd,
   projectRoot,
   model,
+  isolatedProfile = false,
 }: {
   descriptor?: CodexAccountLaunchDescriptor;
   account: RuntimeProviderProfile | null;
@@ -280,13 +282,15 @@ export function captureCodexCliAccount({
   cwd: string;
   projectRoot: string;
   model?: string;
+  isolatedProfile?: boolean;
 }) {
   const api = descriptor?.authMode === 'api_key';
-  const endpoint = api && account?.baseUrl && URL.canParse(account.baseUrl) ? new URL(account.baseUrl) : undefined;
-  if (api && !account?.baseUrl) return;
+  const baseUrl = account?.baseUrl || (isolatedProfile ? CODEX_API_DEFAULT_BASE_URL : undefined);
+  const endpoint = api && baseUrl && URL.canParse(baseUrl) ? new URL(baseUrl) : undefined;
+  if (api && !baseUrl) return;
   const path =
-    api && account?.baseUrl
-      ? resolveCodexApiExecutionHome(descriptor, account.baseUrl, cwd, {})
+    api && baseUrl && !isolatedProfile
+      ? resolveCodexApiExecutionHome(descriptor, baseUrl, cwd, {})
       : (descriptor?.credentialHome ?? codexCanonicalPath(process.env.CODEX_HOME || join(homedir(), '.codex'), cwd));
   const proxy = api ? codexAccountProxyEnvironment(account?.envVars, endpoint?.protocol === 'http:') : undefined;
   return {
@@ -330,7 +334,7 @@ export function captureCodexCliAccount({
           endpoint.password ||
           endpoint.search ||
           endpoint.hash ||
-          codexApiSharesConversationState(launch.authMode, current.baseUrl)
+          (!isolatedProfile && codexApiSharesConversationState(launch.authMode, current.baseUrl))
         )
           throw new Error('Codex gateway account is unavailable');
       }
@@ -339,7 +343,7 @@ export function captureCodexCliAccount({
       if (!descriptor) return { env: {} };
       const env = finalizeCodexAccountEnvironment(descriptor, {
         env: { HOME: homedir(), ...accountEnv, ...proxy },
-        selectedApiEnv: accountEnv,
+        selectedApiEnv: api && isolatedProfile ? { ...accountEnv, OPENAI_BASE_URL: baseUrl ?? null } : accountEnv,
         args: descriptor.authMode === 'oauth' ? ['--config', 'model_provider="openai"'] : [],
         cwd,
         ...(api && { executionHome: path }),

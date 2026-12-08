@@ -5,7 +5,6 @@ import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { isCliPlainTextResult, spawnCli } from '../../../../utils/cli-spawn.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog, officialNativeClients } from '../agent-adapter-official-clients.js';
-import { grantAgentAdapterCodexExec } from './codex/agent-adapter-codex-native-grant.js';
 import { grantCodexLocalSessions } from './codex/agent-adapter-codex-v2-import.js';
 import { matchesOfficialNativeSession } from './verified-native-session-behavior.js';
 
@@ -33,9 +32,6 @@ export const grantAgentAdapterNativeRuntime: AgentAdapterRuntimeGrant = (request
       plan && request.packageRoot ? { plan, packageRoot: request.packageRoot } : undefined,
     );
   }
-
-  if (grant.command === 'codex' && ['openSession', 'startTurn', 'release'].includes(request.action))
-    return grantAgentAdapterCodexExec(request);
 
   if (request.action !== 'detect') return;
 

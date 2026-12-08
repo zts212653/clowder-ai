@@ -27,7 +27,6 @@ const existingNativeLaunchModules = new Set([
   'codex/agent-adapter-codex-app-server-observation.ts',
   'codex/agent-adapter-codex-app-server-transport.ts',
   'codex/agent-adapter-codex-cli-context.ts',
-  'codex/agent-adapter-codex-native-grant.ts',
   'codex/agent-adapter-codex-v2-f322.ts',
   'codex/agent-adapter-codex-v2-import.ts',
   'codex/agent-adapter-codex-v2-live-launch.ts',

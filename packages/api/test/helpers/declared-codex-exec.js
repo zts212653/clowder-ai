@@ -94,8 +94,13 @@ export async function declaredCodexExecFixture(t, { worker = false } = {}) {
       if (action === 'openSession') return ports.prepare({ hostSessionId: input.sessionId }, signal);
       if (action !== 'startTurn') return;
       const frames = [];
-      const readOnly = (await ports.prepare({ hostSessionId: input.sessionId }, signal)).readOnly;
-      for await (const frame of runDeclaredExec(input, ports, signal, readOnly)) {
+      const prepared = await ports.prepare({ hostSessionId: input.sessionId }, signal);
+      const plan = prepared.scopedMcpServer
+        ? 'codex-exec-scoped'
+        : prepared.readOnly
+          ? 'codex-exec-readonly'
+          : 'codex-exec';
+      for await (const frame of runDeclaredExec(input, ports, signal, plan)) {
         if (frame.kind === 'record' && frame.value?.type === 'thread.started')
           await nativeBinding?.(frame.value.thread_id);
         frames.push(frame);
@@ -113,5 +118,6 @@ export async function declaredCodexExecFixture(t, { worker = false } = {}) {
       ...context,
       action: 'startTurn',
     });
-  return { open, turn };
+  const release = (session) => transport('release', { sessionId: session.sessionId, reason: 'complete' }, t.signal);
+  return { open, turn, release };
 }

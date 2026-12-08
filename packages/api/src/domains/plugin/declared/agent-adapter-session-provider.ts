@@ -5,6 +5,7 @@ import {
   type NativeSessionBinding,
   type RichMediaGalleryBlock,
   resolveCliEffortOverride,
+  resolveCodexSpeed,
 } from '@cat-cafe/shared';
 import {
   type AgentAdapterNativeRuntime,
@@ -187,6 +188,7 @@ export type AgentAdapterV2HostContext = Pick<
     nativeReasoningEffort?: string;
     nativePolicy?: HostOptions['codexLaunchPolicy'];
     accountWorkspaceId?: string;
+    serviceTier?: HostOptions['requestedServiceTier'];
     cliConfigArgs?: readonly string[];
   };
   nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
@@ -1021,6 +1023,14 @@ export function createAgentAdapterSessionProvider(
                     ).effective
                   : undefined,
                 nativePolicy: hostOptions?.codexLaunchPolicy,
+                serviceTier: nativePreferences
+                  ? (resolveCodexSpeed({
+                      clientId: nativePreferences.clientId,
+                      authType: hostOptions?.executionAccount?.authType,
+                      model: liveModel ? preferences?.model : binding.scope.model,
+                      memberDefault: hostOptions?.requestedServiceTier,
+                    }).requested ?? undefined)
+                  : undefined,
                 accountWorkspaceId: hostOptions?.codexAccountLaunch?.identity?.workspaceId,
               },
               nativeAcpRegistration: nativeAcpFacts(hostOptions),

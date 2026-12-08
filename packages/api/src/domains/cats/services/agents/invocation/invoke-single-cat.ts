@@ -4349,6 +4349,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
             cwd: nativeAccountCwd,
             projectRoot,
             model: frozenExecutionBinding.executionPreferences?.model,
+            isolatedProfile: isScopedMember,
           })
         : undefined;
     const executionAccount = frozenExecutionBinding.executionAccount;

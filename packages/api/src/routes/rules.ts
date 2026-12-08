@@ -120,7 +120,7 @@ export async function readL0Prompts(root: string, opts: ReadL0PromptsOptions = {
     CONSUMPTION.actualPrompt('Template is compiled per cat and injected into the native system role.', [
       'compile-system-prompt-l0.mjs',
       'agent-adapter-session-provider.ts',
-      'grantAgentAdapterCodexExec',
+      'recordPreparedWorkerTurn',
     ]),
   );
   let compiledByCat: L0CompiledForCat[] = [];
@@ -130,7 +130,7 @@ export async function readL0Prompts(root: string, opts: ReadL0PromptsOptions = {
     const compiledConsumption = CONSUMPTION.actualPrompt('Per-cat compiled L0 actually passed to the model.', [
       'compile-system-prompt-l0.mjs',
       'agent-adapter-session-provider.ts',
-      'grantAgentAdapterCodexExec',
+      'recordPreparedWorkerTurn',
     ]);
     compiledByCat = await Promise.all(
       (opts.availableCats ?? []).map(async ({ catId, displayName }) => {

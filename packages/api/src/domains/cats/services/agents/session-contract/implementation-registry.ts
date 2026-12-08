@@ -7,7 +7,6 @@ import type { AgentSessionProvider } from './types.js';
 export interface HostSessionImplementation extends AgentSessionProvider {
   /** The verified adapter's isolated session carrier for an issued member capability. */
   readonly scopedAcpProvider?: AgentSessionProvider;
-  readonly scopedMemberProvider?: AgentSessionProvider;
   readonly contextIdentity?: { readonly provider: ClientId; readonly carrier: string };
   readonly contextCapability?: AgentService['contextCapability'];
   readonly injectsL0Natively?: AgentService['injectsL0Natively'];
