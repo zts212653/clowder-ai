@@ -30,7 +30,6 @@ import { ensureKimiSecretHooks } from '../kimi-secret-hooks.js';
 import { prepareOpenCodeAcpSpawnConfig } from '../opencode-acp-spawn-config.js';
 import { AcpAgentService, type AcpAgentServiceConfig } from './AcpAgentService.js';
 import { AcpClient, type AcpClientConfig } from './AcpClient.js';
-import { AcpHttpStreamClient } from './AcpHttpStreamClient.js';
 import { AcpProcessPool, DEFAULT_ACP_IDLE_TTL_MS } from './AcpProcessPool.js';
 // resolveAcpMcpServers + resolveDisabledServerIds moved to AcpAgentService.invoke()
 // for invoke-time resolution (#712 P1-1).
@@ -143,7 +142,6 @@ async function prepareAcpSpawnContext(
       if (
         config.clientId !== 'google' ||
         Object.keys(config.env ?? {}).length > 0 ||
-        input.acpConfig.transport === 'httpstream' ||
         (accountContext.account &&
           (accountContext.account.authType !== 'oauth' || Object.keys(accountContext.account.envVars ?? {}).length))
       ) {
@@ -286,9 +284,7 @@ async function ensureAcpPool(
       preparedEnv,
       preparedSpawn,
       ...(process.platform === 'win32' ? { verifyBootstrapCwd: bootstrap.verifyCwd } : {}),
-      ...(process.platform === 'win32' && acpConfig.transport !== 'httpstream'
-        ? { prepareProviderHost: prepareWindowsProviderHost }
-        : {}),
+      ...(process.platform === 'win32' ? { prepareProviderHost: prepareWindowsProviderHost } : {}),
       ...(spawn.env ? { env: spawn.env } : {}),
       // Flagged native effects must never be auto-approved.
       defaultPermissionDecision: acpConfig.permissionPolicy === 'deny' ? ('reject' as const) : ('allow' as const),
@@ -301,7 +297,7 @@ async function ensureAcpPool(
           }
         : {}),
     };
-    return acpConfig.transport === 'httpstream' ? new AcpHttpStreamClient(clientCfg) : new AcpClient(clientCfg);
+    return new AcpClient(clientCfg);
   };
 
   const activePool = poolRegistry.get(profileId);
@@ -339,12 +335,12 @@ export async function createAcpServiceForConfig(
   const retired = retiredAgentExecutionFailure({ clientId, carrier: 'acp' }, acpConfig);
   if (retired) return skipAcpProfile(input, retired.code, { catId, profileId }, retired.message);
 
-  if (acpConfig.transport === 'httpstream' && acpConfig.experimental !== true) {
+  if (acpConfig.transport === 'httpstream') {
     return skipAcpProfile(
       input,
-      'httpstream-missing-experimental-opt-in',
+      'ACP_TRANSPORT_RETIRED',
       { catId, profileId },
-      'ACP registry sync skipped member because httpstream transport requires experimental opt-in',
+      'ACP httpstream has been retired. Configure an ACP stdio transport to run this member.',
     );
   }
 
@@ -392,7 +388,7 @@ export async function createAcpServiceForConfig(
   const spawn = await saveSpan('acp.prepare', () => prepareAcpSpawnContext(effectiveInput, bootstrap, accountContext));
   if (!spawn) return null;
   const nativeKimi =
-    config.clientId === 'kimi' && accountContext.account?.id && acpConfig.transport !== 'httpstream'
+    config.clientId === 'kimi' && accountContext.account?.id
       ? inspectKimiNativeLaunch({
           command: bootstrap.command,
           args: bootstrap.args,

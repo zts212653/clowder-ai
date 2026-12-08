@@ -4,20 +4,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readMemberRequestRevision } from './helpers/member-request-revision.js';
+import { readMemberRequestRevision } from '../helpers/member-request-revision.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 import { catRegistry, createCatId } from '@cat-cafe/shared';
-import './helpers/setup-cat-registry.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-import { selectFakeCodexHome } from './helpers/fake-codex-home.js';
+import '../helpers/setup-cat-registry.js';
+import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
+import { selectFakeCodexHome } from '../helpers/fake-codex-home.js';
 
-const { parseA2AMentions } = await import('../dist/domains/cats/services/agents/routing/a2a-mentions.js');
+const { parseA2AMentions } = await import('../../dist/domains/cats/services/agents/routing/a2a-mentions.js');
 const { _clearRuntimeOverrides, getRuntimeOverride, setRuntimeOverride } = await import(
-  '../dist/config/session-strategy-overrides.js'
+  '../../dist/config/session-strategy-overrides.js'
 );
-const { loadCatConfig, toAllCatConfigs } = await import('../dist/config/cat-config-loader.js');
+const { loadCatConfig, toAllCatConfigs } = await import('../../dist/config/cat-config-loader.js');
 
 const tempDirs = [];
 let savedTemplatePath;
@@ -127,7 +127,7 @@ function createProjectRootFromRepoTemplate() {
   tempDirs.push(projectRoot);
   process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = projectRoot;
   const templateDest = join(projectRoot, 'cat-template.json');
-  const repoTemplate = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'cat-template.json'), 'utf-8'));
+  const repoTemplate = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', 'cat-template.json'), 'utf-8'));
   writeFileSync(templateDest, JSON.stringify(repoTemplate, null, 2));
   seedCatalogFromTemplate(projectRoot, templateDest);
   selectFakeCodexHome(projectRoot);
@@ -196,7 +196,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
       '# Fixture\n```yaml\n# structured-profile: cat:opus\nentityId: "cat:opus"\nl0RosterSummary: "profile contribution"\nl0RoutingNote: "profile limitation"\n```\n',
     );
     const app = (await import('fastify')).default();
-    await app.register((await import('../dist/routes/cats.js')).catsRoutes);
+    await app.register((await import('../../dist/routes/cats.js')).catsRoutes);
     const headers = { 'x-cat-cafe-user': 'default-user' };
     try {
       const listed = await app.inject({ method: 'GET', url: '/api/cats', headers });
@@ -229,7 +229,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
     const app = (await import('fastify')).default();
-    await app.register((await import('../dist/routes/cats.js')).catsRoutes);
+    await app.register((await import('../../dist/routes/cats.js')).catsRoutes);
     const headers = { 'x-cat-cafe-user': 'default-user' };
     try {
       const created = await app.inject({
@@ -289,7 +289,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
     const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'default-user' };
@@ -395,7 +395,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -589,7 +589,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     removeAgyOpusFromRuntimeCatalog(projectRoot);
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     try {
@@ -632,7 +632,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -893,7 +893,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -960,7 +960,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env[envKey] = 'gpt-5.3';
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -1023,7 +1023,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes, {
       resolveContextCapacitySnapshot: (catId) =>
@@ -1110,7 +1110,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1152,7 +1152,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     assert.equal(cleared.cli?.contextWindow, undefined, 'cli.contextWindow stays gone');
 
     // Verify resolver now sees this as Auto (no cap)
-    const { getMemberWindowSetting } = await import('../dist/config/context-capacity.js');
+    const { getMemberWindowSetting } = await import('../../dist/config/context-capacity.js');
     assert.equal(getMemberWindowSetting('legacy-clear-cat'), undefined, 'resolver sees Auto (no manual setting)');
   });
 
@@ -1187,7 +1187,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1216,7 +1216,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1296,7 +1296,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1331,7 +1331,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1399,7 +1399,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1539,7 +1539,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { writeCatalogAccount } = await import('../dist/config/catalog-accounts.js');
+    const { writeCatalogAccount } = await import('../../dist/config/catalog-accounts.js');
     writeCatalogAccount(projectRoot, 'codex-api-key', {
       authType: 'api_key',
       baseUrl: 'https://api.openai.example',
@@ -1548,7 +1548,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -1691,7 +1691,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const savedCarrier = process.env.CAT_CAFE_CODEX_CARRIER;
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1827,7 +1827,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1892,7 +1892,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -1941,7 +1941,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(staleRoot, 'missing-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     try {
@@ -1982,7 +1982,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2025,7 +2025,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2076,7 +2076,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
   it('POST /api/cats defaults mcpSupport=true for Codex/Gemini/ACP clients when omitted', async () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Default ACP',
       authType: 'api_key',
@@ -2086,7 +2086,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2138,7 +2138,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
     const { readCapabilitiesConfig, writeCapabilitiesConfig } = await import(
-      '../dist/config/capabilities/capability-orchestrator.js'
+      '../../dist/config/capabilities/capability-orchestrator.js'
     );
     await writeCapabilitiesConfig(projectRoot, {
       version: 2,
@@ -2165,7 +2165,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2204,7 +2204,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2255,7 +2255,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const crossProtocolProfile = await createProviderProfile(projectRoot, {
       displayName: 'OpenAI Key Profile',
       authType: 'api_key',
@@ -2266,7 +2266,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2300,7 +2300,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const openaiAccount = await createProviderProfile(projectRoot, {
       displayName: 'MiniMax OpenAI',
       authType: 'api_key',
@@ -2311,7 +2311,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2346,7 +2346,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     await createProviderProfile(projectRoot, {
       displayName: 'Anthropic Key',
       clientId: 'anthropic',
@@ -2358,7 +2358,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2393,7 +2393,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     await createProviderProfile(projectRoot, {
       displayName: 'Anthropic Key',
       authType: 'api_key',
@@ -2404,7 +2404,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2438,7 +2438,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = projectRoot;
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const openaiProfile = await createProviderProfile(projectRoot, {
       displayName: 'OpenAI Key Profile',
       authType: 'api_key',
@@ -2449,7 +2449,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2584,7 +2584,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
 
     // Case 5: namespaced model from account's model list WITHOUT provider → 400
     // "z-ai/glm-4.7" exists in account models → it's a model namespace, not provider/model
-    const { createProviderProfile: createProfile2 } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile: createProfile2 } = await import('../helpers/create-test-account.js');
     const orProfile = await createProfile2(projectRoot, {
       displayName: 'OpenRouter Key',
       authType: 'api_key',
@@ -2614,7 +2614,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
 
     // Case 6: canonical provider/model that ALSO appears in account models → 201
     // minimax account stores both bare "MiniMax-M2.7" and canonical "minimax/MiniMax-M2.7"
-    const { createProviderProfile: createProfile3 } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile: createProfile3 } = await import('../helpers/create-test-account.js');
     const mmProfile = await createProfile3(projectRoot, {
       displayName: 'MiniMax Key',
       authType: 'api_key',
@@ -2649,7 +2649,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     // Case 7: canonical-only model list (no bare alias) WITHOUT provider → 201
     // Account stores only "openai/gpt-5.4" (no bare "gpt-5.4") — still canonical, not namespaced.
     // Distinguished from Case 5 by absence of sibling models sharing the same prefix.
-    const { createProviderProfile: createProfile4 } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile: createProfile4 } = await import('../helpers/create-test-account.js');
     const canonicalOnlyProfile = await createProfile4(projectRoot, {
       displayName: 'Canonical-Only Key',
       authType: 'api_key',
@@ -2680,7 +2680,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     // Case 8: multi-model canonical provider list WITHOUT provider → 201
     // Account stores multiple models under the same known provider prefix.
     // Must NOT be confused with openrouter-style namespace siblings.
-    const { createProviderProfile: createProfile5 } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile: createProfile5 } = await import('../helpers/create-test-account.js');
     const multiCanonicalProfile = await createProfile5(projectRoot, {
       displayName: 'Multi-Canonical Key',
       authType: 'api_key',
@@ -2718,7 +2718,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     // The model's first segment "z-ai" is NOT the provider prefix — it is the
     // model's namespace within OpenRouter. stripOwnProviderPrefix must keep it.
     const { deriveOpenCodeApiType, generateOpenCodeRuntimeConfig } = await import(
-      '../dist/domains/cats/services/agents/providers/opencode-config-template.js'
+      '../../dist/domains/cats/services/agents/providers/opencode-config-template.js'
     );
 
     // Replicate invoke-single-cat.ts logic: stripOwnProviderPrefix + ensureModelInList
@@ -2785,7 +2785,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     // deriveOpenCodeApiType now only uses providerName; account-level protocol
     // is no longer consulted. This test verifies the new single-source behavior.
     const { deriveOpenCodeApiType } = await import(
-      '../dist/domains/cats/services/agents/providers/opencode-config-template.js'
+      '../../dist/domains/cats/services/agents/providers/opencode-config-template.js'
     );
 
     const scenarios = [
@@ -2812,7 +2812,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
     process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = projectRoot;
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const legacyProfile = await createProviderProfile(projectRoot, {
       displayName: 'Legacy MaaS Key',
       authType: 'api_key',
@@ -2824,7 +2824,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
 
     // Create the cat directly via createRuntimeCat (bypasses POST validation)
     // to simulate a legacy config without provider.
-    const { createRuntimeCat } = await import('../dist/config/runtime-cat-catalog.js');
+    const { createRuntimeCat } = await import('../../dist/config/runtime-cat-catalog.js');
     createRuntimeCat(projectRoot, {
       catId: 'legacy-oc-member',
       name: '旧金渐层',
@@ -2842,7 +2842,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -2885,7 +2885,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
 
     // But switching accountRef on a legacy member WITHOUT provider must be rejected —
     // a new binding requires provider.
-    const { createProviderProfile: createProfile2 } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile: createProfile2 } = await import('../helpers/create-test-account.js');
     const newProfile = await createProfile2(projectRoot, {
       displayName: 'New DeepSeek Key',
       authType: 'api_key',
@@ -2918,7 +2918,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -2962,7 +2962,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const apiKeyProfile = await createProviderProfile(projectRoot, {
       displayName: 'Gemini Proxy',
       authType: 'api_key',
@@ -2973,7 +2973,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3006,7 +3006,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const apiKeyProfile = await createProviderProfile(projectRoot, {
       displayName: 'Gemini Official API',
       clientId: 'google',
@@ -3018,7 +3018,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3053,7 +3053,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const apiKeyProfile = await createProviderProfile(projectRoot, {
       displayName: 'Gemini Broken Proxy',
       authType: 'api_key',
@@ -3064,7 +3064,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3099,9 +3099,9 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRootFromRepoTemplate();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { bootstrapCatCatalog } = await import('../dist/config/cat-catalog-store.js');
-    const { writeCatalogAccount } = await import('../dist/config/catalog-accounts.js');
-    const { writeCredential } = await import('../dist/config/credentials.js');
+    const { bootstrapCatCatalog } = await import('../../dist/config/cat-catalog-store.js');
+    const { writeCatalogAccount } = await import('../../dist/config/catalog-accounts.js');
+    const { writeCredential } = await import('../../dist/config/credentials.js');
     bootstrapCatCatalog(projectRoot, process.env.CAT_TEMPLATE_PATH);
     // clowder-ai#340: Overwrite the 'codex' well-known account with an api_key sponsor
     writeCatalogAccount(projectRoot, 'codex', {
@@ -3113,7 +3113,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     writeCredential('codex', { apiKey: 'sk-codex-sponsor' });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3145,7 +3145,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -3189,7 +3189,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -3244,7 +3244,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -3321,7 +3321,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -3348,7 +3348,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3400,7 +3400,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3435,7 +3435,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3486,7 +3486,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3538,7 +3538,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3594,7 +3594,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     createProjectRootFromRepoTemplate();
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3635,7 +3635,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3709,7 +3709,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -3745,7 +3745,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'DeepSeek ACP',
       authType: 'api_key',
@@ -3756,7 +3756,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -3838,7 +3838,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     let ready = false;
 
     const app = (await import('fastify')).default();
-    await app.register((await import('../dist/routes/cats.js')).catsRoutes, {
+    await app.register((await import('../../dist/routes/cats.js')).catsRoutes, {
       async dshDesktopOnboardingOwned(expectedCommand) {
         observations.push(expectedCommand);
         return ready && expectedCommand === command;
@@ -3910,7 +3910,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_CAFE_CONFIG_ROOT = projectRoot;
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Active ACP',
       authType: 'api_key',
@@ -3921,7 +3921,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -3988,7 +3988,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Bare ACP',
       authType: 'api_key',
@@ -3998,7 +3998,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4024,11 +4024,11 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     assert.equal(createRes.statusCode, 400, 'clientId acp without acp config should be rejected');
   });
 
-  it('POST /api/cats gates httpstream ACP transport behind explicit experimental opt-in', async () => {
+  it('POST /api/cats rejects retired httpstream ACP transport even with experimental opt-in', async () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'HTTP ACP',
       authType: 'api_key',
@@ -4038,7 +4038,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4064,34 +4064,29 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
         acp: { command: 'http-acp', startupArgs: ['--serve'], transport: 'httpstream' },
       }),
     });
-    assert.equal(rejected.statusCode, 400, 'httpstream without explicit experimental opt-in should be rejected');
-    assert.match(JSON.stringify(JSON.parse(rejected.body).details), /experimental/i);
+    assert.equal(rejected.statusCode, 400);
+    assert.match(JSON.stringify(JSON.parse(rejected.body).details), /httpstream has been retired/i);
 
-    const accepted = await app.inject({
+    const withOptIn = await app.inject({
       method: 'POST',
       url: '/api/cats',
       headers: { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' },
       body: JSON.stringify({
         ...baseBody,
-        catId: 'acp-http-accepted',
-        mentionPatterns: ['@acp-http-accepted'],
+        catId: 'acp-http-withOptIn',
+        mentionPatterns: ['@acp-http-withOptIn'],
         acp: { command: 'http-acp', startupArgs: ['--serve'], transport: 'httpstream', experimental: true },
       }),
     });
-    assert.equal(accepted.statusCode, 201, `experimental httpstream should be accepted: ${accepted.body}`);
-    assert.deepEqual(JSON.parse(accepted.body).cat.acp, {
-      command: 'http-acp',
-      startupArgs: ['--serve'],
-      transport: 'httpstream',
-      experimental: true,
-    });
+    assert.equal(withOptIn.statusCode, 400);
+    assert.match(JSON.stringify(JSON.parse(withOptIn.body).details), /httpstream has been retired/i);
   });
 
   it('PATCH /api/cats/:id rejects removing acp config from an ACP member', async () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Patchable ACP',
       clientId: 'openai',
@@ -4102,7 +4097,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4162,11 +4157,11 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     assert.equal(switchBody.cat.carrier, 'cli', 'after switch should be cli mode');
   });
 
-  it('PATCH /api/cats/:id gates httpstream ACP transport behind explicit experimental opt-in', async () => {
+  it('PATCH /api/cats/:id rejects retired httpstream ACP transport even with experimental opt-in', async () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Patch HTTP ACP',
       authType: 'api_key',
@@ -4176,7 +4171,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4212,10 +4207,10 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
         acp: { command: 'http-acp', startupArgs: ['--serve'], transport: 'httpstream' },
       }),
     });
-    assert.equal(rejected.statusCode, 400, 'PATCH httpstream without opt-in should be rejected');
-    assert.match(JSON.stringify(JSON.parse(rejected.body).details), /experimental/i);
+    assert.equal(rejected.statusCode, 400);
+    assert.match(JSON.stringify(JSON.parse(rejected.body).details), /httpstream has been retired/i);
 
-    const accepted = await app.inject({
+    const withOptIn = await app.inject({
       method: 'PATCH',
       url: '/api/cats/acp-patch-http',
       headers: { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' },
@@ -4227,15 +4222,15 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
         acp: { command: 'http-acp', startupArgs: ['--serve'], transport: 'httpstream', experimental: true },
       }),
     });
-    assert.equal(accepted.statusCode, 200, `experimental httpstream patch should be accepted: ${accepted.body}`);
-    assert.equal(JSON.parse(accepted.body).cat.acp.experimental, true);
+    assert.equal(withOptIn.statusCode, 400);
+    assert.match(JSON.stringify(JSON.parse(withOptIn.body).details), /httpstream has been retired/i);
   });
 
   it('PATCH /api/cats/:id clears stale acp config when switching away from ACP without acp:null', async () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'ACP Switch',
       clientId: 'openai',
@@ -4246,7 +4241,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4303,7 +4298,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Kimi ACP',
       authType: 'api_key',
@@ -4313,7 +4308,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4349,7 +4344,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Patch ACP NoProvider',
       authType: 'api_key',
@@ -4359,7 +4354,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4405,7 +4400,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Patch ACP Whitelist',
       authType: 'api_key',
@@ -4415,7 +4410,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4471,7 +4466,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Patch ACP Preserve MCP',
       authType: 'api_key',
@@ -4481,7 +4476,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4534,7 +4529,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const acpProfile = await createProviderProfile(projectRoot, {
       displayName: 'Patch ACP Remove Whitelist',
       authType: 'api_key',
@@ -4544,7 +4539,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4604,7 +4599,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createMonorepoProjectRoot();
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
-    const { createProviderProfile } = await import('./helpers/create-test-account.js');
+    const { createProviderProfile } = await import('../helpers/create-test-account.js');
     const profile = await createProviderProfile(projectRoot, {
       displayName: 'OpenAI Key Profile',
       authType: 'api_key',
@@ -4615,7 +4610,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     });
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
 
@@ -4671,7 +4666,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -4712,7 +4707,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     process.env.CAT_TEMPLATE_PATH = join(projectRoot, 'cat-template.json');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
 
     const app = Fastify();
     await app.register(catsRoutes);
@@ -4769,7 +4764,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRootFromRepoTemplate();
     const catalogPath = join(projectRoot, '.cat-cafe', 'cat-catalog.json');
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
     // Read current versions and complete read-time catalog migration before the write-side-effect snapshot.
@@ -4806,7 +4801,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRootFromRepoTemplate();
     const catalogPath = join(projectRoot, '.cat-cafe', 'cat-catalog.json');
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
     const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' };
@@ -4882,7 +4877,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
   it('F202: retired gpt-dot is an ordinary member identity that the owner can rename or remove', async () => {
     createProjectRoot();
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
     const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' };
@@ -4934,7 +4929,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     const projectRoot = createProjectRootFromRepoTemplate();
     const catalogPath = join(projectRoot, '.cat-cafe', 'cat-catalog.json');
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
     const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' };
@@ -4992,7 +4987,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
 
     const catalogPath = join(projectRoot, '.cat-cafe', 'cat-catalog.json');
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const app = Fastify();
     await app.register(catsRoutes);
     const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' };
@@ -5103,7 +5098,7 @@ describe('cats routes runtime CRUD', { concurrency: false }, () => {
     writeFileSync(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`, 'utf-8');
 
     const Fastify = (await import('fastify')).default;
-    const { catsRoutes } = await import('../dist/routes/cats.js');
+    const { catsRoutes } = await import('../../dist/routes/cats.js');
     const headers = { 'content-type': 'application/json', 'x-cat-cafe-user': 'codex' };
     const app = Fastify();
     await app.register(catsRoutes);

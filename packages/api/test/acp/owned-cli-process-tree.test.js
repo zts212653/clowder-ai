@@ -4,10 +4,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AcpClient } from '../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
-import { AcpHttpStreamClient } from '../dist/domains/cats/services/agents/providers/acp/AcpHttpStreamClient.js';
-import { createDirectAgentCarrierSession } from '../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
-import { isProcessAlive } from './helpers/process-liveness.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
+import { createDirectAgentCarrierSession } from '../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { isProcessAlive } from '../helpers/process-liveness.js';
 
 async function waitUntil(predicate, timeoutMs = 2_000) {
   const deadline = Date.now() + timeoutMs;
@@ -100,53 +99,6 @@ test(
       args: ['-e', script],
       cwd: directory,
       env: { CAT_CAFE_DATA_DIR: directory },
-    });
-    try {
-      await client.initialize();
-      descendantPid = await readReadyPid(pidPath);
-      await client.close();
-      assert.equal(await waitUntil(() => !isProcessAlive(descendantPid)), true);
-    } finally {
-      await client.close().catch(() => {});
-      forceCleanup(descendantPid);
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test(
-  'ACP HTTP carrier owns detached descendants through close',
-  { skip: process.platform === 'win32' && 'Unix supervisor is not used on Windows' },
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'cat-cafe-acp-http-tree-'));
-    const pidPath = join(directory, 'descendant.pid');
-    const script = [
-      'const fs=require("node:fs");',
-      'const http=require("node:http");',
-      'const {spawn}=require("node:child_process");',
-      `const child=spawn(process.execPath,["-e",${JSON.stringify(DESCENDANT_SCRIPT)}],{detached:true,stdio:"ignore"});`,
-      'child.unref();',
-      `fs.writeFileSync(${JSON.stringify(pidPath)},String(child.pid));`,
-      'const server=http.createServer((request,response)=>{',
-      'let body="";',
-      'request.on("data",chunk=>{body+=chunk});',
-      'request.on("end",()=>{',
-      'const message=JSON.parse(body);',
-      'response.setHeader("content-type","application/json");',
-      'response.end(JSON.stringify({jsonrpc:"2.0",id:message.id,result:{protocolVersion:1,authMethods:[],agentInfo:{name:"fixture-http",title:"Fixture HTTP",version:"1"},agentCapabilities:{loadSession:true}}}));',
-      '});',
-      '});',
-      'server.listen(0,"127.0.0.1",()=>process.stdout.write("Listening on port "+server.address().port+"\\n"));',
-      'setInterval(()=>{},60000);',
-    ].join('');
-
-    let descendantPid;
-    const client = new AcpHttpStreamClient({
-      command: process.execPath,
-      args: ['-e', script],
-      cwd: directory,
-      env: { CAT_CAFE_DATA_DIR: directory },
-      portDiscoveryTimeoutMs: 2_000,
     });
     try {
       await client.initialize();

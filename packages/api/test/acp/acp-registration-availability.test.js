@@ -153,7 +153,7 @@ test('a known cat without a registration is unavailable; an unknown identifier s
   assert.throws(() => getService({}, 'toString'), /^Error: Unknown cat ID: toString$/);
 });
 
-test('httpstream refusal is carried to the caller', async () => {
+test('saved experimental httpstream is refused before launch', async () => {
   const reasons = new Map();
   const service = await createAcpServiceForConfig({
     projectRoot: root,
@@ -161,13 +161,13 @@ test('httpstream refusal is carried to the caller', async () => {
     profileId: 'kimi',
     config: config('kimi'),
     effectiveModel: 'kimi-code/k3',
-    acpConfig: { command: 'never-spawn', transport: 'httpstream', startupArgs: [] },
+    acpConfig: { command: 'never-spawn', transport: 'httpstream', experimental: true, startupArgs: [] },
     poolRegistry: new Map(),
     log: { info() {}, warn() {} },
     onUnavailable: (reason) => reasons.set('kimi', reason),
   });
   assert.equal(service, null);
-  assert.throws(() => getService({}, 'kimi', reasons), /httpstream-missing-experimental-opt-in/);
+  assert.throws(() => getService({}, 'kimi', reasons), /ACP_TRANSPORT_RETIRED/);
 });
 
 test('raw spawn and pool-close errors stay out of the public diagnostic', async () => {

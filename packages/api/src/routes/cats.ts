@@ -180,9 +180,7 @@ const acpConfigSchema = z
       .optional(),
     command: z.string().min(1),
     startupArgs: z.array(z.string()),
-    /** F161 Phase C: wire transport. 'stdio' (default, omitted) or 'httpstream'. */
     transport: z.enum(['stdio', 'httpstream']).optional(),
-    /** Required for httpstream until ACP publishes a stable HTTP transport spec. */
     experimental: z.literal(true).optional(),
     mcpWhitelist: z.array(z.string().min(1)).optional(),
     supportsMultiplexing: z.boolean().optional(),
@@ -198,11 +196,11 @@ const acpConfigSchema = z
       .optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.transport === 'httpstream' && value.experimental !== true) {
+    if (value.transport === 'httpstream') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['experimental'],
-        message: 'ACP httpstream transport is experimental; set acp.experimental=true to enable it',
+        path: ['transport'],
+        message: 'ACP httpstream has been retired. Select stdio transport.',
       });
     }
   });
