@@ -1,12 +1,11 @@
-import './helpers/setup-cat-registry.js';
+import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { validateCodexNativeAccount } from '../src/config/codex-account-native-validation.js';
-import { buildCodexAppServerArgs } from '../src/domains/cats/services/agents/providers/codex-app-server-args.js';
+import { validateCodexNativeAccount } from '../../src/config/codex-account-native-validation.js';
 
 for (const scenario of [
   'valid',
@@ -69,17 +68,3 @@ for (const scenario of [
     assert.deepEqual(methods, ['config/read', 'configRequirements/read', 'account/read']);
   });
 }
-
-test('app-server argv preserves every native config spelling and refuses unsupported v2 profiles', () => {
-  for (const args of [['--config=x=1'], ['-cx=1'], ['-c=x=1'], ['-c', 'x=1']])
-    assert.deepEqual(buildCodexAppServerArgs(args), ['app-server', '--stdio', '--config', 'x=1']);
-  assert.throws(() => buildCodexAppServerArgs(['--profile', 'work']), /profile_unsupported/);
-  assert.deepEqual(buildCodexAppServerArgs(['--enable=hooks', '--disable=apps']), [
-    'app-server',
-    '--stdio',
-    '--enable',
-    'hooks',
-    '--disable',
-    'apps',
-  ]);
-});

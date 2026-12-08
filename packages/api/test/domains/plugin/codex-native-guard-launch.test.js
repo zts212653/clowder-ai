@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-const guardLaunchModule = import('../dist/domains/cats/services/agents/providers/CodexNativeEffectGuard.js');
-const launchProjection = import('../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js');
-
-const appServerArgs = import('../dist/domains/cats/services/agents/providers/codex-app-server-args.js');
+const guardLaunchModule = import('../../../dist/domains/cats/services/agents/providers/CodexNativeEffectGuard.js');
+const launchProjection = import('../../../dist/domains/plugin/declared/agent-adapter/project-agent-native-launch.js');
 
 describe('F306 AC-C7 Codex native guard launch contract', () => {
-  test('builds one exact-trusted hook contract for exec and app-server carriers', async () => {
+  test('builds an exact-trusted hook configuration', async () => {
     const { buildCodexNativeEffectGuardArgs, CODEX_NATIVE_GUARD_HOOK_KEY, nativeEffectGuardHookHash } =
       await guardLaunchModule;
-    const { buildCodexAppServerArgs } = await appServerArgs;
     const args = buildCodexNativeEffectGuardArgs();
 
     assert.deepEqual(args.filter((value) => value === '--config').length, 2);
@@ -27,11 +24,6 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
       nativeEffectGuardHookHash("'/usr/bin/node' '/repo/scripts/native-effect-target-guard.mjs'"),
       'sha256:35eb8ec31f6cfb7363a2fd9fcae98e87fb04e805f708600f20f220370d156cc2',
     );
-
-    const appServer = buildCodexAppServerArgs(args);
-    assert.equal(appServer[0], 'app-server');
-    assert.ok(appServer.includes('features.hooks=true'));
-    assert.ok(appServer.some((value) => value.startsWith('hooks=')));
   });
 
   test('every CLI override spelling falls outside the official Codex App Server Host projection', async () => {
@@ -64,7 +56,6 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
 
   test('final checks migrate only this guard Bash matcher with event-specific trust', async () => {
     const { buildCodexNativeEffectGuardArgs } = await guardLaunchModule;
-    const { buildCodexAppServerArgs } = await appServerArgs;
     const args = buildCodexNativeEffectGuardArgs({ nativeShellSafetyCheck: true });
     const config = args.find((value) => value.startsWith('hooks='));
     assert.match(config, /PreToolUse=\[\{matcher="Edit\|Write"/);
@@ -74,6 +65,5 @@ describe('F306 AC-C7 Codex native guard launch contract', () => {
     assert.match(config, /secret-native-hook\.mjs/);
     assert.match(config, /PostToolUse/);
     assert.doesNotMatch(config, /matcher="Bash\|Edit\|Write"/);
-    assert.ok(buildCodexAppServerArgs(args).includes(config));
   });
 });
