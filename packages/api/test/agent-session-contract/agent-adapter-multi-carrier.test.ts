@@ -12,8 +12,33 @@ const instance = {
   lifecycleState: 'installed',
   activationState: 'enabled',
   runtimeState: 'healthy',
+  configReadiness: 'ready',
   lifecycleRevision: 1,
+  installedAt: 0,
+  updatedAt: 0,
 } as const;
+const admission: Parameters<ReturnType<typeof createAgentAdapterV2Access>['registerSession']>[0] = {
+  instance,
+  packageRecord: {
+    pluginId: instance.pluginId,
+    packageDigest: instance.packageDigest,
+    version: '1.0.0',
+    contractVersion: '0.4.0-candidate.2',
+    manifest: {
+      pluginId: instance.pluginId,
+      name: 'Multi-carrier fixture',
+      version: '1.0.0',
+      contractVersion: '0.4.0-candidate.2',
+      features: [],
+      runtime: { transport: 'builtin', entrypoint: 'entrypoint.mjs' },
+    },
+    signalSchemas: {},
+    provenance: { kind: 'local-archive' },
+    packageState: 'installed',
+    verifiedAt: 0,
+    updatedAt: 0,
+  },
+};
 const operations = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'];
 const cli = { id: 'chat-cli', clientId: 'example', carriers: ['cli'], operations };
 const sdk = {
@@ -58,12 +83,13 @@ test('selection, optional operations and lifecycle are isolated between contribu
       assert.fail(`Unexpected Worker operation ${action}`);
     },
   };
-  const inventory = { readCurrentAuthority: async () => ({ instance }) } as Parameters<
-    typeof createAgentAdapterV2Access
-  >[0];
+  const inventory = {
+    readCurrentAuthority: async () => admission,
+    snapshot: async () => ({ schemaVersion: 1 as const, instances: [instance], packages: [admission.packageRecord] }),
+  };
   const access = createAgentAdapterV2Access(inventory, runtime);
   const registry = new SessionImplementationRegistry();
-  const unregister = access.registerSession({ instance } as Parameters<typeof access.registerSession>[0], registry);
+  const unregister = access.registerSession(admission, registry);
   assert.equal(registry.has(cliRef), true);
   assert.equal(registry.has(sdkRef), true);
   assert.deepEqual(await access.describe(cliRef), { title: 'CLI fixture' });
@@ -114,14 +140,15 @@ test('a synchronous Transport rejection releases its abort listener', async () =
       assert.fail('a rejected grant must not reach the Worker');
     },
   };
-  const inventory = { readCurrentAuthority: async () => ({ instance }) } as Parameters<
-    typeof createAgentAdapterV2Access
-  >[0];
+  const inventory = {
+    readCurrentAuthority: async () => admission,
+    snapshot: async () => ({ schemaVersion: 1 as const, instances: [instance], packages: [admission.packageRecord] }),
+  };
   const access = createAgentAdapterV2Access(inventory, runtime, () => () => {
     throw new Error('synchronous native grant rejection');
   });
   const registry = new SessionImplementationRegistry();
-  const release = access.registerSession({ instance } as Parameters<typeof access.registerSession>[0], registry);
+  const release = access.registerSession(admission, registry);
   await assert.rejects(access.detect(cliRef), /synchronous native grant rejection/);
   lifetime.abort();
   release?.();

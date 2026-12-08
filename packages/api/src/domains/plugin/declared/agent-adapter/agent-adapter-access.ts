@@ -409,27 +409,20 @@ export function createAgentAdapterV2Access(
           (nativeIdentity && !nativeTransport && !launchPlans)
         )
           return [];
-        const catalogProbe = shipped ? boundCatalogProbe(instance.pluginId, entry) : undefined;
+        const verifiedCatalog = entry.operations.includes('catalog') && isVerifiedAgentArchive(admission, entry);
+        const catalogProbe = shipped && verifiedCatalog ? boundCatalogProbe(instance.pluginId, entry) : undefined;
         const catalogConfig =
-          shipped && 'catalogConfigInputs' in entry
+          shipped && verifiedCatalog && 'catalogConfigInputs' in entry
             ? entry.catalogConfigInputs?.find(({ projection }) => projection)
             : undefined;
         const fallbackTransport: TransportInvoke =
           nativeTransport ??
-          ((action, params, signal, context) => {
-            const readCatalog =
-              action === 'catalog' && context?.action === 'catalog'
-                ? catalogConfig
-                  ? createDeclaredConfigCatalogReader(catalogConfig, context.cwd, signal)
-                  : catalogProbe &&
-                    createDeclaredCatalogReader(catalogProbe, { cwd: context.cwd, command: context.command }, signal)
-                : undefined;
-            const catalog = readCatalog && { readCatalog };
+          ((action, params, signal) => {
             const inspect =
               action === 'detect' && launchPlans
                 ? { inspect: createAgentLaunchInspection(launchPlans, packageRoot) }
                 : undefined;
-            return invokeModule(action, params, signal, inspect ?? catalog);
+            return invokeModule(action, params, signal, inspect);
           });
         const transport: TransportInvoke = async (action, params, signal, context) => {
           if (
@@ -460,6 +453,16 @@ export function createAgentAdapterV2Access(
               },
               run: (coordinates, ports) => invokeModule(action, coordinates, signal, ports),
             });
+          }
+          if (action === 'catalog') {
+            const readCatalog =
+              context?.action === 'catalog'
+                ? catalogConfig
+                  ? createDeclaredConfigCatalogReader(catalogConfig, context.cwd, signal)
+                  : catalogProbe &&
+                    createDeclaredCatalogReader(catalogProbe, { cwd: context.cwd, command: context.command }, signal)
+                : undefined;
+            return invokeModule(action, params, signal, readCatalog && { readCatalog });
           }
           return fallbackTransport(action, params, signal, context);
         };
@@ -958,7 +961,7 @@ export function createAgentAdapterV2Access(
             : {}),
         };
         const discoveries = discoveryTransports.get(lifetime) ?? new Map<string, SelectedTransport>();
-        if ('clientId' in entry && entry.operations.includes('catalog') && isVerifiedAgentArchive(admission, entry)) {
+        if ('clientId' in entry && verifiedCatalog) {
           catalogCandidates.set(key, {
             ref,
             clientId: entry.clientId,

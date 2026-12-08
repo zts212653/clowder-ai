@@ -17,10 +17,6 @@ import type { ResolveAgentAdapterV2Transport } from '../../domains/plugin/declar
 import type { createAgentGeneratedImagePort } from '../../domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { createAgentInteractionPort } from '../../domains/plugin/declared/agent-adapter/agent-interaction-port.js';
 import { invokeRetainedAgentTurn } from '../../domains/plugin/declared/agent-adapter/agent-turn-resources.js';
-import {
-  boundCatalogProbe,
-  createDeclaredCatalogReader,
-} from '../../domains/plugin/declared/agent-adapter/declared-catalog-reader.js';
 import { createProcessNativeControls } from '../../domains/plugin/declared/agent-adapter/declared-native-controls.js';
 import {
   agentProfileKey,
@@ -35,7 +31,6 @@ import {
 } from '../../domains/plugin/declared/agent-adapter/launch/agent-opening-process.js';
 import { isVerifiedAgentArchive } from '../../domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import {
-  codexAdapter,
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,
 } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
@@ -469,7 +464,6 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
             files: 'nativeFileResources' in declaration ? declaration.nativeFileResources : undefined,
           }
         : undefined;
-    const catalogProbe = boundCatalogProbe(codexAdapter.pluginId, declaration);
     const capabilities = 'capabilities' in declaration ? declaration.capabilities : undefined;
     const supportsWatcher = capabilities?.watcher === true;
     const supportsPanel = capabilities?.watcherPanel === true;
@@ -503,16 +497,6 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       },
       async other(action, params, signal, context) {
         switch (action) {
-          case 'catalog':
-            if (context?.action !== 'catalog' || !catalogProbe)
-              rejected('catalog request is outside its authorized scope');
-            return invokeModule(action, params, signal, {
-              readCatalog: createDeclaredCatalogReader(
-                catalogProbe,
-                { cwd: context.cwd, command: context.command },
-                signal,
-              ),
-            });
           case 'listLocalSessions':
           case 'inspectLocalSession':
             if (context?.action !== action || !context.roleId) rejected('local history is outside the selected member');

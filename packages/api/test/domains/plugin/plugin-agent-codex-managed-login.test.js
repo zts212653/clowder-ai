@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createCodexAppServerTransport } from '../../../dist/config/native-accounts/codex-app-server-session.js';
 import { SessionImplementationRegistry } from '../../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { MessageStore } from '../../../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { createRuntimeModelCatalog } from '../../../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
@@ -17,7 +18,7 @@ import {
   createPluginManagerRuntimeComposition,
 } from '../../../dist/domains/plugin/runtime-composition.js';
 
-async function codexFixture(t) {
+async function codexFixture(t, resolveAgentAdapterV2Transport) {
   const temp = resolve(tmpdir());
   const projectRoot = await mkdtemp(join(temp, 'official-codex-login-'));
   const registry = new SessionImplementationRegistry();
@@ -25,6 +26,7 @@ async function codexFixture(t) {
     projectRoot,
     messageStore: new MessageStore(),
     agentSessionImplementations: registry,
+    resolveAgentAdapterV2Transport,
   });
   t.after(async () => {
     await runtime.shutdown('test');
@@ -42,7 +44,15 @@ async function codexFixture(t) {
 }
 
 test('the official bundled Codex supplies managed login and models without legacy Agent Access', async (t) => {
-  const { manager, runtime, registry, entry, projectRoot } = await codexFixture(t);
+  const resolveNative = createCodexAppServerTransport();
+  const { manager, runtime, registry, entry, projectRoot } = await codexFixture(t, (...args) => {
+    const native = resolveNative(...args);
+    if (!native) return;
+    return Object.assign((action, ...input) => {
+      assert.notEqual(action, 'catalog', 'catalog entered the native session transport');
+      return native(action, ...input);
+    }, native);
+  });
   await manager.install({
     source: { kind: 'catalog', catalogId: entry.catalogId },
     expectedVersion: entry.version,
@@ -54,7 +64,9 @@ test('the official bundled Codex supplies managed login and models without legac
   const authority = await runtime.inventoryStore.readCurrentAuthority(pluginId);
   assert.equal(authority.packageRecord.provenance.kind, 'catalog');
   assert.equal(authority.instance.packageDigest, entry.packageDigest);
+  const appServer = { pluginId, contributionId: 'codex-app-server' };
   assert.equal(registry.has(codexAdapter), true);
+  assert.equal(registry.has(appServer), true);
   assert.equal(await runtime.inventoryStore.readCurrentAuthority('official.agent-access'), undefined);
 
   const caller = new AbortController();
@@ -85,31 +97,46 @@ console.log(JSON.stringify({ models: [
     { mode: 0o755 },
   );
   const modelCatalog = createRuntimeModelCatalog(runtime.agentAdaptersV2);
-  const generation = await modelCatalog.modelCatalogGeneration({ clientId: 'openai' }, projectRoot);
-  assert.ok(generation);
-  const catalog = await modelCatalog.discoverModelCatalog({
+  const target = {
     kind: 'codex',
-    catalogClient: 'openai',
     command,
     args: ['not-a-native-argument'],
     cwd: projectRoot,
     model: 'fixture',
-    generation,
-  });
-  assert.deepEqual(catalog, {
-    status: 'live',
-    models: [{ value: 'fixture', label: 'fixture', efforts: [{ value: 'low', label: 'low' }] }],
-  });
-  assert.deepEqual(JSON.parse(await readFile(transcript, 'utf8')), { argv: ['debug', 'models'], cwd: projectRoot });
+  };
+  const generation = await modelCatalog.modelCatalogGeneration({ clientId: 'openai' }, projectRoot);
+  const appServerGeneration = await modelCatalog.modelCatalogGeneration(appServer, projectRoot);
+  assert.ok(generation);
+  assert.ok(appServerGeneration);
+  for (const selection of [
+    { catalogClient: 'openai', generation },
+    { adapterRef: appServer, generation: appServerGeneration },
+  ]) {
+    await rm(transcript, { force: true });
+    const catalog = await modelCatalog.discoverModelCatalog({ ...target, ...selection });
+    assert.deepEqual(catalog, {
+      status: 'live',
+      models: [{ value: 'fixture', label: 'fixture', efforts: [{ value: 'low', label: 'low' }] }],
+    });
+    assert.deepEqual(JSON.parse(await readFile(transcript, 'utf8')), { argv: ['debug', 'models'], cwd: projectRoot });
+  }
 
   const enabled = (await manager.get(pluginId)).plugin;
   await manager.setEnabled(pluginId, { enabled: false, expectedRevision: enabled.lifecycleRevision });
   assert.equal(plan.signal.aborted, true);
   assert.equal(await modelCatalog.modelCatalogGeneration({ clientId: 'openai' }, projectRoot), undefined);
+  assert.equal(await modelCatalog.modelCatalogGeneration(appServer, projectRoot), undefined);
+  await rm(transcript);
+  assert.equal(
+    await modelCatalog.discoverModelCatalog({ ...target, adapterRef: appServer, generation: appServerGeneration }),
+    undefined,
+  );
+  assert.equal(await modelCatalog.discoverModelCatalog({ ...target, catalogClient: 'openai', generation }), undefined);
+  await assert.rejects(readFile(transcript), { code: 'ENOENT' });
 });
 
 test('the same catalog archive installed from a local file receives no native grants', async (t) => {
-  const { manager, runtime, registry, entry, projectRoot } = await codexFixture(t);
+  const { manager, runtime, registry, entry, projectRoot } = await codexFixture(t, createCodexAppServerTransport());
   const { pluginId } = codexAdapter;
   const archive = fileURLToPath(
     new URL(`../../../dist/domains/plugin/bundled-packages/${pluginId}/${entry.version}/package.tgz`, import.meta.url),
@@ -121,12 +148,14 @@ test('the same catalog archive installed from a local file receives no native gr
   assert.equal(authority.instance.packageDigest, entry.packageDigest);
   assert.equal(authority.packageRecord.provenance.kind, 'local-archive');
   assert.equal(authority.instance.runtimeState, 'healthy');
-  assert.equal(registry.has(codexAdapter), false);
-  assert.equal(await runtime.agentAdaptersV2.catalogGeneration(codexAdapter, projectRoot), undefined);
-  assert.equal(
-    await runtime.agentAdaptersV2.catalog(codexAdapter, { cwd: projectRoot, command: 'never-execute-catalog' }),
-    undefined,
-  );
+  for (const ref of [codexAdapter, { pluginId, contributionId: 'codex-app-server' }]) {
+    assert.equal(registry.has(ref), false);
+    assert.equal(await runtime.agentAdaptersV2.catalogGeneration(ref, projectRoot), undefined);
+    assert.equal(
+      await runtime.agentAdaptersV2.catalog(ref, { cwd: projectRoot, command: 'never-execute-catalog' }),
+      undefined,
+    );
+  }
   await assert.rejects(runtime.agentAdaptersV2.loginPlan(codexAdapter, { catalog: codexAdapter, signal: t.signal }), {
     code: 'INSTANCE_NOT_RUNNABLE',
   });
