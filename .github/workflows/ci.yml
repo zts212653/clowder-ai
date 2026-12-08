@@ -615,6 +615,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -631,6 +632,9 @@ jobs:
           RUN_PUBLIC_TESTS: ${{ steps.scope.outputs.run_public_tests }}
         run: |
           [[ "$RUN_PUBLIC_TESTS" == 'true' || "$RUN_PUBLIC_TESTS" == 'false' ]]
+      - name: Report public contract tests skipped
+        if: steps.scope.outputs.run_public_tests == 'false'
+        run: echo "Skipping public contract tests because the changed paths are outside the public-test scope."
       - uses: pnpm/action-setup@v4
         if: steps.scope.outputs.run_public_tests == 'true'
       - uses: actions/setup-node@v4

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -31,8 +32,20 @@ const pathCases = [
   ['docs/features/F001.md', artifactsScope],
   ['scripts/check-feature-truth.mjs', artifactsScope],
   ['scripts/check-approval-producer-registry.mjs', artifactsScope],
-  ['scripts/pre-merge-gate-guard.mjs', artifactsScope],
-  ['scripts/gate-continuity-claim.mjs', artifactsScope],
+  ['scripts/pre-merge-gate-guard.mjs', fullScope],
+  ['scripts/pre-merge-check.sh', fullScope],
+  ['scripts/gate-continuity-claim.mjs', fullScope],
+  ['scripts/gate-background-decision.mjs', fullScope],
+  ['docs/BACKLOG.md', artifactsScope],
+  ['packages/web/src/lib/approval-features.ts', { ...webScope, run_lint_artifacts: true }],
+  ['packages/web/src/components/ApprovalProvenanceLinks.tsx', { ...webScope, run_lint_artifacts: true }],
+  ['docs/audits/codex-system-prompt-v0.130.0.md', fullScope],
+  ['docs/audits/cc-system-prompt-v2.1.143.md', fullScope],
+  ['docs/videos/shared-assets/cat-stickers/2026-10-11-collaboration/sticker.png', fullScope],
+  ['docs/videos/shared-assets/cat-stickers/2026-10-11-collaboration-notes/README.md', noScope],
+  ['docs/services-offline-install.html', fullScope],
+  ['docs/team/cat-dossier.md', fullScope],
+  ['docs/ROADMAP.md', fullScope],
   ['packages/web/src/index.ts', webScope],
   ['packages/web/public/avatars/glm52-copy.png', webScope],
   ['packages/web/public/pdl/themes-next/night.css', webScope],
@@ -96,9 +109,7 @@ test('empty path lists fall back to the full scope', () => {
 });
 
 test('CLI scopes a real PR diff and fails closed when it cannot scope it', (t) => {
-  const tempRoot = fileURLToPath(new URL('../../.tmp-verify/', import.meta.url));
-  mkdirSync(tempRoot, { recursive: true });
-  const repository = mkdtempSync(join(tempRoot, 'classify-ci-scope-'));
+  const repository = mkdtempSync(join(tmpdir(), 'classify-ci-scope-'));
   t.after(() => rmSync(repository, { recursive: true, force: true }));
 
   const git = (...args) =>

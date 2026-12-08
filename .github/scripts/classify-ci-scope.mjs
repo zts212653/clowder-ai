@@ -33,6 +33,11 @@ const rootDocs = new Set([
 
 // API code and public tests read these paths outside their own package.
 const apiInputPaths = new Set([
+  'docs/audits/cc-system-prompt-v2.1.143.md',
+  'docs/audits/codex-system-prompt-v0.130.0.md',
+  'docs/ROADMAP.md',
+  'docs/services-offline-install.html',
+  'docs/team/cat-dossier.md',
   'docs/features/F063-hub-workspace-explorer.md',
   'packages/web/src/lib/color-defaults.ts',
   'packages/web/public/avatars/default.png',
@@ -50,6 +55,7 @@ const apiInputPaths = new Set([
 const apiInputPrefixes = [
   'docs/features/evidence/',
   'docs/videos/f311-microduck-roadshow/pipeline/football/',
+  'docs/videos/shared-assets/cat-stickers/2026-10-11-collaboration/',
   'packages/web/src/components/hub-cat-editor.',
   'packages/web/src/components/settings/members/member-',
   'docs/harness-feedback/',
@@ -58,6 +64,12 @@ const apiInputPrefixes = [
   'packages/web/public/pdl/themes/',
   'packages/web/src/components/first-run-quest/',
 ];
+
+const lintArtifactInputs = new Set([
+  'docs/BACKLOG.md',
+  'packages/web/src/components/ApprovalProvenanceLinks.tsx',
+  'packages/web/src/lib/approval-features.ts',
+]);
 
 export function classifyPaths(paths) {
   if (paths.length === 0) return fullScope;
@@ -68,10 +80,9 @@ export function classifyPaths(paths) {
       return fullScope;
     }
 
-    if (
-      path.startsWith('docs/features/') ||
-      /^scripts\/(?:check-feature-|check-approval-|pre-merge-|gate-)[^/]*$/.test(path)
-    ) {
+    scope.run_lint_artifacts ||= lintArtifactInputs.has(path);
+
+    if (path.startsWith('docs/features/') || /^scripts\/(?:check-feature-|check-approval-)[^/]*$/.test(path)) {
       scope.run_lint_artifacts = true;
       continue;
     }
