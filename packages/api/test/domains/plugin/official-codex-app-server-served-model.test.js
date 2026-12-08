@@ -132,6 +132,7 @@ test(
         "const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n');",
         "const log = (value) => process.stderr.write(value + '\\n');",
         'let resumeAttempts = 0;',
+        'const turnInputs = [];',
         "const cacheKey = plan.mode === 'foreign' ? foreignId : nativeId;",
         "const prefix = plan.mode === 'sse' ? 'TRACE codex_api::sse::responses: SSE event: ' : 'TRACE \\x1b[34mtungstenite::protocol\\x1b[0m: Received message ';",
         "const trace = prefix + JSON.stringify({ type: 'response.completed',",
@@ -154,8 +155,15 @@ test(
         "    reply({ thread: { id: nativeId, cwd: process.cwd(), modelProvider: 'openai' }, model: 'gpt-5.6-sol', reasoningEffort: 'medium' });",
         "  } else if (method === 'turn/start') {",
         "    if (params.threadId !== nativeId) throw Error('wrong thread start');",
-        "    const turnId = 'native-turn-' + plan.round;",
+        '    turnInputs.push({ input: params.input, context: params.additionalContext, role: params.collaborationMode });',
+        "    const turnId = 'native-turn-' + plan.round + '-' + turnInputs.length;",
         "    reply({ turn: { id: turnId, status: 'inProgress' } });",
+        '    fs.writeFileSync(proof, JSON.stringify({ round: plan.round, trace: process.env.RUST_LOG, threadId: params.threadId, args: process.argv.slice(2), resumeAttempts, turnInputs }));',
+        "    if (plan.mode.startsWith('capacity') && turnInputs.length === 1) {",
+        "      const error = { codexErrorInfo: 'serverOverloaded', message: 'Selected model is at capacity. Please try a different model.' };",
+        "      send({ method: 'turn/completed', params: { threadId: nativeId, turn: { id: turnId, status: 'failed', error, items: [] } } });",
+        '      return;',
+        '    }',
         "    const complete = (id, status) => send({ method: 'turn/completed', params: { threadId: nativeId, turn: { id, status } } });",
         "    if (plan.mode === 'wrong-then-current') complete('unrelated-turn', 'completed');",
         "    if (plan.mode !== 'prior' && process.env.RUST_LOG) {",
@@ -163,7 +171,6 @@ test(
         '      log(trace);',
         '    }',
         "    log('ERROR fixture-ordinary-diagnostic');",
-        '    fs.writeFileSync(proof, JSON.stringify({ round: plan.round, trace: process.env.RUST_LOG, threadId: params.threadId, args: process.argv.slice(2), resumeAttempts }));',
         "    if (plan.mode === 'foreign') complete('unrelated-turn', 'completed');",
         "    setTimeout(() => complete(turnId, plan.mode === 'fail' ? 'failed' : 'completed'), plan.mode === 'abort' ? 600 : 30);",
         "  } else if (method === 'turn/interrupt') reply({});",
@@ -184,6 +191,9 @@ test(
       { mode: 'on', model: servedModel, expected: servedModel },
       { mode: 'on', model: requestedModel, expected: requestedModel },
       { mode: 'writer', model: servedModel, expected: servedModel },
+      { mode: 'capacity', model: servedModel, expected: servedModel },
+      { mode: 'capacity-no-anchor', model: servedModel },
+      { mode: 'capacity-recorder-rejects', model: servedModel },
       { mode: 'sse', model: servedModel, expected: servedModel },
       { mode: 'wrong-then-current', model: servedModel, expected: servedModel },
       { mode: 'foreign', model: servedModel },
@@ -215,6 +225,7 @@ test(
       };
       const controller = new AbortController();
       const signal = AbortSignal.any([t.signal, controller.signal]);
+      const recordedRequests = [];
       const iterator = bindWindowsProviderHostScope(
         () =>
           service
@@ -234,12 +245,28 @@ test(
               codexLaunchPolicy: captureCodexLaunchPolicy({
                 CAT_CAFE_CODEX_SERVED_MODEL_OBSERVATION: plan.mode === 'off' ? 'off' : 'on',
               }),
-              ...(plan.mode === 'recorder-rejects'
+              ...(plan.mode === 'recorder-rejects' || plan.mode.startsWith('capacity')
                 ? {
+                    ...(plan.mode.startsWith('capacity') && plan.mode !== 'capacity-no-anchor'
+                      ? {
+                          recoveryAnchor: { threadId, invocationId, promptMessageIds: ['fixture-prompt-message'] },
+                          assertSessionBindingCurrent() {
+                            signal.throwIfAborted();
+                          },
+                        }
+                      : {}),
                     async beforeProviderLaunch(request) {
-                      assert.equal(request.message.body, 'fixture');
-                      assert.equal(request.runtime.carrier, 'app_server');
-                      throw new Error('fixture durable recorder rejected');
+                      if (plan.mode === 'recorder-rejects') {
+                        assert.equal(request.message.body, 'fixture');
+                        assert.equal(request.runtime.carrier, 'app_server');
+                        throw new Error('fixture durable recorder rejected');
+                      }
+                      recordedRequests.push(request);
+                      if (
+                        plan.mode === 'capacity-recorder-rejects' &&
+                        request.boundaryReason === 'provider_capacity_recovery'
+                      )
+                        throw new Error('fixture capacity recorder rejected');
                     },
                   }
                 : {}),
@@ -277,9 +304,36 @@ test(
           assert.equal(launches, 1);
           assert.equal(proof.resumeAttempts, 2);
         }
+        if (plan.mode.startsWith('capacity')) {
+          const continued = plan.mode === 'capacity';
+          assert.equal(launches, 1);
+          assert.equal(proof.resumeAttempts, 1);
+          assert.equal(proof.turnInputs.length, continued ? 2 : 1, JSON.stringify(messages));
+          assert.equal(proof.turnInputs[0].input[0].text, 'fixture');
+          assert.equal(recordedRequests.length, plan.mode === 'capacity-no-anchor' ? 1 : 2);
+          if (recordedRequests.length === 2) {
+            const [original, recovery] = recordedRequests;
+            assert.equal(recovery.boundaryReason, 'provider_capacity_recovery');
+            assert.deepEqual(recovery.message, { body: '' });
+            assert.deepEqual(recovery.runtime, original.runtime);
+            assert.deepEqual(recovery.tools, original.tools);
+            assert.deepEqual(recovery.nativeInstructions[0].sourceRefs, [
+              { owner: 'runtime_context', ref: 'capacity-recovery:' + invocationId },
+            ]);
+            if (continued)
+              assert.deepEqual(proof.turnInputs[1], {
+                input: [],
+                context: {
+                  'cat-cafe.capacity-recovery': { kind: 'application', value: recovery.nativeInstructions[0].body },
+                },
+                role: proof.turnInputs[0].role,
+              });
+          }
+        }
         const done = messages.find((msg) => msg.type === 'done');
         if (plan.mode !== 'abort') {
-          assert.equal(done?.providerOutcome, plan.mode === 'fail' ? 'failed' : 'completed', JSON.stringify(messages));
+          const failed = ['fail', 'capacity-no-anchor', 'capacity-recorder-rejects'].includes(plan.mode);
+          assert.equal(done?.providerOutcome, failed ? 'failed' : 'completed', JSON.stringify(messages));
           assert.equal(done.metadata.sessionId, nativeId, plan.mode);
           assert.equal(done.metadata.servedModel, plan.expected, plan.mode);
           assert.equal(done.metadata.modelVerified, plan.expected ? true : undefined, plan.mode);
