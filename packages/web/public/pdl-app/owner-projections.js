@@ -1908,7 +1908,7 @@
       .map((x) => ({ title: x.label, act: 'msgJump', args: { t: x.threadId, mid: x.messageId } }));
     if (r.status === 'retired') meta.push(tc('memoryOwners.card.retired'));
     card.meta = meta.join(' · ');
-    card.time = r.updatedAt || r.timestamp || r.when || null;
+    card.time = family === 'event' ? r.timestamp : r.updatedAt || r.when || null;
     return { title, card };
   }
   function projectMemory(raw = chatDataSnapshot.project.memory, browsing = false, selected) {

@@ -116,12 +116,14 @@ it('projects quotes, dimensions, entity aliases and bounded event context into d
       cat: 'cat-a',
       summary: 'x'.repeat(250),
       timestamp: 10,
+      updatedAt: 20,
       threadId: 'invisible',
       messageId: 'private',
     },
   ]);
   const card = event.project().all.items[0].card;
   expect(card.body).toHaveLength(201);
+  expect(card.time).toBe(10);
   expect(card.sources, 'Raw event coordinates are never treated as authorized source links').toEqual([]);
 });
 
