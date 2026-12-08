@@ -49,6 +49,11 @@ export const agentAdapterLaunchPlanSchema = z
         nativeInput: z
           .strictObject({
             command: pathCommand,
+            accountSlots: z
+              .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
+              .optional(),
+            nativeSettings: z.literal(true).optional(),
+            configurationHome: credentialName.optional(),
             fileAccount: z.literal(true).optional(),
             mcpConfiguration: z.literal(true).optional(),
             profileFields: z.array(agentAdapterProfileFieldSchema).max(16).optional(),

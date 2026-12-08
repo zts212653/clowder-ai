@@ -10,10 +10,12 @@ import { catRegistry, deploymentDefaults } from '@cat-cafe/shared';
 import { secretRuntimeScript } from '@cat-cafe/mcp-server/dist/secret-runtime.js';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { readEffectiveMountRules } from '../../../../config/mount/mount-rules-store.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
+import { findGitBashPath } from '../../../../utils/cli-spawn-win.js';
 import { findMonorepoRoot } from '../../../../utils/monorepo-root.js';
 import { pathsEqual, validateProjectPath } from '../../../../utils/project-path.js';
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
@@ -79,6 +81,7 @@ export function createAgentLaunchTransport({
     implementation: string;
     instanceId?: string;
     legacy?: Extract<AgentAdapterEntry, { clientId: string }>['legacyProfile'];
+    legacyAccount?: Extract<AgentAdapterEntry, { clientId: string }>['legacyAccountProfiles'];
   };
   readAuthority: () => Promise<LaunchAuthority | undefined>;
   assertMember: (context?: AgentAdapterV2HostContext) => void;
@@ -156,11 +159,36 @@ export function createAgentLaunchTransport({
       assertMember(context);
       await context?.assertSessionBindingCurrent?.();
     }
+    const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
+    const savedAccount =
+      managedProfile?.legacyAccount && executionAccount && profileProjectRoot
+        ? resolveByAccountRef(profileProjectRoot, executionAccount.accountRef)
+        : undefined;
+    if (
+      managedProfile?.legacyAccount &&
+      executionAccount &&
+      !savedAccount &&
+      !context.nativePreferences?.executionPreferences?.nativeAuthentication
+    )
+      throw new HostProviderLaunchRejected('Agent launch account is unavailable');
+    const accountMode = savedAccount && !savedAccount.syntheticNative ? savedAccount.authType : 'native';
     let profile = profiles.get(sessionId);
     if (hasProfile && !profile) {
-      const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
       const layout = managedProfile?.legacy;
-      if (layout && roleId) {
+      const accountLayout = managedProfile?.legacyAccount?.[accountMode];
+      if (accountLayout) {
+        const identity = {
+          role: roleId,
+          project: profileProjectRoot,
+          workspace,
+          accountRevision: executionAccount?.accountRevision ?? 'native',
+          accountEndpoint: savedAccount?.baseUrl ?? '',
+        };
+        profile = openAgentNativeProfile(
+          accountLayout.key.map((field) => identity[field]),
+          accountLayout,
+        );
+      } else if (layout && roleId) {
         const selected = layout.profileNameField ? readAgentRoleSetting(role, layout.profileNameField) : undefined;
         const profileName =
           typeof selected === 'string'
@@ -262,6 +290,7 @@ export function createAgentLaunchTransport({
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
       sessionHome,
       accountEnv: managedProfile ? context.accountEnv : undefined,
+      accountSlots: savedAccount ? { apiKey: savedAccount.apiKey, endpoint: savedAccount.baseUrl } : undefined,
       callbackToken: managedProfile ? context.nativeMcp?.callbackEnv?.CAT_CAFE_CALLBACK_TOKEN : undefined,
       prepareHelperInput: managedProfile
         ? async (
@@ -274,6 +303,8 @@ export function createAgentLaunchTransport({
               approvalBridge,
               profileLease,
               runDirectory,
+              configurationHome,
+              nativeSettings,
             },
             runHome,
             profileHome,
@@ -320,6 +351,15 @@ export function createAgentLaunchTransport({
             const mountRules = skillMount
               ? await readEffectiveMountRules(workspace, await resolveInvokeCapabilityRoot(hostRuntimeRoot))
               : undefined;
+            const configOverride =
+              configurationHome && accountMode === 'native' ? process.env[configurationHome] : undefined;
+            if (
+              configOverride &&
+              (!isAbsolute(configOverride) ||
+                !(await lstat(configOverride)).isDirectory() ||
+                !pathsEqual(configOverride, await realpath(configOverride)))
+            )
+              throw new HostProviderLaunchRejected('Agent configuration directory is unsafe');
             const metadata = {
               readOnly: mode === 'read_only',
               invocationId: context.invocationId,
@@ -327,6 +367,9 @@ export function createAgentLaunchTransport({
               brand: { name: deploymentDefaults.brand.name, displayName: deploymentDefaults.brand.displayName },
               hostHome,
               hostRuntimeRoot,
+              ...(managedProfile?.legacyAccount && { accountMode }),
+              ...(configOverride && { configurationHome: configOverride }),
+              ...(nativeSettings && { ...context.nativeSettings, gitBashPath: findGitBashPath() }),
               ...(skillMount && {
                 skillMounts:
                   buildSkillMountTargets(workspace, hostHome, mountRules).find(({ id }) => id === skillMount)
@@ -419,13 +462,13 @@ export function createAgentLaunchTransport({
         ...coordinates,
         ...(needsRecord &&
           record && {
-            async recordPreparedInput({ nativeInstructions }, requested) {
+            async recordPreparedInput({ nativeInstructions, ...facts }, requested) {
               if (!child || startedRecording)
                 throw new HostProviderLaunchRejected('Agent native input is outside its admitted recording action');
               startedRecording = true;
               requested.throwIfAborted();
               await assertCurrent();
-              await record(nativeInstructions);
+              await record(nativeInstructions, facts);
               await assertCurrent();
               requested.throwIfAborted();
               recorded = true;

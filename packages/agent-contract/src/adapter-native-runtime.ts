@@ -12,6 +12,15 @@ export const agentAdapterPreparedInputSchema = z.strictObject({
     .string()
     .min(1)
     .max(256 * 1024),
+  promptSuffix: z
+    .string()
+    .max(64 * 1024)
+    .optional(),
+  appendInstructions: z
+    .string()
+    .max(256 * 1024)
+    .optional(),
+  declaredServerNames: z.array(z.string().min(1).max(256)).max(256).optional(),
 });
 
 export type AgentAdapterOriginalPreferences =

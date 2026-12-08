@@ -130,9 +130,10 @@ const localSessionHistory = z.strictObject({
 });
 export type DeclaredLocalSessionHistory = z.infer<typeof localSessionHistory>;
 
+const legacyProfileDirectory = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/);
 const legacyProfile = z.strictObject({
-  directory: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
-  profileDirectory: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/),
+  directory: legacyProfileDirectory,
+  profileDirectory: legacyProfileDirectory,
   profileNameField: agentAdapterProfileFieldSchema.optional(),
   key: z
     .array(
@@ -151,6 +152,20 @@ const legacyProfile = z.strictObject({
     .max(8)
     .refine((keys) => keys.includes('role') && keys.includes('workspace') && new Set(keys).size === keys.length),
   unidentifiedAccount: z.enum(['native']).optional(),
+});
+
+const legacyAccountProfile = z.strictObject({
+  directory: legacyProfileDirectory,
+  key: z
+    .array(z.enum(['role', 'project', 'workspace', 'accountRevision', 'accountEndpoint']))
+    .min(2)
+    .max(5)
+    .refine((key) => key.includes('workspace') && key.includes('project') && new Set(key).size === key.length),
+});
+const legacyAccountProfiles = z.strictObject({
+  native: legacyAccountProfile,
+  oauth: legacyAccountProfile,
+  api_key: legacyAccountProfile,
 });
 
 // The manifest may use fixed-width ASCII segments and one variable-width final
@@ -195,6 +210,7 @@ const adapterEntry = z
     localSessionHistory: localSessionHistory.optional(),
     profileScope: z.enum(['session', 'member']).optional(),
     legacyProfile: legacyProfile.optional(),
+    legacyAccountProfiles: legacyAccountProfiles.optional(),
     nativeFileResources: z
       .array(nativeFileResource)
       .min(1)
@@ -234,6 +250,7 @@ const adapterEntry = z
         nativeContextFromArtifact: z.boolean().optional(),
         scopedMemberAcp: z.literal(true).optional(),
         nativeOutputSignatures: z.boolean().optional(),
+        staleIdentityRequiresHistory: z.literal(true).optional(),
         mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),
@@ -247,7 +264,9 @@ const adapterEntry = z
     'Each launch plan carrier must be declared by its adapter',
   )
   .refine(
-    (declaration) => !declaration.legacyProfile || declaration.profileScope,
+    (declaration) =>
+      !(declaration.legacyProfile && declaration.legacyAccountProfiles) &&
+      (!(declaration.legacyProfile || declaration.legacyAccountProfiles) || declaration.profileScope),
     'A legacy profile layout requires a declared private profile',
   )
   .refine(

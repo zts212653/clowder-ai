@@ -81,6 +81,7 @@ type LaunchScope = {
   instructions?: string;
   sessionHome?: string;
   accountEnv?: Readonly<Record<string, string>>;
+  accountSlots?: { apiKey?: string; endpoint?: string };
   callbackToken?: string;
   prepareHelperInput?: (
     input: NonNullable<Extract<AgentAdapterLaunchPlan['executable'], { source: 'packageNode' }>['nativeInput']>,
@@ -111,18 +112,18 @@ export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
 
 export async function openAgentNativeProfile(
   identity: readonly (string | undefined)[],
-  legacy?: { directory: string; profileDirectory: string; role: string },
+  legacy?: { directory: string; profileDirectory?: string; role?: string },
 ): Promise<string> {
   const dataRoot = resolve(resolveCatCafeDataRoot());
   await mkdir(dataRoot, { recursive: true });
   if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
   const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-  if (legacy && (!/^[\w.-]{1,255}$/.test(legacy.role) || legacy.role === '.' || legacy.role.includes('..')))
+  if (legacy?.role && (!/^[\w.-]{1,255}$/.test(legacy.role) || legacy.role === '.' || legacy.role.includes('..')))
     refuse('Agent profile role path is invalid');
-  const root = await ensureAgentProfileDirectory(
-    dataRoot,
-    legacy ? `${legacy.directory}/${digest}/${legacy.profileDirectory}` : 'agent-runtime-profiles',
-  );
+  const parent = legacy?.role
+    ? [legacy.directory, digest, legacy.profileDirectory].filter(Boolean).join('/')
+    : (legacy?.directory ?? 'agent-runtime-profiles');
+  const root = await ensureAgentProfileDirectory(dataRoot, parent);
   const path = resolve(root, legacy?.role ?? digest);
   if (process.platform === 'win32') createWin32PrivateDirectory(path);
   else await mkdir(path, { recursive: true, mode: 0o700 });
@@ -466,10 +467,17 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
       signal.throwIfAborted();
       if (Object.keys(plan.env ?? {}).some((name) => controlEnv.test(name)))
         refuse('Agent launch environment overlaps process controls');
+      const slots = nativeInput?.accountSlots;
+      const slotValues = Object.fromEntries(
+        Object.entries(slots ?? {}).flatMap(([slot, name]) => {
+          const value = slot === 'apiKey' ? scope.accountSlots?.apiKey : scope.accountSlots?.endpoint;
+          return value ? [[name, value]] : [];
+        }),
+      );
       const accountEnv = Object.fromEntries(
         (plan.credentialEnv ?? []).flatMap((name) => {
           if (controlEnv.test(name)) refuse('Agent launch credential slot overlaps process controls');
-          const value = scope.accountEnv?.[name];
+          const value = slotValues[name] ?? scope.accountEnv?.[name];
           return value ? [[name, value]] : [];
         }),
       );

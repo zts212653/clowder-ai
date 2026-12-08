@@ -318,8 +318,16 @@ export function createAgentAdapterV2Access(
           !declaredPlans ||
           ('carriers' in entry &&
             entry.carriers.some((carrier) => !declaredPlans.some((plan) => !plan.carrier || plan.carrier === carrier)));
+        const hasLegacyHistory =
+          nativeIdentity &&
+          entry.operations.some(
+            (operation) => operation === 'listLocalSessions' || operation === 'inspectLocalSession',
+          ) &&
+          !('localSessionHistory' in entry && entry.localSessionHistory);
         const nativeSession =
-          nativeTransport || !hasNativeCarrier ? undefined : createNativeSession?.({ admission, entry, packageRoot });
+          nativeTransport || !(hasNativeCarrier || hasLegacyHistory)
+            ? undefined
+            : createNativeSession?.({ admission, entry, packageRoot });
         return {
           entry,
           ref,
@@ -422,6 +430,7 @@ export function createAgentAdapterV2Access(
                         implementation: key,
                         instanceId: instance.pluginInstanceId,
                         legacy: 'legacyProfile' in entry ? entry.legacyProfile : undefined,
+                        legacyAccount: 'legacyAccountProfiles' in entry ? entry.legacyAccountProfiles : undefined,
                       }
                     : undefined,
                   fileResources: shipped && 'nativeFileResources' in entry ? entry.nativeFileResources : undefined,
@@ -453,7 +462,7 @@ export function createAgentAdapterV2Access(
             ) => {
               if (!nativeIdentity) assertPortableMemberAccess(catId, ref, undefined, managed);
               const historyScope = { ...scope, ...params };
-              let historyTransport = sessionTransport;
+              let historyTransport = nativeSession ? { transport } : sessionTransport;
               if (shipped && 'localSessionHistory' in entry && entry.localSessionHistory && entry.sessionIdPattern) {
                 const client = agentAdapterLocalSessionSchema.shape.clientId.safeParse(entry.clientId);
                 const localSessions = client.success
@@ -561,6 +570,7 @@ export function createAgentAdapterV2Access(
                   continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
                   requiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
                   acceptsNativeCompaction: shipped && capabilities?.nativeCompaction === true,
+                  restoreHistoryOnIdentityChange: shipped && capabilities?.staleIdentityRequiresHistory === true,
                 },
               ),
               get contextIdentity() {

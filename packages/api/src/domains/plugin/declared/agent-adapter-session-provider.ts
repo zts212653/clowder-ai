@@ -46,6 +46,7 @@ type SessionAction =
 type NativeContextUsage = { contextWindowSize: number; contextUsedTokens: number };
 type NativeExitDetail = { code?: string; message: string; cliDiagnostics?: CliDiagnostics };
 type NativeServedModel = NonNullable<AgentSessionEvent['nativeServedModel']>;
+type PreparedInput = Parameters<NonNullable<AgentAdapterNativeRuntime['recordPreparedInput']>>[0];
 
 // A scoped Host ACP carrier can retain typed transform details without adding fields to the Worker protocol.
 export const hostAcpUpdate = Symbol('host-acp-update');
@@ -130,6 +131,7 @@ export type AgentAdapterV2HostContext = Pick<
   instructions?: string;
   nativeMcp?: Pick<HostOptions, 'callbackEnv' | 'frozenNativeMcpConfig'>;
   nativePreferences?: Pick<HostOptions, 'executionPreferences' | 'reasoningEffortOverride'>;
+  nativeSettings?: { systemPrompt?: string; settingsDocument?: string; contextWindowTokens?: number | null };
   nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
   hasNonTextContent?: boolean;
   profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
@@ -149,7 +151,10 @@ export type AgentAdapterV2HostContext = Pick<
         invocationId: TurnInput['invocation']['invocationId'];
         nativeSessionId?: string;
         prepareWorkerTurn?: () => Promise<unknown>;
-        recordPreparedWorkerTurn?: (nativeInstructions: string) => Promise<unknown>;
+        recordPreparedWorkerTurn?: (
+          nativeInstructions: string,
+          facts?: Omit<PreparedInput, 'nativeInstructions'>,
+        ) => Promise<unknown>;
         onNativeBound?: (binding: (nativeSessionId: string) => Promise<void>) => void;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
@@ -744,11 +749,18 @@ export function createAgentAdapterSessionProvider(
       let onNativeBound: ((nativeSessionId: string) => Promise<void>) | undefined;
       const workerTurn =
         portableRef && prepare
-          ? (nativeInstructions: string | undefined) =>
+          ? (nativeInstructions: string | undefined, facts?: Omit<PreparedInput, 'nativeInstructions'>) =>
               prepare({
                 v: 1,
-                message: { body: prompt },
-                nativeInstructions: nativeInstructions ? [{ body: nativeInstructions }] : [],
+                message: { body: prompt + (facts?.promptSuffix ?? '') },
+                nativeInstructions: [
+                  ...(nativeInstructions
+                    ? [{ body: nativeInstructions, ...(facts && { injectionDecision: 'native_l0_compiled' as const }) }]
+                    : []),
+                  ...(facts?.appendInstructions
+                    ? [{ body: facts.appendInstructions, injectionDecision: 'route_append_system_prompt' as const }]
+                    : []),
+                ],
                 runtime: {
                   provider: portableRef,
                   carrier: 'worker',
@@ -756,8 +768,17 @@ export function createAgentAdapterSessionProvider(
                   model: (liveModel ? preferences?.model : binding.scope.model) || undefined,
                   reasoningEffort:
                     (liveEffort ? effort : typeof openedEffort === 'string' ? openedEffort : undefined) || undefined,
+                  ...(input.invocation.toolExecutionPolicy?.mode === 'read_only'
+                    ? { toolExecutionPolicy: 'read_only' as const }
+                    : {}),
                 },
-                tools: { finalSurface: 'unknown' },
+                tools: facts?.declaredServerNames
+                  ? {
+                      finalSurface: 'declared_only',
+                      declaredServerNames: facts.declaredServerNames,
+                      catCafeSchemas: [],
+                    }
+                  : { finalSurface: 'unknown' },
                 providerNativeVisibility: 'unsupported',
               })
           : undefined;
@@ -846,6 +867,13 @@ export function createAgentAdapterSessionProvider(
               nativePreferences: {
                 executionPreferences: hostOptions?.executionPreferences,
                 reasoningEffortOverride: hostOptions?.reasoningEffortOverride,
+              },
+              nativeSettings: {
+                systemPrompt: hostOptions?.systemPrompt,
+                settingsDocument: hostOptions?.compactionLaunchPlan?.ready
+                  ? hostOptions.compactionLaunchPlan.settingsDocument
+                  : undefined,
+                contextWindowTokens: hostOptions?.contextNativeWindowTokens,
               },
               nativeInteraction: {
                 runtimeInteractionPort: hostOptions?.runtimeInteractionPort,
