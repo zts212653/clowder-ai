@@ -12,6 +12,7 @@ import {
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { verifyPackageEntrypoint } from '../../external-runtime/package-entrypoint-authority.js';
 import type { VerifiedPluginPackageLocator } from '../../external-runtime/types.js';
+import type { resolveIsolatedTextAccount } from './isolated-text-account.js';
 
 const output = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('completed'), text: z.string().min(1).max(16_384) }),
@@ -23,7 +24,7 @@ const bootstrap = `
   import { pathToFileURL } from 'node:url';
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
-  const { entrypoint, manifest, action, text } = JSON.parse(Buffer.concat(chunks));
+  const { entrypoint, manifest, action, text, account } = JSON.parse(Buffer.concat(chunks));
   const { default: entry } = await import(pathToFileURL(entrypoint).href);
   const definition = await entry.create(manifest);
   const activation = await definition.start(Object.freeze({}));
@@ -34,7 +35,10 @@ const bootstrap = `
     }
     const answer = await actions[action](
       Object.freeze({ text, toolExecutionPolicy: 'none' }),
-      Object.freeze({ signal: new AbortController().signal }),
+      Object.freeze({
+        signal: new AbortController().signal,
+        ...(account ? { account: Object.freeze(account) } : {}),
+      }),
     );
     process.stdout.write(JSON.stringify(answer) + '\\n');
   } finally {
@@ -48,13 +52,14 @@ export type IsolatedAgentAdapterLauncher = (
   text: string,
   signal: AbortSignal,
   assertCurrent: () => Promise<void>,
+  account?: ReturnType<typeof resolveIsolatedTextAccount>,
 ) => Promise<string | undefined>;
 
 export function createIsolatedAgentAdapterLauncher(deps: {
   readonly packages: Pick<VerifiedPluginPackageLocator, 'resolveInstalledPackage'>;
   readonly dataDir: string;
 }): IsolatedAgentAdapterLauncher {
-  return async (packageRecord, action, text, signal, assertCurrent) => {
+  return async (packageRecord, action, text, signal, assertCurrent, account) => {
     await assertCurrent();
     const located = await deps.packages.resolveInstalledPackage(
       packageRecord.packageDigest,
@@ -101,7 +106,7 @@ export function createIsolatedAgentAdapterLauncher(deps: {
           assertLaunchCurrent: assertCurrent,
           bindExecutionOwner: false,
           inheritParentEnv: false,
-          stdinInput: JSON.stringify({ entrypoint, manifest: packageRecord.manifest, action, text }),
+          stdinInput: JSON.stringify({ entrypoint, manifest: packageRecord.manifest, action, text, account }),
         },
         {
           spawnFn: (command, args, options) =>

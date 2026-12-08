@@ -1,4 +1,6 @@
 import { addAbortListener } from 'node:events';
+import { isDeepStrictEqual } from 'node:util';
+import { catRegistry } from '@cat-cafe/shared';
 import {
   type AgentAdapterNativeRuntime,
   agentAdapterLocalSessionListSchema,
@@ -31,7 +33,9 @@ import {
   createAgentAdapterV2SessionProvider,
 } from './agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
+import { resolveIsolatedTextAccount } from './isolated-text-account.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
+import { isVerifiedAgentArchive } from './verified-agent-archive.js';
 
 export type Ref = { pluginId: string; contributionId: string };
 
@@ -117,6 +121,7 @@ export function createAgentAdapterV2Access(
   resolveTransport?: ResolveAgentAdapterV2Transport,
   createNativeSession?: typeof createUnifiedSessionGrant,
   launchIsolatedText?: IsolatedAgentAdapterLauncher,
+  isolatedTextProjectRoot?: string,
 ) {
   const discoveryTransports = new WeakMap<AbortSignal, Map<string, SelectedTransport>>();
   const workerResponseDeadlines = new WeakMap<AbortSignal, () => void>();
@@ -306,6 +311,16 @@ export function createAgentAdapterV2Access(
 
         const providers = new Map<string, HostSessionImplementation>();
         const capabilities = 'capabilities' in entry ? entry.capabilities : undefined;
+        const isolatedAuth = capabilities?.isolatedTextAuth;
+        const getIsolatedAccount =
+          isolatedAuth && isolatedTextProjectRoot && 'clientId' in entry && isVerifiedAgentArchive(admission, entry)
+            ? (catId: string) => {
+                const role = catRegistry.tryGet(catId)?.config;
+                return role?.clientId === entry.clientId
+                  ? resolveIsolatedTextAccount(isolatedTextProjectRoot, role, isolatedAuth.protocol)
+                  : undefined;
+              }
+            : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -417,8 +432,11 @@ export function createAgentAdapterV2Access(
                       NonNullable<HostSessionImplementation['prepareIsolatedText']>
                     > => {
                       if (lifetime.aborted || discoveryLifetime.signal.aborted) return undefined;
+                      let account: ReturnType<typeof resolveIsolatedTextAccount>;
                       try {
                         assertPortableMemberAccess(catId, ref);
+                        account = getIsolatedAccount?.(catId);
+                        if (isolatedAuth && !account) return undefined;
                       } catch {
                         return undefined;
                       }
@@ -431,6 +449,8 @@ export function createAgentAdapterV2Access(
                           signal.throwIfAborted();
                           await assertCurrent();
                           assertPortableMemberAccess(catId, ref);
+                          if (getIsolatedAccount && !isDeepStrictEqual(getIsolatedAccount(catId), account))
+                            throw new HostProviderLaunchRejected('Isolated adapter account changed');
                           const current = await active(ref);
                           if (
                             current?.lifetime !== lifetime ||
@@ -439,7 +459,14 @@ export function createAgentAdapterV2Access(
                             throw new HostProviderLaunchRejected('Isolated adapter activation changed');
                           signal.throwIfAborted();
                         };
-                        return launchIsolatedText(admission.packageRecord, action, text, signal, assertLaunchCurrent);
+                        return launchIsolatedText(
+                          admission.packageRecord,
+                          action,
+                          text,
+                          signal,
+                          assertLaunchCurrent,
+                          account,
+                        );
                       };
                     },
                   }

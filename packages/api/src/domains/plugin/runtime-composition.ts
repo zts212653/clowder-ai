@@ -797,6 +797,7 @@ export function createDormantPluginRuntimeComposition(
         grant: options.grantAgentAdapterNativeRuntime ?? grantAgentAdapterNativeRuntime,
       }),
     createIsolatedAgentAdapterLauncher({ packages, dataDir: resolveCatCafeDataRoot() }),
+    options.projectRoot,
   );
   const registry = options.agentSessionImplementations;
   const supervisor = new PluginRuntimeCarrierRouter(

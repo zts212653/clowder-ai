@@ -58,6 +58,23 @@ test('a V2 adapter opts into the isolated text operation without changing the le
   assert.equal(agentAdapterDeclaration.safeParse({ protocolVersion: 2, adapters: [adapter] }).success, true);
   const result = agentAdapterDeclaration.safeParse(isolated);
   assert.equal(result.success, true, 'the isolated text capability and executable operation must be recognized');
+  const accountCapability = { isolatedText: true, isolatedTextAuth: { protocol: 'fixture-http' } };
+  assert.equal(
+    agentAdapterDeclaration.safeParse({
+      protocolVersion: 2,
+      adapters: [{ ...isolated.adapters[0], capabilities: accountCapability }],
+    }).success,
+    true,
+    'an adapter can restrict isolated text to a bound account protocol',
+  );
+  assert.equal(
+    agentAdapterDeclaration.safeParse({
+      protocolVersion: 2,
+      adapters: [{ ...adapter, capabilities: { isolatedTextAuth: accountCapability.isolatedTextAuth } }],
+    }).success,
+    false,
+    'ordinary actions cannot request isolated account credentials',
+  );
   assert.equal(
     agentAdapterDeclaration.safeParse({
       protocolVersion: 2,

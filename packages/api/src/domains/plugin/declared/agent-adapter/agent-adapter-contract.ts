@@ -69,6 +69,7 @@ const adapterEntry = z
         resumeFallbackInstructions: z.boolean().optional(),
         mcp: agentAdapterMcpSchema.optional(),
         isolatedText: z.literal(true).optional(),
+        isolatedTextAuth: z.strictObject({ protocol: z.string().regex(segment) }).optional(),
       })
       .optional(),
   })
@@ -79,6 +80,10 @@ const adapterEntry = z
   .refine(
     ({ operations, capabilities }) => operations.includes('runIsolatedText') === (capabilities?.isolatedText === true),
     'Isolated text must declare both the capability and its operation',
+  )
+  .refine(
+    ({ capabilities }) => !capabilities?.isolatedTextAuth || capabilities.isolatedText === true,
+    'Isolated account authority requires the isolated text capability',
   );
 const packageAdapters = z.strictObject({
   protocolVersion: z.literal(2),
