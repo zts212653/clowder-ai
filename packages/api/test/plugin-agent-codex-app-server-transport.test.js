@@ -8,6 +8,7 @@ import {
   codexV2OAuthBindings,
   planCodexV2OAuthSettings,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
 import { makePrivateAgentTestDirectory } from './helpers/private-agent-test-directory.js';
 
@@ -53,7 +54,7 @@ test('only the official Codex App Server registration may receive the scoped nat
   );
 });
 
-test('managed OAuth rejects MCP present in any configuration layer before App Server launch', async () => {
+test('managed OAuth rejects MCP present in any configuration layer before App Server launch', async (t) => {
   if (process.platform !== 'win32') return;
   const root = await mkdtemp(join(tmpdir(), 'codex-v2-oauth-config-'));
   const oldProgramData = process.env.ProgramData;
@@ -72,7 +73,8 @@ test('managed OAuth rejects MCP present in any configuration layer before App Se
     const plan = planCodexV2OAuthSettings(home, cwd, 'synthetic-workspace');
     assert.equal(plan.provider, 'openai');
     assert.deepEqual(plan.args.slice(0, 2), ['app-server', '--stdio']);
-    assert.ok(plan.args.includes('features.hooks=false') && plan.args.includes('approval_policy="never"'));
+    const args = await signedCodexAppServerArgs(t, plan);
+    assert.ok(args.includes('features.hooks=false') && args.includes('approval_policy="never"'));
     const fakeMcp = '[mcp_servers.synthetic]\ncommand="never-started"\nenabled=false\n';
     await writeFile(join(cwd, '.codex', 'config.toml'), fakeMcp);
     assert.throws(() => planCodexV2OAuthSettings(home, cwd, 'synthetic-workspace'), /empty MCP/);

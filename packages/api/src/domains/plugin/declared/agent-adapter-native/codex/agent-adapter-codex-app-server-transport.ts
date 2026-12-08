@@ -3,7 +3,6 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
-import { agentAdapterOpenResultSchema } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
@@ -35,7 +34,11 @@ import {
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
-import { createAgentOpeningProcess, openDeclaredAgentConnection } from '../../agent-adapter/agent-opening-process.js';
+import {
+  createAgentOpeningProcess,
+  finishAgentOpening,
+  openDeclaredAgentConnection,
+} from '../../agent-adapter/agent-opening-process.js';
 import { retainAgentDiagnosticLine } from '../../agent-adapter/agent-served-model-observation.js';
 import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
@@ -208,6 +211,20 @@ function invocationSessionId(
 type FailureHandlers = Map<string, (detail: { code?: string; message: string }) => void>;
 type DeclaredConnection = Parameters<typeof openDeclaredAgentConnection>[0];
 
+async function readCodexOAuthLaunch(
+  context: AgentAdapterV2HostContext | undefined,
+  job: NonNullable<ReturnType<typeof windowsProviderHostScopeFor>>,
+  model: unknown,
+  ordinary: boolean,
+) {
+  const launch = context?.nativeLaunch;
+  if (launch?.watcher || launch?.memoryCuration)
+    return { mode: 'background' as const, scope: await readCodexV2WatcherScope(context, job, model) };
+  if (launch?.live) return { mode: 'live' as const, scope: await readCodexV2LiveScope(context, job) };
+  if (ordinary) return { mode: 'ordinary' as const, scope: await readOrdinaryCodexScope(context, job) };
+  return { mode: 'managed' as const, scope: await readCodexV2OAuthScope(context, model, job) };
+}
+
 async function openSession(
   invokeModule: ModuleInvoke,
   admitted: RegisteredTurns,
@@ -291,16 +308,15 @@ async function openSession(
       return observation.wrap(process);
     },
   });
-  const result = agentAdapterOpenResultSchema.parse(
-    await invokeModule(
+  const result = await finishAgentOpening(opening, () =>
+    invokeModule(
       'openSession',
       { ...params, cwd, waitForActiveWriter, processPlanId: declared?.plan.id },
       signal,
       opening.ports,
-    ).finally(opening.seal),
+    ),
   );
   if (result.ok) {
-    if (!opening.opened() || result.binding.state !== 'bound') rejected('native process did not bind a thread');
     admitted.set(sessionId, {
       instructions,
       scopeKey,
@@ -331,10 +347,11 @@ async function openOAuthSession(
   const requested = context.requestedNativeSessionId;
   const watcher = context.nativeLaunch?.watcher;
   const background = watcher ?? context.nativeLaunch?.memoryCuration;
-  const watcherScope = background ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
-  const liveScope = context.nativeLaunch?.live ? await readCodexV2LiveScope(context, job) : undefined;
-  const nativeScope = ordinary && !background && !liveScope ? await readOrdinaryCodexScope(context, job) : undefined;
-  const scope = watcherScope ?? liveScope ?? nativeScope ?? (await readCodexV2OAuthScope(context, params.model, job));
+  const launch = await readCodexOAuthLaunch(context, job, params.model, ordinary);
+  const { scope } = launch;
+  const watcherScope = launch.mode === 'background' ? launch.scope : undefined;
+  const liveScope = launch.mode === 'live' ? launch.scope : undefined;
+  const nativeScope = launch.mode === 'ordinary' ? launch.scope : undefined;
   const savedBinding = requested ? await codexV2OAuthBindings.inspect(scope.key, requested) : undefined;
   if (requested && !savedBinding)
     return {
@@ -367,6 +384,12 @@ async function openOAuthSession(
   let generatedImageHome: GeneratedImageHome | undefined;
   let accountScope: string | undefined;
   let accountAuthorized = false;
+  const identity = watcherScope?.account.mode === 'managed' ? context.nativeLaunch?.descriptor?.identity : undefined;
+  const expectedAccountProof = identity
+    ? createHash('sha256')
+        .update(JSON.stringify([identity.userId, identity.workspaceId]))
+        .digest('hex')
+    : undefined;
   const opening = createAgentOpeningProcess({
     signal,
     mayReplace:
@@ -374,32 +397,28 @@ async function openOAuthSession(
         ? () => !accountScope && windowsProviderHostScopeFor(sessionId) === job && !admitted.has(sessionId)
         : undefined,
     async launch(lifetime) {
-      const current = livePlan
-        ? { ...(await readCodexV2LiveScope(context, job)), ...livePlan }
-        : watcherPlan
-          ? { ...(await readCodexV2WatcherScope(context, job, params.model)), ...watcherPlan }
-          : ordinaryPlan
-            ? { ...(await readOrdinaryCodexScope(context, job)), ...ordinaryPlan }
-            : await readCodexV2OAuthScope(context, params.model, job);
-      if (current.key !== scope.key) rejected('managed OAuth execution scope changed');
+      const current = await readCodexOAuthLaunch(context, job, params.model, ordinary);
+      if (current.mode !== launch.mode || current.scope.key !== scope.key)
+        rejected('managed OAuth execution scope changed');
+      const plan = current.mode === 'managed' ? current.scope : (livePlan ?? processPlan);
+      if (!plan) rejected('managed OAuth launch plan is unavailable');
       await context.nativeLaunch?.assertSessionBindingCurrent?.();
       await ordinaryPlan?.assertLegacyCurrent();
       await watcherPlan?.assertCurrent();
       if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
       const observeServedModel =
-        observationEnabled &&
-        (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true));
+        observationEnabled && (ordinaryPlan || (current.mode === 'managed' && current.scope.allowServedModelTrace));
       const codexHome =
         !background &&
         !liveScope &&
         !context.nativeLaunch?.memoryCuration &&
-        typeof current.env.CODEX_HOME === 'string' &&
-        isAbsolute(current.env.CODEX_HOME)
-          ? current.env.CODEX_HOME
+        typeof plan.env.CODEX_HOME === 'string' &&
+        isAbsolute(plan.env.CODEX_HOME)
+          ? plan.env.CODEX_HOME
           : undefined;
       if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
         observation = createCodexAppServerObservation();
-      const env = observeServedModel ? { ...current.env, CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' } : current.env;
+      const env = observeServedModel ? { ...plan.env, CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' } : plan.env;
       const observeStderr =
         observeServedModel && observation
           ? { onLine: observation.observeStderr, retainLine: retainAgentDiagnosticLine }
@@ -415,9 +434,9 @@ async function openOAuthSession(
         };
       const process = await openDeclaredAgentConnection(declared, {
         invocationId: sessionId,
-        cwd: current.cwd,
-        args: current.args,
-        recipe: livePlan?.recipe ?? processPlan?.recipe,
+        cwd: current.scope.cwd,
+        args: plan.args,
+        recipe: plan.recipe,
         env,
         signal: lifetime,
         onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
@@ -430,81 +449,76 @@ async function openOAuthSession(
       return observation ? observation.wrap(process) : process;
     },
   });
-  const result = agentAdapterOpenResultSchema.parse(
-    await invokeModule(
-      'openSession',
-      {
-        ...params,
-        cwd: scope.cwd,
-        processPlanId: declared?.plan.id,
-        instructions,
-        planMode: nativeScope?.ordinary.explicitIdeate,
-        resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
-        waitForActiveWriter:
-          Boolean(requested) && !background && !liveScope && !context.nativeLaunch?.codexImportedHistory,
-        ...(livePlan
-          ? { nativePolicy: livePlan.nativePolicy, liveMcpServers: livePlan.liveMcpServers }
-          : processPlan
-            ? { nativePolicy: processPlan.nativePolicy, mcpPolicy: processPlan.mcpPolicy }
-            : {}),
-      },
-      signal,
-      {
-        ...opening.ports,
-        ...(watcher?.bounded && watcherPlan
-          ? {
-              watcher: watcherOpenPort(
-                watcher.bounded,
-                watcherPlan.providerInput,
-                () => accountAuthorized && !signal.aborted,
-                watcherPlan.disabledMcpServers,
-              ),
-            }
-          : watcher?.panel && watcherPlan
+  const result = await finishAgentOpening(
+    opening,
+    () =>
+      invokeModule(
+        'openSession',
+        {
+          ...params,
+          cwd: scope.cwd,
+          processPlanId: declared?.plan.id,
+          instructions,
+          planMode: nativeScope?.ordinary.explicitIdeate,
+          resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
+          waitForActiveWriter:
+            Boolean(requested) && !background && !liveScope && !context.nativeLaunch?.codexImportedHistory,
+          ...(livePlan
+            ? { nativePolicy: livePlan.nativePolicy, liveMcpServers: livePlan.liveMcpServers }
+            : processPlan
+              ? { nativePolicy: processPlan.nativePolicy, mcpPolicy: processPlan.mcpPolicy }
+              : {}),
+        },
+        signal,
+        {
+          ...opening.ports,
+          ...(watcher?.bounded && watcherPlan
             ? {
-                watcher: watcherPanelOpenPort(
-                  watcher.panel,
-                  instructions,
+                watcher: watcherOpenPort(
+                  watcher.bounded,
+                  watcherPlan.providerInput,
                   () => accountAuthorized && !signal.aborted,
                   watcherPlan.disabledMcpServers,
                 ),
               }
-            : {}),
-        ...(ordinary || watcher
-          ? {
-              async authorizeAccount(proof: string, requestedSignal: AbortSignal) {
-                const lifetime = AbortSignal.any([signal, requestedSignal]);
-                lifetime.throwIfAborted();
-                if (!opening.opened() || accountScope || typeof proof !== 'string' || !/^[a-f0-9]{64}$/u.test(proof))
-                  return false;
-                if (watcherScope?.account.mode === 'managed') {
-                  const identity = context.nativeLaunch?.descriptor?.identity;
+            : watcher?.panel && watcherPlan
+              ? {
+                  watcher: watcherPanelOpenPort(
+                    watcher.panel,
+                    instructions,
+                    () => accountAuthorized && !signal.aborted,
+                    watcherPlan.disabledMcpServers,
+                  ),
+                }
+              : {}),
+          ...(ordinary || watcher
+            ? {
+                async authorizeAccount(proof: string, requestedSignal: AbortSignal) {
+                  const lifetime = AbortSignal.any([signal, requestedSignal]);
+                  lifetime.throwIfAborted();
                   if (
-                    !identity ||
-                    proof !==
-                      createHash('sha256')
-                        .update(JSON.stringify([identity.userId, identity.workspaceId]))
-                        .digest('hex')
+                    !opening.opened() ||
+                    accountScope ||
+                    typeof proof !== 'string' ||
+                    !/^[a-f0-9]{64}$/u.test(proof) ||
+                    (watcherScope?.account.mode === 'managed' && proof !== expectedAccountProof)
                   )
                     return false;
-                }
-                accountScope = createHash('sha256')
-                  .update(JSON.stringify([scope.key, proof]))
-                  .digest('hex');
-                accountAuthorized = !savedBinding || (await savedBinding.matchesAccount(accountScope));
-                lifetime.throwIfAborted();
-                return accountAuthorized;
-              },
-            }
-          : {}),
-      },
-    ).finally(opening.seal),
+                  accountScope = createHash('sha256')
+                    .update(JSON.stringify([scope.key, proof]))
+                    .digest('hex');
+                  accountAuthorized = !savedBinding || (await savedBinding.matchesAccount(accountScope));
+                  lifetime.throwIfAborted();
+                  return accountAuthorized;
+                },
+              }
+            : {}),
+        },
+      ),
+    requested,
   );
   if (!result.ok) return result;
-  if (!opening.opened() || result.binding.state !== 'bound')
-    rejected('managed OAuth connection did not observe a native ID');
   const { nativeSessionId } = result.binding;
-  if (requested && nativeSessionId !== requested) rejected('managed OAuth connection changed the saved native ID');
   signal.throwIfAborted();
   if ((ordinary || watcher) && (!accountAuthorized || !accountScope))
     rejected('the native Codex account binding could not be recorded');
@@ -556,15 +570,10 @@ async function startTurn(
   if (usesOAuth) {
     const job = windowsProviderHostScopeFor(sessionId);
     if (!job) rejected('Windows invocation Job unavailable');
-    const watcherScope = background ? await readCodexV2WatcherScope(context, job, params.model) : undefined;
-    const liveScope = live ? await readCodexV2LiveScope(context, job) : undefined;
-    const ordinaryScope =
-      ordinary && !background && !liveScope ? await readOrdinaryCodexScope(context, job) : undefined;
-    const current =
-      watcherScope ?? liveScope ?? ordinaryScope ?? (await readCodexV2OAuthScope(context, params.model, job));
-    if (ordinaryScope) questionScope = { job, ordinary: ordinaryScope.ordinary };
-    scopeKey = current.key;
-    beforeProviderLaunch = current.beforeProviderLaunch;
+    const current = await readCodexOAuthLaunch(context, job, params.model, ordinary);
+    if (current.mode === 'ordinary') questionScope = { job, ordinary: current.scope.ordinary };
+    scopeKey = current.scope.key;
+    beforeProviderLaunch = current.scope.beforeProviderLaunch;
   } else {
     const gateway = resolveCodexV2Gateway(context, params.model);
     scopeKey = codexV2SessionScopeKey(await realpath(gateway.workingDirectory), gateway);

@@ -198,6 +198,7 @@ export async function planCodexV2WatcherProcess(
       kind: 'watcher',
       mode: scope.mode,
       effectScripts: agentNativeEffectScripts(),
+      initialAccount: account.mode === 'managed' ? account.scope.recipe.settings : undefined,
       settings: accountSettings,
       disabledServers: mcpServers,
     },

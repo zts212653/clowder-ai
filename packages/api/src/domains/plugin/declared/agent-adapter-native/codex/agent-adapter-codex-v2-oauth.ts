@@ -40,28 +40,15 @@ export function planCodexV2OAuthSettings(credentialHome: string, cwd: string, wo
   const selectedConfig = applyCodexAccountRequirements(config, requirements);
   const provider = selectedConfig.model_provider ?? 'openai';
   if (provider !== 'openai' && provider !== 'openai_https') rejected('managed OAuth provider is unavailable');
-  const args = [
-    'app-server',
-    '--stdio',
-    ...[
-      `model_provider=${JSON.stringify(provider)}`,
-      'forced_login_method="chatgpt"',
-      'cli_auth_credentials_store="file"',
-      `forced_chatgpt_workspace_id=${JSON.stringify(workspaceId)}`,
-      'approval_policy="never"',
-      'sandbox_mode="read-only"',
-      'web_search="disabled"',
-      'check_for_update_on_startup=false',
-      'mcp_servers={}',
-      'features.shell_tool=false',
-      'features.unified_exec=false',
-      'features.hooks=false',
-      'features.plugins=false',
-      'features.apps=false',
-    ].flatMap((value) => ['--config', value]),
-  ];
+  const settings = {
+    model_provider: provider,
+    forced_login_method: 'chatgpt',
+    cli_auth_credentials_store: 'file',
+    forced_chatgpt_workspace_id: workspaceId,
+  };
   return {
-    args,
+    args: ['app-server', '--stdio'],
+    recipe: { kind: 'managedOAuth', settings },
     provider,
     allowServedModelTrace:
       selectedConfig.openai_base_url === undefined &&
@@ -128,34 +115,31 @@ export async function readCodexV2OAuthScope(
   if (current.accountRevision !== captured.accountRevision || current.accountOwnerRoot !== captured.accountOwnerRoot)
     rejected('managed OAuth account changed');
   const { credentialHome, accountRevision } = current;
-  const { args, provider, allowServedModelTrace } = planCodexV2OAuthSettings(
+  const { args, recipe, provider, allowServedModelTrace } = planCodexV2OAuthSettings(
     credentialHome,
     cwd,
     captured.identity.workspaceId,
   );
-  const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH, ProgramData, HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY } =
-    process.env;
+  const system = [
+    'SystemRoot',
+    'WINDIR',
+    'ComSpec',
+    'PATHEXT',
+    'PATH',
+    'ProgramData',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+  ];
+  const privateHome = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TMP', 'TEMP', 'TMPDIR'];
   const env = finalizeCodexAccountEnvironment(current, {
     cwd,
     args,
+    rpcConfig: recipe.settings,
     env: {
-      ...(SystemRoot ? { SystemRoot } : {}),
-      ...(WINDIR ? { WINDIR } : {}),
-      ...(ComSpec ? { ComSpec } : {}),
-      ...(PATHEXT ? { PATHEXT } : {}),
-      ...(PATH ? { PATH } : {}),
-      ...(ProgramData ? { ProgramData } : {}),
-      ...(HTTP_PROXY ? { HTTP_PROXY } : {}),
-      ...(HTTPS_PROXY ? { HTTPS_PROXY } : {}),
-      ...(ALL_PROXY ? { ALL_PROXY } : {}),
-      ...(NO_PROXY ? { NO_PROXY } : {}),
-      HOME: credentialHome,
-      USERPROFILE: credentialHome,
-      APPDATA: credentialHome,
-      LOCALAPPDATA: credentialHome,
-      TMP: credentialHome,
-      TEMP: credentialHome,
-      TMPDIR: credentialHome,
+      ...Object.fromEntries(system.flatMap((name) => (process.env[name] ? [[name, process.env[name]!]] : []))),
+      ...Object.fromEntries(privateHome.map((name) => [name, credentialHome])),
     },
   });
   const key = createHash('sha256')
@@ -175,5 +159,13 @@ export async function readCodexV2OAuthScope(
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
-  return { cwd, args, env: childEnv, key, allowServedModelTrace, beforeProviderLaunch: launch.beforeProviderLaunch };
+  return {
+    cwd,
+    args,
+    recipe,
+    env: childEnv,
+    key,
+    allowServedModelTrace,
+    beforeProviderLaunch: launch.beforeProviderLaunch,
+  };
 }

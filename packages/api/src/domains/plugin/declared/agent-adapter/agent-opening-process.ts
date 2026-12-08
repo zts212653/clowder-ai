@@ -1,7 +1,8 @@
-import type {
-  AgentAdapterLaunchPlan,
-  AgentAdapterNativeRuntime,
-  AgentAdapterProcess,
+import {
+  type AgentAdapterLaunchPlan,
+  type AgentAdapterNativeRuntime,
+  type AgentAdapterProcess,
+  agentAdapterOpenResultSchema,
 } from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
@@ -46,6 +47,24 @@ export function createAgentOpeningProcess({
     };
   }
   return { ports, opened: () => admitted !== undefined, seal: () => grant.abort() };
+}
+
+/** A retained process and its first native ID belong to the same opening action. */
+export async function finishAgentOpening(
+  opening: ReturnType<typeof createAgentOpeningProcess>,
+  invoke: () => Promise<unknown>,
+  requestedNativeId?: string,
+) {
+  const result = agentAdapterOpenResultSchema.parse(await Promise.resolve().then(invoke).finally(opening.seal));
+  if (!result.ok) return result;
+  const { binding } = result;
+  if (
+    !opening.opened() ||
+    binding.state !== 'bound' ||
+    (requestedNativeId && requestedNativeId !== binding.nativeSessionId)
+  )
+    throw new HostProviderLaunchRejected('Native process did not open the admitted session');
+  return { ...result, binding };
 }
 
 export function openDeclaredAgentConnection(
