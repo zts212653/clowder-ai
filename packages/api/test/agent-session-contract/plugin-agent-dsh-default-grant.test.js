@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { stringify } from 'yaml';
@@ -48,6 +48,8 @@ test(
 
     const registry = new SessionImplementationRegistry();
     const temp = resolve(tmpdir());
+    const volume = parse(temp).root;
+    assert.equal(parse(resolve(desktop)).root.toLowerCase(), volume.toLowerCase(), 'use a TEMP on the Desktop volume');
     const root = await mkdtemp(join(temp, 'dsh-default-grant-'));
     const runtime = createDormantPluginRuntimeComposition({
       projectRoot: root,
@@ -62,8 +64,12 @@ test(
     const workspace = join(root, 'workspace');
     const nativeHome = join(root, 'fixture-desktop-home');
     const nativeCwd = join(nativeHome, 'profiles', 'desktop');
-    // Let the strict ACP guard create its own private same-volume root with the required DACL.
-    const bootstrapRoot = join(dirname(root), `cat-cafe-acp-h9-fixture-${randomUUID()}`);
+    // The audited ACP bootstrap requires both a private directory and trusted ancestors.
+    const bootstrapRoot = join(volume, `cat-cafe-acp-h9-fixture-${randomUUID()}`);
+    t.after(async () => {
+      assert.equal(dirname(bootstrapRoot), volume);
+      await rm(bootstrapRoot, { recursive: true, force: true, maxRetries: 3 });
+    });
     const template = join(root, 'cat-template.json');
     await mkdir(nativeCwd, { recursive: true });
     await mkdir(workspace);
@@ -324,20 +330,20 @@ test(
       );
       return events.at(-1)?.metadata?.sessionId;
     };
-    const workerStdio = ['0.1.0-alpha.6', '0.1.0-alpha.7'].includes(manifest.version);
-    const first = await invoke(
-      'DSH_DEFAULT_FIRST',
-      'first',
-      workerStdio
-        ? {
-            executionPreferences: {
-              ...binding.executionPreferences,
-              model: JSON.stringify(['fixture', 'override-model']),
-              effort: 'low',
-            },
-          }
-        : {},
+    const declaration = producer.adapterDeclaration.adapters.find(({ id }) => id === ref.contributionId);
+    const turnPlan = declaration?.launchPlan?.find(
+      ({ action, carrier, executable }) =>
+        action === 'startTurn' && carrier === 'acp' && executable.nativeInput?.registeredAcp,
     );
+    assert.ok(turnPlan?.frozenStdin?.controlMethods?.includes('setConfiguration'));
+
+    const first = await invoke('DSH_DEFAULT_FIRST', 'first', {
+      executionPreferences: {
+        ...binding.executionPreferences,
+        model: JSON.stringify(['fixture', 'override-model']),
+        effort: 'low',
+      },
+    });
     const nativeId = assertTurn(first, 'DSH_DEFAULT_REPLY_1');
     assert.ok(nativeId);
     const firstJob = await assertJobPresent(0, 'first');
@@ -347,7 +353,7 @@ test(
     });
     const resumed = await invoke('DSH_DEFAULT_RESUMED', 'resumed', {
       sessionId: nativeId,
-      ...(workerStdio ? { executionPreferences: { ...binding.executionPreferences, model: '', effort: '' } } : {}),
+      executionPreferences: { ...binding.executionPreferences, model: '', effort: '' },
     });
     assert.equal(assertTurn(resumed, 'DSH_DEFAULT_REPLY_2'), nativeId);
     assert.match(JSON.stringify(requests[1].messages), /DSH_DEFAULT_FIRST/);
@@ -415,14 +421,12 @@ test(
     assert.match(afterCancelHistory, /DSH_DEFAULT_REPLY_2/);
     assert.deepEqual(
       requests.map(({ model, reasoning_effort, reasoning }) => [model, reasoning_effort ?? reasoning?.effort]),
-      workerStdio
-        ? [
-            ['override-model', 'low'],
-            ['selected-model', 'high'],
-            ['selected-model', 'high'],
-            ['selected-model', 'high'],
-          ]
-        : Array.from({ length: 4 }, () => ['selected-model', 'high']),
+      [
+        ['override-model', 'low'],
+        ['selected-model', 'high'],
+        ['selected-model', 'high'],
+        ['selected-model', 'high'],
+      ],
     );
     for (const [index, body] of requests.entries()) {
       const roles = body.messages.map(({ role, content }) => [
