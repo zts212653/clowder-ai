@@ -36,9 +36,8 @@ test('the official CLI uses the selected gateway key and a distinct account home
   assert.notEqual(runs[0].home, runs[1].home);
   for (const [index, result] of runs.entries()) {
     assert.deepEqual(result.frames.at(-1), { kind: 'exit', code: 0 });
-    const frame = result.frames[0];
-    assert.ok(frame?.kind === 'record');
-    const record = frame.value as { env: Record<string, unknown>; argv: string[] };
+    assert.deepEqual(result.frames[0], { kind: 'record', value: { chosen: true } });
+    const record = result.receipt as { env: Record<string, unknown>; argv: string[] };
     assert.equal(record.env.OPENAI_API_KEY, index === 0 ? 'synthetic-key-a' : 'synthetic-key-b');
     assert.equal(record.env.CODEX_HOME, result.home);
     assert.equal(record.env.CODEX_SQLITE_HOME, result.home);

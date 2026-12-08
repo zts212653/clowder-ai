@@ -140,6 +140,8 @@ export function projectAgentAdapterPorts(
     if (recordPrepared)
       ports.recordPreparedInput = (input, requested) =>
         recordPrepared(agentAdapterPreparedInputSchema.parse(input), scopedSignal(requested));
+    const readHistory = native.readSessionFileAppend?.bind(native);
+    if (readHistory) ports.readSessionFileAppend = (requested) => readHistory(scopedSignal(requested));
     const requestJson = native.requestJson?.bind(native);
     if (requestJson && capability?.remoteHttp) {
       ports.requestJson = (input, requested) => requestJson(input, scopedSignal(requested));

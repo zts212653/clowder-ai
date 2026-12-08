@@ -1217,6 +1217,26 @@ export interface AgentServiceOptions {
   claudeTokenAccount?: boolean;
   /** Frozen native credential-directory selection. File contents remain with the native client. */
   nativeFileAccount?: { readonly credentialHome: string; readonly storage: 'cli_file' };
+  /** Physical location selected by the frozen account binding, including pre-adapter account layouts. */
+  nativeAccountHome?: {
+    readonly path: string;
+    readonly create?: true;
+    assertCurrent?(): void;
+    prepareEnvironment?(): { env: Record<string, string | null>; databasePath?: string };
+    observeDiagnostics?(
+      cwd: string,
+      readOnly: boolean,
+    ):
+      | {
+          env: Record<string, string>;
+          onLine(line: string): void;
+          retainLine(line: string): boolean;
+          result(
+            nativeSessionId: string,
+          ): import('./agents/providers/codex-served-model.js').CodexServedModelFacts | undefined;
+        }
+      | undefined;
+  };
   /** F320: immutable selected account launch snapshot; independent of displayName/token refresh. */
   codexAccountLaunch?: CodexAccountLaunchDescriptor;
   /** Host-local currentness checks for the admitted account and project. */

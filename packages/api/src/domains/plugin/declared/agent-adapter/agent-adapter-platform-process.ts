@@ -16,6 +16,11 @@ import {
 } from '../../../../utils/cli-process-ownership.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { buildUnixSupervisedSpawnPlan } from '../../../../utils/cli-supervised-process.js';
+import {
+  type LivenessWarningEvent,
+  type ProbeConfig,
+  ProcessLivenessProbe,
+} from '../../../../utils/ProcessLivenessProbe.js';
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import { createStderrTail } from '../../../../utils/stderr-tail.js';
 import type {
@@ -139,6 +144,8 @@ export function launchPlatformAgentAdapterProcess(
     enforceJobAbsent?: boolean;
     observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
     redactStderr?: (line: string) => string;
+    livenessProbe?: Partial<ProbeConfig> & { stallAutoKill?: boolean };
+    onLivenessWarning?: (warning: LivenessWarningEvent) => void;
   } = {},
 ): AgentAdapterProcess {
   const child = host.launch(plan);
@@ -146,6 +153,42 @@ export function launchPlatformAgentAdapterProcess(
   void closed.catch(() => {});
   const { stdout, stderr, stdin } = child;
   if (!stdout || !stderr || !stdin) throw new HostProviderLaunchRejected('Native provider has no stdio');
+
+  let observeOutput: (() => void) | undefined;
+  if (child.pid && options.livenessProbe) {
+    const probe = new ProcessLivenessProbe(child.pid, options.livenessProbe);
+    let firstEventAt: number | undefined;
+    let lastEventAt: number | undefined;
+    let interruptTimer: NodeJS.Timeout | undefined;
+    observeOutput = () => {
+      lastEventAt = Date.now();
+      firstEventAt ??= lastEventAt;
+      probe.notifyActivity();
+    };
+    probe.start();
+    const warnings = setInterval(() => {
+      for (const warning of probe.drainWarnings()) {
+        options.onLivenessWarning?.({ ...warning, firstEventAt, lastEventAt });
+        if (
+          !interruptTimer &&
+          options.livenessProbe?.stallAutoKill &&
+          warning.level === 'suspected_stall' &&
+          warning.state === 'idle-silent'
+        ) {
+          child.kill('SIGINT');
+          interruptTimer = setTimeout(() => {
+            void host.close().catch(() => undefined);
+          }, 3_000).unref();
+        }
+      }
+    }, probe.config.sampleIntervalMs).unref();
+    const dispose = () => {
+      clearInterval(warnings);
+      clearTimeout(interruptTimer);
+      probe.stop();
+    };
+    void closed.then(dispose, dispose);
+  }
 
   const trace = options.observeStderr;
   const redact = options.redactStderr;
@@ -159,10 +202,11 @@ export function launchPlatformAgentAdapterProcess(
       onLine(line) {
         trace?.onLine(line);
         if (trace && !trace.retainLine(line)) return;
-        if (forwardLines) forwardedStderr.write(`${redact ? redact(line) : line}\n`);
+        const safeLine = redact?.(line) ?? sanitizeCliStderr(line);
+        if (forwardLines) forwardedStderr.write(`${safeLine}\n`);
         if (options.onFailure) {
           // Sanitize each whole line before applying the retained tail limit.
-          stderrTail = `${stderrTail}${sanitizeCliStderr(line)}\n`.slice(-STDERR_TAP_MAX_CHARS);
+          stderrTail = `${stderrTail}${safeLine}\n`.slice(-STDERR_TAP_MAX_CHARS);
         }
       },
       retainLine: () => false,
@@ -189,7 +233,14 @@ export function launchPlatformAgentAdapterProcess(
   })();
 
   return {
-    stdout,
+    stdout: observeOutput
+      ? (async function* () {
+          for await (const bytes of stdout) {
+            observeOutput?.();
+            yield bytes;
+          }
+        })()
+      : stdout,
     stderr: forwardedStderr ?? stderr,
     write: (chunk) =>
       new Promise((resolve, reject) => stdin.write(chunk, (error) => (error ? reject(error) : resolve()))),

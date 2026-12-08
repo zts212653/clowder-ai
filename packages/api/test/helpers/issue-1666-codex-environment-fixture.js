@@ -96,6 +96,7 @@ export async function environmentFixture(t) {
       '  process.stdin.resume();',
       "  process.stdin.once('end', () => {",
       "    send({ type: 'thread.started', thread_id: nativeId });",
+      "    send({ type: 'turn.started' });",
       "    send({ type: 'turn.completed' });",
       '  });',
       '}',
@@ -134,6 +135,7 @@ export function installSelectedAccount(f, endpoint, envVars = accountEnv) {
   const executionAccount = codexExecutionAccountSnapshot(profile, descriptor);
   return {
     accountRef,
+    profile,
     descriptor,
     executionAccount,
     credentialVersion: endpoint && codexGatewayCredentialVersion(endpoint, apiKey),

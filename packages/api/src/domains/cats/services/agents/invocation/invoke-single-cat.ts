@@ -53,6 +53,7 @@ import { HOST_CUT, HOST_SLEEP_TERMINAL_REASON, type HostCutKind } from './stop-r
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -81,7 +82,9 @@ import { pluginMcpExposureProject } from '../../../../../config/capabilities/plu
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
 import { isPublishedCatalogSnapshotCurrent } from '../../../../../config/cat-registry-reconciliation.js';
+import { captureCodexCliAccount } from '../../../../../config/codex-account-environment.js';
 import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
+import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { parseOpenCodeModel, resolveEffectiveOpenCodeModel } from '../../../../../config/opencode-model.js';
 import { shouldTakeAction } from '../../../../../config/session-strategy.js';
 import { assertSafeTestConfigRoot } from '../../../../../config/test-config-write-guard.js';
@@ -188,7 +191,12 @@ import {
 } from '../../session/transcript-index/request-generation-source-policy.js';
 import { buildClaudeCompactionLaunchPlan } from '../providers/claude-compaction-launch-plan.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
-import { servedFactsPayload } from '../providers/codex-served-model.js';
+import {
+  createCodexServedModelTracker,
+  mergeRustLogDirective,
+  retainCodexDiagnosticLine,
+  servedFactsPayload,
+} from '../providers/codex-served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
 import { prepareSessionCredentialFile, releaseInvocationCredentialFile } from '../providers/session-credential-file.js';
@@ -4344,6 +4352,18 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     }
 
     const codexAccountLaunch = frozenExecutionBinding.codexAccountLaunch;
+    const nativeAccountCwd = workingDirectory ?? projectRoot;
+    const nativeAccountHome =
+      provider === 'openai' && (!catConfig?.carrier || catConfig.carrier === 'cli')
+        ? captureCodexCliAccount({
+            descriptor: codexAccountLaunch,
+            account: resolvedAccount,
+            accountEnv,
+            cwd: nativeAccountCwd,
+            projectRoot,
+            model: frozenExecutionBinding.executionPreferences?.model,
+          })
+        : undefined;
     const executionAccount = frozenExecutionBinding.executionAccount;
     const requiresImportedHistory =
       activeSessionRecordForResume?.externalImport?.cliSessionId === sessionId && Boolean(sessionId);
@@ -4411,6 +4431,47 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
       ...(accountEnv ? { accountEnv } : {}),
       ...(resolvedAccount?.claude ? { claudeTokenAccount: true } : {}),
       ...(resolvedAccount?.agy ? { nativeFileAccount: resolvedAccount.agy } : {}),
+      ...(nativeAccountHome
+        ? {
+            nativeAccountHome: {
+              ...nativeAccountHome,
+              observeDiagnostics(cwd: string, readOnly: boolean) {
+                if (
+                  codexAccountLaunch?.authMode === 'api_key' ||
+                  frozenExecutionBinding.codexLaunchPolicy?.servedModelObservation === 'off'
+                )
+                  return;
+                const args = [
+                  ...(readOnly ? ['--ignore-user-config'] : []),
+                  ...(codexAccountLaunch?.authMode === 'oauth' ? ['--config', 'model_provider="openai"'] : []),
+                ];
+                try {
+                  const { config } = readCodexLaunchProjection(nativeAccountHome.path, cwd, args);
+                  if (
+                    (config.model_provider !== undefined && config.model_provider !== 'openai') ||
+                    config.openai_base_url !== undefined ||
+                    config.chatgpt_base_url !== undefined
+                  )
+                    return;
+                } catch {
+                  return;
+                }
+                const tracker = createCodexServedModelTracker();
+                return {
+                  env: { RUST_LOG: mergeRustLogDirective(undefined) },
+                  onLine: tracker.onStderrLine,
+                  retainLine: retainCodexDiagnosticLine,
+                  result(nativeSessionId: string) {
+                    const latest = tracker.latest();
+                    const facts = tracker.snapshot();
+                    if (facts && latest && (!latest.promptCacheKey || latest.promptCacheKey === nativeSessionId))
+                      return { ...facts, carrier: 'exec' as const, eventType: latest.eventType };
+                  },
+                };
+              },
+            },
+          }
+        : {}),
       ...(codexAccountLaunch ? { codexAccountLaunch } : {}),
       ...(service.usesSessionInstructions ? { systemPrompt: openCodeL0Instructions ?? params.systemPrompt } : {}),
       ...(service.usesSessionInstructions ? { executionAccountProjectRoot: frozenExecutionBinding.projectRoot } : {}),

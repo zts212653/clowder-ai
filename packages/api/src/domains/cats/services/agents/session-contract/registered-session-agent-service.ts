@@ -339,7 +339,11 @@ export class RegisteredSessionAgentService implements AgentService {
       options?.toolExecutionPolicy?.mode === 'plugin_native' &&
       options.pluginNativeLaunch &&
       this.input.prepareScopedAcpLaunch;
-    const provider = scopedAcp ? source?.scopedAcpProvider : binding.provider;
+    const provider = scopedAcp
+      ? source?.scopedAcpProvider
+      : options?.toolExecutionPolicy?.mode === 'plugin_native' && options.pluginNativeLaunch
+        ? (source?.scopedMemberProvider ?? binding.provider)
+        : binding.provider;
     const metadata = { ...(this.input.metadata ?? { provider: 'session-contract', model: 'unknown' }) };
     let code: string | undefined;
     const toolPolicy = options?.toolExecutionPolicy;

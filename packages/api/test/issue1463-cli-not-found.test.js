@@ -8,17 +8,14 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
+import { createAgentLaunchHome } from '../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 
 const { buildCliNotFoundDiagnostic } = await import('../dist/utils/cli-diagnostics.js');
 const { shouldTrigger, TRIGGERING_REASON_CODES } = await import(
   '../dist/domains/cats/services/frustration/FrustrationDetector.js'
-);
-const { grantAgentAdapterCodexExec } = await import(
-  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-native-grant.js'
 );
 const { invalidateCliCommand, resolveCliCommand } = await import('../dist/utils/cli-resolve.js');
 
@@ -90,53 +87,30 @@ test('cli_not_found never auto-files an issue, while spawn_failed still does', (
 });
 
 test('the official Codex grant stops when the executable is missing', async (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'issue1463-codex-'));
+  const exec = await declaredCodexExecFixture(t);
+  const home = await createAgentLaunchHome();
   const previous = Object.fromEntries(
     ['HOME', 'USERPROFILE', 'PATH', 'APPDATA', 'LOCALAPPDATA'].map((key) => [key, process.env[key]]),
   );
-  t.after(() => {
+  t.after(async () => {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
     invalidateCliCommand('codex');
-    rmSync(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
   });
   Object.assign(process.env, { HOME: home, USERPROFILE: home, PATH: home, APPDATA: home, LOCALAPPDATA: home });
   invalidateCliCommand('codex');
   assert.equal(resolveCliCommand('codex'), null);
-  const instructions = 'Fixture identity';
-  const sessionId = 'issue1463-codex';
-  const prompt = 'Fixture request';
-  const request = {
-    catId: 'codex',
-    activationSignal: t.signal,
-    hostSession: {
-      sessionId,
-      cwd: home,
-      instructions,
-      prompt,
-      hostOptions: {
-        executionPreferences: { clientId: 'openai', carrier: 'cli' },
-        beforeProviderLaunch: () => assert.fail('a missing binary cannot reach request recording'),
-      },
-    },
+  const session = { sessionId: 'issue1463-codex', prompt: 'Fixture request' };
+  const context = {
+    cwd: home,
+    roleId: 'codex',
+    instructions: 'Fixture identity',
+    nativeAccountHome: { path: home },
+    recordPreparedWorkerTurn: () => assert.fail('a missing binary cannot reach request recording'),
   };
-  const prepare = grantAgentAdapterCodexExec({ ...request, action: 'openSession' })?.prepare;
-  assert.ok(prepare);
-  await prepare({ hostSessionId: sessionId, instructions }, t.signal);
-  const run = grantAgentAdapterCodexExec({ ...request, action: 'startTurn' })?.run;
-  assert.ok(run);
-  await assert.rejects(
-    run(
-      {
-        hostSessionId: sessionId,
-        stdin: prompt,
-        args: ['exec', '--json', '-c', `developer_instructions=${JSON.stringify(instructions)}`, '--', '-'],
-      },
-      t.signal,
-    ),
-    { message: 'Codex executable is unavailable' },
-  );
-  grantAgentAdapterCodexExec({ ...request, action: 'release' });
+  await exec.open(session, context);
+  await assert.rejects(exec.turn(session, context), /Agent helper native executable is unavailable/);
 });

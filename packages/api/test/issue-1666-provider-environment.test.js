@@ -9,8 +9,10 @@ import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
+import { captureCodexCliAccount } from '../dist/config/codex-account-environment.js';
 import { projectAgentAdapterPorts } from '../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { bindWindowsProviderHostScope, createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
+import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import {
   assertIsolatedChild,
   assertSelectedProxy,
@@ -54,71 +56,39 @@ const { createCodexAppServerTransport } = await import(
   '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'
 );
 hook.deregister();
-// The native grant imports App Server through the F322 reader.
-const { grantAgentAdapterNativeRuntime } = await import(
-  '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-native-grant.js'
-);
-
-function cliAccountGrant(f, account, activationSignal, invocationId, resume, hostOverrides) {
-  const { admission, declaration } = officialAgentArchiveFixture('official.agent-codex', 'codex');
-  const context = {
-    ...admission.instance,
-    contributionId: declaration.id,
-    packageProvenance: admission.packageRecord.provenance,
-    activationSignal,
-    catId: 'codex',
-    hostSession: {
-      sessionId: invocationId,
-      cwd: f.cwd,
-      model,
-      instructions,
-      prompt,
-      executionAccount: account.executionAccount,
-      nativeSessionId: resume,
-      resumeNativeSessionId: resume,
-      hostOptions: {
-        invocationId,
-        executionAccountProjectRoot: f.root,
-        codexAccountLaunch: account.descriptor,
-        codexGatewayCredentialVersion: account.credentialVersion,
-        callbackEnv,
-        executionPreferences: { clientId: 'openai', carrier: 'cli', configurationSource: 'managed_account', model },
-        toolExecutionPolicy: { mode: 'read_only' },
-        ...hostOverrides,
-      },
-    },
-  };
-  return (action) => grantAgentAdapterNativeRuntime({ ...context, action });
-}
-
-async function cliTurn(f, account, signal, resume, hostOverrides) {
+async function cliTurn(t, f, account, resume, overrides) {
   const invocationId = randomUUID();
-  const grant = cliAccountGrant(f, account, signal, invocationId, resume, hostOverrides);
-  assert.ok(
-    await grant('openSession').prepare(
-      { hostSessionId: invocationId, instructions, resumeNativeSessionId: resume },
-      signal,
-    ),
-  );
-  const args = [
-    'exec',
-    ...(resume ? ['resume', resume] : []),
-    '--json',
-    '-c',
-    `developer_instructions=${JSON.stringify(instructions)}`,
-    '--model',
+  const exec = await declaredCodexExecFixture(t);
+  const nativeAccountHome = captureCodexCliAccount({
+    descriptor: account.descriptor,
+    account: account.profile,
+    cwd: f.cwd,
+    projectRoot: f.root,
     model,
-    '--',
-    '-',
-  ];
-  return Array.fromAsync(await grant('startTurn').run({ hostSessionId: invocationId, args, stdin: prompt }, signal));
+    accountEnv: { OPENAI_API_KEY: account.profile.apiKey },
+  });
+  const session = { sessionId: invocationId, prompt };
+  const context = {
+    invocationId,
+    cwd: f.cwd,
+    roleId: 'codex',
+    model,
+    instructions,
+    nativeAccountHome,
+    profileProjectRoot: f.root,
+    executionAccount: account.executionAccount,
+    toolExecutionPolicy: { mode: 'read_only' },
+    ...overrides,
+  };
+  assert.equal((await exec.open(session, { ...context, requestedNativeSessionId: resume })).nativeSessionId, resume);
+  return exec.turn(session, { ...context, nativeSessionId: resume });
 }
 
 test('official Codex CLI selects and isolates the gateway environment on first call and exact resume', async (t) => {
   const f = await environmentFixture(t);
   const account = installSelectedAccount(f, baseUrl);
   for (const resume of [undefined, nativeId]) {
-    const frames = await cliTurn(f, account, t.signal, resume);
+    const frames = await cliTurn(t, f, account, resume);
     assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
     assert.ok(frames.some((frame) => frame.kind === 'record' && frame.value?.type === 'turn.completed'));
   }
@@ -135,27 +105,21 @@ test('official tool-enabled Codex CLI exempts local MCP from its selected HTTPS 
   const proxy = 'http://selected.fixture.invalid:3128';
   const account = installSelectedAccount(f, httpsBaseUrl, { HTTPS_PROXY: proxy });
   const localMcp = 'http://127.0.0.1:9/mcp';
-  const frames = await cliTurn(f, account, t.signal, undefined, {
+  const frames = await cliTurn(t, f, account, undefined, {
     toolExecutionPolicy: undefined,
-    frozenCodexMcpInput: {
-      available: true,
-      resolved: true,
-      allowedWorkspaceDirs: f.cwd,
-      servers: [
-        {
-          name: 'local_fixture',
-          transport: 'streamableHttp',
-          url: localMcp,
-          enabled: true,
-          catCafe: false,
-          plugin: false,
-        },
-      ],
+    nativeMcp: {
+      callbackEnv: { ...callbackEnv, CAT_CAFE_CREDENTIAL_FILE: join(f.root, 'fixture-credential.json') },
+      frozenNativeMcpConfig: {
+        source: 'capabilities.json',
+        servers: { local_fixture: { type: 'http', url: localMcp } },
+        pluginMcpServerNames: [],
+        catCafeMcpServerNames: [],
+      },
     },
   });
   assert.deepEqual(frames.at(-1), { kind: 'exit', code: 0 });
   const [{ argv, env }] = await readReceipts(f);
-  assert.ok(argv.includes(`mcp_servers.local_fixture.url=${JSON.stringify(localMcp)}`));
+  assert.ok(argv.some((arg) => arg.startsWith('mcp_servers.') && arg.includes(localMcp)));
   assert.equal(env.HTTPS_PROXY, proxy);
   assert.deepEqual(new Set(env.NO_PROXY?.split(',')), new Set(['localhost', '127.0.0.1', '::1']));
 });
@@ -165,8 +129,8 @@ test('official Codex CLI refuses to launch when the selected account proxy chang
   const account = installSelectedAccount(f, httpsBaseUrl);
   let changed = false;
   await assert.rejects(
-    cliTurn(f, account, t.signal, undefined, {
-      beforeProviderLaunch() {
+    cliTurn(t, f, account, undefined, {
+      async recordPreparedWorkerTurn() {
         changeSelectedProxy(f, account);
         changed = true;
       },

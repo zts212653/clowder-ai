@@ -43,6 +43,7 @@ const log = createModuleLogger('provider-mcp-config');
 
 export interface ProviderMcpConfigPlan {
   readonly servers: Record<string, Record<string, unknown>>;
+  readonly suppressed?: Record<string, { url?: string }>;
   readonly source: 'capabilities.json' | 'fallback';
   readonly pluginMcpServerNames: readonly string[];
   readonly catCafeMcpServerNames: readonly string[];
@@ -86,6 +87,7 @@ export async function captureProviderMcpConfig(input: {
 
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const managedMcpServerNames = new Set<string>();
+  const suppressed: Record<string, { url?: string }> = {};
   const pluginMcpServerNames: string[] = [];
   const catCafeMcpServerNames: string[] = [];
   let resolved = false;
@@ -107,7 +109,10 @@ export async function captureProviderMcpConfig(input: {
       }
       for (const s of resolveServersForCat(capConfig, catId, { accessScope })) {
         managedMcpServerNames.add(s.name);
-        if (!s.enabled) continue;
+        if (!s.enabled) {
+          suppressed[s.name] = s.transport === 'streamableHttp' && s.url ? { url: s.url } : {};
+          continue;
+        }
         if (isManagedCatCafeSplit(s)) {
           const ep = CAT_CAFE_SPLIT_ENTRYPOINTS.get(s.name)!;
           const epPath = resolveManagedMcpEntrypoint(ep);
@@ -210,6 +215,7 @@ export async function captureProviderMcpConfig(input: {
   );
   return structuredClone({
     servers: mcpServers,
+    ...(Object.keys(suppressed).length && { suppressed }),
     source: resolved ? 'capabilities.json' : 'fallback',
     pluginMcpServerNames,
     catCafeMcpServerNames,

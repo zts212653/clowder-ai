@@ -448,6 +448,10 @@ export function createAgentAdapterV2Access(
                     nativeLaunch: memberPlans.some(
                       ({ executable }) => executable.source === 'packageNode' && executable.nativeInput !== undefined,
                     ),
+                    frozenAccount: memberPlans.some(
+                      ({ executable }) =>
+                        executable.source === 'packageNode' && executable.nativeInput?.useFrozenAccountProfile,
+                    ),
                   }
                 : undefined;
             const plannedTransport = memberPlans?.length
@@ -541,7 +545,7 @@ export function createAgentAdapterV2Access(
                   : {}),
               });
             };
-            const legacyCarrier = plannedTransport ? undefined : nativeSession;
+            const legacyCarrier = plannedTransport && !managed?.frozenAccount ? undefined : nativeSession;
             const preparedNativeModes = managed
               ? (memberPlans?.flatMap(({ action, mode, executable }) =>
                   action === 'startTurn' &&
@@ -555,7 +559,7 @@ export function createAgentAdapterV2Access(
               ({ executable }) =>
                 executable.source === 'packageNode' && executable.nativeInput?.profileLease !== undefined,
             );
-            const provider: HostSessionImplementation = legacyCarrier?.createProvider(
+            const legacyProvider = legacyCarrier?.createProvider(
               catId,
               lifetime,
               (action, params, signal, hostSession) =>
@@ -584,7 +588,9 @@ export function createAgentAdapterV2Access(
                     },
                   }),
                 }),
-            ) ?? {
+            );
+            const preparedCarrier = managed?.frozenAccount ? legacyProvider?.contextIdentity : undefined;
+            const provider: HostSessionImplementation = (plannedTransport ? undefined : legacyProvider) ?? {
               ...createAgentAdapterSessionProvider(
                 {
                   invoke: (action, params, signal, hostContext) => {
@@ -614,6 +620,10 @@ export function createAgentAdapterV2Access(
                         ({ executable }) =>
                           executable.source === 'packageNode' && executable.nativeInput?.messageImages === true,
                       ) === true),
+                  ignoresNativeCliConfig: managed?.frozenAccount === true,
+                  ...(preparedCarrier && {
+                    preparedInputRuntime: { ...preparedCarrier, protocol: preparedCarrier.carrier },
+                  }),
                   recordsPreparedInput: (mode) => preparedNativeModes.includes(mode),
                   acceptsNativeGoals: shipped && entry.operations.includes('goal'),
                 },
@@ -622,6 +632,7 @@ export function createAgentAdapterV2Access(
                   declaresInput: entry.operations.includes('input'),
                   declaresInspectInput: entry.operations.includes('inspectInput'),
                   declaresProviderSummary: capabilities?.providerSummary === true,
+                  nativeLivenessWarnings: managed?.frozenAccount === true,
                   nativeOutputSignatureRole:
                     shipped && capabilities?.nativeOutputSignatures === true ? catId : undefined,
                   continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
@@ -631,8 +642,12 @@ export function createAgentAdapterV2Access(
                 },
               ),
               get contextIdentity() {
-                return lifetime.aborted ? undefined : contextIdentity;
+                return lifetime.aborted ? undefined : (contextIdentity ?? legacyProvider?.contextIdentity);
               },
+              get contextCapability() {
+                return lifetime.aborted ? undefined : legacyProvider?.contextCapability;
+              },
+              ...(managed?.frozenAccount && legacyProvider ? { scopedMemberProvider: legacyProvider } : {}),
               ...(leasedTurn || declaredTurn
                 ? { sessionLifetime: 'turn' as const }
                 : sessionLifetime

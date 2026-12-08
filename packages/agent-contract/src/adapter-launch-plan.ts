@@ -51,6 +51,10 @@ export const agentAdapterLaunchPlanSchema = z
         nativeInput: z
           .strictObject({
             command: pathCommand,
+            useFrozenAccountProfile: z.literal(true).optional(),
+            historyAppend: z
+              .strictObject({ directory: packagePath, suffix: z.string().regex(/^\.[a-z0-9]{1,16}$/) })
+              .optional(),
             accountSlots: z
               .strictObject({ apiKey: credentialName.optional(), endpoint: credentialName.optional() })
               .optional(),

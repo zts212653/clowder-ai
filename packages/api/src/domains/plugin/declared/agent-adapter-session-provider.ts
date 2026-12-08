@@ -17,6 +17,7 @@ import {
   agentAdapterReleaseResultSchema,
   agentAdapterV2EventSchema,
 } from '@clowder-ai/agent-contract';
+import { deriveAutoCompactTokenLimit } from '../../../config/cat-config-loader.js';
 import type { NativeExitDiagnostic } from '../../../utils/cli-types.js';
 import type { LivenessWarningEvent } from '../../../utils/ProcessLivenessProbe.js';
 import type {
@@ -150,17 +151,16 @@ function nativeAcpFacts(options?: HostOptions) {
 /** Launch inputs for the trusted Host resolver. These never become module invocation parameters. */
 export type AgentAdapterV2HostContext = Pick<
   HostOptions,
-  'executionAccount' | 'accountEnv' | 'toolExecutionPolicy' | 'nativeFileAccount' | 'assertSessionBindingCurrent'
+  | 'executionAccount'
+  | 'accountEnv'
+  | 'toolExecutionPolicy'
+  | 'nativeFileAccount'
+  | 'nativeAccountHome'
+  | 'assertSessionBindingCurrent'
 > & {
   nativeLaunch?: ReturnType<typeof projectNativeLaunch>;
   legacyScope?: AgentAdapterSessionScope;
   instructions?: string;
-  nativeSettings?: {
-    systemPrompt?: string;
-    settingsDocument?: string;
-    contextWindowTokens?: number | null;
-    cliConfigArgs?: readonly string[];
-  };
   nativeMcp?: Pick<
     HostOptions,
     'callbackEnv' | 'frozenNativeMcpConfig' | 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'
@@ -174,6 +174,16 @@ export type AgentAdapterV2HostContext = Pick<
   >;
   nativeAcpRegistration?: ReturnType<typeof nativeAcpFacts>;
   nativeHistory?: { authority: NonNullable<HostOptions['agyAcpRecovery']>; hostSessionId?: string };
+  nativeSettings?: {
+    systemPrompt?: string;
+    settingsDocument?: string;
+    contextWindowTokens?: number | null;
+    autoCompactTokenLimit?: number;
+    nativeReasoningEffort?: string;
+    nativePolicy?: HostOptions['codexLaunchPolicy'];
+    accountWorkspaceId?: string;
+    cliConfigArgs?: readonly string[];
+  };
   nativeInteraction?: Pick<HostOptions, 'runtimeInteractionPort' | 'auditContext'>;
   hasNonTextContent?: boolean;
   profileOwner?: Pick<NonNullable<HostOptions['auditContext']>, 'userId' | 'threadId'>;
@@ -198,6 +208,8 @@ export type AgentAdapterV2HostContext = Pick<
           facts?: Omit<PreparedInput, 'nativeInstructions'>,
         ) => Promise<unknown>;
         onNativeBound?: (binding: (nativeSessionId: string) => Promise<void>) => void;
+        livenessProbe?: NonNullable<NonNullable<TurnInput['hostOptions']>['livenessProbe']>;
+        onLivenessWarning?: (warning: LivenessWarningEvent) => void;
         beforeRemoteLaunch?: HostOptions['beforeProviderLaunch'];
         onRemoteExecutionDispatched?: HostOptions['onRemoteExecutionDispatched'];
         recordNativeExitDetail?: (detail: NativeExitDetail) => void;
@@ -252,6 +264,8 @@ interface PortableSessionTransport {
   readonly declaresResumeFallbackInstructions?: boolean;
   readonly acceptsNativeFileEvidence?: boolean;
   readonly acceptsNativeImages?: boolean;
+  readonly ignoresNativeCliConfig?: boolean;
+  readonly preparedInputRuntime?: { provider: string; carrier: string; protocol: string };
   readonly recordsPreparedInput?: (mode: 'normal' | 'read_only') => boolean;
   readonly acceptsNativeGoals?: boolean;
 }
@@ -603,6 +617,7 @@ export function createAgentAdapterSessionProvider(
             hostOptions,
             options.requiredToolsPreflight,
             portable.acceptsNativeImages,
+            portable.ignoresNativeCliConfig,
           );
         const reply = portable
           ? await portable.invoke(
@@ -643,6 +658,7 @@ export function createAgentAdapterSessionProvider(
                 profileOwner: hostOptions?.auditContext,
                 profileProjectRoot: hostOptions?.executionAccountProjectRoot,
                 nativeFileAccount: hostOptions?.nativeFileAccount,
+                nativeAccountHome: hostOptions?.nativeAccountHome,
                 assertSessionBindingCurrent: hostOptions?.assertSessionBindingCurrent,
                 instructions: effectiveInstructions,
                 nativeMcp: {
@@ -830,6 +846,7 @@ export function createAgentAdapterSessionProvider(
       const prepare = hostOptions?.beforeProviderLaunch;
       const openedEffort = binding.scope.config?.effort;
       const portableRef = portable?.portableRef;
+      const preparedRuntime = portable?.preparedInputRuntime;
       let onNativeBound: ((nativeSessionId: string) => Promise<void>) | undefined;
       const workerTurn =
         portableRef && prepare
@@ -846,9 +863,7 @@ export function createAgentAdapterSessionProvider(
                     : []),
                 ],
                 runtime: {
-                  provider: portableRef,
-                  carrier: 'worker',
-                  protocol: 'agent-adapter-v2',
+                  ...(preparedRuntime ?? { provider: portableRef, carrier: 'worker', protocol: 'agent-adapter-v2' }),
                   model: facts?.nativeModel ?? ((liveModel ? preferences?.model : binding.scope.model) || undefined),
                   reasoningEffort:
                     facts?.nativeEffort ??
@@ -864,7 +879,7 @@ export function createAgentAdapterSessionProvider(
                       catCafeSchemas: [],
                     }
                   : { finalSurface: 'unknown' },
-                providerNativeVisibility: 'unsupported',
+                providerNativeVisibility: preparedRuntime ? 'unknown' : 'unsupported',
               })
           : undefined;
       const staged = portable?.recordsPreparedInput?.(
@@ -898,6 +913,11 @@ export function createAgentAdapterSessionProvider(
               },
             })
           : undefined;
+      const nativeWindow =
+        hostOptions?.contextNativeWindowTokens === undefined
+          ? hostOptions?.contextCapacity?.windowTokens
+          : hostOptions.contextNativeWindowTokens;
+      const nativePreferences = hostOptions?.executionPreferences;
       const nativeLaunch =
         portable &&
         projectNativeLaunch(
@@ -905,6 +925,7 @@ export function createAgentAdapterSessionProvider(
           activeWork ? { ...hostOptions, beforeProviderLaunch: activeWork.recordInitial } : hostOptions,
           options.requiredToolsPreflight,
           portable.acceptsNativeImages,
+          portable.ignoresNativeCliConfig,
         );
       const stream = await (portable
         ? portable.invoke(
@@ -915,7 +936,7 @@ export function createAgentAdapterSessionProvider(
               ...(liveModel ? { model: preferences?.model } : {}),
               ...(liveEffort ? { effort } : {}),
             },
-            signal,
+            liveness?.workerSignal ?? signal,
             {
               action: 'startTurn',
               ...(portable.preservesNativeCarrier
@@ -934,13 +955,16 @@ export function createAgentAdapterSessionProvider(
                     onRemoteExecutionDispatched: hostOptions?.onRemoteExecutionDispatched,
                   }
                 : {}),
-              ...(workerTurn &&
-                (staged
-                  ? { recordPreparedWorkerTurn: workerTurn }
-                  : { prepareWorkerTurn: () => workerTurn(binding.scope.instructions) })),
+              ...(staged && (workerTurn || preparedRuntime)
+                ? { recordPreparedWorkerTurn: workerTurn ?? (async () => {}) }
+                : workerTurn
+                  ? { prepareWorkerTurn: () => workerTurn(binding.scope.instructions) }
+                  : {}),
               onNativeBound(listener) {
                 onNativeBound = listener;
               },
+              livenessProbe: hostOptions?.livenessProbe,
+              onLivenessWarning: liveness?.report,
               cwd: hostOptions?.workingDirectory,
               invocationId: turn.invocationId,
               executionAccount: hostOptions?.executionAccount,
@@ -948,6 +972,7 @@ export function createAgentAdapterSessionProvider(
               profileOwner: hostOptions?.auditContext,
               profileProjectRoot: hostOptions?.executionAccountProjectRoot,
               nativeFileAccount: hostOptions?.nativeFileAccount,
+              nativeAccountHome: hostOptions?.nativeAccountHome,
               assertSessionBindingCurrent: hostOptions?.assertSessionBindingCurrent,
               instructions: binding.scope.instructions,
               nativeMcp: {
@@ -973,7 +998,19 @@ export function createAgentAdapterSessionProvider(
                 settingsDocument: hostOptions?.compactionLaunchPlan?.ready
                   ? hostOptions.compactionLaunchPlan.settingsDocument
                   : undefined,
-                contextWindowTokens: hostOptions?.contextNativeWindowTokens,
+                contextWindowTokens: nativeWindow,
+                autoCompactTokenLimit:
+                  nativeWindow && nativeWindow > 0 ? deriveAutoCompactTokenLimit(nativeWindow) : undefined,
+                nativeReasoningEffort: nativePreferences
+                  ? resolveCliEffortOverride(
+                      nativePreferences.clientId,
+                      nativePreferences.model ?? '',
+                      nativePreferences.effort ?? '',
+                      hostOptions?.reasoningEffortOverride,
+                    ).effective
+                  : undefined,
+                nativePolicy: hostOptions?.codexLaunchPolicy,
+                accountWorkspaceId: hostOptions?.codexAccountLaunch?.identity?.workspaceId,
               },
               nativeAcpRegistration: nativeAcpFacts(hostOptions),
               ...(hostOptions?.agyAcpRecovery

@@ -1,6 +1,19 @@
-import { readCodexAccountIdentity, sameCodexIdentity } from './codex-account-identity.js';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { codexAccountProxyEnvironment, sameCodexAccountProxyEnvironment } from '../utils/codex-network-environment.js';
+import {
+  type RuntimeProviderProfile,
+  resolveByAccountRef,
+  validateRuntimeProviderBinding,
+} from './account-resolver.js';
+import { inspectCodexLogin, readCodexAccountIdentity, sameCodexIdentity } from './codex-account-identity.js';
 import type { CodexAccountLaunchDescriptor } from './codex-account-launch.js';
-import { codexCanonicalPath } from './codex-account-launch.js';
+import {
+  codexApiSharesConversationState,
+  codexCanonicalPath,
+  resolveCodexAccountLaunch,
+  resolveCodexApiExecutionHome,
+} from './codex-account-launch.js';
 import { withoutUnreviewedCodexEnvironment } from './codex-env-namespace.js';
 import {
   codexCliConfig,
@@ -250,4 +263,88 @@ export function finalizeCodexAccountEnvironment(
   )
     conflict('sqlite_home');
   return env;
+}
+
+/** Preserve the physical profile and selected account when the signed CLI helper launches a turn. */
+export function captureCodexCliAccount({
+  descriptor,
+  account,
+  accountEnv,
+  cwd,
+  projectRoot,
+  model,
+}: {
+  descriptor?: CodexAccountLaunchDescriptor;
+  account: RuntimeProviderProfile | null;
+  accountEnv?: Readonly<Record<string, string>>;
+  cwd: string;
+  projectRoot: string;
+  model?: string;
+}) {
+  const api = descriptor?.authMode === 'api_key';
+  const endpoint = api && account?.baseUrl && URL.canParse(account.baseUrl) ? new URL(account.baseUrl) : undefined;
+  if (api && !account?.baseUrl) return;
+  const path =
+    api && account?.baseUrl
+      ? resolveCodexApiExecutionHome(descriptor, account.baseUrl, cwd, {})
+      : (descriptor?.credentialHome ?? codexCanonicalPath(process.env.CODEX_HOME || join(homedir(), '.codex'), cwd));
+  const proxy = api ? codexAccountProxyEnvironment(account?.envVars, endpoint?.protocol === 'http:') : undefined;
+  return {
+    path,
+    ...(api && { create: true as const }),
+    assertCurrent() {
+      if (!descriptor || !account || account.syntheticNative) return;
+      const current = resolveByAccountRef(projectRoot, account.id);
+      if (
+        current?.client !== 'openai' ||
+        current.authType !== account.authType ||
+        validateRuntimeProviderBinding('openai', current, model)
+      )
+        throw new Error('Codex execution account is unavailable');
+      const launch = resolveCodexAccountLaunch(current, { cwd });
+      if (
+        launch.accountRevision !== descriptor.accountRevision ||
+        launch.accountOwnerRoot !== descriptor.accountOwnerRoot ||
+        current.apiKey !== account.apiKey ||
+        current.baseUrl !== account.baseUrl
+      )
+        throw new Error('Codex execution account changed');
+      if (
+        api &&
+        !sameCodexAccountProxyEnvironment(
+          proxy,
+          codexAccountProxyEnvironment(current.envVars, endpoint?.protocol === 'http:'),
+        )
+      )
+        throw new Error('Codex selected account proxy configuration changed');
+      if (launch.authMode === 'oauth') {
+        if (current.apiKey || current.baseUrl || inspectCodexLogin(launch.credentialHome, cwd).status !== 'ready')
+          throw new Error('Codex OAuth login is unavailable');
+      } else if (api) {
+        if (
+          !current.apiKey ||
+          !endpoint ||
+          (endpoint.protocol !== 'https:' &&
+            !(endpoint.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname))) ||
+          endpoint.username ||
+          endpoint.password ||
+          endpoint.search ||
+          endpoint.hash ||
+          codexApiSharesConversationState(launch.authMode, current.baseUrl)
+        )
+          throw new Error('Codex gateway account is unavailable');
+      }
+    },
+    prepareEnvironment() {
+      if (!descriptor) return { env: {} };
+      const env = finalizeCodexAccountEnvironment(descriptor, {
+        env: { HOME: homedir(), ...accountEnv, ...proxy },
+        selectedApiEnv: accountEnv,
+        args: descriptor.authMode === 'oauth' ? ['--config', 'model_provider="openai"'] : [],
+        cwd,
+        ...(api && { executionHome: path }),
+      });
+      return { env, databasePath: env.CODEX_SQLITE_HOME };
+    },
+  };
 }

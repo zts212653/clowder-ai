@@ -293,6 +293,10 @@ export interface AgentAdapterNativeRuntime {
   /** Persist the bounded follow-up before emitting it on the already admitted process. */
   recordContinuation?(input: z.infer<typeof agentAdapterContinuationRequestSchema>, signal: AbortSignal): Promise<void>;
   recordPreparedInput?(input: z.infer<typeof agentAdapterPreparedInputSchema>, signal: AbortSignal): Promise<void>;
+  /** Read the current action's captured append after physical retirement. */
+  readSessionFileAppend?(
+    signal: AbortSignal,
+  ): Promise<Extract<AgentAdapterNativeFrame, { kind: 'session_file_append' }> | undefined>;
   prepareActiveWorkContinuation?(
     input: z.infer<typeof agentAdapterActiveWorkContinuationSchema>,
     signal: AbortSignal,

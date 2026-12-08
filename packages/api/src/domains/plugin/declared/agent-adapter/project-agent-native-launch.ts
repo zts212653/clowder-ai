@@ -7,6 +7,7 @@ export function projectNativeLaunch(
   options: HostOptions | undefined,
   adapterChecksRequiredTools = false,
   acceptsNativeImages = false,
+  ignoresNativeCliConfig = false,
 ) {
   if (!options) return;
   const clientId = options.executionPreferences?.clientId;
@@ -107,7 +108,7 @@ export function projectNativeLaunch(
         (options.panelWatcher && mode !== 'watcher_panel') ||
         (live && Boolean(watcher || memoryCuration || mode || options.frozenCodexMcpInput)) ||
         (!adapterChecksRequiredTools && options.requiredTools?.length) ||
-        options.cliConfigArgs?.length ||
+        (!ignoresNativeCliConfig && options.cliConfigArgs?.length) ||
         options.contentBlocks?.some(
           (block) => block.type !== 'text' && !(acceptsNativeImages && block.type === 'image'),
         ),

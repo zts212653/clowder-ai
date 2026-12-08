@@ -29,8 +29,8 @@ import {
   materializeSessionMcpServers,
 } from '../../../cats/services/agents/providers/acp/acp-session-env.js';
 import {
+  captureProviderMcpConfig,
   materializeProviderMcpConfig,
-  resolveProviderMcpConfig,
 } from '../../../cats/services/agents/providers/provider-mcp-config.js';
 import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
@@ -48,10 +48,12 @@ import {
   createAgentLaunchHome,
   createAgentLaunchProcess,
   isAgentReadWorkspaceSeparated,
+  openAgentAccountProfile,
   openAgentNativeProfile,
   readAgentAssetPaths,
   releaseAgentLaunchHome,
 } from './agent-launch-gatekeeper.js';
+import { captureAgentSessionFileAppend } from './agent-session-file-append.js';
 import { acquireNativeProcessLease } from './native-profile-lease/acquire.js';
 import { lendAgentWorkspaceConfig, maskUnapprovedWorkspaceMcp } from './agent-workspace-config-lease.js';
 
@@ -109,6 +111,9 @@ export function createAgentLaunchTransport({
   const processes = new Map<string, Set<AgentAdapterProcess>>();
   const profiles = new Map<string, Promise<string>>();
   const hasProfile = managedProfile || fileResources?.some(({ root }) => root === 'profile');
+  const useFrozenAccount = plans.some(
+    ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.useFrozenAccountProfile,
+  );
 
   async function retireSession(sessionId: string, release: boolean) {
     await Promise.all([...(processes.get(sessionId) ?? [])].map((child) => child.terminate()));
@@ -191,11 +196,14 @@ export function createAgentLaunchTransport({
       if ((await currentRevision()) !== revision)
         throw new HostProviderLaunchRejected('Agent launch activation changed');
       assertMember(context);
+      if (useFrozenAccount) context?.nativeAccountHome?.assertCurrent?.();
       await context?.assertSessionBindingCurrent?.();
     }
+    if (useFrozenAccount) context.nativeAccountHome?.assertCurrent?.();
     const { executionAccount, profileProjectRoot, profileOwner, roleId } = context;
     const accountRef = 'controlAccountRef' in context ? context.controlAccountRef : executionAccount?.accountRef;
     const usesSavedAccount =
+      useFrozenAccount ||
       managedProfile?.legacyAccount ||
       scopedPlans.some(
         ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.accountModels,
@@ -204,11 +212,11 @@ export function createAgentLaunchTransport({
       usesSavedAccount &&
       accountRef &&
       profileProjectRoot &&
-      !context.nativePreferences?.executionPreferences?.nativeAuthentication
+      (useFrozenAccount || !context.nativePreferences?.executionPreferences?.nativeAuthentication)
         ? resolveByAccountRef(profileProjectRoot, accountRef)
         : undefined;
     if (
-      managedProfile?.legacyAccount &&
+      (managedProfile?.legacyAccount || useFrozenAccount) &&
       executionAccount &&
       !savedAccount &&
       !context.nativePreferences?.executionPreferences?.nativeAuthentication
@@ -245,7 +253,10 @@ export function createAgentLaunchTransport({
     if (hasProfile && !profile) {
       const layout = managedProfile?.legacy;
       const accountLayout = managedProfile?.legacyAccount?.[accountMode];
-      if (configuredProfile && roleId) {
+      if (useFrozenAccount) {
+        if (!context.nativeAccountHome) throw new HostProviderLaunchRejected('Agent account profile is unavailable');
+        profile = openAgentAccountProfile(context.nativeAccountHome);
+      } else if (configuredProfile && roleId) {
         const { rootField, rootEnvironment, defaultRoot, nameField, directory } = configuredProfile;
         const baseHome = await realpath(homedir());
         const selectedRoot = readAgentRoleSetting(role, rootField);
@@ -414,6 +425,23 @@ export function createAgentLaunchTransport({
     let startedRecording = false;
     let recorded = false;
     let child: AgentAdapterProcess | undefined;
+    let retired = false;
+    let nativeBinding = context.action === 'startTurn' ? context.nativeSessionId : undefined;
+    let readAppend: Awaited<ReturnType<typeof captureAgentSessionFileAppend>>;
+    const capturesHistory =
+      action === 'startTurn' &&
+      scopedPlans.some(
+        ({ executable }) => executable.source === 'packageNode' && executable.nativeInput?.historyAppend,
+      );
+    if (capturesHistory && context.action === 'startTurn') {
+      context.onNativeBound?.(async (nativeSessionId) => {
+        nativeBinding = nativeSessionId;
+      });
+    }
+    const accountLaunch = useFrozenAccount ? context.nativeAccountHome?.prepareEnvironment?.() : undefined;
+    const diagnostics = capturesHistory
+      ? context.nativeAccountHome?.observeDiagnostics?.(workspace, mode === 'read_only')
+      : undefined;
     const open = createAgentLaunchProcess({
       plans: scopedPlans,
       action,
@@ -427,9 +455,19 @@ export function createAgentLaunchTransport({
       prompt: action === 'startTurn' && typeof params.prompt === 'string' ? params.prompt : undefined,
       instructions: context.instructions ?? (typeof params.instructions === 'string' ? params.instructions : undefined),
       sessionHome,
-      accountEnv: managedProfile ? context.accountEnv : undefined,
-      accountSlots: savedAccount ? { apiKey: savedAccount.apiKey, endpoint: savedAccount.baseUrl } : undefined,
+      accountEnv: managedProfile ? (accountLaunch?.env ?? context.accountEnv) : undefined,
+      accountSlots:
+        savedAccount?.authType === 'api_key'
+          ? { apiKey: savedAccount.apiKey, endpoint: savedAccount.baseUrl }
+          : undefined,
       callbackToken: managedProfile ? context.nativeMcp?.callbackEnv?.CAT_CAFE_CALLBACK_TOKEN : undefined,
+      diagnosticEnv: diagnostics?.env,
+      observeStderr: diagnostics,
+      onFailure: context.action === 'startTurn' ? context.recordNativeExitDetail : undefined,
+      liveness:
+        useFrozenAccount && context.action === 'startTurn'
+          ? { livenessProbe: context.livenessProbe, onLivenessWarning: context.onLivenessWarning }
+          : undefined,
       prepareHelperInput: managedProfile
         ? async (
             {
@@ -452,6 +490,7 @@ export function createAgentLaunchTransport({
               nativeSettings,
               existingProfile,
               accountStorage,
+              historyAppend,
             },
             runHome,
             profileHome,
@@ -472,6 +511,14 @@ export function createAgentLaunchTransport({
                 !isPrivateDirectorySecure([accountHome]))
             )
               throw new HostProviderLaunchRejected('Agent account storage is outside its admitted scope');
+            if (historyAppend && capturesHistory) {
+              readAppend = await captureAgentSessionFileAppend({
+                root: join(profileHome, historyAppend.directory),
+                resumedId: nativeBinding,
+                suffix: historyAppend.suffix,
+                signal: AbortSignal.any([signal, activation]),
+              });
+            }
             if (
               directory &&
               (!(await lstat(directory)).isDirectory() ||
@@ -480,9 +527,10 @@ export function createAgentLaunchTransport({
             )
               throw new HostProviderLaunchRejected('Agent file account directory is unsafe');
             const { callbackEnv, frozenNativeMcpConfig } = context.nativeMcp ?? {};
-            let servers: Readonly<Record<string, unknown>> | undefined;
+            let servers: Readonly<Record<string, Record<string, unknown>>> | undefined;
             let credentialFile: string | undefined;
             const workspaceMcpStaged = Boolean(workspaceMcpFile && context.nativeMcp?.workspaceEnabled !== false);
+            let suppressedServers: Record<string, { url?: string }> | undefined;
             let fileBackedCallback: Record<string, string> | undefined;
             if (
               ((mcpConfiguration && (!workspaceMcpFile || workspaceMcpStaged)) || acpMcpConfiguration) &&
@@ -498,15 +546,11 @@ export function createAgentLaunchTransport({
               fileBackedCallback = { ...rest, CAT_CAFE_CREDENTIAL_FILE: credentialFile };
             }
             if (mcpConfiguration && fileBackedCallback) {
-              if (frozenNativeMcpConfig) {
-                ({ servers } = await materializeProviderMcpConfig(frozenNativeMcpConfig, {
-                  callbackEnv: fileBackedCallback,
-                  credentialFile,
-                }));
-              } else {
+              let plan = frozenNativeMcpConfig;
+              if (!plan) {
                 const mcpServerPath = process.env.CAT_CAFE_MCP_SERVER_PATH?.trim() || resolveDefaultMcpServerPath();
                 if (!mcpServerPath) throw new HostProviderLaunchRejected('Agent MCP runtime is unavailable');
-                servers = await resolveProviderMcpConfig({
+                plan = await captureProviderMcpConfig({
                   mcpServerPath,
                   callbackEnv: fileBackedCallback,
                   credentialFile,
@@ -515,6 +559,11 @@ export function createAgentLaunchTransport({
                   provider: typeof mcpConfiguration === 'string' ? mcpConfiguration : undefined,
                 });
               }
+              ({ servers } = await materializeProviderMcpConfig(plan, {
+                callbackEnv: fileBackedCallback,
+                credentialFile,
+              }));
+              suppressedServers = plan.suppressed;
             }
             const acpMcpServers =
               acpMcpConfiguration && context.nativeMcp
@@ -690,7 +739,8 @@ export function createAgentLaunchTransport({
               brand: { name: deploymentDefaults.brand.name, displayName: deploymentDefaults.brand.displayName },
               hostHome,
               hostRuntimeRoot,
-              ...(managedProfile?.legacyAccount && { accountMode }),
+              ...((managedProfile?.legacyAccount || useFrozenAccount) && { accountMode }),
+              accountDatabasePath: accountLaunch?.databasePath,
               ...(existingProfileScope && { existingProfile: existingProfileScope }),
               ...(accountModels &&
                 savedAccount &&
@@ -735,7 +785,7 @@ export function createAgentLaunchTransport({
                   credentialVersion: context.executionAccount?.credentialVersion,
                 },
               }),
-              ...(servers && { mcpConfiguration: { mcpServers: servers }, credentialFile }),
+              ...(servers && { mcpConfiguration: { mcpServers: servers, suppressedServers }, credentialFile }),
               ...(acpMcpConfiguration && {
                 acpMcpServers,
                 ...(credentialFile && { credentialFile }),
@@ -806,6 +856,26 @@ export function createAgentLaunchTransport({
               if (lease && context.action === 'startTurn') context.onNativeBound?.(lease.bindConversation);
               return {
                 metadata: { ...metadata, ...(approval && { approvalBridgeFile: approval.bridgeFile }) },
+                ...(servers && {
+                  credentials: Object.values(servers).flatMap(({ env, headers }) => [
+                    ...(headers && typeof headers === 'object'
+                      ? Object.values(headers).flatMap((value) =>
+                          typeof value === 'string' && value
+                            ? [value, ...(value.startsWith('Bearer ') && value.length > 7 ? [value.slice(7)] : [])]
+                            : [],
+                        )
+                      : []),
+                    ...(env && typeof env === 'object'
+                      ? Object.entries(env).flatMap(([key, value]) =>
+                          /(?:TOKEN|SECRET|PASSWORD|API_KEY|AUTHORIZATION)/i.test(key) &&
+                          typeof value === 'string' &&
+                          value
+                            ? [value]
+                            : [],
+                        )
+                      : []),
+                  ]),
+                }),
                 bindWindowsJob: lease?.bindWindowsJob,
                 async dispose() {
                   try {
@@ -840,6 +910,7 @@ export function createAgentLaunchTransport({
       activation,
       assertCurrent,
       onRetired() {
+        retired = true;
         const active = processes.get(sessionId);
         if (!active || !child) return;
         active.delete(child);
@@ -854,6 +925,20 @@ export function createAgentLaunchTransport({
         {
           ...coordinates,
           ...(control && 'publishCompaction' in context && { publishCompaction: context.publishCompaction }),
+          ...(capturesHistory && {
+            async readSessionFileAppend(requested) {
+              requested.throwIfAborted();
+              if (!retired || !nativeBinding) return;
+              const nativeSessionId = nativeBinding;
+              nativeBinding = undefined;
+              if (context.action === 'startTurn') {
+                const facts = diagnostics?.result(nativeSessionId);
+                if (facts) context.recordNativeServedModel?.(facts);
+              }
+              const append = await readAppend?.(nativeSessionId, Date.now());
+              return append && { kind: 'session_file_append' as const, nativeSessionId, ...append };
+            },
+          }),
           ...(needsRecord &&
             record && {
               async recordPreparedInput({ nativeInstructions, ...facts }, requested) {

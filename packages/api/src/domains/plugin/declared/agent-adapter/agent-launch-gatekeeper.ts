@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, posix, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { isDeepStrictEqual } from 'node:util';
 import { escapeRegExp } from '@cat-cafe/shared';
@@ -23,6 +23,7 @@ import {
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
+import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
@@ -81,9 +82,13 @@ type LaunchScope = {
   prompt?: string;
   instructions?: string;
   sessionHome?: string;
-  accountEnv?: Readonly<Record<string, string>>;
+  accountEnv?: Readonly<Record<string, string | null>>;
   accountSlots?: { apiKey?: string; endpoint?: string };
   callbackToken?: string;
+  diagnosticEnv?: Readonly<Record<string, string>>;
+  observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
+  onFailure?: (detail: { code?: string; message: string }) => void;
+  liveness?: Pick<Extract<AgentAdapterV2HostContext, { action: 'startTurn' }>, 'livenessProbe' | 'onLivenessWarning'>;
   prepareHelperInput?: (
     input: NonNullable<Extract<AgentAdapterLaunchPlan['executable'], { source: 'packageNode' }>['nativeInput']>,
     runHome: string,
@@ -91,6 +96,7 @@ type LaunchScope = {
     signal: AbortSignal,
   ) => Promise<{
     metadata: Readonly<Record<string, unknown>>;
+    credentials?: readonly string[];
     bindWindowsJob?: (job: WindowsJobOwnerRecord) => void;
     dispose?: () => Promise<void>;
   }>;
@@ -156,6 +162,34 @@ export async function openAgentNativeProfile(
   if (process.platform === 'win32') createWin32PrivateDirectory(path);
   else await mkdir(path, { recursive: true, mode: 0o700 });
   if (!pathsEqual(path, await realpath(path)) || !isPrivateDirectorySecure([path]))
+    refuse('Agent launch private directory is unsafe');
+  return path;
+}
+
+/** Adopt the member's existing profile without rekeying its native history. */
+export async function openAgentAccountProfile(profile: { path: string; create?: true }): Promise<string> {
+  const { path, create } = profile;
+  if (!isAbsolute(path)) refuse('Agent account profile must be absolute');
+  const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (!existing) {
+    if (!create) refuse('Agent account profile is unavailable');
+    const dataRoot = resolve(resolveCatCafeDataRoot());
+    if (!isPathUnderRoots(path, [dataRoot]) || pathsEqual(path, dataRoot))
+      refuse('Agent account profile is outside its private data root');
+    await mkdir(dataRoot, { recursive: true });
+    if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
+    await ensureAgentProfileDirectory(dataRoot, relative(dataRoot, dirname(path)).split(sep).join('/'));
+    if (process.platform === 'win32') createWin32PrivateDirectory(path);
+    else await mkdir(path, { recursive: true, mode: 0o700 });
+  }
+  if (
+    !(existing ?? (await lstat(path))).isDirectory() ||
+    !pathsEqual(path, await realpath(path)) ||
+    !isPrivateDirectorySecure([path])
+  )
     refuse('Agent launch private directory is unsafe');
   return path;
 }
@@ -509,15 +543,18 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           return value ? [[name, value]] : [];
         }),
       );
-      const secrets = scope.callbackToken
-        ? [...Object.values(accountEnv), scope.callbackToken]
-        : Object.values(accountEnv);
+      const secrets = [
+        ...Object.values(accountEnv),
+        ...(scope.callbackToken ? [scope.callbackToken] : []),
+        ...(preparedHelper?.credentials ?? []),
+      ];
       const redact = secrets.length ? redactAgentCredentialOutput(secrets) : undefined;
       const env = buildChildEnv(
         {
           ...Object.fromEntries(systemKeys.map((key) => [key, process.env[key] ?? null])),
           ...plan.env,
           ...accountEnv,
+          ...scope.diagnosticEnv,
           GIT_TERMINAL_PROMPT: '0',
           ...(inputFile ? { AGENT_ADAPTER_INPUT_FILE: inputFile } : {}),
           HOME: home,
@@ -537,6 +574,9 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         host,
         { command: frozen.executable, args, cwd, env },
         {
+          observeStderr: scope.observeStderr,
+          onFailure: scope.onFailure,
+          ...scope.liveness,
           redactStderr: (line) => sanitizeCliStderr(redact?.line(line) ?? line, { additionalHomePaths: [home] }),
         },
       );
