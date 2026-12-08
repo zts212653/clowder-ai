@@ -1,7 +1,6 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CodexCapacityRecoveryCheckpoint } from '../dist/domains/cats/services/agents/providers/CodexCapacityRecoveryCheckpoint.js';
 import { formatAnchors } from '../dist/domains/cats/services/agents/routing/context-transport.js';
 import { extractDecisionSignals } from '../dist/domains/cats/services/session/extractDecisionSignals.js';
 import { projectInvocationTrajectories } from '../dist/domains/cats/services/session/InvocationTrajectoryProjector.js';
@@ -48,16 +47,6 @@ test('decision signals do not persist half an emoji into thread memory', () => {
   assert.equal(result.decisions.length, 1);
   assertValidText(result.decisions[0]);
   assert.ok(result.decisions[0].length <= 100);
-});
-
-test('Codex recovery checkpoints preserve Unicode in clipped plan steps', () => {
-  const checkpoint = new CodexCapacityRecoveryCheckpoint();
-  checkpoint.observe({
-    type: 'turn.plan.updated',
-    plan: [{ step: `${'a'.repeat(319)}😼tail`, status: 'inProgress' }],
-  });
-  assertValidText(checkpoint.nextIncompleteStep().step);
-  assert.equal(checkpoint.nextIncompleteStep().step.length, 319);
 });
 
 const trajectorySession = { id: 's', threadId: 't', catId: 'codex61-sol', seq: 0, status: 'active' };

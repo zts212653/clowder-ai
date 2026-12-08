@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -112,66 +112,73 @@ test(
       );
       for (let round = 1; round <= 3; round++) {
         const messages = [];
-        for await (const message of runWatcherFixtureCarrier(`OWN_NOTE_${round - 1}\nRAW_INCREMENT_${round}`, {
-          invocationId: `watcher-native-${round}`,
-          hostSessionId: 'watcher-logical',
-          sessionId,
-          requireExactResume: Boolean(sessionId),
-          workingDirectory: root,
-          callbackEnv: {
-            ...env,
-            CODEX_AUTH_MODE: 'api_key',
-            OPENAI_API_KEY: 'fixture-key',
-            OPENAI_BASE_URL: `${apiUrl}/v1`,
-          },
-          signal: AbortSignal.timeout(25_000),
-          toolExecutionPolicy: surface.policy,
-          requiredTools: surface.requiredTools,
-          boundedWatcher: {
-            async configureProvider() {
-              return {};
+        for await (const message of runWatcherFixtureCarrier(
+          `OWN_NOTE_${round - 1}\nRAW_INCREMENT_${round}`,
+          {
+            invocationId: `watcher-native-${round}`,
+            hostSessionId: 'watcher-logical',
+            sessionId,
+            requireExactResume: Boolean(sessionId),
+            workingDirectory: root,
+            callbackEnv: {
+              ...env,
+              CODEX_AUTH_MODE: 'api_key',
+              OPENAI_API_KEY: 'fixture-key',
+              OPENAI_BASE_URL: `${apiUrl}/v1`,
             },
-            instructions: watcherSystemPrompt('codex'),
-            config: surface.config,
-            tools: surface.tools.map((tool) => ({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-            })),
-            async callTool() {
-              throw new Error('Fixture does not call tools');
-            },
-            outputSchema: {
-              type: 'object',
-              properties: {
-                v: { type: 'integer' },
-                notes: { type: 'string' },
-                consumedThrough: { type: 'string' },
-                outcome: { type: 'string' },
+            signal: AbortSignal.timeout(25_000),
+            toolExecutionPolicy: surface.policy,
+            requiredTools: surface.requiredTools,
+            boundedWatcher: {
+              async configureProvider() {
+                return {};
               },
-              required: ['v', 'notes', 'consumedThrough', 'outcome'],
-              additionalProperties: false,
-            },
-            async beforeTurn({ client }) {
-              const loaded = await client.request('config/read', { cwd: root, includeLayers: false });
-              assert.ok(
-                loaded.config?.mcp_servers?.unrelated_poison,
-                'poison server must exist in the actual inherited native config',
-              );
-              return true;
-            },
-            async accepted(input) {
-              turnId = input.turnId;
-            },
-            async completed({ threadId, client }) {
-              const read = await client.request('thread/read', { threadId, includeTurns: true });
-              assert.equal(read.thread.id, sessionId);
-              assert.equal(read.thread.turns.length, 1);
-              await client.request('thread/revert', { threadId, beforeTurnId: turnId });
-              completed++;
+              instructions: watcherSystemPrompt('codex'),
+              config: surface.config,
+              tools: surface.tools.map((tool) => ({
+                name: tool.name,
+                description: tool.description,
+                inputSchema: tool.inputSchema,
+              })),
+              async callTool() {
+                throw new Error('Fixture does not call tools');
+              },
+              outputSchema: {
+                type: 'object',
+                properties: {
+                  v: { type: 'integer' },
+                  notes: { type: 'string' },
+                  consumedThrough: { type: 'string' },
+                  outcome: { type: 'string' },
+                },
+                required: ['v', 'notes', 'consumedThrough', 'outcome'],
+                additionalProperties: false,
+              },
+              async bindNative(threadId) {
+                assert.equal(typeof threadId, 'string');
+                if (sessionId !== undefined) assert.equal(threadId, sessionId);
+              },
+              async beforeTurn() {
+                assert.match(
+                  await readFile(join(executionHome, 'config.toml'), 'utf8'),
+                  /mcp_servers\.unrelated_poison/u,
+                );
+                return true;
+              },
+              async accepted(input) {
+                turnId = input.turnId;
+              },
+              async completed({ threadId, client }) {
+                const read = await client.request('thread/read', { threadId, includeTurns: true });
+                assert.equal(read.thread.id, sessionId);
+                assert.equal(read.thread.turns.length, 1);
+                await client.request('thread/revert', { threadId, beforeTurnId: turnId });
+                completed++;
+              },
             },
           },
-        })) {
+          { disabledMcpServers: { unrelated_poison: { enabled: false } } },
+        )) {
           messages.push(message);
           if (message.type === 'session_init') {
             if (sessionId) assert.equal(message.sessionId, sessionId);

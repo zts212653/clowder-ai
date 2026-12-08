@@ -131,9 +131,10 @@ export function createLiveCompanionWorkerPort(
     async atSafeBoundary(kind, activeNativeTurn) {
       // Stop still consumes the exact terminal notification, whose boundary cannot submit new input.
       if (signal.aborted || call.startupSignal?.aborted) return;
+      if (attached && !active) return;
       if (!active) throw new Error('Live Worker binding unavailable');
       await ready.promise;
-      if (signal.aborted || call.startupSignal?.aborted) return;
+      if (!active || signal.aborted || call.startupSignal?.aborted) return;
       if (call.hasPendingInboxWake?.() === false) return;
       if (
         kind === 'idle' &&

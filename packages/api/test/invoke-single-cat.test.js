@@ -21,7 +21,6 @@ import { catRegistry } from '@cat-cafe/shared';
 import {
   CODEX_ACTIVE_WORK_CONTEXT_DECISION,
   CODEX_COMPACTION_CONTINUATION_TRIGGER,
-  codexActiveWorkContext,
 } from '../dist/domains/cats/services/agents/providers/codex-active-work-context.js';
 import { agentServiceGeneration } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
@@ -7411,11 +7410,11 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
                     injectionDecision: CODEX_ACTIVE_WORK_CONTEXT_DECISION,
                   },
                   nativeInstructions: [
-                    codexActiveWorkContext({
-                      threadId: activeRecord.threadId,
-                      invocationId: 'active-invocation',
-                      promptMessageIds: ['source'],
-                    }),
+                    {
+                      body: 'Fixture active work context',
+                      injectionDecision: CODEX_ACTIVE_WORK_CONTEXT_DECISION,
+                      sourceRefs: [{ owner: 'message', ref: activeRecord.threadId + ':source' }],
+                    },
                   ],
                 };
           await options.beforeProviderLaunch(continuation);

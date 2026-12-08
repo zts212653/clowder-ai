@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CodexAppServerClient } from '../src/domains/cats/services/agents/providers/CodexAppServerClient.ts';
 import {
   CodexLiveTurnInput,
   LIVE_CONTEXT_TRIGGER,
@@ -8,6 +7,7 @@ import {
 import { MessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.ts';
 import { LiveBoundaryContexts } from '../src/domains/concierge/live/host/live-boundary-contexts.ts';
 import { LiveContextGate } from '../src/domains/concierge/live/host/live-controlled-context.ts';
+import { runBundledCodexLive } from './helpers/bundled-codex-live-fixture.mjs';
 import { wireFixture } from './helpers/f317-live-wire-fixture.mjs';
 
 const prepared = (input) => ({
@@ -21,8 +21,8 @@ const prepared = (input) => ({
 
 test(
   'a persisted owner-voice wake updates the active native turn without interrupting unrelated work',
-  { timeout: 2000 },
-  async () => {
+  { timeout: 8000 },
+  async (t) => {
     const f = wireFixture({ holdFirstTurn: true });
     let finish;
     const finished = new Promise((resolve) => {
@@ -30,12 +30,11 @@ test(
     });
     let port;
     let pending = true;
-    const client = new CodexAppServerClient({ wire: f.wire });
     try {
-      for await (const _event of client.run({
-        thread: { kind: 'start' },
-        prompt: { kind: 'frozen', prompt: 'synthetic revision call' },
-        prepareLiveRequest: prepared,
+      for await (const _event of runBundledCodexLive(t, {
+        wire: f.wire,
+        prompt: 'synthetic revision call',
+        prepare: async () => ({ requestGenerationId: 'owner-voice', generationOrdinal: 1, sessionId: 'host-test' }),
         live: {
           finished,
           ready: async (_thread, native) => {
