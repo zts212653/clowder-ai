@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { agentAdapterLaunchPlanSchema } from '@clowder-ai/agent-contract';
+import { SessionImplementationRegistry } from '../../../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { projectAgentAdapterProcess } from '../../../src/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentAdapterV2Access } from '../../../src/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { agentAdapterDeclaration } from '../../../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
   admitsAgentLaunchPlans,
   captureAgentLaunchInput,
@@ -100,6 +103,77 @@ test('session.input is read-only, binds workspace and executable, and rejects a 
   await rename(workspace, join(root, 'former-workspace'));
   await symlink(outside, workspace, process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(captureAgentLaunchInput(node, scope), /workspace is outside/);
+});
+
+test('an unknown catalog agent reports executable presence via its declared detect action', async (t) => {
+  const previousPath = process.env.PATH;
+  process.env.PATH = [dirname(process.execPath), previousPath].join(delimiter);
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
+  const ref = { pluginId: 'catalog.input-fixture', contributionId: 'unlisted' };
+  const activation = new AbortController();
+  const instance = {
+    pluginInstanceId: 'bound-fixture',
+    pluginId: ref.pluginId,
+    packageDigest: 'fixture-digest',
+    lifecycleState: 'installed',
+    activationState: 'enabled',
+    runtimeState: 'healthy',
+    configReadiness: 'ready',
+    installedAt: 0,
+    updatedAt: 0,
+    lifecycleRevision: 2,
+  } as const;
+  const packageRecord = {
+    pluginId: instance.pluginId,
+    packageDigest: instance.packageDigest,
+    provenance: { kind: 'catalog', catalogId: ref.pluginId, packageName: 'input-fixture' },
+    packageState: 'installed',
+  } as const;
+  let plan = node;
+  const access = createAgentAdapterV2Access(
+    {
+      readCurrentAuthority: async () => ({ instance }),
+      snapshot: async () => ({ schemaVersion: 1, packages: [], instances: [] }),
+    },
+    {
+      agentAdapterV2: () =>
+        agentAdapterDeclaration.parse({
+          protocolVersion: 2,
+          adapters: [
+            {
+              id: ref.contributionId,
+              clientId: 'unlisted-fixture',
+              carriers: ['cli'],
+              operations: ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'],
+              launchPlan: [plan],
+            },
+          ],
+        }),
+      agentAdapterPackageRoot: () => undefined,
+      operationActivationSignal: () => activation.signal,
+      async invoke(_, action, _params, control) {
+        assert.equal(action, 'unlisted.detect');
+        assert.ok(control?.signal && control.nativeRuntime?.inspect);
+        return control.nativeRuntime.inspect(control.signal);
+      },
+    },
+  );
+  const registry = new SessionImplementationRegistry();
+  const fakeAdmission = { instance, packageRecord } as Parameters<typeof access.registerSession>[0];
+  const register = () => {
+    const unregister = access.registerSession(fakeAdmission, registry);
+    assert.ok(unregister);
+    t.after(unregister);
+    return unregister;
+  };
+  const unregister = register();
+  assert.deepEqual(await access.detect(ref), { status: 'ready' });
+  unregister();
+  plan = { ...plan, executable: { source: 'path', command: 's1-2-unlisted-fixture-does-not-exist' } };
+  register();
+  assert.deepEqual(await access.detect(ref), { status: 'not-installed' });
 });
 
 test('an admitted action cannot launch a process after the plugin lifecycle revision changes', async () => {

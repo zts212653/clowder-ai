@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import type { AgentAdapterLaunchPlan, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { createWin32PrivateDirectory } from '../../../../config/win32-fs-security.js';
 import { resolveCliPathEntry } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { parseShimFile } from '../../../../utils/cli-spawn-win.js';
@@ -13,7 +14,6 @@ import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import {
   confirmProviderRetired,
   createUnixProviderHost,
-  hardenPrivateDirectory,
   isPrivateDirectorySecure,
   launchPlatformAgentAdapterProcess,
 } from '../agent-adapter-native/agent-adapter-platform-process.js';
@@ -66,17 +66,9 @@ async function resolvePlanExecutable({ source, command }: AgentAdapterLaunchPlan
   if (pathsEqual(packageRoot, root) && isPathUnderRoots(candidate, [root])) return candidate;
 }
 
-/** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
-export async function captureAgentLaunchInput(
-  plan: AgentAdapterLaunchPlan,
-  { packageRoot, workspace, sessionId, model, resumeSessionId }: LaunchScope,
-) {
-  const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
-  if (!directory || !pathsEqual(workspace, directory)) refuse('Agent launch workspace is outside its admitted scope');
-  const directoryIdentity = await lstat(directory, { bigint: true });
-  if (!directoryIdentity.isDirectory()) refuse('Agent launch workspace is outside its admitted scope');
+async function verifyPlanExecutable(plan: AgentAdapterLaunchPlan, packageRoot?: string) {
   const candidate = await resolvePlanExecutable(plan.executable, packageRoot);
-  if (!candidate) refuse('Agent launch executable is unavailable');
+  if (!candidate) return;
   const declared = await physicalFile(candidate);
   const windows = process.platform === 'win32';
   const shimPath =
@@ -87,6 +79,38 @@ export async function captureAgentLaunchInput(
   if (script && !node) refuse('Agent launch shim requires a host Node executable');
   const executable = node ? await physicalFile(node) : (shim ?? declared);
   if (windows && !/\.exe$/i.test(executable.path)) refuse('Agent launch requires a direct executable');
+  return { declared, executable, script };
+}
+
+export function createAgentLaunchInspection(
+  plans: readonly AgentAdapterLaunchPlan[],
+  packageRoot?: string,
+): NonNullable<AgentAdapterNativeRuntime['inspect']> {
+  return async (signal) => {
+    signal.throwIfAborted();
+    try {
+      const resolved = await Promise.all(plans.map((plan) => verifyPlanExecutable(plan, packageRoot)));
+      signal.throwIfAborted();
+      return { status: resolved.every(Boolean) ? 'ready' : 'not-installed' };
+    } catch {
+      signal.throwIfAborted();
+      return { status: 'unavailable', reason: 'native_executable_unavailable' };
+    }
+  };
+}
+
+/** Read-only session.input. Selecting an unavailable plan neither creates a profile nor starts a process. */
+export async function captureAgentLaunchInput(
+  plan: AgentAdapterLaunchPlan,
+  { packageRoot, workspace, sessionId, model, resumeSessionId }: LaunchScope,
+) {
+  const directory = isAbsolute(workspace) ? await validateProjectPath(workspace) : null;
+  if (!directory || !pathsEqual(workspace, directory)) refuse('Agent launch workspace is outside its admitted scope');
+  const directoryIdentity = await lstat(directory, { bigint: true });
+  if (!directoryIdentity.isDirectory()) refuse('Agent launch workspace is outside its admitted scope');
+  const candidate = await verifyPlanExecutable(plan, packageRoot);
+  if (!candidate) refuse('Agent launch executable is unavailable');
+  const { declared, executable, script } = candidate;
   const values = { sessionId, resumeSessionId, model, workspace: directory };
   const args = plan.args.map((arg) => {
     if (typeof arg === 'string' || arg.input === 'privateHome') return arg;
@@ -127,7 +151,11 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
     const frozen = await captureAgentLaunchInput(plan, scope);
     signal.throwIfAborted();
     // session.prepare starts here. All writes belong to this process and remain private until its tree is gone.
-    const home = await mkdtemp(resolve(await realpath(tmpdir()), 'agent-launch-'));
+    const tempRoot = await realpath(tmpdir());
+    const windows = process.platform === 'win32';
+    const home = windows
+      ? resolve(tempRoot, `agent-launch-${randomUUID()}`)
+      : await mkdtemp(resolve(tempRoot, 'agent-launch-'));
     let host: Awaited<ReturnType<typeof prepareWindowsProviderHost>> | undefined;
     let retired: Promise<void> | undefined;
     const retire = () =>
@@ -140,12 +168,16 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         throw error;
       }));
     try {
-      hardenPrivateDirectory(home);
-      if (!isPrivateDirectorySecure([home])) refuse('Agent launch private directory is unsafe');
+      if (windows) createWin32PrivateDirectory(home);
+      if (
+        !(await lstat(home)).isDirectory() ||
+        !pathsEqual(home, await realpath(home)) ||
+        !isPrivateDirectorySecure([home])
+      )
+        refuse('Agent launch private directory is unsafe');
       const cwd = plan.cwd === 'privateHome' ? home : frozen.workspace;
       const args = frozen.args.map((arg) => (typeof arg === 'string' ? arg : home));
       if (frozen.script) args.unshift(frozen.script);
-      const windows = process.platform === 'win32';
       host = windows ? await prepareWindowsProviderHost() : createUnixProviderHost();
       if (windows) await host.holdWorkingDirectory(windowsWorkingDirectory(cwd), signal);
       if ((await captureAgentLaunchInput(plan, scope)).fingerprint !== frozen.fingerprint)

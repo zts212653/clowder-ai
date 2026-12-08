@@ -198,6 +198,29 @@ export function hardenWin32PrivateDirectoryAcl(dir: string): void {
   if (result.error || result.status !== 0) throw new Error('agy_account_directory_unsafe');
 }
 
+/** Create a new private directory without inheriting the temp parent's default DACL. */
+export function createWin32PrivateDirectory(dir: string): void {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$target = ${escapePowerShellSingleQuotedLiteral(dir)}`,
+    '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+    '$security = [System.Security.AccessControl.DirectorySecurity]::new()',
+    '$security.SetOwner($user)',
+    '$security.SetAccessRuleProtection($true, $false)',
+    "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')",
+    '$security.AddAccessRule($rule)',
+    '[void][System.IO.Directory]::CreateDirectory($target, $security)',
+  ].join('\n');
+  const result = spawnSync(windowsPowerShellPath(), powershellArgs(script), {
+    encoding: 'utf8',
+    timeout: SECURITY_TOOL_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 64 * 1024,
+    env: windowsPowerShellEnv(),
+  });
+  if (result.error || result.status !== 0) throw new Error('Private Windows directory creation failed');
+}
+
 /**
  * Verify every Windows directory in `dirs` has a private DACL & safe owner.
  * Fail-closed on any query/parsing error. No-op (returns true) off Windows.

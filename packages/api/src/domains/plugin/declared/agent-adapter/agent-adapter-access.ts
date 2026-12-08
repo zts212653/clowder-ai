@@ -28,7 +28,7 @@ import {
   createAgentAdapterV2SessionProvider,
 } from './agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
-import { admitsAgentLaunchPlans } from './agent-launch-gatekeeper.js';
+import { admitsAgentLaunchPlans, createAgentLaunchInspection } from './agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
 
@@ -305,7 +305,16 @@ export function createAgentAdapterV2Access(
               context?.action === 'listLocalSessions' || context?.action === 'inspectLocalSession'
                 ? { catId: context.roleId, localSession: context.localSession }
                 : undefined;
-            return invokeModule(action, params, signal, catalog ?? nativeSession?.grant(lifetime, action, history));
+            const inspect =
+              action === 'detect' && launchPlans
+                ? { inspect: createAgentLaunchInspection(launchPlans, packageRoot) }
+                : undefined;
+            return invokeModule(
+              action,
+              params,
+              signal,
+              inspect ?? catalog ?? nativeSession?.grant(lifetime, action, history),
+            );
           });
         const {
           contextIdentity,
