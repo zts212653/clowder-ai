@@ -1,4 +1,4 @@
-import type { PreparedProviderRequestV1 } from '../../types.js';
+import type { PreparedProviderRequestV1 } from '../../../types.js';
 
 export const ACTIVE_WORK_CONTEXT_DECISION = 'app_server_active_work_context';
 export const COMPACTION_CONTINUATION_TRIGGER =

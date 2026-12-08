@@ -2,17 +2,20 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
-import { resolveBinaryRoot, resolvePencilCommand, resolveServersForCat } from './capability-orchestrator.js';
-import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from './invoke-capability-root.js';
-import { readInvocationMcpConfig } from './invoke-mcp-config.js';
-import { resolveManagedMcpEntrypoint } from './managed-mcp-config.js';
-import { resolveWorkspaceRoot } from './mcp-config-adapters.js';
-import { CAT_CAFE_SPLIT_ENTRYPOINTS, isManagedCatCafeSplit, resolveCatCafeNodeCommand } from './mcp-constants.js';
-import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from './mcp-launch-paths.js';
-import { pluginMcpEnvironment } from './plugin-mcp-environment.js';
-import { resolveEnvReferences } from '../../utils/env-references.js';
-import { findMonorepoRoot } from '../../utils/monorepo-root.js';
-import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../domains/browser/shared-browser-descriptor.js';
+import {
+  SHARED_BROWSER_RESOLVER,
+  sharedBrowserStdioServer,
+} from '../../../domains/browser/shared-browser-descriptor.js';
+import { resolveEnvReferences } from '../../../utils/env-references.js';
+import { findMonorepoRoot } from '../../../utils/monorepo-root.js';
+import { resolveBinaryRoot, resolvePencilCommand, resolveServersForCat } from '../capability-orchestrator.js';
+import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from '../invoke-capability-root.js';
+import { readInvocationMcpConfig } from '../invoke-mcp-config.js';
+import { resolveManagedMcpEntrypoint } from '../managed-mcp-config.js';
+import { resolveWorkspaceRoot } from '../mcp-config-adapters.js';
+import { CAT_CAFE_SPLIT_ENTRYPOINTS, isManagedCatCafeSplit, resolveCatCafeNodeCommand } from '../mcp-constants.js';
+import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from '../mcp-launch-paths.js';
+import { pluginMcpEnvironment } from '../plugin-mcp-environment.js';
 
 type CapturedMemberMcpServer = McpServerDescriptor & {
   readonly catCafe: boolean;

@@ -21,7 +21,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import {
   ACTIVE_WORK_CONTEXT_DECISION,
   COMPACTION_CONTINUATION_TRIGGER,
-} from '../dist/domains/cats/services/agents/invocation/provider-continuation.js';
+} from '../dist/domains/cats/services/agents/invocation/native-session/provider-continuation.js';
 import { agentServiceGeneration } from '../dist/domains/cats/services/agents/registry/AgentRegistry.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';

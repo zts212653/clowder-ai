@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { resolveAcpMcpServers } from '../dist/config/capabilities/acp-mcp-resolver.js';
+import { resolveAcpMcpServers } from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import {
   readCapabilitiesConfigState,
   resolveServersForCat,

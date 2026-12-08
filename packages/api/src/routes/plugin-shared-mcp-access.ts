@@ -1,5 +1,5 @@
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveAcpMcpServers, resolveDisabledServerIds } from '../config/capabilities/acp-mcp-resolver.js';
+import { resolveAcpMcpServers, resolveDisabledServerIds } from '../config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import { resolveServersForCat } from '../config/capabilities/capability-orchestrator.js';
 import { readInvocationMcpConfig } from '../config/capabilities/invoke-mcp-config.js';
 import {

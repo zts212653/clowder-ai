@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
-import { captureNativeMemberMcp } from '../dist/config/capabilities/resolved-member-mcp.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { callMcpProbe, writeMcpProbe } from './helpers/mcp-probe.js';
 

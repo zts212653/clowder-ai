@@ -1,7 +1,10 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveAcpMcpServers, resolveDisabledServerIds } from '../dist/config/capabilities/acp-mcp-resolver.js';
+import {
+  resolveAcpMcpServers,
+  resolveDisabledServerIds,
+} from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import { resolveServersForCat } from '../dist/config/capabilities/capability-orchestrator.js';
 import {
   bindInvocationPluginMcpView,

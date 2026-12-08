@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { z } from 'zod';
-import type { AcpMcpServer } from '../domains/cats/services/agents/providers/acp/types.js';
-import type { createAgentAdapterV2Access } from '../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { officialDshClient } from '../domains/plugin/declared/agent-adapter-official-clients.js';
-import { resolveCliCommandOrBare } from '../utils/cli-resolve.js';
-import { resolveWindowsSpawnPlan } from '../utils/cli-spawn-win.js';
-import { type DshSetupLaunch, dshSetupBootstrap } from './dsh-setup-launch.js';
-import { resolveDshHome } from './native-dsh-home.js';
+import type { AcpMcpServer } from '../../domains/cats/services/agents/providers/acp/types.js';
+import type { createAgentAdapterV2Access } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
+import { officialDshClient } from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import { resolveCliCommandOrBare } from '../../utils/cli-resolve.js';
+import { resolveWindowsSpawnPlan } from '../../utils/cli-spawn-win.js';
+import { type DshSetupLaunch, dshSetupBootstrap } from '../dsh-setup-launch.js';
+import { resolveDshHome } from '../native-dsh-home.js';
 
 const processControl =
   /^(?:AGENT_ADAPTER_|CAT_CAFE_|CLOWDER_|NODE_|ELECTRON_|LD_|DYLD_|PATH$|HOME$|USERPROFILE$|DSH_HOME$|SYSTEMROOT$|WINDIR$|COMSPEC$|PATHEXT$)/i;

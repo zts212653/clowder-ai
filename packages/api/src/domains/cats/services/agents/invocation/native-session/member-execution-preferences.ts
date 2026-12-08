@@ -1,6 +1,6 @@
 import { type CatConfig, getDefaultCliEffortForProvider } from '@cat-cafe/shared';
-import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
-import { getCatModel } from '../../../../../config/cat-models.js';
+import { usesNativeToolConfiguration } from '../../../../../../config/cat-account-binding.js';
+import { getCatModel } from '../../../../../../config/cat-models.js';
 
 /** Admission-owned choices. Empty native preferences preserve the CLI's own defaults. */
 export function captureMemberExecutionPreferences(catId: string, config: CatConfig, model?: string) {

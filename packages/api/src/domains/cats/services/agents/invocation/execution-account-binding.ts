@@ -40,11 +40,14 @@ import {
   resolveRuntimeMemberSessionRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import type { AgentService, AgentServiceOptions } from '../../types.js';
-import { captureMemberExecutionPreferences, type MemberExecutionPreferences } from './member-execution-preferences.js';
 import { sessionImplementationKey } from '../session-contract/implementation-registry.js';
 import { resolveSavedAgentProvider } from '../session-contract/plugin-agent-provider.js';
 import { captureExecutionEnvironment } from './execution-environment.js';
 import type { FrozenExecutionWorkspace } from './execution-workspace.js';
+import {
+  captureMemberExecutionPreferences,
+  type MemberExecutionPreferences,
+} from './native-session/member-execution-preferences.js';
 
 /** A Host-admitted, execution-local choice. It never writes the member catalog. */
 export interface ExecutionAccountSelection {

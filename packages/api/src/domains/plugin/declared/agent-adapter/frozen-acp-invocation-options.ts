@@ -1,5 +1,5 @@
 import { catRegistry } from '@cat-cafe/shared';
-import { captureAcpMcpSources } from '../../../../config/capabilities/acp-mcp-source.js';
+import { captureAcpMcpSources } from '../../../../config/capabilities/agent-mcp/acp-mcp-source.js';
 import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';

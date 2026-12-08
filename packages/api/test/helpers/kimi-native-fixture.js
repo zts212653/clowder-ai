@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
+import { writeSessionCredentialFile } from '../../dist/config/capabilities/agent-mcp/mcp-session-credentials.js';
+import { materializeProviderMcpConfig } from '../../dist/config/capabilities/agent-mcp/native-mcp-plan.js';
 import { resolveBinaryRoot } from '../../dist/config/capabilities/capability-orchestrator.js';
-import { writeSessionCredentialFile } from '../../dist/config/capabilities/mcp-session-credentials.js';
-import { materializeProviderMcpConfig } from '../../dist/config/capabilities/native-mcp-plan.js';
 import {
   captureDeclaredWorkspaceMcp,
   stageDeclaredWorkspaceMcp,

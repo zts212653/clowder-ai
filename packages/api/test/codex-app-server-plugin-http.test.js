@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { bindInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
-import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
-import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
-import { captureNativeMemberMcp } from '../dist/config/capabilities/resolved-member-mcp.js';
 import { prepareCodexEnvironment } from '../dist/utils/codex-network-environment.js';
+import { loopbackProxyEnvironment } from '../dist/utils/loopback-proxy-environment.js';
+import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
 import './helpers/setup-cat-registry.js';
 
 const contributions = [

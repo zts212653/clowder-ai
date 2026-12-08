@@ -7,8 +7,8 @@ import { test } from 'node:test';
 import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
-} from '../dist/config/capabilities/acp-mcp-materialization.js';
-import { resolveAcpMcpServers } from '../dist/config/capabilities/acp-mcp-resolver.js';
+} from '../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { resolveAcpMcpServers } from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import { readInvocationMcpConfig } from '../dist/config/capabilities/invoke-mcp-config.js';
 import {
   SHARED_BROWSER_HTTP_PATH,

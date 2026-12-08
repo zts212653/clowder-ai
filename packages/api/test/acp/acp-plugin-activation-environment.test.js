@@ -8,7 +8,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
-} from '../../dist/config/capabilities/acp-mcp-materialization.js';
+} from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
 import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { NativePluginActions } from '../../dist/domains/plugin/declared/native-plugin-actions.js';
 import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';

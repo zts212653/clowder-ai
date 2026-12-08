@@ -25,9 +25,11 @@ const credsDir = mkdtempSync(join(tmpdir(), 'cat-cafe-acp-creds-'));
 process.env.CAT_CAFE_MCP_CREDS_DIR = credsDir;
 
 const { prepareSessionCredentialFile, bindSessionCredentialFile } = await import(
-  '../../dist/config/capabilities/mcp-session-credentials.js'
+  '../../dist/config/capabilities/agent-mcp/mcp-session-credentials.js'
 );
-const { captureSessionMcpServers } = await import('../../dist/config/capabilities/acp-mcp-materialization.js');
+const { captureSessionMcpServers } = await import(
+  '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js'
+);
 const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
 
 after(() => {

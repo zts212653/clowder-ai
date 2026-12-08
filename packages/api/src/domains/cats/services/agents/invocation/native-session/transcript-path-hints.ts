@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderSegment } from '../../context/prompt-template-loader.js';
+import { renderSegment } from '../../../context/prompt-template-loader.js';
 
 export interface TranscriptMeta {
   active: boolean;

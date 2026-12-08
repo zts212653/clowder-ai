@@ -8,7 +8,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
-} from '../../../dist/config/capabilities/native-mcp-plan.js';
+} from '../../../dist/config/capabilities/agent-mcp/native-mcp-plan.js';
 import { prepareInvocationExecutionBinding } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { ensureFakeCliOnPath } from '../../helpers/fake-cli-path.js';
 

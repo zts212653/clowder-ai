@@ -1,10 +1,10 @@
-import type { AcpMcpServer } from '../../domains/cats/services/agents/providers/acp/types.js';
+import type { AcpMcpServer } from '../../../domains/cats/services/agents/providers/acp/types.js';
+import { resolveBinaryRoot } from '../capability-orchestrator.js';
+import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from '../invoke-capability-root.js';
+import { readInvocationMcpConfig } from '../invoke-mcp-config.js';
+import { isRetiredHostMcpDescriptor } from '../mcp-constants.js';
 import { captureSessionMcpServers } from './acp-mcp-materialization.js';
 import { resolveAcpMcpServers, resolveDisabledServerIds, resolveUserProjectMcpServers } from './acp-mcp-resolver.js';
-import { resolveBinaryRoot } from './capability-orchestrator.js';
-import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from './invoke-capability-root.js';
-import { readInvocationMcpConfig } from './invoke-mcp-config.js';
-import { isRetiredHostMcpDescriptor } from './mcp-constants.js';
 
 /** Share source admission between normal turns and the definition-only check. */
 export async function captureAcpMcpSources(input: {

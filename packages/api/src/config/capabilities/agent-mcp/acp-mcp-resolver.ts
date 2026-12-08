@@ -11,9 +11,12 @@
 
 import { join } from 'node:path';
 import type { CapabilitiesConfig, CapabilityEntry } from '@cat-cafe/shared';
-import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../domains/browser/shared-browser-descriptor.js';
-import type { AcpMcpServer, AcpMcpServerStdio } from '../../domains/cats/services/agents/providers/acp/types.js';
-import { createModuleLogger } from '../../infrastructure/logger.js';
+import {
+  SHARED_BROWSER_RESOLVER,
+  sharedBrowserStdioServer,
+} from '../../../domains/browser/shared-browser-descriptor.js';
+import type { AcpMcpServer, AcpMcpServerStdio } from '../../../domains/cats/services/agents/providers/acp/types.js';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   isExternalMcpServerAllowedForCarrier,
@@ -23,18 +26,18 @@ import {
   resolveClientIdForCat,
   resolveDiscoveredVariant,
   resolvePencilCommand,
-} from './capability-orchestrator.js';
-import { invocationPluginMcpConfig, projectInvocationPluginMcp } from './invocation-plugin-mcp-view.js';
-import { assertMappedCapabilitySource } from './invoke-capability-root.js';
-import { readInvocationMcpFile } from './invoke-mcp-config.js';
-import { resolveManagedMcpEntrypoint } from './managed-mcp-config.js';
+} from '../capability-orchestrator.js';
+import { invocationPluginMcpConfig, projectInvocationPluginMcp } from '../invocation-plugin-mcp-view.js';
+import { assertMappedCapabilitySource } from '../invoke-capability-root.js';
+import { readInvocationMcpFile } from '../invoke-mcp-config.js';
+import { resolveManagedMcpEntrypoint } from '../managed-mcp-config.js';
 import {
   isRetiredHostMcpDescriptor,
   isRetiredManagedCatCafeSplit,
   RETIRED_HOST_MCP_SPLIT_ID,
-} from './mcp-constants.js';
-import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from './mcp-launch-paths.js';
-import { isRetiredGithubMcpCapability, isRetiredGithubMcpConfigEntry } from './retired-github-mcp.js';
+} from '../mcp-constants.js';
+import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from '../mcp-launch-paths.js';
+import { isRetiredGithubMcpCapability, isRetiredGithubMcpConfigEntry } from '../retired-github-mcp.js';
 
 const log = createModuleLogger('acp-mcp-resolver');
 

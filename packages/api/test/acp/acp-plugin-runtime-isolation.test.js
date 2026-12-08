@@ -1,7 +1,7 @@
 import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { captureSessionMcpServers } from '../../dist/config/capabilities/acp-mcp-materialization.js';
+import { captureSessionMcpServers } from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
 import {
   captureInvocationPluginMcpCurrentness,
   withInvocationPluginMcpView,

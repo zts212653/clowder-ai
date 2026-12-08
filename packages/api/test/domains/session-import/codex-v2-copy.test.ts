@@ -16,6 +16,7 @@ import {
   codexGatewayProfileInput,
   resolveCodexLegacyHistoryScope,
 } from '../../../src/config/codex-execution-account.js';
+import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import {
   captureHostExecutionBoundary,
   resolveCodexImportedHistory,
@@ -28,12 +29,11 @@ import {
   inspectLegacyHistory,
   prepareLegacyHistoryImport,
 } from '../../../src/domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
-import { createCodexAppServerTransport } from '../../../src/config/native-accounts/codex-app-server-session.js';
 import {
   codexV2F322RoleRef,
   prepareCodexV2F322Import,
   resolveCodexV2F322Gateway,
-} from '../../../src/routes/legacy-native-history-import.js';
+} from '../../../src/routes/agent-adapters/legacy-native-history-import.js';
 import { bundledAgentRegistry } from '../../helpers/bundled-agent-registry.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
 import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';

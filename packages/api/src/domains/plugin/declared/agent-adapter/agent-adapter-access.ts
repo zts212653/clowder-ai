@@ -11,7 +11,7 @@ import {
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
-import { captureProviderMcpConfig } from '../../../../config/capabilities/native-mcp-plan.js';
+import { captureProviderMcpConfig } from '../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { withScopedCodexControlProcess } from '../../../../routes/local-session-readers.js';

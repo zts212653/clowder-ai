@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { statSync, unlinkSync } from 'node:fs';
 import { mkdir, opendir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { createModuleLogger } from '../../infrastructure/logger.js';
-import { findMonorepoRoot } from '../../utils/monorepo-root.js';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
+import { findMonorepoRoot } from '../../../utils/monorepo-root.js';
 
 const log = createModuleLogger('session-credential-file');
 const sessionFileBindings = new Map<string, Map<string, string>>();

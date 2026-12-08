@@ -128,7 +128,7 @@ for (const [provider, invoke] of Object.entries(providers)) {
 }
 
 test('Codex in the default workspace uses the existing global MCP policy with a separate execution directory', async (t) => {
-  const { captureNativeMemberMcp } = await import('../dist/config/capabilities/resolved-member-mcp.js');
+  const { captureNativeMemberMcp } = await import('../dist/config/capabilities/agent-mcp/resolved-member-mcp.js');
   const f = fixture(t);
   putConfig(f.main, [managed({ globalEnabled: false })]);
   putConfig(f.project, [managed()]);

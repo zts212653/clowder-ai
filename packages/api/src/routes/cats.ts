@@ -1053,7 +1053,7 @@ interface CatsRoutesOptions {
   agentRoleRead?: AgentRoleRead;
   agentRoleWrite?: AgentRoleWrite;
   readDshConnectionGeneration?: () => Promise<string | undefined>;
-  runDshConnectionDiagnostic?: import('./dsh-connection-diagnostic.js').RunDshConnectionDiagnostic;
+  runDshConnectionDiagnostic?: import('./agent-adapters/dsh-connection-diagnostic.js').RunDshConnectionDiagnostic;
   nativeRuntimeDiscovery?: ReturnType<typeof registerAgentAccessRoutes>['readLegacyNativeRuntimes'];
   agentAccessDetection?: ReturnType<typeof registerAgentAccessRoutes>['readDetection'];
   readAdapterModelCatalog?: import('./dsh-setup-route.js').DshSetupRouteOptions['readAdapterModelCatalog'];

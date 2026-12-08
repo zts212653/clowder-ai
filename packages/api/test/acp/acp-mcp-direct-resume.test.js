@@ -7,11 +7,11 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { materializeSessionMcpServers } from '../../dist/config/capabilities/acp-mcp-materialization.js';
+import { materializeSessionMcpServers } from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
 import {
   bindSessionCredentialFile,
   prepareSessionCredentialFile,
-} from '../../dist/config/capabilities/mcp-session-credentials.js';
+} from '../../dist/config/capabilities/agent-mcp/mcp-session-credentials.js';
 import { directMcpContract } from '../helpers/direct-mcp-contract.js';
 import { writeMcpProbe } from '../helpers/mcp-probe.js';
 

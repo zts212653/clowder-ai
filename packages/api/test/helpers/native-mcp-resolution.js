@@ -1,7 +1,7 @@
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
-} from '../../dist/config/capabilities/native-mcp-plan.js';
+} from '../../dist/config/capabilities/agent-mcp/native-mcp-plan.js';
 
 export async function resolveProviderMcpConfigResolution(input) {
   return materializeProviderMcpConfig(await captureProviderMcpConfig(input), input);

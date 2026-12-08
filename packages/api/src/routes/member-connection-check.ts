@@ -13,7 +13,7 @@ import { RedisDshMemberConnectionCheckStore } from '../domains/cats/services/sto
 import { resolveActiveProjectRoot } from '../utils/active-project-root.js';
 import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
-import type { RunDshConnectionDiagnostic } from './dsh-connection-diagnostic.js';
+import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
 
 interface DshConnectionTarget {
   configurationRevision: string;
@@ -67,8 +67,8 @@ async function resolveDshConnectionTarget(
     import('../config/cat-config-loader.js'),
     import('../config/member-environment.js'),
     import('../config/member-config-revision.js'),
-    import('../config/capabilities/acp-mcp-source.js'),
-    import('../config/capabilities/acp-mcp-materialization.js'),
+    import('../config/capabilities/agent-mcp/acp-mcp-source.js'),
+    import('../config/capabilities/agent-mcp/acp-mcp-materialization.js'),
     import('./dsh-check-launch.js'),
     import('./dsh-desktop-setup.js'),
     import('./dsh-tool-manifest.js'),

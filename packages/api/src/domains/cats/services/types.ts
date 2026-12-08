@@ -1104,14 +1104,14 @@ export interface AgentServiceOptions {
     import('../../../config/capabilities/invocation-plugin-mcp-view.js').InvocationPluginMcpEntry,
     'capabilityId' | 'pluginId' | 'isCurrent'
   >[];
-  frozenNativeMcpConfig?: import('../../../config/capabilities/native-mcp-plan.js').ProviderMcpConfigPlan;
-  frozenCodexMcpInput?: import('../../../config/capabilities/resolved-member-mcp.js').NativeMemberMcpPlan;
+  frozenNativeMcpConfig?: import('../../../config/capabilities/agent-mcp/native-mcp-plan.js').ProviderMcpConfigPlan;
+  frozenCodexMcpInput?: import('../../../config/capabilities/agent-mcp/resolved-member-mcp.js').NativeMemberMcpPlan;
   codexOrdinaryNativeProfile?: ReturnType<
     typeof import('../../../config/native-accounts/codex-ordinary-native-profile.js').captureCodexOrdinaryNativeProfile
   >;
   codexLaunchPolicy?: import('../../../config/codex-cli.js').CodexLaunchPolicy;
   /** Frozen requested preferences; actual adopted model/effort remain provider observations. */
-  executionPreferences?: import('./agents/invocation/member-execution-preferences.js').MemberExecutionPreferences;
+  executionPreferences?: import('./agents/invocation/native-session/member-execution-preferences.js').MemberExecutionPreferences;
   /** Admission-owned identity/rules; the L0 child never reloads mutable configuration. */
   frozenL0Input?: import('@cat-cafe/shared/l0-input').FrozenL0Input;
   /** Host logical SessionRecord identity; sessionId remains the native resume id. */

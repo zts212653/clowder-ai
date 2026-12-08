@@ -1,8 +1,8 @@
 import type { McpServerDescriptor } from '@cat-cafe/shared';
-import { HostProviderLaunchRejected } from '../../domains/cats/services/agents/session-contract/types.js';
-import { bindManagedMcpStdioConfig, materializeMemberHttpMcp } from './managed-mcp-config.js';
-import { MCP_CALLBACK_ENV_KEYS, MCP_SESSION_ENV_KEYS } from './mcp-constants.js';
-import { bindPluginMcpEnvironment } from './plugin-mcp-environment.js';
+import { HostProviderLaunchRejected } from '../../../domains/cats/services/agents/session-contract/types.js';
+import { bindManagedMcpStdioConfig, materializeMemberHttpMcp } from '../managed-mcp-config.js';
+import { MCP_CALLBACK_ENV_KEYS, MCP_SESSION_ENV_KEYS } from '../mcp-constants.js';
+import { bindPluginMcpEnvironment } from '../plugin-mcp-environment.js';
 
 /** Bind only the current invocation to previously resolved member servers. */
 export function prepareNativeMemberMcpSources(

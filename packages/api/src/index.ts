@@ -46,7 +46,10 @@ import { createCollectiveWorkCalendarReader } from './domains/plugin/host-surfac
 import { createPluginConversationDelivery } from './domains/plugin/host-surface/plugin-conversation-delivery.js';
 import { catRegistryMentionPatterns } from './infrastructure/connectors/mention-parser.js';
 import { assertRecoveryCurrent } from './infrastructure/recovery/recovery-deadline.js';
-import { codexV2F322RoleRef, isCodexAppServerHistoryImport } from './routes/legacy-native-history-import.js';
+import {
+  codexV2F322RoleRef,
+  isCodexAppServerHistoryImport,
+} from './routes/agent-adapters/legacy-native-history-import.js';
 /**
  * Clowder AI API Server
  * 后端 API 入口
@@ -470,6 +473,7 @@ import type { startEventLoopTripwire } from './infrastructure/telemetry/cpu/even
 import { initializeWithEventLoopTripwire } from './infrastructure/telemetry/cpu/event-loop-tripwire-startup.js';
 import { startProcessCpuCapture } from './infrastructure/telemetry/cpu/process-cpu-capture.js';
 import { SocketManager } from './infrastructure/websocket/index.js';
+import { createDshConnectionDiagnostic } from './routes/agent-adapters/dsh-connection-diagnostic.js';
 import { avatarsRoutes } from './routes/avatars.js';
 import {
   appendA2ASourceWithLedgerAdmission,
@@ -492,7 +496,6 @@ import { callbackProposeTasteRoutes } from './routes/callback-propose-taste-rout
 import { callbackRuntimeInteractionRoutes } from './routes/callback-runtime-interaction-routes.js';
 import { configSecretsRoutes } from './routes/config-secrets.js';
 import { dispatchProposalRoutes } from './routes/dispatch-proposal-routes.js';
-import { createDshConnectionDiagnostic } from './routes/dsh-connection-diagnostic.js';
 import { entityMemoryOwnerRoutes } from './routes/entity-memory-owner.js';
 import { readEntityMemorySource } from './routes/entity-memory-source.js';
 import { buildEntityRecord, registerEntityProposalDecisionRoutes } from './routes/entity-proposal-decision-routes.js';
@@ -7877,7 +7880,7 @@ async function initializeApi(
       return { ...metadata, projectPath: await realpath(metadata.projectPath) };
     }
     if (legacyGateway) {
-      const { resolveCodexV2F322Gateway } = await import('./routes/legacy-native-history-import.js');
+      const { resolveCodexV2F322Gateway } = await import('./routes/agent-adapters/legacy-native-history-import.js');
       const ref = resolveRuntimeMemberSessionRef(catConfig);
       const layout = ref && 'pluginId' in ref && (await pluginRuntime.agentAdaptersV2.legacyHistoryLayout(ref));
       if (!layout) throw new Error('Declared native history layout is unavailable');
@@ -7965,7 +7968,7 @@ async function initializeApi(
         (usesLegacyCodexGateway(binding.catConfig, binding.resolvedAccount) ||
           Object.hasOwn(metadata, inspectedLegacyHistorySource))
       ) {
-        const { prepareCodexV2F322Import } = await import('./routes/legacy-native-history-import.js');
+        const { prepareCodexV2F322Import } = await import('./routes/agent-adapters/legacy-native-history-import.js');
         return prepareCodexV2F322Import(
           binding,
           metadata,

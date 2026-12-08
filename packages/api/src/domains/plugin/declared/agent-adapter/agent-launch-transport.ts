@@ -18,13 +18,13 @@ import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../config/acp-
 import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
-} from '../../../../config/capabilities/acp-mcp-materialization.js';
-import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
-import { writeSessionCredentialFile } from '../../../../config/capabilities/mcp-session-credentials.js';
+} from '../../../../config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { writeSessionCredentialFile } from '../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
-} from '../../../../config/capabilities/native-mcp-plan.js';
+} from '../../../../config/capabilities/agent-mcp/native-mcp-plan.js';
+import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
 import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';

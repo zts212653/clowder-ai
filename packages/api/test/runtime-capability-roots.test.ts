@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { resolveAcpMcpServers } from '../src/config/capabilities/acp-mcp-resolver.js';
+import { resolveAcpMcpServers } from '../src/config/capabilities/agent-mcp/acp-mcp-resolver.js';
+import {
+  captureProviderMcpConfig,
+  materializeProviderMcpConfig,
+} from '../src/config/capabilities/agent-mcp/native-mcp-plan.js';
 import { resolveInvokeCapabilityRoot } from '../src/config/capabilities/invoke-capability-root.js';
 import { resolveStartupCliConfigContext } from '../src/config/capabilities/startup-cli-config.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
-import { captureProviderMcpConfig, materializeProviderMcpConfig } from '../src/config/capabilities/native-mcp-plan.js';
 
 async function resolveProviderMcpConfigResolution(input: Parameters<typeof captureProviderMcpConfig>[0]) {
   return materializeProviderMcpConfig(await captureProviderMcpConfig(input), input);

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { namedAlphaEnvironment } from '../../../../scripts/lib/alpha-coordinates.mjs';
-import { prepareNativeMemberMcpSources } from '../../dist/config/capabilities/native-member-mcp-sources.js';
-import { captureNativeMemberMcp } from '../../dist/config/capabilities/resolved-member-mcp.js';
+import { prepareNativeMemberMcpSources } from '../../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { resolveProviderMcpConfig } from './native-mcp-resolution.js';
 
 export const memberIds = ['codex', 'opus', 'kimi', 'glm52'];

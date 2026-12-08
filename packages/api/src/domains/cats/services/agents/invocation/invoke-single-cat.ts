@@ -13,8 +13,8 @@ import type {
 import { ContextSourceWorkBudget } from '../../../../memory/cue/ContextSourceWorkBudget.js';
 import {
   agyAdapterRef,
-  kimiAdapterRef,
   codexV2OAuthRoleRef,
+  kimiAdapterRef,
   matchesRuntimeOfficialAgentProvider,
   openCodeRunJsonAdapterRef,
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
@@ -75,15 +75,16 @@ import {
   type SessionRecord,
 } from '@cat-cafe/shared';
 import { context, SpanStatusCode, trace } from '@opentelemetry/api';
+import { extractUserEnvTemplates, resolveEnvMap } from '../../../../../config/account-environment-templates.js';
+import {
+  prepareSessionCredentialFile,
+  releaseInvocationCredentialFile,
+} from '../../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
 import {
   bindInvocationPluginMcpView,
   withInvocationPluginMcpView,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { captureInvocationMcpSources } from '../../../../../config/capabilities/invoke-mcp-config.js';
-import {
-  prepareSessionCredentialFile,
-  releaseInvocationCredentialFile,
-} from '../../../../../config/capabilities/mcp-session-credentials.js';
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
@@ -197,10 +198,7 @@ import {
   CAT_CAFE_SYSTEM_PROMPT_SOURCE_REF,
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
-import { isActiveWorkContinuation } from './provider-continuation.js';
-import { extractUserEnvTemplates, resolveEnvMap } from '../../../../../config/account-environment-templates.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
-import { appendTranscriptPathHints } from './transcript-path-hints.js';
 import { servedFactsPayload } from '../session-contract/served-model.js';
 import { applyVerifiedNativeModelToInvocationSnapshot } from './capacity/observed-context-capacity.js';
 import {
@@ -221,6 +219,8 @@ import {
 import { resolveManagedWorkInvocationBinding } from './managed-work-invocation-binding.js';
 import { memoryCuePresentationKey } from './memory-cue-presentation-capacity.js';
 import { projectNativeGoalMessage } from './native-goal-observation.js';
+import { isActiveWorkContinuation } from './native-session/provider-continuation.js';
+import { appendTranscriptPathHints } from './native-session/transcript-path-hints.js';
 import {
   type ProviderPresentationAttempt,
   type ProviderPromptPresentationEnvelope,

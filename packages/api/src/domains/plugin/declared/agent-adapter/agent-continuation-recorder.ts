@@ -3,7 +3,7 @@ import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import {
   ACTIVE_WORK_CONTEXT_DECISION,
   COMPACTION_CONTINUATION_TRIGGER,
-} from '../../../cats/services/agents/invocation/provider-continuation.js';
+} from '../../../cats/services/agents/invocation/native-session/provider-continuation.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type {
   AgentServiceOptions,

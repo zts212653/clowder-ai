@@ -1,20 +1,20 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { SHARED_BROWSER_RESOLVER } from '../../domains/browser/shared-browser-descriptor.js';
-import { createModuleLogger } from '../../infrastructure/logger.js';
+import { SHARED_BROWSER_RESOLVER } from '../../../domains/browser/shared-browser-descriptor.js';
+import { createModuleLogger } from '../../../infrastructure/logger.js';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   expandManagedMcpNamesForUserMerge,
   MCP_CALLBACK_ENV_KEYS,
   summarizeMcpInjection,
-} from './capability-orchestrator.js';
-import { observeInvocationMcpSource, readInvocationMcpFile } from './invoke-mcp-config.js';
-import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from './managed-mcp-config.js';
-import { isRetiredHostMcpDescriptor } from './mcp-constants.js';
-import { captureMcpEnvironment } from './mcp-environment-capture.js';
-import { bindPluginMcpEnvironment } from './plugin-mcp-environment.js';
+} from '../capability-orchestrator.js';
+import { observeInvocationMcpSource, readInvocationMcpFile } from '../invoke-mcp-config.js';
+import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from '../managed-mcp-config.js';
+import { isRetiredHostMcpDescriptor } from '../mcp-constants.js';
+import { captureMcpEnvironment } from '../mcp-environment-capture.js';
+import { bindPluginMcpEnvironment } from '../plugin-mcp-environment.js';
+import { isRetiredGithubMcpConfigEntry } from '../retired-github-mcp.js';
 import { resolveMemberMcp } from './resolved-member-mcp.js';
-import { isRetiredGithubMcpConfigEntry } from './retired-github-mcp.js';
 
 const log = createModuleLogger('provider-mcp-config');
 

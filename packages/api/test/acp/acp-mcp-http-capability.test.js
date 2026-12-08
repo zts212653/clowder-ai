@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { captureSessionMcpServers } from '../../dist/config/capabilities/acp-mcp-materialization.js';
+import { captureSessionMcpServers } from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
 import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 const callback = (credentialFile) => ({

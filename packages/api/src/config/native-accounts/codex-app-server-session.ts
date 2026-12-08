@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import type { AgentAdapterFileResource } from '@clowder-ai/agent-contract';
-import { appendCatCafeGithubWriteRouting } from '../../domains/cats/services/agents/invocation/github-write-routing.js';
+import { appendCatCafeGithubWriteRouting } from '../../domains/cats/services/agents/invocation/native-session/github-write-routing.js';
 import type { PreparedProviderRequestV1 } from '../../domains/cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../domains/concierge/live/companion/live-companion-worker-port.js';
 import type { LiveRunPort } from '../../domains/concierge/live/live-native-port.js';

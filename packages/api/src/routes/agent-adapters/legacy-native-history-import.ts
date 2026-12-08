@@ -3,25 +3,25 @@ import {
   codexGatewayCredentialVersion,
   codexGatewayLegacyProfile,
   resolveCodexLegacyHistoryScope,
-} from '../config/codex-execution-account.js';
-import { resolveCodexV2Gateway } from '../config/native-accounts/codex-gateway-session.js';
+} from '../../config/codex-execution-account.js';
+import { resolveCodexV2Gateway } from '../../config/native-accounts/codex-gateway-session.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
-} from '../domains/cats/services/agents/invocation/import-execution-boundary.js';
-import type { LocalSessionMetadata } from '../domains/cats/services/types.js';
+} from '../../domains/cats/services/agents/invocation/import-execution-boundary.js';
+import type { LocalSessionMetadata } from '../../domains/cats/services/types.js';
 import {
   type InspectHistorySnapshot,
   inspectedLegacyHistorySource,
   type LegacyHistorySource,
   prepareLegacyHistoryImport,
-} from '../domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
+} from '../../domains/plugin/declared/agent-adapter/declared-history-snapshot.js';
 import {
   codexAppServerClientId,
   codexV2OAuthRoleRef as codexV2F322RoleRef,
   matchesRuntimeOfficialAgentProvider,
-} from '../domains/plugin/declared/agent-adapter-official-clients.js';
-import { pathsEqual } from '../utils/project-path.js';
+} from '../../domains/plugin/declared/agent-adapter-official-clients.js';
+import { pathsEqual } from '../../utils/project-path.js';
 
 export { codexV2F322RoleRef };
 

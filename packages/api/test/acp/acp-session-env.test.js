@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   materializeSessionMcpServers,
   supportsHttpMcpTransport,
-} from '../../dist/config/capabilities/acp-mcp-materialization.js';
+} from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
 
 const callback = {
   CAT_CAFE_API_URL: 'http://127.0.0.1:59999',

@@ -4,19 +4,19 @@ import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
   supportsHttpMcpTransport,
-} from '../../../../../config/capabilities/acp-mcp-materialization.js';
-import { captureAcpMcpSources } from '../../../../../config/capabilities/acp-mcp-source.js';
-import {
-  captureInvocationPluginMcpCurrentness,
-  invocationPluginMcpIssues,
-} from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
+} from '../../../../../config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { captureAcpMcpSources } from '../../../../../config/capabilities/agent-mcp/acp-mcp-source.js';
 import {
   bindSessionCredentialFile,
   isInvocationBoundMcpLaunch,
   prepareSessionCredentialFile,
   resolveSessionCredentialFile,
   writeSessionCredentialFile,
-} from '../../../../../config/capabilities/mcp-session-credentials.js';
+} from '../../../../../config/capabilities/agent-mcp/mcp-session-credentials.js';
+import {
+  captureInvocationPluginMcpCurrentness,
+  invocationPluginMcpIssues,
+} from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import type { AcpVariantConfig } from '../../../../../config/cat-config-loader.js';
 import { buildCliDiagnosticContext } from '../../../../../utils/cli-diagnostics.js';
 import {

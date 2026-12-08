@@ -1,7 +1,7 @@
-import type { AgentServiceOptions } from '../../domains/cats/services/types.js';
-import { resolveEnvReferences } from '../../utils/env-references.js';
-import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from './managed-mcp-config.js';
-import { bindPluginMcpEnvironment } from './plugin-mcp-environment.js';
+import type { AgentServiceOptions } from '../../../domains/cats/services/types.js';
+import { resolveEnvReferences } from '../../../utils/env-references.js';
+import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from '../managed-mcp-config.js';
+import { bindPluginMcpEnvironment } from '../plugin-mcp-environment.js';
 /**
  * Per-invocation MCP server env materialization for ACP sessions.
  *
@@ -10,7 +10,7 @@ import { bindPluginMcpEnvironment } from './plugin-mcp-environment.js';
  * This module merges callbackEnv into genuine installed first-party and admitted native-action servers before newSession().
  */
 
-import type { AcpMcpServer } from '../../domains/cats/services/agents/providers/acp/types.js';
+import type { AcpMcpServer } from '../../../domains/cats/services/agents/providers/acp/types.js';
 
 export function currentAcpMcpServers(
   options?: Pick<AgentServiceOptions, 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'>,

@@ -10,7 +10,7 @@ import { resolveDshDesktopHome } from '../utils/dsh-desktop-launch.js';
 import { isDirectLoopbackRequest } from '../utils/loopback-request.js';
 import { requirePrivilegedRouteOwner } from '../utils/privileged-route-guard.js';
 import type { registerAgentAccessRoutes } from './agent-adapters/agent-access-routes.js';
-import type { RunDshConnectionDiagnostic } from './dsh-connection-diagnostic.js';
+import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
 import { type DshDesktopSource, prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
 import { type DshSetupLaunch, resolveDshSetupLaunch } from './dsh-setup-launch.js';
 import { type PreparedDshSetup, prepareDshSetup, readDshSetup, testDshSetup } from './dsh-setup-service.js';

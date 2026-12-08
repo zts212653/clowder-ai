@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveInvokeCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
-import type { RunDshConnectionDiagnostic } from './dsh-connection-diagnostic.js';
+import type { RunDshConnectionDiagnostic } from './agent-adapters/dsh-connection-diagnostic.js';
 import { type prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
 import {
   buildDshPatch,

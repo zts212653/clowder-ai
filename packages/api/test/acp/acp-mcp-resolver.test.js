@@ -17,7 +17,7 @@ const {
   resolveDisabledServerIds: disabledCapturedServers,
   resolveUserProjectMcpServers,
   summarizeAcpMcpServers,
-} = await import('../../dist/config/capabilities/acp-mcp-resolver.js');
+} = await import('../../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js');
 
 async function resolveAcpMcpServers(projectRoot, whitelist, userProjectRoot, options) {
   const admitted = await resolveCapturedServers(projectRoot, whitelist, {

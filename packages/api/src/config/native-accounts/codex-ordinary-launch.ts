@@ -18,8 +18,8 @@ import { requireLegacyNodeReplConsent } from '../../domains/runtime-interaction/
 import { loopbackProxyEnvironment } from '../../utils/loopback-proxy-environment.js';
 import { pathsEqual } from '../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../utils/windows-provider-host.js';
-import { prepareMemberSharedHttpMcp } from '../capabilities/native-member-mcp-sources.js';
-import { captureNativeMemberMcp } from '../capabilities/resolved-member-mcp.js';
+import { prepareMemberSharedHttpMcp } from '../capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../capabilities/agent-mcp/resolved-member-mcp.js';
 import { usesNativeToolConfiguration } from '../cat-account-binding.js';
 import { isCatAvailable } from '../cat-config-loader.js';
 import { finalizeCodexAccountEnvironment } from '../codex-account-environment.js';
@@ -33,10 +33,7 @@ import { captureCodexOrdinaryNativeProfile } from './codex-ordinary-native-profi
 export function ordinaryCodexRole(catId: string | undefined) {
   if (!catId) return;
   const role = catRegistry.tryGet(catId)?.config;
-  return role &&
-    hasCodexAppServerBinding(role) &&
-    usesNativeToolConfiguration(role) &&
-    isCatAvailable(catId)
+  return role && hasCodexAppServerBinding(role) && usesNativeToolConfiguration(role) && isCatAvailable(catId)
     ? role
     : undefined;
 }

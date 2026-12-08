@@ -3,7 +3,7 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/invocation/member-execution-preferences.js';
+import { captureMemberExecutionPreferences } from '../dist/domains/cats/services/agents/invocation/native-session/member-execution-preferences.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { kimiAdapter as ref } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import './helpers/setup-cat-registry.js';

@@ -8,13 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { isInstalledManagedMcpServer } from '@cat-cafe/mcp-server/dist/managed-mcp-config.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { materializeSessionMcpServers } from '../../dist/config/capabilities/acp-mcp-materialization.js';
-import { resolveBuiltinCatCafeServer } from '../../dist/config/capabilities/acp-mcp-resolver.js';
+import { materializeSessionMcpServers } from '../../dist/config/capabilities/agent-mcp/acp-mcp-materialization.js';
+import { resolveBuiltinCatCafeServer } from '../../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import {
   bindSessionCredentialFile,
   prepareSessionCredentialFile,
-} from '../../dist/config/capabilities/mcp-session-credentials.js';
-import { captureNativeMemberMcp } from '../../dist/config/capabilities/resolved-member-mcp.js';
+} from '../../dist/config/capabilities/agent-mcp/mcp-session-credentials.js';
+import { captureNativeMemberMcp } from '../../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { resolveProviderMcpConfig } from '../helpers/native-mcp-resolution.js';
 
 test('packaged first-party entrypoints retain callback binding across two ACP sessions and a resume', async (t) => {

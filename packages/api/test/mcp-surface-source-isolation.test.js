@@ -8,7 +8,7 @@ import {
   resolveAcpMcpServers,
   resolveDisabledServerIds,
   resolveUserProjectMcpServers,
-} from '../dist/config/capabilities/acp-mcp-resolver.js';
+} from '../dist/config/capabilities/agent-mcp/acp-mcp-resolver.js';
 import {
   bootstrapCapabilities,
   ensureCoreManagedMcps,

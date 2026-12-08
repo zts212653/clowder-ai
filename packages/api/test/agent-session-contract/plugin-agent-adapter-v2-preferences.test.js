@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { captureMemberExecutionPreferences } from '../../dist/domains/cats/services/agents/invocation/member-execution-preferences.js';
+import { captureMemberExecutionPreferences } from '../../dist/domains/cats/services/agents/invocation/native-session/member-execution-preferences.js';
 import { AgentSessionBridgeService } from '../../dist/domains/cats/services/agents/session-contract/AgentSessionBridgeService.js';
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';

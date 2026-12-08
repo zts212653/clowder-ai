@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/agent-mcp/native-member-mcp-sources.js';
+import { captureNativeMemberMcp } from '../dist/config/capabilities/agent-mcp/resolved-member-mcp.js';
 import { withInvocationPluginMcpView } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { prepareNativeMemberMcpSources } from '../dist/config/capabilities/native-member-mcp-sources.js';
 import { SHARED_BROWSER_HTTP_PATH } from '../dist/domains/browser/shared-browser-descriptor.js';
 import { codexMcpThreadConfigFromSources } from './helpers/codex-launch-config.js';
-import { captureNativeMemberMcp } from '../dist/config/capabilities/resolved-member-mcp.js';
 import './helpers/setup-cat-registry.js';
 
 function fixture(t) {
