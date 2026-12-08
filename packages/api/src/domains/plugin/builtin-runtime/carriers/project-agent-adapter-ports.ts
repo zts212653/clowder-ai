@@ -28,7 +28,11 @@ export function projectAgentAdapterPorts(
   }
 
   if (
-    (action === 'goal' || action === 'compact' || action === 'capabilitySource') &&
+    (action === 'goal' ||
+      action === 'compact' ||
+      action === 'capabilitySource' ||
+      action === 'status' ||
+      action === 'fork') &&
     'clientId' in entry &&
     entry.operations.includes(action)
   ) {

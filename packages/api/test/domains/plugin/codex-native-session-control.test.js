@@ -67,9 +67,34 @@ test('the verified Codex archive uses only its current control grant', async (t)
     skills.artifacts.map(({ name }) => name),
     ['project-skill'],
   );
+  const status = await dispatch('status', { sessionId }, t.signal, {
+    async executeControl(signal) {
+      signal.throwIfAborted();
+      controlCalls++;
+      return {
+        thread: { status: 'active', canAcceptDirectInput: true },
+        capabilities: { imageGeneration: true, namespaceTools: false, webSearch: false },
+        permissionProfiles: { activeId: null, profiles: [] },
+        account: { authenticated: false },
+        rateLimits: 'provider_request_failed',
+        nativeThreadList: { count: 1, boundThreadPresent: true, hasMore: false },
+      };
+    },
+  });
+  assert.deepEqual(status.thread, { availability: 'available', status: 'active', canAcceptDirectInput: true });
+  assert.deepEqual(status.rateLimits, { availability: 'unavailable', reason: 'provider_request_failed' });
+  const fork = await dispatch('fork', { sessionId }, t.signal, {
+    async executeControl(signal) {
+      signal.throwIfAborted();
+      controlCalls++;
+      return 'native-fork';
+    },
+  });
+  assert.equal(fork.forkedRuntimeSessionId, 'native-fork');
+  assert.equal(fork.sourceRuntimeSessionId, sessionId);
   await setEnabled(pluginId, false);
   assert.throws(invokeGoal, /Agent control activation changed/);
-  assert.equal(controlCalls, 3);
+  assert.equal(controlCalls, 5);
 });
 
 class Inbox {

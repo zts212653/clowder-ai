@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const controlModule = import('../dist/domains/cats/services/agents/providers/CodexAppServerStatusControl.js');
+const controlModule = import(
+  '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
+);
+const signal = new AbortController().signal;
 
 class Inbox {
   #values = [];
@@ -31,7 +34,7 @@ class Inbox {
   }
 }
 
-function nativeWire({ rateLimitFailure = false } = {}) {
+function nativeWire({ rateLimitFailure = false, readId = 'native-source', forkedFromId = 'native-source' } = {}) {
   const inbox = new Inbox();
   const writes = [];
   return {
@@ -53,7 +56,7 @@ function nativeWire({ rateLimitFailure = false } = {}) {
         if (message.method === 'thread/read') {
           inbox.push({
             id: message.id,
-            result: { thread: { id: 'native-source', status: { type: 'idle' }, canAcceptDirectInput: true } },
+            result: { thread: { id: readId, status: { type: 'idle' }, canAcceptDirectInput: true } },
           });
         }
         if (message.method === 'modelProvider/capabilities/read') {
@@ -108,7 +111,7 @@ function nativeWire({ rateLimitFailure = false } = {}) {
           inbox.push({
             id: message.id,
             result: {
-              thread: { id: 'native-fork', forkedFromId: 'native-source' },
+              thread: { id: 'native-fork', forkedFromId },
               activePermissionProfile: { id: ':danger-full-access' },
             },
           });
@@ -121,60 +124,49 @@ function nativeWire({ rateLimitFailure = false } = {}) {
 }
 
 test('status reads authoritative groups independently and keeps provider list diagnostic-only', async () => {
-  const { requestCodexAppServerStatus } = await controlModule;
+  const { readAuthorizedCodexStatus } = await controlModule;
   const fixture = nativeWire({ rateLimitFailure: true });
-  const result = await requestCodexAppServerStatus({
-    wire: fixture.wire,
-    threadId: 'native-source',
-    timeoutMs: 1_000,
-    cwd: '/tmp/project',
-    observedAt: 123_456,
-  });
+  const result = await readAuthorizedCodexStatus(fixture.wire, 'native-source', '/tmp/project', 1_000, signal);
 
-  assert.equal(result.source, 'codex_app_server');
-  assert.equal(result.observedAt, 123_456);
-  assert.deepEqual(result.thread, { availability: 'available', status: 'idle', canAcceptDirectInput: true });
+  assert.deepEqual(result.thread, { status: 'idle', canAcceptDirectInput: true });
   assert.deepEqual(result.capabilities, {
-    availability: 'available',
     imageGeneration: true,
     namespaceTools: false,
     webSearch: true,
   });
   assert.deepEqual(result.permissionProfiles, {
-    availability: 'available',
-    activeId: ':danger-full-access',
+    activeId: null,
     profiles: [
       { id: ':workspace', allowed: true },
       { id: ':danger-full-access', allowed: true },
     ],
   });
-  assert.deepEqual(result.account, { availability: 'available', authenticated: true, kind: 'chatgpt', plan: 'pro' });
-  assert.deepEqual(result.rateLimits, { availability: 'unavailable', reason: 'provider_request_failed' });
+  assert.deepEqual(result.account, { authenticated: true, kind: 'chatgpt', plan: 'pro' });
+  assert.equal(result.rateLimits, 'provider_request_failed');
   assert.deepEqual(result.nativeThreadList, {
-    availability: 'available',
     count: 2,
     boundThreadPresent: true,
     hasMore: true,
   });
   assert.equal(JSON.stringify(result).includes('must-not-leak'), false);
+  assert.equal(JSON.stringify(result).includes('provider-only-history'), false);
+  assert.equal(
+    fixture.writes.some(({ method }) => method === 'thread/resume'),
+    false,
+  );
+  const other = nativeWire({ readId: 'different-source' });
+  await assert.rejects(
+    readAuthorizedCodexStatus(other.wire, 'native-source', '/tmp/project', 1_000, signal),
+    /native_status_session_unavailable/,
+  );
 });
 
 test('native fork returns binding evidence only and cannot select an ambient provider thread', async () => {
-  const { requestCodexAppServerFork } = await controlModule;
+  const { requestAuthorizedCodexFork } = await controlModule;
   const fixture = nativeWire();
-  const result = await requestCodexAppServerFork({
-    wire: fixture.wire,
-    threadId: 'native-source',
-    timeoutMs: 1_000,
-    observedAt: 123_456,
-  });
+  const result = await requestAuthorizedCodexFork(fixture.wire, 'native-source', 1_000, signal);
 
-  assert.deepEqual(result, {
-    sourceRuntimeSessionId: 'native-source',
-    forkedRuntimeSessionId: 'native-fork',
-    observedAt: 123_456,
-    source: 'codex_app_server',
-  });
+  assert.equal(result, 'native-fork');
   const initialize = fixture.writes.find((message) => message.method === 'initialize');
   assert.equal(initialize.params.capabilities.experimentalApi, true);
   const fork = fixture.writes.find((message) => message.method === 'thread/fork');
@@ -183,4 +175,9 @@ test('native fork returns binding evidence only and cannot select an ambient pro
     excludeTurns: true,
     deferGoalContinuation: true,
   });
+  const wrongSource = nativeWire({ forkedFromId: 'another-source' });
+  await assert.rejects(
+    requestAuthorizedCodexFork(wrongSource.wire, 'native-source', 1_000, signal),
+    /authoritative_native_fork_response_invalid/,
+  );
 });
