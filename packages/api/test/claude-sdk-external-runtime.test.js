@@ -10,7 +10,7 @@ import {
   launchPlatformAgentAdapterProcess,
   probeCliVersion,
 } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
-import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
+import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
 test('the archived Claude SDK Worker serves an external program through the Host stdio port', async (t) => {

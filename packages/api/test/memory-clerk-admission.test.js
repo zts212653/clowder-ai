@@ -10,7 +10,6 @@ import { applyMigrations } from '../dist/domains/memory/schema.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../dist/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../dist/domains/plugin/bundled-plugin-definitions.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { createClaudeSdkTransport } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import { createUnifiedSessionGrant } from '../dist/domains/plugin/declared/agent-adapter-native/unified-session-grant.js';
 import { createActorResolver } from '../dist/infrastructure/scheduler/ActorResolver.js';
@@ -53,7 +52,6 @@ describe('memory clerk execution admission', () => {
         assert.fail('Eligibility must not invoke a Worker or start a model');
       };
       const codex = createCodexAppServerTransport();
-      const claude = createClaudeSdkTransport();
       const access = createAgentAdapterV2Access(
         {},
         {
@@ -61,7 +59,7 @@ describe('memory clerk execution admission', () => {
           operationActivationSignal: () => lifetime.signal,
           invoke: forbidden,
         },
-        (...args) => codex(...args) ?? claude(...args),
+        codex,
         (request) => createUnifiedSessionGrant({ ...request, grant: forbidden }),
       );
       const sessions = new SessionImplementationRegistry();

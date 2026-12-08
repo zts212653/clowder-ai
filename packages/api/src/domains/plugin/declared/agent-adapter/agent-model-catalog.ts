@@ -4,8 +4,7 @@ import {
   type CatalogTarget,
   readAcpModelCatalog,
 } from '../../../../routes/runtime-catalog-probe.js';
-import { claudeV2CatalogRef } from '../agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
-import { codexAdapter } from '../agent-adapter-official-clients.js';
+import { claudeV2CatalogRef, codexAdapter } from '../agent-adapter-official-clients.js';
 import type { createAgentAdapterV2Access, Ref } from './agent-adapter-access.js';
 
 const acpCatalogGeneration = 'host:acp-catalog:1';

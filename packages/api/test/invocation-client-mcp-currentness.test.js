@@ -10,7 +10,7 @@ import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
-import { claudeNativeMemberPreparation } from '../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
+import { captureClaudeMcpConfig } from '../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
 import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
@@ -89,6 +89,10 @@ for (const { client, change } of cases) {
     const ref = client === 'claude' ? claudeRef : client === 'kimi' ? kimiAdapter : undefined;
     if (ref) {
       registry.register(ref, () => ({
+        ...(client === 'claude' && {
+          injectsL0Natively: () => true,
+          captureInvocationOptions: (input) => captureClaudeMcpConfig({ ...input, catId, mcpServerPath }),
+        }),
         openSession() {
           assert.fail('invocation admission must not launch the synthetic provider');
         },
@@ -99,9 +103,7 @@ for (const { client, change } of cases) {
           catId,
           ref,
           registry,
-          ...(client === 'claude'
-            ? claudeNativeMemberPreparation(catId, mcpServerPath)
-            : kimiNativeMemberPreparation(catId)),
+          ...(client === 'kimi' ? kimiNativeMemberPreparation(catId) : {}),
         })
       : configuredAcpMemberForAdmission(t, {
           projectRoot: host,

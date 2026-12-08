@@ -23,6 +23,7 @@ export const codexAdapter = {
 } as const;
 export const codexAdapterRef = 'plugin:official.agent-codex/codex';
 export const claudeAdapter = { pluginId: 'official.agent-claude-code', contributionId: 'claude-code' } as const;
+export const claudeV2CatalogRef = { pluginId: claudeAdapter.pluginId, contributionId: 'claude-sdk' } as const;
 export const claudeAdapterRef = `plugin:${claudeAdapter.pluginId}/${claudeAdapter.contributionId}` as const;
 export const openCodeAdapter = {
   pluginId: 'official.agent-opencode',

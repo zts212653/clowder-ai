@@ -26,8 +26,6 @@ import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/cats/services/agents/session-contract/kimi-member-preparation.js';
-import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
-import { claudeV2CanaryRoleRef } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import {
   codexV2F322RoleRef,
   isCodexAppServerHistoryImport,
@@ -710,7 +708,6 @@ async function initializeApi(
   const declaredRuntimeRoot = process.env.CAT_CAFE_RUNTIME_ROOT;
   const declaredDeploymentId = process.env.CAT_CAFE_DEPLOYMENT_ID;
   const runtimeEntrypointRoot = findMonorepoRoot(dirname(fileURLToPath(import.meta.url)));
-  const claudeNativeMcpServerPath = join(runtimeEntrypointRoot, 'packages/mcp-server/dist/index.js');
   let runtimeDeploymentRevision = resolveInitialBuildRevision({
     entrypointRoot: runtimeEntrypointRoot,
     declaredRuntimeRoot,
@@ -2532,12 +2529,6 @@ async function initializeApi(
                     config.carrier === 'acp' &&
                     sessionImplementationKey(sessionRef) === agyAdapterRef
                       ? agyAcpMemberPreparation(catId)
-                      : {}),
-                    ...(config.clientId === 'anthropic' &&
-                    config.carrier === 'sdk' &&
-                    usesNativeToolConfiguration(config) &&
-                    matchesRuntimeOfficialAgentProvider(sessionImplementationKey(sessionRef), claudeV2CanaryRoleRef)
-                      ? claudeNativeMemberPreparation(catId, claudeNativeMcpServerPath)
                       : {}),
                     log: app.log,
                   });
@@ -5803,9 +5794,8 @@ async function initializeApi(
     {};
   const collectiveArtifactOwnerHolder: import('./domains/plugin/host-surface/collective-artifact-owner.js').CollectiveArtifactOwnerHolder =
     {};
-  const [codexV2, claudeV2, { createAgentAdapterRemoteTransportResolver }] = await Promise.all([
+  const [codexV2, { createAgentAdapterRemoteTransportResolver }] = await Promise.all([
     import('./domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js'),
-    import('./domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js'),
     import('./domains/plugin/declared/agent-adapter/agent-adapter-remote-transport.js'),
   ]);
   const resolveCodexV2Transport = codexV2.createCodexAppServerTransport();
@@ -5819,7 +5809,6 @@ async function initializeApi(
     resolve(process.env.EVIDENCE_DB ?? resolve(repoRoot, 'evidence.sqlite')),
     memoryServices.dataDir,
   ].filter((path): path is string => Boolean(path && path !== ':memory:'));
-  const resolveClaudeV2Transport = claudeV2.createClaudeSdkTransport();
   const resolveRemoteAdapterTransport = createAgentAdapterRemoteTransportResolver({
     resolveRoleBinding(roleId) {
       const config = catRegistry.tryGet(roleId)?.config;
@@ -5838,7 +5827,7 @@ async function initializeApi(
   const pluginRuntime = cloudConversations.createRuntime({
     protectedNativeReadRoots,
     resolveAgentAdapterV2Transport: (...args) =>
-      resolveCodexV2Transport(...args) ?? resolveClaudeV2Transport(...args) ?? resolveRemoteAdapterTransport(...args),
+      resolveCodexV2Transport(...args) ?? resolveRemoteAdapterTransport(...args),
     agentSessionImplementations: sessionImplementations,
     memory: {
       provider: memoryProvider,

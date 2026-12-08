@@ -3,7 +3,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseAgentAdapterDeclaration } from '@clowder-ai/agent-contract';
-import { createClaudeSdkTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-sdk-transport.js';
 import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
@@ -15,12 +14,11 @@ test('verified packaged catalog inputs follow each tool home and the exact Claud
     { pluginId: 'official.agent-claude-code', contributionId: 'claude-sdk' },
     { pluginId: 'official.agent-kimi', contributionId: 'kimi' },
   ];
-  const claudeSdk = createClaudeSdkTransport();
   const codexAppServer = createCodexAppServerTransport();
   const { runtime, projectRoot } = await setupBundledOfficialAgentRuntime(
     t,
     [...new Set(refs.map(({ pluginId }) => pluginId))],
-    { resolveAgentAdapterV2Transport: (...args) => claudeSdk(...args) ?? codexAppServer(...args) },
+    { resolveAgentAdapterV2Transport: codexAppServer },
   );
   const homes = Object.fromEntries(
     await Promise.all(

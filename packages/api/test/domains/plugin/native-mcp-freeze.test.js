@@ -6,9 +6,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
 import { prepareInvocationExecutionBinding } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { resolveClaudeMcpConfig } from '../../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
+import {
+  captureClaudeMcpConfig,
+  resolveClaudeMcpConfig,
+} from '../../../dist/domains/cats/services/agents/providers/claude-mcp-config.js';
 import { materializeProviderMcpConfig } from '../../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
-import { claudeNativeMemberPreparation } from '../../../dist/domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';
 import { ensureFakeCliOnPath } from '../../helpers/fake-cli-path.js';
 
 ensureFakeCliOnPath('claude');
@@ -86,7 +88,10 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
         writeFileSync(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { [serverName]: server } }));
     };
     writeConfig('before');
-    const { nativePreparation: service } = claudeNativeMemberPreparation(id, mcpServerPath);
+    const service = {
+      injectsL0Natively: () => true,
+      captureInvocationOptions: (input) => captureClaudeMcpConfig({ ...input, catId: id, mcpServerPath }),
+    };
     const deps = {
       apiUrl: 'http://127.0.0.1:13004',
       threadStore: { get: () => ({ id: 'thread', projectPath: project, createdBy: 'owner' }) },

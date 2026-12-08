@@ -229,6 +229,7 @@ const adapterEntry = z
       })
       .optional(),
     profileScope: z.enum(['session', 'member']).optional(),
+    contextCarrier: z.string().regex(segment).optional(),
     sessionLifetime: z.literal('turn').optional(),
     nativeControls: z
       .strictObject({

@@ -89,7 +89,12 @@ export class RegisteredSessionAgentService implements AgentService {
   }
   get injectsL0Natively(): AgentService['injectsL0Natively'] {
     const service = this.hostService();
-    return service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively;
+    const source = this.input.registry.resolve(this.input.ref, { catId: this.input.catId });
+    return (
+      service?.injectsL0Natively?.bind(service) ??
+      source?.injectsL0Natively ??
+      this.input.nativePreparation?.injectsL0Natively
+    );
   }
   get captureInvocationOptions(): AgentService['captureInvocationOptions'] {
     const service = this.hostService();
@@ -268,7 +273,10 @@ export class RegisteredSessionAgentService implements AgentService {
       restoresHistoryOnIdentityChange: provider?.restoresHistoryOnIdentityChange,
       forInvocation: () => view,
       implementationSnapshot: () => this.snapshot(binding),
-      injectsL0Natively: service?.injectsL0Natively?.bind(service) ?? this.input.nativePreparation?.injectsL0Natively,
+      injectsL0Natively:
+        service?.injectsL0Natively?.bind(service) ??
+        source?.injectsL0Natively ??
+        this.input.nativePreparation?.injectsL0Natively,
       captureInvocationOptions:
         service?.captureInvocationOptions?.bind(service) ??
         source?.captureInvocationOptions ??
