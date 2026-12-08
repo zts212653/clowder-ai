@@ -11957,6 +11957,7 @@ describe('invokeSingleCat audit events (P1 fix)', () => {
         updateParticipantActivity: async () => {},
       },
       profileRepository,
+      readOpeningCapsule: async (userId) => profileRepository.readCapsule(userId)?.content ?? null,
     };
     let storedSession;
     deps.sessionManager = {
