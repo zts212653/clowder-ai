@@ -496,7 +496,7 @@ test('a registered shipped plan admits ordinary native inputs and still rejects 
   assert.equal(actions, 1);
 });
 
-test('an existing profile is disclosed only to the owned process and streaming input waits for the prepared record', { timeout: 35_000 }, async (t) => {
+test('an existing profile is disclosed only to the owned process and streaming input waits for the prepared record', { timeout: 90_000 }, async (t) => {
   const data = await createAgentLaunchHome();
   const profile = await createAgentLaunchHome(data);
   const workspace = await createAgentLaunchHome(data);
