@@ -204,7 +204,7 @@ export function respondToCodexAppServerRequest(request: CodexAppServerJsonObject
     if (questionIds) {
       // Upstream's request-user-input compatibility path recognizes this token
       // as a fail-closed decline. The completed tool event is then normalized by
-      // codex-event-transform using the host's unavailable approval surface.
+      // the Worker using the invocation's admitted approval surface.
       return {
         id,
         result: {

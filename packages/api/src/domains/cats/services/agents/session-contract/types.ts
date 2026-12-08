@@ -186,6 +186,8 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
       message?: Omit<ProviderOutputMessage, 'provider' | 'runtimeSessionId' | 'turnId' | 'channel'> & {
         channel?: 'final' | 'commentary' | 'unknown';
       };
+      hostOutput?: Service.AgentMessage['hostOutput'];
+      nativeSignatureSuffix?: string;
     }
   | {
       type: 'tool_call';
@@ -198,6 +200,7 @@ export type TurnEvent = { scope: 'turn'; sessionId: HostSessionId; turn: TurnRef
   | {
       type: 'tool_result';
       callId?: string;
+      errorCode?: Service.AgentMessage['toolResultErrorCode'];
       name?: string;
       status: 'ok' | 'error' | 'unknown';
       output?: unknown;

@@ -1,8 +1,15 @@
-import { isProviderSemanticEvent, type ProviderSubexecutionSemanticEvent } from '@cat-cafe/shared';
+import {
+  isProviderSemanticEvent,
+  isValidRichBlock,
+  type ProviderSemanticEvent,
+  type ProviderSubexecutionSemanticEvent,
+  type RichBlock,
+} from '@cat-cafe/shared';
 import { z } from 'zod';
 
 const id = z.string().trim().min(1).max(512);
 const observationTime = z.number().finite().nonnegative();
+const goalStatus = z.enum(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']);
 
 export const agentAdapterCompactionSchema = z.strictObject({
   eventId: id,
@@ -46,6 +53,47 @@ export const agentAdapterDiagnosticsSchema = z.strictObject({
 export const agentAdapterExtendedEvents = [
   z.strictObject({ type: z.literal('agent_loop') }),
   z.strictObject({ type: z.literal('thinking'), text: z.string().max(65536) }),
+  z.strictObject({ type: z.literal('rich_block'), block: z.custom<RichBlock>(isValidRichBlock) }),
+  z.strictObject({
+    type: z.literal('semantic'),
+    event: z.custom<Extract<ProviderSemanticEvent, { kind: 'plan' | 'warning' }>>(
+      (value) => isProviderSemanticEvent(value) && (value.kind === 'plan' || value.kind === 'warning'),
+    ),
+  }),
+  z.strictObject({
+    type: z.literal('native_goal_observed'),
+    observation: z.discriminatedUnion('state', [
+      z.strictObject({
+        state: z.literal('updated'),
+        runtimeSessionId: id,
+        source: id,
+        objective: z.string().max(8192),
+        status: goalStatus,
+        tokenBudget: z.number().finite().nullable(),
+        providerUpdatedAt: observationTime,
+      }),
+      z.strictObject({ state: z.literal('cleared'), runtimeSessionId: id, source: id }),
+    ]),
+  }),
+  z.strictObject({
+    type: z.literal('task_progress'),
+    tasks: z
+      .array(
+        z.strictObject({
+          id,
+          subject: z.string().max(120),
+          status: z.enum(['pending', 'in_progress', 'completed']),
+        }),
+      )
+      .max(512),
+  }),
+  z.strictObject({ type: z.literal('web_search') }),
+  z.strictObject({
+    type: z.literal('reconnecting'),
+    message: z.string().max(8192),
+    attempt: z.number().int().nonnegative().optional(),
+  }),
+  z.strictObject({ type: z.literal('warning'), message: z.string().max(8192) }),
   z.strictObject({ type: z.literal('compaction_observed'), observation: agentAdapterCompactionSchema }),
   z.strictObject({
     type: z.literal('subexecution'),

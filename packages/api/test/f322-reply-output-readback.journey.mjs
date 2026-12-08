@@ -5,31 +5,18 @@ import { test } from 'node:test';
 import { createRedisClient } from '@cat-cafe/shared/utils';
 import Fastify from 'fastify';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
-import {
-  finalizeCodexStream,
-  transformCodexEvent,
-} from '../dist/domains/cats/services/agents/providers/codex-event-transform.js';
 import { routeParallel } from '../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../dist/domains/cats/services/agents/routing/route-serial.js';
 import { RedisDraftStore } from '../dist/domains/cats/services/stores/redis/RedisDraftStore.js';
 import { RedisMessageStore } from '../dist/domains/cats/services/stores/redis/RedisMessageStore.js';
 import { DraftKeys } from '../dist/domains/cats/services/stores/redis-keys/draft-keys.js';
 import { messagesRoutes } from '../dist/routes/messages.js';
-import { subexecutionReadbackFrames } from './helpers/f322-subexecution-readback.mjs';
+import { finalizedSignature, nativeOutput } from './helpers/f322-output-fixture.mjs';
+import { subexecutionReadbackEvents } from './helpers/f322-subexecution-readback.mjs';
 
 const CONTENT = '检查 **日志** 🐾。\n\n保留 **答案段** 🐾。\n\n第二段完整回答。\n\n[Sol/gpt-6.1-sol🐾]';
 const traces = [];
-const childEvents = subexecutionReadbackFrames().map((frame) => {
-  const messages = observedMessages(frame);
-  assert.equal(messages.length, 1, 'each controlled native frame must pass the unchanged production mapper');
-  assert.equal(messages[0].semanticEvent?.kind, 'subexecution');
-  return messages[0].semanticEvent;
-});
-
-function observedMessages(event, state) {
-  const result = transformCodexEvent(event, 'codex', state);
-  return Array.isArray(result) ? result : result ? [result] : [];
-}
+const childEvents = subexecutionReadbackEvents();
 
 async function removeOwnedKeys(redis, prefix) {
   let cursor = '0';
@@ -44,46 +31,33 @@ async function removeOwnedKeys(redis, prefix) {
   assert.deepEqual((await redis.scan('0', 'MATCH', `${prefix}*`, 'COUNT', 100))[1], []);
 }
 
-function* observedChildren(events, state, metadata) {
-  const ids = new Set(events.map((event) => event.id));
-  for (const frame of subexecutionReadbackFrames()) {
-    if (!ids.has(frame.event_id)) continue;
-    for (const signal of observedMessages(frame, state)) {
-      metadata.subexecutionEvents = [...metadata.subexecutionEvents, signal.semanticEvent];
-      yield { ...signal, metadata: { ...metadata } };
-    }
+function* observedChildren(events, metadata) {
+  for (const semanticEvent of events) {
+    metadata.subexecutionEvents = [...metadata.subexecutionEvents, semanticEvent];
+    yield {
+      type: 'provider_signal', catId: 'codex', semanticEvent, timestamp: semanticEvent.occurredAt,
+      metadata: { ...metadata },
+    };
   }
 }
 
 function observedService(events) {
   return {
     async *invoke() {
-      const state = { hadPriorTextTurn: false, canonicalSignature: '[Sol/gpt-6.1-sol🐾]' };
       const metadata = { provider: 'openai', model: 'gpt-6.1-sol', subexecutionEvents: [] };
-      for (const [id, phase, text] of [
+      for (const [id, channel, text] of [
         ['process', 'commentary', '检查 **日志** 🐾。'],
-        ['answer', 'final_answer', '保留 **答案段** 🐾。\n\n第二段完整回答。'],
+        ['answer', 'final', '保留 **答案段** 🐾。\n\n第二段完整回答。'],
       ]) {
-        for (const message of observedMessages(
-          {
-            type: 'item.completed',
-            thread_id: 'native-readback',
-            turn_id: 'native-turn',
-            item: { type: 'agent_message', id, phase, text },
-          },
-          state,
-        ))
-          yield { ...message, metadata: { ...metadata } };
+        yield { ...nativeOutput({ text, itemId: id, channel, runtimeSessionId: 'native-readback',
+          turnId: 'native-turn', prefix: id === 'answer' }), metadata: { ...metadata } };
         if (id === 'process') {
           yield { type: 'tool_use', catId: 'codex', toolName: 'read', toolUseId: 'readback-pair', timestamp: 2 };
           yield { type: 'tool_result', catId: 'codex', toolUseId: 'readback-pair', content: 'ok', timestamp: 3 };
-          yield* observedChildren(events, state, metadata);
+          yield* observedChildren(events, metadata);
         }
       }
-      transformCodexEvent({ type: 'turn.completed', usage: {} }, 'codex', state);
-      const signature = finalizeCodexStream(state, 'codex');
-      assert.ok(signature?.hostOutput, 'real finalizer must stamp the host-owned suffix');
-      yield signature;
+      yield finalizedSignature({ text: '[Sol/gpt-6.1-sol🐾]' });
       yield { type: 'done', catId: 'codex', timestamp: 6 };
     },
   };

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mapCodexAppServerNotification } from '../src/domains/cats/services/agents/providers/CodexAppServerEventMapper.js';
-import { transformCodexEvent } from '../src/domains/cats/services/agents/providers/codex-event-transform.js';
 import { projectInvocationTrajectories } from '../src/domains/cats/services/session/InvocationTrajectoryProjector.js';
 import { InvocationSummaryAccumulator } from '../src/domains/cats/services/session/transcript-index/InvocationSummaryAccumulator.js';
 import { compactTranscriptEvent } from '../src/domains/cats/services/session/transcript-index/transcript-invocation-compact-event.js';
+import { nativeOutput } from './helpers/f322-output-fixture.mjs';
 
 const session = { id: 'session', threadId: 'thread', catId: 'codex-sol', seq: 0, status: 'active' } as const;
 const identity = { provider: 'codex', runtimeSessionId: 'native-session', turnId: 'turn', nativeId: 'first' };
@@ -31,37 +30,23 @@ function project(payloads: Record<string, unknown>[]) {
   return projectInvocationTrajectories(payloads.map(envelope), session)[0].firstAssistantOutputEvidence;
 }
 
-test('native mapper → transform preserves separate message/channel/completion without stored messageId', () => {
-  const state = { hadPriorTextTurn: false };
-  const messages = ['You，', '我查完了。'].map((text, index) => {
-    const native = mapCodexAppServerNotification({
-      method: 'item/completed',
-      params: {
-        threadId: identity.runtimeSessionId,
-        turnId: identity.turnId,
-        item: {
-          type: 'agentMessage',
-          id: index ? 'second' : 'first',
-          phase: index ? 'final_answer' : 'commentary',
-          text,
-        },
-      },
-    });
-    assert.ok(native);
-    return transformCodexEvent(native, 'codex-sol', state);
-  });
+test('separate Worker message, channel and completion persist without a stored message ID', () => {
+  const messages = ['You，', '我查完了。'].map((text, index) => nativeOutput({
+    runtimeSessionId: identity.runtimeSessionId, turnId: identity.turnId, catId: 'codex-sol',
+    itemId: index ? 'second' : 'first', channel: index ? 'final' : 'commentary', text, prefix: index === 1,
+  }));
   assert.deepEqual(messages[0]?.outputMessage, {
     ...identity,
     channel: 'commentary',
     complete: true,
     textMode: 'replace',
   });
-  assert.equal(messages[0]?.messageId, undefined);
-  assert.equal(messages[0]?.textMode, undefined);
+  assert.ok(!('messageId' in messages[0]));
+  assert.equal(messages[0].textMode, 'append');
   assert.equal(messages[1]?.content, '\n\n我查完了。');
   assert.equal(messages[1]?.outputMessage?.channel, 'final');
   assert.equal(messages[1]?.outputMessage?.displayPrefixLength, 2);
-  const first = project(messages as Record<string, unknown>[]);
+  const first = project(messages);
   assert.equal(first?.status, 'available');
   assert.equal(first?.content, 'You，');
   assert.equal(first?.identity.nativeId, 'first');

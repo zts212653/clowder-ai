@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type CliDiagnostics,
+  catRegistry,
   type NativeSessionBinding,
   type RichMediaGalleryBlock,
   resolveCliEffortOverride,
@@ -191,6 +192,7 @@ interface PortableSessionTransport {
   readonly acceptsNativeFileEvidence?: boolean;
   readonly acceptsNativeImages?: boolean;
   readonly recordsPreparedInput?: (mode: 'normal' | 'read_only') => boolean;
+  readonly acceptsNativeGoals?: boolean;
 }
 
 function protocolError(): never {
@@ -214,6 +216,7 @@ export function createAgentAdapterSessionProvider(
     readonly nativeContextUsage?: boolean;
     readonly acceptsNativeCompaction?: boolean;
     readonly nativeContextFromArtifact?: boolean;
+    readonly nativeOutputSignatureRole?: string;
     readonly declaresInput?: boolean;
     readonly declaresInspectInput?: boolean;
     readonly continuityPreflight?: boolean;
@@ -408,12 +411,45 @@ export function createAgentAdapterSessionProvider(
         }
       }
       if (event.type === 'error' && event.disposition === 'terminal') emittedTerminalError = true;
+      if (
+        event.type === 'native_goal_observed' &&
+        (!portable?.acceptsNativeGoals || bindings.get(sessionId)?.nativeId !== event.observation.runtimeSessionId)
+      )
+        continue;
       if (event.type === 'output' && event.message) {
-        const { nativeTurnId, ...message } = event.message;
-        yield { ...event, message, scope: 'turn', sessionId, turn: { ...turn, nativeTurnId }, seq: ++seq };
+        const { nativeTurnId, removedSignatureSuffix, ...message } = event.message;
+        yield {
+          ...event,
+          message,
+          scope: 'turn',
+          sessionId,
+          turn: { ...turn, nativeTurnId },
+          seq: ++seq,
+          ...(options.nativeOutputSignatureRole && message.complete && message.textMode === 'replace' && removedSignatureSuffix
+            ? { nativeSignatureSuffix: removedSignatureSuffix }
+            : {}),
+        };
         continue;
       }
       const completed = event.type === 'done' && event.outcome === 'completed';
+      if (event.type === 'done' && completed && options.nativeOutputSignatureRole && event.signature) {
+        yield {
+          type: 'output',
+          text: event.signature.text,
+          textMode: 'append',
+          scope: 'turn',
+          sessionId,
+          turn,
+          seq: ++seq,
+          hostOutput: {
+            v: 1,
+            kind: 'cat_signature',
+            producer: 'codex_stream_finalizer',
+            role: 'answer_suffix',
+            basis: event.signature.basis,
+          },
+        };
+      }
       if (completed) {
         for (const block of terminal.readNativeGeneratedImages?.() ?? [])
           yield { type: 'native_generated_image', block, scope: 'turn', sessionId, turn, seq: ++seq };
@@ -649,6 +685,18 @@ export function createAgentAdapterSessionProvider(
         options.nativeLivenessWarnings && input.hostOptions?.livenessProbe
           ? createNativeLivenessStream(signal)
           : undefined;
+      const { hostOptions } = input;
+      const preferences = hostOptions?.executionPreferences;
+      const signatureRole =
+        options.nativeOutputSignatureRole && catRegistry.tryGet(options.nativeOutputSignatureRole)?.config;
+      const nativeSignatureProfile = signatureRole
+        ? {
+            roleId: signatureRole.id,
+            name: signatureRole.nickname?.trim() || signatureRole.displayName,
+            aliases: [signatureRole.displayName, signatureRole.name],
+            model: preferences?.model ?? binding.scope.model,
+          }
+        : undefined;
       const params = {
         sessionId,
         invocationId: turn.invocationId,
@@ -656,11 +704,10 @@ export function createAgentAdapterSessionProvider(
         ...(options.requiredToolsPreflight && input.invocation.requiredTools
           ? { requiredTools: input.invocation.requiredTools }
           : {}),
+        ...(nativeSignatureProfile ? { nativeSignatureProfile } : {}),
       };
-      const { hostOptions } = input;
       const exactAcpResume = binding.exactResume || hostOptions?.requireExactResume === true;
       delete binding.exactResume;
-      const preferences = hostOptions?.executionPreferences;
       const liveModel = portable && applies()?.model === 'live';
       const liveEffort = portable && applies()?.options === 'live';
       const effort =

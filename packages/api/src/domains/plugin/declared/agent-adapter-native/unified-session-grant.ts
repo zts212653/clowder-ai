@@ -219,6 +219,8 @@ export function createUnifiedSessionGrant({
         nativeContextUsage: options.contextCapability !== undefined,
         acceptsNativeCompaction: 'capabilities' in entry && entry.capabilities?.nativeCompaction === true,
         nativeContextFromArtifact: 'capabilities' in entry && entry.capabilities?.nativeContextFromArtifact === true,
+        nativeOutputSignatureRole:
+          'capabilities' in entry && entry.capabilities?.nativeOutputSignatures === true ? catId : undefined,
       });
       const {
         contextIdentity,

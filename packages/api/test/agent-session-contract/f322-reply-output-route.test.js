@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { InvocationQueue } from '../../dist/domains/cats/services/agents/invocation/InvocationQueue.js';
 import { settleResponseFromDraft } from '../../dist/domains/cats/services/agents/invocation/response-draft-settlement.js';
-import {
-  finalizeCodexStream,
-  transformCodexEvent,
-} from '../../dist/domains/cats/services/agents/providers/codex-event-transform.js';
+import { withNativeSignatureRemoval } from '../../dist/domains/cats/services/agents/message-output-native-finalization.js';
 import { routeParallel } from '../../dist/domains/cats/services/agents/routing/route-parallel.js';
 import { routeSerial } from '../../dist/domains/cats/services/agents/routing/route-serial.js';
 import { projectSessionEvent } from '../../dist/domains/cats/services/agents/session-contract/event-projection.js';
@@ -14,10 +11,11 @@ import { MessageStore } from '../../dist/domains/cats/services/stores/ports/Mess
 import { RedisDraftStore } from '../../dist/domains/cats/services/stores/redis/RedisDraftStore.js';
 import { commitCompletedResponseAndEnqueueA2ATargets } from '../../dist/routes/callback-a2a-trigger.js';
 import { HashRedis } from '../helpers/f322-draft-redis.mjs';
-import { subexecutionReadbackFrames } from '../helpers/f322-subexecution-readback.mjs';
+import { finalizedSignature, nativeOutput } from '../helpers/f322-output-fixture.mjs';
+import { subexecutionReadbackEvents } from '../helpers/f322-subexecution-readback.mjs';
 import { appendTestLifecycleResponseSource } from '../helpers/message-from-fixtures.js';
 
-function fixture(realProducer = false, childFrames = [], childBeforeText = false, legacyFrames = [], cat = 'codex') {
+function fixture(nativeProducer = false, childFrames = [], childBeforeText = false, legacyFrames = [], cat = 'codex') {
   const records = [],
     drafts = [],
     live = [];
@@ -47,11 +45,10 @@ function fixture(realProducer = false, childFrames = [], childBeforeText = false
             metadata: { ...metadata },
             timestamp: 1,
           };
-        for (const frame of childFrames) {
-          const signal = transformCodexEvent(frame, 'codex');
-          assert.equal(signal.semanticEvent?.kind, 'subexecution');
-          metadata.subexecutionEvents = [...metadata.subexecutionEvents, signal.semanticEvent];
-          yield { ...signal, metadata: { ...metadata } };
+        for (const semanticEvent of childFrames) {
+          metadata.subexecutionEvents = [...metadata.subexecutionEvents, semanticEvent];
+          yield { type: 'provider_signal', catId: 'codex', semanticEvent, timestamp: semanticEvent.occurredAt,
+            metadata: { ...metadata } };
         }
         if (childBeforeText)
           yield {
@@ -64,32 +61,15 @@ function fixture(realProducer = false, childFrames = [], childBeforeText = false
         yield { type: 'done', catId: 'codex', timestamp: 6 };
         return;
       }
-      if (realProducer) {
-        const state = { hadPriorTextTurn: false, canonicalSignature: '[Sol/gpt-6.1-sol🐾]' };
-        for (const [id, phase, text] of [
+      if (nativeProducer) {
+        for (const [itemId, channel, text] of [
           ['process', 'commentary', '检查。'],
-          ['answer', 'final_answer', '新回答。'],
+          ['answer', 'final', '新回答。'],
         ]) {
-          yield transformCodexEvent(
-            { type: 'item.agent_message.delta', thread_id: 'native', turn_id: 'turn', item_id: id, delta: text },
-            'codex',
-            state,
-          );
-          const messages = transformCodexEvent(
-            {
-              type: 'item.completed',
-              thread_id: 'native',
-              turn_id: 'turn',
-              item: { type: 'agent_message', id, phase, text },
-            },
-            'codex',
-            state,
-          );
-          for (const message of Array.isArray(messages) ? messages : messages ? [messages] : []) yield message;
+          yield nativeOutput({ itemId, channel: 'unknown', text, complete: false, prefix: itemId === 'answer' });
+          yield nativeOutput({ itemId, channel, text });
         }
-        transformCodexEvent({ type: 'turn.completed', usage: {} }, 'codex', state);
-        const suffix = finalizeCodexStream(state, 'codex');
-        if (suffix) yield suffix;
+        yield finalizedSignature({ text: '[Sol/gpt-6.1-sol🐾]' });
         yield { type: 'done', catId: 'codex', timestamp: 6 };
         return;
       }
@@ -470,7 +450,7 @@ for (const [name, route] of [
   ['serial', routeSerial],
   ['parallel', routeParallel],
 ]) {
-  test(`${name}: real Codex producer suffix keeps live/Draft/formal terminal layout available`, async () => {
+  test(`${name}: Worker finalization keeps live/Draft/formal terminal layout available`, async () => {
     const { deps, records, drafts, live } = fixture(true);
     for await (const event of route(deps, ['codex'], 'hello', 'user-test', 'thread-test')) live.push(event);
     const stored = records.find((record) => record.catId === 'codex' && record.origin === 'stream');
@@ -498,17 +478,8 @@ for (const [name, route] of [
       const signature = '[Sol/gpt-6.1-sol🐾]';
       const body = '结论一\n\n结论二';
       deps.services.codex.invoke = async function* () {
-        const state = {
-          hadPriorTextTurn: false,
-          signatureIdentity: 'Sol',
-          canonicalSignature: inherited ? undefined : signature,
-        };
         for (const [index, delta] of ['结论一', `\n\n结论二\n\n${signature}`].entries()) {
-          yield transformCodexEvent(
-            { type: 'item.agent_message.delta', thread_id: 'native', turn_id: 'turn', item_id: 'answer', delta },
-            'codex',
-            state,
-          );
+          yield nativeOutput({ text: delta, itemId: 'answer', channel: 'unknown', complete: false });
           if ((toolAfter === 'first delta' && index === 0) || (toolAfter === 'all deltas' && index === 1))
             yield {
               type: 'tool_result',
@@ -518,20 +489,10 @@ for (const [name, route] of [
               timestamp: Date.now(),
             };
         }
-        yield transformCodexEvent(
-          {
-            type: 'item.completed',
-            thread_id: 'native',
-            turn_id: 'turn',
-            item: { type: 'agent_message', id: 'answer', phase: 'final_answer', text: `${body}\n\n${signature}` },
-          },
-          'codex',
-          state,
+        yield withNativeSignatureRemoval(
+          nativeOutput({ text: body, itemId: 'answer', channel: 'final' }), '\n\n' + signature,
         );
-        transformCodexEvent({ type: 'turn.completed', usage: {} }, 'codex', state);
-        const suffix = finalizeCodexStream(state, 'codex');
-        assert.ok(suffix);
-        yield suffix;
+        yield finalizedSignature({ text: signature, basis: inherited ? 'provider_observed_fallback' : 'runtime_canonical' });
         yield { type: 'done', catId: 'codex', timestamp: Date.now() };
       };
       for await (const event of route(deps, ['codex'], 'hello', 'user-test', 'thread-test')) live.push(event);
@@ -552,7 +513,6 @@ for (const [name, route] of [
       const { deps, records, drafts, live } = fixture();
       const answer = '字'.repeat(200);
       deps.services.codex.invoke = async function* () {
-        const state = { hadPriorTextTurn: false };
         if (interleaved)
           yield {
             type: 'tool_use',
@@ -562,11 +522,7 @@ for (const [name, route] of [
             timestamp: Date.now(),
           };
         for (const [index, delta] of Array.from(answer).entries()) {
-          yield transformCodexEvent(
-            { type: 'item.agent_message.delta', thread_id: 'native', turn_id: 'turn', item_id: 'answer', delta },
-            'codex',
-            state,
-          );
+          yield { ...nativeOutput({ text: delta, itemId: 'answer', channel: 'unknown', complete: false }), timestamp: Date.now() };
           if (interleaved && index === 0)
             yield {
               type: 'tool_result',
@@ -576,16 +532,7 @@ for (const [name, route] of [
               timestamp: Date.now(),
             };
         }
-        yield transformCodexEvent(
-          {
-            type: 'item.completed',
-            thread_id: 'native',
-            turn_id: 'turn',
-            item: { type: 'agent_message', id: 'answer', phase: 'final_answer', text: answer },
-          },
-          'codex',
-          state,
-        );
+        yield { ...nativeOutput({ text: answer, itemId: 'answer', channel: 'final' }), timestamp: Date.now() };
         yield { type: 'done', catId: 'codex', timestamp: Date.now() };
       };
       for await (const event of route(deps, ['codex'], 'hello', 'user-test', 'thread-test')) live.push(event);
@@ -609,13 +556,13 @@ for (const [name, route] of [
   ['parallel', routeParallel],
 ]) {
   test(`${name}: child signals persist the existing carrier before any later mother text`, async () => {
-    const frames = subexecutionReadbackFrames().filter((frame) => frame.subexecution_id === 'child-schema');
+    const frames = subexecutionReadbackEvents().filter((event) => event.subexecutionId === 'child-schema');
     const { deps, records, drafts } = fixture(false, frames);
     for await (const _event of route(deps, ['codex'], 'hello', 'user-test', 'thread-test')) {
       /* consume */
     }
     const formal = records.find((record) => record.catId === 'codex' && record.origin === 'stream');
-    const expected = frames.map((frame) => transformCodexEvent(frame, 'codex').semanticEvent);
+    const expected = frames;
     assert.ok(expected.length > 0);
     assert.equal(formal.content, 'Mother original body.');
     assert.deepEqual(formal.metadata.subexecutionEvents, expected);
@@ -633,7 +580,7 @@ for (const [name, route] of [
   ['parallel', routeParallel],
 ]) {
   test(`${name}: child-first activity has an active draft even before the mother speaks`, async () => {
-    const frames = subexecutionReadbackFrames().filter((frame) => frame.subexecution_id === 'child-schema');
+    const frames = subexecutionReadbackEvents().filter((event) => event.subexecutionId === 'child-schema');
     const { deps, drafts } = fixture(false, frames, true);
     for await (const _event of route(deps, ['codex'], 'hello', 'user-test', 'thread-test')) {
       /* consume */
@@ -642,7 +589,7 @@ for (const [name, route] of [
     assert.equal(drafts[0]?.metadata?.subexecutionEvents.length, 1);
     assert.deepEqual(
       drafts[3]?.metadata?.subexecutionEvents,
-      frames.map((frame) => transformCodexEvent(frame, 'codex').semanticEvent),
+      frames,
     );
   });
 }

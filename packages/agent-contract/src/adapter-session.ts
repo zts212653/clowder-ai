@@ -75,6 +75,7 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
         complete: z.boolean(),
         textMode: z.enum(['append', 'replace']),
         displayPrefixLength: z.literal(2).optional(),
+        removedSignatureSuffix: z.string().min(1).max(512).optional(),
       })
       .optional(),
   }),
@@ -85,6 +86,7 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     callId: toolId,
     status: z.enum(['ok', 'error', 'unknown']),
     output: z.unknown().optional(),
+    errorCode: z.enum(['user_rejected', 'confirmation_unavailable']).optional(),
   }),
   z.strictObject({ type: z.literal('error'), code: toolId, message, disposition: z.enum(['transient', 'terminal']) }),
   z.strictObject({
@@ -92,6 +94,12 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     outcome: z.enum(['completed', 'cancelled', 'failed']),
     errorCode: toolId.optional(),
     messageUsage: adapterUsage.optional(),
+    signature: z
+      .strictObject({
+        text: z.string().min(1).max(512),
+        basis: z.enum(['runtime_canonical', 'provider_observed_fallback']),
+      })
+      .optional(),
   }),
 ]);
 

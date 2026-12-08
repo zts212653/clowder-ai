@@ -1,15 +1,6 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
 export type CodexApprovalSurface = 'interactive' | 'unavailable';
 
-export type CodexAppApprovalFailureCode = 'user_rejected' | 'confirmation_unavailable';
-
-export interface CodexAppApprovalFailure {
-  reasonCode: CodexAppApprovalFailureCode;
-  message: string;
-}
-
-const UPSTREAM_USER_REJECTED = 'user rejected MCP tool call';
-
 /**
  * Clowder AI has no request/response surface for Codex App confirmations today.
  * Keep writes gated in Codex and route already-authorized GitHub mutations through
@@ -51,36 +42,4 @@ export function appendCatCafeGithubWriteRouting(
   const base = `${developerInstructions.trimEnd()}\n\n${CAT_CAFE_GITHUB_ROUTING_INSTRUCTIONS}\n`;
   if (approvalSurface !== 'unavailable') return base;
   return `${base.trimEnd()}\n${CAT_CAFE_GITHUB_WRITE_ROUTING_INSTRUCTIONS}\n`;
-}
-
-function isGithubAppTool(server: string, tool: string): boolean {
-  return server === 'codex_apps' && /^github(?:[._/]|$)/i.test(tool);
-}
-
-/**
- * Upstream currently collapses an approval decline with no message into one
- * literal. The host capability is the missing provenance needed to distinguish
- * a real interactive rejection from a non-interactive synthetic decline.
- */
-export function classifyCodexGithubAppApprovalFailure(input: {
-  server: string;
-  tool: string;
-  error: string;
-  approvalSurface?: CodexApprovalSurface;
-}): CodexAppApprovalFailure | null {
-  if (!input.approvalSurface) return null;
-  if (!isGithubAppTool(input.server, input.tool)) return null;
-  if (input.error.trim() !== UPSTREAM_USER_REJECTED) return null;
-
-  if (input.approvalSurface === 'unavailable') {
-    return {
-      reasonCode: 'confirmation_unavailable',
-      message: `GitHub App confirmation is unavailable in this ${deploymentDefaults.brand.displayName} invocation. Use the canonical gh CLI under merge-gate when the write is already authorized; otherwise report the exact missing authority. No permission was expanded.`,
-    };
-  }
-
-  return {
-    reasonCode: 'user_rejected',
-    message: 'The interactive user rejected the GitHub App tool call.',
-  };
 }

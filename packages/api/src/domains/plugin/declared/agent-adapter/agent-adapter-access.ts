@@ -545,21 +545,15 @@ export function createAgentAdapterV2Access(
                         executable.source === 'packageNode' &&
                         executable.nativeInput?.recordPreparedInput === true,
                     ) === true,
-                  recordsPreparedInput: (mode) =>
-                    managed !== undefined &&
-                    memberPlans?.some(
-                      ({ action, mode: planMode, executable }) =>
-                        action === 'startTurn' &&
-                        (planMode ?? 'normal') === mode &&
-                        executable.source === 'packageNode' &&
-                        executable.nativeInput?.recordPreparedInput === true,
-                    ) === true,
+                  acceptsNativeGoals: shipped && entry.operations.includes('goal'),
                 },
                 lifetime,
                 {
                   declaresInput: entry.operations.includes('input'),
                   declaresInspectInput: entry.operations.includes('inspectInput'),
                   declaresProviderSummary: capabilities?.providerSummary === true,
+                  nativeOutputSignatureRole:
+                    shipped && capabilities?.nativeOutputSignatures === true ? catId : undefined,
                   continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
                   requiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
                   acceptsNativeCompaction: shipped && capabilities?.nativeCompaction === true,

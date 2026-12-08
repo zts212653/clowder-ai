@@ -233,6 +233,7 @@ const adapterEntry = z
         nativeCompaction: z.boolean().optional(),
         nativeContextFromArtifact: z.boolean().optional(),
         scopedMemberAcp: z.literal(true).optional(),
+        nativeOutputSignatures: z.boolean().optional(),
         mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),
