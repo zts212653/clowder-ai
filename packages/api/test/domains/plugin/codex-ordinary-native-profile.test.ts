@@ -10,7 +10,10 @@ import { resolveManagedMcpEntrypoint } from '../../../src/config/capabilities/ma
 import { writeCatalogAccount } from '../../../src/config/catalog-accounts.js';
 import { resolveCodexAccountLaunch } from '../../../src/config/codex-account-launch.js';
 import { captureCodexLaunchPolicy } from '../../../src/config/codex-cli.js';
-import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../../../src/config/codex-execution-account.js';
+import {
+  codexExecutionAccountSnapshot,
+  codexGatewayCredentialVersion,
+} from '../../../src/config/codex-execution-account.js';
 import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../../../src/config/codex-managed-layout.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../src/config/native-accounts/codex-ordinary-native-profile.js';
 import { createWin32PrivateDirectory } from '../../../src/config/win32-fs-security.js';
@@ -241,7 +244,7 @@ test('an ordinary saved UUID with no matching native account receipt never enter
     new AbortController().signal,
   );
   assert.deepEqual(operations, ['initialize', 'notifications/initialized', 'tools/list']);
-  assert.deepEqual(mcpPlan.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', toolNames }]);
+  assert.deepEqual(mcpPlan.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
   assert.ok(mcpPlan.args.some((arg) => arg.includes('env_http_headers')));
   assert.ok(!mcpPlan.args.some((arg) => arg.includes(launchCredential)));
   assert.ok(Object.values(mcpPlan.env).includes(launchCredential));

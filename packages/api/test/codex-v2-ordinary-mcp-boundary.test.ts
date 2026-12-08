@@ -161,6 +161,7 @@ test(
           env,
         },
         root,
+        join(root, 'signed-node-repl-helper.mjs'),
       ),
       /executable is outside its approved source/,
     );

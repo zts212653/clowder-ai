@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
-import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';import { launchCodexV2AppServer } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
+import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { prepareWindowsProviderHost } from '../dist/utils/windows-provider-host.js';
 
 function startupFixture(reasons) {
@@ -81,33 +81,28 @@ test('a failed Windows ownership check is never retried', async () => {
   assert.equal(starts[0].launches.length, 0);
 });
 
-for (const [name, launch] of [
-  ['Claude/OpenCode', launchPlatformAgentAdapterProcess],
-  ['Codex', launchCodexV2AppServer],
-]) {
-  test(`${name} keeps the API alive when the owned provider Host stdin closes during a write`, async () => {
-    const { spawnHost, starts } = startupFixture([null]);
-    const stdin = new Writable({
-      write(_chunk, _encoding, done) {
-        done(Object.assign(new Error('fixture provider Host stdin closed'), { code: 'EPIPE' }));
-      },
-    });
-    const stdinClosed = new Promise((resolve) => stdin.once('close', resolve));
-    const ready = await prepareWindowsProviderHost({
-      spawnHost: () =>
-        Object.assign(spawnHost(), {
-          stdin,
-          stdout: Readable.from([]),
-          stderr: Readable.from([]),
-        }),
-    });
-    const child = launch(ready, { command: 'fixture', args: [] });
-    await assert.rejects(child.write(Buffer.from('{}\n')), { code: 'EPIPE' });
-    await stdinClosed;
-    starts[0].emit('exit', 65, null);
-    assert.deepEqual(await child.exit[Symbol.asyncIterator]().next(), {
-      done: false,
-      value: { code: 65, signal: null },
-    });
+test('the shared adapter keeps the API alive when the provider Host pipe closes during a write', async () => {
+  const { spawnHost, starts } = startupFixture([null]);
+  const stdin = new Writable({
+    write(_chunk, _encoding, done) {
+      done(Object.assign(new Error('fixture provider Host stdin closed'), { code: 'EPIPE' }));
+    },
   });
-}
+  const stdinClosed = new Promise((resolve) => stdin.once('close', resolve));
+  const ready = await prepareWindowsProviderHost({
+    spawnHost: () =>
+      Object.assign(spawnHost(), {
+        stdin,
+        stdout: Readable.from([]),
+        stderr: Readable.from([]),
+      }),
+  });
+  const child = launchPlatformAgentAdapterProcess(ready, { command: 'fixture', args: [] });
+  await assert.rejects(child.write(Buffer.from('{}\n')), { code: 'EPIPE' });
+  await stdinClosed;
+  starts[0].emit('exit', 65, null);
+  assert.deepEqual(await child.exit[Symbol.asyncIterator]().next(), {
+    done: false,
+    value: { code: 65, signal: null },
+  });
+});

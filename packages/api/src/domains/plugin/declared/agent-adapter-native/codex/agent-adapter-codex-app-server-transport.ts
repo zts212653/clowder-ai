@@ -20,10 +20,7 @@ import {
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import type { CodexLiveRunPort } from '../../../../cats/services/agents/providers/CodexLiveRunPort.js';
 import { appendCatCafeGithubWriteRouting } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
-import {
-  mergeRustLogDirective,
-  retainCodexDiagnosticLine,
-} from '../../../../cats/services/agents/providers/codex-served-model.js';
+import { mergeRustLogDirective } from '../../../../cats/services/agents/providers/codex-served-model.js';
 import {
   launchWithVerifiedMessageImages,
   VerifiedMessageImageError,
@@ -33,7 +30,8 @@ import { createLiveCompanionWorkerPort } from '../../../../concierge/live/compan
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
-import { createAgentOpeningProcess } from '../../agent-adapter/agent-opening-process.js';
+import { createAgentOpeningProcess, openDeclaredAgentConnection } from '../../agent-adapter/agent-opening-process.js';
+import { retainAgentDiagnosticLine } from '../../agent-adapter/agent-served-model-observation.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
@@ -57,10 +55,7 @@ import {
   codexV2SessionScopeKey,
   createPrivateCodexV2Home,
   inspectCodexExecutable,
-  launchCodexV2AppServer,
-  launchCodexV2Process,
   codexV2LaunchRejected as rejected,
-  resolveCodexExecutable,
 } from './agent-adapter-codex-v2-process.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
 import {
@@ -210,6 +205,7 @@ function invocationSessionId(
 }
 
 type FailureHandlers = Map<string, (detail: { code?: string; message: string }) => void>;
+type DeclaredConnection = Parameters<typeof openDeclaredAgentConnection>[0];
 
 async function openSession(
   invokeModule: ModuleInvoke,
@@ -218,6 +214,7 @@ async function openSession(
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
+  declared: DeclaredConnection | undefined,
 ) {
   const sessionId = invocationSessionId('openSession', params, context);
   const gateway = resolveCodexV2Gateway(context, params.model);
@@ -258,8 +255,6 @@ async function openSession(
         ? () => windowsProviderHostScopeFor(sessionId) === scope && !admitted.has(sessionId)
         : undefined,
     async launch(lifetime) {
-      const command = await resolveCodexExecutable(lifetime);
-      if (!command) rejected('native executable unavailable');
       const home = await createPrivateCodexV2Home(cwd, gateway, imported ? 'custom' : 'clowder_gateway');
       if ((await realpath(gateway.workingDirectory)) !== cwd) rejected('physical workspace changed');
       const current = resolveCodexV2Gateway(context, params.model);
@@ -270,19 +265,36 @@ async function openSession(
         rejected('selected account proxy configuration changed');
       await context?.nativeLaunch?.assertSessionBindingCurrent?.();
       if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
-      const host = await scope.take();
-      lifetime.throwIfAborted();
       observation = createCodexAppServerObservation(home);
-      const process = launchCodexV2Process(host, command, cwd, home, current, (detail) =>
-        failureHandlers.get(sessionId)?.(detail),
-      );
-      return { child: observation.wrap(process), owner: host };
+      if (!declared) rejected('declared App Server connection is unavailable');
+      const process = await openDeclaredAgentConnection(declared, {
+        invocationId: sessionId,
+        cwd,
+        home,
+        args: ['app-server'],
+        signal: lifetime,
+        env: {
+          CODEX_HOME: home,
+          CODEX_SQLITE_HOME: home,
+          CLOWDER_CODEX_V2_GATEWAY_KEY: current.apiKey,
+          ...current.proxyEnv,
+        },
+        onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
+        async assertCurrent() {
+          if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
+          await context?.nativeLaunch?.assertSessionBindingCurrent?.();
+        },
+      });
+      return observation.wrap(process);
     },
   });
   const result = agentAdapterOpenResultSchema.parse(
-    await invokeModule('openSession', { ...params, cwd, waitForActiveWriter }, signal, opening.ports).finally(
-      opening.seal,
-    ),
+    await invokeModule(
+      'openSession',
+      { ...params, cwd, waitForActiveWriter, processPlanId: declared?.plan.id },
+      signal,
+      opening.ports,
+    ).finally(opening.seal),
   );
   if (result.ok) {
     if (!opening.opened() || result.binding.state !== 'bound') rejected('native process did not bind a thread');
@@ -304,7 +316,8 @@ async function openOAuthSession(
   params: Record<string, unknown>,
   signal: AbortSignal,
   context: AgentAdapterV2HostContext | undefined,
-  ordinary = false,
+  ordinary: boolean,
+  declared: DeclaredConnection | undefined,
 ) {
   const sessionId = invocationSessionId('openSession', params, context);
   if (context?.action !== 'openSession' || typeof params.instructions !== 'string' || admitted.has(sessionId))
@@ -324,7 +337,9 @@ async function openOAuthSession(
       code: background ? 'resume_unavailable' : 'failed',
       reason: 'Ownership of the saved Codex OAuth history could not be verified',
     };
-  const ordinaryPlan = nativeScope ? await planOrdinaryCodexProcess(nativeScope, signal) : undefined;
+  const ordinaryPlan = nativeScope
+    ? await planOrdinaryCodexProcess(nativeScope, signal, declared?.packageRoot)
+    : undefined;
   const watcherPlan = watcherScope ? await planCodexV2WatcherProcess(watcherScope, signal) : undefined;
   const livePlan = liveScope ? await planCodexV2LiveProcess(liveScope, signal) : undefined;
   const processPlan = watcherPlan ?? ordinaryPlan;
@@ -355,8 +370,6 @@ async function openOAuthSession(
         : undefined,
     async launch(lifetime) {
       processOpened = false;
-      const command = await resolveCodexExecutable(lifetime);
-      if (!command) rejected('native executable unavailable');
       const current = livePlan
         ? { ...(await readCodexV2LiveScope(context, job)), ...livePlan }
         : watcherPlan
@@ -369,8 +382,6 @@ async function openOAuthSession(
       await ordinaryPlan?.assertLegacyCurrent();
       await watcherPlan?.assertCurrent();
       if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
-      const host = await job.take();
-      lifetime.throwIfAborted();
       const observeServedModel =
         observationEnabled &&
         (ordinaryPlan || ('allowServedModelTrace' in current && current.allowServedModelTrace === true));
@@ -384,21 +395,27 @@ async function openOAuthSession(
           : undefined;
       if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
         observation = createCodexAppServerObservation(codexHome);
-      const process = launchCodexV2AppServer(
-        host,
-        {
-          command,
-          args: current.args,
-          cwd: current.cwd,
-          env: observeServedModel ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env,
-        },
-        (detail) => failureHandlers.get(sessionId)?.(detail),
+      const env = observeServedModel ? { ...current.env, RUST_LOG: mergeRustLogDirective(undefined) } : current.env;
+      const observeStderr =
         observeServedModel && observation
-          ? { onLine: observation.observeStderr, retainLine: retainCodexDiagnosticLine }
-          : undefined,
-      );
+          ? { onLine: observation.observeStderr, retainLine: retainAgentDiagnosticLine }
+          : undefined;
+      if (!declared) rejected('declared App Server connection is unavailable');
+      const process = await openDeclaredAgentConnection(declared, {
+        invocationId: sessionId,
+        cwd: current.cwd,
+        args: current.args,
+        env,
+        signal: lifetime,
+        onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
+        observeStderr,
+        async assertCurrent() {
+          if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
+          await context.nativeLaunch?.assertSessionBindingCurrent?.();
+        },
+      });
       processOpened = true;
-      return { child: observation ? observation.wrap(process) : process, owner: host };
+      return observation ? observation.wrap(process) : process;
     },
   });
   const result = agentAdapterOpenResultSchema.parse(
@@ -407,6 +424,7 @@ async function openOAuthSession(
       {
         ...params,
         cwd: scope.cwd,
+        processPlanId: declared?.plan.id,
         instructions,
         planMode: nativeScope?.ordinary.explicitIdeate,
         resume: requested ? { nativeSessionId: requested, onUnavailable: 'fail' } : undefined,
@@ -684,9 +702,10 @@ async function startTurn(
             },
           })
         : undefined;
-    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal, paths);
-    if (!question && !observation && !recordContinuation) return invokeModule('startTurn', params, signal);
-    const stream = (await invokeModule('startTurn', params, signal, {
+    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal);
+    const input = paths?.length ? { ...params, nativeImagePaths: paths } : params;
+    if (!question && !observation && !recordContinuation) return invokeModule('startTurn', input, signal);
+    const stream = (await invokeModule('startTurn', input, signal, {
       requestInteraction: question?.requestInteraction,
       recordContinuation,
     }).catch(async (error) => {
@@ -748,8 +767,11 @@ async function startTurn(
 
 /** The package owns App Server RPC; this resolver binds the Host transport to the admitted package. */
 export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport {
-  return (admission, declaration, invokeModule) => {
+  return (admission, declaration, invokeModule, packageRoot) => {
     if (!isVerifiedAgentArchive(admission, declaration, memberRef)) return;
+    const processPlan =
+      'launchPlan' in declaration ? declaration.launchPlan?.find(({ action }) => action === 'openSession') : undefined;
+    const declared = processPlan && packageRoot ? { plan: processPlan, packageRoot } : undefined;
     const catalogProbe = boundCatalogProbe(codexAdapter.pluginId, declaration);
     const admitted: RegisteredTurns = new Map();
     const failureHandlers: FailureHandlers = new Map();
@@ -794,8 +816,17 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
       switch (action) {
         case 'openSession':
           if (usesOAuth)
-            return openOAuthSession(invokeModule, admitted, failureHandlers, params, signal, context, ordinary);
-          return openSession(invokeModule, admitted, failureHandlers, params, signal, context);
+            return openOAuthSession(
+              invokeModule,
+              admitted,
+              failureHandlers,
+              params,
+              signal,
+              context,
+              ordinary,
+              declared,
+            );
+          return openSession(invokeModule, admitted, failureHandlers, params, signal, context, declared);
         case 'startTurn':
           return startTurn(invokeModule, admitted, failureHandlers, params, signal, context, usesOAuth, ordinary);
         case 'input': {

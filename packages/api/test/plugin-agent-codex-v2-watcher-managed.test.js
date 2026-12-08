@@ -29,7 +29,27 @@ const canaryUrl = new URL(
 
 function resolveTransport(canary, invoke) {
   const { admission, declaration } = officialAgentArchiveFixture(pluginId, contributionId);
-  const transport = canary.createCodexAppServerTransport()(admission, declaration, invoke);
+  const launchPlan = [
+    {
+      id: 'codex-app-server',
+      action: 'openSession',
+      carrier: 'app_server',
+      executable: {
+        source: 'packageNode',
+        command: 'src/app-server/launch-helper.mjs',
+        nativeInput: { command: 'codex' },
+      },
+      args: [],
+      cwd: 'workspace',
+      transport: 'stdio',
+    },
+  ];
+  const transport = canary.createCodexAppServerTransport()(
+    admission,
+    { ...declaration, launchPlan },
+    invoke,
+    process.cwd(),
+  );
   assert.ok(transport);
   return transport;
 }
@@ -47,11 +67,8 @@ async function withSyntheticProcess(run) {
       const remote = 'import * as original from ' + real + '; export * from ' + real + ';';
       const port = resolved.url.split('/').at(-1);
       switch (port) {
-        case 'agent-adapter-codex-v2-process.js':
-          return portSource(
-            remote +
-              'export const resolveCodexExecutable = async () => "fixture-codex.exe"; export const launchCodexV2AppServer = () => ({});',
-          );
+        case 'agent-opening-process.js':
+          return portSource(remote + 'export const openDeclaredAgentConnection = async () => ({});');
         case 'agent-adapter-codex-v2-oauth.js':
           return portSource(
             remote +

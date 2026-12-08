@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { areWin32DirectoriesAclPrivate, hardenWin32PrivateDirectoryAcl } from '../../../../config/win32-fs-security.js';
 import { createModuleLogger } from '../../../../infrastructure/logger.js';
+import { observeCliExecutionProcess } from '../../../../utils/CliExecutionObservation.js';
 import { readCliExecutionStopEvidence } from '../../../../utils/cli-execution-stop-evidence.js';
 import {
   CLI_EXECUTION_OWNER_BINDING_ENV,
@@ -149,6 +150,7 @@ export function launchPlatformAgentAdapterProcess(
   } = {},
 ): AgentAdapterProcess {
   const child = host.launch(plan);
+  observeCliExecutionProcess(child, host.linkedExecution);
   const closed = once(child, 'exit').then(([code, signal]) => ({ code, signal }));
   void closed.catch(() => {});
   const { stdout, stderr, stdin } = child;

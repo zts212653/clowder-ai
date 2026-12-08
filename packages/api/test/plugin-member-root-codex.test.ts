@@ -1,3 +1,4 @@
+import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
 import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
 import { codexExecutionAccountSnapshot } from '../src/config/codex-execution-account.js';
 import { writeCredential } from '../src/config/credentials.js';
-import { createWin32PrivateDirectory } from '../src/config/win32-fs-security.js';
+import { createWin32PrivateDirectory, hardenWin32PrivateDirectoryAcl } from '../src/config/win32-fs-security.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
 import type { AgentAdapterRuntimeGrant } from '../src/domains/plugin/declared/agent-adapter-access.js';

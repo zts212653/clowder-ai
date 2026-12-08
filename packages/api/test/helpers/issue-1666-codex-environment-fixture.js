@@ -49,6 +49,7 @@ const envKeys = [
   'CODEX_SQLITE_HOME',
   'CLOWDER_CODEX_V2_GATEWAY_KEY',
   'F320_MCP_TOKEN',
+  'RUST_LOG',
 ];
 
 export async function environmentFixture(t) {

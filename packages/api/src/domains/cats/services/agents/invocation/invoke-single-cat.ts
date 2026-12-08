@@ -4,6 +4,7 @@ import type { TurnExecutionRecord } from '@cat-cafe/shared';
 import { nativeClaudeQuotaSourceKnown } from '../../../../../config/claude-quota-source.js';
 import { observeClaudeQuotaMessage } from '../../../../../config/claude-quota-store.js';
 import { redactClaudeLaunchToken } from '../../../../../config/claude-token-account.js';
+import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/desktop-native-history-root.js';
 import type {
   ContextSourceAdmission,
   ContextSourceDecision,
@@ -17,7 +18,6 @@ import {
 } from '../../../../plugin/declared/agent-adapter-official-clients.js';
 import { sessionCacheRuntimeKey } from '../../session/cache/session-cache-runtime.js';
 import { observeSessionCache } from '../../session/cache/session-cache-warmth.js';
-import { resolveDesktopNativeHistoryRoot } from '../../../../../utils/desktop-native-history-root.js';
 import { captureInvocationL0Input, type OpeningCapsuleReader } from '../providers/l0-input-capture.js';
 import { agentServiceGeneration } from '../registry/AgentRegistry.js';
 import { ExecutionAdmissionConflict, StaleServiceSourceConflict } from '../registry/AgentServiceUnavailableError.js';
@@ -150,6 +150,10 @@ import {
   type AsrPersonMemoryPresentationReceipt,
 } from '../../../../memory/people/AsrPersonMemoryOpportunityPromptService.js';
 import { createUnixProviderHostScope } from '../../../../plugin/declared/agent-adapter/agent-adapter-platform-process.js';
+import {
+  readAgentServedModelObservation,
+  retainAgentDiagnosticLine,
+} from '../../../../plugin/declared/agent-adapter/agent-served-model-observation.js';
 import { codexV2OAuthRoleRef } from '../../../../plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import { openCodeV2CanaryRoleRef } from '../../../../plugin/declared/agent-adapter-native/opencode-run-json-role.js';
 import {
@@ -191,12 +195,7 @@ import {
 } from '../../session/transcript-index/request-generation-source-policy.js';
 import { buildClaudeCompactionLaunchPlan } from '../providers/claude-compaction-launch-plan.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
-import {
-  createCodexServedModelTracker,
-  mergeRustLogDirective,
-  retainCodexDiagnosticLine,
-  servedFactsPayload,
-} from '../providers/codex-served-model.js';
+import { mergeRustLogDirective, servedFactsPayload } from '../providers/codex-served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
 import { prepareSessionCredentialFile, releaseInvocationCredentialFile } from '../providers/session-credential-file.js';
@@ -4456,16 +4455,19 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
                 } catch {
                   return;
                 }
-                const tracker = createCodexServedModelTracker();
+                let latest: ReturnType<typeof readAgentServedModelObservation>;
                 return {
                   env: { RUST_LOG: mergeRustLogDirective(undefined) },
-                  onLine: tracker.onStderrLine,
-                  retainLine: retainCodexDiagnosticLine,
+                  onLine(line: string) {
+                    latest = readAgentServedModelObservation(line) ?? latest;
+                  },
+                  retainLine: retainAgentDiagnosticLine,
                   result(nativeSessionId: string) {
-                    const latest = tracker.latest();
-                    const facts = tracker.snapshot();
-                    if (facts && latest && (!latest.promptCacheKey || latest.promptCacheKey === nativeSessionId))
-                      return { ...facts, carrier: 'exec' as const, eventType: latest.eventType };
+                    if (
+                      latest?.facts.carrier === 'exec' &&
+                      (!latest.nativeSessionId || latest.nativeSessionId === nativeSessionId)
+                    )
+                      return latest.facts;
                   },
                 };
               },

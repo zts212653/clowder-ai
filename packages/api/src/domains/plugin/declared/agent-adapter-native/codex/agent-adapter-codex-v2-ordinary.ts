@@ -8,7 +8,6 @@ import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-l
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../../../config/native-accounts/codex-ordinary-native-profile.js';
-import { loadMcpClient, loadMcpHttp } from '../../../../../utils/lazy-mcp-sdk.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
@@ -24,6 +23,7 @@ import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import { buildCodexMcpLaunch } from '../../../../cats/services/agents/providers/codex-mcp-launch.js';
 import type { AgentService } from '../../../../cats/services/types.js';
+import { readAgentAssetPaths } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import {
@@ -197,6 +197,7 @@ export async function readOrdinaryCodexScope(
 export async function planOrdinaryCodexProcess(
   scope: Awaited<ReturnType<typeof readOrdinaryCodexScope>>,
   signal: AbortSignal,
+  packageRoot?: string,
 ) {
   const { cwd, profile, role, ordinary, inherited } = scope;
   const policy = ordinary.policy!;
@@ -219,17 +220,21 @@ export async function planOrdinaryCodexProcess(
     rejected('ordinary Codex requires an admitted shared MCP scope');
   if (legacy && !ambient?.some(({ name }) => name === legacy.name))
     rejected('legacy Node REPL lacks the approved native tool inventory');
-  const legacyProjection = legacy ? await projectLegacyCodexNodeRepl(legacy, cwd) : undefined;
+  const legacyProjection = legacy
+    ? await projectLegacyCodexNodeRepl(
+        legacy,
+        cwd,
+        (await readAgentAssetPaths([{ id: 'nodeRepl', path: 'src/app-server/node-repl-helper.mjs' }], packageRoot))
+          .nodeRepl,
+      )
+    : undefined;
   const assertLegacyCurrent = async () => {
     if (!legacyProjection) return;
     const catId = scope.execution.catId;
     if (!ordinaryCodexRole(catId)) rejected('ordinary Codex role is no longer active');
     const current = await captureCodexMcpInput(catId, cwd, mcp?.globalPolicy);
     const currentLegacy = current.servers.find((server) => server.enabled && server.name === 'node_repl');
-    if (
-      !currentLegacy ||
-      (await projectLegacyCodexNodeRepl(currentLegacy, cwd)).fingerprint !== legacyProjection.fingerprint
-    )
+    if (!currentLegacy || !(await legacyProjection.isCurrent(currentLegacy)))
       rejected('the approved legacy Node REPL configuration changed before launch');
   };
   if (legacyProjection) {
@@ -273,39 +278,19 @@ export async function planOrdinaryCodexProcess(
   }
 
   const active = Object.entries(servers).filter(([, value]) => value.enabled !== false);
-  const mcpTimeoutMs = 30_000;
-  const mcpSignal = AbortSignal.any([signal, AbortSignal.timeout(mcpTimeoutMs)]);
-  const sharedMcpPolicy = await Promise.all(
-    active.map(async ([name, value]) => {
-      const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
-      const target = typeof value.url === 'string' ? new URL(value.url) : undefined;
-      const headers = Object.fromEntries(
-        Object.entries(codexConfigRecord(value.http_headers)).map(([key, header]) => {
-          if (typeof header !== 'string') rejected('ordinary MCP header unavailable');
-          return [key, header];
-        }),
-      );
-      if (
-        !target ||
-        target.origin !== origin.origin ||
-        !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
-        target.pathname !== '/api/member-mcp/mcp' ||
-        !headers['x-callback-token']
-      )
-        rejected('MCP server is outside the admitted Host member gateway');
-      const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([loadMcpClient(), loadMcpHttp()]);
-      const transport = new StreamableHTTPClientTransport(target, { requestInit: { headers, redirect: 'error' } });
-      const client = new Client({ name: 'clowder-codex-tool-scope', version: '1' });
-      try {
-        await client.connect(transport, { signal: mcpSignal, timeout: mcpTimeoutMs });
-        const page = await client.listTools(undefined, { signal: mcpSignal, timeout: mcpTimeoutMs });
-        if (page.nextCursor) rejected('ordinary MCP inventory exceeds the current grant');
-        return { name, approvalMode: 'approve', toolNames: page.tools.map(({ name }) => name) };
-      } finally {
-        await client.close();
-      }
-    }),
-  );
+  const sharedMcpPolicy = active.map(([name, value]) => {
+    const origin = new URL(callback?.CAT_CAFE_API_URL ?? '');
+    const target = typeof value.url === 'string' ? new URL(value.url) : undefined;
+    if (
+      !target ||
+      target.origin !== origin.origin ||
+      !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
+      target.pathname !== '/api/member-mcp/mcp' ||
+      typeof codexConfigRecord(value.http_headers)['x-callback-token'] !== 'string'
+    )
+      rejected('MCP server is outside the admitted Host member gateway');
+    return { name, approvalMode: 'approve', scopedGateway: true };
+  });
   if (ambient?.some(({ name }) => Object.hasOwn(servers, name)))
     rejected('ordinary Codex cannot replace an approved native MCP server');
   const mcpPolicy = [...sharedMcpPolicy, ...(ambient ?? [])];

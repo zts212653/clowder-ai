@@ -2,14 +2,14 @@ import '../../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { catRegistry } from '@cat-cafe/shared';
 import { captureCodexLaunchPolicy } from '../../../dist/config/codex-cli.js';
 import { captureCodexOrdinaryNativeProfile } from '../../../dist/config/native-accounts/codex-ordinary-native-profile.js';
 import { RegisteredSessionAgentService } from '../../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
+import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   bindWindowsProviderHostScope,
   createWindowsProviderHostScope,
@@ -17,27 +17,6 @@ import {
 import { isolateAccountAuthEnvironment } from '../../helpers/account-auth-environment.js';
 import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';
 
-const transportUrl = new URL(
-  '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js',
-  import.meta.url,
-).href;
-const processUrl = new URL('./agent-adapter-codex-v2-process.js', transportUrl).href;
-const executableWitness =
-  'data:text/javascript,' +
-  encodeURIComponent(
-    'export * from ' +
-      JSON.stringify(processUrl) +
-      ';export const resolveCodexExecutable = async () => process.execPath;',
-  );
-const hook = registerHooks({
-  resolve(specifier, context, next) {
-    if (context.parentURL === transportUrl && specifier === './agent-adapter-codex-v2-process.js')
-      return { url: executableWitness, shortCircuit: true };
-    return next(specifier, context);
-  },
-});
-const { createCodexAppServerTransport } = await import(transportUrl);
-hook.deregister();
 const { setupBundledOfficialAgentRuntime } = await import('../../helpers/bundled-official-agent-runtime.js');
 
 const nativeId = '11111111-1111-4111-8111-111111111111';
@@ -55,30 +34,34 @@ test(
     t.after(isolateAccountAuthEnvironment());
     const workerStderr = [];
     const resolve = createCodexAppServerTransport();
-    const resolveObserved = (admission, declaration, invoke) =>
-      resolve(admission, declaration, (action, params, signal, native) =>
-        invoke(
-          action,
-          params,
-          signal,
-          native?.openProcess
-            ? {
-                ...native,
-                async openProcess(...args) {
-                  const result = await native.openProcess(...args);
-                  return {
-                    ...result,
-                    stderr: (async function* () {
-                      for await (const chunk of result.stderr) {
-                        workerStderr.push(Buffer.from(chunk).toString('utf8'));
-                        yield chunk;
-                      }
-                    })(),
-                  };
-                },
-              }
-            : native,
-        ),
+    const resolveObserved = (admission, declaration, invoke, packageRoot) =>
+      resolve(
+        admission,
+        declaration,
+        (action, params, signal, native) =>
+          invoke(
+            action,
+            params,
+            signal,
+            native?.openProcess
+              ? {
+                  ...native,
+                  async openProcess(...args) {
+                    const result = await native.openProcess(...args);
+                    return {
+                      ...result,
+                      stderr: (async function* () {
+                        for await (const chunk of result.stderr) {
+                          workerStderr.push(Buffer.from(chunk).toString('utf8'));
+                          yield chunk;
+                        }
+                      })(),
+                    };
+                  },
+                }
+              : native,
+          ),
+        packageRoot,
       );
     const ref = { pluginId: 'official.agent-codex', contributionId: 'codex-app-server' };
     const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId], {
@@ -94,6 +77,7 @@ test(
       CODEX_HOME: process.env.CODEX_HOME,
       CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR,
       ProgramData: process.env.ProgramData,
+      PATH: process.env.PATH,
     };
     Object.assign(process.env, { CODEX_HOME: home, CAT_CAFE_DATA_DIR: data, ProgramData: policies });
     const saved = catRegistry.getAllConfigs();
@@ -118,7 +102,9 @@ test(
       Object.entries(saved).forEach(([id, config]) => catRegistry.register(id, config));
     });
     const profile = captureCodexOrdinaryNativeProfile(projectRoot, { HOME: projectRoot, CODEX_HOME: home });
-    const script = join(projectRoot, 'fixture-app-server.cjs');
+    const script = join(projectRoot, 'fixture-app-server.js');
+    await writeFile(join(projectRoot, 'codex.cmd'), '@node "%~dp0\\fixture-app-server.js" %*\r\n');
+    process.env.PATH = [projectRoot, process.env.PATH].join(delimiter);
     const configPath = join(projectRoot, 'turn-plan.json');
     const proofPath = join(projectRoot, 'turn-proof.json');
     await writeFile(
@@ -232,7 +218,7 @@ test(
             launch(plan) {
               launches++;
               assert.equal(plan.command, process.execPath, 'fixture must never run the installed Codex binary');
-              return host.launch({ ...plan, args: [script, ...plan.args] });
+              return host.launch(plan);
             },
           };
         },

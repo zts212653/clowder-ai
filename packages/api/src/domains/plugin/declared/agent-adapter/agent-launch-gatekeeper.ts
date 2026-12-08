@@ -106,6 +106,7 @@ type LaunchScope = {
   ) => Promise<{
     metadata: Readonly<Record<string, unknown>>;
     credentials?: readonly string[];
+    credentialSlots?: Readonly<Record<string, string>>;
     bindWindowsJob?: (job: WindowsJobOwnerRecord) => void;
     dispose?: () => Promise<void>;
   }>;
@@ -596,6 +597,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
         ...Object.values(accountEnv),
         ...(scope.callbackToken ? [scope.callbackToken] : []),
         ...(preparedHelper?.credentials ?? []),
+        ...Object.values(preparedHelper?.credentialSlots ?? {}),
       ];
       const redact = secrets.length ? redactAgentCredentialOutput(secrets) : undefined;
       const env = buildChildEnv(
@@ -604,6 +606,7 @@ export function createAgentLaunchProcess(scope: LaunchScope): NonNullable<AgentA
           ...plan.env,
           ...accountEnv,
           ...scope.diagnosticEnv,
+          ...preparedHelper?.credentialSlots,
           GIT_TERMINAL_PROMPT: '0',
           ...(inputFile ? { AGENT_ADAPTER_INPUT_FILE: inputFile } : {}),
           HOME: home,

@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import {
+  createAgentOpeningProcess,
+  openDeclaredAgentConnection,
+} from '../../../dist/domains/plugin/declared/agent-adapter/agent-opening-process.js';
+import {
+  readAgentServedModelObservation,
+  retainAgentDiagnosticLine,
+} from '../../../dist/domains/plugin/declared/agent-adapter/agent-served-model-observation.js';
+import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
+import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
+
+test(
+  'the declared App Server keeps one retained native wire across Worker actions and retires its Job',
+  { timeout: 90_000 },
+  async (t) => {
+    const { packageRoot, manifest } = await loadCodexFixturePackage(t);
+    const commandHome = await createAgentLaunchHome();
+    const previousPath = process.env.PATH;
+    const previousData = process.env.CAT_CAFE_DATA_DIR;
+    const windows = process.platform === 'win32';
+    t.after(async () => {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+      if (previousData === undefined) delete process.env.CAT_CAFE_DATA_DIR;
+      else process.env.CAT_CAFE_DATA_DIR = previousData;
+      await rm(commandHome, { recursive: true, force: true });
+    });
+    process.env.PATH = [commandHome, dirname(process.execPath), previousPath].join(delimiter);
+    process.env.CAT_CAFE_DATA_DIR = commandHome;
+    const nativeHome = await createAgentLaunchHome(commandHome);
+    const fixture = join(commandHome, windows ? 'app-server.js' : 'codex');
+    const thread = 'fac18ec8-8bb0-4145-a80a-441ace6774c0';
+    await writeFile(
+      fixture,
+      [
+        ...(windows ? [] : ['#!/usr/bin/env node']),
+        "const { createInterface } = await import('node:readline');",
+        "const { writeFile } = await import('node:fs/promises');",
+        "const { join } = await import('node:path');",
+        'const nativeHome = process.env.CODEX_HOME;',
+        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')) };",
+        "await writeFile(join(nativeHome, 'observed-native.json'), JSON.stringify(seen));",
+        "const thread = '" + thread + "';",
+        'const send = (event) => console.log(JSON.stringify(event));',
+        'for await (const line of createInterface({input: process.stdin})) {',
+        '  const {id, method, params} = JSON.parse(line);',
+        '  if (id === undefined) continue;',
+        '  const respond = (result) => send({id, result});',
+        "  if (method === 'initialize') respond({userAgent:'codex/0.173.0'});",
+        "  else if (method === 'config/read') respond({config:{model_provider:'custom',mcp_servers:{}}});",
+        "  else if (method === 'thread/start') respond({thread:{id:thread}});",
+        "  else if (method === 'turn/start') {",
+        "    if (params.threadId !== thread || params.input[0].text !== 'frozen App Server prompt') process.exit(24);",
+        "    respond({turn:{id:'turn',status:'inProgress',items:[]}});",
+        "    console.error('TRACE codex_api::sse::responses: SSE event: ' + JSON.stringify({type:'response.completed',response:{id:'fixture-response',model:'observed-model',prompt_cache_key:thread,private:'unpublished upstream data'}}));",
+        "    send({method:'turn/completed',params:{threadId:thread,turn:{id:'turn',status:'completed'}}});",
+        "  } else send({id,error:{code:-32601,message:'unexpected fixture method'}});",
+        '}',
+      ].join('\n'),
+      { mode: 0o700 },
+    );
+    if (windows) await writeFile(join(commandHome, 'codex.cmd'), '@node "%~dp0\\app-server.js" %*\r\n');
+
+    const plan = manifest.adapters.find(({ id }) => id === 'codex-app-server').launchPlan[0];
+    const lease = await new ModuleExecutionWorker().lease('declared-codex-app-server');
+    t.after(() => lease.close());
+    const worker = await (await lease.call('definition', join(packageRoot, 'src', 'index.mjs'), {})).start();
+    const invocationId = 'fixture-app-server';
+    const served = [];
+    const opening = createAgentOpeningProcess({
+      signal: t.signal,
+      launch: (signal) =>
+        openDeclaredAgentConnection(
+          { plan, packageRoot },
+          {
+            invocationId,
+            cwd: commandHome,
+            home: nativeHome,
+            signal,
+            args: ['app-server'],
+            env: { CODEX_HOME: nativeHome, CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key', RUST_LOG: 'fixture' },
+            observeStderr: {
+              retainLine: retainAgentDiagnosticLine,
+              onLine(line) {
+                const observation = readAgentServedModelObservation(line);
+                if (observation) served.push(observation);
+                assert.doesNotMatch(line, /unpublished upstream data/);
+              },
+            },
+            assertCurrent: async () => {},
+          },
+        ),
+    });
+    const openProcess = projectAgentAdapterProcess(opening.ports.openProcess, t.signal, t.signal);
+    const native = await worker.actions['codex-app-server.openSession'](
+      {
+        sessionId: invocationId,
+        processPlanId: plan.id,
+        cwd: commandHome,
+        instructions: 'fixture identity',
+      },
+      { signal: t.signal, nativeRuntime: { openProcess } },
+    ).finally(opening.seal);
+    assert.deepEqual(native, { ok: true, binding: { state: 'bound', nativeSessionId: thread } });
+    const stream = await worker.actions['codex-app-server.startTurn'](
+      {
+        sessionId: invocationId,
+        invocationId,
+        prompt: 'frozen App Server prompt',
+      },
+      { signal: t.signal },
+    );
+    assert.deepEqual((await Array.fromAsync(stream)).at(-1), { type: 'done', outcome: 'completed' });
+    await worker.actions['codex-app-server.release']({ sessionId: invocationId }, { signal: t.signal });
+    const observed = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
+    assert.equal(observed.hasKey, true);
+    assert.equal(observed.hasPrivateSlots, false);
+    assert.deepEqual(served, [
+      {
+        nativeSessionId: thread,
+        facts: {
+          carrier: 'app_server',
+          eventType: 'response.completed',
+          servedModel: 'observed-model',
+          servedResponseId: 'fixture-response',
+          servedModelSource: 'sse_response_object',
+        },
+      },
+    ]);
+    assert.throws(() => process.kill(observed.pid, 0), /ESRCH/);
+  },
+);

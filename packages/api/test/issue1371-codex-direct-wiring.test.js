@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { launchCodexV2AppServer } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
+import { launchPlatformAgentAdapterProcess } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-platform-process.js';
 import { getCliExecutionExit } from '../dist/utils/CliExecutionObservation.js';
 import { readWindowsJobLinkSnapshot } from '../dist/utils/windows-job-execution-links.js';
 import { createWindowsProviderHostScope } from '../dist/utils/windows-provider-host.js';
@@ -57,7 +57,7 @@ test(
     assert.deepEqual(links.jobsLinkedTo(owner.invocationId), [host.job.jobName]);
     assert.deepEqual(links.jobsLinkedTo('other-invocation'), []);
 
-    const carrier = launchCodexV2AppServer(host, {
+    const carrier = launchPlatformAgentAdapterProcess(host, {
       command: process.execPath,
       args: [fixture],
       cwd: directory,

@@ -109,6 +109,7 @@ export type ResolveAgentAdapterV2Transport = (
     signal: AbortSignal,
     nativeRuntime?: AgentAdapterNativeRuntime,
   ) => Promise<unknown>,
+  packageRoot?: string,
 ) => TransportInvoke | undefined;
 export type SelectedTransport = {
   transport: TransportInvoke;
@@ -323,12 +324,21 @@ export function createAgentAdapterV2Access(
           declaredPlans && (!needsShipped || shipped) && admitsAgentLaunchPlans(instance, admission.packageRecord)
             ? declaredPlans
             : undefined;
-        const nativeTransport =
-          (!profileScope || launchPlans?.some(({ configurationSource }) => configurationSource)) &&
-          (!declaredPlans || launchPlans)
-            ? resolveTransport?.(admission, { ...entry, protocolVersion: declaration.protocolVersion }, invokeModule)
-            : undefined;
         const packageRoot = runtime.agentAdapterPackageRoot?.(instance.pluginInstanceId, instance.packageDigest);
+        const nativeFeatures = 'capabilities' in entry ? entry.capabilities : undefined;
+        const nativeTransport =
+          (!profileScope ||
+            launchPlans?.some(({ configurationSource }) => configurationSource) ||
+            nativeFeatures?.watcher ||
+            nativeFeatures?.liveCompanion) &&
+          (!declaredPlans || launchPlans)
+            ? resolveTransport?.(
+                admission,
+                { ...entry, protocolVersion: declaration.protocolVersion },
+                invokeModule,
+                packageRoot,
+              )
+            : undefined;
         const hasNativeCarrier =
           !declaredPlans ||
           ('carriers' in entry &&

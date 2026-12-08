@@ -13,7 +13,7 @@ import { createAgentLaunchTransport } from '../../dist/domains/plugin/declared/a
 import { ModuleExecutionWorker } from '../../dist/domains/plugin/execution-worker/client.js';
 import { officialAgentArchiveFixture } from './official-agent-archive-fixture.js';
 
-export async function declaredCodexExecFixture(t, { worker = false } = {}) {
+export async function loadCodexFixturePackage(t) {
   let packageRoot = process.env.CLOWDER_TEST_CODEX_PLUGIN_SOURCE;
   if (packageRoot) {
     packageRoot = await realpath(packageRoot);
@@ -40,10 +40,15 @@ export async function declaredCodexExecFixture(t, { worker = false } = {}) {
       windowsHide: true,
     });
   }
-  const { runDeclaredExec } = await import(pathToFileURL(join(packageRoot, 'src', 'declared-exec.mjs')).href);
   const manifest = agentAdapterDeclaration.parse(
     JSON.parse(await readFile(join(packageRoot, 'agent-adapter-v2.json'), 'utf8')),
   );
+  return { packageRoot, manifest };
+}
+
+export async function declaredCodexExecFixture(t, { worker = false } = {}) {
+  const { packageRoot, manifest } = await loadCodexFixturePackage(t);
+  const { runDeclaredExec } = await import(pathToFileURL(join(packageRoot, 'src', 'declared-exec.mjs')).href);
   const entry = manifest.adapters.find(({ id }) => id === 'codex');
   const plans = entry.launchPlan;
   assert.ok(plans?.length);

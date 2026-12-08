@@ -1,7 +1,10 @@
-import type { AgentAdapterNativeRuntime, AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import type { WindowsProviderHost } from '../../../../utils/windows-provider-host.js';
+import type {
+  AgentAdapterLaunchPlan,
+  AgentAdapterNativeRuntime,
+  AgentAdapterProcess,
+} from '@clowder-ai/agent-contract';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
-import { confirmProviderRetired } from './agent-adapter-platform-process.js';
+import { createAgentLaunchProcess } from './agent-launch-gatekeeper.js';
 
 export function createAgentOpeningProcess({
   signal,
@@ -9,13 +12,13 @@ export function createAgentOpeningProcess({
   mayReplace,
 }: {
   signal: AbortSignal;
-  launch: (signal: AbortSignal) => Promise<{ child: AgentAdapterProcess; owner: Pick<WindowsProviderHost, 'close'> }>;
+  launch: (signal: AbortSignal) => Promise<AgentAdapterProcess>;
   mayReplace?: () => boolean;
 }) {
   const grant = new AbortController();
   let opened = false;
   let replaced = false;
-  let owner: Pick<WindowsProviderHost, 'close'> | undefined;
+  let admitted: Awaited<ReturnType<typeof launch>> | undefined;
   const lifetime = (requested: AbortSignal) => AbortSignal.any([signal, requested, grant.signal]);
   const ports: AgentAdapterNativeRuntime = {
     async openProcess(_legacy, requested) {
@@ -24,23 +27,77 @@ export function createAgentOpeningProcess({
       opened = true;
       const active = lifetime(requested);
       active.throwIfAborted();
-      const admitted = await launch(active);
-      owner = admitted.owner;
-      return admitted.child;
+      admitted = await launch(active);
+      return admitted;
     },
   };
   if (mayReplace) {
     ports.replaceProcess = async (requested) => {
       const active = lifetime(requested);
       active.throwIfAborted();
-      if (!owner || replaced || !mayReplace())
+      if (!admitted || replaced || !mayReplace())
         throw new HostProviderLaunchRejected('Native process replacement exceeds its opening grant');
       replaced = true;
-      await confirmProviderRetired(owner, 'Agent adapter');
+      await admitted.terminate();
       active.throwIfAborted();
       if (!mayReplace()) throw new HostProviderLaunchRejected('Native process replacement lost its opening grant');
-      return (await launch(active)).child;
+      admitted = await launch(active);
+      return admitted;
     };
   }
-  return { ports, opened: () => owner !== undefined, seal: () => grant.abort() };
+  return { ports, opened: () => admitted !== undefined, seal: () => grant.abort() };
+}
+
+export function openDeclaredAgentConnection(
+  declaration: { plan: AgentAdapterLaunchPlan; packageRoot: string },
+  {
+    invocationId,
+    cwd,
+    home,
+    args,
+    env,
+    signal,
+    assertCurrent,
+    onFailure,
+    observeStderr,
+  }: {
+    invocationId: string;
+    cwd: string;
+    home?: string;
+    args: readonly string[];
+    env: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+    assertCurrent: () => Promise<void>;
+    onFailure?: (detail: { code?: string; message: string }) => void;
+    observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
+  },
+) {
+  const open = createAgentLaunchProcess({
+    plans: [declaration.plan],
+    action: 'openSession',
+    packageRoot: declaration.packageRoot,
+    workspace: cwd,
+    sessionId: invocationId,
+    invocationId,
+    sessionHome: home,
+    activation: signal,
+    assertCurrent,
+    onFailure,
+    observeStderr,
+    async prepareHelperInput() {
+      const options: Record<string, string> = {};
+      const credentialSlots: Record<string, string> = {};
+      const credentialNames: Record<string, string> = {};
+      for (const [name, value] of Object.entries(env)) {
+        if (value === undefined) continue;
+        if (value && /(?:TOKEN|SECRET|PASSWORD|(?:API|GATEWAY)_KEY|AUTHORIZATION|_PROXY)/i.test(name)) {
+          const slot = 'AGENT_ADAPTER_SLOT_' + String(Object.keys(credentialSlots).length);
+          credentialSlots[slot] = value;
+          credentialNames[name] = slot;
+        } else options[name] = value;
+      }
+      return { metadata: { startup: { args, env: options, credentialNames } }, credentialSlots };
+    },
+  });
+  return open({ hostSessionId: invocationId, planId: declaration.plan.id, args: [] }, signal);
 }

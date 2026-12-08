@@ -1,17 +1,13 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
-import { observeCliExecutionProcess } from '../../../../../utils/CliExecutionObservation.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { resolveCliCommand } from '../../../../../utils/cli-resolve.js';
 import { resolveCmdShimScript } from '../../../../../utils/cli-spawn-win.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
-import type { WindowsProviderHost, WindowsProviderLaunch } from '../../../../../utils/windows-provider-host.js';
 import {
   hardenPrivateDirectory,
   isPrivateDirectorySecure,
-  launchPlatformAgentAdapterProcess,
   probeCliVersion,
 } from '../../agent-adapter/agent-adapter-platform-process.js';
 
@@ -141,63 +137,4 @@ export async function createPrivateCodexV2Home(
   )
     codexV2LaunchRejected('private Codex configuration changed');
   return home;
-}
-
-export function launchCodexV2Process(
-  host: WindowsProviderHost,
-  command: string,
-  cwd: string,
-  home: string,
-  gateway: CodexV2GatewayLaunch & { readonly proxyEnv: Readonly<Record<string, string>> },
-  onFailure?: (detail: { code?: string; message: string }) => void,
-): AgentAdapterProcess {
-  const { SystemRoot, WINDIR, ComSpec, PATHEXT, PATH } = process.env;
-  return launchCodexV2AppServer(
-    host,
-    {
-      command,
-      args: codexV2AppServerArgs,
-      cwd,
-      env: {
-        SystemRoot,
-        WINDIR,
-        ComSpec,
-        PATHEXT,
-        PATH,
-        HOME: home,
-        USERPROFILE: home,
-        CODEX_HOME: home,
-        CODEX_SQLITE_HOME: home,
-        APPDATA: home,
-        LOCALAPPDATA: home,
-        TEMP: home,
-        TMP: home,
-        TMPDIR: home,
-        CLOWDER_CODEX_V2_GATEWAY_KEY: gateway.apiKey,
-        ...gateway.proxyEnv,
-      },
-    },
-    onFailure,
-  );
-}
-
-export function launchCodexV2AppServer(
-  host: WindowsProviderHost,
-  plan: WindowsProviderLaunch,
-  onFailure?: (detail: { code?: string; message: string }) => void,
-  observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean },
-): AgentAdapterProcess {
-  return launchPlatformAgentAdapterProcess(
-    {
-      ...host,
-      launch(launchPlan) {
-        const child = host.launch(launchPlan);
-        // Process exit is observed here. Closing the whole tree still requires the Job's verdict.
-        observeCliExecutionProcess(child, host.linkedExecution);
-        return child;
-      },
-    },
-    plan,
-    { enforceJobAbsent: false, onFailure, observeStderr },
-  );
 }

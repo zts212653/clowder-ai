@@ -6,11 +6,8 @@ import { createStderrTail } from '../../../../../utils/stderr-tail.js';
 import { CodexErrorEvidence } from '../../../../cats/services/agents/providers/codex-error-evidence.js';
 import { scanAndPublishCodexImages } from '../../../../cats/services/agents/providers/codex-image-scanner.js';
 import { codexImageOriginEnvelope } from '../../../../cats/services/agents/providers/codex-native-image-origin.js';
-import {
-  type CodexServedModelFacts,
-  createCodexHostServedModelRegistry,
-  snapshotFromHostEntry,
-} from '../../../../cats/services/agents/providers/codex-served-model.js';
+import type { CodexServedModelFacts } from '../../../../cats/services/agents/providers/codex-served-model.js';
+import { readAgentServedModelObservation } from '../../agent-adapter/agent-served-model-observation.js';
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
@@ -37,9 +34,8 @@ export function createCodexAppServerObservation(codexHome?: string) {
         turnId?: string;
         completed?: boolean;
         invalid?: boolean;
-        observations: ReturnType<typeof createCodexHostServedModelRegistry>;
+        servedModel?: CodexServedModelFacts;
         imageEnvelopes: unknown[];
-        inputImagePaths: readonly string[];
         evidence: CodexErrorEvidence;
         upstreamAccepted?: boolean;
         terminalFailure?: CliDiagnostics;
@@ -92,44 +88,25 @@ export function createCodexAppServerObservation(codexHome?: string) {
       );
     }
   }
-  function prepareRequest(bytes: Uint8Array): Uint8Array {
-    // The signed Worker sends one JSON-RPC frame per write. Only Host may attach images.
+  function observeRequest(bytes: Uint8Array) {
     const record = parseLine(Buffer.from(bytes).toString('utf8'));
-    if (!record || Array.isArray(record)) throw new Error('Invalid Codex App Server request frame');
-    if (record.method !== 'turn/start' && record.method !== 'turn/steer') return bytes;
-    const params = object(record.params);
-    const items = Array.isArray(params?.input) ? params.input : undefined;
-    if (items?.some((item) => ['image', 'localImage'].includes(String(object(item)?.type))))
-      throw new Error('Codex Worker cannot supply image inputs');
-    if (record.method !== 'turn/start' || !active) return bytes;
+    if (record?.method !== 'turn/start' || !active) return;
     const id = record.id;
-    const matches =
-      !active.invalid &&
-      !active.signal.aborted &&
-      active.requestId === undefined &&
-      params?.threadId === active.threadId &&
-      (typeof id === 'number' || typeof id === 'string');
-    if (active.inputImagePaths.length && (!matches || !items))
-      throw new Error('Codex App Server request does not match its owned turn');
-    if (!matches) {
+    if (
+      active.invalid ||
+      active.signal.aborted ||
+      active.requestId !== undefined ||
+      object(record.params)?.threadId !== active.threadId ||
+      (typeof id !== 'number' && typeof id !== 'string')
+    ) {
       active.invalid = true;
-      return bytes;
+      return;
     }
     active.requestId = id;
     if (codexHome) active.imageEnvelopes.push(codexImageOriginEnvelope('outbound', record));
-    if (!active.inputImagePaths.length || !items) return bytes;
-    return Buffer.from(
-      JSON.stringify({
-        ...record,
-        params: {
-          ...params,
-          input: [...items, ...active.inputImagePaths.map((path) => ({ type: 'localImage', path }))],
-        },
-      }) + '\n',
-    );
   }
   return {
-    begin(threadId: string, signal: AbortSignal, inputImagePaths: readonly string[] = []) {
+    begin(threadId: string, signal: AbortSignal) {
       if (active) {
         active.invalid = true;
         return;
@@ -137,8 +114,6 @@ export function createCodexAppServerObservation(codexHome?: string) {
       active = {
         threadId,
         signal,
-        inputImagePaths,
-        observations: createCodexHostServedModelRegistry(),
         imageEnvelopes: [],
         evidence: new CodexErrorEvidence(),
       };
@@ -151,7 +126,7 @@ export function createCodexAppServerObservation(codexHome?: string) {
       active.terminalFailure = undefined;
       active.upstreamAccepted = false;
       active.evidence.reset();
-      active.observations = createCodexHostServedModelRegistry();
+      active.servedModel = undefined;
       active.imageEnvelopes = [];
     },
     snapshotFailure(invocationId: string) {
@@ -167,13 +142,14 @@ export function createCodexAppServerObservation(codexHome?: string) {
     observeStderr(line: string) {
       if (active?.requestId === undefined || active.invalid || active.completed !== undefined || active.signal.aborted)
         return;
-      active.observations.ingestStderrLine(line);
+      const observed = readAgentServedModelObservation(line);
+      if (observed?.facts.carrier === 'app_server' && observed.nativeSessionId === active.threadId)
+        active.servedModel = observed.facts;
     },
     snapshot(): CodexServedModelFacts | undefined {
       if (!active?.completed || active.invalid || active.signal.aborted) return;
-      const entry = active.observations.lookup(active.threadId);
-      if (!entry || entry.eventType === 'response.failed') return;
-      return { ...snapshotFromHostEntry(entry), carrier: 'app_server', eventType: entry.eventType };
+      const result = active.servedModel;
+      if (result?.eventType !== 'response.failed') return result;
     },
     async publishImages(invocationId: string, uploadDir?: string) {
       if (
@@ -205,7 +181,8 @@ export function createCodexAppServerObservation(codexHome?: string) {
       return {
         ...process,
         write(bytes) {
-          return process.write(prepareRequest(bytes));
+          observeRequest(bytes);
+          return process.write(bytes);
         },
         stdout: (async function* () {
           try {

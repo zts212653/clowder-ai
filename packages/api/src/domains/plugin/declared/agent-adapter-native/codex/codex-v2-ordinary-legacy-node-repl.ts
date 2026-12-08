@@ -1,9 +1,8 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { McpServerDescriptor } from '@cat-cafe/shared';
 import { windowsPowerShellEnv, windowsPowerShellPath } from '../../../../../config/win32-fs-security.js';
@@ -29,33 +28,7 @@ const keys = [
   'SKY_CUA_NATIVE_PIPE_DIRECTORY',
 ] as const;
 const launchPrefix = 'CLOWDER_CODEX_V2_NODE_REPL_';
-const launchFile = fileURLToPath(import.meta.url);
 const programEntry = 'app/resources/cua_node/bin/node_repl.exe';
-const coreEnvironment = [
-  'APPDATA',
-  'COMSPEC',
-  'HOME',
-  'HOMEDRIVE',
-  'HOMEPATH',
-  'LANG',
-  'LOCALAPPDATA',
-  'OS',
-  'PATH',
-  'PATHEXT',
-  'PROCESSOR_ARCHITECTURE',
-  'PROGRAMDATA',
-  'PROGRAMFILES',
-  'PROGRAMFILES(X86)',
-  'SYSTEMDRIVE',
-  'SYSTEMROOT',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  'USERDOMAIN',
-  'USERNAME',
-  'USERPROFILE',
-  'WINDIR',
-];
 
 async function physicalStoreProgram(command: string) {
   if (process.platform !== 'win32' || !isAbsolute(command)) return;
@@ -100,15 +73,10 @@ async function approvedProgram(command: string) {
   return { command: executable, binaryDigest: hash.digest('hex') };
 }
 
-function launchDigest(command: string, cwd: string, environment: string) {
-  return createHash('sha256')
-    .update(JSON.stringify([command.toLowerCase(), cwd.toLowerCase(), environment]))
-    .digest('hex');
-}
-
 export async function projectLegacyCodexNodeRepl(
   server: McpServerDescriptor & { readonly legacyCodexDiscovery?: true },
   cwd: string,
+  launchFile?: string,
 ) {
   const env = Object.fromEntries(Object.entries(server.env ?? {}).map(([name, value]) => [name.toUpperCase(), value]));
   const names = Object.keys(env).sort();
@@ -122,6 +90,7 @@ export async function projectLegacyCodexNodeRepl(
     server.capabilityId !== 'node_repl' ||
     server.source !== 'external' ||
     !server.legacyCodexDiscovery ||
+    !launchFile ||
     (server.transport !== undefined && server.transport !== 'stdio') ||
     server.url ||
     server.headers ||
@@ -139,10 +108,9 @@ export async function projectLegacyCodexNodeRepl(
     );
   const { command, binaryDigest } = program;
   const prefix = launchPrefix + randomUUID().replaceAll('-', '') + '_';
-  const aliases = {
-    ...Object.fromEntries(keys.map((key) => [prefix + key, env[key]!])),
-    [prefix + 'DIGEST']: launchDigest(command, cwd, frozenEnvironment),
-  };
+  const aliases = Object.fromEntries(keys.map((key) => [prefix + key, env[key]!]));
+  const captured = JSON.stringify(server);
+  const stamp = await lstat(command, { bigint: true });
   return {
     server: {
       command: process.execPath,
@@ -156,32 +124,17 @@ export async function projectLegacyCodexNodeRepl(
       .update(JSON.stringify([binaryDigest, command.toLowerCase(), cwd.toLowerCase(), frozenEnvironment]))
       .digest('hex'),
     binaryDigest,
+    async isCurrent(current: McpServerDescriptor) {
+      if (JSON.stringify(current) !== captured) return false;
+      const physical = await physicalStoreProgram(command);
+      if (!physical) return false;
+      const present = await lstat(physical, { bigint: true });
+      return (
+        stamp.ino === present.ino &&
+        stamp.dev === present.dev &&
+        stamp.size === present.size &&
+        stamp.mtimeNs === present.mtimeNs
+      );
+    },
   };
-}
-
-if (process.argv[1] && resolve(process.argv[1]).toLowerCase() === launchFile.toLowerCase()) {
-  const [command, prefix, ...unexpected] = process.argv.slice(2);
-  if (!command || !prefix || unexpected.length || !/^CLOWDER_CODEX_V2_NODE_REPL_[a-f0-9]{32}_$/u.test(prefix))
-    throw new Error('Legacy Node REPL launch scope unavailable');
-  const selected = keys.map((key) => [key, process.env[prefix + key]] as const);
-  const environment = createHash('sha256').update(JSON.stringify(selected)).digest('hex');
-  if (launchDigest(command, process.cwd(), environment) !== process.env[prefix + 'DIGEST'])
-    throw new Error('Legacy Node REPL launch authority changed');
-  const executable = await physicalStoreProgram(command);
-  if (!executable) throw new Error('Legacy Node REPL launch authority changed');
-  const core = Object.fromEntries(
-    coreEnvironment.flatMap((key) => (process.env[key] ? [[key, process.env[key]]] : [])),
-  );
-  const child = spawn(executable, [], {
-    cwd: process.cwd(),
-    env: { ...core, ...Object.fromEntries(selected) },
-    windowsHide: true,
-    stdio: 'inherit',
-  });
-  child.once('error', () => {
-    process.exitCode = 1;
-  });
-  child.once('exit', (code) => {
-    process.exitCode = code ?? 1;
-  });
 }
