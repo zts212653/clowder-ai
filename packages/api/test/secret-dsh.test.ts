@@ -102,6 +102,12 @@ test(
       if (mode === undefined) delete process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE;
       else process.env.CAT_CAFE_WINDOWS_ACP_BOOTSTRAP_MODE = mode;
     });
+    const beforeCredential = process.env.DSH_FIXTURE_SOURCE;
+    process.env.DSH_FIXTURE_SOURCE = 'isolated-credential-slot';
+    t.after(() => {
+      if (beforeCredential === undefined) delete process.env.DSH_FIXTURE_SOURCE;
+      else process.env.DSH_FIXTURE_SOURCE = beforeCredential;
+    });
     const entry = join(root, 'dsh', 'lib', 'bin.js');
     await mkdir(dirname(entry), { recursive: true });
     await writeFile(
@@ -115,6 +121,7 @@ import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const flags = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
 if (!flags[0].insert[0].name.match(/secret-dsh-plugin.mjs$/)) process.exit(1);
+if (process.env.DSH_FIXTURE_SOURCE !== 'isolated-credential-slot') process.exit(2);
 const api = createInterface({ input: process.stdin });
 const send = (frame) => console.log(JSON.stringify({ jsonrpc: '2.0', ...frame }));
 for await (const line of api) {
@@ -142,6 +149,7 @@ for await (const line of api) {
       launch: { command: process.execPath, args: [entry, '--profile', 'acp'], cwd: root, env: { DSH_HOME: root } },
       workspace: root,
       preferences: {},
+      credentialEnvName: 'DSH_FIXTURE_SOURCE',
       servers: [],
       check: 'setup',
       signal: AbortSignal.timeout(30_000),

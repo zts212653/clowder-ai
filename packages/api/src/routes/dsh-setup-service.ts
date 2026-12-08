@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { resolveInvokeCapabilityRoot } from '../config/capabilities/invoke-capability-root.js';
 import type { RunDshConnectionDiagnostic } from './dsh-connection-diagnostic.js';
 import { type prepareDshDesktopSetup, readDshDesktopSetup } from './dsh-desktop-setup.js';
-import { buildDshPatch, canonicalDshConfig, composeDshProviderSource, inspectDshConfig } from './dsh-setup-config.js';
+import {
+  buildDshPatch,
+  canonicalDshConfig,
+  composeDshProviderSource,
+  dshSetupCredentialName,
+  inspectDshConfig,
+} from './dsh-setup-config.js';
 import { type DshSetupLaunch, dumpDshConfig } from './dsh-setup-launch.js';
 import { resolveDshHome } from './native-dsh-home.js';
 
@@ -115,7 +121,8 @@ export async function testDshSetup(
   signal: AbortSignal,
   assertCurrent: () => Promise<void>,
 ) {
-  if (digest(readFileSync(prepared.path, 'utf8')) !== prepared.patchHash) throw Error('dsh_setup_changed');
+  const patch = readFileSync(prepared.path, 'utf8');
+  if (digest(patch) !== prepared.patchHash) throw Error('dsh_setup_changed');
   if ('desktop' in prepared) {
     const current = await readDshDesktopSetup(prepared.desktop);
     const route = current.state.providers.find((item) => item.id === prepared.provider);
@@ -129,6 +136,7 @@ export async function testDshSetup(
     launch: prepared.launch,
     workspace: prepared.launch.cwd,
     preferences,
+    credentialEnvName: 'desktop' in prepared ? undefined : dshSetupCredentialName(patch, prepared.provider),
     servers: [],
     check: 'setup',
     signal,

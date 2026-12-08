@@ -79,6 +79,7 @@ export function openDeclaredAgentConnection(
     recipe,
     env,
     credentials,
+    secretEnvironment,
     signal,
     assertCurrent,
     onFailure,
@@ -91,6 +92,7 @@ export function openDeclaredAgentConnection(
     recipe?: Readonly<Record<string, unknown>>;
     credentials?: readonly string[];
     env: Readonly<Record<string, string | null | undefined>>;
+    secretEnvironment?: readonly string[];
     signal: AbortSignal;
     assertCurrent: () => Promise<void>;
     onFailure?: (detail: { code?: string; message: string }) => void;
@@ -115,7 +117,11 @@ export function openDeclaredAgentConnection(
       const credentialNames: Record<string, string> = {};
       for (const [name, value] of Object.entries(env)) {
         if (value === undefined || value === null) continue;
-        if (value && /(?:TOKEN|SECRET|PASSWORD|(?:API|GATEWAY)_KEY|AUTHORIZATION|_PROXY)/i.test(name)) {
+        if (
+          value &&
+          (secretEnvironment?.includes(name) ||
+            /(?:TOKEN|SECRET|PASSWORD|(?:API|GATEWAY)_KEY|AUTHORIZATION|_PROXY)/i.test(name))
+        ) {
           const slot = 'AGENT_ADAPTER_SLOT_' + String(Object.keys(credentialSlots).length);
           credentialSlots[slot] = value;
           credentialNames[name] = slot;

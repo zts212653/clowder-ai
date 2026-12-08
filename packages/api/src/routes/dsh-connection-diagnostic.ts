@@ -9,6 +9,9 @@ import { resolveWindowsSpawnPlan } from '../utils/cli-spawn-win.js';
 import { type DshSetupLaunch, dshSetupBootstrap } from './dsh-setup-launch.js';
 import { resolveDshHome } from './native-dsh-home.js';
 
+const processControl =
+  /^(?:AGENT_ADAPTER_|CAT_CAFE_|CLOWDER_|NODE_|ELECTRON_|LD_|DYLD_|PATH$|HOME$|USERPROFILE$|DSH_HOME$|SYSTEMROOT$|WINDIR$|COMSPEC$|PATHEXT$)/i;
+
 const resultSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('passed'), sessionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/) }),
   z.strictObject({
@@ -31,6 +34,7 @@ export type RunDshConnectionDiagnostic = (input: {
   workspace: string;
   preferences: { model?: string; effort?: string };
   servers: AcpMcpServer[];
+  credentialEnvName?: string;
   check: 'setup' | 'member';
   signal: AbortSignal;
   assertCurrent(): Promise<void>;
@@ -39,7 +43,16 @@ export type RunDshConnectionDiagnostic = (input: {
 export function createDshConnectionDiagnostic(
   open: ReturnType<typeof createAgentAdapterV2Access>['openDiagnostic'],
 ): RunDshConnectionDiagnostic {
-  return async ({ launch, workspace, preferences, servers, check, signal: requested, assertCurrent }) => {
+  return async ({
+    launch,
+    workspace,
+    preferences,
+    servers,
+    credentialEnvName,
+    check,
+    signal: requested,
+    assertCurrent,
+  }) => {
     const bootstrap = dshSetupBootstrap(launch);
     const command = resolveCliCommandOrBare(bootstrap.command);
     const plan =
@@ -49,14 +62,15 @@ export function createDshConnectionDiagnostic(
     if (plan.shell) throw Error('dsh_setup_custom_startup');
     const cwd = bootstrap.verifyCwd();
     const executable = await realpath(plan.command);
+    const credential =
+      credentialEnvName && /^[A-Za-z_][A-Za-z0-9_]*$/.test(credentialEnvName) && !processControl.test(credentialEnvName)
+        ? credentialEnvName
+        : undefined;
     const env = {
-      ...Object.fromEntries(
-        Object.entries(launch.env ?? {}).filter(
-          ([name]) => !/^(?:AGENT_ADAPTER_|CAT_CAFE_|CLOWDER_|NODE_OPTIONS$|NODE_PATH$|ELECTRON_)/i.test(name),
-        ),
-      ),
+      ...Object.fromEntries(Object.entries(launch.env ?? {}).filter(([name]) => !processControl.test(name))),
       DSH_HOME: launch.env?.DSH_HOME || resolveDshHome(),
       ...plan.env,
+      ...(credential && { [credential]: launch.env?.[credential] ?? process.env[credential] }),
     };
     const signal = AbortSignal.any([requested, AbortSignal.timeout(60_000)]);
     const child = await open(officialDshClient, {
@@ -65,6 +79,7 @@ export function createDshConnectionDiagnostic(
       args: plan.args,
       recipe: { command: executable, cwd, preferences, servers, check },
       env,
+      secretEnvironment: credential ? [credential] : undefined,
       signal,
       async assertCurrent() {
         await assertCurrent();

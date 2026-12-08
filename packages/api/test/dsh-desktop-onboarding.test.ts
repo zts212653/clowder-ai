@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { parse, stringify } from 'yaml';
 import { registerDshSetupRoutes } from '../src/routes/dsh-setup-route.js';
+import { nativeDshDiagnosticFixture } from './helpers/native-dsh-diagnostic.js';
 
 const fixtures = ['stored', 'project', 'home', 'record', 'official', 'missing', 'invalid', 'modalities'] as const;
 fixtures.forEach((authentication) =>
@@ -160,6 +161,7 @@ fixtures.forEach((authentication) =>
       let available = true;
       const auditEvents: string[] = [];
       registerDshSetupRoutes(app, {
+        runConnection: await nativeDshDiagnosticFixture(),
         resolveDesktopLaunch: () => ({ command, cwd, nativeHome: home, nativeCwd: desktop }),
         readConnectionGeneration: async () => (available ? 'dsh-desktop-fixture' : undefined),
         audit: async (target) => {
