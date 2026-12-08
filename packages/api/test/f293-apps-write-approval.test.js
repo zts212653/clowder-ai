@@ -12,6 +12,7 @@ import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
 } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
+import { signedCodexAppServerArgs } from './helpers/declared-codex-exec.js';
 
 const configSpellings = [
   (value) => ['--config', value],
@@ -95,12 +96,13 @@ test('ordinary Codex keeps the selected account Apps preference and installs one
   };
   const scope = await readOrdinaryCodexScope(context, job);
   const launch = await planOrdinaryCodexProcess(scope, t.signal);
-  const config = codexCliConfig(launch.args);
+  const args = await signedCodexAppServerArgs(t, launch);
+  const config = codexCliConfig(args);
   assert.deepEqual(Object.keys(config.apps), ['_default']);
   assert.deepEqual({ ...config.apps._default }, { default_tools_approval_mode: 'writes' });
-  assert.equal(launch.args.filter((arg) => arg.includes('default_tools_approval_mode=')).length, 1);
+  assert.equal(args.filter((arg) => arg.includes('default_tools_approval_mode=')).length, 1);
   assert.equal(config.features?.apps, undefined);
-  assert.equal(launch.args.includes('--ignore-user-config'), false);
+  assert.equal(args.includes('--ignore-user-config'), false);
   assert.equal(launch.env.CODEX_HOME.toLowerCase(), home.toLowerCase());
   assert.equal(await readFile(selectedAccount, 'utf8'), accountConfig);
 

@@ -3,12 +3,9 @@ import { once } from 'node:events';
 import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runCodexAppServerInitializedRpc } from '../../../helpers/codex-control-rpc.js';
-import {
-  buildCodexNativeEffectGuardArgs,
-  CODEX_NATIVE_GUARD_HOOK_KEY,
-} from '../../../../dist/domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
 import { createDirectAgentCarrierSession } from '../../../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+import { runCodexAppServerInitializedRpc } from '../../../helpers/codex-control-rpc.js';
+import { loadCodexEffectGuard } from '../../../helpers/declared-codex-exec.js';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -18,6 +15,10 @@ const protectedAppServerSentinel = join(fixtureRoot, 'app-server-protected-was-e
 const allowedAppServerSentinel = join(fixtureRoot, 'app-server-ordinary-was-executed');
 const protectedExecSentinel = join(fixtureRoot, 'exec-protected-was-executed');
 const allowedExecSentinel = join(fixtureRoot, 'exec-ordinary-was-executed');
+const cleanup: (() => Promise<unknown>)[] = [];
+const { buildCodexNativeEffectGuardArgs, CODEX_NATIVE_GUARD_HOOK_KEY } = await loadCodexEffectGuard({
+  after: (callback: () => Promise<unknown>) => cleanup.push(callback),
+});
 const guardArgs = buildCodexNativeEffectGuardArgs();
 const carrierConfigArgs = [
   '--config',
@@ -63,6 +64,7 @@ try {
   );
 } finally {
   await rm(fixtureRoot, { recursive: true, force: true });
+  await Promise.all(cleanup.map((action) => action()));
 }
 
 function openFixtureAppServer(probe: string) {

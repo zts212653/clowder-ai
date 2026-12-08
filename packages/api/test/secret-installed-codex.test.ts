@@ -3,10 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { buildCodexNativeEffectGuardArgs } from '../src/domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
 // Existing fixture owns an isolated HOME, loopback Responses endpoint and cleanup.
 // @ts-expect-error The integration fixture is an untyped local .mjs helper.
 import { probeCodexNativePolicy } from './fixtures/codex-native-policy-probe.mjs';
+import { loadCodexEffectGuard } from './helpers/declared-codex-exec.js';
 
 const fake = () => ['ghp', '_', 'N'.repeat(36)].join('');
 const available = spawnSync('codex', ['--version'], { timeout: 5000 }).status === 0;
@@ -15,7 +15,8 @@ for (const carrier of ['exec_json', 'app_server'])
     test(
       `installed Codex ${carrier} native hook ${contaminated ? 'blocks secret content' : 'executes clean positive control'}`,
       { timeout: 55000, skip: !available },
-      async () => {
+      async (t) => {
+        const { buildCodexNativeEffectGuardArgs } = await loadCodexEffectGuard(t);
         let offered = false;
         const result = await probeCodexNativePolicy({
           invokeTools: false,
@@ -72,7 +73,8 @@ for (const carrier of ['exec_json', 'app_server'])
   test(
     `installed Codex ${carrier} post hook records native result exposure through callback auth`,
     { timeout: 55000, skip: !available },
-    async () => {
+    async (t) => {
+      const { buildCodexNativeEffectGuardArgs } = await loadCodexEffectGuard(t);
       let resultFile = '';
       const result = await probeCodexNativePolicy({
         invokeTools: false,

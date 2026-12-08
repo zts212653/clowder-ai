@@ -10,6 +10,7 @@ import { projectAgentAdapterPorts } from '../../dist/domains/plugin/builtin-runt
 import { projectAgentAdapterProcess } from '../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentLaunchHome } from '../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from '../../dist/domains/plugin/declared/agent-adapter/agent-launch-transport.js';
+import { agentNativeEffectScripts } from '../../dist/domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
 import { ModuleExecutionWorker } from '../../dist/domains/plugin/execution-worker/client.js';
 import { officialAgentArchiveFixture } from './official-agent-archive-fixture.js';
 
@@ -52,6 +53,18 @@ export async function signedCodexAppServerArgs(t, launch) {
     pathToFileURL(join(packageRoot, 'src', 'app-server', 'launch-recipe.mjs')).href
   );
   return applyLaunchRecipe(launch.args, launch.recipe);
+}
+
+export async function loadCodexEffectGuard(t) {
+  const { packageRoot } = await loadCodexFixturePackage(t);
+  const { buildCodexNativeEffectGuardArgs, ...guard } = await import(
+    pathToFileURL(join(packageRoot, 'src', 'app-server', 'native-effect-guard.mjs')).href
+  );
+  return {
+    ...guard,
+    buildCodexNativeEffectGuardArgs: (options) =>
+      buildCodexNativeEffectGuardArgs({ ...agentNativeEffectScripts(), ...options }),
+  };
 }
 
 export async function declaredCodexExecFixture(t, { worker = false } = {}) {

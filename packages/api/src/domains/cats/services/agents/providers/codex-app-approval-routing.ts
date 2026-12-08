@@ -1,16 +1,6 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
 export type CodexApprovalSurface = 'interactive' | 'unavailable';
 
-/**
- * Clowder AI has no request/response surface for Codex App confirmations today.
- * Keep writes gated in Codex and route already-authorized GitHub mutations through
- * the repository's audited CLI workflow instead of weakening Apps permissions.
- */
-export const CODEX_APPS_WRITE_APPROVAL_ARGS = [
-  '--config',
-  'apps._default.default_tools_approval_mode="writes"',
-] as const;
-
 /** Raw member preferences cannot grant Apps write approval, including through inline parent tables. */
 export function isReservedCodexAppApprovalConfigKey(key: string): boolean {
   const path = key.split('.');

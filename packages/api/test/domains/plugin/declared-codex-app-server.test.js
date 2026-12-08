@@ -8,6 +8,7 @@ import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-r
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
 import { createAgentGeneratedImagePort } from '../../../dist/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { agentNativeEffectScripts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
 import {
   createAgentOpeningProcess,
   openDeclaredAgentConnection,
@@ -125,7 +126,7 @@ test(
             home: nativeHome,
             signal,
             args: ['app-server'],
-            recipe: { kind: 'live', settings: {}, hooks: [] },
+            recipe: { kind: 'live', settings: {}, effectScripts: agentNativeEffectScripts() },
             env: {
               CODEX_HOME: nativeHome,
               CLOWDER_CODEX_V2_GATEWAY_KEY: 'fixture-gateway-key',

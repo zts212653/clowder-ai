@@ -28,6 +28,7 @@ import {
   readOrdinaryCodexScope,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
 import { bindWindowsProviderHostScope } from '../../../src/utils/windows-provider-host.js';
+import { signedCodexAppServerArgs } from '../../helpers/declared-codex-exec.js';
 import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 const officialPackage = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
@@ -162,14 +163,13 @@ test('an ordinary saved UUID with no matching native account receipt never enter
     new AbortController().signal,
   );
   assert.deepEqual(launchPlan.nativePolicy, { sandbox: 'danger-full-access', approvalPolicy: 'on-request' });
-  assert.ok(launchPlan.args.includes('apps._default.default_tools_approval_mode="writes"'));
-  assert.equal(launchPlan.args.filter((arg) => arg === 'features.plugins=false').length, 1);
-  assert.ok(!launchPlan.args.some((arg) => arg.startsWith('features.apps=')));
-  assert.ok(launchPlan.args.includes('features.hooks=true'));
+  const launchArgs: string[] = await signedCodexAppServerArgs(t, launchPlan);
+  assert.ok(launchArgs.includes('apps._default.default_tools_approval_mode="writes"'));
+  assert.equal(launchArgs.filter((arg) => arg === 'features.plugins=false').length, 1);
+  assert.ok(!launchArgs.some((arg) => arg.startsWith('features.apps=')));
+  assert.ok(launchArgs.includes('features.hooks=true'));
   assert.ok(
-    launchPlan.args.some(
-      (arg) => arg.includes('native-effect-target-guard.mjs') && arg.includes('secret-native-hook.mjs'),
-    ),
+    launchArgs.some((arg) => arg.includes('native-effect-target-guard.mjs') && arg.includes('secret-native-hook.mjs')),
   );
   const launchCredential = 'fixture-host-private-token';
   const credentialFile = join(root, 'invocation-mcp.json');
@@ -247,8 +247,9 @@ test('an ordinary saved UUID with no matching native account receipt never enter
   );
   assert.deepEqual(operations, [], 'the Host launch plan does not duplicate the Worker inventory request');
   assert.deepEqual(mcpPlan.mcpPolicy, [{ name: 'cat-cafe-collab', approvalMode: 'approve', scopedGateway: true }]);
-  assert.ok(mcpPlan.args.some((arg) => arg.includes('env_http_headers')));
-  assert.ok(!mcpPlan.args.some((arg) => arg.includes(launchCredential)));
+  const mcpArgs: string[] = await signedCodexAppServerArgs(t, mcpPlan);
+  assert.ok(mcpArgs.some((arg) => arg.includes('env_http_headers')));
+  assert.ok(!mcpArgs.some((arg) => arg.includes(launchCredential)));
   assert.ok(Object.values(mcpPlan.env).includes(launchCredential));
   assert.equal(mcpPlan.env.NO_PROXY, '.internal.example,second.example,localhost,127.0.0.1,::1');
   assert.equal(mcpPlan.env.no_proxy, mcpPlan.env.NO_PROXY);

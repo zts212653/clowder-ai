@@ -12,17 +12,12 @@ import { captureCodexOrdinaryNativeProfile } from '../../../../../config/native-
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { FrozenExecutionBinding } from '../../../../cats/services/agents/invocation/execution-account-binding.js';
-import { buildCodexNativeEffectGuardArgs } from '../../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
-import { CODEX_APPS_WRITE_APPROVAL_ARGS } from '../../../../cats/services/agents/providers/codex-app-approval-routing.js';
-import {
-  codexMcpThreadConfigFromSources,
-  inlineToml,
-} from '../../../../cats/services/agents/providers/codex-config-overrides.js';
-import { CODEX_DESKTOP_ISOLATION_ARGS } from '../../../../cats/services/agents/providers/codex-desktop-isolation.js';
+import { codexMcpThreadConfigFromSources } from '../../../../cats/services/agents/providers/codex-config-overrides.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { AgentService } from '../../../../cats/services/types.js';
 import { readAgentAssetPaths } from '../../agent-adapter/agent-launch-gatekeeper.js';
+import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import {
@@ -320,24 +315,24 @@ export async function planOrdinaryCodexProcess(
       ...(legacyProjection ? { node_repl: legacyProjection.server } : {}),
     },
   };
-  const args = [
-    'app-server',
-    '--stdio',
-    ...CODEX_APPS_WRITE_APPROVAL_ARGS,
-    ...(projectOnly
-      ? ['--disable', 'apps', '--disable', 'plugins', '--disable', 'remote_plugin']
-      : CODEX_DESKTOP_ISOLATION_ARGS),
-    ...buildCodexNativeEffectGuardArgs(),
-    ...Object.entries({
-      model_provider: profile.provider,
-      chatgpt_base_url: 'https://chatgpt.com/backend-api/',
-      forced_login_method: 'chatgpt',
-      cli_auth_credentials_store: 'file',
+  const args = ['app-server', '--stdio'];
+  const accountSettings = {
+    model_provider: profile.provider,
+    chatgpt_base_url: 'https://chatgpt.com/backend-api/',
+    forced_login_method: 'chatgpt',
+    cli_auth_credentials_store: 'file',
+  };
+  const recipe = {
+    kind: 'ordinary',
+    projectOnly: Boolean(projectOnly),
+    effectScripts: agentNativeEffectScripts(),
+    settings: {
+      ...accountSettings,
       approval_policy: nativePolicy.approvalPolicy,
       sandbox_mode: nativePolicy.sandbox,
       ...(Object.keys(servers).length || legacyProjection || projectOnly ? mcpConfig : {}),
-    }).flatMap(([key, value]) => ['--config', `${key}=${inlineToml(value)}`]),
-  ];
+    },
+  };
   const nativeLaunch = resolveCodexAccountLaunch(
     { id: 'codex-native-tool', authType: 'oauth', syntheticNative: true },
     { cwd, env: inherited, authMode: 'oauth' },
@@ -364,6 +359,7 @@ export async function planOrdinaryCodexProcess(
   const env = finalizeCodexAccountEnvironment(nativeLaunch, {
     cwd,
     args,
+    rpcConfig: accountSettings,
     env: {
       ...Object.fromEntries(allowedEnv.flatMap((key) => (inherited[key] ? [[key, inherited[key]!]] : []))),
       ...projected.env,
@@ -374,5 +370,5 @@ export async function planOrdinaryCodexProcess(
   const childEnv = Object.fromEntries(
     Object.entries(env).flatMap(([name, value]) => (value === null ? [] : [[name, value]])),
   );
-  return { args, env: childEnv, nativePolicy, mcpPolicy, assertLegacyCurrent };
+  return { args, recipe, env: childEnv, nativePolicy, mcpPolicy, assertLegacyCurrent };
 }

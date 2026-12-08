@@ -5,11 +5,11 @@ import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-l
 import { readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import type { BoundedWatcherRunPort } from '../../../../cats/services/agents/providers/BoundedWatcherRunPort.js';
-import { buildCodexNativeEffectGuardArgs } from '../../../../cats/services/agents/providers/CodexNativeEffectGuard.js';
 import { codexLoopbackProxyEnvironment } from '../../../../cats/services/agents/providers/codex-loopback-proxy-env.js';
 import type { AuditContext } from '../../../../cats/services/types.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
+import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
@@ -197,7 +197,7 @@ export async function planCodexV2WatcherProcess(
     recipe: {
       kind: 'watcher',
       mode: scope.mode,
-      hooks: buildCodexNativeEffectGuardArgs(),
+      effectScripts: agentNativeEffectScripts(),
       settings: accountSettings,
       disabledServers: mcpServers,
     },

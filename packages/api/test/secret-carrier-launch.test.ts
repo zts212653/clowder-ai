@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from 'smol-toml';
-import { buildCodexNativeEffectGuardArgs } from '../src/domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
+import { loadCodexEffectGuard } from './helpers/declared-codex-exec.js';
 
-test('Codex native launch installs both content pre-checks and exposure post checks', () => {
+test('Codex native launch installs both content pre-checks and exposure post checks', async (t) => {
+  const { buildCodexNativeEffectGuardArgs } = await loadCodexEffectGuard(t);
   const config = buildCodexNativeEffectGuardArgs().find((arg) => arg.startsWith('hooks=')) ?? '';
   assert.match(config, /secret-native-hook\.mjs/);
   assert.match(config, /PostToolUse/);
   assert.match(config, /PreToolUse/);
 });
 
-test('Codex secret hooks run for native shell, never for an MCP tool', () => {
+test('Codex secret hooks run for native shell, never for an MCP tool', async (t) => {
+  const { buildCodexNativeEffectGuardArgs } = await loadCodexEffectGuard(t);
   const args = buildCodexNativeEffectGuardArgs();
   const expression = args.find((arg) => arg.startsWith('hooks='));
   assert.ok(expression);
