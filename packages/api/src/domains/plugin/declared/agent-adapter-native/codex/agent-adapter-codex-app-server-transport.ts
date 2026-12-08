@@ -51,13 +51,11 @@ import {
   finishAgentOpening,
   openDeclaredAgentConnection,
 } from '../../agent-adapter/agent-opening-process.js';
-import { retainAgentDiagnosticLine } from '../../agent-adapter/agent-served-model-observation.js';
 import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../../agent-adapter/declared-catalog-reader.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { createCodexAppServerObservation } from './agent-adapter-codex-app-server-observation.js';
 import { codexNativeControlsFor, grantCodexLocalSessions } from './agent-adapter-codex-v2-f322.js';
 import { planCodexV2LiveProcess, readCodexV2LiveScope } from './agent-adapter-codex-v2-live-launch.js';
 import {
@@ -90,7 +88,6 @@ type RegisteredTurns = Map<
     live?: LiveRunPort;
     memoryCuration?: 'summarize' | 'recall';
     serverNames?: readonly string[];
-    observation?: ReturnType<typeof createCodexAppServerObservation>;
     generatedImageHome?: GeneratedImageHome;
   }
 >;
@@ -280,7 +277,6 @@ async function openSession(
     assertCurrent,
   );
   let staged = false;
-  let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
   let generatedImageHome: GeneratedImageHome | undefined;
   const waitForActiveWriter =
     context?.action === 'openSession' &&
@@ -305,7 +301,6 @@ async function openSession(
       )
         rejected('selected account proxy configuration changed');
       await assertCurrent();
-      observation = createCodexAppServerObservation();
       generatedImageHome = { root: home, plan: declared.plan };
       const process = await openDeclaredAgentConnection(declared, {
         invocationId: sessionId,
@@ -322,7 +317,7 @@ async function openSession(
         onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
         assertCurrent,
       });
-      return observation.wrap(process);
+      return process;
     },
   });
   const result = await finishAgentOpening(opening, () =>
@@ -351,7 +346,6 @@ async function openSession(
       scopeKey,
       gatewayProxyEnv: gateway.proxyEnv,
       nativeId: result.binding.nativeSessionId,
-      observation,
       generatedImageHome,
     });
   }
@@ -409,7 +403,6 @@ async function openOAuthSession(
     !liveScope &&
     (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)?.servedModelObservation !==
       'off';
-  let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
   let generatedImageHome: GeneratedImageHome | undefined;
   let accountScope: string | undefined;
   let accountAuthorized = false;
@@ -444,13 +437,7 @@ async function openOAuthSession(
         isAbsolute(plan.env.CODEX_HOME)
           ? plan.env.CODEX_HOME
           : undefined;
-      if (observeServedModel || codexHome || context.nativeLaunch?.messageImageInput)
-        observation = createCodexAppServerObservation();
       const env = observeServedModel ? { ...plan.env, CLOWDER_AGENT_OBSERVE_SERVED_MODEL: '1' } : plan.env;
-      const observeStderr =
-        observeServedModel && observation
-          ? { onLine: observation.observeStderr, retainLine: retainAgentDiagnosticLine }
-          : undefined;
       if (!declared) rejected('declared App Server connection is unavailable');
       if (codexHome)
         generatedImageHome = {
@@ -469,13 +456,12 @@ async function openOAuthSession(
         credentials: ordinaryPlan?.credentials,
         signal: lifetime,
         onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
-        observeStderr,
         async assertCurrent() {
           if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
           await context.nativeLaunch?.assertSessionBindingCurrent?.();
         },
       });
-      return observation ? observation.wrap(process) : process;
+      return process;
     },
   });
   const result = await finishAgentOpening(
@@ -562,7 +548,6 @@ async function openOAuthSession(
     watcherMode: watcher?.mode,
     live: liveScope?.live.call,
     memoryCuration: context.nativeLaunch?.memoryCuration?.purpose,
-    ...(observation ? { observation } : {}),
     generatedImageHome,
   });
   return result;
@@ -712,11 +697,6 @@ async function startTurn(
             isCurrent: () => admitted.get(sessionId) === prior,
           })
         : undefined;
-    const observation = prior.observation;
-    const observeServedModel =
-      context?.action === 'startTurn' &&
-      (context.nativeLaunch?.codexLaunchPolicy ?? context.nativeLaunch?.codexOrdinary?.policy)
-        ?.servedModelObservation !== 'off';
     const anchor = context?.nativeLaunch?.recoveryAnchor;
     const assertBinding = context?.nativeLaunch?.assertSessionBindingCurrent;
     const record = beforeProviderLaunch;
@@ -740,7 +720,6 @@ async function startTurn(
             invocationId: sessionId,
             prepared: { runtime, tools, providerNativeVisibility: 'unknown' },
             record,
-            onRecorded: observation?.resetTurn,
             async assertCurrent() {
               await assertBinding();
               if (admitted.get(sessionId) !== prior || windowsProviderHostScopeFor(sessionId) !== job)
@@ -748,7 +727,6 @@ async function startTurn(
             },
           })
         : undefined;
-    if (observation && prior.nativeId) observation.begin(prior.nativeId, signal);
     const publishGeneratedImage = createAgentGeneratedImagePort(
       prior.generatedImageHome,
       prior.nativeId,
@@ -759,8 +737,7 @@ async function startTurn(
       },
     );
     const input = paths?.length ? { ...params, nativeImagePaths: paths } : params;
-    if (!question && !observation && !recordContinuation && !publishGeneratedImage)
-      return invokeModule('startTurn', input, signal);
+    if (!question && !recordContinuation && !publishGeneratedImage) return invokeModule('startTurn', input, signal);
     const stream = (await invokeModule('startTurn', input, signal, {
       requestInteraction: question?.requestInteraction,
       recordContinuation,
@@ -775,26 +752,14 @@ async function startTurn(
     }
     return (async function* () {
       try {
-        for await (const event of stream) {
-          const candidate = event as { type?: unknown; outcome?: unknown } | null;
-          if (candidate?.type === 'done' && candidate.outcome === 'completed' && context?.action === 'startTurn') {
-            const facts = observeServedModel ? observation?.snapshot() : undefined;
-            if (facts) context.recordNativeServedModel?.(facts);
-          }
-          if (candidate?.type === 'done' && candidate.outcome === 'failed' && context?.action === 'startTurn') {
-            const cliDiagnostics = observation?.snapshotFailure(context.invocationId);
-            if (cliDiagnostics)
-              context.recordNativeExitDetail?.({ message: cliDiagnostics.publicSummary, cliDiagnostics });
-          }
-          yield event;
-        }
+        yield* stream;
       } finally {
         await question?.close();
       }
     })();
   };
   if (!imageInput) return invokeTurn();
-  if (!prior.observation || !prior.nativeId) rejected('image input has no owned Codex App Server connection');
+  if (!prior.nativeId) rejected('image input has no owned Codex App Server connection');
   return launchWithVerifiedMessageImages(
     {
       ...imageInput,

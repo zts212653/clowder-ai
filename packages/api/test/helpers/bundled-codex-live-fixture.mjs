@@ -9,7 +9,7 @@ import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-pack
 import { preflightPluginArchive } from '../../dist/domains/plugin/external-runtime/archive-preflight.js';
 
 const sourcePrefix = 'package/src/';
-const codexFixtureSource = /^(?:app-server\/[a-z-]+|readonly-features)\.mjs$/u;
+const codexFixtureSource = /^(?:app-server\/[a-z-]+|readonly-features|native-served-model)\.mjs$/u;
 
 export async function loadBundledCodexFixture(signal) {
   const bundled = Object.values(BUNDLED_PACKAGE_ARCHIVES).find((row) => row.pluginId === 'official.agent-codex');

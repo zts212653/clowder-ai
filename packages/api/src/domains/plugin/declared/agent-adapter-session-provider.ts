@@ -19,6 +19,7 @@ import {
   agentAdapterV2EventSchema,
 } from '@clowder-ai/agent-contract';
 import { deriveAutoCompactTokenLimit } from '../../../config/cat-config-loader.js';
+import { buildCliDiagnostics } from '../../../utils/cli-diagnostics.js';
 import type { NativeExitDiagnostic } from '../../../utils/cli-types.js';
 import type { LivenessWarningEvent } from '../../../utils/ProcessLivenessProbe.js';
 import { captureScopedMemberLaunch } from '../../cats/services/agents/invocation/scoped-member-launch.js';
@@ -299,6 +300,7 @@ export function createAgentAdapterSessionProvider(
     readonly nativeLivenessWarnings?: boolean;
     readonly nativeContextUsage?: boolean;
     readonly acceptsNativeCompaction?: boolean;
+    readonly acceptsNativeTurnEvidence?: boolean;
     readonly nativeContextFromArtifact?: boolean;
     readonly nativeOutputSignatureRole?: string;
     readonly declaresInput?: boolean;
@@ -341,6 +343,7 @@ export function createAgentAdapterSessionProvider(
       takeAcpResumeFallback?: (from: string, to: string) => boolean;
       acpStopUnconfirmed?: () => boolean;
       nativeBinding?: (nativeSessionId: string) => Promise<void>;
+      nativeEvidenceCurrent?: () => boolean;
     },
   ): AsyncIterable<AgentSessionEvent> {
     let seq = 0;
@@ -464,6 +467,17 @@ export function createAgentAdapterSessionProvider(
         };
         continue;
       }
+      const evidence = event.type === 'done' ? event.nativeTurnEvidence : undefined;
+      const currentEvidence =
+        evidence &&
+        terminal.nativeEvidenceCurrent?.() &&
+        evidence.nativeSessionId === (verified?.cliSessionId ?? prior?.nativeId)
+          ? evidence
+          : undefined;
+      if (event.type === 'done' && evidence) {
+        const { nativeTurnEvidence: _privateEvidence, ...done } = event;
+        event = done;
+      }
       const code = event.type === 'done' && event.outcome === 'failed' ? readNativeExitDiagnostic() : undefined;
       if (event.type === 'done' && code === 'kimi_session_updated') {
         yield {
@@ -481,7 +495,23 @@ export function createAgentAdapterSessionProvider(
         return;
       }
       if (event.type === 'done' && event.outcome === 'failed' && !emittedTerminalError) {
-        const detail = readNativeExitDetail();
+        const failure = currentEvidence && 'failure' in currentEvidence ? currentEvidence.failure : undefined;
+        const diagnostics = failure
+          ? buildCliDiagnostics({
+              rawText: '',
+              safeExcerptRawText: '',
+              classifiedReason: failure.reasonCode,
+              debugRef: {
+                command: 'native adapter',
+                signal: null,
+                invocationId: turn.invocationId,
+                ...(failure.upstreamRequestId && { upstreamRequestId: failure.upstreamRequestId }),
+              },
+            })
+          : undefined;
+        const detail: NativeExitDetail | undefined = diagnostics
+          ? { message: diagnostics.publicSummary, cliDiagnostics: diagnostics }
+          : readNativeExitDetail();
         if (detail?.message) {
           yield {
             type: 'error',
@@ -550,7 +580,11 @@ export function createAgentAdapterSessionProvider(
         if (event.messageUsage || authoritativeUsage)
           event = { ...event, messageUsage: { ...usage, ...authoritativeUsage } };
       }
-      const nativeServedModel = completed ? terminal.readNativeServedModel?.() : undefined;
+      const nativeServedModel = completed
+        ? currentEvidence && 'servedModel' in currentEvidence
+          ? currentEvidence.servedModel
+          : terminal.readNativeServedModel?.()
+        : undefined;
       yield {
         ...event,
         ...(nativeServedModel ? { nativeServedModel } : {}),
@@ -1120,6 +1154,7 @@ export function createAgentAdapterSessionProvider(
         () => (signal?.aborted ? undefined : nativeExitDetail),
         {
           nativeBinding: onNativeBound,
+          ...(options.acceptsNativeTurnEvidence ? { nativeEvidenceCurrent: () => !signal?.aborted } : {}),
           ...(hostAcpCompatibility
             ? {
                 takeAcpResumeFallback(from: string, to: string) {

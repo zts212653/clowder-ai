@@ -61,6 +61,45 @@ const adapterUsage = z.strictObject({
   costUsd: z.number().nonnegative().optional(),
   costEstimated: z.boolean().optional(),
 });
+const nativeTurnEvidence = z.union([
+  z.strictObject({
+    nativeSessionId: nativeId,
+    failure: z.strictObject({
+      reasonCode: z
+        .enum([
+          'upstream_policy_reject',
+          'model_not_found',
+          'auth_failed',
+          'server_overloaded',
+          'quota_exceeded',
+          'upstream_service_error',
+          'network_error',
+          'context_window_exceeded',
+          'stream_disconnected',
+        ])
+        .optional(),
+      upstreamRequestId: z
+        .string()
+        .regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i)
+        .optional(),
+    }),
+  }),
+  z.strictObject({
+    nativeSessionId: nativeId,
+    servedModel: z.strictObject({
+      provider: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+      carrier: z.enum(['exec', 'app_server']),
+      eventType: z.enum(['response.created', 'response.completed']),
+      servedModel: nativeId,
+      servedResponseId: nativeId,
+      servedModelSource: z.enum(['sse_response_object', 'ws_response_object']),
+      upstreamTurnStateLength: z.number().int().nonnegative().optional(),
+      upstreamSafetyBufferingFasterModel: nativeId.optional(),
+      upstreamSafetyBuffering: z.boolean().optional(),
+    }),
+  }),
+]);
+
 export const agentAdapterEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('native_bound'), nativeSessionId: nativeId }),
   z.strictObject({
@@ -94,6 +133,7 @@ export const agentAdapterEventSchema = z.discriminatedUnion('type', [
     outcome: z.enum(['completed', 'cancelled', 'failed']),
     errorCode: toolId.optional(),
     messageUsage: adapterUsage.optional(),
+    nativeTurnEvidence: nativeTurnEvidence.optional(),
     signature: z
       .strictObject({
         text: z.string().min(1).max(512),

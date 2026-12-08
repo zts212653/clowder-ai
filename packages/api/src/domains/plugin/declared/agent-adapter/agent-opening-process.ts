@@ -83,7 +83,6 @@ export function openDeclaredAgentConnection(
     signal,
     assertCurrent,
     onFailure,
-    observeStderr,
   }: {
     invocationId: string;
     cwd: string;
@@ -96,7 +95,6 @@ export function openDeclaredAgentConnection(
     signal: AbortSignal;
     assertCurrent: () => Promise<void>;
     onFailure?: (detail: { code?: string; message: string }) => void;
-    observeStderr?: { onLine(line: string): void; retainLine(line: string): boolean };
   },
 ) {
   const open = createAgentLaunchProcess({
@@ -110,7 +108,6 @@ export function openDeclaredAgentConnection(
     activation: signal,
     assertCurrent,
     onFailure,
-    observeStderr,
     async prepareHelperInput({ secretHookAsset }) {
       const options: Record<string, string> = {};
       const credentialSlots: Record<string, string> = {};

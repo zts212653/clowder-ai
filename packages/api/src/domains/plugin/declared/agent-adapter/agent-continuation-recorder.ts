@@ -18,14 +18,12 @@ export function createAgentContinuationRecorder({
   prepared,
   assertCurrent,
   record,
-  onRecorded,
 }: {
   signal: AbortSignal;
   invocationId: string;
   prepared: Pick<PreparedProviderRequestV1, 'runtime' | 'tools' | 'providerNativeVisibility'>;
   assertCurrent: () => Promise<void>;
   record: NonNullable<AgentServiceOptions['beforeProviderLaunch']>;
-  onRecorded?: () => void;
 }): NonNullable<AgentAdapterNativeRuntime['recordContinuation']> {
   let remaining = 4;
   let pending = false;
@@ -54,7 +52,6 @@ export function createAgentContinuationRecorder({
       });
       await assertCurrent();
       active.throwIfAborted();
-      onRecorded?.();
     } finally {
       pending = false;
     }

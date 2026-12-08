@@ -722,6 +722,7 @@ export function createAgentAdapterV2Access(
                   continuityPreflight: entry.operations.includes('inspectSessionContinuity'),
                   requiredToolsPreflight: capabilities?.requiredToolsPreflight === true,
                   acceptsNativeCompaction: shipped && capabilities?.nativeCompaction === true,
+                  acceptsNativeTurnEvidence: shipped,
                   restoreHistoryOnIdentityChange: shipped && capabilities?.staleIdentityRequiresHistory === true,
                 },
               ),
