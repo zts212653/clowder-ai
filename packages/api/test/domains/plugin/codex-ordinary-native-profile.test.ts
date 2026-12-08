@@ -1,30 +1,31 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { resolveByAccountRef } from '../src/config/account-resolver.js';
-import { resolveManagedMcpEntrypoint } from '../src/config/capabilities/managed-mcp-config.js';
-import { writeCatalogAccount } from '../src/config/catalog-accounts.js';
-import { resolveCodexAccountLaunch } from '../src/config/codex-account-launch.js';
-import { captureCodexLaunchPolicy } from '../src/config/codex-cli.js';
-import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../src/config/codex-execution-account.js';
-import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../src/config/codex-managed-layout.js';
-import { captureCodexOrdinaryNativeProfile } from '../src/config/native-accounts/codex-ordinary-native-profile.js';
-import { createCodexAppServerTransport } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { resolveByAccountRef } from '../../../src/config/account-resolver.js';
+import { resolveManagedMcpEntrypoint } from '../../../src/config/capabilities/managed-mcp-config.js';
+import { writeCatalogAccount } from '../../../src/config/catalog-accounts.js';
+import { resolveCodexAccountLaunch } from '../../../src/config/codex-account-launch.js';
+import { captureCodexLaunchPolicy } from '../../../src/config/codex-cli.js';
+import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../../../src/config/codex-execution-account.js';
+import { describeCodexManagedLayout, prepareCodexManagedLayout } from '../../../src/config/codex-managed-layout.js';
+import { captureCodexOrdinaryNativeProfile } from '../../../src/config/native-accounts/codex-ordinary-native-profile.js';
+import { createWin32PrivateDirectory } from '../../../src/config/win32-fs-security.js';
+import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   codexV2OAuthReceipt,
   readCodexV2OAuthScope,
-} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
+} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-oauth.js';
 import {
   ordinaryCodexQuestionPort,
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
-} from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
-import { bindWindowsProviderHostScope } from '../src/utils/windows-provider-host.js';
-import { officialAgentArchiveFixture } from './helpers/official-agent-archive-fixture.js';
+} from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-ordinary.js';
+import { bindWindowsProviderHostScope } from '../../../src/utils/windows-provider-host.js';
+import { officialAgentArchiveFixture } from '../../helpers/official-agent-archive-fixture.js';
 
 const officialPackage = officialAgentArchiveFixture('official.agent-codex', 'codex-app-server');
 
@@ -308,7 +309,9 @@ test('one ordinary-capable archive retains managed OAuth and API-key imports, wh
     CAT_CAFE_CONFIG_ROOT: root,
     CAT_CAFE_DATA_DIR: data,
   };
-  await Promise.all([cwd, data, homes.ProgramData].map((path) => mkdir(path)));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await Promise.all([cwd, homes.ProgramData].map((path) => mkdir(path)));
+  createWin32PrivateDirectory(data);
   const prev = Object.entries(homes).map(([key]) => [key, process.env[key]]);
   Object.assign(process.env, homes);
   t.after(() => {
