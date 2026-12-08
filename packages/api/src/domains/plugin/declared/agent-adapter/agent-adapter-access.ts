@@ -505,6 +505,9 @@ export function createAgentAdapterV2Access(
           });
     },
     ...createAgentAdapterV2Discovery({ active, invoke, discoveryTransport }),
+    async sessionIdPattern(ref: Ref) {
+      return (await active(ref))?.entry.sessionIdPattern;
+    },
     async list() {
       const { instances } = await inventory.snapshot({ currentOnly: true });
       return instances.flatMap((instance) => {

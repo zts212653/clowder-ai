@@ -7947,6 +7947,12 @@ async function initializeApi(
     inspectLocalSession,
     supportsLocalSessionRead: (catId, operation) =>
       agentRegistry.has(catId) && typeof agentRegistry.get(catId)[operation] === 'function',
+    localSessionIdPattern: async (catId) => {
+      if (!agentRegistry.has(catId)) return;
+      const implementation = agentRegistry.get(catId).implementationSnapshot?.();
+      const ref = implementation && parsePluginAgentRef(implementation.key);
+      if (ref) return pluginRuntime.agentAdaptersV2.sessionIdPattern(ref);
+    },
     canRecoverOrdinaryCodexHistory: async (record) => {
       const { listPendingHoldWaits } = await import('./domains/ball-custody/hold-wait-projection.js');
       const { canRecoverOrdinaryCodexHistory } = await import(
