@@ -74,8 +74,20 @@ export function projectAgentAdapterPorts(
     if ((action === 'fork' || action === 'compact') && entry.nativeControls && native.openProcess) {
       const open = native.openProcess.bind(native);
       const publish = action === 'compact' ? native.publishCompaction?.bind(native) : undefined;
+      const prepareProfile =
+        action === 'compact' &&
+        entry.launchPlan?.some(
+          ({ action: planAction, mode, executable }) =>
+            planAction === action &&
+            mode === 'read_only' &&
+            executable.source === 'packageNode' &&
+            executable.nativeInput?.existingProfile,
+        )
+          ? native.prepare?.bind(native)
+          : undefined;
       return {
         openProcess: (input, requested) => open(input, scopedSignal(requested)),
+        ...(prepareProfile && { prepare: (input, requested) => prepareProfile(input, scopedSignal(requested)) }),
         ...(publish && {
           publishCompaction: (event, requested) =>
             publish(agentAdapterCompactionSchema.parse(event), scopedSignal(requested)),
