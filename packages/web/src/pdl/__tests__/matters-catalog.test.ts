@@ -37,6 +37,9 @@ it('scopes directory reads and counts by thread, retains honest pagination and g
       },
     },
   });
+  runInContext(readFileSync('public/pdl/engine/i18n.js', 'utf8'), context);
+  context.__pack = JSON.parse(readFileSync('public/pdl/themes/default/i18n/zh/chat.json', 'utf8'));
+  runInContext("defineI18n('zh', __pack)", context);
   runInContext(readFileSync('public/pdl-app/matters.js', 'utf8'), context);
   runInContext('projectData = () => matterData; pushProjectData = () => {}; matterPublish = () => {};', context);
   expect(runInContext('matterDirectoryCount()', context)).toBeNull();

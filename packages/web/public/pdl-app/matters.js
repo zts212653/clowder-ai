@@ -23,10 +23,15 @@ function matterCard(item) {
     act: 'matterOpen',
     args: { id: item.matterId },
     card: {
-      label: item.summaryStatus === 'sources_changed' ? '来源有更新' : item.status === 'retired' ? '已归档' : '',
+      label:
+        item.summaryStatus === 'sources_changed'
+          ? tc('memoryOwners.card.sourcesChanged')
+          : item.status === 'retired'
+            ? tc('memoryOwners.card.retired')
+            : '',
       body: item.description || '',
       cat: author?.kind === 'agent' ? author.catId : null,
-      meta: Number.isSafeInteger(item.entryCount) ? item.entryCount + ' 条记录' : '',
+      meta: Number.isSafeInteger(item.entryCount) ? tc('memoryOwners.card.entryCount', item.entryCount) : '',
       time: item.updatedAt,
       sections: [],
       quotes: [],
@@ -142,8 +147,8 @@ VM.memoryMatters = function () {
     cursor: data && data.nextCursor,
     items,
     groups: [
-      { title: '与当前对话相关', items: items.filter((item) => item.hasThreadSource) },
-      { title: '其他对话近期更新', items: items.filter((item) => !item.hasThreadSource) },
+      { title: tc('memoryOwners.card.relatedMatters'), items: items.filter((item) => item.hasThreadSource) },
+      { title: tc('memoryOwners.card.recentMatters'), items: items.filter((item) => !item.hasThreadSource) },
     ].filter((group) => group.items.length),
     matter: detail && data ? data.matter : null,
     entries:

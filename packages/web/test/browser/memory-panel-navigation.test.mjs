@@ -12,11 +12,12 @@ import { CURRENT_THREAD, createChatProofApi } from './fixtures/f322-chat-real-pa
 import { createNextDevTestEnvironment } from './next-dev-test-environment.mjs';
 
 const web = fileURLToPath(new URL('../..', import.meta.url));
+const profileBody = '这是共同画像的具体内容。';
 const profile = {
   id: 'shared-profile',
   revision: `sha256:${'a'.repeat(64)}`,
   title: '共同画像',
-  content: '这是共同画像的具体内容。',
+  content: `## 技术与数学背景\n${profileBody}\n\n## 近期目标\n用真实字段验证可读卡片和出处。`,
   uri: 'profile://corpus',
   type: 'profile',
   status: 'active',
@@ -277,7 +278,7 @@ test(
                   canonicalName: "Yuki's Nest",
                   entityType: 'concept',
                   aliases: ['暖纸主题', '磨砂纸面'],
-                  stance: '文字从壁纸上清晰托起',
+                  stance: 'endorsed',
                   status: 'active',
                   visibilityScope: 'private',
                   updatedAt: '2026-12-08T00:00:00Z',
@@ -348,6 +349,7 @@ test(
         await panel.getByText('已记录读取 7 次', { exact: false }).waitFor();
         await panel.getByRole('button', { name: '共同背景原话', exact: true }).waitFor();
         await panel.getByText('未设置', { exact: true }).first().waitFor();
+        await panel.getByText('技术与数学背景', { exact: true }).waitFor();
         await page.screenshot({ path: path.join(evidence, 'profile-readable-card.png') });
         for (const [family, text] of [
           ['taste', '保留温暖的纸面'],
@@ -356,6 +358,18 @@ test(
         ]) {
           await category(family).click();
           await panel.getByText(text, { exact: true }).waitFor();
+          if (family === 'event')
+            assert.match(await panel.locator('[data-note="memory-card-meta"]').innerText(), / · /);
+          if (candidate) {
+            const tabs = panel.locator('[data-note="yn-memory-browse"] button.chip');
+            assert.equal(await category(family).getAttribute('aria-pressed'), 'true');
+            assert.deepEqual(
+              await tabs.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-pressed'))),
+              ['matters', 'person', 'profile', 'event', 'entity', 'taste'].map((name) =>
+                name === family ? 'true' : 'false',
+              ),
+            );
+          }
           await page.screenshot({ path: path.join(evidence, `${family}-readable-card.png`) });
         }
         if (candidate) {
@@ -365,6 +379,9 @@ test(
           await panel.getByText('与当前对话相关', { exact: true }).waitFor();
           await panel.getByText('其他对话近期更新', { exact: true }).waitFor();
           await panel.getByText('来源有更新', { exact: true }).waitFor();
+          await panel.getByRole('button', { name: '新建事情', exact: true }).click();
+          await page.locator('#matter-title').waitFor({ state: 'visible' });
+          await page.keyboard.press('Escape');
           assert.equal(await panel.locator('input[data-input="cafeMemQ"], #matter-query').count(), 1);
           await panel.locator('#mem-q').fill('主题');
           await panel.getByText('记忆面板重设计', { exact: true }).waitFor({ state: 'hidden' });
@@ -377,10 +394,9 @@ test(
           const sizes = [];
           for (const width of [320, 380, 460]) {
             await panel.evaluate((el, width) => {
-              const aside = el.closest('aside');
-              aside.style.width = width + 'px';
-              aside.style.minWidth = width + 'px';
-              aside.style.maxWidth = width + 'px';
+              S.ws.width = width;
+              document.documentElement.style.setProperty('--ws-w', width + 'px');
+              render(true);
             }, width);
             await page.waitForTimeout(100);
             sizes.push(
@@ -388,6 +404,7 @@ test(
                 const root = el.getBoundingClientRect();
                 return {
                   width: el.clientWidth,
+                  asideWidth: el.closest('aside').getBoundingClientRect().width,
                   scrollWidth: el.scrollWidth,
                   overflow: [...el.querySelectorAll('*')]
                     .filter((n) => n.getBoundingClientRect().right > root.right + 1)
@@ -404,9 +421,28 @@ test(
               }),
             );
             await page.screenshot({ path: path.join(evidence, `profile-width-${width}.png`) });
+            if (width === 320) {
+              await page.evaluate(() => {
+                S.lang = 'en';
+                render(true);
+              });
+              await panel.getByText('Shared background and facts', { exact: true }).first().waitFor();
+              await panel.getByRole('button', { name: 'View content and sources', exact: true }).waitFor();
+              assert.ok(
+                await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+                'English card must fit the actual 320px panel',
+              );
+              await page.screenshot({ path: path.join(evidence, 'profile-width-320-en.png') });
+              await page.evaluate(() => {
+                S.lang = 'zh';
+                render(true);
+              });
+              await panel.getByText('共同背景与事实', { exact: true }).first().waitFor();
+            }
           }
+          await writeFile(path.join(evidence, 'panel-widths.json'), JSON.stringify(sizes, null, 2));
           assert.ok(
-            sizes.every((s) => s.scrollWidth <= s.width + 1),
+            sizes.every((s, i) => Math.abs(s.asideWidth - [320, 380, 460][i]) <= 1 && s.scrollWidth <= s.width + 1),
             JSON.stringify(sizes),
           );
           await page.evaluate(() => {
@@ -434,6 +470,13 @@ test(
           await expand.click();
           await row.waitFor();
           await page.screenshot({ path: path.join(evidence, 'profile-expanded.png') });
+          for (const entrance of [row, panel.getByRole('button', { name: '查看内容与出处', exact: true })]) {
+            assert.equal(await entrance.getAttribute('data-act'), 'memOpen');
+            await entrance.click();
+            await panel.getByText(profileBody, { exact: true }).waitFor();
+            await page.locator('[data-act="back"][data-c="panel/mem"]').filter({ visible: true }).first().click();
+            await row.waitFor();
+          }
           await page.locator('[data-act="toggle"][data-path="s.panelWide"]').filter({ visible: true }).first().click();
         }
         await page.locator('#stream').evaluate((stream) => {
@@ -441,7 +484,7 @@ test(
         });
         await category('profile').click();
         await panel.getByRole('button', { name: '查看内容与出处', exact: true }).click();
-        await panel.getByText(profile.content, { exact: true }).waitFor();
+        await panel.getByText(profileBody, { exact: true }).waitFor();
         assert.ok(await page.evaluate(() => window.originalMemoryChat === document.getElementById('stream')));
         assert.ok(await page.locator('#stream').isVisible());
         await page.screenshot({ path: path.join(evidence, 'profile-in-right-panel.png') });
@@ -456,7 +499,7 @@ test(
         ]);
         await panel.getByText('Original search source', { exact: true }).waitFor();
         assert.ok(searches.includes('inside-profile'));
-        assert.equal(await panel.getByText(profile.content, { exact: true }).count(), 0);
+        assert.equal(await panel.getByText(profileBody, { exact: true }).count(), 0);
         await page.screenshot({ path: path.join(evidence, 'detail-search-results.png') });
         await panel.locator('#mem-q').fill('');
         if (candidate) {
@@ -513,7 +556,7 @@ test(
           await category('profile').click();
         } else await panel.locator('[data-path="cs.m.view"][data-v="all"]').click();
         await row.click();
-        await panel.getByText(profile.content, { exact: true }).waitFor();
+        await panel.getByText(profileBody, { exact: true }).waitFor();
         await panel.getByRole('button', { name: '更多操作', exact: true }).click();
         const forgetSource = await page
           .locator('[data-act="cafeMemAct"][data-op="forget"]')
@@ -560,9 +603,7 @@ test(
         await writeFile(path.join(evidence, 'forget-failed-panel.html'), await panel.innerHTML());
         await page.screenshot({ path: path.join(evidence, 'forget-failed-panel.png') });
         assert.equal(await row.filter({ visible: true }).count(), 0, 'A failed forget keeps the detail selected');
-        assert.ok(
-          await panel.getByText(profile.content, { exact: true }).filter({ visible: true }).first().isVisible(),
-        );
+        assert.ok(await panel.getByText(profileBody, { exact: true }).filter({ visible: true }).first().isVisible());
         assert.equal(forgetWrites.length, 1);
         // The native retry dialog asks for acknowledgment again; use its visible label.
         if (!(await page.locator('#dlg-ck').isChecked()))

@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { createOwnerConsole } from './owner-console';
 import { ownerData } from './owner-fixtures';
 
-function memoryConsole(family = 'profile', entries: object[] = []) {
+function memoryConsole(family = 'profile', entries: object[] = [], lang = 'zh') {
   const memory = ownerData().memory;
   const raw = {
     ...memory,
@@ -19,6 +20,12 @@ function memoryConsole(family = 'profile', entries: object[] = []) {
     ),
   };
   const c = createOwnerConsole({ sources: { memory: raw } });
+  c.read(readFileSync('public/pdl/engine/i18n.js', 'utf8'));
+  for (const locale of ['zh', 'en']) {
+    c.context.__pack = JSON.parse(readFileSync(`public/pdl/themes/default/i18n/${locale}/chat.json`, 'utf8'));
+    c.read(`defineI18n('${locale}', __pack)`);
+  }
+  c.context.S.lang = lang;
   c.context.CS.m.cat = family;
   return { ...c, raw, project: () => c.read('projectMemory(undefined, true).cafeMemory') };
 }
@@ -94,12 +101,12 @@ it('projects quotes, dimensions, entity aliases and bounded event context into d
     },
   });
   const entity = memoryConsole('entity', [
-    { id: 'e', canonicalName: '纸面', entityType: 'concept', aliases: ['暖纸', '磨砂纸'], stance: '卡片要能读' },
+    { id: 'e', canonicalName: '纸面', entityType: 'concept', aliases: ['暖纸', '磨砂纸'], stance: 'endorsed' },
   ]);
   expect(entity.project().all.items[0].card).toMatchObject({
     label: '概念',
     tags: [{ label: '暖纸' }, { label: '磨砂纸' }],
-    body: '卡片要能读',
+    body: '认可',
   });
   const event = memoryConsole('event', [
     {
@@ -115,6 +122,34 @@ it('projects quotes, dimensions, entity aliases and bounded event context into d
   const card = event.project().all.items[0].card;
   expect(card.body).toHaveLength(201);
   expect(card.sources, 'Raw event coordinates are never treated as authorized source links').toEqual([]);
+});
+
+it('localizes real entity stance values, omits unknown and searches only visible card text', () => {
+  const c = memoryConsole(
+    'entity',
+    [
+      {
+        id: 'sha256:private-id',
+        canonicalName: 'Warm paper',
+        entityType: 'concept',
+        stance: 'endorsed',
+        aliases: ['Frosted'],
+        status: 'active',
+      },
+      { id: 'other', canonicalName: 'Unclassified', entityType: 'concept', stance: 'unknown' },
+    ],
+    'en',
+  );
+  expect(c.project().all.items[0].card).toMatchObject({ label: 'Concept', body: 'Endorsed' });
+  expect(c.project().all.items[1].card.body).toBe('');
+  for (const query of ['sha256', 'private-id', 'canonicalName', 'active', 'unknown']) {
+    c.context.CS.m.q = query;
+    expect(c.project().all.items, query).toEqual([]);
+  }
+  c.context.CS.m.q = 'frosted';
+  expect(c.project().all.items).toHaveLength(1);
+  c.context.CS.m.q = 'endorsed';
+  expect(c.project().all.items).toHaveLength(1);
 });
 
 it('keeps unread/error counts unknown and represents incomplete pages as lower bounds', () => {

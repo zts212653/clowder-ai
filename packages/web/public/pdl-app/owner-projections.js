@@ -1856,30 +1856,13 @@
   globalThis.memorySelectionMatches = memorySelectionMatches;
   // Read-only list projection. Navigation still belongs to the existing owner actions.
   function memoryCard(family, r) {
-    const layerNames = { capsule: '开场摘要', corpus: '共同背景与事实', primer: '专属相处约定' };
-    const dimensions = {
-      'relationship-stance': '关系姿态',
-      'cognitive-honesty': '认知诚实',
-      'architecture-aesthetics': '架构审美',
-      'visual-quality': '视觉品质',
-      'authentic-expression': '表达真实',
-      'system-philosophy': '系统哲学',
-      'creative-craft': '创作手法',
-      design: '设计',
-      ui: '界面',
-      writing: '表达',
-      engineering: '工程',
-      workflow: '协作',
-      architecture: '架构',
-      other: '其他',
-    };
-    const entityNames = { person: '人物', cat: '猫猫', feature: '功能', concept: '概念', external: '外部事物' };
     const card = { label: '', body: '', sections: [], quotes: [], tags: [], meta: '', sources: [] };
     let title = r.displayName ?? r.canonicalName ?? r.title ?? r.summary ?? r.type;
     const meta = [];
     if (family === 'profile') {
-      title = layerNames[r.layer] || r.title;
-      card.label = r.layer === 'primer' ? r.relationshipKey || '专属约定' : '全猫共享';
+      title = tc('memoryOwners.card.layer', r.layer);
+      card.label =
+        r.layer === 'primer' ? r.relationshipKey || tc('memoryOwners.card.personal') : tc('memoryOwners.card.shared');
       const body = splitProfileBody(r.content || '').body;
       let section = { title: '', body: '' };
       for (const line of body.split(/\r?\n/)) {
@@ -1892,33 +1875,36 @@
       card.sections = card.sections
         .slice(0, 3)
         .map((x) => ({ title: x.title, body: x.body.length > 700 ? x.body.slice(0, 700) + '…' : x.body }));
-      if (Number.isSafeInteger(r.preview?.readCount)) meta.push('已记录读取 ' + r.preview.readCount + ' 次');
+      if (Number.isSafeInteger(r.preview?.readCount)) meta.push(tc('memoryOwners.card.readCount', r.preview.readCount));
     } else if (family === 'taste') {
       title = r.takeaway || r.title;
-      card.label = dimensions[r.dimension] || r.dimension || '偏好';
+      card.label = tc('memoryOwners.card.dimension', r.dimension || 'other');
       card.body = r.scene || '';
       card.quotes = (r.quotes || []).slice(0, 3).map((text) => ({ text }));
       const hits = r.recall?.search?.hits;
-      if (Number.isSafeInteger(hits)) meta.push('检索命中 ' + hits + ' 次');
+      if (Number.isSafeInteger(hits)) meta.push(tc('memoryOwners.card.searchHits', hits));
     } else if (family === 'entity') {
-      card.label = entityNames[r.entityType] || '实体';
+      card.label = tc('memoryOwners.card.entityType', r.entityType);
       card.tags = (r.aliases || []).map((label) => ({ label }));
-      card.body = r.stance || '';
-      if (r.provenanceCount) meta.push(r.provenanceCount + ' 个出处');
+      card.body = !r.stance || r.stance === 'unknown' ? '' : tc('memoryOwners.card.stance', r.stance);
+      if (r.provenanceCount) meta.push(tc('memoryOwners.card.provenanceCount', r.provenanceCount));
     } else if (family === 'event') {
-      card.label = r.type || '事件';
-      title = '纠偏现场';
+      card.label = r.type || tc('memoryOwners.category.event');
+      title = tc('memoryOwners.card.correction');
       card.body = (r.summary || '').slice(0, 200) + ((r.summary || '').length > 200 ? '…' : '');
       card.cat = r.cat || null;
     } else if (family === 'person') {
-      card.label = '人物';
+      card.label = tc('memoryOwners.category.person');
       card.tags = (r.aliases || []).map((label) => ({ label }));
-      meta.push((r.currentClaimCount || 0) + ' 条近况', (r.activeInteractionCount || 0) + ' 次互动');
+      meta.push(
+        tc('memoryOwners.card.claimCount', r.currentClaimCount || 0),
+        tc('memoryOwners.card.interactionCount', r.activeInteractionCount || 0),
+      );
     }
     card.sources = (r.preview?.sources?.sources || [])
       .filter((x) => x.canOpen && x.threadId && x.messageId)
       .map((x) => ({ title: x.label, act: 'msgJump', args: { t: x.threadId, mid: x.messageId } }));
-    if (r.status === 'retired') meta.push('已归档');
+    if (r.status === 'retired') meta.push(tc('memoryOwners.card.retired'));
     card.meta = meta.join(' · ');
     card.time = r.updatedAt || r.timestamp || r.when || null;
     return { title, card };
@@ -2100,6 +2086,19 @@
     const browse = {
       cat: cat,
       tasteUnpublished: cat === 'taste' && page?.publicationStatus === 'not_published' && entries.length === 0,
+      emptyCard:
+        (cat === 'person' || cat === 'event') &&
+        !m.q &&
+        page &&
+        !read.loading &&
+        !read.error &&
+        !entries.length &&
+        !page.meta?.hasMore
+          ? {
+              title: tc('memoryOwners.card.' + cat + 'EmptyTitle'),
+              body: tc('memoryOwners.' + cat + 'Empty'),
+            }
+          : null,
       skyExpanded: m.skyExpanded !== false,
       sort: m.sort,
       load:
@@ -2110,7 +2109,6 @@
         count: counts[v],
       })),
       items: (selected && !matches ? [] : entries)
-        .filter((r) => !m.q || JSON.stringify(r).toLowerCase().includes(m.q.toLowerCase()))
         .sort((a, b) =>
           cat === 'taste' && m.sort === 'hits' ? (b.recall?.search?.hits ?? 0) - (a.recall?.search?.hits ?? 0) : 0,
         )
@@ -2125,12 +2123,28 @@
           hits: r.recall?.search?.hits,
           act: 'memOpen',
           args: { family: cat, id: r.personId ?? r.eventId ?? r.id, revision: r.revision },
-        })),
+        }))
+        .filter(
+          (row) =>
+            !m.q ||
+            [
+              row.title,
+              row.card.label,
+              row.card.body,
+              row.card.meta,
+              ...row.card.sections.flatMap((section) => [section.title, section.body]),
+              ...row.card.quotes.map((quote) => quote.text),
+              ...row.card.tags.map((tag) => tag.label),
+            ]
+              .join('\n')
+              .toLowerCase()
+              .includes(m.q.toLowerCase()),
+        ),
       profileLayers:
         cat === 'profile' && page
           ? ['capsule', 'corpus', 'primer'].map((layer) => ({
               layer,
-              title: { capsule: '开场摘要', corpus: '共同背景与事实', primer: '专属相处约定' }[layer],
+              title: tc('memoryOwners.card.layer', layer),
               configured: entries.some((r) => r.layer === layer),
             }))
           : [],

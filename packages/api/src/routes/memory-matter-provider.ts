@@ -1,4 +1,4 @@
-import { createCatId, type MatterReadDetails } from '@cat-cafe/shared';
+import { createCatId, type MatterCatalog, type MatterPage, type MatterReadDetails } from '@cat-cafe/shared';
 import {
   MATTER_DIRECTORY_UNAVAILABLE,
   type MatterDispatchInput,
@@ -9,7 +9,7 @@ import type { z } from 'zod';
 import type { ReadMatterDrill } from '../domains/memory/cue/MemoryCueSourceReader.js';
 import type { MatterMemoryService } from '../domains/memory/matters/MatterMemoryService.js';
 import { matterOpeningDirectory } from '../domains/memory/matters/matter-opening-directory.js';
-import { MatterMemoryError } from '../domains/memory/matters/matter-source.js';
+import { type MatterActor, MatterMemoryError } from '../domains/memory/matters/matter-source.js';
 import type { PluginCallContext } from '../domains/plugin/carrier/plugin-call-context.js';
 import {
   callMemoryOwner,
@@ -17,6 +17,36 @@ import {
   MemoryProviderCallError,
 } from '../domains/plugin/host-surface/memory/memory-plugin-host.js';
 import type { MatterRouteProvider } from './memory-matter-routes.js';
+
+// Owner catalog visibility stays global. Group only this bounded page using the existing,
+// permission-checked project operation; unlike read(), it records no memory-use event.
+// This also works with plugins whose catalog protocol accepts no owner thread context.
+async function withOwnerThreadSources(
+  catalog: MatterCatalog,
+  actor: MatterActor,
+  threadId: string | undefined,
+  project: (matterId: string) => Promise<MatterPage | null>,
+): Promise<MatterCatalog> {
+  if (actor.viewer.type !== 'user' || !threadId) return catalog;
+  return {
+    ...catalog,
+    items: await Promise.all(
+      catalog.items.map(async (item) => {
+        if ('unavailable' in item) return item;
+        const page = await project(item.matterId);
+        if (!page)
+          return { matterId: item.matterId, revision: item.revision, status: item.status, unavailable: true as const };
+        return {
+          ...item,
+          hasThreadSource: page.entries.some(
+            (entry) =>
+              entry.status === 'active' && entry.sourceStatus !== 'changed' && entry.source.threadId === threadId,
+          ),
+        };
+      }),
+    ),
+  };
+}
 
 export async function readMatterOpeningPrompt(
   provider: MemoryPluginHost,
@@ -95,7 +125,12 @@ export function createMatterRouteProvider(
           return operation();
         });
       return {
-        catalog: (...args) => use(() => legacy.catalog(...args)),
+        catalog: (actor, options = {}) =>
+          use(async () =>
+            withOwnerThreadSources(await legacy.catalog(actor, options), actor, options.threadId, (id) =>
+              legacy.project(actor, id),
+            ),
+          ),
         read: (...args) => use(() => legacy.read(...args)),
         readForInvocation: (...args) => use(() => legacy.readForInvocation(...args)),
         selectSource: (...args) => use(() => legacy.selectSource(...args)),
@@ -114,11 +149,14 @@ export function createMatterRouteProvider(
     }
 
     return {
-      catalog: (_actor, options = {}) => {
+      catalog: async (actor, options = {}) => {
         const { query, cursor, limit, management } = options;
-        return invoke(
+        const catalog = await invoke(
           { operation: 'matter.catalog', input: { query, cursor, limit, management } },
           matterOutputSchemas['matter.catalog'],
+        );
+        return withOwnerThreadSources(catalog, actor, options.threadId, (matterId) =>
+          invoke({ operation: 'matter.project', input: { matterId } }, matterOutputSchemas['matter.project']),
         );
       },
       read: (_actor, matterId, options = {}) =>

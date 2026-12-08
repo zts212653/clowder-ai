@@ -28,7 +28,19 @@ The companion Yuki's Nest 0.5.27 package places list/graph beside search and giv
 all six categories counted tabs, warm reading cards and responsive styles.
 Unknown counts stay unknown; incomplete pages show a lower bound such as `20+`.
 Counts describe the owner list scope (including retained archived records), not
-a fabricated global total. Matter lists are scoped by current thread and query.
+a fabricated global total. Matter queries filter the global owner management list;
+the current thread groups the admitted items without hiding archived/unavailable records.
+
+Owner grouping uses existing `matter.project` permission checks for this bounded
+catalog page (default 12, protocol maximum 30), with no read-usage event or new
+plugin protocol field. The plugin's owner catalog intentionally has no thread
+parameter; owner grouping therefore belongs in this Host display adapter. Each
+visible page is grouped after authorization and retains the catalog's cursor/order.
+Callback directories keep their existing invocation-scoped grouping.
+
+Both owner-card detail entrances use the native `memOpen` action, which keeps
+the originating region and navigation stack. The companion theme leaves these
+current owner rows intact while retaining its older recall/search adapters.
 
 The theme is developed and archived independently under
 `fix-workspace/themes/yukis-nest`; the frozen 0.5.26 archives remain unchanged.

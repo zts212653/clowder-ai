@@ -173,7 +173,7 @@ export const memoryMatterRoutes: FastifyPluginAsync<{ provider?: MatterRouteProv
     if (!service) return reply.status(503).send({ error: 'matter_memory_unavailable' });
     try {
       const query = ownerCatalogQuery.parse(request.query);
-      return await service.catalog(owner, { ...query, management: !query.threadId });
+      return await service.catalog(owner, { ...query, management: true });
     } catch (error) {
       return failure(reply, error);
     }

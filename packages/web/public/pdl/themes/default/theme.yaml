@@ -9379,7 +9379,7 @@ pdl:
                               _: $.all.cat
                       _: $.all.cat
                   _: t:memoryOwners.noMatchingEntries
-              when: $.all
+              when: [$.all, "!$.all.emptyCard"]
               load: $.all.load
               error:
                 of: $.all.cat
@@ -9390,6 +9390,16 @@ pdl:
                 act: cafeMemRetry
                 args:
                   v: eventsErr
+            - type: box
+              note: memory-empty-card
+              when: $.all.emptyCard
+              blocks:
+                - type: text
+                  variant: title
+                  text: $.all.emptyCard.title
+                - type: text
+                  variant: para
+                  text: $.all.emptyCard.body
             - type: box
               note: memory-profile-layers
               when:
@@ -9410,8 +9420,8 @@ pdl:
                           text:
                             of: "@configured"
                             map:
-                              "true": 已设置
-                              _: 未设置
+                              "true": t:memoryOwners.card.configured
+                              _: t:memoryOwners.card.unset
             - type: head
               variant: detail
               when: $.detail
@@ -14373,6 +14383,7 @@ pdl:
         act: matterRead
       blocks:
         - type: toolbar
+          note: memory-matter-create
           items:
             - type: button
               label: t:wsMem.allMemory
@@ -14380,13 +14391,12 @@ pdl:
               args:
                 id: ""
               when: $.detail
-            - type: input
-              add: true
-              id: matter-new-title
-              label: t:common.add
-              placeholder: t:hub.create.placeholder
-              go: matterSource
-              goLabel: t:common.add
+            - type: grow
+              when: "!$.detail"
+            - type: button
+              icon: plus
+              label: t:memoryOwners.card.newMatter
+              act: matterSource
               when: "!$.detail"
         - type: box
           load:
@@ -32052,7 +32062,11 @@ pdl:
       note: memory-card-head
       title: "@title"
       titleWrap: open
-      sub: "@card.label"
+      inline:
+        control:
+          type: status
+          text: "@card.label"
+          when: "@card.label"
       act: "@act"
       args: "@args"
       moreAfter: true
@@ -32108,6 +32122,8 @@ pdl:
                       when: "@card.meta"
                     - lit: " · "
                       when: ["@card.meta", "@card.time"]
+                    - lit: " · "
+                      when: ["@card.cat", "@card.time", "!@card.meta"]
                     - text:
                         of: "@card.time"
                         fmt: at
@@ -32125,7 +32141,7 @@ pdl:
                 - type: grow
                 - type: button
                   variant: meta
-                  label: 查看内容与出处
+                  label: t:memoryOwners.card.viewDetails
                   act: memOpen
                   when: "@owner"
                   args: "@args"

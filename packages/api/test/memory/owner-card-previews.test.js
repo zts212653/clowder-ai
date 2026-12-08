@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { matterDispatchSchema } from '@clowder-ai/plugin-memory-contract/matter';
 import Fastify from 'fastify';
+import { MatterMemoryService } from '../../dist/domains/memory/matters/MatterMemoryService.js';
+import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
 import { eventsRoutes } from '../../dist/routes/events.js';
+import { createMatterRouteProvider } from '../../dist/routes/memory-matter-provider.js';
 import { memoryMatterRoutes } from '../../dist/routes/memory-matter-routes.js';
 import { profileMemoryOwnerRoutes } from '../../dist/routes/profile-memory-owner.js';
 
@@ -98,10 +102,95 @@ test('owner directory passes browser context to the authorized catalog while ret
   assert.equal((await app.inject('/api/memory/matters?threadId=here&query=paper')).statusCode, 200);
   assert.deepEqual(calls[0], {
     actor: { userId: 'owner', viewer: { type: 'user' } },
-    options: { threadId: 'here', query: 'paper', management: false },
+    options: { threadId: 'here', query: 'paper', management: true },
   });
   await app.inject('/api/memory/matters');
   assert.deepEqual(calls[1].options, { management: true });
+});
+
+test('owner grouping crosses the real provider and strict plugin protocol without hiding archived or unavailable matters', async (t) => {
+  const evidence = new SqliteEvidenceStore(':memory:');
+  await evidence.initialize();
+  t.after(() => evidence.close());
+  const messages = new Map();
+  const actor = { userId: 'owner', viewer: { type: 'user' } };
+  const service = new MatterMemoryService({
+    db: evidence.getDb(),
+    runWrite: (operation) => evidence.runExclusive(operation),
+    threadStore: { get: async (id) => ({ id, createdBy: 'owner' }), list: async () => [] },
+    messageStore: { getById: async (id) => messages.get(id) ?? null },
+  });
+  const ids = {};
+  for (const [name, threadId] of [
+    ['local', 'here'],
+    ['recent', 'elsewhere'],
+    ['archived', 'here'],
+    ['hidden', 'here'],
+  ]) {
+    const message = {
+      id: name,
+      threadId,
+      userId: 'owner',
+      from: { kind: 'user', userId: 'owner' },
+      content: name,
+      timestamp: 1,
+      mentions: [],
+    };
+    messages.set(name, message);
+    const result = await service.write(actor, {
+      operation: 'create',
+      requestId: name,
+      title: name,
+      sources: [{ threadId, messageId: name, segment: 'body', start: 0, end: name.length, quote: name }],
+    });
+    ids[name] = result.matter.matterId;
+    if (name === 'archived')
+      await service.write(actor, {
+        operation: 'retire',
+        requestId: 'retire',
+        matterId: ids[name],
+        expectedRevision: result.matter.revision,
+      });
+  }
+  messages.delete('hidden');
+  const calls = [];
+  const provider = createMatterRouteProvider({
+    canUseHostMemory: () => false,
+    attempt: async (input, caller) => {
+      const request = matterDispatchSchema.parse(input);
+      calls.push({ operation: request.operation, caller });
+      const reader = { userId: caller.userId, viewer: { type: 'user' } };
+      // This is the existing plugin's owner protocol: catalog does not accept a threadId.
+      const value =
+        request.operation === 'matter.catalog'
+          ? await service.catalog(reader, request.input)
+          : request.operation === 'matter.project'
+            ? await service.project(reader, request.input.matterId)
+            : assert.fail(`unexpected operation ${request.operation}`);
+      return { status: 'returned', value };
+    },
+  });
+  const app = Fastify();
+  t.after(() => app.close());
+  app.addHook('preHandler', async (request) => {
+    request.sessionUserId = request.headers['x-owner'] || 'owner';
+  });
+  await app.register(memoryMatterRoutes, { provider });
+  const response = await app.inject('/api/memory/matters?threadId=here');
+  assert.equal(response.statusCode, 200, response.body);
+  const items = response.json().items;
+  assert.equal(items.length, 4);
+  assert.equal(items.find((item) => item.matterId === ids.local).hasThreadSource, true);
+  assert.equal(items.find((item) => item.matterId === ids.recent).hasThreadSource, false);
+  assert.equal(items.find((item) => item.matterId === ids.archived).status, 'retired');
+  assert.equal(items.find((item) => item.matterId === ids.archived).hasThreadSource, true);
+  assert.equal(items.find((item) => item.matterId === ids.hidden).unavailable, true);
+  assert.equal(calls.filter((call) => call.operation === 'matter.project').length, 3);
+  const foreign = await app.inject({
+    url: '/api/memory/matters?threadId=here',
+    headers: { 'x-owner': 'someone-else' },
+  });
+  assert.deepEqual(foreign.json().items, []);
 });
 
 test('event list links pass through the existing source gate and an unavailable source keeps the event readable', async (t) => {
