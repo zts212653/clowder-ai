@@ -5,7 +5,6 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentAdapterProcess } from '@clowder-ai/agent-contract';
 import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
-import { OPENCODE_AUTO_APPROVE_FLAG } from '../../../cats/services/agents/providers/opencode-auto-approval.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { sourceSemver } from '../../manager/local-directory-semver.js';
 import { probeCliVersion } from './agent-adapter-platform-process.js';
@@ -13,8 +12,6 @@ import { probeCliVersion } from './agent-adapter-platform-process.js';
 export const openCodeNativeId = /^ses_[a-zA-Z0-9]+$/;
 export const readOnlyAgent = 'cat-cafe-read-only';
 export const finalizerAgent = 'cat-cafe-no-tool-finalizer';
-export const finalizerPrompt =
-  'The previous OpenCode turn stopped after a tool call. Do not call any tools. Use the result already in this session to write the final answer. If the result is insufficient, state the limitation.';
 
 export function isCompatibleOpenCodeVersion(version: string): boolean {
   return sourceSemver.satisfies(version, '>=2.4.3');
@@ -41,21 +38,6 @@ export async function resolveOpenCodeExecutable(command: string | null, signal: 
   const version = await probe(path, signal, parseOpenCodeVersion, { isolatedEnv: true });
   if (!version) throw new HostProviderLaunchRejected('OpenCode Run JSON requires native OpenCode 2.4.3 or newer');
   return { path, version };
-}
-
-export function openCodeRunJsonArgs(native: string | undefined, body: string, model: string, agent?: string) {
-  return [
-    'run',
-    '--standalone',
-    ...(agent ? ['--agent', agent] : []),
-    ...(native ? ['--session', native] : []),
-    ...(model ? ['-m', model] : []),
-    '--format',
-    'json',
-    ...(agent ? [] : [OPENCODE_AUTO_APPROVE_FLAG]),
-    '--',
-    body,
-  ];
 }
 
 export async function readOpenCodeRunJsonInstructions(scope: { config: string; project: string }) {

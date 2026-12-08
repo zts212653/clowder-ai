@@ -4,14 +4,14 @@ import { dirname, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { catRegistry } from '@cat-cafe/shared';
-import { parseA2AMentions } from '../dist/domains/cats/services/agents/routing/a2a-mentions.js';
+import { parseA2AMentions } from '../../dist/domains/cats/services/agents/routing/a2a-mentions.js';
 import {
   buildInvocationContext,
   buildStaticIdentity,
   buildSystemPrompt,
-} from '../dist/domains/cats/services/context/SystemPromptBuilder.js';
-import { parseMentions } from '../dist/infrastructure/connectors/mention-parser.js';
-import { fixture, nativeId, signal } from './helpers/open-code-run-json-transport-fixture.js';
+} from '../../dist/domains/cats/services/context/SystemPromptBuilder.js';
+import { parseMentions } from '../../dist/infrastructure/connectors/mention-parser.js';
+import { fixture, nativeId, signal } from '../helpers/open-code-run-json-transport-fixture.js';
 
 // ── Shared fixtures ──────────────────────────────────────────────
 
@@ -347,7 +347,7 @@ describe('OpenCode Run JSON — routed prompt with system context', () => {
     await fs.writeFile(resolve(dirname(f.config), 'system-prompt-l0.md'), nativeInstructions);
     f.turnParams.prompt = prompt;
     await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-    await f.spawnTurn([...f.args.slice(0, -1), prompt]);
+    await f.spawnTurn();
     assert.equal(f.launches[0].args.at(-1), prompt);
     assert.ok(f.prepared[0].nativeInstructions[0].body.includes('金渐层'));
     assert.ok(prompt.indexOf('Direct message from') < prompt.indexOf(userText));
@@ -357,7 +357,7 @@ describe('OpenCode Run JSON — routed prompt with system context', () => {
 // ── P2 fix: Guard test binding fixture to cat-template.json truth source ──
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const configPath = resolve(__dirname, '..', '..', '..', 'cat-template.json');
+const configPath = resolve(__dirname, '..', '..', '..', '..', 'cat-template.json');
 
 describe('Fixture guard — allPatterns matches cat-template.json truth source', () => {
   let catConfig;

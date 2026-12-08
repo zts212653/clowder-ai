@@ -20,6 +20,10 @@ import {
 } from '../../../cats/services/agents/verified-message-image-input.js';
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
+import {
+  boundNativeProfileLaunchPlans,
+  materializeAgentLaunchArguments,
+} from '../agent-adapter/agent-launch-gatekeeper.js';
 import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
@@ -28,10 +32,8 @@ import { launchPlatformAgentAdapterProcess } from './agent-adapter-platform-proc
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
 import {
   finalizerAgent,
-  finalizerPrompt,
   isCompatibleOpenCodeVersion,
   openCodeNativeId,
-  openCodeRunJsonArgs,
   readOnlyAgent,
   readOpenCodeRunJsonInstructions,
   resolveOpenCodeExecutable,
@@ -174,6 +176,8 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
   const deps = { ...defaults, ...overrides };
   return (admission, declaration, invokeModule) => {
     if (!isVerifiedAgentArchive(admission, declaration, openCodeV2CanaryRoleRef)) return;
+    const launchPlans = boundNativeProfileLaunchPlans(admission.instance.pluginId, declaration);
+    if (!launchPlans) return;
     const catalogProbe = boundCatalogProbe(admission.instance.pluginId, declaration);
     const admitted = new Map<string, { key: string; resume?: string }>();
     const transport: NonNullable<ReturnType<ResolveAgentAdapterV2Transport>> = async (
@@ -254,7 +258,6 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
         rejected('turn is not bound to its authorized session');
       const job = windowsProviderHostScopeFor(invocationId);
       if (!job || job.execution.catId !== catId) rejected('Windows invocation Job is unavailable');
-      const expected = openCodeRunJsonArgs(prior.resume, prompt, model, scope.readOnly ? readOnlyAgent : undefined);
       admitted.delete(invocationId);
       let primaryConsumed = false;
       let finalizerConsumed = false;
@@ -263,17 +266,18 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
       const openProcess: OpenProcess = async (request, launchSignal) => {
         launchSignal = AbortSignal.any([signal, launchSignal]);
         launchSignal.throwIfAborted();
-        const args = [...request.args];
         const continuation = primaryConsumed;
         const native = continuation ? primary?.recoverySession() : prior.resume;
-        const permitted =
-          continuation && native ? openCodeRunJsonArgs(native, finalizerPrompt, model, finalizerAgent) : expected;
+        const planId = continuation ? 'finalize-turn' : scope.readOnly ? 'read-only-turn' : 'turn';
+        const plan = launchPlans.find(({ id, action }) => id === planId && action === 'startTurn');
         if (
+          !plan ||
           request.hostSessionId !== invocationId ||
-          (continuation && (!primary || !native || finalizerConsumed)) ||
-          !isDeepStrictEqual(args, permitted)
+          request.planId !== planId ||
+          request.args.length !== 0 ||
+          (continuation && (!primary || !native || finalizerConsumed))
         )
-          rejected('arguments are outside the process grant');
+          rejected('launch plan is outside the process grant');
         if (continuation) {
           finalizerConsumed = true;
           try {
@@ -303,13 +307,21 @@ export function createOpenCodeRunJsonTransport(overrides: Partial<Dependencies> 
         )
           rejected('native capability does not match the adapter');
         const attachments = continuation ? undefined : await stageImages?.();
-        if (attachments) args.splice(-2, 0, ...attachments.paths.flatMap((path) => ['--file', path]));
+        const args = materializeAgentLaunchArguments(plan, {
+          sessionId: invocationId,
+          workspace: cwd,
+          resumeSessionId: native,
+          model,
+          prompt,
+          messageImagePaths: attachments?.paths,
+        });
+        if (!args.every((arg) => typeof arg === 'string')) rejected('launch plan requires an unprepared private home');
+        const body = args.at(-1);
+        if (body === undefined) rejected('launch plan omitted the message');
         await context.nativeLaunch?.beforeProviderLaunch?.({
           v: 1,
           ...(continuation ? { boundaryReason: 'provider_continuation' as const } : {}),
-          message: continuation
-            ? { body: finalizerPrompt, injectionDecision: 'post_tool_finalizer' }
-            : { body: prompt },
+          message: continuation ? { body, injectionDecision: 'post_tool_finalizer' } : { body },
           nativeInstructions,
           runtime: {
             provider: 'opencode',

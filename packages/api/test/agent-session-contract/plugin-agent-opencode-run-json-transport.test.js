@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createOpenCodeRunJsonTransport } from '../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
+import { requiresBoundNativeProfile } from '../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import { createOpenCodeRunJsonTransport } from '../../dist/domains/plugin/declared/agent-adapter-native/agent-adapter-opencode-run-json-transport.js';
 import {
   parseOpenCodeVersion,
   resolveOpenCodeExecutable,
-} from '../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
+} from '../../dist/domains/plugin/declared/agent-adapter-native/opencode-run-json-execution.js';
 import {
   admission,
   declaration,
@@ -16,18 +17,18 @@ import {
   nativeId,
   role,
   signal,
-} from './helpers/open-code-run-json-transport-fixture.js';
+} from '../helpers/open-code-run-json-transport-fixture.js';
 
 const { instance, packageRecord } = admission;
 
 test(
-  'the pinned final-argv package supplies the complete command for its exact session',
+  'the admitted plan expands the exact Host session without accepting Worker arguments',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const f = await fixture(t);
     const approved = f.args;
     await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-    await f.spawnTurn(approved);
+    await f.spawnTurn();
     assert.deepEqual(f.launches[0].args, approved);
 
     for (const invalid of [
@@ -36,7 +37,7 @@ test(
       approved.map((arg) => (arg === nativeId ? 'ses_other' : arg)),
     ]) {
       await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-      await assert.rejects(f.spawnTurn(invalid), /argument.*grant/i);
+      await assert.rejects(f.spawnTurn('turn', invalid), /launch plan.*grant/i);
     }
     assert.equal(f.launches.length, 1);
   },
@@ -96,6 +97,10 @@ test('only the official OpenCode Run JSON contribution resolves with the Windows
   assert.equal(accepted.windowsProviderHosts, true);
   assert.equal(resolve(admission, { ...declaration, id: 'undeclared-contribution' }, invoke), undefined);
   assert.equal(resolve(admission, { ...declaration, carriers: ['acp'] }, invoke), undefined);
+  const withoutPlan = { ...declaration, launchPlan: undefined };
+  assert.equal(requiresBoundNativeProfile(instance.pluginId, withoutPlan), true);
+  assert.equal(resolve(admission, withoutPlan, invoke), undefined);
+  assert.equal(resolve(admission, { ...declaration, launchPlan: declaration.launchPlan.slice(1) }, invoke), undefined);
 });
 
 test(
@@ -104,7 +109,7 @@ test(
   async (t) => {
     const f = await fixture(t);
     await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-    await f.spawnTurn(f.args);
+    await f.spawnTurn();
     assert.equal(f.probes.length, 1);
     assert.equal(f.launches.length, 1);
     assert.deepEqual(f.launches[0].args, f.args);
@@ -131,20 +136,20 @@ test(
     const invalid = await fixture(t);
     await invalid.transport('openSession', invalid.resumeParams(), signal, invalid.openContext(nativeId));
     await writeFile(invalid.config, JSON.stringify({ instructions: [] }));
-    await assert.rejects(invalid.spawnTurn(invalid.args), /role instructions differ/);
+    await assert.rejects(invalid.spawnTurn(), /role instructions differ/);
     assert.deepEqual(invalid.probes, []);
     assert.deepEqual(invalid.launches, []);
   },
 );
 
 test(
-  'forged argv, changed roles and incompatible probe semantics fail before native launch',
+  'unadmitted process selectors, changed roles and incompatible probes fail before native launch',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const invalidArgv = await fixture(t);
     await invalidArgv.transport('openSession', invalidArgv.resumeParams(), signal, invalidArgv.openContext(nativeId));
     const forged = [...invalidArgv.args.slice(0, -2), '--auto', ...invalidArgv.args.slice(-2)];
-    await assert.rejects(invalidArgv.spawnTurn(forged), /argument.*grant/i);
+    await assert.rejects(invalidArgv.spawnTurn('turn', forged), /launch plan.*grant/i);
     assert.deepEqual(invalidArgv.probes, []);
     assert.deepEqual(invalidArgv.launches, []);
     const sharedServer = await fixture(t);
@@ -154,7 +159,7 @@ test(
       signal,
       sharedServer.openContext(nativeId),
     );
-    await assert.rejects(sharedServer.spawnTurn(['run', '--server', 'elsewhere', '--', 'hello']), /argument.*grant/i);
+    await assert.rejects(sharedServer.spawnTurn('unadmitted-plan'), /launch plan.*grant/i);
     assert.deepEqual(sharedServer.launches, []);
     for (const probe of [
       { standalone: true },
@@ -165,13 +170,13 @@ test(
       const unsupported = await fixture(t);
       unsupported.setProbe(probe);
       await unsupported.transport('openSession', unsupported.resumeParams(), signal, unsupported.openContext(nativeId));
-      await assert.rejects(unsupported.spawnTurn(unsupported.args), /capability.*match/i);
+      await assert.rejects(unsupported.spawnTurn(), /capability.*match/i);
       assert.deepEqual(unsupported.launches, []);
     }
     const disabled = await fixture(t);
     await disabled.transport('openSession', disabled.resumeParams(), signal, disabled.openContext(nativeId));
     disabled.setRole(undefined);
-    await assert.rejects(disabled.spawnTurn(disabled.args), /active OpenCode adapter/i);
+    await assert.rejects(disabled.spawnTurn(), /active OpenCode adapter/i);
     assert.deepEqual(disabled.launches, []);
   },
 );
@@ -232,7 +237,7 @@ for (const ambient of [false, true]) {
         '--',
         f.turnParams.prompt,
       ];
-      await f.spawnTurn(args);
+      await f.spawnTurn();
       assert.deepEqual(f.launches[0].args, args);
       assert.equal(f.prepared[0].runtime.model, undefined);
     },
@@ -250,8 +255,8 @@ test(
     await f.driveTurn({ ...f.turnContext, toolExecutionPolicy }, async (grant) => {
       assert.deepEqual(await grant.prepare({ hostSessionId: invocationId }, signal), { readOnly: true });
       await assert.rejects(
-        grant.openProcess({ hostSessionId: invocationId, args: f.args }, signal),
-        /arguments are outside/,
+        grant.openProcess({ hostSessionId: invocationId, planId: 'turn', args: [] }, signal),
+        /launch plan is outside/,
       );
       const args = [
         'run',
@@ -267,7 +272,8 @@ test(
         '--',
         f.turnParams.prompt,
       ];
-      await grant.openProcess({ hostSessionId: invocationId, args }, signal);
+      await grant.openProcess({ hostSessionId: invocationId, planId: 'read-only-turn', args: [] }, signal);
+      assert.deepEqual(f.launches[0].args, args);
       const policy = JSON.parse(f.launches[0].env.OPENCODE_CONFIG_CONTENT);
       const permits = (action) =>
         policy.permissions.findLast((entry) => entry.action === action || entry.action === '*').effect;
@@ -308,9 +314,9 @@ test(
         '--',
         finalPrompt,
       ];
-      const launch = (args) => grant.openProcess({ hostSessionId: invocationId, args }, signal);
-      const first = await launch(f.args.filter((arg, index) => index !== 2 && index !== 3));
-      await assert.rejects(launch(finalArgs), /arguments are outside/);
+      const launch = (planId, args = []) => grant.openProcess({ hostSessionId: invocationId, planId, args }, signal);
+      const first = await launch('turn');
+      await assert.rejects(launch('finalize-turn'), /launch plan is outside/);
       const output = Array.fromAsync(first.stdout);
       f.children[0].stdout.end(
         JSON.stringify({ type: 'tool_use', sessionID: nativeId, part: { tool: 'read' } }) + '\n',
@@ -319,11 +325,14 @@ test(
       assert.equal((await output).length, 1);
       assert.deepEqual(await Array.fromAsync(first.exit), [{ code: 0, signal: null }]);
       await assert.rejects(
-        launch(finalArgs.map((arg) => (arg === nativeId ? 'ses_other' : arg))),
-        /arguments are outside/,
+        launch(
+          'finalize-turn',
+          finalArgs.map((arg) => (arg === nativeId ? 'ses_other' : arg)),
+        ),
+        /launch plan is outside/,
       );
-      await launch(finalArgs);
-      await assert.rejects(launch(finalArgs), /arguments are outside/);
+      await launch('finalize-turn');
+      await assert.rejects(launch('finalize-turn'), /launch plan is outside/);
       assert.deepEqual(f.closedJobs, [0]);
       assert.equal(f.launches.length, 2);
       assert.deepEqual(f.launches[1].args, finalArgs);

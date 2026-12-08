@@ -16,12 +16,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
-import { generateOpenCodeRuntimeConfig } from '../dist/domains/cats/services/agents/providers/opencode-config-template.js';
-import { writeOpenCodeRuntimeConfig } from '../dist/domains/cats/services/agents/providers/opencode-config-writer.js';
+import { generateOpenCodeRuntimeConfig } from '../../dist/domains/cats/services/agents/providers/opencode-config-template.js';
+import { writeOpenCodeRuntimeConfig } from '../../dist/domains/cats/services/agents/providers/opencode-config-writer.js';
 
-import { fixture, nativeId, signal } from './helpers/open-code-run-json-transport-fixture.js';
+import { fixture, nativeId, signal } from '../helpers/open-code-run-json-transport-fixture.js';
 
-const projectRoot = resolve(import.meta.dirname, '../../..');
+const projectRoot = resolve(import.meta.dirname, '../../../..');
 const projectOpenCodeConfigPath = join(projectRoot, 'opencode.json');
 const projectOpenCodeInstructionsPath = join(projectRoot, 'OPENCODE.md');
 const hasProjectOpenCodeRuntimeFiles =
@@ -38,7 +38,7 @@ test('the registered OpenCode Run JSON launch carries the native L0 plan', async
   const f = await fixture(t);
   assert.equal(f.transport.usesSessionInstructions, true);
   await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-  await f.spawnTurn(f.args);
+  await f.spawnTurn();
   assert.deepEqual(f.prepared[0].nativeInstructions, [
     { body: 'Frozen QA role instructions.', injectionDecision: 'runtime_config_instruction' },
   ]);
@@ -119,7 +119,7 @@ describe('F203 Phase I — opencode-config-template instructions', () => {
 describe('F203 Phase I — golden-chinchilla workflow triggers', () => {
   // This test uses the compile CLI to verify workflow is not empty
   test('opencode catId compiles with workflow triggers (not fallback empty)', async () => {
-    const { compileL0 } = await import('../../../scripts/compile-system-prompt-l0.mjs');
+    const { compileL0 } = await import('../../../../scripts/compile-system-prompt-l0.mjs');
     const l0 = await compileL0({ catId: 'opencode' });
 
     assert.ok(l0.includes('金渐层家族治理'), 'must contain golden-chinchilla governance section');
@@ -128,7 +128,7 @@ describe('F203 Phase I — golden-chinchilla workflow triggers', () => {
   });
 
   test('opencode L0 contains identity block', async () => {
-    const { compileL0 } = await import('../../../scripts/compile-system-prompt-l0.mjs');
+    const { compileL0 } = await import('../../../../scripts/compile-system-prompt-l0.mjs');
     const l0 = await compileL0({ catId: 'opencode' });
 
     assert.ok(l0.includes('金渐层'), 'must contain 金渐层 identity');
@@ -136,7 +136,7 @@ describe('F203 Phase I — golden-chinchilla workflow triggers', () => {
   });
 
   test('opencode L0 contains teammate roster', async () => {
-    const { compileL0 } = await import('../../../scripts/compile-system-prompt-l0.mjs');
+    const { compileL0 } = await import('../../../../scripts/compile-system-prompt-l0.mjs');
     const l0 = await compileL0({ catId: 'opencode' });
 
     assert.ok(l0.includes('队友名册'), 'must contain teammate roster section');
@@ -145,7 +145,7 @@ describe('F203 Phase I — golden-chinchilla workflow triggers', () => {
   });
 
   test('opencode L0 contains governance', async () => {
-    const { compileL0 } = await import('../../../scripts/compile-system-prompt-l0.mjs');
+    const { compileL0 } = await import('../../../../scripts/compile-system-prompt-l0.mjs');
     const l0 = await compileL0({ catId: 'opencode' });
 
     assert.ok(l0.includes('家规'), 'must contain governance section');
@@ -194,7 +194,7 @@ describe('F203 Phase I — OpenCode runtime invariants (AC-I6)', () => {
 describe('F203 Phase I — instructions-only config content verification', () => {
   test('writeOpenCodeInstructionsOnlyConfig writes ONLY schema + instructions (no provider)', async () => {
     const { writeOpenCodeInstructionsOnlyConfig } = await import(
-      '../dist/domains/cats/services/agents/providers/opencode-config-writer.js'
+      '../../dist/domains/cats/services/agents/providers/opencode-config-writer.js'
     );
     const { mkdtempSync, rmSync, readFileSync: readFs } = await import('node:fs');
     const { tmpdir } = await import('node:os');
@@ -220,7 +220,7 @@ describe('F203 Phase I — instructions-only config content verification', () =>
 
 describe('F203 Phase I — buildEnv auth preservation (pointer tests)', () => {
   test('OC_INSTRUCTIONS_ONLY_ENV constant is exported', async () => {
-    const mod = await import('../dist/domains/cats/services/agents/providers/opencode-config-template.js');
+    const mod = await import('../../dist/domains/cats/services/agents/providers/opencode-config-template.js');
     assert.strictEqual(mod.OC_INSTRUCTIONS_ONLY_ENV, 'CAT_CAFE_OC_INSTRUCTIONS_ONLY');
     // Real runtime auth test: opencode-agent-service.test.js
     // "F203-I: OPENCODE_CONFIG + OC_INSTRUCTIONS_ONLY preserves ANTHROPIC_API_KEY"
@@ -232,7 +232,7 @@ describe('F203 Phase I — compile fail-closed (AC-I7 ⑤)', () => {
   test('throwing l0CompilerFn aborts invocation with fail-closed error', async () => {
     // This test verifies the fail-closed contract: if L0 compilation fails,
     // invoke-single-cat must throw, not proceed with a naked invocation.
-    const { hasL0CompilerSeam } = await import('../dist/domains/cats/services/types.js');
+    const { hasL0CompilerSeam } = await import('../../dist/domains/cats/services/types.js');
 
     // A service with a deliberately-failing compiler
     const failingService = {
@@ -257,7 +257,7 @@ describe('F203 Phase I — compile fail-closed (AC-I7 ⑤)', () => {
   });
 
   test('hasL0CompilerSeam returns false for services without l0CompilerFn', async () => {
-    const { hasL0CompilerSeam } = await import('../dist/domains/cats/services/types.js');
+    const { hasL0CompilerSeam } = await import('../../dist/domains/cats/services/types.js');
 
     const plainService = {
       catId: 'opencode',

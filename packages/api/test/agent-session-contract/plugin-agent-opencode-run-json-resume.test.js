@@ -132,18 +132,18 @@ test(
       nativeId,
     );
     updateDatabase((db) => db.exec('UPDATE session_v2 SET time_busy = time_idle + 1'));
-    await assert.rejects(f.spawnTurn(f.args), { code: 'session_busy' });
+    await assert.rejects(f.spawnTurn(), { code: 'session_busy' });
     assert.deepEqual(f.launches, []);
 
     updateDatabase((db) => db.exec('UPDATE session_v2 SET time_idle = time_busy'));
     await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
     updateDatabase((db) => db.prepare('UPDATE session_v2 SET id = ?').run('ses_lateChangedFixture'));
-    await assert.rejects(f.spawnTurn(f.args), { code: 'resume_unavailable' });
+    await assert.rejects(f.spawnTurn(), { code: 'resume_unavailable' });
     assert.deepEqual(f.launches, []);
 
     updateDatabase((db) => db.prepare('UPDATE session_v2 SET id = ?').run(nativeId));
     await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
-    await f.spawnTurn(f.args);
+    await f.spawnTurn();
     assert.equal(f.launches.length, 1);
     assert.ok(f.launches[0].args.includes(nativeId));
   },
@@ -164,7 +164,7 @@ test('the implicit role uses its platform profile when XDG is absent on the firs
     '--',
     first.turnParams.prompt,
   ];
-  await first.spawnTurn(freshArguments);
+  await first.spawnTurn();
   const homeVariable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   assert.equal(first.launches[0].env.XDG_DATA_HOME, join(first.env[homeVariable], '.local', 'share'));
   assert.deepEqual(first.launches[0].args, freshArguments);
@@ -172,7 +172,7 @@ test('the implicit role uses its platform profile when XDG is absent on the firs
   const old = await fixture(t, { ambient: true });
   const oldBinding = await old.transport('openSession', old.resumeParams(), signal, old.openContext(nativeId));
   assert.deepEqual(oldBinding, { ok: true, binding: { state: 'bound', nativeSessionId: nativeId } });
-  await old.spawnTurn(old.args);
+  await old.spawnTurn();
   assert.equal(old.launches[0].env.XDG_DATA_HOME, join(old.env[homeVariable], '.local', 'share'));
   assert.ok(old.launches[0].args.includes(nativeId));
 });
@@ -202,7 +202,7 @@ test(
       (await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId))).binding.nativeSessionId,
       nativeId,
     );
-    await f.spawnTurn(f.args);
+    await f.spawnTurn();
     assert.equal(f.probes[0][2].XDG_DATA_HOME, data);
     assert.equal(f.launches[0].env.XDG_DATA_HOME, data);
     assert.equal(f.launches[0].env.CAT_CAFE_OPENCODE_DATA_HOME, undefined);

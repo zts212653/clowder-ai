@@ -151,9 +151,9 @@ async function fixture(
       }, job).next()
     ).value;
   };
-  const spawnTurn = (args) => {
+  const spawnTurn = (planId = 'turn', args = []) => {
     drive = undefined;
-    request = { hostSessionId: invocationId, args };
+    request = { hostSessionId: invocationId, planId, args };
     return runTurn(turnContext);
   };
   const driveTurn = (context, callback) => {
