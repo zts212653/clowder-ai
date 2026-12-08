@@ -4353,7 +4353,7 @@ async function* invokePreparedSingleCat(deps: InvocationDeps, params: Invocation
     const codexAccountLaunch = frozenExecutionBinding.codexAccountLaunch;
     const nativeAccountCwd = workingDirectory ?? projectRoot;
     const nativeAccountHome =
-      provider === 'openai' && (!catConfig?.carrier || catConfig.carrier === 'cli')
+      frozenExecutionBinding.codexLaunchPolicy && (!catConfig?.carrier || catConfig.carrier === 'cli')
         ? captureCodexCliAccount({
             descriptor: codexAccountLaunch,
             account: resolvedAccount,
