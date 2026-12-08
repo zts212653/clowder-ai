@@ -153,3 +153,16 @@ test('a different member takes over a shared account after the startup owner die
   await second.bindSession('session-second');
   assert.equal(ownerAt(credentialHome), undefined);
 });
+
+test('managed OAuth launch isolates CLI auth HOME from the member profileHome', async (t) => {
+  const { launch } = fixture(t);
+  const plan = await launch('isolated-home');
+  const geminiDir = plan.cliOptions.args.find((arg) => arg.startsWith('--gemini_dir='))?.slice('--gemini_dir='.length);
+  assert.ok(geminiDir, 'expected --gemini_dir flag in AGY launch args');
+  const env = plan.cliOptions.env;
+  assert.equal(typeof env.HOME, 'string');
+  assert.equal(join(env.HOME!, '.gemini'), geminiDir);
+  assert.equal(env.GEMINI_HOME, geminiDir);
+  assert.notEqual(env.HOME, plan.binding.profileHome);
+  assert.equal(env.SSH_TTY, 'cat-cafe-file-auth');
+});
