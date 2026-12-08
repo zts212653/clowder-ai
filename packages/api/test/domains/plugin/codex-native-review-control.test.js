@@ -1,29 +1,14 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
-import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { requestAuthorizedCodexReview } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
-import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
+import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
+
+let controls;
+before(async (t) => { controls = await setupCodexNativeControls(t); });
 
 const sessionId = 'native-thread-1';
-const pluginId = 'official.agent-codex';
-let dispatch;
-before(async (t) => {
-  const codex = createCodexAppServerTransport();
-  await setupBundledOfficialAgentRuntime(t, [pluginId], {
-    resolveAgentAdapterV2Transport(...args) {
-      const transport = codex(...args);
-      if (transport && args[1].id === 'codex-app-server') dispatch = args[2];
-      return transport;
-    },
-  });
-});
 
 function review(t, { wire, request, onUpdate }) {
-  return dispatch('review', { sessionId }, t.signal, {
-    executeControl(signal, observe) {
-      return requestAuthorizedCodexReview({ wire, sessionId, timeoutMs: 2_000, signal, request, observe, onUpdate });
-    },
-  });
+  return controls.invoke('review', { sessionId, request }, { wire, signal: t.signal, onUpdate });
 }
 
 class Inbox {
@@ -274,24 +259,4 @@ test('native review preserves the initial update and terminal return of an immed
     errorCode: 'provider_review_failed',
   });
   assert.doesNotMatch(JSON.stringify([updates, result]), /private provider error detail/);
-});
-
-test('the Host discards a Worker review update that changes the authorized review identity', async (t) => {
-  const { wire } = reviewWire();
-  await assert.rejects(
-    dispatch('review', { sessionId }, t.signal, {
-      executeControl(signal, observe) {
-        return requestAuthorizedCodexReview({
-          wire,
-          sessionId,
-          timeoutMs: 2_000,
-          signal,
-          request: { target: { kind: 'uncommitted_changes' }, delivery: 'inline' },
-          onUpdate: () => assert.fail('A mismatched review update must not be published'),
-          observe: async (event) => ({ ...(await observe(event)), reviewThreadId: 'foreign-review-thread' }),
-        });
-      },
-    }),
-    /authoritative_native_review_response_invalid/,
-  );
 });

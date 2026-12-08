@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { before, test } from 'node:test';
 
-import { readAuthorizedCodexGoal } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
+import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
 
-const signal = new AbortController().signal;
+let controls;
+before(async (t) => { controls = await setupCodexNativeControls(t); });
 
 class Inbox {
   #values = [];
@@ -84,9 +85,9 @@ test('native goal control binds set/get/clear to the resumed provider thread', a
     { action: 'clear' },
   ]) {
     const fixture = goalWire();
-    const result = await readAuthorizedCodexGoal(fixture.wire, 'native-thread-1', request, 1_000, signal);
+    const result = await controls.invoke('goal', { sessionId: 'native-thread-1', request }, fixture);
     if (request.action === 'set') {
-      assert.equal(result.goal?.threadId, 'native-thread-1');
+      assert.equal(result.runtimeSessionId, 'native-thread-1');
       assert.equal(result.goal?.other, undefined);
       assert.deepEqual(fixture.writes.at(-1).params, {
         threadId: 'native-thread-1',
@@ -105,7 +106,7 @@ test('native goal control binds set/get/clear to the resumed provider thread', a
 test('native goal control rejects a mismatched resumed runtime before mutation', async () => {
   const fixture = goalWire('other-thread');
   await assert.rejects(
-    readAuthorizedCodexGoal(fixture.wire, 'native-thread-1', { action: 'clear' }, 1_000, signal),
+    controls.invoke('goal', { sessionId: 'native-thread-1', request: { action: 'clear' } }, fixture),
     /authoritative_native_rpc_rejoin_mismatch/,
   );
   assert.equal(
@@ -127,17 +128,10 @@ test('native goal control rejects malformed provider goal responses', async () =
     return originalWrite(message);
   };
   await assert.rejects(
-    readAuthorizedCodexGoal(
-      fixture.wire,
-      'native-thread-1',
-      {
-        action: 'set',
-        objective: 'Ship Phase C',
-        status: 'active',
-      },
-      1_000,
-      signal,
-    ),
+    controls.invoke('goal', {
+      sessionId: 'native-thread-1',
+      request: { action: 'set', objective: 'Ship Phase C', status: 'active' },
+    }, fixture),
     /authoritative_native_goal_response_invalid/,
   );
 });

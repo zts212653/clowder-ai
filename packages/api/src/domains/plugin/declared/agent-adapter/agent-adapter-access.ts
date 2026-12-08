@@ -276,7 +276,7 @@ export function createAgentAdapterV2Access(
         const ref = { pluginId: instance.pluginId, contributionId: entry.id };
         const key = sessionImplementationKey(ref);
         const invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2] = (action, params, signal, nativeRuntime) => {
-          if (nativeRuntime?.executeControl) {
+          if (nativeRuntime?.executeControl || nativeRuntime?.withControlConnection) {
             if (
               runtime.operationActivationSignal(instance.pluginInstanceId) !== lifetime ||
               !runtime.agentAdapterV2(instance.pluginInstanceId, instance.packageDigest)

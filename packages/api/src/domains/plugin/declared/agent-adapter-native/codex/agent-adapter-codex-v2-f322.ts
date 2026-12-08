@@ -1,13 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
-import {
-  type AgentAdapterControlObserver,
-  type AgentAdapterReviewEvent,
-  type AgentAdapterReviewItem,
-  type AgentAdapterReviewSnapshot,
-  agentAdapterReviewSnapshot,
-} from '@clowder-ai/agent-contract';
+import { type AgentAdapterReviewSnapshot, agentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
 import { validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
@@ -23,21 +17,14 @@ import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../../cats/services/agents/invocation/import-execution-boundary.js';
-import { asJsonRecord } from '../../../../../utils/json-record.js';
-import {
-  runCodexAppServerInitializedRpc,
-  runCodexAppServerNativeRpc,
-} from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
+import { runCodexAppServerControl } from '../../../../cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import type {
   AgentCarrierSession,
   AgentService,
   LocalSessionMetadata,
   ProviderNativeControlScope,
-  ProviderNativeGoalRequest,
-  ProviderNativeReviewRequest,
 } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
-import { createAgentAdapterReviewProjection } from '../../agent-adapter/agent-adapter-review-projection.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
@@ -210,117 +197,6 @@ const forkReceipt = z.object({
   observedAt: z.number(),
 });
 
-export function readAuthorizedCodexStatus(
-  wire: AgentCarrierSession,
-  sessionId: string,
-  cwd: string,
-  timeoutMs: number,
-  signal: AbortSignal,
-) {
-  return runCodexAppServerInitializedRpc({
-    wire,
-    timeoutMs,
-    signal,
-    async run(client) {
-      const values = await Promise.allSettled([
-        client.request('thread/read', { threadId: sessionId, includeTurns: false }),
-        client.request('modelProvider/capabilities/read', {}),
-        client.request('permissionProfile/list', { cwd }),
-        client.request('account/read', { refreshToken: false }),
-        client.request('account/rateLimits/read', {}),
-        client.request('thread/list', { limit: 100, useStateDbOnly: true }),
-      ]);
-      const [threadReply, capabilities, profiles, account, rate, threads] = values.map((result) =>
-        result.status === 'fulfilled' ? asJsonRecord(result.value) : undefined,
-      );
-      const thread = asJsonRecord(threadReply?.thread);
-      if (thread?.id !== sessionId) throw new Error('native_status_session_unavailable');
-      const parsedStatus = <T>(index: number, schema: z.ZodType<T>, value: unknown) => {
-        if (values[index].status === 'rejected') return 'provider_request_failed';
-        const result = schema.safeParse(value);
-        return result.success ? result.data : 'invalid_response';
-      };
-      const accountDetail = asJsonRecord(account?.account);
-      const limits = asJsonRecord(rate?.rateLimits);
-      const window = (value: unknown) => {
-        const row = asJsonRecord(value);
-        return row ? { usedPercent: row.usedPercent, resetsAt: row.resetsAt ?? null } : (value ?? null);
-      };
-      const ids = z.array(z.object({ id: z.string() })).safeParse(threads?.data);
-      return {
-        thread: parsedStatus(0, z.object(statusFields.thread), {
-          status: asJsonRecord(thread.status)?.type,
-          canAcceptDirectInput: thread.canAcceptDirectInput,
-        }),
-        capabilities: parsedStatus(1, z.object(statusFields.capabilities), capabilities),
-        permissionProfiles: parsedStatus(2, z.object(statusFields.permissionProfiles), {
-          activeId: null,
-          profiles: profiles?.data,
-        }),
-        account: parsedStatus(
-          3,
-          z.object(statusFields.account),
-          typeof account?.requiresOpenaiAuth !== 'boolean'
-            ? undefined
-            : account.account == null
-              ? { authenticated: false }
-              : {
-                  authenticated: true,
-                  kind: accountDetail?.type ?? '',
-                  plan: typeof accountDetail?.planType === 'string' ? accountDetail.planType : undefined,
-                },
-        ),
-        rateLimits: parsedStatus(
-          4,
-          z.object(statusFields.rateLimits),
-          limits && {
-            primary: window(limits.primary),
-            secondary: window(limits.secondary),
-            reachedType: typeof limits.rateLimitReachedType === 'string' ? limits.rateLimitReachedType : null,
-          },
-        ),
-        nativeThreadList: parsedStatus(
-          5,
-          z.object(statusFields.nativeThreadList),
-          ids.success && {
-            count: ids.data.length,
-            boundThreadPresent: ids.data.some(({ id }) => id === sessionId),
-            hasMore: typeof threads?.nextCursor === 'string' && threads.nextCursor.length > 0,
-          },
-        ),
-      };
-    },
-  });
-}
-
-export function requestAuthorizedCodexFork(
-  wire: AgentCarrierSession,
-  sessionId: string,
-  timeoutMs: number,
-  signal: AbortSignal,
-) {
-  return runCodexAppServerNativeRpc({
-    wire,
-    threadId: sessionId,
-    timeoutMs,
-    signal,
-    capabilities: { experimentalApi: true },
-    async run(client) {
-      const response = asJsonRecord(
-        await client.request('thread/fork', {
-          threadId: sessionId,
-          excludeTurns: true,
-          deferGoalContinuation: true,
-        }),
-      );
-      const thread = asJsonRecord(response?.thread);
-      if (typeof thread?.id !== 'string' || !thread.id || thread.forkedFromId !== sessionId)
-        throw new Error('authoritative_native_fork_response_invalid');
-      return thread.id;
-    },
-  });
-}
-
 type NativeControlInput = {
   sessionId: string;
   invocationId: string;
@@ -407,78 +283,6 @@ async function runCodexNativeControl<T>(
   return result;
 }
 
-export function requestAuthorizedCodexCompaction(
-  wire: AgentCarrierSession,
-  sessionId: string,
-  timeoutMs: number,
-  signal: AbortSignal,
-  observe: AgentAdapterControlObserver,
-): Promise<void> {
-  let startRequested = false;
-  let resolveTerminal!: () => void;
-  let rejectTerminal!: (reason: unknown) => void;
-  const terminal = new Promise<void>((resolve, reject) => {
-    resolveTerminal = resolve;
-    rejectTerminal = reject;
-  });
-  void terminal.catch(() => undefined);
-  const report = (event: unknown) => {
-    void Promise.resolve()
-      .then(() => observe(event))
-      .then((done) => {
-        if (typeof done !== 'boolean') rejectTerminal(new Error('authoritative_compaction_response_invalid'));
-        else if (done) resolveTerminal();
-      }, rejectTerminal);
-  };
-  return runCodexAppServerNativeRpc({
-    wire,
-    threadId: sessionId,
-    timeoutMs,
-    signal,
-    onNotification(message) {
-      if (!startRequested || signal.aborted) return;
-      const params = asJsonRecord(message.params);
-      if (params?.threadId !== sessionId) return;
-      if (message.method === 'item/started' || message.method === 'item/completed') {
-        const item = asJsonRecord(params.item);
-        if (
-          item?.type === 'contextCompaction' &&
-          typeof item.id === 'string' &&
-          item.id.length <= 160 &&
-          typeof params.turnId === 'string' &&
-          params.turnId.length <= 160
-        )
-          report({ kind: 'compaction', threadId: sessionId, turnId: params.turnId, itemId: item.id });
-      }
-      if (message.method === 'turn/completed') {
-        const turn = asJsonRecord(params.turn);
-        if (
-          typeof turn?.id === 'string' &&
-          turn.id.length <= 160 &&
-          typeof turn.status === 'string' &&
-          turn.status.length <= 40
-        )
-          report({ kind: 'settled', threadId: sessionId, turnId: turn.id, status: turn.status });
-      }
-    },
-    async run(client) {
-      startRequested = true;
-      await client.request('thread/compact/start', { threadId: sessionId });
-      await terminal;
-    },
-  }).catch((error: unknown) => {
-    if (error instanceof Error) {
-      if (error.name === 'TimeoutError' || error.message === 'authoritative_native_rpc_timeout')
-        throw new Error('authoritative_compaction_observation_timeout');
-      if (error.message === 'authoritative_native_rpc_rejoin_mismatch')
-        throw new Error('authoritative_compaction_rejoin_mismatch');
-      if (error.message === 'authoritative_native_rpc_stream_closed')
-        throw new Error('authoritative_compaction_stream_closed');
-    }
-    throw error;
-  });
-}
-
 const compactionReceipt = z.object({
   eventId: z.string().min(1).max(500),
   runtimeSessionId: z.string(),
@@ -506,64 +310,6 @@ const capabilityReceipt = z.object({
   issues: z.array(z.string().max(200)).max(20),
 });
 
-export function readAuthorizedCodexSkills(
-  wire: AgentCarrierSession,
-  cwd: string,
-  timeoutMs: number,
-  signal: AbortSignal,
-) {
-  return runCodexAppServerInitializedRpc({
-    wire,
-    timeoutMs,
-    signal,
-    async run(client, initialized) {
-      const userAgent = asJsonRecord(initialized)?.userAgent;
-      const providerVersion = typeof userAgent === 'string' ? userAgent.match(/\b\d+\.\d+\.\d+\b/)?.[0] : undefined;
-      const response = await client.request('skills/list', { cwds: [cwd], forceReload: false }).then(
-        (raw) => ({ data: asJsonRecord(raw)?.data }),
-        () => undefined,
-      );
-      const visibleText = (value: unknown, limit: number) =>
-        typeof value === 'string'
-          ? value
-              .replace(/[\u0000-\u001f\u007f]/g, ' ')
-              .trim()
-              .slice(0, limit)
-          : undefined;
-      let remaining = 400;
-      const data = Array.isArray(response?.data)
-        ? response.data.slice(0, 21).map((raw) => {
-            const group = asJsonRecord(raw);
-            if (!group) return null;
-            const { skills, errors } = group;
-            const limit = remaining;
-            if (Array.isArray(skills)) remaining = Math.max(0, remaining - skills.length);
-            return {
-              errors: Array.isArray(errors) ? (errors.length > 0 ? [null] : []) : undefined,
-              skills: Array.isArray(skills)
-                ? skills.slice(0, limit + 1).map((rawSkill) => {
-                    const skill = asJsonRecord(rawSkill);
-                    if (!skill) return null;
-                    return {
-                      name: typeof skill.name === 'string' ? skill.name.slice(0, 65_536) : undefined,
-                      scope: visibleText(skill.scope, 32),
-                      description: visibleText(skill.description, 500),
-                      enabled: skill.enabled === true,
-                    };
-                  })
-                : undefined,
-            };
-          })
-        : undefined;
-      return {
-        providerVersion: providerVersion?.slice(0, 160) ?? 'unknown',
-        skillsAvailable: Boolean(response),
-        skills: { data },
-      };
-    },
-  });
-}
-
 const goalFields = z.object({
   objective: z.string().max(4_000),
   status: z.enum(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']),
@@ -578,147 +324,6 @@ const goalReceipt = z.object({
   runtimeSessionId: z.string(),
   goal: goalFields.nullable(),
 });
-const goalReply = z.object({
-  cleared: z.boolean().optional(),
-  goal: goalFields
-    .extend({
-      threadId: z.string(),
-      tokenBudget: z.number().nullable().catch(null),
-      tokensUsed: z.number().catch(0),
-      timeUsedSeconds: z.number().catch(0),
-    })
-    .nullable()
-    .optional(),
-});
-
-export async function readAuthorizedCodexGoal(
-  wire: AgentCarrierSession,
-  sessionId: string,
-  request: ProviderNativeGoalRequest,
-  timeoutMs: number,
-  signal: AbortSignal,
-) {
-  return runCodexAppServerNativeRpc({
-    wire,
-    threadId: sessionId,
-    timeoutMs,
-    signal,
-    async run(client) {
-      const params =
-        request.action === 'set'
-          ? {
-              threadId: sessionId,
-              objective: request.objective,
-              status: request.status,
-              ...(request.tokenBudget === undefined ? {} : { tokenBudget: request.tokenBudget }),
-            }
-          : { threadId: sessionId };
-      const response = goalReply.safeParse(await client.request(`thread/goal/${request.action}`, params));
-      if (!response.success || (response.data.goal && response.data.goal.threadId !== sessionId))
-        throw new Error('authoritative_native_goal_response_invalid');
-      return response.data;
-    },
-  });
-}
-
-function projectCodexReviewItem(value: unknown, completedAt: unknown): AgentAdapterReviewItem | undefined {
-  const item = asJsonRecord(value);
-  if (typeof item?.id !== 'string' || typeof completedAt !== 'number' || !Number.isFinite(completedAt)) return;
-  const { id, type, review, text } = item;
-  if (type === 'enteredReviewMode' && typeof review === 'string')
-    return { id, kind: 'mode_entered', text: review, completedAt };
-  if (type === 'exitedReviewMode' && typeof review === 'string')
-    return { id, kind: 'mode_exited', text: review, completedAt };
-  if (type === 'agentMessage' && typeof text === 'string') return { id, kind: 'message', text, completedAt };
-}
-
-function reviewTarget(target: ProviderNativeReviewRequest['target']) {
-  switch (target.kind) {
-    case 'uncommitted_changes':
-      return { type: 'uncommittedChanges' };
-    case 'base_branch':
-      return { type: 'baseBranch', branch: target.branch };
-    case 'commit':
-      return { type: 'commit', sha: target.sha, ...(target.title ? { title: target.title } : {}) };
-    case 'custom':
-      return { type: 'custom', instructions: target.instructions };
-  }
-}
-
-export function requestAuthorizedCodexReview(input: {
-  wire: AgentCarrierSession;
-  sessionId: string;
-  timeoutMs: number;
-  signal: AbortSignal;
-  request: ProviderNativeReviewRequest;
-  observe: AgentAdapterControlObserver;
-  onUpdate?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>;
-}): Promise<AgentAdapterReviewSnapshot> {
-  const { wire, sessionId, timeoutMs, signal, request, observe, onUpdate } = input;
-  const projection = createAgentAdapterReviewProjection({ runtimeSessionId: sessionId, signal, observe, onUpdate });
-  const terminalFromTurn = (
-    turn: ReturnType<typeof asJsonRecord>,
-  ): Extract<AgentAdapterReviewEvent, { kind: 'settled' }> => {
-    const status = turn?.status;
-    return {
-      kind: 'settled',
-      status: status === 'completed' || status === 'interrupted' ? status : 'failed',
-      hasError: typeof asJsonRecord(turn?.error)?.message === 'string',
-    };
-  };
-  let startRequested = false;
-  return runCodexAppServerNativeRpc({
-    wire,
-    threadId: sessionId,
-    timeoutMs,
-    signal,
-    onNotification(message) {
-      if (!startRequested || signal.aborted) return;
-      const params = asJsonRecord(message.params);
-      if (typeof params?.threadId !== 'string') return;
-      const turn = asJsonRecord(params.turn);
-      const turnId = message.method === 'turn/completed' ? turn?.id : params.turnId;
-      if (typeof turnId !== 'string') return;
-      const coordinate = { reviewThreadId: params.threadId, turnId };
-      if (message.method === 'turn/completed') return projection.record(coordinate, terminalFromTurn(turn));
-      const item =
-        message.method === 'item/completed' ? projectCodexReviewItem(params.item, params.completedAtMs) : undefined;
-      if (item) projection.record(coordinate, { kind: 'item', item });
-    },
-    async run(client) {
-      startRequested = true;
-      const response = asJsonRecord(
-        await client.request('review/start', {
-          threadId: sessionId,
-          target: reviewTarget(request.target),
-          delivery: request.delivery,
-        }),
-      );
-      const turn = asJsonRecord(response?.turn);
-      const reviewThreadId = response?.reviewThreadId;
-      const turnId = turn?.id;
-      if (
-        typeof reviewThreadId !== 'string' ||
-        !reviewThreadId ||
-        typeof turnId !== 'string' ||
-        !turnId ||
-        (request.delivery === 'inline' && reviewThreadId !== sessionId)
-      )
-        throw new Error('authoritative_native_review_response_invalid');
-      const now = Date.now();
-      const items = Array.isArray(turn.items)
-        ? turn.items.flatMap((item) => projectCodexReviewItem(item, now) ?? [])
-        : [];
-      return projection.accept(
-        { kind: 'accepted', reviewThreadId, turnId, items },
-        turn.status === 'completed' || turn.status === 'failed' || turn.status === 'interrupted'
-          ? terminalFromTurn(turn)
-          : undefined,
-      );
-    },
-  });
-}
-
 export function codexNativeControlsFor(
   catId: string,
   invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2],
@@ -734,32 +339,51 @@ export function codexNativeControlsFor(
   const dispatch = async <Result>(
     operation: 'goal' | 'compact' | 'capabilitySource' | 'status' | 'fork' | 'review',
     timeoutMs: number,
-    params: { sessionId: string; action?: ProviderNativeGoalRequest['action'] },
+    params: { sessionId: string; cwd?: string; request?: unknown },
     receipt: z.ZodType<Result>,
-    execute: (signal: AbortSignal, observe?: AgentAdapterControlObserver) => Promise<unknown>,
+    ownConnection: <Value>(
+      signal: AbortSignal,
+      use: (wire: AgentCarrierSession) => Promise<Value>,
+    ) => Promise<Value>,
+    publishReview?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>,
   ): Promise<Result> => {
     const finished = new AbortController();
-    const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), finished.signal]);
+    const lifetime = AbortSignal.any([AbortSignal.timeout(timeoutMs), finished.signal]);
     let control: Promise<unknown> | undefined;
     try {
       const result = receipt.parse(
-        await invokeModule(operation, params, signal, {
-          executeControl(requested, observe) {
+        await invokeModule(operation, params, lifetime, {
+          async withControlConnection(requested, run, onNotification) {
             if (control) throw new Error('authoritative_native_control_already_dispatched');
-            control = execute(requested, observe);
-            return control;
+            const signal = AbortSignal.any([requested, lifetime]);
+            const operationResult = ownConnection(signal, (wire) =>
+              runCodexAppServerControl({
+                wire,
+                signal,
+                timeoutMs,
+                ...(operation === 'fork' ? { experimentalApi: true } : {}),
+                publishReview,
+                onNotification,
+              }, run),
+            );
+            control = operationResult;
+            return operationResult;
           },
         }),
       );
       if (!control) throw new Error('authoritative_native_control_not_dispatched');
       await control;
-      signal.throwIfAborted();
+      lifetime.throwIfAborted();
       return result;
     } finally {
       finished.abort();
       await control?.catch(() => undefined);
     }
   };
+
+  const own = (input: NativeControlInput) =>
+    <Value>(signal: AbortSignal, use: (wire: AgentCarrierSession) => Promise<Value>) =>
+      runCodexNativeControl(catId, input, use, signal);
   return {
     requestNativeStatus:
       catRegistry.tryGet(catId)?.config.carrier === 'app_server'
@@ -781,20 +405,19 @@ export function codexNativeControlsFor(
                 : !usesNativeToolConfiguration(config)
             )
               throw new Error('Codex status account is unavailable');
-            const receipt = await dispatch('status', timeoutMs, { sessionId }, statusReceipt, async (signal) => {
+            return dispatch('status', timeoutMs, { sessionId, cwd }, statusReceipt, async (signal, use) => {
               signal.throwIfAborted();
               const wire = await openScopedCodexAppServerWire(
                 config,
                 { cwd, invocationId, timeoutMs, ...(account ? { account } : {}) },
                 signal,
               );
-              return readAuthorizedCodexStatus(wire, sessionId, cwd, timeoutMs, signal);
+              return use(wire);
             });
-            if (receipt.runtimeSessionId !== sessionId) throw new Error('native_status_session_unavailable');
-            return receipt;
           }
         : undefined,
-    requestNativeCapabilitySource: async ({ scope, sessionId, cwd, invocationId, timeoutMs }) => {
+    requestNativeCapabilitySource: async (input) => {
+      const { scope, sessionId, cwd, timeoutMs } = input;
       const unavailable = {
         availability: 'unavailable' as const,
         providerVersion: 'unknown',
@@ -804,27 +427,13 @@ export function codexNativeControlsFor(
       };
       const workspace = scope?.source.workingDirectory;
       if (!workspace || !sessionId || !pathsEqual(cwd, workspace)) return unavailable;
-      return dispatch('capabilitySource', timeoutMs, { sessionId }, capabilityReceipt, (signal) =>
-        runCodexNativeControl(
-          catId,
-          { invocationId, timeoutMs, scope, sessionId },
-          (wire) => readAuthorizedCodexSkills(wire, workspace, timeoutMs, signal),
-          signal,
-        ),
+      return dispatch('capabilitySource', timeoutMs, { sessionId, cwd: workspace }, capabilityReceipt,
+        own({ ...input, sessionId }),
       ).catch(() => unavailable);
     },
     async requestNativeCompaction(input) {
       const { sessionId, timeoutMs } = input;
-      const event = await dispatch('compact', timeoutMs, { sessionId }, compactionReceipt, (signal, observe) => {
-        if (!observe) throw new Error('authoritative_compaction_observer_unavailable');
-        return runCodexNativeControl(
-          catId,
-          input,
-          (wire) => requestAuthorizedCodexCompaction(wire, sessionId, timeoutMs, signal, observe),
-          signal,
-        );
-      });
-      if (event.runtimeSessionId !== sessionId) throw new Error('authoritative_compaction_scope_unavailable');
+      const event = await dispatch('compact', timeoutMs, { sessionId }, compactionReceipt, own(input));
       await input.onObserved?.(event);
       return event;
     },
@@ -834,79 +443,15 @@ export function codexNativeControlsFor(
       if (!sourceCwd || !targetCwd || !isAbsolute(targetCwd) || !pathsEqual(sourceCwd, targetCwd))
         throw new Error('Codex native fork target has a different workspace');
       const { sessionId, timeoutMs } = input;
-      let authorizedFork: string | undefined;
-      const result = await dispatch('fork', timeoutMs, { sessionId }, forkReceipt, (signal) =>
-        runCodexNativeControl(
-          catId,
-          input,
-          async (wire) => {
-            authorizedFork = await requestAuthorizedCodexFork(wire, sessionId, timeoutMs, signal);
-            return authorizedFork;
-          },
-          signal,
-        ),
-      );
-      if (result.sourceRuntimeSessionId !== sessionId || result.forkedRuntimeSessionId !== authorizedFork)
-        throw new Error('authoritative_native_fork_response_invalid');
-      return result;
+      return dispatch('fork', timeoutMs, { sessionId }, forkReceipt, own(input));
     },
     async requestNativeReview(input) {
       const { sessionId, timeoutMs, request, onUpdate } = input;
-      let authorized: AgentAdapterReviewSnapshot | undefined;
-      const result = await dispatch(
-        'review',
-        timeoutMs,
-        { sessionId },
-        agentAdapterReviewSnapshot,
-        (signal, observe) => {
-          if (!observe) throw new Error('authoritative_native_review_scope_unavailable');
-          return runCodexNativeControl(
-            catId,
-            input,
-            async (wire) => {
-              authorized = await requestAuthorizedCodexReview({
-                wire,
-                sessionId,
-                timeoutMs,
-                request,
-                signal,
-                observe,
-                onUpdate,
-              });
-              return authorized;
-            },
-            signal,
-          );
-        },
-      );
-      if (
-        !authorized ||
-        result.runtimeSessionId !== sessionId ||
-        result.reviewThreadId !== authorized.reviewThreadId ||
-        result.turnId !== authorized.turnId ||
-        result.status !== authorized.status
-      )
-        throw new Error('authoritative_native_review_response_invalid');
-      return authorized;
+      return dispatch('review', timeoutMs, { sessionId, request }, agentAdapterReviewSnapshot, own(input), onUpdate);
     },
     async requestNativeGoal(input) {
       const { sessionId, request, timeoutMs } = input;
-      const result = await dispatch('goal', timeoutMs, { sessionId, action: request.action }, goalReceipt, (signal) =>
-        runCodexNativeControl(
-          catId,
-          input,
-          (wire) => readAuthorizedCodexGoal(wire, sessionId, request, timeoutMs, signal),
-          signal,
-        ),
-      );
-      if (
-        result.action !== request.action ||
-        result.runtimeSessionId !== sessionId ||
-        (request.action === 'set' && result.goal === null) ||
-        (request.action === 'clear' && result.goal !== null)
-      )
-        throw new Error('authoritative_native_goal_response_invalid');
-      return result;
+      return dispatch('goal', timeoutMs, { sessionId, request }, goalReceipt, own(input));
     },
   };
 }

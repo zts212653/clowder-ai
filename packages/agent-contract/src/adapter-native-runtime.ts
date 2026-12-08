@@ -161,6 +161,12 @@ export type AgentAdapterControlObserver = (
   event: unknown,
 ) => boolean | AgentAdapterReviewSnapshot | Promise<boolean | AgentAdapterReviewSnapshot>;
 
+export interface AgentAdapterControlConnection {
+  readonly initialized: unknown;
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  publishReview?(update: AgentAdapterReviewSnapshot): Promise<void>;
+}
+
 export const agentAdapterContinuationRequestSchema = z.strictObject({
   boundaryReason: z.literal('provider_capacity_recovery'),
   nativeInstruction: z
@@ -211,6 +217,12 @@ export interface AgentAdapterNativeRuntime {
   acp?: AgentAdapterAcpRuntime;
   /** Execute the admitted control with its optional compaction decision or review update observer. */
   executeControl?(signal: AbortSignal, observe?: AgentAdapterControlObserver): Promise<unknown>;
+  /** Run provider protocol on the current action's initialized, Host-owned connection. */
+  withControlConnection?<Result>(
+    signal: AbortSignal,
+    run: (connection: AgentAdapterControlConnection) => Promise<Result>,
+    onNotification?: (event: Record<string, unknown>) => void,
+  ): Promise<Result>;
   /** Read-only operations bound to the admitted member's local account. */
   localSessions?: {
     list?(limit: number, signal: AbortSignal): Promise<AgentAdapterLocalSessionList>;

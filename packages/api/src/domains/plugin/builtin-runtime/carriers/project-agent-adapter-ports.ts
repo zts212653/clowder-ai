@@ -42,6 +42,11 @@ export function projectAgentAdapterPorts(
     'clientId' in entry &&
     entry.operations.includes(action)
   ) {
+    const withConnection = native.withControlConnection?.bind(native);
+    if (withConnection)
+      return {
+        withControlConnection: (requested, run, listener) => withConnection(scopedSignal(requested), run, listener),
+      };
     const execute = native.executeControl?.bind(native);
     if (!execute) return;
     return {

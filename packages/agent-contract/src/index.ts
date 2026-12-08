@@ -47,6 +47,7 @@ export {
   agentAdapterReviewSnapshot,
 } from './adapter-native-review.js';
 export type {
+  AgentAdapterControlConnection,
   AgentAdapterControlObserver,
   AgentAdapterLiveRuntime,
   AgentAdapterNativeRuntime,

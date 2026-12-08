@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { test } from 'node:test';
-import { readAuthorizedCodexSkills } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js';
+import { before, test } from 'node:test';
+import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
+
+let controls;
+before(async (t) => { controls = await setupCodexNativeControls(t); });
 
 test('the Codex skill grant only reads the admitted workspace and strips other provider data', async () => {
   const cwd = '/verified-workspace';
   for (const skillsAvailable of [true, false]) {
     const messages = new Readable({ objectMode: true, read() {} });
     const methods = [];
-    const result = await readAuthorizedCodexSkills(
-      {
+    const result = await controls.invoke('capabilitySource', { sessionId: 'native-thread-1', cwd }, {
+      wire: {
         read: () => messages,
         async write(frame) {
           methods.push(frame.method);
@@ -48,23 +51,12 @@ test('the Codex skill grant only reads the admitted workspace and strips other p
           messages.push(null);
         },
       },
-      cwd,
-      2_000,
-      new AbortController().signal,
-    );
+    });
     assert.deepEqual(methods, ['initialize', 'initialized', 'skills/list']);
     assert.equal(result.providerVersion, '0.174.0');
-    assert.equal(result.skillsAvailable, skillsAvailable);
-    assert.deepEqual(
-      result.skills.data,
-      skillsAvailable
-        ? [
-            {
-              errors: [null],
-              skills: [{ name: 'approved-skill', scope: 'project', description: 'Public description', enabled: true }],
-            },
-          ]
-        : undefined,
-    );
+    assert.equal(result.availability, skillsAvailable ? 'degraded' : 'unavailable');
+    assert.deepEqual(result.artifacts.map(({ name, description }) => [name, description]),
+      skillsAvailable ? [['approved-skill', 'Public description']] : []);
+    assert.doesNotMatch(JSON.stringify(result), /provider-private|ungranted-app/);
   }
 });

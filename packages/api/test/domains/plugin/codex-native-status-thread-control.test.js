@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { before, test } from 'node:test';
 
-const controlModule = import(
-  '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-f322.js'
-);
-const signal = new AbortController().signal;
+import { setupCodexNativeControls } from '../../helpers/codex-native-control-fixture.js';
+
+let controls;
+before(async (t) => { controls = await setupCodexNativeControls(t); });
 
 class Inbox {
   #values = [];
@@ -124,26 +124,25 @@ function nativeWire({ rateLimitFailure = false, readId = 'native-source', forked
 }
 
 test('status reads authoritative groups independently and keeps provider list diagnostic-only', async () => {
-  const { readAuthorizedCodexStatus } = await controlModule;
   const fixture = nativeWire({ rateLimitFailure: true });
-  const result = await readAuthorizedCodexStatus(fixture.wire, 'native-source', '/tmp/project', 1_000, signal);
+  const result = await controls.invoke('status', { sessionId: 'native-source', cwd: '/tmp/project' }, fixture);
 
-  assert.deepEqual(result.thread, { status: 'idle', canAcceptDirectInput: true });
-  assert.deepEqual(result.capabilities, {
+  assert.deepEqual(result.thread, { availability: 'available', status: 'idle', canAcceptDirectInput: true });
+  assert.deepEqual(result.capabilities, { availability: 'available',
     imageGeneration: true,
     namespaceTools: false,
     webSearch: true,
   });
-  assert.deepEqual(result.permissionProfiles, {
+  assert.deepEqual(result.permissionProfiles, { availability: 'available',
     activeId: null,
     profiles: [
       { id: ':workspace', allowed: true },
       { id: ':danger-full-access', allowed: true },
     ],
   });
-  assert.deepEqual(result.account, { authenticated: true, kind: 'chatgpt', plan: 'pro' });
-  assert.equal(result.rateLimits, 'provider_request_failed');
-  assert.deepEqual(result.nativeThreadList, {
+  assert.deepEqual(result.account, { availability: 'available', authenticated: true, kind: 'chatgpt', plan: 'pro' });
+  assert.deepEqual(result.rateLimits, { availability: 'unavailable', reason: 'provider_request_failed' });
+  assert.deepEqual(result.nativeThreadList, { availability: 'available',
     count: 2,
     boundThreadPresent: true,
     hasMore: true,
@@ -156,17 +155,16 @@ test('status reads authoritative groups independently and keeps provider list di
   );
   const other = nativeWire({ readId: 'different-source' });
   await assert.rejects(
-    readAuthorizedCodexStatus(other.wire, 'native-source', '/tmp/project', 1_000, signal),
+    controls.invoke('status', { sessionId: 'native-source', cwd: '/tmp/project' }, other),
     /native_status_session_unavailable/,
   );
 });
 
 test('native fork returns binding evidence only and cannot select an ambient provider thread', async () => {
-  const { requestAuthorizedCodexFork } = await controlModule;
   const fixture = nativeWire();
-  const result = await requestAuthorizedCodexFork(fixture.wire, 'native-source', 1_000, signal);
+  const result = await controls.invoke('fork', { sessionId: 'native-source' }, fixture);
 
-  assert.equal(result, 'native-fork');
+  assert.equal(result.forkedRuntimeSessionId, 'native-fork');
   const initialize = fixture.writes.find((message) => message.method === 'initialize');
   assert.equal(initialize.params.capabilities.experimentalApi, true);
   const fork = fixture.writes.find((message) => message.method === 'thread/fork');
@@ -177,7 +175,7 @@ test('native fork returns binding evidence only and cannot select an ambient pro
   });
   const wrongSource = nativeWire({ forkedFromId: 'another-source' });
   await assert.rejects(
-    requestAuthorizedCodexFork(wrongSource.wire, 'native-source', 1_000, signal),
+    controls.invoke('fork', { sessionId: 'native-source' }, wrongSource),
     /authoritative_native_fork_response_invalid/,
   );
 });

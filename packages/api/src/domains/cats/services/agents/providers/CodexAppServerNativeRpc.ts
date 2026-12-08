@@ -1,4 +1,5 @@
 import { deploymentDefaults } from '@cat-cafe/shared';
+import { type AgentAdapterControlConnection, type AgentAdapterReviewSnapshot, agentAdapterReviewSnapshot } from '@clowder-ai/agent-contract';
 import { asJsonRecord, type JsonRecord } from '../../../../../utils/json-record.js';
 import type { AgentCarrierSession } from '../../types.js';
 import { validateCodexAccountConfiguration } from './codex-app-server-account-configuration.js';
@@ -14,27 +15,36 @@ export interface CodexAppServerNativeRpcClient {
   request(method: string, params: JsonRecord): Promise<unknown>;
 }
 
-/** One bounded, exact-runtime app-server control session shared by Phase C controls. */
-export async function runCodexAppServerNativeRpc<T>(input: {
-  readonly wire: AgentCarrierSession;
-  readonly threadId: string;
-  readonly timeoutMs: number;
-  readonly capabilities?: JsonRecord;
-  readonly signal?: AbortSignal;
-  readonly run: (client: CodexAppServerNativeRpcClient, resumed: unknown) => Promise<T>;
-  readonly onNotification?: (message: JsonRecord) => void | Promise<void>;
-}): Promise<T> {
+/** Hold one admitted connection while a trusted Worker runs the native control protocol. */
+export function runCodexAppServerControl<Result>(
+  input: {
+    wire: AgentCarrierSession;
+    timeoutMs: number;
+    signal: AbortSignal;
+    experimentalApi?: true;
+    publishReview?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>;
+    onNotification?: (event: JsonRecord) => void;
+  },
+  run: (connection: AgentAdapterControlConnection) => Promise<Result>,
+): Promise<Result> {
+  const { wire, signal, timeoutMs, experimentalApi, publishReview, onNotification } = input;
   return runCodexAppServerInitializedRpc({
-    wire: input.wire,
-    timeoutMs: input.timeoutMs,
-    ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.capabilities ? { capabilities: input.capabilities } : {}),
-    ...(input.onNotification ? { onNotification: input.onNotification } : {}),
-    run: async (client) => {
-      const resumed = await client.request('thread/resume', { threadId: input.threadId });
-      assertRejoinedThread(resumed, input.threadId);
-      return input.run(client, resumed);
-    },
+    wire,
+    signal,
+    timeoutMs,
+    ...(experimentalApi ? { capabilities: { experimentalApi: true } } : {}),
+    onNotification,
+    run: (client, initialized) =>
+      run({
+        ...client,
+        initialized,
+        ...(publishReview && {
+          async publishReview(update) {
+            signal.throwIfAborted();
+            await publishReview(agentAdapterReviewSnapshot.parse(update));
+          },
+        }),
+      }),
   });
 }
 
@@ -121,11 +131,6 @@ export async function runCodexAppServerInitializedRpc<T>(input: {
 function abortSignalError(signal: AbortSignal | undefined): Error {
   const reason = signal?.reason;
   return reason instanceof Error ? reason : new Error(typeof reason === 'string' ? reason : 'native_rpc_aborted');
-}
-
-function assertRejoinedThread(result: unknown, expectedThreadId: string): void {
-  const thread = asJsonRecord(asJsonRecord(result)?.thread);
-  if (thread?.id !== expectedThreadId) throw new Error('authoritative_native_rpc_rejoin_mismatch');
 }
 
 async function pumpNativeRpcMessages(input: {
