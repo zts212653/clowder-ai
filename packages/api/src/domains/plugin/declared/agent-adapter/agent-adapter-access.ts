@@ -34,6 +34,7 @@ import {
   requiresBoundNativeProfile,
 } from './agent-launch-gatekeeper.js';
 import { createAgentLaunchTransport } from './agent-launch-transport.js';
+import { projectOriginalPreferences } from './agent-original-preferences.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from './declared-catalog-reader.js';
 import { createDeclaredLocalSessionHistory } from './declared-local-session-history.js';
 import { assertPortableMemberAccess } from './portable-agent-adapter-scope.js';
@@ -395,6 +396,8 @@ export function createAgentAdapterV2Access(
                 launchPlans?.some(({ action, mode }) => action === 'startTurn' && mode === 'read_only') === true,
             }
           : undefined;
+        const originalPreferenceDirectory =
+          shipped && 'legacyAcpPreferenceDirectory' in entry ? entry.legacyAcpPreferenceDirectory : undefined;
         const unregister = registry.register(
           ref,
           ({ catId }) => {
@@ -474,7 +477,21 @@ export function createAgentAdapterV2Access(
                     transport(method, input, actionSignal) {
                       const ports = nativeSession.grant(lifetime, method, { catId, hostSession });
                       const prepared = nativeSession.prepareParameters(method, input, ports, hostSession);
-                      return invokeModule(method, prepared, actionSignal, ports);
+                      return invokeModule(
+                        method,
+                        prepared,
+                        actionSignal,
+                        originalPreferenceDirectory && hostSession
+                          ? projectOriginalPreferences(
+                              ports,
+                              originalPreferenceDirectory,
+                              catId,
+                              method,
+                              hostSession,
+                              lifetime,
+                            )
+                          : ports,
+                      );
                     },
                   }),
                 }),

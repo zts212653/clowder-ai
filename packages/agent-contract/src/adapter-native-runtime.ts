@@ -6,10 +6,21 @@ import type { AgentAdapterLocalSession, AgentAdapterLocalSessionList } from './a
 import type { AgentAdapterReviewSnapshot } from './adapter-native-review.js';
 import type { DshTurnBridgeEvent, DshTurnInputState, DshTurnSteerResult } from './dsh-turn.js';
 
+export type AgentAdapterOriginalPreferences =
+  | { provenance: 'verified_native_defaults'; model: string }
+  | {
+      provenance: 'legacy_record';
+      modelOverridden: boolean;
+      effortOverridden: boolean;
+      baseline?: { model: string; effort?: string; modelEfforts: readonly (readonly [string, string])[] };
+    }
+  | { provenance: 'unverified' };
+
 interface AgentAdapterAcpConfiguration {
   nativeSessionId: string;
   preferenceScope: string;
   configOptions?: unknown;
+  originalPreferences?: AgentAdapterOriginalPreferences;
 }
 
 interface AgentAdapterAcpRuntime {
@@ -222,6 +233,7 @@ export interface AgentAdapterNativeRuntime {
     roleId?: string;
     model?: string;
     configurationScope?: string;
+    originalPreferences?: AgentAdapterOriginalPreferences;
     turnBridge?: boolean;
   }>;
   /** Private native runtime port for the frozen Host turn. */

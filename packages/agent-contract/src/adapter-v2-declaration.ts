@@ -196,6 +196,7 @@ const adapterEntry = z
       .max(24)
       .refine((resources) => new Set(resources.map(({ id }) => id)).size === resources.length)
       .optional(),
+    legacyAcpPreferenceDirectory: z.string().regex(segment).optional(),
     launchPlan: z
       .array(agentAdapterLaunchPlanSchema)
       .min(1)

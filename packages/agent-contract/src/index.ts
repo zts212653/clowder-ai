@@ -50,6 +50,7 @@ export type {
   AgentAdapterControlObserver,
   AgentAdapterLiveRuntime,
   AgentAdapterNativeRuntime,
+  AgentAdapterOriginalPreferences,
   AgentAdapterProcess,
 } from './adapter-native-runtime.js';
 export {
