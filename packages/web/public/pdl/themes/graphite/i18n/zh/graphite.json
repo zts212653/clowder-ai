@@ -8,5 +8,43 @@
     "older": {
       "done": ""
     }
+  },
+  "threadSettings": {
+    "quotaSource": "猫粮来源"
+  },
+  "members": {
+    "routing": {
+      "quotaTight": "猫粮紧张",
+      "quotaCheck": "猫粮检测"
+    }
+  },
+  "accounts": {
+    "quota": "猫粮",
+    "quotaIdentityChanged": "登录身份已变化，已重新读取账号；请重新查询猫粮"
+  },
+  "workbench": {
+    "panels": {
+      "operationsHelp": "猫粮、观测、会话、治理与救援"
+    },
+    "quota": {
+      "help": "避开 @opus（省猫粮）"
+    },
+    "reason": {
+      "quota-window": "猫粮周期限制",
+      "quota_exhausted": "猫粮已用尽"
+    },
+    "opsSection": {
+      "quota": "猫粮"
+    }
+  },
+  "wsTeam": {
+    "source": {
+      "quota_probe": "猫粮探测"
+    }
+  },
+  "wsOps": {
+    "load": {
+      "stale": "猫粮数据加载失败，下面显示的可能是过期数据。"
+    }
   }
 }

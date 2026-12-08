@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Graphite is a delta over the default theme. A theme package replaces a layout tree or a slot as a whole,
-// so the two parts graphite restructures are derived from the default theme's own declarations instead of
-// being copied by hand: run this again after the default theme changes.
+// so the parts graphite restructures or rewords are derived from the default theme's own declarations instead
+// of being copied by hand: run this again after the default theme changes.
 //   node test/browser/theme-preview/derive-graphite.mjs [--check]
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -48,7 +48,31 @@ const settings = Object.entries(groups).flatMap(([head, ids]) => [
   { id: `#${head}` },
   ...ids.map((id) => entry('nav.settings', id)),
 ]);
+// Quota is called 猫粮 in graphite. Most of the wording lives in the i18n pack (graphite overrides those keys);
+// a few section titles are written into the view itself, so that view is copied with the titles reworded.
+// A title the default theme no longer has stops the run, so a silent leftover is not possible.
+const reworded = (viewId, words) => {
+  const left = new Set(Object.keys(words));
+  const walk = (value) => {
+    if (typeof value === 'string' && value in words) {
+      left.delete(value);
+      return words[value];
+    }
+    if (Array.isArray(value)) return value.map(walk);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, walk(item)]));
+  };
+  const view = walk(inline(base.views[viewId]));
+  if (left.size) throw new Error(`The default theme's ${viewId} no longer says: ${[...left].join(' / ')}`);
+  return view;
+};
 const delta = {
+  views: {
+    ynOpsQuota: reworded('ynOpsQuota', {
+      实时额度池: '各账号的猫粮',
+      '已登记账号组（未回传实时额度）': '没有回传猫粮的账号',
+    }),
+  },
   layout: {
     background: { image: 'none', veil: 100 },
     tree: { ...inline(base.layout.tree), kids: inline(base.layout.tree.kids).filter((kid) => kid.key !== 'rail') },

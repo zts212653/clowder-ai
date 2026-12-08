@@ -36,8 +36,299 @@ assets:
 pdl:
   # 只有一条侧栏：去掉窄栏，它上面的入口（待办、设置）并进侧栏；不用壁纸。
   # 设置的入口分成三组（团队 / 协作 / 系统，组名用默认主题已有的文案），第一行是回到对话，系统配置排在最后。
-  # 布局树和插槽只能整条替换，这一段由脚本从默认主题的声明推出来，默认主题变了就重跑，不要手改。
+  # 额度在石墨里叫「猫粮」：走文案包的在 i18n 里改；额度面板有两个小节标题写在视图里，这个视图抄一份改掉标题。
+  # 布局树、插槽、视图只能整条替换，这一段由脚本从默认主题的声明推出来，默认主题变了就重跑，不要手改。
   # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs
+  views:
+    ynOpsQuota:
+      vm: ynOpsQuota
+      blocks:
+        - type: toolbar
+          items:
+            - type: text
+              text: $.refreshLabel
+            - type: grow
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:workbench.quota.refreshAll
+              act: refresh
+              args:
+                k: quota
+        - type: stats
+          from: $.kpiCards
+        - type: toolbar
+          items:
+            - type: seg
+              value: $.activeTabOpt
+              options: $.tabOpts
+              act: set
+              args:
+                path: s.ynOpsTab|s.ynOpsPage
+        - type: section
+          id: yn-sec-monitored
+          when:
+            - $.isOverview
+            - $.hasMonitored
+          title: 各账号的猫粮
+          blocks:
+            - type: list
+              id: yn-ops-monitored
+              from: $.monitoredItems
+              row:
+                layout: two
+                key: "@key"
+                title:
+                  - text: "@title"
+                inline:
+                  - status: "@badge"
+                sub:
+                  - text: "@sub"
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-standby
+          when:
+            - $.isOverview
+            - $.hasStandby
+          title: 没有回传猫粮的账号
+          blocks:
+            - type: list
+              id: yn-ops-standby
+              from: $.standbyItems
+              row:
+                layout: line
+                key: "@key"
+                title:
+                  - text: "@title"
+                inline:
+                  - text: "@stateText"
+                    variant: meta
+        - type: section
+          id: yn-sec-usage-bars
+          when:
+            - $.isOverview
+            - $.hasUsageBars
+          title: 近 7 日 Token 趋势 · 蓝 输入 / 黄 输出
+          actions:
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: usage
+          blocks:
+            - type: component
+              use: bars
+              props:
+                label: 近 7 日 Token 趋势
+                from: $.usageBars
+        - type: section
+          id: yn-sec-tool-bars
+          when:
+            - $.isOverview
+            - $.hasToolBars
+          title: 工具调用趋势 · 蓝 原生 / 黄 扩展
+          actions:
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: toolLog
+          blocks:
+            - type: component
+              use: bars
+              props:
+                label: 工具调用趋势（当前筛选）
+                from: $.toolBars
+        - type: list
+          id: yn-ops-daily
+          when: $.isDaily
+          groups: $.dailyGroups
+          empty: 暂无近 7 日调用明细。
+          row:
+            layout: two
+            key: "@key"
+            lead:
+              - who: "@who"
+                form: avatar
+            title:
+              - who: "@who"
+                form: title
+            sub:
+              - text: "@sub"
+            cols:
+              - v:
+                  - text: "@totalText"
+                w: num
+            bar:
+              pct: "@pct"
+              tone: "@barTone"
+        - type: toolbar
+          when:
+            - $.isDaily
+            - $.showDailyPager
+          items:
+            - type: button
+              label: 上一页
+              disabled: $.dailyPrevDisabled
+              act: set
+              args:
+                path: s.ynOpsPage
+                v: $.dailyPrevPage
+            - type: grow
+            - type: text
+              text: $.dailyPageText
+            - type: grow
+            - type: button
+              label: 下一页
+              disabled: $.dailyNextDisabled
+              act: set
+              args:
+                path: s.ynOpsPage
+                v: $.dailyNextPage
+        - type: toolbar
+          when: $.isTools
+          items:
+            - type: select
+              id: ws-tool-cat
+              options:
+                - v: ""
+                  label: t:memory.allCats
+                - from: $.cats
+                  item:
+                    v: "@id"
+                    label:
+                      t: workbench.identity
+                      args:
+                        - "@name"
+                        - "@handle"
+              value: $.tf
+              change: wsToolCat
+              label: t:common.cat
+            - type: select
+              id: ws-tool-type
+              options:
+                - v: ""
+                  label: t:inbox.allTypes
+                - v: native
+                  label: t:wsOps.nativeTools
+                - v: mcp
+                  label: t:wsOps.mcpBridge
+                - v: skill
+                  label: t:wsOps.skillCalls
+              value: $.tt
+              change: wsToolType
+              label: t:common.type
+            - type: select
+              id: ws-tool-range
+              options:
+                - v: "7"
+                  label: t:wsOps.last7d
+                - v: "14"
+                  label: t:wsOps.last14d
+                - v: "30"
+                  label: t:wsOps.last30d
+                - v: "90"
+                  label: t:wsOps.last90d
+                - v: "0"
+                  label: t:common.all
+              value: $.tr
+              change: wsToolRange
+              label: t:common.time
+            - type: button
+              iconOnly: true
+              icon: refresh
+              label: t:common.refresh
+              act: refresh
+              args:
+                k: toolLog
+        - type: section
+          id: yn-sec-top-tools
+          when: $.isTools
+          title: 高频工具 · 蓝 原生 / 黄 扩展
+          blocks:
+            - type: list
+              id: yn-ops-top-tools
+              from: $.topToolItems
+              empty: t:wsOps.load.empty
+              row:
+                layout: two
+                key: "@key"
+                title:
+                  - text: "@title"
+                    mono: true
+                inline:
+                  - status: "@badge"
+                sub:
+                  - text: "@sub"
+                cols:
+                  - v:
+                      - text: "@countText"
+                    w: num
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-cat-tools
+          when: $.isTools
+          title: 成员活跃度
+          blocks:
+            - type: list
+              id: yn-ops-cat-tools
+              from: $.catToolItems
+              empty: t:wsOps.load.empty
+              row:
+                layout: two
+                key: "@key"
+                lead:
+                  - who: "@who"
+                    form: avatar
+                title:
+                  - who: "@who"
+                    form: title
+                sub:
+                  - text: "@sub"
+                cols:
+                  - v:
+                      - text: "@countText"
+                    w: num
+                bar:
+                  pct: "@pct"
+                  tone: "@barTone"
+        - type: section
+          id: yn-sec-rules
+          when: $.isRules
+          title: t:wsOps.routeRules
+          help: t:wsOps.routeHelp
+          blocks:
+            - type: settings
+              rows:
+                - label: t:workbench.quota.label
+                  help: t:workbench.quota.help
+                  control:
+                    type: switch
+                    value: $.review
+                    act: toggle
+                    args:
+                      path: ws.rpReview
+                    label: t:workbench.quota.avoidOpus
+                - label: t:workbench.quota.designScope
+                  help: t:workbench.quota.preferOpus
+                  control:
+                    type: switch
+                    value: $.archive
+                    act: toggle
+                    args:
+                      path: ws.rpArch
+                    label: t:workbench.quota.preferOpus
+            - type: text
+              variant: meta
+              text: $.ruleStatusText
   layout:
     background:
       image: none
