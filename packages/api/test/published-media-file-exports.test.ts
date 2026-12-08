@@ -18,13 +18,13 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { LocalMediaFileDigest } from '../src/domains/video-studio/content-owner/local-media-file-digest.js';
+import { LocalMediaFileDigest } from '../src/domains/content-owner/published-media/local-media-file-digest.js';
 import {
   LocalMediaFileUnavailable,
   mediaExportFilename,
   PublishedMediaFileExports,
-} from '../src/domains/video-studio/content-owner/published-media-file-exports.js';
-import { MAX_STREAM_CONTENT_BYTES } from '../src/domains/video-studio/content-owner/stream-content.js';
+} from '../src/domains/content-owner/published-media/published-media-file-exports.js';
+import { MAX_STREAM_CONTENT_BYTES } from '../src/domains/content-owner/stream-content.js';
 
 const posixFiles = {
   skip:

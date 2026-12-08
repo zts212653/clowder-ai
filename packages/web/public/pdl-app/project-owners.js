@@ -122,8 +122,7 @@ function receiveProjectValue(previous, next, path, diff) {
         path,
       ) ||
       /^settings\.(connections|pluginDetails|pluginPermissions|pluginPermissionsErrors|pluginLibraries)$/.test(path) ||
-      /^sources\.records\.(evidence|works|generations)$/.test(path) ||
-      /^(evolution\.)?(explorationRequests|requests)\.records$/.test(path);
+      /^sources\.records\.(evidence|works|generations)$/.test(path);
     Object.keys(next).forEach(function (key) {
       if (records) {
         if (before[key] === next[key]) result[key] = before[key];
@@ -192,9 +191,6 @@ function pushProjectData(next) {
   return diffs;
 }
 function bindOwnerProjections() {
-  VM.eval = function () {
-    return projectEvaluation().eval;
-  };
   VM.voice = function () {
     return projectVoice().voice;
   };

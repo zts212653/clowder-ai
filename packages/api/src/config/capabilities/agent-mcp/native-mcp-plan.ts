@@ -39,6 +39,7 @@ export interface ProviderMcpConfigPlan {
   readonly suppressed?: Record<string, { url?: string }>;
   readonly source: 'capabilities.json' | 'fallback';
   readonly pluginMcpServerNames: readonly string[];
+  readonly pluginSourceServerNames?: readonly string[];
   readonly catCafeMcpServerNames: readonly string[];
 }
 
@@ -84,6 +85,7 @@ export async function captureProviderMcpConfig(input: {
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const suppressed: Record<string, { url?: string }> = {};
   const pluginMcpServerNames: string[] = [];
+  const pluginSourceServerNames: string[] = [];
   const catCafeMcpServerNames: string[] = [];
   for (const server of servers) {
     if (!server.enabled) {
@@ -91,6 +93,7 @@ export async function captureProviderMcpConfig(input: {
         suppressed[server.name] = server.transport === 'streamableHttp' && server.url ? { url: server.url } : {};
       continue;
     }
+    if (server.source === 'plugin') pluginSourceServerNames.push(server.name);
     if (server.transport === 'streamableHttp' && server.url) {
       mcpServers[server.name] = { type: 'http', url: server.url, ...(server.headers && { headers: server.headers }) };
       continue;
@@ -163,6 +166,7 @@ export async function captureProviderMcpConfig(input: {
     ...(Object.keys(suppressed).length && { suppressed }),
     source: resolved ? 'capabilities.json' : 'fallback',
     pluginMcpServerNames,
+    pluginSourceServerNames,
     catCafeMcpServerNames,
   });
 }
@@ -198,5 +202,6 @@ export async function materializeProviderMcpConfig(
       callback,
     ),
     source: plan.source,
+    pluginSourceServerNames: plan.pluginSourceServerNames ?? plan.pluginMcpServerNames,
   };
 }

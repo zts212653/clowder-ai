@@ -11,14 +11,6 @@ import {
   workspaceContentReviewSchema,
 } from '@cat-cafe/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { assetReviewFixture } from '@/components/capability-evolution/__tests__/evolution-asset-fixtures';
-import {
-  assetRef,
-  ownerRef,
-  PROGRAM_ID,
-  programFixture,
-} from '@/components/capability-evolution/__tests__/evolution-fixtures';
-import { projectAssetVersions } from '@/components/capability-evolution/evolution-version-view';
 import { initial as artworkReviewFixture } from '@/components/content-review/__tests__/review-command.fixture';
 import { artifactRoundRequestSource } from '@/components/content-review/artifact-modification-source';
 import { CLIENT_OPTIONS, carrierOptionsForClient, initialState } from '@/components/hub-cat-editor.model';
@@ -63,7 +55,10 @@ function declaredMenu(w: any, action: string, scope = '') {
   return w.eval('S.menu.items');
 }
 const { JSDOM } = createRequire(import.meta.url)('jsdom');
-vi.mock('@/utils/api-client', () => ({ apiFetch: vi.fn(), API_URL: 'https://api.test' }));
+vi.mock('@/utils/api-client', () => ({
+  apiFetch: vi.fn(),
+  API_URL: 'https://api.test',
+}));
 type EngineData = Window['clowderChat'];
 type FixtureApi = {
   themeReadScope?: Parameters<EngineData['start']>[0]['themeReadScope'];
@@ -338,9 +333,7 @@ async function boot(
   const fixtureVM: Record<string, string> = {
     team: 'cafeWsTeam',
     signals: 'cafeWsSignals',
-    evolution: 'cafeWsEvo',
     ops: 'cafeWsOps',
-    evaluation: 'eval',
     voice: 'voice',
     desktop: 'desktopSystem',
     sources: 'evidenceCards',
@@ -1036,19 +1029,6 @@ describe('unmodified runtime and project chat bindings', () => {
     }
   });
 
-  it('相关处置 shows only on a signal message with dispositions on record', async () => {
-    const { dom, w } = await boot();
-    try {
-      const paw = () => w.eval("chatOwnerMessageVM({ mid: 'paw-1', actsCtx: { paw: true } }).actsCtx.paw");
-      expect(paw()).toBe(false);
-      w.eval("pushProjectData({ chatOwners: Object.assign({}, chatOwnerData(), { pawCounts: { 'paw-1': 2 } }) })");
-      expect(paw()).toBe(true);
-      expect(w.eval("chatOwnerMessageVM({ mid: 'plain', actsCtx: { paw: false } }).actsCtx.paw")).toBe(false);
-    } finally {
-      dom.window.close();
-    }
-  });
-
   it('a valid @ is anyone in the one @-mentionable list (members, you, plugins), recognised by any of their handles', async () => {
     const { dom, w } = await boot();
     try {
@@ -1184,6 +1164,35 @@ describe('unmodified runtime and project chat bindings', () => {
           'VM.navThreads().sections.flatMap(function(s){return s.rows}).find(function(t){return t.id===S.thread}).draft',
         ),
       ).toBe(true);
+    } finally {
+      await w.__settled();
+      dom.window.close();
+    }
+  });
+
+  it('retains settled message projections and DOM nodes while another message changes', async () => {
+    const { dom, w, data, push, errors } = await boot();
+    try {
+      const before = w.eval('VM.chatStream().items');
+      const node = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
+      expect(w.eval('VM.chatStream().items')[0]).toBe(before[0]);
+      data.connected = false;
+      push();
+      await w.__settled();
+      expect(w.eval('VM.chatStream().items')[0]).toBe(before[0]);
+      expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
+      data.messages[1] = { ...data.messages[1], content: 'New streamed content', isStreaming: true };
+      push();
+      await w.__settled();
+      const after = w.eval('VM.chatStream().items');
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).not.toBe(before[1]);
+      expect(after[1].md).toBe('New streamed content');
+      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md')?.textContent).toContain(
+        'New streamed content',
+      );
+      expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(node);
+      expect(errors).not.toHaveBeenCalled();
     } finally {
       await w.__settled();
       dom.window.close();
@@ -1362,7 +1371,8 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.eval('drawn')).toBe(1);
       expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(user);
-      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"]')).not.toBe(reply);
+      expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"]')).toBe(reply);
+      expect(reply?.querySelector('.md')?.textContent).toContain('Changed reply');
       w.clowderChat.pushProject({ arrival: { rows: [{ id: 'one', value: 2 }] } });
       w.eval("A.set({path:'cs.queueOpen',v:true})");
       // nothing on screen reads this owner or queueOpen: no render pass
@@ -2433,26 +2443,6 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('opens the source-specific disposition and clears only that filter, with the real source owner', async () => {
-    const page = { bundles: [{ bundleKey: 'only-bundle' }] };
-    const { dom, w } = await boot(undefined, undefined, undefined, {}, (port) => {
-      const command = port.action;
-      port.action = (name, args) => (name === 'msgDisposition' ? { messageId: args.mid, page } : command(name, args));
-    });
-    try {
-      w.eval('window.opened=[];ENGINE_PARTS.openTab=function(region,key){window.opened.push([region,key]);}');
-      await w.eval("A.msgDisposition({mid:'user-1'})");
-      expect(w.eval('S.ws.pawSource')).toEqual({ messageId: 'user-1', page });
-      expect(w.eval('S.ws.pawF')).toBe('all');
-      expect(w.eval("S.folds['row:paw']")).toBe('only-bundle');
-      expect(w.opened).toEqual([['panel', 'eval']]);
-      w.eval('A.pawSourceClear()');
-      expect(w.eval('S.ws.pawSource')).toBeNull();
-    } finally {
-      await w.__settled();
-      dom.window.close();
-    }
-  });
   it('the message toolbar quote names the message it quotes', async () => {
     const { dom, w, action } = await boot();
     try {
@@ -2476,49 +2466,6 @@ describe('unmodified runtime and project chat bindings', () => {
       expect(w.eval('CS.m.lib')).toBe('pending');
     } finally {
       await w.__settled();
-      dom.window.close();
-    }
-  });
-  it('switches real evolution details from held programs through direct navigation without another owner pull', async () => {
-    const a = programFixture(),
-      b = programFixture();
-    a.program.displayName = 'Held program A';
-    b.program.programId = 'held-program-b';
-    b.program.displayName = 'Held program B';
-    const state = { evoId: null as string | null, evoReading: {}, sigView: 'list' };
-    const raw = {
-      ...ownerData().evolution,
-      query: { programs: [a, b], loading: false, error: null, rejected: null },
-      exact: { id: a.program.programId, projection: a, loading: false, error: null },
-      assets: { programId: a.program.programId, loading: false, error: null },
-    };
-    const { dom, w, action } = await boot(undefined, undefined, undefined, { workbenchState: state }, (commands) => {
-      Object.assign(commands, {
-        data: { ...fixtureInput(fixtureData()), project: { ...ownerData(), evolution: raw } },
-      });
-    });
-    try {
-      w.eval("ENGINE_PARTS.openTab('panel', 'evolution')");
-      await w.__settled();
-      action.mockClear();
-      for (const program of [a, b]) {
-        w.eval(
-          "navOpen({ f: navTop(navTabKey('panel', 'evolution')).f, a: { sub: " +
-            JSON.stringify(program.program.programId) +
-            " }, into: navTabKey('panel', 'evolution'), push: true, title: 'Evolution' })",
-        );
-        await w.__settled();
-        const view = w.document.querySelector('[data-view="cafe.ws.evolution"]');
-        expect(view?.textContent).toContain(program.program.displayName);
-        expect(view?.textContent).not.toContain(program === a ? b.program.displayName : a.program.displayName);
-        expect(
-          w.eval(
-            "navWith(navTabKey('panel', 'evolution'), navTop(navTabKey('panel', 'evolution')), function () { return VM.cafeWsEvo().load; })",
-          ),
-        ).toBe('');
-      }
-      expect(action.mock.calls.some(([name]) => name === 'evolutionOpen')).toBe(false);
-    } finally {
       dom.window.close();
     }
   });
@@ -6120,133 +6067,6 @@ describe('unmodified runtime and project chat bindings', () => {
       dom.window.close();
     }
   });
-  it('offers rollback only for one source-current version with one parent while leaving history available', async () => {
-    const owner = programFixture();
-    owner.program.currentAssetVersionRefs = [assetRef('v2')];
-    const review = assetReviewFixture('v3', 'v3');
-    review.versions[2].parentEdges = [{ parentVersionRef: assetRef('v2'), edgeRef: ownerRef('v3-parent') }];
-    const reading = { view: 'judge', stage: null, decision: '', notice: '' };
-    const { dom, w, action, port } = await boot(undefined, undefined, undefined, () => ({
-      workbenchState: { evoId: PROGRAM_ID, evoReading: { [PROGRAM_ID]: reading } },
-      evolutionOwner: owner,
-      evolutionCanDecide: false,
-      evolutionProgress: { state: '', error: null },
-      evolutionAssets: {
-        catalog: review,
-        selected: review.selected,
-        selectedTitle: review.versions[2].title,
-        diff: review.selected!.diff,
-        versions: projectAssetVersions(owner, review).map((v) => ({
-          ...v,
-          title: review.versions.find((entry) => entry.versionRef.version === v.ref.version)?.title,
-        })),
-      },
-      cafeWsEvo: { load: '', sections: { list: false }, active: [], done: [] },
-    }));
-    try {
-      w.eval("ENGINE_PARTS.openTab('panel', 'evolution')");
-      await w.eval(`A.wsSub({ k:'evolution',v:${JSON.stringify(PROGRAM_ID)}})`);
-      await w.__settled();
-      const read = () =>
-        w.eval(
-          "navWith(navTabKey('panel','evolution'), navTop(navTabKey('panel','evolution')), function () { return VM.cafeWsEvo().detail; })",
-        );
-      expect(read().use.currentTitles).toEqual([{ title: '补充边界示例', hasTitle: true }]);
-      expect(JSON.parse(read().use.rollback.versionRef)).toEqual(assetRef('v2'));
-      review.versions[2].parentEdges.push({ parentVersionRef: assetRef('v1'), edgeRef: ownerRef('v3-other-parent') });
-      w.clowderChat.update(port);
-      await w.__settled();
-      expect(read().use.rollback).toBeNull();
-      review.versions[2].parentEdges.pop();
-      const otherRef = assetRef('v1', 'another-asset');
-      review.currentVersionRefs.push(otherRef);
-      review.versions.push({
-        versionRef: otherRef,
-        title: 'Other current asset',
-        parentEdges: [{ parentVersionRef: assetRef('v0', 'another-asset'), edgeRef: ownerRef('other-parent') }],
-      });
-      w.clowderChat.update(port);
-      await w.__settled();
-      expect(read().use.rollback).toBeNull();
-      reading.view = 'hist';
-      w.clowderChat.update(port);
-      await w.__settled();
-      expect(read().hist.versions).toHaveLength(4);
-      await w.eval(`A.evoVersion(${JSON.stringify(read().hist.versions[2])})`);
-      expect(action).toHaveBeenCalledWith(
-        'evolutionOpen',
-        { id: PROGRAM_ID, versionRef: JSON.stringify(assetRef('v3')) },
-        undefined,
-      );
-      expect(w.eval('TOAST_LOG')).toEqual([]);
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('renders owner adoption, actual use receipts and version history through the existing evolution declarations', async () => {
-    const owner = programFixture();
-    owner.program.currentAssetVersionRefs = [assetRef('v2')];
-    const review = assetReviewFixture('v2');
-    review.selected!.uses[0].ownerHref = '/thread/consumer-thread?messageId=consumer-mid';
-    const reading = { view: 'judge', stage: null, decision: '', notice: '' };
-    const { dom, w, action } = await boot(undefined, undefined, undefined, {
-      workbenchState: { evoId: PROGRAM_ID, evoReading: { [PROGRAM_ID]: reading } },
-      evolutionOwner: owner,
-      evolutionCanDecide: false,
-      evolutionProgress: { state: '', error: null },
-      evolutionAssets: {
-        catalog: review,
-        selected: review.selected,
-        selectedTitle: '补充边界示例',
-        diff: review.selected!.diff,
-        versions: projectAssetVersions(owner, review).map((v) => ({
-          ...v,
-          title: review.versions.find((entry) => entry.versionRef.version === v.ref.version)?.title,
-        })),
-      },
-      cafeWsEvo: { load: '', sections: { list: false }, active: [], done: [] },
-    });
-    try {
-      w.eval("ENGINE_PARTS.openTab('panel', 'evolution')");
-      await w.eval(`A.wsSub({ k:'evolution',v:${JSON.stringify(PROGRAM_ID)}})`);
-      await w.__settled();
-      const detailRead =
-        "navWith(navTabKey('panel','evolution'), navTop(navTabKey('panel','evolution')), function () { return VM.cafeWsEvo().detail; })";
-      const detail = w.eval(detailRead);
-      expect(detail.use.currentTitles).toEqual([{ title: '补充边界示例', hasTitle: true }]);
-      expect(detail.use.receipts[0]).toMatchObject({
-        linkKind: 'message',
-        threadId: 'consumer-thread',
-        messageId: 'consumer-mid',
-      });
-      w.document.querySelector('[data-view="cafe.ws.evolution"] [data-k="evo-use"]').click();
-      await w.__settled();
-      expect(w.document.querySelector('[data-view="cafe.ws.evolution"]')?.textContent).toContain('补充边界示例');
-      expect(JSON.parse(detail.use.rollback.versionRef).version).toBe('v1');
-      await w.eval(`A.evoVersion(${JSON.stringify(detail.use.rollback)})`);
-      expect(action).toHaveBeenCalledWith(
-        'evolutionOpen',
-        { id: PROGRAM_ID, versionRef: JSON.stringify(assetRef('v1')) },
-        undefined,
-      );
-      reading.view = 'hist';
-      w.clowderChat.update();
-      await w.__settled();
-      const history = w.eval(detailRead).hist;
-      expect(w.eval(detailRead).view).toBe('hist');
-      expect(history.versions).toHaveLength(3);
-      expect(w.document.querySelector('[data-view="cafe.ws.evolution"]')?.textContent).toContain('v2 的人话变化说明');
-      await w.eval("A.msgJump({ t:'source-thread',mid:'source-mid'})");
-      expect(action).toHaveBeenCalledWith(
-        'jump',
-        { t: 'source-thread', thread: 'source-thread', mid: 'source-mid' },
-        undefined,
-      );
-      expect(w.eval('TOAST_LOG')).toEqual([]);
-    } finally {
-      dom.window.close();
-    }
-  });
   it('opens the verified recall source and its original reply through the r135 inline actions', async () => {
     const events = recallSourceRecords(
       [
@@ -6602,7 +6422,6 @@ describe('unmodified runtime and project chat bindings', () => {
     'home',
     'ops',
     'replay',
-    'evolution',
   ])('keeps the shell and other owner data when the %s binding is absent, without a global toast', async (panel) => {
     const failure = new Error('projection failure');
     const { dom, w } = await boot(
@@ -6636,7 +6455,7 @@ describe('unmodified runtime and project chat bindings', () => {
       await w.__settled();
       expect(w.eval('TOAST_LOG.length')).toBe(0);
       // The panel that read the failed owner says so in place with its own error (home's launcher reads no owner data).
-      const own = { ops: 'wsOps', replay: 'wsReplay', evolution: 'wsEvolution' }[panel];
+      const own = { ops: 'wsOps', replay: 'wsReplay' }[panel];
       if (own)
         expect(w.document.querySelector('.panel-body')?.textContent).toContain(w.eval(`tc('${own}.load.error')`));
       expect(w.document.querySelector('textarea')).not.toBeNull();
@@ -6696,67 +6515,6 @@ describe('unmodified runtime and project chat bindings', () => {
       await vi.waitFor(() =>
         expect(action).toHaveBeenCalledWith('workOpen', expect.objectContaining({ id: 'global-work' }), undefined),
       );
-    } finally {
-      dom.window.close();
-    }
-  });
-  it('binds r115 runtime identity and real evolution detail through the copied declarations', async () => {
-    const owner = programFixture('deciding');
-    const state = {
-      evoId: PROGRAM_ID,
-      evoReading: { [PROGRAM_ID]: { view: 'judge', stage: null, decision: '', notice: '' } },
-    };
-    const project = {
-      workbenchState: state,
-      evolutionOwner: owner,
-      evolutionCanDecide: false,
-      evolutionProgress: { state: '', error: '' },
-      cafeWsEvo: { load: '', sections: { list: false }, active: [], done: [] },
-      cafeWsOps: {
-        load: '',
-        cur: 'rt',
-        sections: [],
-        facts: { rtEvents: 1 },
-        rt: {
-          d: {
-            id: 'runtime-opened-owner',
-            member: { name: 'Owner member' },
-            model: 'Owner model',
-            bind: 'Owner thread',
-            view: 'chat',
-            tabs: [],
-            rows: [{ title: 'Owner event' }],
-            page: '1',
-            first: true,
-            last: true,
-          },
-        },
-      },
-    };
-    const { dom, w, action } = await boot(undefined, undefined, undefined, project);
-    try {
-      const host = w.document.createElement('div');
-      w.document.body.append(host);
-      host.innerHTML = runInContext("pdlView('cafe.ws.ops')", dom.getInternalVMContext());
-      expect(host.textContent).toContain('runtime-opened-owner');
-      expect(host.textContent).toContain('Owner member');
-      expect(host.textContent).toContain('Owner model');
-      expect(host.textContent).toContain('Owner thread');
-      expect(host.textContent).not.toContain('rt_9a01');
-      w.eval("A.pick({ path: 'ws.gov', id: 'docs' })");
-      await vi.waitFor(() => expect(action).toHaveBeenCalledWith('opsGovSelection', {}, undefined));
-      w.eval(
-        `ENGINE_PARTS.openTab('panel','evolution'); navOpen({ f: navTop(navTabKey('panel','evolution')).f, a: { sub: ${JSON.stringify(PROGRAM_ID)} }, into: navTabKey('panel','evolution'), push: true }); render(true)`,
-      );
-      await w.__settled();
-      const view = w.document.querySelector('[data-view="cafe.ws.evolution"]');
-      expect(view?.textContent).toContain(owner.program.displayName);
-      expect(view?.textContent).not.toContain('t:');
-      state.evoReading[PROGRAM_ID].view = 'hist';
-      w.eval('render(true)');
-      await w.__settled();
-      expect(w.eval('VM.cafeWsEvo().detail.hist.rounds[0]')).toMatchObject({ cycle: 1 });
-      expect(w.document.querySelector('[data-view="cafe.ws.evolution"]')?.textContent).toContain('第 1 轮');
     } finally {
       dom.window.close();
     }
@@ -9030,26 +8788,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
   };
   const project = {
     workbenchState: { tkF: 'all', wt: 'wt', tjMode: 'timeline', scheduleDate: date },
-    eval: {
-      view: 'events',
-      counts: { act: 1, settled: 0, stale: 0 },
-      ledger: null,
-      paw: { items: [], counts: {} },
-      act: [
-        {
-          key: 'verdict',
-          title: 'Owner eval event',
-          files: {
-            verdict: '/project/evals/owner/verdict.md',
-            snapshot: '/project/evals/owner/snapshot.json',
-            attribution: '/project/evals/owner/attribution.json',
-          },
-          actions: {},
-        },
-      ],
-      actCount: 1,
-      settled: [],
-    },
     voiceState: { sourceId: 'mic:2', termEdit: null },
     cafeWsVoice: {
       load: '',
@@ -9100,7 +8838,7 @@ it('renders bound workbench tools and voice settings through the same copied dec
     },
     memoryState: { view: 'all', cat: 'person', q: '', limits: { person: 20 } },
   };
-  const { dom, w, action, port } = await boot(
+  const { dom, w, action } = await boot(
     undefined,
     (data) => {
       data.executions = [
@@ -9184,7 +8922,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
       ['mem', 'cafe.memory', 'Owner person'],
       ['home', 'works.recent', 'Owner recent work'],
       ['board', 'ws.board', 'Owner backlog feature'],
-      ['eval', 'ws.eval', 'Owner eval event'],
       ['schedule', 'ws.schedule', 'Owner dated work'],
     ]) {
       w.eval('ENGINE_PARTS.openTab("panel",' + JSON.stringify(panel) + ');render(true)');
@@ -9192,19 +8929,6 @@ it('renders bound workbench tools and voice settings through the same copied dec
       const node = w.document.querySelector('[data-view="' + view + '"]');
       expect(node?.textContent, view).toContain(text);
     }
-    workbench.workspace.worktrees.push({ id: 'eval-wt', root: '/eval-owner' });
-    port.data = { ...port.data, project: { ...(port.data.project as Record<string, unknown>), workbench } };
-    w.clowderChat.update(port);
-    project.eval.act[0].files.verdict = '/eval-owner/custom/verdict.md';
-    w.clowderChat.update(port);
-    w.eval('rtOpen("panel","eval");S.folds["row:eval-act"]="verdict";render(true)');
-    await w.__settled();
-    const evidence = w.document.querySelector('[data-view="ws.eval"] [data-act="wsFile"]');
-    expect(evidence).not.toBeNull();
-    evidence.click();
-    await vi.waitFor(() =>
-      expect(action).toHaveBeenCalledWith('fileOpen', { w: 'eval-wt', p: 'custom/verdict.md' }, undefined),
-    );
     w.eval('rtOpen("panel","voice");render(true)');
     await w.__settled();
     w.document.querySelector('[data-view="cafe.ws.voice"] [data-act="wsRec"]').click();
@@ -10157,6 +9881,8 @@ describe('W2 handler coverage', () => {
       w.eval('A.download(window.__downloadArgs)');
       expect(download).toHaveBeenCalledWith('second.wav', { url: source });
       w.eval("A.close({path:'s.menu'})");
+      await vi.waitFor(() => expect(w.eval("PACK_LIST.some((pack) => pack.id === 'test-overlay')")).toBe(true));
+      await w.__settled();
       const render = vi.fn(w.eval('render'));
       w.__menuRender = render;
       w.eval('render=__menuRender');
@@ -10322,23 +10048,6 @@ describe('W2 handler coverage', () => {
     }
   });
 
-  it('registers evaluation actions with the same DOM-backed domain and explicit duty arguments', async () => {
-    const { dom, w, action } = await boot();
-    try {
-      const input = w.document.createElement('input');
-      input.id = 'op-dom-owner-domain';
-      input.value = 'Owner @codex';
-      w.document.body.append(input);
-      await w.eval("A.opDomCat({k:'owner-domain'})");
-      await w.eval("A.opDutySave({field:'backup',v:'Owner @codex'})");
-      expect(action).toHaveBeenCalledWith('opDomCat', { k: 'owner-domain', v: 'Owner @codex' }, undefined);
-      expect(action).toHaveBeenCalledWith('opDutySave', { field: 'backup', v: 'Owner @codex' }, undefined);
-      expect(w.eval('A.wsFlag')).toBeUndefined();
-    } finally {
-      dom.window.close();
-    }
-  });
-
   it('routes workspace quotation, text annotation/save and review comparison through their existing owners', async () => {
     const { dom, w, action } = await boot();
     try {
@@ -10445,19 +10154,198 @@ describe('W2 handler coverage', () => {
   });
 });
 
-it('renders message Markdown with the library once per unchanged message and invalidates only its changed Markdown', async () => {
-  const { dom, w } = await boot();
+it('renders unchanged Markdown once in the owned body, parses only the changed tail and never during projection', async () => {
+  const { dom, w, data, push } = await boot();
   try {
     w.eval(
-      'chatMarkdown.clear();window.mdCalls=0;window.realMsgMd=msgMd;msgMd=function(data){window.mdCalls++;return window.realMsgMd(data);}',
+      'window.mdCalls=[];window.realMdLite=mdLite;mdLite=function(source){window.mdCalls.push(source);return window.realMdLite.apply(this,arguments);};ENGINE_PARTS.md=mdLite;',
     );
-    expect(w.eval("chatMessageVM({mid:'raw-message',md:'**Raw body**'}).html")).toContain('<b>Raw body</b>');
-    for (let i = 0; i < 20; i++) w.eval("chatMessageVM({mid:'raw-message',md:'**Raw body**'})");
-    expect(w.mdCalls).toBe(1);
-    expect(w.eval("chatMessageVM({mid:'raw-message',md:'**Changed body**'}).html")).toContain('<b>Changed body</b>');
-    expect(w.mdCalls).toBe(2);
+    const unchanged = w.document.querySelector('[data-stream] > [data-mid="user-1"]');
+    data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail', isStreaming: true };
+    push();
+    await w.__settled();
+    const body = w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const paragraph = body?.querySelector('p');
+    expect(paragraph?.querySelector('b')?.textContent).toBe('Stable paragraph');
+    expect(w.mdCalls.length).toBeGreaterThan(0);
+    w.mdCalls.length = 0;
+    for (let i = 0; i < 20; i++) w.eval('chatMessageVM(chatRead("chatStreamParts").item(1))');
+    push();
+    await w.__settled();
+    expect(w.mdCalls).toHaveLength(0);
+    data.messages[1] = { ...data.messages[1], content: '**Stable paragraph**.\n\nTail appended' };
+    push();
+    await w.__settled();
+    expect(w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md')).toBe(body);
+    expect(body?.querySelector('p')).toBe(paragraph);
+    expect(body?.textContent).toContain('Tail appended');
+    expect(w.mdCalls.length).toBeGreaterThan(0);
+    expect(w.mdCalls.every((source: string) => !source.includes('Stable paragraph'))).toBe(true);
+    expect(w.document.querySelector('[data-stream] > [data-mid="user-1"]')).toBe(unchanged);
   } finally {
     await w.__settled();
+    dom.window.close();
+  }
+});
+
+it('keeps display-math delimiters literal inside a streamed code fence', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    const open = '```text\nintro\n$$\nx + y\n$$\n';
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    data.messages[1] = { ...data.messages[1], content: open, isStreaming: true };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('pre code')?.textContent).toContain('intro');
+
+    data.messages[1] = { ...data.messages[1], content: open + 'tail\n```\n\n$$\nz\n$$\n' };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector(':scope > pre code')?.textContent).toBe('intro\n$$\nx + y\n$$\ntail');
+    expect(
+      Array.from(body()?.querySelectorAll('[data-rich="math"]') ?? [], (node) => node.getAttribute('data-src')),
+    ).toEqual(['z']);
+  } finally {
+    await w.__settled();
+    dom.window.close();
+  }
+});
+
+it.each([
+  '[Unfinished thread ID](/thread/example%E2%82?message=mid)',
+  '| --- |',
+])('keeps streaming Markdown after an incomplete fragment %s', async (fragment) => {
+  const { dom, w, data, push, errors } = await boot();
+  try {
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .md');
+    const initial = '**Stable paragraph**.\n\n';
+    data.messages[1] = { ...data.messages[1], content: initial, isStreaming: true };
+    push();
+    await w.__settled();
+    const stable = body()?.querySelector('p');
+
+    const malformed = initial + fragment + '\n\n';
+    data.messages[1] = { ...data.messages[1], content: malformed };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain(fragment);
+
+    data.messages[1] = {
+      ...data.messages[1],
+      content:
+        malformed + '**Continued**\n\n[Jump](/thread/valid%2Dthread?message=mid)\n\n| Header |\n| --- |\n| Cell |',
+    };
+    push();
+    await w.__settled();
+    expect(body()?.querySelector('p')).toBe(stable);
+    expect(body()?.textContent).toContain(fragment);
+    expect(body()?.querySelectorAll('b')[1]?.textContent).toBe('Continued');
+    expect(body()?.querySelector('[data-act="msgJump"]')?.textContent).toBe('Jump');
+    expect(body()?.querySelector('thead th')?.textContent).toBe('Header');
+    expect(body()?.querySelector('tbody td')?.textContent).toBe('Cell');
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+}, 15_000);
+
+it('uses an imported theme Markdown renderer through streamed message updates', async () => {
+  const { dom, w, data, push, errors } = await boot(undefined, undefined, undefined, {}, (fixture) => {
+    const get = fixture.get;
+    fixture.get = async (path, params) => {
+      if (path === '/api/config/console-themes') return { themes: { active: 'pkg:test-overlay', customs: [] } };
+      if (path === '/api/console-themes/packages/test-overlay')
+        return {
+          ...((await builtinThemes.read('test-overlay')) as object),
+          components: {
+            importedMarkdown: {
+              css: [],
+              js: [
+                "ENGINE_PARTS.md = function (source) { return '<p data-imported-markdown>' + h(source) + '</p>'; };",
+              ],
+            },
+          },
+        };
+      return get(path, params);
+    };
+  });
+  try {
+    expect(w.eval('PDL_THEME.id')).toBe('test-overlay');
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] [data-imported-markdown]');
+    const source = '# Theme-owned heading';
+    data.messages[1] = { ...data.messages[1], content: source, isStreaming: true };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toBe(source);
+
+    const next = source + '\n\n~~Tail~~';
+    data.messages[1] = { ...data.messages[1], content: next };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toBe(next);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    dom.window.close();
+  }
+}, 15_000);
+
+it('renders a legacy theme content block bound only to the message html field, including copied rows', async () => {
+  const { dom, w, data, push } = await boot();
+  try {
+    // JSON projection snapshots must stay lazy and never evaluate @html when the theme does not read it.
+    let mdCalls = 0;
+    w.eval(
+      `(() => {
+        const orig = ENGINE_PARTS.md;
+        window.__wrapMd = () => {
+          ENGINE_PARTS.md = (src) => { window.__mdCalls = (window.__mdCalls || 0) + 1; return orig(src); };
+        };
+        window.__restoreMd = () => { ENGINE_PARTS.md = orig; };
+      })()`,
+    );
+    w.eval('window.__mdCalls = 0; window.__wrapMd();');
+    const rawRow = w.eval('VM.chatStream().items.find((x) => x.mid === "reply-1")');
+    expect(w.eval('JSON.stringify(VM.chatStream().items.find((x) => x.mid === "reply-1"))')).not.toContain('"html"');
+    mdCalls = w.eval('window.__mdCalls');
+    expect(mdCalls).toBe(0);
+    expect(rawRow).toBeTruthy();
+    w.eval('window.__restoreMd();');
+
+    w.eval("pdlTyped('chat.node', 'cat').body = [{type: 'content', html: '@html'}]; renderForget();");
+    data.messages[1] = { ...data.messages[1], content: '**Legacy theme body**', isStreaming: true };
+    push();
+    await w.__settled();
+    const body = () => w.document.querySelector('[data-stream] > [data-mid="reply-1"] .msg-body');
+    expect(body()?.querySelector('b')?.textContent).toBe('Legacy theme body');
+
+    data.messages[1] = { ...data.messages[1], content: '**Legacy theme body** with a new tail' };
+    push();
+    await w.__settled();
+    expect(body()?.textContent).toContain('with a new tail');
+
+    // Legacy themes that clone message rows via Object.assign or object spread must keep @html across streaming chunks.
+    for (const cloneExpr of ['Object.assign({}, item, { legacyCopied: true })', '{ ...item, legacyCopied: true }']) {
+      w.eval(
+        `(() => {
+          const base = window.__baseChatStream || (window.__baseChatStream = VM.chatStream);
+          VM.chatStream = () => {
+            const s = base();
+            return { ...s, items: s.items.map((item) => (${cloneExpr})) };
+          };
+          renderForget();
+        })()`,
+      );
+      data.messages[1] = { ...data.messages[1], content: '**Copied legacy body**', isStreaming: true };
+      push();
+      await w.__settled();
+      expect(body()?.querySelector('b')?.textContent).toBe('Copied legacy body');
+
+      data.messages[1] = { ...data.messages[1], content: '**Copied legacy body** streamed tail' };
+      push();
+      await w.__settled();
+      expect(body()?.textContent).toContain('streamed tail');
+    }
+  } finally {
     dom.window.close();
   }
 });
@@ -11855,6 +11743,8 @@ it.each([
     const { get, post } = port;
     port.get = async (path, params) => {
       if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+      if (path === '/api/console-themes/packages/v2')
+        throw Object.assign(new Error('Theme package not found'), { status: 404 });
       if (path === '/api/accounts') return { providers: profiles.slice() };
       if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
       return get(path, params);
@@ -11887,18 +11777,15 @@ it.each([
       target?.click();
     };
     const openMenu = () => {
-      if (theme === 'pkg:v2') {
-        const menu = browserDocument.querySelector<HTMLDetailsElement>('.account-add');
-        expect(menu).not.toBeNull();
-        if (menu && !menu.open) click('.account-add summary');
-      } else {
-        const label = w.eval("tc('accounts.add')");
-        click('button[aria-label="' + label + '"]');
-      }
+      const label = w.eval("tc('accounts.add')");
+      click('button[aria-label="' + label + '"]');
     };
     w.eval('go("accounts")');
     await w.__settled();
-    await vi.waitFor(() => expect(w.eval('PACK_LOADED')).toBeNull());
+    await vi.waitFor(() => {
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+    });
     for (const agent of ['agy', 'kimi']) {
       openMenu();
       click('[data-act="' + agent + 'Open"]');
@@ -11942,8 +11829,12 @@ it.each([
   };
   const { dom, w, errors } = await boot(undefined, undefined, undefined, {}, (port) => {
     const get = port.get;
-    port.get = (url, params) =>
-      url === '/api/config/console-themes' ? Promise.resolve({ themes: themes ? saved : null }) : get(url, params);
+    port.get = (url, params) => {
+      if (url === '/api/config/console-themes') return Promise.resolve({ themes: themes ? saved : null });
+      if (url === '/api/console-themes/packages/v2')
+        return Promise.reject(Object.assign(new Error('Theme package not found'), { status: 404 }));
+      return get(url, params);
+    };
   });
   try {
     expect(w.eval('PDL_THEME.name')).toBe('系统主题1');

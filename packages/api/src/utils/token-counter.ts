@@ -8,8 +8,8 @@
  * Prompt-assembly and memory-recall budgets count with this. Some other places
  * estimate from character length on purpose, and their numbers are not
  * interchangeable with this count: hook trace events (length / 4), the debug
- * prompt capture (length / 3.5), memory summary scheduling (length / 4; its
- * thresholds are in that unit) and harness-eval report sizes.
+ * prompt capture (length / 3.5), and memory summary scheduling (length / 4, with
+ * thresholds in that unit).
  */
 
 import { countOrdinaryTokens } from './ordinary-token-counter.js';

@@ -9,10 +9,7 @@
 import type { TipEventBatchAck } from '@cat-cafe/shared';
 import { TIP_MAX_AGE_MS, TipEventBatchSchema } from '@cat-cafe/shared';
 import type { FastifyPluginAsync } from 'fastify';
-import type {
-  CapabilityTipsUsageRow,
-  CapabilityTipsUsageSelector,
-} from '../infrastructure/harness-eval/capability-tips/capability-tips-usage-adapter.js';
+import type { CapabilityTipsUsageRow, CapabilityTipsUsageSelector } from './capability-tips-usage-adapter.js';
 import { summarizeTipDemos } from './tip-demo-summary.js';
 import type { ITipEventSink } from './tip-telemetry-sink.js';
 

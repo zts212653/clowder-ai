@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
-import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
-import { probeImmutableVideoFile } from '../content-owner/published-media-probe.js';
+import { probeImmutableVideoFile } from '../../content-owner/published-media-probe.js';
 import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
   type ProjectContentOwnerService,
-} from '../content-owner/service.js';
-import type { VideoProjectMediaScopeV1 } from '../content-owner/types.js';
+} from '../../content-owner/service.js';
+import type { VideoProjectMediaScopeV1 } from '../../content-owner/types.js';
+import type { WorkspaceContentSourceService } from '../../workspace/workspace-content-source.js';
 import { sameProjectValue } from './document-mutations.js';
 import {
   type AuthorizeScreeningCatSource,

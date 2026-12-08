@@ -1,5 +1,5 @@
 import type { AssetUpdateDecision } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkPrincipal } from '../works/types.js';
 import type { CanonAssetAccess } from './access.js';
 import { requireCanonAsset } from './mutations.js';

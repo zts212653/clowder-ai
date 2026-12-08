@@ -4,12 +4,12 @@ import { MessageStore } from '../../dist/domains/cats/services/stores/ports/Mess
 import { TaskStore } from '../../src/domains/cats/services/stores/ports/TaskStore.js';
 import { ThreadStore } from '../../src/domains/cats/services/stores/ports/ThreadStore.js';
 import type { EvolutionMediaReadPort } from '../../src/domains/collaborative-content/workspace-review/evolution-review-source.js';
+import { ProjectContentOwnerService } from '../../src/domains/content-owner/service.js';
 import { createArtifactReviewIntegration } from '../../src/domains/growing/artifact-review-composition.js';
 import { EntrustedWorkLifecycleService } from '../../src/domains/growing/EntrustedWorkLifecycleService.js';
 import { EntrustedWorkOwnerReadService } from '../../src/domains/growing/EntrustedWorkOwnerReadService.js';
 import { F232PreparedArtifactReader } from '../../src/domains/growing/F232PreparedArtifactReader.js';
 import { NeedsMeProducerCatalog } from '../../src/domains/growing/NeedsMeProducerCatalog.js';
-import { ProjectContentOwnerService } from '../../src/domains/video-studio/content-owner/service.js';
 import type { WorkspaceContentSourceService } from '../../src/domains/workspace/workspace-content-source.js';
 import './setup-cat-registry.js';
 import type { InvocationRegistry } from '../../src/domains/cats/services/agents/invocation/InvocationRegistry.js';

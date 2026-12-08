@@ -4,8 +4,8 @@ import type {
   WorkspaceContentAnnotation,
   WorkspaceContentReview,
 } from '@cat-cafe/shared';
-import type { CollectiveContentSnapshot } from '../../video-studio/content-owner/collective-snapshot.js';
-import { digestBytes } from '../../video-studio/content-owner/store.js';
+import type { CollectiveContentSnapshot } from '../../content-owner/collective-snapshot.js';
+import { digestBytes } from '../../content-owner/store.js';
 import { workspaceTextAnchorAt } from '../../workspace/workspace-content-text-resolver.js';
 import type { CollectiveModificationSnapshot } from '../modification/collective-custody-snapshot.js';
 import { applyContentTextEdits } from '../modification/text/patch.js';

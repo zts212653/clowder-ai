@@ -9,7 +9,7 @@ import Database from 'better-sqlite3';
 import { ArtifactReviewStore } from '../../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { WorkReviewResponseService } from '../../src/domains/collaborative-content/works/review-response.js';
 import { LivingWorkService } from '../../src/domains/collaborative-content/works/service.js';
-import { ProjectContentOwnerService } from '../../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../../src/domains/content-owner/service.js';
 
 export const now = '2026-10-20T20:30:00.000Z';
 export const cat = {

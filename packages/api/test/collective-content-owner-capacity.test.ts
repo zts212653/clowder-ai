@@ -3,10 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
-import { createReceiptId } from '../src/domains/video-studio/content-owner/operation-identity.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
-import { ProjectContentOwnerStore } from '../src/domains/video-studio/content-owner/store.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
+import { createReceiptId } from '../src/domains/content-owner/operation-identity.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
+import { ProjectContentOwnerStore } from '../src/domains/content-owner/store.js';
 
 test('the last catalogue slot commits and replays, while version 10001 leaves no owner effect', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'f290-owner-capacity-'));

@@ -18,7 +18,7 @@ import { describe, it } from 'node:test';
  */
 
 const loadMod = () => import('../../dist/domains/memory/magic-word-confidence.js');
-const loadF192 = () => import('../../dist/infrastructure/harness-eval/task-outcome/magic-word-detector.js');
+const loadF192 = () => import('../../dist/domains/memory/event/magic-word-detector.js');
 
 describe('F227 PR-2: magic word confidence grading', () => {
   it('reuses the F192 word table instead of redefining it (AC-A5)', async () => {

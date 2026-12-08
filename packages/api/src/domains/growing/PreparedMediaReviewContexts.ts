@@ -1,10 +1,7 @@
 import type { PreparedMediaReviewContext, TaskItem } from '@cat-cafe/shared';
 import type { ITaskStore } from '../cats/services/stores/ports/TaskStore.js';
-import { MediaOwnerError } from '../video-studio/content-owner/media-errors.js';
-import type {
-  MediaReviewPrincipal,
-  PublishedMediaAccess,
-} from '../video-studio/content-owner/published-media-access.js';
+import { MediaOwnerError } from '../content-owner/media-errors.js';
+import type { MediaReviewPrincipal, PublishedMediaAccess } from '../content-owner/published-media-access.js';
 import type { PreparedArtifactReader, PreparedArtifactReadInput } from './EntrustedWorkOwnerReadService.js';
 
 type ReviewContextArtifactReader = PreparedArtifactReader & {

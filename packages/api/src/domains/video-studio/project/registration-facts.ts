@@ -1,5 +1,5 @@
 import type { VideoProjectDocumentV1, VideoProjectScreening } from '@cat-cafe/shared';
-import type { ProjectContentOwnerService } from '../content-owner/service.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
 import { sameProjectValue } from './document-mutations.js';
 import type { AppendVideoProjectScreening } from './screening-types.js';
 import type { VideoProjectReadPort } from './types.js';

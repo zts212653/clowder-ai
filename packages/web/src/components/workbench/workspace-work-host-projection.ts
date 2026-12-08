@@ -8,7 +8,6 @@ import {
 import { resolvePublicationTarget } from './publication-surface';
 import {
   createEntrustedReturnFromRef,
-  resolveEvolutionProgramId,
   resolveFileTarget,
   resolveWorkspaceDestinationTarget,
 } from './real-surface-adapters';
@@ -32,8 +31,7 @@ interface WorkspaceWorkHostInput {
 function supportsChatWorkspace(surface: WorkspaceSurfaceDescriptor | null, threadId: string | null): boolean {
   if (!surface) return false;
   const destination = resolveWorkspaceDestinationTarget(surface);
-  if (destination?.destinationRef === 'mode:product-schedule') return destination.threadId === threadId;
-  return resolveEvolutionProgramId(surface) !== null;
+  return destination?.destinationRef === 'mode:product-schedule' && destination.threadId === threadId;
 }
 
 /** Read the existing session for both shells; ownership and invalidation stay in the original controller. */

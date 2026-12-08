@@ -12,6 +12,7 @@ import { resolveAgyQuotaExecutionOwner } from '../dist/config/agy-quota-identity
 import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
 import { buildAgyUsageProcessEnv } from '../dist/config/native-accounts/agy-quota-terminal.js';
 import { accountsRoutes } from '../dist/routes/accounts.js';
+import { invalidateCliCommand } from '../dist/utils/cli-resolve.js';
 
 function encodeGoKeyringOAuth({ acc, ref, expiryIso, email }) {
   const payload = {
@@ -136,8 +137,8 @@ function fixtureQuotaAccess(sample) {
       assert.deepEqual(requestedRef, ref);
       return { ref, catalog, lifecycleRevision: 1 };
     },
-    async quota(_ref, { account }) {
-      const { observedAt, items } = await sample(account);
+    async quota(_ref, { account, signal }) {
+      const { observedAt, items } = await sample(account, signal);
       return {
         observation: {
           source: 'native-command',
@@ -156,6 +157,71 @@ function fixtureQuotaAccess(sample) {
 }
 
 describe('Account-scoped AGY quota route (/api/accounts/:profileId/agy/quota)', () => {
+  it(
+    'reads the managed login from the AGY data directory when refreshing quota',
+    { skip: process.platform === 'win32' },
+    async (t) => {
+      const sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'agy-quota-cli-')));
+      const configRoot = join(sandbox, 'config');
+      const bin = join(sandbox, 'bin');
+      mkdirSync(configRoot);
+      mkdirSync(bin);
+      const oldPath = process.env.PATH;
+      const oldRoot = process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+      process.env.PATH = `${bin}:${oldPath}`;
+      invalidateCliCommand('agy');
+      process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = configRoot;
+      t.after(() => {
+        process.env.PATH = oldPath;
+        invalidateCliCommand('agy');
+        if (oldRoot === undefined) delete process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT;
+        else process.env.CAT_CAFE_GLOBAL_CONFIG_ROOT = oldRoot;
+        rmSync(sandbox, { recursive: true, force: true });
+      });
+
+      const accountRef = 'agy-11111111-1111-4111-8111-111111111111';
+      const agy = prepareAgyAccount(configRoot, accountRef);
+      writeAgyConsumerToken(agy.credentialHome, {
+        acc: 'quota-test-access',
+        ref: 'quota-test-refresh',
+        expiryIso: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+      writeCatalogAccount(configRoot, accountRef, { authType: 'oauth', clientId: 'google', agy });
+      // AGY resolves a relative --app_data_dir against GEMINI_HOME.
+      writeFileSync(
+        join(bin, 'agy'),
+        `#!/bin/sh
+data_dir="\${1#--app_data_dir=}"
+[ -f "$GEMINI_HOME/$data_dir/antigravity-oauth-token" ] || exit 1
+printf '%s\\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.75}]}]}}}'
+`,
+        { mode: 0o700 },
+      );
+
+      const app = Fastify();
+      t.after(() => app.close());
+      await app.register(accountsRoutes, {
+        agentQuotaAccess: fixtureQuotaAccess(async (account, signal) => {
+          const { output, observedAt } = await account.quotaTerminal.capture({ submit: '/usage' }, signal);
+          const parsed = JSON.parse(output);
+          const bucket = parsed.command.data.groups[0].buckets[0];
+          return {
+            observedAt,
+            items: [{ poolId: bucket.id, label: 'Gemini', usedPercent: Math.round(bucket.remaining_fraction * 100) }],
+          };
+        }),
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: `/api/accounts/${accountRef}/agy/quota`,
+        headers: { 'x-cat-cafe-user': 'dev' },
+        payload: { projectPath: configRoot },
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().agyQuota.items[0].usedPercent, 75);
+    },
+  );
+
   it('isolates managed account.agy observations, preserves credentialVersion across access_token auto-refresh, and rejects OAuth grant swaps in flight with 409', async (t) => {
     const sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'f051-agy-account-quota-')));
     const configRoot = join(sandbox, 'config-root');

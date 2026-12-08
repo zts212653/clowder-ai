@@ -5,7 +5,7 @@ import { EditorSessionError } from '../domains/collaborative-content/editor-sess
 import type { NamedCatContentService } from '../domains/collaborative-content/named-cat-content-service.js';
 import { SemanticMaterializationError } from '../domains/collaborative-content/patch-service.js';
 import { WorkspaceEditorUnavailableError } from '../domains/collaborative-content/workspace-editor-service.js';
-import { ContentOwnerNotFoundError } from '../domains/video-studio/content-owner/service.js';
+import { ContentOwnerNotFoundError } from '../domains/content-owner/service.js';
 import { requireCallbackPrincipal } from './callback-auth-prehandler.js';
 import { resolvePrincipalThread } from './callback-scope-helpers.js';
 

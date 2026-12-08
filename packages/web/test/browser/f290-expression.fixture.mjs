@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createCollectiveMessageAttachmentOwner } from '../../../api/src/domains/collaborative-content/collective-artifact/message-attachment-owner.ts';
-import { ProjectContentOwnerService } from '../../../api/src/domains/video-studio/content-owner/service.ts';
+import { ProjectContentOwnerService } from '../../../api/src/domains/content-owner/service.ts';
 
 /** Real Service + original byte custodian + compiled Client. OAuth identities are explicitly test fixtures. */
 export async function expressionFixture({ port = 0, allowedHostOrigins = [], materialSource } = {}) {

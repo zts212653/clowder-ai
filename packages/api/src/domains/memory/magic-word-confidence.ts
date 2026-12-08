@@ -20,11 +20,7 @@
  */
 
 import type { EventConfidence } from '@cat-cafe/shared';
-import {
-  detectMagicWords,
-  MAGIC_WORD_PATTERNS,
-  type MagicWordHit,
-} from '../../infrastructure/harness-eval/task-outcome/magic-word-detector.js';
+import { detectMagicWords, MAGIC_WORD_PATTERNS, type MagicWordHit } from './event/magic-word-detector.js';
 
 export interface GradedMagicWordHit extends MagicWordHit {
   confidence: EventConfidence;

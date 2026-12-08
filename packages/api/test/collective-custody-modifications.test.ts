@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { validateCollectiveArtifactCustodyBundle } from '../src/domains/collaborative-content/collective-artifact/custody-bundle.js';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
 import { baseConstraint, digest, fixture, scope, text } from './collective-markdown.fixture.js';
 
 test('scoped modifications preserve Cat proposals and accepted receipts across real local owner rebinding', async (t) => {

@@ -1,5 +1,5 @@
 import type { MessageSearchResult } from '@cat-cafe/shared';
-import { extractStandalonePawFeelMarkers } from '../../infrastructure/harness-eval/friction/paw-feel-marker.js';
+import { extractStandalonePawFeelMarkers } from './event/paw-feel-marker.js';
 
 const BUDGET = 240;
 type Anchor = { start: number; end: number };

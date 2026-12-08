@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
 import { baseConstraint, digest, fixture, scope, text } from './collective-markdown.fixture.js';
 
 test('independent Human constraints read identical owner bytes and one canonical review, with no Host identity in the projection', async (t) => {

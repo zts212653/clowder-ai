@@ -1,5 +1,5 @@
 import type { AssetCanonMutation, AssetCanonRecord, VideoProjectAssetVersion } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
 import type { WorkPrincipal } from '../works/types.js';
 import { canonJson, indexedVersionRef } from './identity.js';
 import { applyBindingDispositions, assertBindingCompatible, bindCharacterAsset } from './mutations-bindings.js';

@@ -710,6 +710,7 @@ export function createAgentLaunchTransport({
                   )
                 : undefined);
             let servers: Readonly<Record<string, Record<string, unknown>>> | undefined;
+            let pluginSourceServerNames: readonly string[] | undefined;
             let credentialFile: string | undefined;
             const workspaceMcp = frozenNativeMcpConfig?.workspace;
             const workspaceMcpStaged = Boolean(workspaceMcpFile && workspaceMcp?.enabled !== false);
@@ -746,7 +747,7 @@ export function createAgentLaunchTransport({
                   provider: typeof mcpConfiguration === 'string' ? mcpConfiguration : undefined,
                 });
               }
-              ({ servers } = await materializeProviderMcpConfig(plan, {
+              ({ servers, pluginSourceServerNames } = await materializeProviderMcpConfig(plan, {
                 callbackEnv: fileBackedCallback,
                 credentialFile,
               }));
@@ -1047,7 +1048,14 @@ export function createAgentLaunchTransport({
                   credentialVersion: context.executionAccount?.credentialVersion,
                 },
               }),
-              ...(servers && { mcpConfiguration: { mcpServers: servers, suppressedServers }, credentialFile }),
+              ...(servers && {
+                mcpConfiguration: {
+                  mcpServers: servers,
+                  suppressedServers,
+                  pluginServerNames: pluginSourceServerNames,
+                },
+                credentialFile,
+              }),
               ...(hook && { compactionHook: hook, credentialFile }),
               ...(acpMcpConfiguration && {
                 acpMcpServers,

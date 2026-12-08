@@ -9,6 +9,11 @@ function bundledThemeOwnsHooks() {
   return !bundledTools || VM.ynTools === bundledTools;
 }
 
+// Message projections can expose lazy fields for older theme declarations.
+function copyMessageProjection(item, changes) {
+  return Object.assign(Object.defineProperties({}, Object.getOwnPropertyDescriptors(item)), changes);
+}
+
 /* Auto-built; edit modular theme sources in their own directories. */
 (function () {
   /* --- 01-theme-editable.js --- */
@@ -646,7 +651,7 @@ function bundledThemeOwnsHooks() {
           if (it.meta && it.meta.kind === 'typing') {
             touched = true;
             const hasStats = !!(it.exec || it.meta.toolCount || it.meta.recall);
-            return Object.assign({}, it, {
+            return copyMessageProjection(it, {
               kind: it.kind === 'typing' ? 'cat' : it.kind,
               meta: hasStats ? Object.assign({}, it.meta, { kind: 'cat' }) : null,
             });
@@ -657,7 +662,7 @@ function bundledThemeOwnsHooks() {
         const liveAct = (run && run.activity) || tr('正在回复…', 'Replying…');
         if (!it.meta) {
           touched = true;
-          return Object.assign({}, it, {
+          return copyMessageProjection(it, {
             tip: null,
             meta: {
               open: false,
@@ -669,7 +674,7 @@ function bundledThemeOwnsHooks() {
         }
         if (!it.meta.roll && !it.meta.quiet && !it.meta.stopping && !it.meta.activity && !it.meta.tip) {
           touched = true;
-          return Object.assign({}, it, {
+          return copyMessageProjection(it, {
             meta: Object.assign({}, it.meta, {
               activity: liveAct,
             }),
@@ -1164,31 +1169,6 @@ function bundledThemeOwnsHooks() {
     };
   }
 
-  /* --- 07-eval-degradation.js --- */
-  /*
-   * @shim-until: the host eval projection exposes semantic degradation separately from read failure.
-   * Presentation only. Requires the host's readable-degraded inbox fix in useEvaluationBindings.
-   * No API calls, source-data mutation, configuration changes or automatic evaluation runs.
-   */
-  (function () {
-    if (typeof VM !== 'object' || typeof VM.eval !== 'function') return;
-    const originalEval = VM.eval;
-    VM.eval = function () {
-      if (!bundledThemeOwnsHooks()) return originalEval.apply(this, arguments);
-      const model = originalEval.apply(this, arguments);
-      const read = typeof projectData === 'function' ? projectData('evaluation') : null;
-      const paw = read && read.value && read.value.paw;
-      if (!model || model.load || !paw || paw.projectionStatus !== 'available' || !paw.degraded) return model;
-      const warning = S.lang === 'en'
-        ? 'Semantic capability is degraded. Readable reports and evaluation results remain available; semantic grouping may be incomplete.'
-        : '语义能力降级：可读的问题上报与评估结果仍可查看，语义归并能力可能不完整。';
-      return Object.assign({}, model, {
-        paw: Object.assign({}, model.paw, {
-          error: [model.paw && model.paw.error, warning].filter(Boolean).join(' '),
-        }),
-      });
-    };
-  })();
 })();
 /* tool behavior: 01-tools.js */
 /* Theme-owned display preferences and tab commands. Existing host actions are never wrapped. */
@@ -1219,7 +1199,7 @@ const ynTools = (function () {
     if (n.essential || id === 'memory' || id === 'members') return true;
     if (typeof visible[id] === 'boolean') return visible[id];
     if (Object.prototype.hasOwnProperty.call(n, 'hidden')) return !pdlNodeHidden(id);
-    return ['ws.voice', 'ws.schedule', 'ws.signals', 'ws.clips', 'ws.evolution'].indexOf(id) < 0;
+    return ['ws.voice', 'ws.schedule', 'ws.signals', 'ws.clips'].indexOf(id) < 0;
   }
   function toggle(d) {
     const n = pdlNodeFind(d.k);
@@ -1317,7 +1297,7 @@ VM.ynBrowsePop = function () {
 /* Draw overrides only. Controls dispatch declared host or theme-owned actions. */
 (function () {
   const codeTools = ['files', 'ynMaterials', 'preview', 'terminal', 'git'];
-  const threadTools = ['tasks', 'works-t', 'exec', 'replay', 'recall', 'voice', 'eval'];
+  const threadTools = ['tasks', 'works-t', 'exec', 'replay', 'recall', 'voice'];
   function title(k) { return PANEL_VIEWS[k][0]; }
   function entry(k) { return ynTools.entryId(k); }
   function available(k) {
@@ -2709,7 +2689,7 @@ var ynMemoryReceiptNode = (function () {
         rich: Object.assign({}, block, { group: Object.assign({}, block.group, { rows: rows }) })
       });
     });
-    return changed ? Object.assign({}, node, { embeds: embeds }) : node;
+    return changed ? copyMessageProjection(node, { embeds: embeds }) : node;
   };
 })();
 

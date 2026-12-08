@@ -2031,6 +2031,7 @@ function bindMembers() {
     if (!g) return null;
     return {
       items: g.partners.map(function (p) {
+        let preferences;
         return {
           id: p.id,
           name: p.form.displayName,
@@ -2052,7 +2053,13 @@ function bindMembers() {
             p.runtime.readiness && p.runtime.readiness.status !== 'configured' && p.runtime.readiness.loginCommand,
           get preferences() {
             if (p.runtime.dshDesktop && !p.adjusting) return null;
-            return memberPreferences(p.form, runtimeCatalogState(p.form, '', p.runtime), p.runtime.acpMaxDefault);
+            if (preferences === undefined)
+              preferences = memberPreferences(
+                p.form,
+                runtimeCatalogState(p.form, '', p.runtime),
+                p.runtime.acpMaxDefault,
+              );
+            return preferences;
           },
           state: p.existingId
             ? 'created'

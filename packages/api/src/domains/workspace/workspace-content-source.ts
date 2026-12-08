@@ -3,7 +3,7 @@ import { type FileHandle, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { detectImageMime } from '../../utils/image-mime.js';
-import { probeImmutableMedia } from '../video-studio/content-owner/published-media-probe.js';
+import { probeImmutableMedia } from '../content-owner/published-media-probe.js';
 import { type RenderedQuoteBatchInput, resolveAuthorizedRenderedQuotes } from './workspace-content-rendered-quote.js';
 import {
   MAX_WORKSPACE_COLLABORATION_BYTES,

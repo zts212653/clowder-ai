@@ -72,16 +72,6 @@ module.exports = async function verifyApiConsumers({ repoRoot, projectDir, root 
   process.chdir(projectDir);
   fs.writeFileSync(path.join(projectDir, 'pnpm-workspace.yaml'), 'packages: []\n');
   const load = (relative) => import(pathToFileURL(path.join(dist, relative)).href);
-  const { loadDesignGateThresholdDomain } = await load(
-    'infrastructure/harness-eval/design-gate/design-gate-threshold-trigger.js',
-  );
-  const domain = loadDesignGateThresholdDomain(path.join(projectDir, 'docs/harness-feedback'));
-  const domainYaml = fs.readFileSync(
-    path.join(projectDir, 'docs/harness-feedback/eval-domains/eval-design-gate.yaml'),
-    'utf8',
-  );
-  assert.equal(Boolean(domain), !/^enabled:\s*false/m.test(domainYaml));
-  if (domain) assert.equal(domain.domainId, 'eval:design-gate');
   const { custodyRecognitionPolicyVersion } = await load('domains/growing/CustodyOpportunityRuntime.js');
   assert.match(await custodyRecognitionPolicyVersion(projectDir), /^custody-recognition-v1:[a-f0-9]{64}$/);
   const { loadCompiledGovernanceL0 } = await load('domains/cats/services/context/governance-l0.js');
@@ -98,7 +88,7 @@ module.exports = async function verifyApiConsumers({ repoRoot, projectDir, root 
   const protocols = await verifyProtocolProcesses({ load, repoRoot, projectDir, root, mcp });
   return {
     status: 'passed',
-    consumers: ['design-gate', 'custody', 'governance', 'prompt-template', 'l0-compiler', 'acp-mcp'],
+    consumers: ['custody', 'governance', 'prompt-template', 'l0-compiler', 'acp-mcp'],
     mcpPath: mcp.args[0],
     protocols,
   };

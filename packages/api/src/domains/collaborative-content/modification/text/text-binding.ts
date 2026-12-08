@@ -1,9 +1,6 @@
 import { basename } from 'node:path';
 import { type ContentModificationRequest, normalizeModificationSelections } from '@cat-cafe/shared';
-import type {
-  MediaReviewPrincipal,
-  PublishedMediaAccess,
-} from '../../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal, PublishedMediaAccess } from '../../../content-owner/published-media-access.js';
 import type { WorkspaceContentSourceService } from '../../../workspace/workspace-content-source.js';
 import { isWorkspaceTextEditable } from '../../../workspace/workspace-text-policy.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';

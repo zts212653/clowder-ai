@@ -11,7 +11,7 @@ import {
 } from '../../cats/services/context/MessageBundleSourceProjection.js';
 import type { IMessageStore, StoredMessage } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
-import type { MediaReviewPrincipal } from '../../video-studio/content-owner/published-media-access.js';
+import type { MediaReviewPrincipal } from '../../content-owner/published-media-access.js';
 import {
   WorkspaceContentSourceError,
   type WorkspaceContentSourceService,

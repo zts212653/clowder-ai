@@ -6,8 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifact-review/storage/store.js';
 import { CollectiveMarkdownOwner } from '../src/domains/collaborative-content/collective-artifact/markdown-owner.js';
 import { WorkspaceContentReviewStore } from '../src/domains/collaborative-content/workspace-review/store.js';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import {
   CollectiveConnector,
   collectivePackageRoot,

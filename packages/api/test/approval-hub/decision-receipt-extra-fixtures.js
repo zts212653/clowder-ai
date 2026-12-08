@@ -1,32 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { actionRef, fixture as evalFixture, principal } from '../harness-eval/eval-repair-approval-fixtures.js';
 import { assertRedisIsolationOrThrow, cleanupClientKeyspace } from '../helpers/redis-test-helpers.js';
 import { anchor, CARD_THREAD, OWNER, REASON, SECRET } from './decision-receipt-producer-fixtures.js';
 
 export async function createExtraProducer(producerId, _db, t) {
   let store, id, settle;
-  if (producerId === 'F266') {
-    const ctx = evalFixture();
-    const proposed = await ctx.service.propose({
-      caseActionRef: actionRef,
-      clientMessageId: 'receipt-request',
-      principal: { ...principal, threadId: CARD_THREAD },
-    });
-    assert.equal(proposed.status, 'published');
-    id = proposed.proposalId;
-    const { F266ApprovalAdapter } = await import('../../dist/domains/approval-hub/adapters/F266ApprovalAdapter.js');
-    const adapter = new F266ApprovalAdapter(ctx.eventLog);
-    settle = (action) =>
-      ctx.service.decide({
-        proposalId: id,
-        decision: action === 'approve' ? 'accept' : 'reject',
-        reasonCode: action === 'approve' ? 'accepted_as_proposed' : 'other',
-        ...(action === 'reject' ? { reasonText: REASON } : {}),
-        decidedByUserId: OWNER,
-      });
-    return { id, adapter, settle };
-  }
   if (producerId === 'F276') {
     assertRedisIsolationOrThrow(process.env.REDIS_URL, 'F246 receipt producer contract');
     const { createRedisClient } = await import('@cat-cafe/shared/utils');

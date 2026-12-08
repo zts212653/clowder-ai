@@ -9,7 +9,7 @@ import { ArtifactReviewStore } from '../src/domains/collaborative-content/artifa
 import { WorkCatalogue } from '../src/domains/collaborative-content/works/catalogue.js';
 import { inspectWorkResult } from '../src/domains/collaborative-content/works/inspection.js';
 import { LivingWorkService, type OpenWorkSource } from '../src/domains/collaborative-content/works/service.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 
 const actor = { kind: 'cat' as const, actorId: 'director' };
 const principal = { userId: 'operator', threadId: 'production', actor, invocationId: 'running-child' };

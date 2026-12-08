@@ -9,9 +9,9 @@ import {
   respondWithMediaVersionSchema,
   type TaskItem,
 } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import { type MediaReviewPrincipal, withContentTask } from '../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../video-studio/content-owner/published-media-service.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import { type MediaReviewPrincipal, withContentTask } from '../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../content-owner/published-media-service.js';
 import { isWorkResponseIntent } from '../works/review-response-contract.js';
 import { ArtifactReviewError } from './errors.js';
 import { commitReviewAction } from './linked-review-action.js';

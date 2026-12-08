@@ -77,7 +77,7 @@ export function createAgyQuotaTerminal(
         const env = buildAgyUsageProcessEnv(target);
         const result = await execFileAsync(
           command,
-          ['--app_data_dir=.gemini/antigravity-cli', '--output-format', 'json', '-p', '/usage'],
+          ['--app_data_dir=antigravity-cli', '--output-format', 'json', '-p', '/usage'],
           { cwd, env, signal, encoding: 'utf8', timeout: 20_000, maxBuffer: 512 * 1024, windowsHide: true },
         );
         output = result.stdout;

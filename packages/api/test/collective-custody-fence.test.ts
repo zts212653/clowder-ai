@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { baseConstraint, fixture, scope, text } from './collective-markdown.fixture.js';
 
 test('a source transfer fence survives owner reconstruction, cancels only on canonical proof and retires permanently', async (t) => {

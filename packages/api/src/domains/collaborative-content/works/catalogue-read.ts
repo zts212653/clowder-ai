@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { WorkReference } from '@cat-cafe/shared';
-import { MediaOwnerError } from '../../video-studio/content-owner/media-errors.js';
-import type { ProjectContentOwnerService } from '../../video-studio/content-owner/service.js';
-import type { RetainedMediaHead } from '../../video-studio/content-owner/store.js';
-import type { WorkPublicationScopeV1 } from '../../video-studio/content-owner/types.js';
-import { isWorkPublicationScope } from '../../video-studio/content-owner/types.js';
+import { MediaOwnerError } from '../../content-owner/media-errors.js';
+import type { ProjectContentOwnerService } from '../../content-owner/service.js';
+import type { RetainedMediaHead } from '../../content-owner/store.js';
+import type { WorkPublicationScopeV1 } from '../../content-owner/types.js';
+import { isWorkPublicationScope } from '../../content-owner/types.js';
 import { createWorkCatalogueReadTiming, type WorkCatalogueReadObserver } from './catalogue-read-timing.js';
 import type { WorkAuthorizationInput, WorkPrincipal, WorkReadResult } from './types.js';
 

@@ -186,17 +186,18 @@ describe('Callback Routes', () => {
     return { processor, response, invocationTracker, turnExecutionStore };
   }
 
-  test('composed callbacks register latest-main owner and content-editor subroutes', async (t) => {
-    const app = await createApp({
-      namedCatContentHolder: {},
-      requestReviewOwnerDeps: {},
-    });
+  test('composed callbacks keep content-editor behind auth and retire request-review-owner facts', async (t) => {
+    const app = await createApp({ namedCatContentHolder: {} });
     t.after(() => app.close());
 
-    for (const url of ['/api/callbacks/content-editor/inspect', '/api/callbacks/request-review-owner/facts']) {
-      const response = await app.inject({ method: 'POST', url, payload: {} });
-      assert.equal(response.statusCode, 401, `${url} must be registered behind callback auth`);
-    }
+    const contentEditor = await app.inject({
+      method: 'POST',
+      url: '/api/callbacks/content-editor/inspect',
+      payload: {},
+    });
+    assert.equal(contentEditor.statusCode, 401);
+    const retired = await app.inject({ method: 'POST', url: '/api/callbacks/request-review-owner/facts', payload: {} });
+    assert.equal(retired.statusCode, 404);
   });
 
   // ---- POST /api/callbacks/post-message ----

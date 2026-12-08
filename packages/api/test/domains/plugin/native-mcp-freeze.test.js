@@ -57,7 +57,14 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
       Object.entries(all).forEach(([key, value]) => catRegistry.register(key, value));
     });
     const pluginId = 'fixture-plugin';
-    const capabilityId = scenario === 'plugin-mcp' ? `plugin:${pluginId}:native` : 'fixture-server';
+    const tokenlessCapabilityId = `plugin:${pluginId}:tokenless`;
+    const tokenlessServerName = tokenlessCapabilityId.replaceAll(':', '__');
+    const capabilityId =
+      scenario === 'plugin-mcp'
+        ? `plugin:${pluginId}:native`
+        : scenario === 'project-mcp'
+          ? 'plugin__docs'
+          : 'fixture-server';
     const serverName = capabilityId.replaceAll(':', '__');
     let marker = 'before';
     const writeConfig = (value) => {
@@ -80,6 +87,19 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
                     mcpServer:
                       scenario === 'plugin-mcp' ? { ...server, args: ['--fixture=formal-unselected'] } : server,
                   },
+                  ...(scenario === 'plugin-mcp'
+                    ? [
+                        {
+                          id: tokenlessCapabilityId,
+                          type: 'mcp',
+                          enabled: true,
+                          globalEnabled: true,
+                          source: 'plugin',
+                          pluginId,
+                          mcpServer: server,
+                        },
+                      ]
+                    : []),
                 ],
         }),
       );
@@ -123,6 +143,18 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
                     },
                   },
                 },
+                {
+                  capabilityId: tokenlessCapabilityId,
+                  pluginId,
+                  isCurrent: () => true,
+                  server: {
+                    command: process.execPath,
+                    args: [`--fixture=${marker}`],
+                    transport: 'stdio',
+                    workingDir: host,
+                    env: {},
+                  },
+                },
               ],
             }),
           }
@@ -154,13 +186,15 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
     let launchedServers;
     if (scenario !== 'read-only') {
       const { CAT_CAFE_CALLBACK_TOKEN: _token, ...callbackEnv } = options.callbackEnv;
-      ({ servers: launchedServers } = await materializeProviderMcpConfig(
+      const { servers, pluginSourceServerNames } = await materializeProviderMcpConfig(
         binding.providerOptions.frozenNativeMcpConfig,
         {
           callbackEnv,
           credentialFile: join(root, 'invocation-fixture'),
         },
-      ));
+      );
+      launchedServers = servers;
+      assert.deepEqual(pluginSourceServerNames, scenario === 'plugin-mcp' ? [serverName, tokenlessServerName] : []);
     }
     if (scenario === 'read-only') {
       assert.equal(launchedServers, undefined);
@@ -173,6 +207,8 @@ for (const scenario of ['capabilities', 'project-mcp', 'plugin-mcp', 'official-s
       assert.deepEqual(launchedServers[serverName].args, ['--fixture=before']);
       assert.equal(launchedServers[serverName].env.FIXTURE_SCOPE, 'before');
       if (scenario === 'plugin-mcp') {
+        assert.deepEqual(launchedServers[tokenlessServerName].args, ['--fixture=before']);
+        assert.equal(launchedServers[tokenlessServerName].env.CLOWDER_PLUGIN_ACTION_TOKEN, undefined);
         assert.equal(launchedServers[serverName].env.CAT_CAFE_INVOCATION_ID, 'current-invocation');
         assert.equal(launchedServers[serverName].env.CAT_CAFE_CALLBACK_TOKEN, undefined);
       }

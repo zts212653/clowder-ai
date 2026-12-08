@@ -47,12 +47,12 @@ jobs:
           test/domains/plugin/agent-native-read-workspace.test.js
           test/plugin-agent-adapter-foundation.test.js
           test/acp/agy-acp-client.test.js
-          test/acp/agy-acp-integration.test.js
-          test/agent-adapter-agy-native-grant.test.ts
+          test/domains/plugin/agy-native-accounting-and-outcomes.test.js
+          test/domains/plugin/native-mcp-freeze.test.js
+          test/f320-agy-accounts.test.ts
           test/opencode-default-workspace.test.js
           test/acp/agent-adapter-agy-saved-acp.test.ts
-          test/agy-saved-role-instructions.test.js
-          test/plugin-agent-dsh-cli-parity.test.ts
-          test/agent-session-contract/unified-session-grant.test.ts
+          test/plugin-agent-adapter-agy-exact-resume.test.js
+          test/plugin-agent-dsh-exact-resume.test.js
           test/plugin-member-root.test.ts
           test/acp/standard-agent-adapter-permission.test.js

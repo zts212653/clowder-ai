@@ -26,12 +26,15 @@ export class ApprovalDecisionReceiptOutbox {
       .run(subject.ownerUserId, subject.producerId, subject.canonicalProposalId);
   }
 
-  list(limit = 100): ApprovalDecisionSubject[] {
+  list(limit = 100, producerIds?: readonly ApprovalProducerId[]): ApprovalDecisionSubject[] {
+    if (producerIds?.length === 0) return [];
+    const filter = producerIds ? `WHERE producer_id IN (${producerIds.map(() => '?').join(', ')})` : '';
     return this.db
       .prepare(`SELECT owner_user_id AS ownerUserId, producer_id AS producerId, proposal_id AS canonicalProposalId
       FROM approval_decision_receipt_outbox_v1
+      ${filter}
       ORDER BY attempted_at, owner_user_id, producer_id, proposal_id LIMIT ?`)
-      .all(limit) as ApprovalDecisionSubject[];
+      .all(...(producerIds ?? []), limit) as ApprovalDecisionSubject[];
   }
 
   attempted(subject: ApprovalDecisionSubject): void {

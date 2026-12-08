@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collectiveContentScopeRef } from '../src/domains/video-studio/content-owner/collective-scope.js';
+import { collectiveContentScopeRef } from '../src/domains/content-owner/collective-scope.js';
 import { baseConstraint, digest, fixture, scope } from './collective-markdown.fixture.js';
 
 test('a freshly admitted historical reader can reply to that exact original annotation but cannot resolve or create an annotation on stale bytes', async (t) => {

@@ -9,7 +9,7 @@ import {
   ContentOwnerConflictError,
   ContentOwnerIdempotencyError,
   ContentOwnerNotFoundError,
-} from '../domains/video-studio/content-owner/service.js';
+} from '../domains/content-owner/service.js';
 import type { VideoProjectSelfReviewService } from '../domains/video-studio/project/self-review.js';
 import type { VideoProjectService } from '../domains/video-studio/project/service.js';
 import {

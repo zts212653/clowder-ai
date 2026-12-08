@@ -167,8 +167,7 @@ test('an unavailable source fails the page closed after sibling reads finish', a
 });
 
 test('a missing canonical producer is unavailable, never a complete empty history', async () => {
-  const { F266ApprovalAdapter } = await import('../../src/domains/approval-hub/adapters/F266ApprovalAdapter.js');
   const { F276ApprovalAdapter } = await import('../../src/domains/approval-hub/adapters/F276ApprovalAdapter.js');
-  for (const adapter of [new F266ApprovalAdapter(), new F276ApprovalAdapter(null)])
+  for (const adapter of [new F276ApprovalAdapter(null)])
     await assert.rejects(adapter.listSettledPage('owner', { limit: 30 }), { statusCode: 503 });
 });

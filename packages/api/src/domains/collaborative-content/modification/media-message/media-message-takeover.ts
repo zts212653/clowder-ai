@@ -9,9 +9,9 @@ import {
 } from '@cat-cafe/shared';
 import type { StoredMessage } from '../../../cats/services/stores/ports/MessageStore.js';
 import type { ITaskStore } from '../../../cats/services/stores/ports/TaskStore.js';
-import type { MediaReviewPrincipal } from '../../../video-studio/content-owner/published-media-access.js';
-import type { PublishedMediaService } from '../../../video-studio/content-owner/published-media-service.js';
-import { isTaskPublicationScope } from '../../../video-studio/content-owner/types.js';
+import type { MediaReviewPrincipal } from '../../../content-owner/published-media-access.js';
+import type { PublishedMediaService } from '../../../content-owner/published-media-service.js';
+import { isTaskPublicationScope } from '../../../content-owner/types.js';
 import { assertMediaAnchor } from '../../artifact-review/anchors.js';
 import type { ArtifactReviewService } from '../../artifact-review/service.js';
 import type { ArtifactReviewStore } from '../../artifact-review/storage/store.js';

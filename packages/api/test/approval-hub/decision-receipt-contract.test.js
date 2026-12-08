@@ -8,7 +8,6 @@ import { ApprovalDecisionReceiptService } from '../../dist/domains/approval-hub/
 import {
   ApprovalProducerRegistry,
   bindLegacyApprovalProducer,
-  bindV1ApprovalProducer,
 } from '../../dist/domains/approval-hub/ApprovalProducerRegistry.js';
 import { installApprovalDecisionReceiptHooks } from '../../dist/domains/approval-hub/approval-decision-receipt-hooks.js';
 import { assembleContext } from '../../dist/domains/cats/services/context/ContextAssembler.js';
@@ -35,8 +34,7 @@ for (const producerId of APPROVAL_PRODUCER_IDS) {
         const meta = approvalProducerMeta(producerId);
         assert.equal(meta.decisionReceipt.mode, 'shared-origin-thread');
         assert.match(meta.decisionReceipt.routePrefix ?? meta.decisionEndpointBase, /^\/api\//);
-        const bind = producerId === 'F266' ? bindV1ApprovalProducer : bindLegacyApprovalProducer;
-        const registry = new ApprovalProducerRegistry({ [producerId]: bind(adapter) });
+        const registry = new ApprovalProducerRegistry({ [producerId]: bindLegacyApprovalProducer(adapter) });
         const messageStore = new MessageStore();
         const outbox = new ApprovalDecisionReceiptOutbox(db);
         const warnings = [];

@@ -1,6 +1,6 @@
 ---
 name: eval-design
-tips_exempt: "2026-10-22 refines existing judge calibration and method-comparison guidance with bounded controls and cost accounting; no new product action or surface."
+tips_exempt: "Updates retired Host workflow references in the existing evaluation design method. No new product action or surface."
 description: "Use when: 要判断 Agent 是否专业、省心或真正改善，需设计判断依据、指标、校准，或修改/审计 eval。Not for: 确定性 bug(debugging/tdd)、单次交付(quality-gate)、外部claim(source-audit)、摩擦诊断(code-as-harness)。Output: 测量与校准草案或指标出生证（仅明确需要多轮时设计接续），或病名+处置。"
 ---
 
@@ -24,22 +24,21 @@ feature-discussions/2026-07-17-eval-charter-draft.md（v1 历史草案，已演�
 
 ## 方法独立于平台
 
-具体效用比较、量尺校准、诊断或干预设计可以直接在原 Task / 项目中完成。使用本 skill **不要求注册 F192 领域、调用 publish_verdict、另开归档 PR、创建 Program 或进入自动复评结案**。把设计、样本来源、结果、成本、独立验收与采用决定留在原责任对象；设计不是已经改善的证明，也不授予生产操作或退役 Feature 的权限。
+具体效用比较、量尺校准、诊断或干预设计可以直接在原 Task / 项目中完成。把设计、样本来源、结果、成本、独立验收与采用决定留在原责任对象；设计不是已经改善的证明，也不授予生产操作或退役 Feature 的权限。
 
 先交付本次能用的判断依据：谁要依据结果做什么决定、比较什么对象/版本、真实样本从哪里来、怎样判断、哪些条件可比、成本和独立验收如何承担。单次问题按这些要素写清即可，不强迫填写长期指标的整张出生证。确定性 bug / 规约回归走 debugging / tdd；测试绿不能单独证明开放效用改善。
 
-F192 常驻评估与 F266 自动追结案正在按 F192 Phase S 分批退役。本 skill 不新建替代调度器，也不把按需设计自动升级成周期任务。确有多轮比较需要时，在原项目说明下一轮的证据条件、发起方式与负责人；持续自动观察另需已有明确授权。下面的纵向触发设计只适用于该已选范围，不是使用评估方法的前提。
+F192 常驻评估与 F266 自动追结案的 Host 入口已退役。本 skill 不新建替代调度器，也不把按需设计自动升级成周期任务。确有多轮比较需要时，在原项目说明下一轮的证据条件、发起方式与负责人；持续自动观察另需已有明确授权。下面的纵向触发设计只适用于该已选范围，不是使用评估方法的前提。
 
-现有 F311 Program 的正式开轮、证明与结果写入仍消费它当前实际需要的 F267/owner refs 和权限契约，沿原项目续办，不能因本方法解绑就伪造证书或绕过原有边界；接口迁接由 F192 Phase S 的后续项目迁接完成。
+历史 F311 材料沿原 Task、项目存档或获授权的 owner 来源读取。正式采用仍按原 owner 的权限确认。
 
-## 与能力进化项目的往返
+## 与原 Task 或项目的往返
 
-[capability-evolution](../capability-evolution/SKILL.md) 负责一句话入口、对象/owner 绑定与已有 Program 的持续推进；本 skill 负责测量、校准、归因诊断与干预设计。需要跨对象承接时用它的[方法导航](../capability-evolution/refs/evolution-method.md)，不复制旧案例的目标、阈值或授权。
+[capability-evolution](../capability-evolution/SKILL.md) 将能力改进目标落实为可核验的准备草案。本 skill 负责测量、校准、归因诊断与干预设计。需要跨对象承接时用它的[方法导航](../capability-evolution/refs/evolution-method.md)，不复制旧案例的目标、阈值或授权。
 
-- **从项目进入**：带上当前 Program/对象/claim、已有版本与来源、权限和真实缺口，按问题选择本 skill 的相关部分；不强制每个项目从头填写全部表格。
-- **设计完成后返回**：交付本次相关的测量/角色/校准/触发或干预约定，明确哪些仍是草稿、哪些已由 owner 发布，以及证据仍允许或不允许什么结论。回到原 Program 的当前阶段，不重复 start。
-- **正式写入分界**：F311 只持 owner refs。出生证、proof、角色与 outcome 不能从本 skill 的回答中直接合成；Approval 和采用仍走原 owner/正式动作。证据不足不阻塞既有授权内的公开准备。
-- **没有 Program 上下文**：沿原指标设计/体检流程继续；使用 `eval-design` 本身不要求创建 Evolution Program。
+- **从项目进入**：带上当前对象和 claim、已有版本与来源、权限和真实缺口，按问题选择本 skill 的相关部分；不强制每个项目从头填写全部表格。
+- **设计完成后返回**：交付本次相关的测量/角色/校准/触发或干预约定，明确哪些仍是草稿、哪些已由 owner 发布，以及证据仍允许或不允许什么结论。回到原 Task 或项目，由原 owner 接续。
+- **正式写入分界**：出生证、proof、角色与 outcome 不能从本 skill 的回答中直接合成；Approval 和采用仍走原 owner/正式动作。证据不足不阻塞既有授权内的公开准备。
 
 业务方只说“专业、省心、效果更好”也可能需要本 skill；先判断当前是否在设计可靠量尺，别把普通用法问答或单次交付都升级成 eval。信息很少时，仍交付本次能确定的 claim/观察单位/判断与取证草案，逐项说明 GT 域、来源与采集方式、裁判及付薪方，并把校准者、阈值、成本或数据缺口保持为未知。下方 E0 与出生证约束正式资格；草案不能自称已过 E0，也不能拿几条业务形容词代替实际应用方法。
 
@@ -211,13 +210,12 @@ intervention_card:
 回归保留率为该配对集内两版都成功的数量除以旧版成功数量。分母为零写不可估计；
 缺测单列未知，报告配对覆盖与不确定性，不外推未配对任务。不把该比例设成全项目固定指标，连续/开放价值结果保留
 自己的判法与风险维度。上述校准与比较例子的来源和适用边界不构成本地效用证明。
-F311 项目选好试验后回到[实际学习循环](../capability-evolution/refs/learning-loop.md)
-执行与接回结果，不停在干预证草稿。
+选好试验后，参照[学习循环](../capability-evolution/refs/learning-loop.md)，在原 Task 或项目按已有授权执行，并回填测量结果和来源引用。
 
 ## 五、选中机制后的落地约束（ADR-031 v3.4 执行细则）
 
 > **入口（LL-095）**：先按 ADR-031 v3.4 §机制选择四分类判定该问题落什么机制——
-> 确定契约→test/guard；运行健康→observability（默认不挂 Eval Hub）；不确定效用+
+> 确定契约→test/guard；运行健康→observability；不确定效用+
 > 明确 consumer→eval；教猫→convention/skill。同一改动多类问题按 claim 逐项选。
 > **本节只约束已经选中的机制**，不规定全局施工顺序，也不要求为未选机制填写 N/A。
 
@@ -252,13 +250,12 @@ F311 项目选好试验后回到[实际学习循环](../capability-evolution/ref
 | `code-as-harness` | 家里已有答案却让 You 重说时，入错题本、按断点修；修法需要效用比较时用本 skill，结果回原任务 |
 | `source-audit` | 审外部 claim；本 skill 审**自家指标**（对内的 source-audit） |
 | `writing-skills` | 同类新活做到第二次、想沉淀成技能时用；本 skill 产出的判断与教训先回原任务或现有方法文档 |
-| `capability-evolution` | 进化项目的入口与续办；需要本 skill 设计量尺/归因/干预时进入，带着设计结果及真实 owner refs 返回原 Program |
+| `capability-evolution` | 能力改进的准备与 owner 绑定。需要设计量尺、归因或干预时用本 skill，结果与来源引用回原 Task 或项目 |
 
 ## 下一步
 
-- 当前工作属于 F311 Program → 返回 [capability-evolution](../capability-evolution/SKILL.md) 的当前阶段，兑现设计对应的 owner 产物与下一动作；设计完成不等于评估或采用完成
 - 具体比较/校准/干预设计完成 → 回原 Task / 项目执行，保留真实样本、对照、成本和独立验收；单次设计不建立常驻运行链
 - 决定上线或持续依赖指标 → 在原 spec 保存适用的出生证；明确需要多轮时再写接续条件与角色
-- 存量体检完成 → 病名、证据边界与处置建议回原 owner；采用、调整或停用按原权限决定，不以发布旧平台 verdict 为前提
+- 存量体检完成 → 病名、证据边界与处置建议回原 owner；采用、调整或停用按原权限决定
 - 摸出宪法级问题 → 回 docs/architecture/eval-philosophy.md 提修正案（v1 草案
   已演进归档，勿再引用）

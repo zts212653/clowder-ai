@@ -89,24 +89,3 @@ describe('HW-7 Part 1: result_count NULL 三態校准', () => {
     );
   });
 });
-
-// --- Part 3: Adapter zero-hit-rate as primary recall signal ---
-
-describe('HW-7 Part 3: eval-memory-adapter search_zero_hit_rate priority', () => {
-  it('recallMetricRefs includes search_zero_hit_rate as a recall-level signal', async () => {
-    const { recallMetricRefs } = await import('../../dist/infrastructure/harness-eval/eval-memory-adapter.js');
-    assert.ok(recallMetricRefs, 'recallMetricRefs should be exported');
-    const refs = recallMetricRefs();
-    assert.ok(
-      refs.includes('search_zero_hit_rate'),
-      `recallMetricRefs should include search_zero_hit_rate as a primary recall signal, got: ${refs.join(', ')}`,
-    );
-    // It should be listed BEFORE grep_fallback_rate to signal priority
-    const zhrIdx = refs.indexOf('search_zero_hit_rate');
-    const gfrIdx = refs.indexOf('grep_fallback_rate');
-    assert.ok(
-      zhrIdx < gfrIdx,
-      `search_zero_hit_rate (idx=${zhrIdx}) should precede grep_fallback_rate (idx=${gfrIdx}) in priority order`,
-    );
-  });
-});

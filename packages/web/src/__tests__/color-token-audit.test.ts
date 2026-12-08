@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { globSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -14,6 +14,15 @@ function hasDarkUtility(line: string): boolean {
   return /(?:^|[\s"'`])(?!--)(?:[^\s"'`]+:)*dark:[^\s"'`]+/.test(line);
 }
 
+function darkSourceLines() {
+  const files = globSync(['**/*.ts', '**/*.tsx'], { cwd: WEB_SRC, exclude: ['**/node_modules/**', '**/*.test.*'] });
+  return files.flatMap((file) =>
+    readFileSync(path.join(WEB_SRC, file), 'utf8')
+      .split(/\r?\n/)
+      .flatMap((line, index) => (line.includes('dark:') ? [{ file, number: index + 1, line }] : [])),
+  );
+}
+
 describe('color token audit', () => {
   it.each([
     ['className="dark:bg-red-500"', true],
@@ -27,17 +36,9 @@ describe('color token audit', () => {
   });
 
   it('no redundant dark: overrides on semantic token classes', () => {
-    const output = execSync(
-      `grep -rn "dark:" --include="*.tsx" --include="*.ts" "${WEB_SRC}" | grep -v node_modules | grep -v "\\.test\\." || true`,
-      { encoding: 'utf-8', maxBuffer: 1024 * 1024 },
-    ).trim();
-
-    const violations: string[] = [];
-    for (const line of output.split('\n')) {
-      if (REDUNDANT_PATTERNS.some((pat) => pat.test(line))) {
-        violations.push(line);
-      }
-    }
+    const violations = darkSourceLines().flatMap(({ file, number, line }) =>
+      REDUNDANT_PATTERNS.some((pattern) => pattern.test(line)) ? [`${file}:${number}:${line}`] : [],
+    );
 
     expect(violations, `Found ${violations.length} redundant dark: overrides:\n${violations.join('\n')}`).toHaveLength(
       0,
@@ -45,14 +46,9 @@ describe('color token audit', () => {
   });
 
   it('remaining dark: utility lines are within the existing budget', () => {
-    const output = execSync(
-      `grep -rn "dark:" --include="*.tsx" --include="*.ts" "${WEB_SRC}" | grep -v node_modules | grep -v "\\.test\\." || true`,
-      { encoding: 'utf-8' },
-    ).trim();
-
     // Typed data fields such as `dark: image.opacity.dark` and CSS custom-property
     // names are not Tailwind utilities and consume none of this unchanged budget.
-    const count = output.split('\n').filter(hasDarkUtility).length;
+    const count = darkSourceLines().filter(({ line }) => hasDarkUtility(line)).length;
     expect(count).toBeLessThanOrEqual(50);
   });
 });

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { checkCapabilityTipsForRepo } from './check-capability-tips.mjs';
 
 function makeRepo() {
@@ -117,6 +119,47 @@ describe('F244 capability tips hard check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('uses the event base for both changed-file discovery and exemption freshness', (t) => {
+    const root = makeRepo();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    const commit = (message) => {
+      git('add', '.');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', message);
+      return git('rev-parse', 'HEAD');
+    };
+    const feature = 'docs/features/F250-test.md';
+    git('init', '-q');
+    writeInventory(root, []);
+    writeFileSync(path.join(root, feature), '---\ntips_exempt: main scope\n---\n# F250 Test\n');
+    git('update-ref', 'refs/remotes/origin/main', commit('main fixture'));
+    writeFileSync(path.join(root, feature), '---\ntips_exempt: next scope\n---\n# F250 Test\n');
+    writeFileSync(path.join(root, 'docs/features/F251-other.md'), '---\ntips_exempt: existing on next\n---\n# F251\n');
+    const baseRef = commit('next fixture');
+    git('update-ref', 'refs/heads/gate-base', baseRef);
+    writeFileSync(path.join(root, feature), '---\ntips_exempt: next scope\n---\n# F250 Test\nChanged.\n');
+    commit('contribution without renewed exemption');
+    const result = checkCapabilityTipsForRepo(root, { baseRef });
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0], /^docs\/features\/F250-test\.md: unchanged tips_exempt/);
+
+    const cli = fileURLToPath(new URL('./check-capability-tips.mjs', import.meta.url));
+    const runCli = (revision) =>
+      execFileSync(process.execPath, [cli, '--repo-root', root], {
+        encoding: 'utf8',
+        env: { ...process.env, CAT_CAFE_GATE_BASE_SHA: revision },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    assert.throws(() => runCli('gate-base'), { status: 1, stderr: /F250-test\.md: unchanged tips_exempt/ });
+    assert.throws(() => runCli('missing-base'), { status: 1, stderr: /does not resolve to a commit/ });
+    writeFileSync(
+      path.join(root, feature),
+      '---\ntips_exempt: scope reviewed for this contribution\n---\n# F250 Test\nChanged.\n',
+    );
+    commit('renewed exemption');
+    assert.match(runCli(baseRef.slice(0, 12)), /PASS check-capability-tips/);
   });
 
   it('warns (not errors) when changed-file discovery fails (e.g. shallow clone)', () => {

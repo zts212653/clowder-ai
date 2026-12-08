@@ -30,7 +30,7 @@ describe('F268 RedisTipEventSink (production path)', { skip: redisIsolationSkipR
   let redis;
   /** @type {import('../dist/routes/tip-telemetry.js').RedisTipEventSink} */
   let sink;
-  /** @type {import('../dist/infrastructure/harness-eval/capability-tips/capability-tips-usage-adapter.js').CapabilityTipsUsageAdapter} */
+  /** @type {import('../dist/routes/capability-tips-usage-adapter.js').CapabilityTipsUsageAdapter} */
   let usageAdapter;
 
   before(async () => {
@@ -42,9 +42,7 @@ describe('F268 RedisTipEventSink (production path)', { skip: redisIsolationSkipR
     await redis.ping();
 
     const { RedisTipEventSink } = await import('../dist/routes/tip-telemetry.js');
-    const { CapabilityTipsUsageAdapter } = await import(
-      '../dist/infrastructure/harness-eval/capability-tips/capability-tips-usage-adapter.js'
-    );
+    const { CapabilityTipsUsageAdapter } = await import('../dist/routes/capability-tips-usage-adapter.js');
     sink = new RedisTipEventSink(redis);
     usageAdapter = new CapabilityTipsUsageAdapter(redis);
   });

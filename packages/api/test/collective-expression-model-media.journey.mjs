@@ -11,8 +11,8 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { createCollectiveMessageAttachmentOwner } from '../src/domains/collaborative-content/collective-artifact/message-attachment-owner.ts';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.ts';
 import { createCollectiveMessageAttachmentsProxy } from '../src/domains/plugin/host-surface/collective-message-attachments.ts';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.ts';
 
 test('original public text, decoded audio and a real video frame reach the fresh native consumer without Work or another Human service', async (t) => {
   assert.ok(process.env.F290_PLUGIN_ROOT);

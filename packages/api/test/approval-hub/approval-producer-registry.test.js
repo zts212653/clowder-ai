@@ -29,7 +29,7 @@ function completeBindings() {
       featureId,
       {
         adapter: adapter(featureId),
-        lifecycle: { contractVersion: 1, writerGeneration: featureId === 'F266' ? 'v1' : 'legacy' },
+        lifecycle: { contractVersion: 1, writerGeneration: 'legacy' },
       },
     ]),
   );
@@ -131,8 +131,8 @@ describe('F246 ApprovalProducerRegistry', () => {
 
   it('fails closed when a producer omits the shared lifecycle binding', () => {
     const bindings = completeBindings();
-    bindings.F266 = { adapter: adapter('F266') };
-    assert.throws(() => new ApprovalProducerRegistry(bindings), /F266.*lifecycle/i);
+    bindings.F128 = { adapter: adapter('F128') };
+    assert.throws(() => new ApprovalProducerRegistry(bindings), /F128.*lifecycle/i);
   });
 
   it('keeps legacy in-flight work visible as accepted outcome_unknown without raw recovery vocabulary', async () => {

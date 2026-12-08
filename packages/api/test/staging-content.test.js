@@ -251,10 +251,7 @@ describe('L0 Staging Protocol PR-B-impl (ADR-038)', () => {
 
     sourceOnlyTest('wipers routes actionable friction without copying or guessing', () => {
       const out = buildStagingPrepend('codex');
-      assert.match(out, /cat_cafe_capture_paw_feel/, 'current invocation must declare typed capture intent');
-      assert.match(out, /原\s*turn.*单独一行/, 'typed report marker must be a standalone source line');
-      assert.match(out, /无此能力.*ambiguous.*兼容采集/, 'agent-key mode must retain a truthful fallback');
-      assert.match(out, /落盘.*sourceMessageId/, 'server must bind only the future source message');
+      assert.match(out, /原\s*turn.*单独一行/, 'report marker must be a standalone source line');
       assert.match(out, /(?:查证|验证).*(?:owner|归属).*thread/i, 'action routing must verify the owning thread');
       assert.match(out, /sourceMessageId/, 'cross-thread follow-up must reference the canonical source message');
       assert.match(out, /不复制\s*marker/, 'the literal marker must stay in the source turn');

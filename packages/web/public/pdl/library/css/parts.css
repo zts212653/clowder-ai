@@ -236,7 +236,7 @@ form.search { margin: 0; }
 /* from cafe.css */ .cafe-acts.theirs { right: 0; left: auto; top: auto; z-index: var(--z-raised); bottom: calc(100% + 4px); }
 /* from cafe.css */ .cafe-acts.mine { left: 0; right: auto; top: auto; z-index: var(--z-raised); bottom: calc(100% + 4px); }
 /* 消息工具条锚在这条消息的正文上（结构：你的消息是气泡，否则是作者行之后的第一块）；每条消息一个锚点作用域 */
-.msg > .bubble, .msg:not(:has(> .bubble)) > :nth-child(1 of :not(.author-row, .cafe-acts)) { anchor-name: --msg-body, attr(data-aname type(<custom-ident>), --msg-body); }   /* 结构锚点 + 自己的锚点名并存 */
+.msg[data-surface="bubble"] > .bubble, .msg:not([data-surface="bubble"]) > :nth-child(1 of :not(.author-row, .cafe-acts)) { anchor-name: --msg-body, attr(data-aname type(<custom-ident>), --msg-body); }   /* 结构锚点 + 自己的锚点名并存 */
 .msg > .cafe-acts.theirs { top: auto; transform: none; right: 0; bottom: calc(anchor(--msg-body top, 100%) + var(--sp-xs)); }
 .msg > .cafe-acts.mine { top: auto; right: auto; left: anchor(--msg-body left, 0px); bottom: calc(anchor(--msg-body top, 100%) + var(--sp-hair)); }
 /* from cafe.css */ .cafe-m .author-row { position: relative; }

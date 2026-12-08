@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { unlink, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { ProjectContentOwnerService } from '../src/domains/video-studio/content-owner/service.js';
+import { ProjectContentOwnerService } from '../src/domains/content-owner/service.js';
 import { VideoProjectScreeningService } from '../src/domains/video-studio/project/screening-service.js';
 import { VideoProjectService } from '../src/domains/video-studio/project/service.js';
 import { screeningFixture } from './helpers/video-project-screening.js';

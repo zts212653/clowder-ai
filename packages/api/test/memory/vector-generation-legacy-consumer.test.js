@@ -9,38 +9,8 @@ import { IndexBuilder } from '../../dist/domains/memory/IndexBuilder.js';
 import { MemoryEmbeddingLifecycle } from '../../dist/domains/memory/MemoryEmbeddingLifecycle.js';
 import { openVectorGeneration } from '../../dist/domains/memory/open-vector-generation.js';
 import { SqliteEvidenceStore } from '../../dist/domains/memory/SqliteEvidenceStore.js';
-import { FrictionMetricsProviderImpl } from '../../dist/infrastructure/harness-eval/friction/friction-metrics-provider-impl.js';
 
 const OLD_URL = 'http://127.0.0.1:49091';
-const selector = { kind: 'friction-rollup-snapshot', windowStartMs: 1000, windowEndMs: 4000 };
-function providerDeps(resolve, extra = {}) {
-  return {
-    messageStore: { getBefore: async () => [] },
-    taskOutcomeStore: {
-      listSignalsInWindow: () => [
-        {
-          id: 1,
-          episodeId: 'one',
-          category: 'a2',
-          record: { type: 'permission_cancel' },
-          createdAt: '1970-01-01T00:00:02Z',
-        },
-        {
-          id: 2,
-          episodeId: 'two',
-          category: 'proxy',
-          record: { type: 'cancel_burst', value: 3 },
-          createdAt: '1970-01-01T00:00:02Z',
-        },
-      ],
-    },
-    frustrationIssueStore: { listConfirmedInWindow: async () => [] },
-    harnessFeedbackRoot: '/nonexistent-task528-friction-fixture',
-    now: () => 5000,
-    getLegacyEmbeddingService: resolve,
-    ...extra,
-  };
-}
 async function fixture(t) {
   const store = new SqliteEvidenceStore(':memory:');
   await store.initialize();
@@ -129,34 +99,6 @@ async function fixture(t) {
   return { store, deployment, lifecycle, state };
 }
 
-test('real cold composition resolves later G0 for friction, retains the pinned instance across G1 outages, and degrades only at final shutdown', async (t) => {
-  const f = await fixture(t);
-  assert.equal((await f.lifecycle.activate('on')).reason, 'service_not_ready');
-  const provider = new FrictionMetricsProviderImpl(providerDeps(() => f.lifecycle.getLegacyConsumerService()));
-  assert.equal((await provider.resolve(selector)).rollupInput.degraded, true);
-  f.state.primaryReady = true;
-  assert.equal((await f.lifecycle.activate('on')).ok, true);
-  const old = f.lifecycle.getLegacyConsumerService();
-  assert.ok(old);
-  assert.equal(old.getModelInfo().generationId, 'g0');
-  const active = await provider.resolve(selector);
-  assert.equal(active.rollupInput.degraded, false);
-  assert.ok(active.rollupInput.clusters.some((row) => row.method === 'embedding'));
-  assert.equal(f.state.oldEmbedCalls, 1);
-  assert.equal(f.state.newEmbedCalls, 0);
-  for (let i = 0; i < 2; i++) {
-    f.lifecycle.deactivate({ retainLegacy: true });
-    assert.equal(f.lifecycle.getLegacyConsumerService(), old);
-    assert.equal((await provider.resolve(selector)).rollupInput.degraded, false);
-  }
-  assert.equal(f.state.oldEmbedCalls, 3);
-  f.lifecycle.deactivate();
-  assert.equal((await provider.resolve(selector)).rollupInput.degraded, true);
-  assert.equal(f.state.oldEmbedCalls, 3);
-  assert.equal(f.state.newEmbedCalls, 0);
-  assert.ok(f.state.oldUrls.every((url) => url.startsWith(OLD_URL)));
-});
-
 test('retained G0 non-ok health blocks G1 publication and preserves the previous complete geometry', async (t) => {
   const f = await fixture(t);
   f.state.primaryReady = true;
@@ -176,52 +118,4 @@ test('retained G0 non-ok health blocks G1 publication and preserves the previous
     assert.equal(vectors.tables.generationId, 'g0');
     assert.equal(service.isReady(), false);
   }
-});
-
-test('one friction capture freezes one G0 object across asynchronous sources and rejects an explicitly misrouted G1', async () => {
-  let calls = 0,
-    oldEmbeds = 0,
-    newEmbeds = 0;
-  const old = {
-    getModelInfo: () => ({ modelId: 'old', dim: 4, modelRev: '1', generationId: 'g0' }),
-    isReady: () => true,
-    reprobeIfNeeded: async () => {},
-    embed: async (texts) => {
-      oldEmbeds++;
-      return texts.map(() => new Float32Array([1, 0, 0, 0]));
-    },
-  };
-  const newer = {
-    ...old,
-    getModelInfo: () => ({ modelId: 'new', dim: 6, modelRev: '1', generationId: 'g1' }),
-    embed: async () => {
-      newEmbeds++;
-      throw new Error('G1 is not a legacy friction provider');
-    },
-  };
-  let selected = old;
-  const provider = new FrictionMetricsProviderImpl(
-    providerDeps(
-      () => {
-        calls++;
-        return selected;
-      },
-      {
-        messageStore: {
-          getBefore: async () => {
-            selected = newer;
-            return [];
-          },
-        },
-      },
-    ),
-  );
-  assert.equal((await provider.resolve(selector)).rollupInput.degraded, false);
-  assert.equal(calls, 1);
-  assert.equal(oldEmbeds, 1);
-  assert.equal(newEmbeds, 0);
-  assert.equal((await provider.resolve(selector)).rollupInput.degraded, true);
-  assert.equal(calls, 2);
-  assert.equal(oldEmbeds, 1);
-  assert.equal(newEmbeds, 0);
 });

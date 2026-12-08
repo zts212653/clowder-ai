@@ -35,13 +35,6 @@ export type WorkspaceLauncherDestination =
       searchTerms: string;
     }
   | {
-      kind: 'workspace';
-      id: 'capability-evolution';
-      label: string;
-      description: string;
-      searchTerms: string;
-    }
-  | {
       kind: 'action';
       id: 'theater';
       label: string;
@@ -77,13 +70,6 @@ const WORK_DESTINATIONS: WorkspaceLauncherDestination[] = [
     label: '终端',
     description: '回到当前 worktree 会话',
     searchTerms: 'terminal shell cli 终端 命令行',
-  },
-  {
-    kind: 'workspace',
-    id: 'capability-evolution',
-    label: '能力进化',
-    description: '让猫猫与系统持续变得更好',
-    searchTerms: 'capability evolution program 能力 进化 成长',
   },
   {
     kind: 'surface',
