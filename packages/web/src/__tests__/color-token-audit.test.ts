@@ -1,6 +1,12 @@
-import { globSync, readFileSync } from 'node:fs';
+import * as fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+
+// The runtime provides Node 24 globSync, while the pinned declarations target Node 20.
+const { globSync, readFileSync } = fs as typeof fs & {
+  globSync(patterns: string[], options: { cwd: string; exclude: string[] }): string[];
+};
+
 
 const WEB_SRC = path.resolve(__dirname, '..');
 
