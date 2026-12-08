@@ -23,7 +23,7 @@ function wire(config = {}) {
     ...config,
   });
   const replies = [];
-  client.connection = { isWritable: () => true, write: (line) => replies.push(JSON.parse(line)) };
+  client.child = { stdin: { writable: true, write: (line) => replies.push(JSON.parse(line)) } };
   return {
     client,
     replies,

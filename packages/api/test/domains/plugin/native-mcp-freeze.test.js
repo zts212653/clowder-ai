@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { prepareInvocationExecutionBinding } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import {
   captureProviderMcpConfig,
   materializeProviderMcpConfig,
-} from '../../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+} from '../../../dist/config/capabilities/native-mcp-plan.js';
+import { prepareInvocationExecutionBinding } from '../../../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { ensureFakeCliOnPath } from '../../helpers/fake-cli-path.js';
 
 ensureFakeCliOnPath('claude');

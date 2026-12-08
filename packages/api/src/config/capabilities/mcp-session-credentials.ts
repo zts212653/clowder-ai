@@ -9,11 +9,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { statSync, unlinkSync } from 'node:fs';
 import { mkdir, opendir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { createModuleLogger } from '../../../../../infrastructure/logger.js';
-import { findMonorepoRoot } from '../../../../../utils/monorepo-root.js';
+import { createModuleLogger } from '../../infrastructure/logger.js';
+import { findMonorepoRoot } from '../../utils/monorepo-root.js';
 
 const log = createModuleLogger('session-credential-file');
 const sessionFileBindings = new Map<string, Map<string, string>>();
@@ -122,28 +122,6 @@ export function releaseInvocationCredentialFile(path: string): void {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-}
-
-/** Native launch configuration shares the existing invocation file owner. Never put headers in argv. */
-export function writeInvocationMcpConfigFile(config: unknown, callbackEnv?: Record<string, string>): string {
-  const path = callbackEnv?.CAT_CAFE_CREDENTIAL_FILE
-    ? `${callbackEnv.CAT_CAFE_CREDENTIAL_FILE}.mcp.json`
-    : join(credentialDir(), `standalone-mcp-${randomUUID()}.json`);
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
-  try {
-    renameSync(temporary, path);
-  } catch (error) {
-    try {
-      unlinkSync(temporary);
-    } catch {
-      /* best effort after a failed native config write */
-    }
-    throw error;
-  }
-  void sweepStaleFiles(dirname(path));
-  return path;
 }
 
 export function bindSessionCredentialFile(namespace: string, sessionId: string | undefined, path: string): void {

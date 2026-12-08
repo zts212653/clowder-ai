@@ -4,9 +4,7 @@
  * Manages the lifecycle: spawn → initialize → sessions → prompts → close.
  * Handles both request/response correlation and streaming notifications.
  *
- * This client is used by:
- *   - Phase A experiment scripts (baseline, OQ-6)
- *   - Phase B GeminiAcpAdapter (production)
+ * Used by admitted ACP sessions and operator connection checks.
  */
 
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
@@ -15,7 +13,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
-import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createModuleLogger } from '../../../../../../infrastructure/logger.js';
@@ -104,7 +101,6 @@ export interface AcpClientConfig {
   preparedSpawn?: { readonly command: string; readonly args: readonly string[]; readonly shell?: string };
   /** Isolated subscription profiles must not inherit API keys or host credentials. */
   inheritParentEnv?: boolean;
-  /** Official AGY 1.4 reports some errors as text + end_turn; exact provider stderr supplies failure provenance. */
   /** Windows providers whose profile ownership must outlive the direct child. */
   prepareProviderHost?: () => Promise<WindowsProviderHost>;
   /** Inject spawn function for testing */
@@ -116,17 +112,6 @@ export interface AcpClientConfig {
    * permission. Defaults to 'reject'; 'allow' requires an explicit trusted policy.
    */
   defaultPermissionDecision?: 'allow' | 'reject';
-}
-
-export interface AcpChildConnection {
-  readonly pid?: number;
-  readonly stdout: Readable | null;
-  readonly stderr: Readable | null;
-  isWritable(): boolean;
-  isKilled(): boolean;
-  write(line: string): void;
-  onError(listener: (error: Error) => void): void;
-  onExit(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
 }
 
 export interface AcpSpawnLogFields {
@@ -266,7 +251,6 @@ export class AcpClient {
   /** #1203: Directory identity captured at spawn. */
   private readonly cwdIdentityTracker: AcpCwdIdentityTracker;
   private wireRedactor: ReturnType<typeof createAcpWireRedactor>;
-  private connection?: AcpChildConnection;
 
   constructor(private readonly config: AcpClientConfig) {
     this.cwdIdentityTracker = new AcpCwdIdentityTracker(this.config.cwd);
@@ -370,34 +354,6 @@ export class AcpClient {
 
     this.wireRedactor = createAcpWireRedactor(childEnv);
     const child = this.child;
-    return this.initializeConnection(
-      {
-        pid: child.pid,
-        stdout: child.stdout,
-        stderr: child.stderr,
-        isWritable: () => Boolean(child.stdin?.writable),
-        isKilled: () => child.killed,
-        write: (line) => child.stdin?.write(line),
-        onError: (listener) => child.on('error', listener),
-        onExit: (listener) => child.on('exit', listener),
-      },
-      childEnv,
-      buildAcpSpawnLogFields({
-        command: providerCommand,
-        args: providerArgs,
-        cwd: this.config.cwd,
-        pid: child.pid,
-        env: this.config.env,
-      }),
-    );
-  }
-
-  private async initializeConnection(
-    child: AcpChildConnection,
-    childEnv: NodeJS.ProcessEnv,
-    spawnLog: AcpSpawnLogFields,
-  ): Promise<AcpInitializeResult> {
-    this.connection = child;
     observeAcpStderr(child.stderr, childEnv, (text, capacity) => {
       const redacted = this.wireRedactor.text(text);
       log.warn({ pid: child.pid }, '[acp stderr] %s', redacted);
@@ -407,13 +363,13 @@ export class AcpClient {
       }
     });
 
-    child.onError((err) => {
+    child.on('error', (err) => {
       log.error('ACP process error: %s', this.wireRedactor.text(err.message));
       this.closed = true;
       this.rejectAllPending(err);
     });
 
-    child.onExit((code, signal) => {
+    child.on('exit', (code, signal) => {
       log.info({ childPid: this.pid }, 'ACP process exited: code=%s signal=%s', code, signal);
       this.exited = true;
       this.rejectAllPending(new Error(`ACP process exited: code=${code} signal=${signal}`));
@@ -424,7 +380,16 @@ export class AcpClient {
 
     this.startReading();
 
-    log.info(spawnLog, 'ACP initialize: process spawned, sending initialize request');
+    log.info(
+      buildAcpSpawnLogFields({
+        command: providerCommand,
+        args: providerArgs,
+        cwd: this.config.cwd,
+        pid: child.pid,
+        env: this.config.env,
+      }),
+      'ACP initialize: process spawned, sending initialize request',
+    );
     const resp = await this.sendRequest(ACP_METHODS.initialize, { protocolVersion: 1 });
     this.initResult = resp.result as unknown as AcpInitializeResult;
     this.negotiatedPromptCapabilities = Object.freeze({ ...this.initResult.agentCapabilities?.promptCapabilities });
@@ -550,8 +515,6 @@ export class AcpClient {
       cwd: effectiveCwd,
       mcpServers: compatible,
       ...(meta ? { _meta: meta } : {}),
-    }).catch((error: unknown) => {
-      throw error;
     });
     const restoredId = resp.result?.sessionId;
     if (typeof restoredId === 'string' && restoredId !== sessionId)
@@ -1048,11 +1011,12 @@ export class AcpClient {
     const cb = this.sessionCancelCallbacks.get(sessionId);
     if (onlyActivePrompt && !cb) return false;
     this.setSessionPermissionHandler(sessionId, (_request, respond) => respond({ cancelled: true }));
-    const queued = this.connection?.isWritable() === true;
+    const stdin = this.child?.stdin;
+    const queued = stdin?.writable === true;
 
     if (queued) {
       const msg = { jsonrpc: '2.0', method: ACP_METHODS.sessionCancel, params: { sessionId } };
-      this.connection?.write(`${JSON.stringify(msg)}\n`);
+      stdin.write(`${JSON.stringify(msg)}\n`);
       log.info('Sent session/cancel for %s', this.wireRedactor.text(sessionId));
     }
     // Settle the local prompt stream immediately
@@ -1141,11 +1105,11 @@ export class AcpClient {
   }
 
   get pid(): number | undefined {
-    return this.connection?.pid;
+    return this.child?.pid;
   }
 
   get isAlive(): boolean {
-    return Boolean(this.connection && !this.connection.isKilled() && !this.closed && !this.exited);
+    return Boolean(this.child && !this.child.killed && !this.closed && !this.exited);
   }
 
   /**
@@ -1225,8 +1189,8 @@ export class AcpClient {
   // ── Internal ─────────────────────────────────────────────────
 
   private startReading(): void {
-    if (!this.connection?.stdout) throw new Error('ACP process has no stdout');
-    this.rl = createInterface({ input: this.connection.stdout });
+    if (!this.child?.stdout) throw new Error('ACP process has no stdout');
+    this.rl = createInterface({ input: this.child.stdout });
 
     this.rl.on('line', (line) => {
       const trimmed = line.trim();
@@ -1298,13 +1262,12 @@ export class AcpClient {
     timeoutMs = 60_000,
     /** Pre-generated request ID — used by promptStream to enable cancel-time settlement. */
     preGeneratedId?: string,
-    /** Capability probes are expected to be rejected by ordinary ACP agents. */
-    quiet = false,
   ): Promise<AcpResponse> {
-    const child = this.connection;
-    if (!child?.isWritable()) {
+    const child = this.child;
+    if (!child?.stdin?.writable) {
       return Promise.reject(new Error('ACP process stdin not writable'));
     }
+    const { stdin } = child;
 
     const id = preGeneratedId ?? randomUUID();
     const msg = { jsonrpc: '2.0', method, id, params };
@@ -1324,20 +1287,18 @@ export class AcpClient {
         timeoutStartedAt = Date.now();
         timer = setTimeout(() => {
           this.pending.delete(id);
-          if (!quiet) {
-            log.error(
-              {
-                method,
-                id,
-                timeoutMs,
-                pid: child.pid,
-                elapsedMs: Date.now() - sentAt,
-                inactiveMs: Date.now() - timeoutStartedAt,
-                exited: this.exited,
-              },
-              'ACP sendRequest: TIMEOUT — no response from agent process',
-            );
-          }
+          log.error(
+            {
+              method,
+              id,
+              timeoutMs,
+              pid: child.pid,
+              elapsedMs: Date.now() - sentAt,
+              inactiveMs: Date.now() - timeoutStartedAt,
+              exited: this.exited,
+            },
+            'ACP sendRequest: TIMEOUT — no response from agent process',
+          );
           // For prompt timeouts, send session/cancel to stop the agent's internal retry loop
           if (method === ACP_METHODS.sessionPrompt && params.sessionId) {
             this.cancelSession(params.sessionId as string);
@@ -1366,18 +1327,17 @@ export class AcpClient {
         },
         reject: (err) => {
           if (timer) clearTimeout(timer);
-          if (!quiet)
-            log.error(
-              { method, id, durationMs: Date.now() - sentAt, error: this.wireRedactor.text(err.message) },
-              'ACP sendRequest: rejected',
-            );
+          log.error(
+            { method, id, durationMs: Date.now() - sentAt, error: this.wireRedactor.text(err.message) },
+            'ACP sendRequest: rejected',
+          );
           reject(err);
         },
         refreshTimeout: armTimeout,
       };
       this.pending.set(id, pendingRequest);
       armTimeout();
-      child.write(`${payload}\n`);
+      stdin.write(`${payload}\n`);
     });
   }
 
@@ -1395,7 +1355,7 @@ export class AcpClient {
             this.sessionPermissionHandlers.get(sessionId) === handler
               ? response
               : { jsonrpc: '2.0', id: req.id, result: { outcome: { outcome: 'cancelled' } } };
-          this.connection?.write(`${JSON.stringify(currentResponse)}\n`);
+          this.child?.stdin?.write(`${JSON.stringify(currentResponse)}\n`);
         },
       }).catch((error: unknown) => log.warn({ error }, 'ACP permission response failed'));
     } else {
@@ -1406,7 +1366,7 @@ export class AcpClient {
         id: req.id,
         error: { code: -32601, message: `Client does not handle ${req.method}` },
       };
-      this.connection?.write(JSON.stringify(response) + '\n');
+      this.child?.stdin?.write(JSON.stringify(response) + '\n');
     }
   }
 

@@ -24,7 +24,8 @@ import {
   prepareSessionCredentialFile,
   resolveSessionCredentialFile,
   writeSessionCredentialFile,
-} from '../providers/acp/acp-credential-file.js';
+  isInvocationBoundMcpLaunch,
+} from '../../../../../config/capabilities/mcp-session-credentials.js';
 import { createAcpSessionState, flushAcpThinking, transformAcpEvent } from '../providers/acp/acp-event-transformer.js';
 import { readAcpImageBlocks, withAcpImages } from '../providers/acp/acp-image-input.js';
 import { AcpImageInputError } from '../providers/acp/acp-prompt-content.js';
@@ -32,10 +33,10 @@ import {
   currentAcpMcpServers,
   materializeSessionMcpServers,
   supportsHttpMcpTransport,
-} from '../providers/acp/acp-session-env.js';
+} from '../../../../../config/capabilities/acp-mcp-materialization.js';
 import { settlePendingAcpRecalls } from '../providers/acp/acp-tool-events.js';
 import { AcpSessionBindingError } from '../providers/acp/active-session-cache.js';
-import { captureAcpMcpSources } from '../providers/acp/configuration/acp-mcp-source.js';
+import { captureAcpMcpSources } from '../../../../../config/capabilities/acp-mcp-source.js';
 import { AcpChildExitTimeout } from '../providers/acp/lifecycle/acp-child-shutdown.js';
 import { createAcpPermissionHandler } from '../providers/acp/permissions/acp-permission-interaction.js';
 import {
@@ -46,7 +47,6 @@ import {
   resolveSessionOption,
 } from '../providers/acp/session-configuration.js';
 import type { AcpMcpServer, AcpNewSessionResult } from '../providers/acp/types.js';
-import { isInvocationBoundMcpLaunch } from '../providers/session-credential-file.js';
 import { ExecutionAdmissionConflict } from '../registry/AgentServiceUnavailableError.js';
 import { createAcpStdioLeases } from './acp-stdio-leases.js';
 
@@ -182,13 +182,12 @@ export function createAcpStdioSessionProvider({
         const creds = invocationBound
           ? null
           : id
-            ? resolveSessionCredentialFile(callbackEnv, id)
-            : await prepareSessionCredentialFile(callbackEnv);
+            ? resolveSessionCredentialFile('acp', callbackEnv, id)
+            : await prepareSessionCredentialFile('acp', callbackEnv);
         const selected = current();
         const tools = await materializeSessionMcpServers(
           selected,
           creds?.env ?? callbackEnv,
-          false,
           supportsHttpMcpTransport(wire.agentCapabilities?.mcpCapabilities),
         );
         active.throwIfAborted();
@@ -198,7 +197,7 @@ export function createAcpStdioSessionProvider({
         turnLease.remember(session.sessionId);
         if (creds) {
           if (id) await writeSessionCredentialFile(callbackEnv, creds.path);
-          bindSessionCredentialFile(session.sessionId, creds.path);
+          bindSessionCredentialFile('acp', session.sessionId, creds.path);
         }
         return { session, tools };
       };

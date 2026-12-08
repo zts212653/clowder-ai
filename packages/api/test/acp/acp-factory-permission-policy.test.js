@@ -31,7 +31,7 @@ for (const permissionPolicy of [undefined, 'deny', 'auto_allow']) {
     });
     const responses = [];
     t.mock.method(AcpClient.prototype, 'initialize', async function () {
-      this.connection = { isWritable: () => true, write: (line) => responses.push(JSON.parse(line)) };
+      this.child = { stdin: { writable: true, write: (line) => responses.push(JSON.parse(line)) } };
       const allow = { optionId: 'yes', kind: 'allow_once', name: 'Allow' };
       const reject = { optionId: 'no', kind: 'reject_once', name: 'Reject' };
       for (const options of [[allow, reject], [allow]]) {
@@ -43,7 +43,7 @@ for (const permissionPolicy of [undefined, 'deny', 'auto_allow']) {
         });
         await new Promise(setImmediate);
       }
-      this.connection = undefined;
+      this.child = null;
       throw new Error('fixture stopped before OS launch');
     });
     const output = await Array.fromAsync(member.service.invoke('fixture', { workingDirectory: projectRoot }));
@@ -52,7 +52,10 @@ for (const permissionPolicy of [undefined, 'deny', 'auto_allow']) {
       responses.map(({ result }) => result.outcome),
       permissionPolicy === 'deny'
         ? [{ outcome: 'selected', optionId: 'no' }, { outcome: 'cancelled' }]
-        : [{ outcome: 'selected', optionId: 'yes' }, { outcome: 'selected', optionId: 'yes' }],
+        : [
+            { outcome: 'selected', optionId: 'yes' },
+            { outcome: 'selected', optionId: 'yes' },
+          ],
     );
   });
 }

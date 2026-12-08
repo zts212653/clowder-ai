@@ -1,12 +1,12 @@
 import './helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { resolveDisabledServerIds } from '../dist/config/capabilities/acp-mcp-resolver.js';
 import { resolveServersForCat } from '../dist/config/capabilities/capability-orchestrator.js';
 import {
   invocationPluginMcpIssues,
   withInvocationPluginMcpView,
 } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { resolveDisabledServerIds } from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import { fixture } from './helpers/native-plugin-launch-fixture.js';
 
 const ANALYSIS_PLUGIN = 'dev.clowder.video-analysis';

@@ -1,8 +1,8 @@
 import { catRegistry } from '@cat-cafe/shared';
+import { captureAcpMcpSources } from '../../../../config/capabilities/acp-mcp-source.js';
 import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
-import { captureAcpMcpSources } from '../../../cats/services/agents/providers/acp/configuration/acp-mcp-source.js';
 import type { HostSessionImplementation } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 
 type CaptureOptions = NonNullable<HostSessionImplementation['captureInvocationOptions']>;

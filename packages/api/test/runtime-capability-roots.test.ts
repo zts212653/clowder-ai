@@ -5,11 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { resolveAcpMcpServers } from '../src/config/capabilities/acp-mcp-resolver.js';
 import { resolveInvokeCapabilityRoot } from '../src/config/capabilities/invoke-capability-root.js';
 import { resolveStartupCliConfigContext } from '../src/config/capabilities/startup-cli-config.js';
-import { resolveAcpMcpServers } from '../src/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
-import { resolveProviderMcpConfigResolution } from '../src/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { captureProviderMcpConfig, materializeProviderMcpConfig } from '../src/config/capabilities/native-mcp-plan.js';
+
+async function resolveProviderMcpConfigResolution(input: Parameters<typeof captureProviderMcpConfig>[0]) {
+  return materializeProviderMcpConfig(await captureProviderMcpConfig(input), input);
+}
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'runtime-capability-roots-'));

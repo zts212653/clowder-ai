@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, link, open, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, open, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { isSameCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
 import { observeInvocationMcpSource } from '../../../../config/capabilities/invoke-mcp-config.js';
-import { pathsEqual } from '../../../../utils/project-path.js';
 import {
   captureProviderMcpConfig,
   type ProviderMcpConfigPlan,
-} from '../../../cats/services/agents/providers/provider-mcp-config.js';
+} from '../../../../config/capabilities/native-mcp-plan.js';
+import { pathsEqual } from '../../../../utils/project-path.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import { ensureAgentProfileDirectory, readAgentResourceFile } from './agent-file-resources.js';
 

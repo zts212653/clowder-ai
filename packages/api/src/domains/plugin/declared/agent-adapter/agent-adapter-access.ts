@@ -11,10 +11,10 @@ import {
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
+import { captureProviderMcpConfig } from '../../../../config/capabilities/native-mcp-plan.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
 import { resolveActiveProjectRoot } from '../../../../utils/active-project-root.js';
-import { captureProviderMcpConfig } from '../../../cats/services/agents/providers/provider-mcp-config.js';
 import {
   type HostSessionImplementation,
   type SessionImplementationRegistry,

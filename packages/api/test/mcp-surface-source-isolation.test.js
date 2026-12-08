@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  resolveAcpMcpServers,
+  resolveDisabledServerIds,
+  resolveUserProjectMcpServers,
+} from '../dist/config/capabilities/acp-mcp-resolver.js';
+import {
   bootstrapCapabilities,
   ensureCoreManagedMcps,
   healCatCafeMcpTopology,
@@ -12,11 +17,6 @@ import {
   mergeDiscoveryProvenance,
   resolveServersForCat,
 } from '../dist/config/capabilities/capability-orchestrator.js';
-import {
-  resolveAcpMcpServers,
-  resolveDisabledServerIds,
-  resolveUserProjectMcpServers,
-} from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 
 const ANALYSIS_ID = 'plugin:dev.clowder.video-analysis:video-analysis-toolset';
 const GENERATION_ID = 'plugin:dev.clowder.video-generation:video-generation-toolset';

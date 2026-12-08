@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
-import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import {
   captureSessionMcpServers,
   materializeSessionMcpServers,
-} from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
+} from '../../dist/config/capabilities/acp-mcp-materialization.js';
+import { AcpClient } from '../../dist/domains/cats/services/agents/providers/acp/AcpClient.js';
 import { NativePluginActions } from '../../dist/domains/plugin/declared/native-plugin-actions.js';
 import { configuredAcpMemberForAdmission } from '../helpers/configured-acp-member.js';
 

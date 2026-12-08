@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../domains/browser/shared-browser-descriptor.js';
+import { createModuleLogger } from '../../infrastructure/logger.js';
 import {
   CAT_CAFE_SPLIT_ENTRYPOINTS,
   expandManagedMcpNamesForUserMerge,
@@ -8,36 +10,20 @@ import {
   resolvePencilCommand,
   resolveServersForCat,
   summarizeMcpInjection,
-} from '../../../../../config/capabilities/capability-orchestrator.js';
-import {
-  assertMappedCapabilitySource,
-  resolveInvokeCapabilityRoot,
-} from '../../../../../config/capabilities/invoke-capability-root.js';
-import {
-  observeInvocationMcpSource,
-  readInvocationMcpConfig,
-  readInvocationMcpFile,
-} from '../../../../../config/capabilities/invoke-mcp-config.js';
+} from './capability-orchestrator.js';
+import { assertMappedCapabilitySource, resolveInvokeCapabilityRoot } from './invoke-capability-root.js';
+import { observeInvocationMcpSource, readInvocationMcpConfig, readInvocationMcpFile } from './invoke-mcp-config.js';
 import {
   bindManagedMcpStdioConfig,
   materializeNativeMcpHttp,
   resolveManagedMcpEntrypoint,
-} from '../../../../../config/capabilities/managed-mcp-config.js';
-import { resolveWorkspaceRoot } from '../../../../../config/capabilities/mcp-config-adapters.js';
-import { isManagedCatCafeSplit, isRetiredHostMcpDescriptor } from '../../../../../config/capabilities/mcp-constants.js';
-import { captureMcpEnvironment } from '../../../../../config/capabilities/mcp-environment-capture.js';
-import {
-  resolveMcpArgs,
-  resolveMcpCommand,
-  resolveMcpWorkingDir,
-} from '../../../../../config/capabilities/mcp-launch-paths.js';
-import {
-  bindPluginMcpEnvironment,
-  pluginMcpEnvironment,
-} from '../../../../../config/capabilities/plugin-mcp-environment.js';
-import { isRetiredGithubMcpConfigEntry } from '../../../../../config/capabilities/retired-github-mcp.js';
-import { createModuleLogger } from '../../../../../infrastructure/logger.js';
-import { SHARED_BROWSER_RESOLVER, sharedBrowserStdioServer } from '../../../../browser/shared-browser-descriptor.js';
+} from './managed-mcp-config.js';
+import { resolveWorkspaceRoot } from './mcp-config-adapters.js';
+import { isManagedCatCafeSplit, isRetiredHostMcpDescriptor } from './mcp-constants.js';
+import { captureMcpEnvironment } from './mcp-environment-capture.js';
+import { resolveMcpArgs, resolveMcpCommand, resolveMcpWorkingDir } from './mcp-launch-paths.js';
+import { bindPluginMcpEnvironment, pluginMcpEnvironment } from './plugin-mcp-environment.js';
+import { isRetiredGithubMcpConfigEntry } from './retired-github-mcp.js';
 
 const log = createModuleLogger('provider-mcp-config');
 
@@ -186,7 +172,7 @@ export async function captureProviderMcpConfig(input: {
       ]);
       const roots = new Set([input.projectMcpRoot ?? input.workingDirectory, input.workingDirectory]);
       for (const userMcpRoot of roots) {
-        const userMcpPath = join(userMcpRoot, '.mcp.json');
+        const userMcpPath = join(userMcpRoot, '../../domains/cats/services/agents/providers/.mcp.json');
         if (existsSync(userMcpPath)) {
           const userMcp = JSON.parse(readInvocationMcpFile(userMcpPath)) as {
             mcpServers?: Record<string, unknown>;
@@ -228,13 +214,6 @@ export async function captureProviderMcpConfig(input: {
   });
 }
 
-export async function resolveProviderMcpConfigResolution(
-  input: Parameters<typeof captureProviderMcpConfig>[0] & { frozenNativeMcpConfig?: ProviderMcpConfigPlan },
-): Promise<{ servers: Record<string, Record<string, unknown>>; source: ProviderMcpConfigPlan['source'] }> {
-  const plan = input.frozenNativeMcpConfig ?? (await captureProviderMcpConfig(input));
-  return materializeProviderMcpConfig(plan, input);
-}
-
 export async function materializeProviderMcpConfig(
   plan: ProviderMcpConfigPlan,
   input: { callbackEnv: Record<string, string>; credentialFile?: string },
@@ -264,10 +243,4 @@ export async function materializeProviderMcpConfig(
     ),
     source: plan.source,
   };
-}
-
-export async function resolveProviderMcpConfig(
-  input: Parameters<typeof resolveProviderMcpConfigResolution>[0],
-): Promise<Record<string, Record<string, unknown>>> {
-  return (await resolveProviderMcpConfigResolution(input)).servers;
 }

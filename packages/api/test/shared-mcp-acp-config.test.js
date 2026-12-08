@@ -6,15 +6,12 @@ import test from 'node:test';
 import { buildAuthHeaders } from '@cat-cafe/mcp-server/dist/tools/callback-tools.js';
 import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
+import { resolveAcpMcpServers, resolveDisabledServerIds } from '../dist/config/capabilities/acp-mcp-resolver.js';
 import { readInvocationMcpConfig } from '../dist/config/capabilities/invoke-mcp-config.js';
 import { resolveConfiguredMemberMcpFamilies } from '../dist/config/capabilities/member-mcp-families.js';
 import { reconcileCatRegistry } from '../dist/config/cat-registry-reconciliation.js';
 import { InvocationRegistry } from '../dist/domains/cats/services/agents/invocation/InvocationRegistry.js';
 import { prepareSharedMcpLaunch } from '../dist/domains/cats/services/agents/invocation/shared-mcp-launch.js';
-import {
-  resolveAcpMcpServers,
-  resolveDisabledServerIds,
-} from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import { registerMemberMcpRoutes } from '../dist/routes/member-mcp.js';
 import './helpers/setup-cat-registry.js';
 

@@ -51,7 +51,7 @@ for (const answer of ['yes', 'no', 'cancel', 'abort', 'expired']) {
     });
     const client = new AcpClient({ command: 'unused', args: [], cwd: process.cwd() });
     const replies = [];
-    client.connection = { isWritable: () => true, write: (line) => replies.push(JSON.parse(line)) };
+    client.child = { stdin: { writable: true, write: (line) => replies.push(JSON.parse(line)) } };
     client.setSessionPermissionHandler('session-a', handler);
     const handled = client.handleAgentRequest(request);
     let pending;

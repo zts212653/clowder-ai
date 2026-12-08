@@ -5,17 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { catRegistry } from '@cat-cafe/shared';
+import { captureProviderMcpConfig } from '../dist/config/capabilities/native-mcp-plan.js';
 import { prepareInvocationExecutionBinding } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
 import { ExecutionAdmissionConflict } from '../dist/domains/cats/services/agents/registry/AgentServiceUnavailableError.js';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
-import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
-import { freezeKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 import { kimiNativeMemberPreparation } from '../dist/domains/cats/services/agents/session-contract/kimi-member-preparation.js';
-import { captureProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { kimiAdapter } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
 import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { configuredAcpMemberForAdmission } from './helpers/configured-acp-member.js';
 import { ensureFakeCliOnPath } from './helpers/fake-cli-path.js';
+import { freezeKimiMcpFixture } from './helpers/kimi-native-fixture.js';
 
 ['claude', 'kimi'].forEach((client) => ensureFakeCliOnPath(client));
 const cases = ['acp', 'claude', 'kimi']

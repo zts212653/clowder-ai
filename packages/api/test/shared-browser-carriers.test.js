@@ -4,22 +4,22 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import {
+  captureSessionMcpServers,
+  materializeSessionMcpServers,
+} from '../dist/config/capabilities/acp-mcp-materialization.js';
+import { resolveAcpMcpServers } from '../dist/config/capabilities/acp-mcp-resolver.js';
 import { readInvocationMcpConfig } from '../dist/config/capabilities/invoke-mcp-config.js';
 import {
   SHARED_BROWSER_HTTP_PATH,
   sharedBrowserStdioServer,
 } from '../dist/domains/browser/shared-browser-descriptor.js';
-import { resolveAcpMcpServers } from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
-import {
-  captureSessionMcpServers,
-  materializeSessionMcpServers,
-} from '../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import {
   codexConfigObjectFromArgs,
   codexMcpThreadConfigFromSources,
 } from '../dist/domains/cats/services/agents/providers/codex-config-overrides.js';
 import { resolveKimiMcpFixture } from './helpers/kimi-native-fixture.js';
-import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+import { resolveProviderMcpConfig } from './helpers/native-mcp-resolution.js';
 
 const PLAYWRIGHT = {
   id: 'playwright',

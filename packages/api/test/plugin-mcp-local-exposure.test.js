@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { resolveAcpMcpServers } from '../dist/config/capabilities/acp-mcp-resolver.js';
 import {
   readCapabilitiesConfigState,
   resolveServersForCat,
@@ -18,7 +19,6 @@ import {
   projectLocalPluginMcpCapabilities,
 } from '../dist/config/capabilities/plugin-mcp-exposure.js';
 import { readCapabilitySnapshot } from '../dist/domains/capabilities/capability-read-service.js';
-import { resolveAcpMcpServers } from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 
 const id = 'plugin:dev.local-music:native';
 const config = () => ({ version: 2, capabilities: [] });

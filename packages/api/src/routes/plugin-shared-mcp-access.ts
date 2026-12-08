@@ -1,4 +1,5 @@
 import { catRegistry } from '@cat-cafe/shared';
+import { resolveAcpMcpServers, resolveDisabledServerIds } from '../config/capabilities/acp-mcp-resolver.js';
 import { resolveServersForCat } from '../config/capabilities/capability-orchestrator.js';
 import { readInvocationMcpConfig } from '../config/capabilities/invoke-mcp-config.js';
 import {
@@ -7,10 +8,6 @@ import {
 } from '../config/capabilities/plugin-mcp-exposure.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import type { InvocationRecord } from '../domains/cats/services/agents/invocation/InvocationRegistry.js';
-import {
-  resolveAcpMcpServers,
-  resolveDisabledServerIds,
-} from '../domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import type { IThreadStore } from '../domains/cats/services/stores/ports/ThreadStore.js';
 import type { PluginRuntimeCarrierRouter } from '../domains/plugin/carrier/runtime-carrier.js';
 import { NativePluginActionError } from '../domains/plugin/declared/native-plugin-actions.js';

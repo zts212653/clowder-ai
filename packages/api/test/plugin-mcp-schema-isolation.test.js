@@ -5,14 +5,11 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { resolveAcpMcpServers, resolveDisabledServerIds } from '../dist/config/capabilities/acp-mcp-resolver.js';
 import {
   invocationPluginMcpIssues,
   withInvocationPluginMcpView,
 } from '../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import {
-  resolveAcpMcpServers,
-  resolveDisabledServerIds,
-} from '../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import { inspectPluginMcpSchema } from '../dist/domains/plugin/declared/mcp-schema-admission.js';
 import { NativeMcpLaunches } from '../dist/domains/plugin/declared/native-mcp-launches.js';
 import { NativePluginActions } from '../dist/domains/plugin/declared/native-plugin-actions.js';

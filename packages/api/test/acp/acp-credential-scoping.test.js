@@ -25,11 +25,9 @@ const credsDir = mkdtempSync(join(tmpdir(), 'cat-cafe-acp-creds-'));
 process.env.CAT_CAFE_MCP_CREDS_DIR = credsDir;
 
 const { prepareSessionCredentialFile, bindSessionCredentialFile } = await import(
-  '../../dist/domains/cats/services/agents/providers/acp/acp-credential-file.js'
+  '../../dist/config/capabilities/mcp-session-credentials.js'
 );
-const { captureSessionMcpServers } = await import(
-  '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js'
-);
+const { captureSessionMcpServers } = await import('../../dist/config/capabilities/acp-mcp-materialization.js');
 const { scriptedAcpMember } = await import('../helpers/configured-acp-member.js');
 
 after(() => {
@@ -53,9 +51,9 @@ function readCreds(path) {
 
 describe('prepareSessionCredentialFile (unit)', () => {
   it('returns null when invocation credentials are missing', async () => {
-    assert.equal(await prepareSessionCredentialFile(undefined), null);
+    assert.equal(await prepareSessionCredentialFile('acp', undefined), null);
     assert.equal(
-      await prepareSessionCredentialFile({ CAT_CAFE_THREAD_ID: 't', CAT_CAFE_CAT_ID: 'c' }),
+      await prepareSessionCredentialFile('acp', { CAT_CAFE_THREAD_ID: 't', CAT_CAFE_CAT_ID: 'c' }),
       null,
       'no invocationId/token → nothing to protect',
     );
@@ -63,7 +61,7 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('new session gets a nonce path and does not mutate the input env', async () => {
     const callbackEnv = makeCallbackEnv({ threadId: 'th-unit', invocationId: 'inv-1', callbackToken: 'tok-1' });
-    const prepared = await prepareSessionCredentialFile(callbackEnv);
+    const prepared = await prepareSessionCredentialFile('acp', callbackEnv);
     assert.ok(prepared, 'creds present → file prepared');
     assert.match(
       prepared.path,
@@ -80,11 +78,13 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('bound resume rewrites the SAME file with fresh credentials', async () => {
     const first = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-resume', invocationId: 'inv-1', callbackToken: 'tok-1' }),
     );
-    bindSessionCredentialFile('sess-r1', first.path);
+    bindSessionCredentialFile('acp', 'sess-r1', first.path);
 
     const second = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-resume', invocationId: 'inv-2', callbackToken: 'tok-2' }),
       'sess-r1',
     );
@@ -94,6 +94,7 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('unknown resume target falls back to a fresh nonce path', async () => {
     const prepared = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-unknown', invocationId: 'inv-1', callbackToken: 'tok-1' }),
       'sess-never-bound',
     );
@@ -103,12 +104,14 @@ describe('prepareSessionCredentialFile (unit)', () => {
 
   it('P1 regression: a newer session never overwrites an older session file', async () => {
     const older = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-vuln', invocationId: 'inv-old', callbackToken: 'tok-old' }),
     );
-    bindSessionCredentialFile('sess-old', older.path);
+    bindSessionCredentialFile('acp', 'sess-old', older.path);
 
     // Newer invocation, same (thread, cat), NEW session — the supersede scenario.
     const newer = await prepareSessionCredentialFile(
+      'acp',
       makeCallbackEnv({ threadId: 'th-vuln', invocationId: 'inv-new', callbackToken: 'tok-new' }),
     );
     assert.notEqual(newer.path, older.path, 'sessions must not share a credential file');

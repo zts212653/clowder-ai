@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { writeSessionCredentialFile } from '../dist/domains/cats/services/agents/providers/session-credential-file.js';
+import { writeSessionCredentialFile } from '../dist/config/capabilities/mcp-session-credentials.js';
 
 const originalOpen = fs.promises.opendir;
 const originalStat = fs.promises.stat;

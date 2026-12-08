@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { namedAlphaEnvironment } from '../../../../scripts/lib/alpha-coordinates.mjs';
 import { prepareNativeMemberMcpSources } from '../../dist/config/capabilities/native-member-mcp-sources.js';
 import { captureCodexMcpInput } from '../../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
-import { resolveProviderMcpConfig } from '../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+import { resolveProviderMcpConfig } from './native-mcp-resolution.js';
 
 export const memberIds = ['codex', 'opus', 'kimi', 'glm52'];
 export const callbackFixture = {

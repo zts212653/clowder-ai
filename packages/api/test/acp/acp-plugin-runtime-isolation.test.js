@@ -1,11 +1,11 @@
 import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { captureSessionMcpServers } from '../../dist/config/capabilities/acp-mcp-materialization.js';
 import {
   captureInvocationPluginMcpCurrentness,
   withInvocationPluginMcpView,
 } from '../../dist/config/capabilities/invocation-plugin-mcp-view.js';
-import { captureSessionMcpServers } from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
 import { scriptedAcpMember } from '../helpers/configured-acp-member.js';
 
 for (const failureAt of [

@@ -15,7 +15,16 @@ import type {
 } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef } from '../../../../config/account-resolver.js';
 import { resolveAcpBootstrap, verifyAcpBootstrap } from '../../../../config/acp-bootstrap/acp-bootstrap-context.js';
+import {
+  currentAcpMcpServers,
+  materializeSessionMcpServers,
+} from '../../../../config/capabilities/acp-mcp-materialization.js';
 import { resolveInvokeCapabilityRoot } from '../../../../config/capabilities/invoke-capability-root.js';
+import { writeSessionCredentialFile } from '../../../../config/capabilities/mcp-session-credentials.js';
+import {
+  captureProviderMcpConfig,
+  materializeProviderMcpConfig,
+} from '../../../../config/capabilities/native-mcp-plan.js';
 import { pluginMcpEnvironment } from '../../../../config/capabilities/plugin-mcp-environment.js';
 import { usesNativeToolConfiguration } from '../../../../config/cat-account-binding.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
@@ -30,15 +39,6 @@ import { isPathUnderRoots, pathsEqual, validateProjectPath } from '../../../../u
 import { buildSkillMountTargets } from '../../../../utils/skill-mount.js';
 import { windowsWorkingDirectory } from '../../../../utils/windows-provider-host.js';
 import { captureExecutionEnvironment } from '../../../cats/services/agents/invocation/execution-environment.js';
-import {
-  currentAcpMcpServers,
-  materializeSessionMcpServers,
-} from '../../../cats/services/agents/providers/acp/acp-session-env.js';
-import {
-  captureProviderMcpConfig,
-  materializeProviderMcpConfig,
-} from '../../../cats/services/agents/providers/provider-mcp-config.js';
-import { writeSessionCredentialFile } from '../../../cats/services/agents/providers/session-credential-file.js';
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import {
   readVerifiedMessageImages,
@@ -46,9 +46,9 @@ import {
 } from '../../../cats/services/agents/verified-message-image-input.js';
 import type { PluginInstanceRecord } from '../../host-inventory/types.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter-session-provider.js';
+import { admitNativeHistoryFiles } from './admit-native-history-files.js';
 import { isPrivateDirectorySecure } from './agent-adapter-platform-process.js';
 import { startAgentApprovalBridge } from './agent-approval-bridge.js';
-import { admitNativeHistoryFiles } from './admit-native-history-files.js';
 import { inspectAgentExistingProfile } from './agent-existing-profile-acl.js';
 import { createAgentFilePorts, ensureAgentProfileDirectory } from './agent-file-resources.js';
 import {
@@ -735,12 +735,7 @@ export function createAgentLaunchTransport({
             }
             const acpMcpServers =
               acpMcpConfiguration && context.nativeMcp
-                ? await materializeSessionMcpServers(
-                    currentAcpMcpServers(context.nativeMcp) ?? [],
-                    fileBackedCallback,
-                    false,
-                    true,
-                  )
+                ? await materializeSessionMcpServers(currentAcpMcpServers(context.nativeMcp) ?? [], fileBackedCallback)
                 : undefined;
             let legacyHistoryDirectory: string | undefined;
             if (resumeBinding && context.nativeHistory) {

@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { isInstalledManagedMcpServer } from '@cat-cafe/mcp-server/dist/managed-mcp-config.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { materializeSessionMcpServers } from '../../dist/config/capabilities/acp-mcp-materialization.js';
+import { resolveBuiltinCatCafeServer } from '../../dist/config/capabilities/acp-mcp-resolver.js';
 import {
   bindSessionCredentialFile,
   prepareSessionCredentialFile,
-} from '../../dist/domains/cats/services/agents/providers/acp/acp-credential-file.js';
-import { resolveBuiltinCatCafeServer } from '../../dist/domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
-import { materializeSessionMcpServers } from '../../dist/domains/cats/services/agents/providers/acp/acp-session-env.js';
+} from '../../dist/config/capabilities/mcp-session-credentials.js';
 import { captureCodexMcpInput } from '../../dist/domains/cats/services/agents/providers/codex-mcp-input.js';
-import { resolveProviderMcpConfig } from '../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
+import { resolveProviderMcpConfig } from '../helpers/native-mcp-resolution.js';
 
 test('packaged first-party entrypoints retain callback binding across two ACP sessions and a resume', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'packaged MCP separate copies '));
@@ -78,10 +78,10 @@ test('packaged first-party entrypoints retain callback binding across two ACP se
   );
   assert.deepEqual((await materializeSessionMcpServers([foreignCopy], callbackFor('A')))[0], foreignCopy);
 
-  const a = await prepareSessionCredentialFile(callbackFor('A'));
-  const b = await prepareSessionCredentialFile(callbackFor('B'));
-  bindSessionCredentialFile('session-A', a.path);
-  bindSessionCredentialFile('session-B', b.path);
+  const a = await prepareSessionCredentialFile('acp', callbackFor('A'));
+  const b = await prepareSessionCredentialFile('acp', callbackFor('B'));
+  bindSessionCredentialFile('acp', 'session-A', a.path);
+  bindSessionCredentialFile('acp', 'session-B', b.path);
   const launchA = (await materializeSessionMcpServers([descriptor], a.env))[0];
   const launchB = (await materializeSessionMcpServers([descriptor], b.env))[0];
   assert.equal(
@@ -108,7 +108,7 @@ test('packaged first-party entrypoints retain callback binding across two ACP se
       [1, 'B'],
     ]) {
       if (invocation === 'A-resumed') {
-        const resumed = await prepareSessionCredentialFile(callbackFor(invocation), 'session-A');
+        const resumed = await prepareSessionCredentialFile('acp', callbackFor(invocation), 'session-A');
         assert.equal(resumed.path, a.path);
         assert.notEqual(resumed.path, b.path);
       }

@@ -79,6 +79,10 @@ import {
   withInvocationPluginMcpView,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { captureInvocationMcpSources } from '../../../../../config/capabilities/invoke-mcp-config.js';
+import {
+  prepareSessionCredentialFile,
+  releaseInvocationCredentialFile,
+} from '../../../../../config/capabilities/mcp-session-credentials.js';
 import { pluginMcpExposureProject } from '../../../../../config/capabilities/plugin-mcp-exposure.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { buildCatGitIdentityEnv } from '../../../../../config/cat-git-identity.js';
@@ -194,11 +198,10 @@ import {
   encodeMemoryCueSourceRef,
 } from '../../session/transcript-index/request-generation-source-policy.js';
 import { isCodexCompactionContinuation } from '../providers/codex-active-work-context.js';
-import { servedFactsPayload } from '../session-contract/served-model.js';
 import { extractUserEnvTemplates, resolveEnvMap } from '../providers/env-map.js';
 import { compileL0ViaSubprocess } from '../providers/l0-compiler.js';
-import { prepareSessionCredentialFile, releaseInvocationCredentialFile } from '../providers/session-credential-file.js';
 import { appendTranscriptPathHints } from '../providers/transcript-path-hints.js';
+import { servedFactsPayload } from '../session-contract/served-model.js';
 import { applyVerifiedNativeModelToInvocationSnapshot } from './capacity/observed-context-capacity.js';
 import {
   continuityDispositionFromProviderEvidence,

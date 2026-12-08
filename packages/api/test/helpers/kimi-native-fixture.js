@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
 import { resolveBinaryRoot } from '../../dist/config/capabilities/capability-orchestrator.js';
-import { materializeProviderMcpConfig } from '../../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
-import { writeSessionCredentialFile } from '../../dist/domains/cats/services/agents/providers/session-credential-file.js';
+import { writeSessionCredentialFile } from '../../dist/config/capabilities/mcp-session-credentials.js';
+import { materializeProviderMcpConfig } from '../../dist/config/capabilities/native-mcp-plan.js';
 import {
   captureDeclaredWorkspaceMcp,
   stageDeclaredWorkspaceMcp,

@@ -1,11 +1,8 @@
 import type { SharedMcpFamily } from '@cat-cafe/mcp-server/dist/shared-invocation-context.js';
 import { catRegistry } from '@cat-cafe/shared';
-import {
-  resolveAcpMcpServers,
-  resolveDisabledServerIds,
-} from '../../domains/cats/services/agents/providers/acp/acp-mcp-resolver.js';
 import { resolveActiveProjectRoot } from '../../utils/active-project-root.js';
 import { getRegisteredAcpConfig } from '../cat-config-loader.js';
+import { resolveAcpMcpServers, resolveDisabledServerIds } from './acp-mcp-resolver.js';
 import { resolveBinaryRoot, resolveServersForCat } from './capability-orchestrator.js';
 import { assertMappedCapabilitySource } from './invoke-capability-root.js';
 import { readInvocationMcpConfig } from './invoke-mcp-config.js';

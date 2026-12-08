@@ -1,10 +1,7 @@
-import {
-  bindManagedMcpStdioConfig,
-  materializeNativeMcpHttp,
-} from '../../../../../../config/capabilities/managed-mcp-config.js';
-import { bindPluginMcpEnvironment } from '../../../../../../config/capabilities/plugin-mcp-environment.js';
-import { resolveEnvReferences } from '../../../../../../utils/env-references.js';
-import type { AgentServiceOptions } from '../../../types.js';
+import type { AgentServiceOptions } from '../../domains/cats/services/types.js';
+import { resolveEnvReferences } from '../../utils/env-references.js';
+import { bindManagedMcpStdioConfig, materializeNativeMcpHttp } from './managed-mcp-config.js';
+import { bindPluginMcpEnvironment } from './plugin-mcp-environment.js';
 /**
  * Per-invocation MCP server env materialization for ACP sessions.
  *
@@ -13,7 +10,7 @@ import type { AgentServiceOptions } from '../../../types.js';
  * This module merges callbackEnv into genuine installed first-party and admitted native-action servers before newSession().
  */
 
-import type { AcpMcpServer } from './types.js';
+import type { AcpMcpServer } from '../../domains/cats/services/agents/providers/acp/types.js';
 
 export function currentAcpMcpServers(
   options?: Pick<AgentServiceOptions, 'frozenAcpMcpServers' | 'frozenAcpMcpCurrentness'>,
@@ -41,20 +38,6 @@ export function captureSessionMcpServers(servers: readonly AcpMcpServer[]): AcpM
   });
 }
 
-/** Callback env keys injected per-invocation into cat-cafe MCP servers. */
-const _CALLBACK_ENV_KEYS = [
-  'CAT_CAFE_API_URL',
-  'CAT_CAFE_INVOCATION_ID',
-  'CAT_CAFE_CALLBACK_TOKEN',
-  'CAT_CAFE_THREAD_ID',
-  'CAT_CAFE_USER_ID',
-  'CAT_CAFE_CAT_ID',
-  'CAT_CAFE_SIGNAL_USER',
-  // #1092: File path for credential refresh across ACP session resume.
-  'CAT_CAFE_CREDENTIAL_FILE',
-  'CAT_CAFE_MCP_TRANSPORT',
-] as const;
-
 /**
  * Materialize per-invocation MCP server configs by merging callbackEnv
  * into genuine installed first-party and admitted native-action servers. Other servers pass through unchanged.
@@ -75,7 +58,6 @@ const _CALLBACK_ENV_KEYS = [
 export async function materializeSessionMcpServers(
   baseServers: AcpMcpServer[],
   callbackEnv?: Record<string, string>,
-  _credentialFileOnly = false,
   supportsHttpMcp = true,
 ): Promise<AcpMcpServer[]> {
   const resolved = baseServers.map((server) => {
@@ -84,17 +66,14 @@ export async function materializeSessionMcpServers(
     const nativeActionServer = server.hostSource === 'plugin' && Boolean(registered.CLOWDER_PLUGIN_ACTION_TOKEN);
     const env = nativeActionServer ? bindPluginMcpEnvironment(registered, callbackEnv ?? {}) : registered;
     const entries = Object.entries(env ?? {}).map(([name, value]) => ({ name, value }));
-    // Only the installed-entrypoint binder below may add callback authority.
-    // A foreign server cannot acquire it by reusing a cat-cafe name prefix.
-    const materialized = entries;
     return {
       ...server,
       env:
         nativeActionServer && Boolean(env?.CAT_CAFE_CREDENTIAL_FILE || env?.CAT_CAFE_NATIVE_TURN_CREDENTIAL_FILE)
-          ? materialized.filter(
+          ? entries.filter(
               (entry) => entry.name !== 'CAT_CAFE_INVOCATION_ID' && entry.name !== 'CAT_CAFE_CALLBACK_TOKEN',
             )
-          : materialized,
+          : entries,
     };
   });
   // Shared mode normally leaves the records alone because the member-gateway
@@ -149,14 +128,4 @@ export async function materializeSessionMcpServers(
  */
 export function supportsHttpMcpTransport(capabilities?: { http?: boolean } | null): boolean {
   return !capabilities || capabilities.http === true;
-}
-
-/** Diagnostic: which callback env keys are present (no values — security). */
-export function callbackEnvDiagnostic(callbackEnv?: Record<string, string>): Record<string, boolean> {
-  return {
-    hasApiUrl: !!callbackEnv?.CAT_CAFE_API_URL,
-    hasInvocationId: !!callbackEnv?.CAT_CAFE_INVOCATION_ID,
-    hasCallbackToken: !!callbackEnv?.CAT_CAFE_CALLBACK_TOKEN,
-    hasThreadId: !!callbackEnv?.CAT_CAFE_THREAD_ID,
-  };
 }

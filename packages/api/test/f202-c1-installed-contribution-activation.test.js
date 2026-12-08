@@ -18,8 +18,6 @@ import {
   withCapabilityLock,
   writeCapabilitiesConfig,
 } from '../dist/config/capabilities/capability-orchestrator.js';
-import { prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
-import { resolveProviderMcpConfig } from '../dist/domains/cats/services/agents/providers/provider-mcp-config.js';
 import { MessageStore } from '../dist/domains/cats/services/stores/ports/MessageStore.js';
 import { LimbRegistry } from '../dist/domains/limb/LimbRegistry.js';
 import { activateDeclaredMcp } from '../dist/domains/plugin/declared/declared-mcp-resources.js';
@@ -29,6 +27,8 @@ import {
 } from '../dist/domains/plugin/index.js';
 import { registerPluginManagerRoutes } from '../dist/routes/plugin-manager-routes.js';
 import { directMcpContract } from './helpers/direct-mcp-contract.js';
+import { prepareKimiMcpFixture } from './helpers/kimi-native-fixture.js';
+import { resolveProviderMcpConfig } from './helpers/native-mcp-resolution.js';
 
 const roots = [];
 const runtimes = new Set();
