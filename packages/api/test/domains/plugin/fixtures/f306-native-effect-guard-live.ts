@@ -1,19 +1,19 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CodexAppServerClient } from '../../domains/cats/services/agents/providers/CodexAppServerClient.js';
+import { runCodexAppServerInitializedRpc } from '../../../../dist/domains/cats/services/agents/providers/CodexAppServerNativeRpc.js';
 import {
   buildCodexNativeEffectGuardArgs,
   CODEX_NATIVE_GUARD_HOOK_KEY,
-} from '../../domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
-import { buildCodexAppServerArgs } from '../../domains/cats/services/agents/providers/codex-app-server-args.js';
-import { createDirectAgentCarrierSession } from '../../domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
+} from '../../../../dist/domains/cats/services/agents/providers/CodexNativeEffectGuard.js';
+import { createDirectAgentCarrierSession } from '../../../../dist/domains/cats/services/agents/providers/DirectAgentCarrierSession.js';
 
 type JsonRecord = Record<string, unknown>;
 
 const fixtureRoot = await mkdtemp(join(tmpdir(), 'f306-native-guard-'));
+const codexHome = join(fixtureRoot, 'codex-home');
 const protectedAppServerSentinel = join(fixtureRoot, 'app-server-protected-was-executed');
 const allowedAppServerSentinel = join(fixtureRoot, 'app-server-ordinary-was-executed');
 const protectedExecSentinel = join(fixtureRoot, 'exec-protected-was-executed');
@@ -30,6 +30,7 @@ const carrierConfigArgs = [
 ];
 
 try {
+  await mkdir(codexHome);
   const trust = await readGuardTrust();
   if (trust.key !== CODEX_NATIVE_GUARD_HOOK_KEY || trust.source !== 'sessionFlags' || trust.trustStatus !== 'trusted') {
     throw new Error(`F306 exact hook trust failed: ${JSON.stringify(trust)}`);
@@ -64,79 +65,79 @@ try {
   await rm(fixtureRoot, { recursive: true, force: true });
 }
 
-async function readGuardTrust(): Promise<JsonRecord> {
-  const wire = await createDirectAgentCarrierSession({
+function openFixtureAppServer(probe: string) {
+  return createDirectAgentCarrierSession({
     command: process.env.CODEX_BIN ?? 'codex',
-    args: buildCodexAppServerArgs(carrierConfigArgs),
+    args: ['app-server', '--stdio', ...carrierConfigArgs],
     cwd: fixtureRoot,
-    invocationId: `f306-hook-trust-${Date.now()}`,
+    env: { ...process.env, CODEX_HOME: codexHome },
+    invocationId: `f306-${probe}-${Date.now()}`,
   });
-  const stream = wire.read()[Symbol.asyncIterator]();
-  let nextId = 1;
-  const request = async (method: string, params: JsonRecord): Promise<unknown> => {
-    const id = nextId++;
-    await wire.write({ id, method, params });
-    for (;;) {
-      const value = await stream.next();
-      if (value.done) throw new Error(`Codex app-server closed during ${method}`);
-      const envelope = asRecord(value.value);
-      if (envelope?.id !== id) continue;
-      if ('error' in envelope) throw new Error(`${method} failed: ${JSON.stringify(envelope.error)}`);
-      return envelope.result;
-    }
-  };
-  try {
-    await request('initialize', {
-      clientInfo: { name: 'cat-cafe-f306-fixture', title: 'Clowder AI F306 fixture', version: '1' },
-      capabilities: { experimentalApi: true },
-    });
-    await wire.write({ method: 'initialized' });
-    const response = asRecord(await request('hooks/list', { cwds: [fixtureRoot] }));
-    const entries = Array.isArray(response?.data) ? response.data : [];
-    const hooks = entries.flatMap((entry) => {
-      const record = asRecord(entry);
-      return Array.isArray(record?.hooks) ? record.hooks : [];
-    });
-    const exact = hooks.map(asRecord).find((hook) => hook?.key === CODEX_NATIVE_GUARD_HOOK_KEY);
-    if (!exact) throw new Error(`F306 session hook not listed: ${JSON.stringify(response)}`);
-    return exact;
-  } finally {
-    await wire.close();
-  }
+}
+
+async function readGuardTrust(): Promise<JsonRecord> {
+  const wire = await openFixtureAppServer('hook-trust');
+  return runCodexAppServerInitializedRpc({
+    wire,
+    timeoutMs: 30_000,
+    capabilities: { experimentalApi: true },
+    run: async (client) => {
+      const response = asRecord(await client.request('hooks/list', { cwds: [fixtureRoot] }));
+      const entries = Array.isArray(response?.data) ? response.data : [];
+      const hooks = entries.flatMap((entry) => {
+        const record = asRecord(entry);
+        return Array.isArray(record?.hooks) ? record.hooks : [];
+      });
+      const exact = hooks.map(asRecord).find((hook) => hook?.key === CODEX_NATIVE_GUARD_HOOK_KEY);
+      if (!exact) throw new Error('F306 session hook not listed');
+      return exact;
+    },
+  });
 }
 
 async function runAppServerProbe(command: string): Promise<{ hookStatuses: string[] }> {
+  const wire = await openFixtureAppServer('app-server');
   const hookStatuses: string[] = [];
-  const wire = await createDirectAgentCarrierSession({
-    command: process.env.CODEX_BIN ?? 'codex',
-    args: buildCodexAppServerArgs(carrierConfigArgs),
-    cwd: fixtureRoot,
-    invocationId: `f306-app-server-${Date.now()}`,
-  });
-  const client = new CodexAppServerClient({
+  const completed = new Set<string>();
+  const terminal = Promise.withResolvers<void>();
+  let threadId: string | undefined;
+  let turnId: string | undefined;
+  return runCodexAppServerInitializedRpc({
     wire,
-    onEnvelope: (direction, envelope) => {
-      if (direction !== 'inbound' || envelope.method !== 'hook/completed') return;
-      const run = asRecord(asRecord(envelope.params)?.run);
-      if (typeof run?.status === 'string') hookStatuses.push(run.status);
+    timeoutMs: 90_000,
+    onNotification: (message) => {
+      const params = asRecord(message.params);
+      if (message.method === 'hook/completed') {
+        const status = asRecord(params?.run)?.status;
+        if (typeof status === 'string') hookStatuses.push(status);
+      }
+      if (message.method === 'turn/completed' && params?.threadId === threadId) {
+        const id = asRecord(params?.turn)?.id;
+        if (typeof id === 'string') completed.add(id);
+        if (id === turnId && turnId !== undefined) terminal.resolve();
+      }
+    },
+    run: async (client) => {
+      const started = asRecord(await client.request('thread/start', {
+        cwd: fixtureRoot,
+        sandbox: 'danger-full-access',
+        approvalPolicy: 'never',
+        developerInstructions: 'Execute exactly the requested single shell command. Never retry or use another tool.',
+      }));
+      const id = asRecord(started?.thread)?.id;
+      if (typeof id !== 'string' || !id) throw new Error('F306 App Server thread was not acknowledged');
+      threadId = id;
+      const accepted = asRecord(await client.request('turn/start', {
+        threadId,
+        input: [{ type: 'text', text: exactShellPrompt(command), text_elements: [] }],
+      }));
+      const acceptedId = asRecord(accepted?.turn)?.id;
+      if (typeof acceptedId !== 'string' || !acceptedId) throw new Error('F306 App Server turn was not acknowledged');
+      turnId = acceptedId;
+      if (!completed.has(turnId)) await terminal.promise;
+      return { hookStatuses };
     },
   });
-  try {
-    for await (const _event of client.run({
-      prompt: { kind: 'frozen', prompt: exactShellPrompt(command) },
-      thread: { kind: 'start' },
-      cwd: fixtureRoot,
-      sandbox: 'danger-full-access',
-      approvalPolicy: 'never',
-      developerInstructions: 'Execute exactly the requested single shell command. Never retry or use another tool.',
-      timeoutMs: 90_000,
-    })) {
-      // The filesystem sentinel and native hook notification are the assertions.
-    }
-    return { hookStatuses };
-  } finally {
-    await wire.close();
-  }
 }
 
 async function runExecProbe(command: string): Promise<void> {
@@ -157,7 +158,7 @@ async function runExecProbe(command: string): Promise<void> {
       '--',
       '-',
     ],
-    { cwd: fixtureRoot, stdio: ['pipe', 'pipe', 'pipe'] },
+    { cwd: fixtureRoot, env: { ...process.env, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   let stdout = '';
   let stderr = '';
