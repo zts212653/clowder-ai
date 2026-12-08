@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { resolveCliEffortOverride } from '@cat-cafe/shared';
+import { agentAdapterOpenResultSchema } from '@clowder-ai/agent-contract';
 import { createWindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { compileL0ViaSubprocess } from '../../../../cats/services/agents/providers/l0-compiler.js';
 import { captureInvocationL0Input } from '../../../../cats/services/agents/providers/l0-input-capture.js';
@@ -9,7 +10,6 @@ import { HostProviderLaunchRejected } from '../../../../cats/services/agents/ses
 import type { AgentService } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
-import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { readClaudeCatalogConfiguration } from './agent-adapter-claude-catalog-settings.js';
 import { inspectClaudeExecutable } from './agent-adapter-claude-executable.js';

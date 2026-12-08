@@ -1,8 +1,8 @@
+import type { AgentAdapterEntry, AgentAdapterOperation } from '@clowder-ai/agent-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import { compareOfficialPluginVersions } from '../../manager/official-catalog-provider.js';
-import type { AgentAdapterEntry, AgentAdapterOperation } from './agent-adapter-contract.js';
 
 type AgentArchiveRecord = Pick<
   PluginRuntimeAdmission['packageRecord'],

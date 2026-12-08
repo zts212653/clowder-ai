@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../src/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { packageCapabilityRejection } from '../src/domains/plugin/package-capability-admission.js';
 
 const instance = {

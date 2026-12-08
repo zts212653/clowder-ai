@@ -1,3 +1,4 @@
+import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { reportAcpHostPolicy, resolveAcpHostPolicy } from './config/acp-host-policy.js';
 import { resolveInitialBuildRevision } from './config/runtime-deployment-revision.js';
 import { hasRecentWorkPublication } from './domains/cats/services/agents/routing/recent-global-work-reader.js';
@@ -23,7 +24,6 @@ import { createListenAssetSpeech } from './domains/messaging/outbound-media/spee
 import { createPublishingMessageStore } from './domains/messaging/publishing-message-store.js';
 import { createMessagingStores } from './domains/messaging/stores/factory.js';
 import { SubscriptionDrainScheduler } from './domains/messaging/subscription-drain-scheduler.js';
-import { agentAdapterEntries } from './domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { isVerifiedAgentArchive } from './domains/plugin/declared/agent-adapter/verified-agent-archive.js';
 import { kimiNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/agent-adapter-kimi-native-grant.js';
 import { claudeNativeMemberPreparation } from './domains/plugin/declared/agent-adapter-native/claude/agent-adapter-claude-native-profile-transport.js';

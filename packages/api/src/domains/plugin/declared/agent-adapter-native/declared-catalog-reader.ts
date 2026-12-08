@@ -1,11 +1,14 @@
 import { addAbortListener, once } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import {
+  type AgentAdapterEntry,
+  type AgentAdapterNativeRuntime,
+  type DeclaredCatalogProbe,
+} from '@clowder-ai/agent-contract';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
 import { resolveWindowsSpawnPlan } from '../../../../utils/cli-spawn-win.js';
 import { prepareWindowsProviderHost } from '../../../../utils/windows-provider-host.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
-import type { AgentAdapterEntry, DeclaredCatalogProbe } from '../agent-adapter/agent-adapter-contract.js';
 import { createUnixProviderHost } from './agent-adapter-platform-process.js';
 
 const CAPTURE_TIMEOUT_MS = 20_000;

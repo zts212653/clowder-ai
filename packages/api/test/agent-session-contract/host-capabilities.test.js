@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { resolveInvocationCapacitySnapshot } from '../../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { InvocationServiceScope } from '../../dist/domains/cats/services/agents/invocation/invocation-service-scope.js';
 import { assertToolExecutionPolicySupported } from '../../dist/domains/cats/services/agents/invocation/tool-execution-policy.js';
@@ -11,7 +12,6 @@ import {
 import { SessionImplementationRegistry } from '../../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { RegisteredSessionAgentService } from '../../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { createAgentAdapterV2Access } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { collect, deferred, options } from './fake-session-provider.js';
 
 const ref = { pluginId: 'local.agent-session-reference', contributionId: 'agent' };

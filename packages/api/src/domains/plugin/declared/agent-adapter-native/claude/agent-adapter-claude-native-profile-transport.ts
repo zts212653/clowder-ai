@@ -2,6 +2,10 @@ import { rm, writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { type CatId, catRegistry, resolveCliEffortOverride } from '@cat-cafe/shared';
+import {
+  agentAdapterV2EventSchema as agentAdapterEventSchema,
+  agentAdapterOpenResultSchema,
+} from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
 import { windowsProviderHostScopeFor } from '../../../../../utils/windows-provider-host.js';
 import { composeManagedSettingsDocument } from '../../../../cats/services/agents/providers/claude-compaction-launch-plan.js';
@@ -17,10 +21,6 @@ import { HostProviderLaunchRejected } from '../../../../cats/services/agents/ses
 import type { AgentService, ProviderCompactionObservation } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
-import {
-  agentAdapterEventSchema,
-  agentAdapterOpenResultSchema,
-} from '../../agent-adapter/agent-adapter-session-wire.js';
 import { prepareClaudeNativeProfileLease } from './agent-adapter-claude-native-profile.js';
 import { hasClaudeSdkBinding, readClaudeSdkImageBlocks } from './agent-adapter-claude-v2-process.js';
 

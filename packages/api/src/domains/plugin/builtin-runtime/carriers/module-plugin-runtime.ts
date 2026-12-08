@@ -2,8 +2,11 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AGENT_ACCESS_PLUGIN_ID,
-  type AgentAdapterDeclaration,
-  parseAgentAdapterDeclaration,
+  type AgentAdapterV1Declaration,
+  type AgentAdapterDeclaration as AgentAdapterV2Declaration,
+  agentAdapterDeclaration,
+  missingAgentAdapterAction,
+  parseAgentAdapterV1Declaration,
 } from '@clowder-ai/agent-contract';
 import {
   isPluginDeliveryInput,
@@ -19,11 +22,6 @@ import type { EntrustedWorkChangeReason } from '../../../growing/EntrustedWorkLi
 import type { MessagingService } from '../../../messaging/messaging-service.js';
 import type { SubscriptionDelivery } from '../../../messaging/subscription-delivery.js';
 import { type PluginInvocationOutcome, settlePluginInvocation } from '../../carrier/host-invocation.js';
-import {
-  type AgentAdapterDeclaration as AgentAdapterV2Declaration,
-  agentAdapterDeclaration,
-  missingAgentAdapterAction,
-} from '../../declared/agent-adapter/agent-adapter-contract.js';
 import { handlesVerifiedNativeControl } from '../../declared/agent-adapter/verified-agent-archive.js';
 import type { SharedMcpFactory } from '../../declared/shared-mcp-factory.js';
 import { type ModuleExecutionLease, ModuleExecutionWorker } from '../../execution-worker/client.js';
@@ -222,7 +220,7 @@ export interface ModulePluginRuntimeOptions {
 }
 
 interface LoadedModule {
-  readonly agentAdapter?: AgentAdapterDeclaration;
+  readonly agentAdapter?: AgentAdapterV1Declaration;
   readonly agentAdapterV2?: AgentAdapterV2Declaration;
   readonly packageRecord: ExecutablePluginPackageRecord;
   readonly packageDigest: string;
@@ -381,7 +379,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
       // Validate the private package tree before reading its activation metadata.
       await located.verifyIntegrity();
       const rawAdapter = await readPackageAgentAdapterV1Declaration(located.rootDir);
-      const adapter = rawAdapter === undefined ? undefined : parseAgentAdapterDeclaration(rawAdapter);
+      const adapter = rawAdapter === undefined ? undefined : parseAgentAdapterV1Declaration(rawAdapter);
       if (adapter?.success === false)
         throw new ExternalPluginRuntimeError('INVALID_ENTRYPOINT', 'Invalid Agent adapter declaration');
       const rawAdapterV2 = await readPackageAgentAdapterDeclaration(located.rootDir);
@@ -847,7 +845,7 @@ export class ModulePluginRuntime implements BundledPluginRuntime {
     const loaded = this.#loaded.get(pluginInstanceId);
     return loaded?.execution.exited ? undefined : loaded?.publicActions;
   }
-  agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterDeclaration | undefined {
+  agentAdapter(pluginInstanceId: string, packageDigest: string): AgentAdapterV1Declaration | undefined {
     const loaded = this.#loaded.get(pluginInstanceId);
     if (loaded?.packageDigest === packageDigest && !loaded.execution.exited) return loaded.agentAdapter;
   }

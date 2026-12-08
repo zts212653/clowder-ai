@@ -2,6 +2,7 @@ import type { NativeSessionBinding } from '@cat-cafe/shared';
 import {
   agentAdapterCancelResultSchema,
   agentAdapterContinuitySchema,
+  agentAdapterDescription,
   agentAdapterInputInspectionSchema,
   agentAdapterInputResultSchema,
   agentAdapterOpenResultSchema,
@@ -18,7 +19,6 @@ import type {
 } from '../../cats/services/agents/session-contract/types.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import { ExternalPluginRuntimeError } from '../external-runtime/types.js';
-import { agentAdapterDescription } from './agent-adapter/agent-adapter-contract.js';
 import { createNativeLivenessStream, nativeLivenessSignal } from './agent-adapter-native-liveness.js';
 
 type SessionAction =

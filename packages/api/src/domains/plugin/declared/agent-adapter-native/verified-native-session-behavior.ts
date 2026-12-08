@@ -1,12 +1,8 @@
+import { type AgentAdapterEntry, agentAdapterDeclaration, agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
 import type { PluginPackageProvenance, PluginPackageRecord } from '../../host-inventory/types.js';
-import {
-  type AgentAdapterEntry,
-  agentAdapterDeclaration,
-  agentAdapterEntries,
-} from '../agent-adapter/agent-adapter-contract.js';
 import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 
 declare const officialNativeSession: unique symbol;

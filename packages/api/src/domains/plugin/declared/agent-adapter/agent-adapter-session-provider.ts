@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { type RichMediaGalleryBlock, resolveCliEffortOverride } from '@cat-cafe/shared';
-import { agentAdapterContinuitySchema, agentAdapterInputInspectionSchema } from '@clowder-ai/agent-contract';
+import {
+  agentAdapterCancelResultSchema,
+  agentAdapterContinuitySchema,
+  agentAdapterDescription,
+  agentAdapterV2EventSchema as agentAdapterEventSchema,
+  agentAdapterInputInspectionSchema,
+  agentAdapterInputResultSchema,
+  agentAdapterOpenResultSchema,
+  agentAdapterReleaseResultSchema,
+} from '@clowder-ai/agent-contract';
 import type {
   AgentSessionEvent,
   AgentSessionProvider,
@@ -10,14 +19,6 @@ import type {
 } from '../../../cats/services/agents/session-contract/types.js';
 import type { LocalSessionReadInput } from '../../../cats/services/types.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
-import { agentAdapterDescription } from './agent-adapter-contract.js';
-import {
-  agentAdapterCancelResultSchema,
-  agentAdapterEventSchema,
-  agentAdapterInputResultSchema,
-  agentAdapterOpenResultSchema,
-  agentAdapterReleaseResultSchema,
-} from './agent-adapter-session-wire.js';
 import { projectNativeLaunch } from './project-agent-native-launch.js';
 
 type SessionOperation =

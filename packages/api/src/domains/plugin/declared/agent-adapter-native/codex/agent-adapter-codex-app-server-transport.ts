@@ -3,6 +3,7 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
+import { agentAdapterOpenResultSchema } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
@@ -31,7 +32,6 @@ import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter/agent-adapter-session-provider.js';
-import { agentAdapterOpenResultSchema } from '../../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../../agent-adapter/verified-agent-archive.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
 import { boundCatalogProbe, createDeclaredCatalogReader } from '../declared-catalog-reader.js';

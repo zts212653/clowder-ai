@@ -3,7 +3,7 @@ import { lstat, mkdtemp, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { catRegistry } from '@cat-cafe/shared';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import { type AgentAdapterNativeRuntime, agentAdapterOpenResultSchema } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { resolveCliCommand } from '../../../../utils/cli-resolve.js';
 import { buildChildEnv } from '../../../../utils/cli-spawn.js';
@@ -21,7 +21,6 @@ import {
 import { readOpenCodeImport } from '../../../cats/services/session/import/OpenCodeLocalSessionReader.js';
 import type { ResolveAgentAdapterV2Transport } from '../agent-adapter/agent-adapter-access.js';
 import type { AgentAdapterV2HostContext } from '../agent-adapter/agent-adapter-session-provider.js';
-import { agentAdapterOpenResultSchema } from '../agent-adapter/agent-adapter-session-wire.js';
 import { isVerifiedAgentArchive } from '../agent-adapter/verified-agent-archive.js';
 import { matchesRuntimeOfficialAgentProvider } from '../agent-adapter-official-clients.js';
 import { grantOpenCodeLocalSessions } from './agent-adapter-opencode-acp-grant.js';

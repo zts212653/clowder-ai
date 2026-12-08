@@ -1,6 +1,10 @@
 import { addAbortListener } from 'node:events';
 import {
+  type AgentAdapterEntry,
   type AgentAdapterNativeRuntime,
+  type AgentAdapterOperation,
+  agentAdapterActionName,
+  agentAdapterEntries,
   agentAdapterLocalSessionListSchema,
   agentAdapterLocalSessionSchema,
 } from '@clowder-ai/agent-contract';
@@ -19,12 +23,6 @@ import type { PluginInventoryStore } from '../../host-inventory/ports.js';
 import type { AgentAdapterAccountScope } from '../agent-adapter-access.js';
 import type { createUnifiedSessionGrant } from '../agent-adapter-native/unified-session-grant.js';
 import { nativeSessionPluginIds } from '../agent-adapter-official-clients.js';
-import {
-  type AgentAdapterEntry,
-  type AgentAdapterOperation,
-  agentAdapterActionName,
-  agentAdapterEntries,
-} from './agent-adapter-contract.js';
 import {
   type AgentAdapterV2HostContext,
   createAgentAdapterV2SessionProvider,

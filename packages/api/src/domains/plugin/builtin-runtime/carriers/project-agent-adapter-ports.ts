@@ -1,5 +1,8 @@
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import type { AgentAdapterEntry, AgentAdapterOperation } from '../../declared/agent-adapter/agent-adapter-contract.js';
+import {
+  type AgentAdapterEntry,
+  type AgentAdapterNativeRuntime,
+  type AgentAdapterOperation,
+} from '@clowder-ai/agent-contract';
 
 /** The resolver provides authorized ports; this projection narrows them to the current action. */
 export function projectAgentAdapterPorts(

@@ -1,5 +1,6 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
 import type { RedisClient } from '@cat-cafe/shared/utils';
+import { agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { getCatModel } from '../../../config/cat-models.js';
 import type { InvocationDeps } from '../../cats/services/agents/invocation/invoke-single-cat.js';
 import { CODEX_SIGNATURE_BOUNDARY_INSTRUCTION } from '../../cats/services/agents/providers/codex-plugin-native-launch.js';
@@ -11,7 +12,6 @@ import type { FileProfileRepository } from '../../cats/services/profile/ProfileR
 import type { IMessageStore } from '../../cats/services/stores/ports/MessageStore.js';
 import type { IThreadStore } from '../../cats/services/stores/ports/ThreadStore.js';
 import type { ITurnExecutionStore } from '../../cats/services/stores/ports/TurnExecutionStore.js';
-import { agentAdapterEntries } from '../declared/agent-adapter/agent-adapter-contract.js';
 import { verifyOfficialNativeSession } from '../declared/agent-adapter-native/verified-native-session-behavior.js';
 import { codexAdapter } from '../declared/agent-adapter-official-clients.js';
 import { RedisPluginPrivateStorage } from '../host-surface/plugin-private-storage.js';

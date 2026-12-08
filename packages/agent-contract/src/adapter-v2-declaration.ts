@@ -1,10 +1,7 @@
 import { CAT_CARRIERS } from '@cat-cafe/shared';
-import {
-  AGENT_ADAPTER_OPTIONAL_OPERATIONS,
-  agentAccessModelCatalogSchema,
-  agentAdapterMcpSchema,
-} from '@clowder-ai/agent-contract';
 import { z } from 'zod';
+import { AGENT_ADAPTER_OPTIONAL_OPERATIONS, agentAdapterMcpSchema } from './adapter-declaration.js';
+import { agentAdapterLaunchPlanSchema } from './adapter-launch-plan.js';
 
 export const AGENT_ADAPTER_FILE = 'agent-adapter-v2.json';
 const required = ['describe', 'detect', 'openSession', 'startTurn', 'cancel', 'release'] as const;
@@ -25,6 +22,14 @@ const identity = {
       'Required operations must be present and unique',
     ),
 };
+const applicationPolicy = z.enum(['live', 'restart']);
+const agentAdapterAppliesSchema = z.strictObject({
+  prompt: applicationPolicy,
+  tools: applicationPolicy,
+  model: applicationPolicy,
+  options: applicationPolicy,
+});
+
 const singletonAdapter = z.strictObject({ protocolVersion: z.literal(2), ...identity });
 const catalogField = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/i);
 const catalogFields = z.array(catalogField).min(1).max(16);
@@ -38,6 +43,32 @@ const catalogProbe = z.strictObject({
   }),
 });
 export type DeclaredCatalogProbe = z.infer<typeof catalogProbe>;
+
+// The manifest may use fixed-width ASCII segments and one variable-width final
+// character class. This is enough for UUIDs and opaque IDs, without backtracking
+// constructs such as alternatives, groups, lookarounds, or backreferences.
+const sessionIdPatternSource =
+  /^\^(?:[A-Za-z0-9_-]|\[[A-Za-z0-9_-]+\](?:\{[1-9][0-9]{0,2}\})?)+(?:\[[A-Za-z0-9_-]+\]\{[0-9]{1,3},[1-9][0-9]{0,2}\})?\$$/;
+export const agentAdapterSessionIdPatternSchema = z
+  .string()
+  .max(256)
+  .refine((pattern) => {
+    if (!pattern.endsWith('$') || !sessionIdPatternSource.test(pattern)) return false;
+    try {
+      new RegExp(pattern);
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'Expected an anchored session ID pattern with fixed-width ASCII segments')
+  .brand<'AgentAdapterSessionIdPattern'>();
+
+export type AgentAdapterSessionIdPattern = z.infer<typeof agentAdapterSessionIdPatternSchema>;
+
+export function matchesAgentAdapterSessionId(pattern: AgentAdapterSessionIdPattern, value: string): boolean {
+  return value.length > 0 && value.length <= 200 && !/[^A-Za-z0-9_-]/.test(value) && new RegExp(pattern).test(value);
+}
+
 const adapterEntry = z
   .strictObject({
     ...identity,
@@ -47,7 +78,15 @@ const adapterEntry = z
       .nonempty()
       .refine((carriers) => new Set(carriers).size === carriers.length, 'Carriers must be unique'),
     implicitBinding: z.boolean().optional(),
+    applies: agentAdapterAppliesSchema.optional(),
     catalogProbe: catalogProbe.optional(),
+    sessionIdPattern: agentAdapterSessionIdPatternSchema.optional(),
+    launchPlan: z
+      .array(agentAdapterLaunchPlanSchema)
+      .min(1)
+      .max(16)
+      .refine((plans) => new Set(plans.map(({ id }) => id)).size === plans.length, 'Launch plan IDs must be unique')
+      .optional(),
     legacyRefs: z
       .array(z.string().regex(/^plugin:[a-z0-9][a-z0-9._-]{0,127}\/[a-z0-9][a-z0-9._-]{0,63}$/))
       .max(16)
@@ -87,6 +126,10 @@ const packageAdapters = z.strictObject({
 
 export const agentAdapterDeclaration = z.union([singletonAdapter, packageAdapters]);
 export type AgentAdapterDeclaration = z.infer<typeof agentAdapterDeclaration>;
+
+export function parseAgentAdapterDeclaration(input: unknown) {
+  return agentAdapterDeclaration.safeParse(input);
+}
 export type AgentAdapterOperation = z.infer<typeof operation>;
 export type AgentAdapterEntry = z.infer<typeof adapterEntry> | z.infer<typeof singletonAdapter>;
 
@@ -119,11 +162,10 @@ export function missingAgentAdapterAction(
 
 const label = z.string().trim().min(1).max(120);
 const value = z.string().min(1).max(512);
-const applies = z.enum(['live', 'restart']);
 export const agentAdapterDescription = z.strictObject({
   title: label,
   mcp: agentAdapterMcpSchema.optional(),
-  applies: z.strictObject({ prompt: applies, tools: applies, model: applies, options: applies }).optional(),
+  applies: agentAdapterAppliesSchema.optional(),
   input: z
     .strictObject({
       steer: z.boolean().optional(),
@@ -144,7 +186,6 @@ export const agentAdapterOptions = z.strictObject({
   models: z.array(choice.extend({ efforts: z.array(choice).max(32).optional() })).max(256),
   effortOptions: z.array(choice).max(32).optional(),
 });
-export const agentAdapterCatalog = agentAccessModelCatalogSchema.strict();
 export const agentAdapterAccount = z.strictObject({
   protocols: z.array(label).max(16),
   // Locations are relative to the Host-owned account directory.

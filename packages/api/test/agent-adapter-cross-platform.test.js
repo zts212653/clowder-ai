@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { agentAdapterDetection } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
+import { agentAdapterDetection } from '@clowder-ai/agent-contract';
 import {
   createUnixProviderHostScope,
   isPrivateDirectorySecure,

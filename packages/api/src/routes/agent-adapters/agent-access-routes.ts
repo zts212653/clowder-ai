@@ -4,6 +4,7 @@ import {
   type AgentAccessReadiness,
   agentAccessClientDirectorySchema,
   agentAccessDetectRequestSchema,
+  agentAdapterEntries,
 } from '@clowder-ai/agent-contract';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -11,7 +12,6 @@ import { sessionImplementationKey } from '../../domains/cats/services/agents/ses
 import { parsePluginAgentRef } from '../../domains/cats/services/agents/session-contract/plugin-agent-provider.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../../domains/plugin/bundled-plugin-definitions.js';
 import type { createAgentAdapterV2Access } from '../../domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterEntries } from '../../domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import { findDshAdapterDesktop } from '../../domains/plugin/declared/agent-adapter-native/dsh/agent-adapter-dsh-native-grant.js';
 import {
   dshDesktopAdapterRef,

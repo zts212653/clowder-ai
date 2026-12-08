@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { agentAdapterDeclaration, agentAdapterEntries } from '@clowder-ai/agent-contract';
 import { BUNDLED_PACKAGE_ARCHIVES } from '../src/domains/plugin/bundled-package-index.js';
 import { BUNDLED_AGENT_DEFINITIONS } from '../src/domains/plugin/bundled-plugin-definitions.js';
 import type { PluginRuntimeAdmission } from '../src/domains/plugin/carrier/runtime-carrier.js';
-import {
-  agentAdapterDeclaration,
-  agentAdapterEntries,
-} from '../src/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 import {
   handlesVerifiedNativeControl,
   isVerifiedAgentArchive,

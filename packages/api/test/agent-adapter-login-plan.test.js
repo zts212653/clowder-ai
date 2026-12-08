@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { agentAdapterDeclaration } from '@clowder-ai/agent-contract';
 import { SessionImplementationRegistry } from '../dist/domains/cats/services/agents/session-contract/implementation-registry.js';
 import { createAgentAdapterV2Access } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-access.js';
-import { agentAdapterDeclaration } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 
 const ref = { pluginId: 'official.agent-codex', contributionId: 'codex' };
 const catalog = { catalogId: ref.pluginId, packageName: '@clowder-ai/agent-codex' };

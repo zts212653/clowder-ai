@@ -1,5 +1,9 @@
 import { catRegistry, createCatId } from '@cat-cafe/shared';
-import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
+import {
+  type AgentAdapterEntry,
+  type AgentAdapterNativeRuntime,
+  type AgentAdapterOperation,
+} from '@clowder-ai/agent-contract';
 import { captureInvocationPluginMcpCurrentness } from '../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import { getRegisteredAcpConfig } from '../../../../config/cat-config-loader.js';
 import { resolveDefaultMcpServerPath } from '../../../../mcp/mcp-server-path.js';
@@ -12,7 +16,6 @@ import type { HostSessionImplementation } from '../../../cats/services/agents/se
 import { HostProviderLaunchRejected } from '../../../cats/services/agents/session-contract/types.js';
 import type { ToolExecutionPolicy } from '../../../cats/services/types.js';
 import type { PluginRuntimeAdmission } from '../../carrier/runtime-carrier.js';
-import type { AgentAdapterEntry, AgentAdapterOperation } from '../agent-adapter/agent-adapter-contract.js';
 import type { AgentAdapterRuntimeGrant } from '../agent-adapter-access.js';
 import { officialNativeClients, resolveRuntimeMemberSessionRef } from '../agent-adapter-official-clients.js';
 import {

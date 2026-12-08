@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { AGENT_ADAPTER_FILE } from '@clowder-ai/agent-contract';
 import { preflightAgentAdapterActivation } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-activation-preflight.js';
-import { AGENT_ADAPTER_FILE } from '../dist/domains/plugin/declared/agent-adapter/agent-adapter-contract.js';
 
 test('candidate Agent actions are checked in a Worker without the live Host or parent environment', async (t) => {
   const parent = resolve(tmpdir());

@@ -1,19 +1,20 @@
-import { agentAccessModelCatalogSchema, parseAgentAdapterQuota } from '@clowder-ai/agent-contract';
+import {
+  type AgentAdapterEntry,
+  type AgentAdapterOperation,
+  agentAccessModelCatalogSchema,
+  agentAdapterAccount,
+  agentAdapterCatalog,
+  agentAdapterDescription,
+  agentAdapterDetection,
+  agentAdapterOptions,
+  parseAgentAdapterQuota,
+} from '@clowder-ai/agent-contract';
 import { sessionImplementationKey } from '../../../cats/services/agents/session-contract/implementation-registry.js';
 import { ExternalPluginRuntimeError } from '../../external-runtime/types.js';
 import type { PluginInstanceRecord, PluginPackageProvenance } from '../../host-inventory/types.js';
 import type { AdapterCatalogIdentity, AgentAdapterAccountScope } from '../agent-adapter-access.js';
 import { matchesOfficialAgentCatalog } from '../agent-adapter-official-clients.js';
 import type { CallOptions, Ref, SelectedTransport } from './agent-adapter-access.js';
-import {
-  type AgentAdapterEntry,
-  type AgentAdapterOperation,
-  agentAdapterAccount,
-  agentAdapterCatalog,
-  agentAdapterDescription,
-  agentAdapterDetection,
-  agentAdapterOptions,
-} from './agent-adapter-contract.js';
 import { type AccountSlot, agentAdapterAccountContext } from './portable-agent-adapter-scope.js';
 
 export function createAgentAdapterV2Discovery({
