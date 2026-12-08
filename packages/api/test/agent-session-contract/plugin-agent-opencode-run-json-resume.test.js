@@ -142,7 +142,10 @@ test(
     assert.deepEqual(f.launches, []);
 
     updateDatabase((db) => db.prepare('UPDATE session_v2 SET id = ?').run(nativeId));
-    await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId));
+    assert.deepEqual(await f.transport('openSession', f.resumeParams(), signal, f.openContext(nativeId)), {
+      ok: true,
+      binding: { state: 'bound', nativeSessionId: nativeId },
+    });
     await f.spawnTurn();
     assert.equal(f.launches.length, 1);
     assert.ok(f.launches[0].args.includes(nativeId));
