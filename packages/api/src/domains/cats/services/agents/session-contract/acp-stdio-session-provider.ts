@@ -5,6 +5,7 @@ import {
   invocationPluginMcpIssues,
 } from '../../../../../config/capabilities/invocation-plugin-mcp-view.js';
 import type { AcpVariantConfig } from '../../../../../config/cat-config-loader.js';
+import { buildCliDiagnosticContext } from '../../../../../utils/cli-diagnostics.js';
 import {
   type AgentAdapterSessionScope,
   createAgentAdapterSessionProvider,
@@ -449,18 +450,32 @@ export function createAcpStdioSessionProvider({
               : sessionPrepared
                 ? 'prompt_failure'
                 : 'init_failure';
-        const diagnostic = error instanceof AcpProtocolError ? error.data : undefined;
-        const detail =
-          diagnostic && typeof diagnostic === 'object' && 'error' in diagnostic && typeof diagnostic.error === 'string'
-            ? diagnostic.error
-            : '';
+        const protocolError = error instanceof AcpSessionBindingError ? error.cause : error;
+        const data = protocolError instanceof AcpProtocolError ? protocolError.data : undefined;
+        const envelope = data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined;
+        const detail = protocolError === error && typeof envelope?.error === 'string' ? envelope.error : '';
+        const rawText = envelope?.diagnostics;
+        const cliDiagnostics =
+          typeof rawText === 'string' && rawText.trim()
+            ? buildCliDiagnosticContext({
+                rawText,
+                debugRef: { command: config.provider ?? config.clientId, signal: null },
+              })
+            : undefined;
         const message = error instanceof Error ? error.message : 'ACP turn failed';
-        yield {
-          type: 'error',
-          code: errorCode,
-          message: detail ? message + ' — ' + detail : message,
-          disposition: 'terminal',
-        };
+        const display = detail ? message + ' — ' + detail : message;
+        if (cliDiagnostics) {
+          yield {
+            [hostAcpUpdate]: {
+              type: 'error',
+              catId: config.id,
+              errorCode,
+              error: display,
+              metadata: { provider: config.provider ?? config.clientId, model, cliDiagnostics },
+              timestamp: Date.now(),
+            },
+          };
+        } else yield { type: 'error', code: errorCode, message: display, disposition: 'terminal' };
       }
     } finally {
       permissionLifetime.abort('provider_cancelled');

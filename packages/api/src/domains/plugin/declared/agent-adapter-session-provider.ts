@@ -82,6 +82,14 @@ function projectHostAcpUpdate(message: AgentMessage): Record<string, unknown> | 
         name: message.toolName,
         input: message.toolInput,
       };
+    case 'error':
+      return {
+        type: 'error',
+        code: message.errorCode ?? 'prompt_failure',
+        message: message.error ?? 'ACP turn failed',
+        disposition: 'terminal',
+        cliDiagnostics: message.metadata?.cliDiagnostics,
+      };
     case 'status':
       return { type: 'status', detail: message.content };
     case 'system_info':
