@@ -85,6 +85,10 @@ function checkRecentWorksAvailability() {
   return { observed, missingUrls, complete: () => linksComplete };
 }
 
+function selectedWorkRevisionsAreCurrent(artifacts: readonly GlobalArtifactDTO[]) {
+  return artifacts.every(({ work }) => !work || work.ownerRevision === work.currentOwnerRevision);
+}
+
 type WorkHistory = {
   messages: readonly StoredMessage[];
   complete: boolean;
@@ -169,7 +173,7 @@ export async function readRecentWorksView(input: {
       : collectRecentProjectWorkCandidates({ ...scanInput, store: input.messageStore });
   }).catch(() => undefined);
   const availability = checkRecentWorksAvailability();
-  // A normal request resolves only the top window. Expand when family collapse leaves fewer than limit cards.
+  // Expand the top window when family collapse leaves too few cards or a selected revision is stale.
   const windowSize = Math.max(input.limit * 4, 24);
   const lineageBudget = windowSize * 4;
   const lineageByArtifact = new WeakMap<GlobalArtifactDTO, { artifact: GlobalArtifactDTO; resolved: boolean }>();
@@ -229,7 +233,11 @@ export async function readRecentWorksView(input: {
         projected.push(enriched?.artifact ?? artifact);
       }
       artifacts = projectRecentWorks(projected, workLineage, input.limit);
-    } while (artifacts.length < input.limit && rank < ordered.length && projected.length < lineageBudget);
+    } while (
+      rank < ordered.length &&
+      projected.length < lineageBudget &&
+      (artifacts.length < input.limit || (workLineage === 'resolved' && !selectedWorkRevisionsAreCurrent(artifacts)))
+    );
     return {
       artifacts,
       total: artifacts.length,
@@ -238,7 +246,7 @@ export async function readRecentWorksView(input: {
         accepted.every((group) => group.complete) &&
         availability.complete() &&
         candidates.length <= SCAN_ARTIFACT_LIMIT &&
-        (rank === ordered.length || artifacts.length >= input.limit) &&
+        (rank === ordered.length || (artifacts.length >= input.limit && selectedWorkRevisionsAreCurrent(artifacts))) &&
         (artifacts.length === 0 || workLineage === 'resolved'),
     };
   };
@@ -257,7 +265,10 @@ export async function readRecentWorksView(input: {
     let result = scan.complete || recentCoverage.length >= input.limit ? await project(scan, owned) : undefined;
     let historyPending = false;
     let historyIncomplete = false;
-    if (!scan.complete && (result?.artifacts.length ?? 0) < input.limit) {
+    if (
+      !scan.complete &&
+      (!result || result.artifacts.length < input.limit || !selectedWorkRevisionsAreCurrent(result.artifacts))
+    ) {
       const history = await readHistory();
       if (history === 'pending') historyPending = true;
       else if (history) {
@@ -290,11 +301,13 @@ export async function readRecentWorksView(input: {
                 if (
                   page.endsTimelineGroup &&
                   result.artifacts.length >= input.limit &&
-                  result.artifacts.at(-1)!.createdAt > page.oldestTime
+                  result.artifacts.at(-1)!.createdAt > page.oldestTime &&
+                  result.workLineage === 'resolved' &&
+                  selectedWorkRevisionsAreCurrent(result.artifacts)
                 ) {
                   timing.earlyStopBatches = timing.historyBatches;
                   historyPrefixProven = true;
-                  // Early stop proves the displayed prefix only.
+                  // Older source timestamps cannot replace a selected family's current owner revision.
                   scan = { ...scan, complete: false };
                   break;
                 }

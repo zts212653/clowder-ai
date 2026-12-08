@@ -7,6 +7,8 @@ import { type TestContext, test } from 'node:test';
 import type { MessageMediaPublicationSource } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import sharp from 'sharp';
+import type { IMessageStore } from '../src/domains/cats/services/stores/ports/MessageStore.js';
+import { readRecentWorksView } from '../src/routes/recent-works-view.js';
 import { threadsRoutes } from '../src/routes/threads.js';
 import { createLiveReviewFixture } from './helpers/artifact-review-live-fixture.js';
 
@@ -84,6 +86,93 @@ test('owner GET /api/artifacts walks the real F309 publication path and returns 
     ownerRevision: retained.ownerRevision,
     currentOwnerRevision: retained.ownerRevision,
   });
+});
+
+test('recent Works checks a real F309 family across older candidate batches and lineage windows', async (t) => {
+  const f = await fixture(t);
+  const first = await f.media.prepare({
+    source: f.originalSource,
+    operationId: 'history-source-v1',
+    principal: f.human,
+  });
+  const anchor = f.publication.timestamp;
+  const publish = (name: string, timestamp: number) =>
+    f.messages.append({
+      userId: f.human.userId,
+      threadId: f.thread.id,
+      timestamp,
+      from: { kind: 'agent', catId: f.publication.catId! },
+      content: 'Published image',
+      mentions: [],
+      extra: {
+        rich: {
+          v: 1,
+          blocks: [{ kind: 'media_gallery', id: name, v: 1, items: [{ url: `/uploads/${name}`, alt: name }] }],
+        },
+      },
+    });
+  const ordinary = Array.from({ length: 31 }, (_, i) => publish(`ordinary-${i}.png`, anchor - i - 1));
+  const current = publish('version-2.png', anchor - 100);
+  await writeFile(join(f.root, 'version-2.png'), f.png);
+  await f.owner.settle({
+    contentRef: first.contentRef,
+    expectedOwnerRevision: first.ownerRevision,
+    bytes: f.png,
+    operationId: 'older-history-source-v2',
+    actor: f.cat.actor,
+    sourcePublication: {
+      artifactRef: '/uploads/version-2.png',
+      sourceRef: `message:${f.thread.id}:${current.id}`,
+      revision: String(current.timestamp),
+    },
+  });
+
+  let hydrated = 0;
+  const history = {
+    messages: [],
+    complete: true,
+    async *batches() {
+      hydrated += 1;
+      yield { messages: [f.publication, ...ordinary], oldestTime: ordinary.at(-1)!.timestamp, endsTimelineGroup: true };
+      hydrated += 1;
+      yield { messages: [current], oldestTime: current.timestamp, endsTimelineGroup: true };
+    },
+  };
+  const messageStore = {
+    getOwnerBeforeBounded: async (_owner: string, time: number, limit: number) => ({
+      messages: [],
+      scannedCount: limit,
+      storageRoundTrips: 1,
+      exhausted: false,
+      oldestTimelineGroupComplete: true,
+      nextCursor: { id: String(time), timestamp: time - 1 },
+    }),
+    getRecentOwnerWorkCandidates: async () => history,
+  } as IMessageStore;
+  const resolvedRevisions = new Set<number>();
+  const result = await readRecentWorksView({
+    userId: f.human.userId,
+    limit: 1,
+    threadStore: f.threads,
+    messageStore,
+    independent: undefined,
+    resolveLineage: async (artifacts) => {
+      const versions = await f.globalArtifactWorkLineage.resolve({ ownerUserId: f.human.userId, artifacts });
+      const projected = artifacts.map((artifact, index) => {
+        const work = versions[index];
+        if (!work) return artifact;
+        assert.equal(work.currentOwnerRevision, 2);
+        resolvedRevisions.add(work.ownerRevision);
+        return { ...artifact, work };
+      });
+      return { artifacts: projected, workLineage: 'resolved' };
+    },
+    readAccepted: async () => ({ artifacts: [], complete: true }),
+  });
+
+  assert.equal(result.artifacts[0]?.sourceMessageId, ordinary[0]!.id);
+  assert.deepEqual([...resolvedRevisions], [1, 2]);
+  assert.equal(hydrated, 2);
 });
 
 test('thread GET reads the existing F309 owner version without importing or modifying its manifest', async (t) => {
