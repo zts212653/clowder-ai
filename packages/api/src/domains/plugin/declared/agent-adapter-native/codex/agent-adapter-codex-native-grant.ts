@@ -47,11 +47,11 @@ import {
   launchWithVerifiedMessageImages,
   VerifiedMessageImageError,
 } from '../../../../cats/services/agents/verified-message-image-input.js';
+import { createAgentAdapterNativeProcess } from '../../agent-adapter/agent-adapter-native-process.js';
+import { captureAgentSessionFileAppend } from '../../agent-adapter/agent-session-file-append.js';
 import type { AgentAdapterRuntimeGrant } from '../../agent-adapter-access.js';
 import { codexAdapter } from '../../agent-adapter-official-clients.js';
-import { createAgentAdapterNativeProcess } from '../../agent-adapter/agent-adapter-native-process.js';
 import { matchesOfficialNativeSession } from '../verified-native-session-behavior.js';
-import { captureCodexCliContext } from './agent-adapter-codex-cli-context.js';
 
 const nativeId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const activations = new WeakMap<
@@ -535,11 +535,12 @@ export function grantAgentAdapterCodexExec(
   const session = sessions?.get(key);
   if (!session || (scope.nativeSessionId !== undefined && !nativeId.test(scope.nativeSessionId))) return;
   let launched = false;
-  let readNativeUsage: Awaited<ReturnType<typeof captureCodexCliContext>>;
+  let readSessionAppend: Awaited<ReturnType<typeof captureAgentSessionFileAppend>>;
   let servedModel: ReturnType<typeof createCodexServedModelTracker> | undefined;
   const approveLaunch = async (
     { hostSessionId, args, stdin }: Parameters<NonNullable<AgentAdapterNativeRuntime['run']>>[0],
     stageImageArgs: () => Promise<string[]>,
+    signal: AbortSignal,
   ) => {
     const prefix = scope.nativeSessionId ? ['exec', 'resume', scope.nativeSessionId] : ['exec'];
     const instructions = `developer_instructions=${JSON.stringify(scope.instructions)}`;
@@ -815,7 +816,12 @@ export function grantAgentAdapterCodexExec(
     }
     if (session.firstPartyCli && scope.recordNativeUsage) {
       const codexHome = env.CODEX_HOME || join(env.HOME ?? homedir(), '.codex');
-      readNativeUsage = await captureCodexCliContext(join(codexHome, 'sessions'), scope.nativeSessionId, stdin);
+      readSessionAppend = await captureAgentSessionFileAppend({
+        root: join(codexHome, 'sessions'),
+        resumedId: scope.nativeSessionId,
+        suffix: '.jsonl',
+        signal,
+      });
     }
     return {
       command,
@@ -850,7 +856,7 @@ export function grantAgentAdapterCodexExec(
       const semanticCompletion = session.firstPartyCli ? new AbortController() : undefined;
       const launch = (stageImageArgs: () => Promise<string[]>) =>
         createAgentAdapterNativeProcess(async (request) => ({
-          ...(await approveLaunch(request, stageImageArgs)),
+          ...(await approveLaunch(request, stageImageArgs, lifetime)),
           semanticCompletionSignal: semanticCompletion?.signal,
         }))(input, lifetime);
       const observeNativeRun = async function* (
@@ -902,8 +908,9 @@ export function grantAgentAdapterCodexExec(
             !ambiguous &&
             !lifetime.aborted
           ) {
-            const usage = await readNativeUsage?.(acceptedSession, Date.now(), stdoutTurnId).catch(() => undefined);
-            if (usage && !lifetime.aborted) scope.recordNativeUsage?.(usage);
+            const append = await readSessionAppend?.(acceptedSession, Date.now()).catch(() => undefined);
+            if (append && !lifetime.aborted)
+              yield { kind: 'session_file_append' as const, nativeSessionId: acceptedSession, ...append };
             const latest = servedModel?.latest();
             const facts = servedModel?.snapshot();
             if (
@@ -936,7 +943,7 @@ export function grantAgentAdapterCodexExec(
           const stream = await launch(async () =>
             stageImages ? (await stageImages()).paths.flatMap((path) => ['--image', path]) : [],
           );
-          return semanticCompletion || rememberOAuthBinding || readNativeUsage || servedModel
+          return semanticCompletion || rememberOAuthBinding || readSessionAppend || servedModel
             ? observeNativeRun(stream)
             : stream;
         },

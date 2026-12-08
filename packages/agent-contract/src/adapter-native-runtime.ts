@@ -186,6 +186,18 @@ export const agentAdapterProfileFileSchema = agentAdapterFileRequestSchema
   .pick({ resourceId: true })
   .extend({ text: z.string().max(1024 * 1024) });
 
+export type AgentAdapterNativeFrame =
+  | { kind: 'record'; value: unknown }
+  | { kind: 'exit'; code: number | null }
+  | {
+      kind: 'session_file_append';
+      nativeSessionId: string;
+      header: string;
+      appended: string;
+      startedAt: number;
+      completedAt: number;
+    };
+
 /** Already bound to the admitted package, Host account, worktree and action. */
 export interface AgentAdapterNativeRuntime {
   /** One replacement of the exact openSession launch, after Host confirms retirement. */
@@ -257,7 +269,7 @@ export interface AgentAdapterNativeRuntime {
   run?(
     input: { hostSessionId: string; args: readonly string[]; stdin?: string },
     signal: AbortSignal,
-  ): Promise<AsyncIterable<{ kind: 'record'; value: unknown } | { kind: 'exit'; code: number | null }>>;
+  ): Promise<AsyncIterable<AgentAdapterNativeFrame>>;
   /** Binds an ACP Worker to the active, verified Host session and tool authority. */
   acpStdio?: {
     plan(

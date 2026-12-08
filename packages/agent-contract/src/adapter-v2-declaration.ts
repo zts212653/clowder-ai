@@ -230,6 +230,7 @@ const adapterEntry = z
         requiredToolsPreflight: z.boolean().optional(),
         resumeFallbackInstructions: z.boolean().optional(),
         nativeCompaction: z.boolean().optional(),
+        nativeContextFromArtifact: z.boolean().optional(),
         mcp: agentAdapterMcpSchema.optional(),
       })
       .optional(),

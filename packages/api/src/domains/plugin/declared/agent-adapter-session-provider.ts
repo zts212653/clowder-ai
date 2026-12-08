@@ -197,6 +197,7 @@ export function createAgentAdapterSessionProvider(
     readonly nativeLivenessWarnings?: boolean;
     readonly nativeContextUsage?: boolean;
     readonly acceptsNativeCompaction?: boolean;
+    readonly nativeContextFromArtifact?: boolean;
     readonly declaresInput?: boolean;
     readonly declaresInspectInput?: boolean;
     readonly continuityPreflight?: boolean;
@@ -817,7 +818,10 @@ export function createAgentAdapterSessionProvider(
                 acpStopUnconfirmed: () => acpStopUnconfirmed,
               }
             : {}),
-          readNativeUsage: options.nativeContextUsage ? () => (signal?.aborted ? undefined : nativeUsage) : undefined,
+          readNativeUsage:
+            options.nativeContextUsage && !options.nativeContextFromArtifact
+              ? () => (signal?.aborted ? undefined : nativeUsage)
+              : undefined,
           readNativeServedModel: () => (signal?.aborted ? undefined : nativeServedModel),
           readNativeGeneratedImages: portable
             ? () => (signal?.aborted ? [] : nativeGeneratedImages.values())

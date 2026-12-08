@@ -218,6 +218,7 @@ export function createUnifiedSessionGrant({
         nativeLivenessWarnings: 'carriers' in entry && entry.carriers.includes('cli'),
         nativeContextUsage: options.contextCapability !== undefined,
         acceptsNativeCompaction: 'capabilities' in entry && entry.capabilities?.nativeCompaction === true,
+        nativeContextFromArtifact: 'capabilities' in entry && entry.capabilities?.nativeContextFromArtifact === true,
       });
       const {
         contextIdentity,

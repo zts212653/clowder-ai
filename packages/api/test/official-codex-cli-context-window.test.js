@@ -9,7 +9,6 @@ import {
   resolveInvocationCapacitySnapshot,
 } from '../dist/domains/cats/services/agents/invocation/invocation-capacity-snapshot.js';
 import { invokeSingleCat } from '../dist/domains/cats/services/agents/invocation/invoke-single-cat.js';
-import { createCodexSessionContextSnapshotResolver } from '../dist/domains/cats/services/agents/providers/codex-session-context-snapshot.js';
 import { RegisteredSessionAgentService } from '../dist/domains/cats/services/agents/session-contract/registered-session-agent-service.js';
 import { ContextEpochOwner } from '../dist/domains/cats/services/session/context/ContextEpochOwner.js';
 import { InMemoryContextEpochStore } from '../dist/domains/cats/services/stores/ports/ContextEpochStore.js';
@@ -144,7 +143,6 @@ async function runWindowFixture(t, ambientCarrier) {
       userId: 'fixture',
       sessionChainStore: store,
     });
-  const readSnapshot = createCodexSessionContextSnapshotResolver({ sessionsRoot: sessions });
   const rolloutPath = join(sessions, 'rollout-fixture-' + nativeId + '.jsonl');
   const cases = [
     { name: 'new verified session', report: 245480, withQuota: true, expected: 245480 },
@@ -205,15 +203,10 @@ async function runWindowFixture(t, ambientCarrier) {
     results.push({ name, ...result });
   }
   t.diagnostic(JSON.stringify(results));
-  assert.equal(
-    (await readSnapshot(nativeId))?.contextWindowTokens,
-    245480,
-    'the generic quota-preferred reader would carry stale evidence',
-  );
-  assert.equal(
-    (await readSnapshot(foreignId))?.contextWindowTokens,
-    10000,
-    'the wrong-session file carries real competing evidence',
+  assert.match(await readFile(rolloutPath, 'utf8'), /"model_context_window":245480/);
+  assert.match(
+    await readFile(join(sessions, `rollout-fixture-${foreignId}.jsonl`), 'utf8'),
+    /"model_context_window":10000/,
   );
 }
 
