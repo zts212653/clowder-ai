@@ -34,7 +34,8 @@ assets:
   portrait.jin:
     label: 金渐层
 pdl:
-  # 只有一条侧栏：去掉窄栏，它上面的入口（待办、设置）并进侧栏，设置里第一行是回到对话；不用壁纸。
+  # 只有一条侧栏：去掉窄栏，它上面的入口（待办、设置）并进侧栏；不用壁纸。
+  # 设置的入口分成三组（团队 / 协作 / 系统，组名用默认主题已有的文案），第一行是回到对话，系统配置排在最后。
   # 布局树和插槽只能整条替换，这一段由脚本从默认主题的声明推出来，默认主题变了就重跑，不要手改。
   # >>> derived from the default theme: node test/browser/theme-preview/derive-graphite.mjs
   layout:
@@ -158,8 +159,7 @@ pdl:
       display: row
       label: t:entryLayout.slot.settingsMenu
       accepts: "*"
-      itemActions:
-        - pin
+      itemActions: []
       extensible: false
       opens:
         anchor: main
@@ -170,6 +170,7 @@ pdl:
           open:
             space: cafe
           icon: left
+        - id: "#team"
         - id: members
           title: t:member.title
           icon: users
@@ -178,16 +179,22 @@ pdl:
           also:
             - member
             - memberNew
-        - id: accounts
-          title: t:accounts.title
-          icon: key
-          open:
-            page: accounts
         - id: profiles
           title: t:profiles.title
           icon: person
           open:
             page: profiles
+        - id: accounts
+          title: t:accounts.title
+          icon: key
+          open:
+            page: accounts
+        - id: "#collab"
+        - id: rules
+          title: t:rules.title
+          icon: rules
+          open:
+            page: rules
         - id: skills
           title: Skill
           icon: bolt
@@ -203,13 +210,6 @@ pdl:
           also:
             - mcpItem
             - mcpNew
-        - id: market
-          title: t:mcp.market
-          icon: store
-          open:
-            page: market
-          also:
-            - marketItem
         - id: ext
           title: t:ext.title
           icon: puzzle
@@ -217,21 +217,14 @@ pdl:
             page: ext
           also:
             - extItem
-        - id: rules
-          title: t:rules.title
-          icon: rules
+        - id: market
+          title: t:mcp.market
+          icon: store
           open:
-            page: rules
-        - id: system
-          title: t:env.title
-          icon: sliders
-          open:
-            page: system
+            page: market
           also:
-            - general
-            - network
-            - notify
-            - env
+            - marketItem
+        - id: "#system"
         - id: appearance
           title: t:system.theme
           icon: palette
@@ -242,6 +235,16 @@ pdl:
           icon: wave
           open:
             page: voice
+        - id: system
+          title: t:env.title
+          icon: sliders
+          open:
+            page: system
+          also:
+            - general
+            - network
+            - notify
+            - env
   # <<< derived
   tokens:
     # 取值填进默认主题自己的变量名，它的样式直接生效，不用再压一遍优先级。

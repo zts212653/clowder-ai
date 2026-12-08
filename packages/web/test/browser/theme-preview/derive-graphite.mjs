@@ -32,6 +32,22 @@ const entry = (slotId, id, change = (found) => found) => {
 
 // One sidebar: no rail. Its entries move into the sidebar, and settings gets a way back as its first row.
 const back = entry('rail.mark', 'cafe', ({ asset: _asset, move: _move, ...rest }) => ({ ...rest, icon: 'left' }));
+// Settings: the same entries under three headings (the default theme already names them: pdlDoc.heads.*),
+// what a person reaches for first on top and system configuration last. An entry the default theme adds later
+// lands at the end of the last group instead of disappearing.
+const groups = {
+  team: ['members', 'profiles', 'accounts'],
+  collab: ['rules', 'skills', 'mcp', 'ext', 'market'],
+  system: ['appearance', 'voice', 'system'],
+};
+const placed = new Set(Object.values(groups).flat());
+const unplaced = base.slots['nav.settings'].kids.map((kid) => kid.id).filter((id) => !placed.has(id));
+if (unplaced.length) console.warn(`New settings entries, appended to the last group: ${unplaced.join(', ')}`);
+groups.system.push(...unplaced);
+const settings = Object.entries(groups).flatMap(([head, ids]) => [
+  { id: `#${head}` },
+  ...ids.map((id) => entry('nav.settings', id)),
+]);
 const delta = {
   layout: {
     background: { image: 'none', veil: 100 },
@@ -47,7 +63,8 @@ const delta = {
       entry('nav.cafe', 'memory'),
       entry('rail.bottom', 'settings'),
     ]),
-    'nav.settings': slot('nav.settings', [back, ...inline(base.slots['nav.settings'].kids)]),
+    // No rail to pin an entry to, so the per-row pin action goes too.
+    'nav.settings': { ...slot('nav.settings', [back, ...settings]), itemActions: [] },
   },
 };
 
