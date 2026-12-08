@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
 import {
   type AgentAdapterControlObserver,
+  type AgentAdapterReviewItem,
   type AgentAdapterReviewSnapshot,
   agentAdapterReviewSnapshot,
 } from '@clowder-ai/agent-contract';
@@ -32,11 +33,12 @@ import type {
   LocalSessionMetadata,
   ProviderNativeControlScope,
   ProviderNativeGoalRequest,
+  ProviderNativeReviewRequest,
 } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
+import { createAgentAdapterReviewProjection } from '../../agent-adapter/agent-adapter-review-projection.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
-import { requestAuthorizedCodexReview } from './agent-adapter-codex-review-grant.js';
 import { codexV2InspectedLegacyRollout, prepareCodexV2CustomImport } from './agent-adapter-codex-v2-import.js';
 
 export { grantCodexLocalSessions } from './agent-adapter-codex-v2-import.js';
@@ -614,6 +616,102 @@ export async function readAuthorizedCodexGoal(
       if (!response.success || (response.data.goal && response.data.goal.threadId !== sessionId))
         throw new Error('authoritative_native_goal_response_invalid');
       return response.data;
+    },
+  });
+}
+
+function projectCodexReviewItem(value: unknown, completedAt: unknown): AgentAdapterReviewItem | undefined {
+  const item = asCodexAppServerRecord(value);
+  if (typeof item?.id !== 'string' || typeof completedAt !== 'number' || !Number.isFinite(completedAt)) return;
+  const { id, type, review, text } = item;
+  if (type === 'enteredReviewMode' && typeof review === 'string')
+    return { id, kind: 'mode_entered', text: review, completedAt };
+  if (type === 'exitedReviewMode' && typeof review === 'string')
+    return { id, kind: 'mode_exited', text: review, completedAt };
+  if (type === 'agentMessage' && typeof text === 'string') return { id, kind: 'message', text, completedAt };
+}
+
+function reviewTarget(target: ProviderNativeReviewRequest['target']) {
+  switch (target.kind) {
+    case 'uncommitted_changes':
+      return { type: 'uncommittedChanges' };
+    case 'base_branch':
+      return { type: 'baseBranch', branch: target.branch };
+    case 'commit':
+      return { type: 'commit', sha: target.sha, ...(target.title ? { title: target.title } : {}) };
+    case 'custom':
+      return { type: 'custom', instructions: target.instructions };
+  }
+}
+
+export function requestAuthorizedCodexReview(input: {
+  wire: AgentCarrierSession;
+  sessionId: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+  request: ProviderNativeReviewRequest;
+  observe: AgentAdapterControlObserver;
+  onUpdate?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>;
+}): Promise<AgentAdapterReviewSnapshot> {
+  const { wire, sessionId, timeoutMs, signal, request, observe, onUpdate } = input;
+  const projection = createAgentAdapterReviewProjection({ runtimeSessionId: sessionId, signal, observe, onUpdate });
+  const terminalFromTurn = (turn: ReturnType<typeof asCodexAppServerRecord>) => {
+    const status = turn?.status;
+    return {
+      kind: 'settled' as const,
+      status: status === 'completed' || status === 'interrupted' ? status : ('failed' as const),
+      hasError: typeof asCodexAppServerRecord(turn?.error)?.message === 'string',
+    };
+  };
+  let startRequested = false;
+  return runCodexAppServerNativeRpc({
+    wire,
+    threadId: sessionId,
+    timeoutMs,
+    signal,
+    onNotification(message) {
+      if (!startRequested || signal.aborted) return;
+      const params = asCodexAppServerRecord(message.params);
+      if (typeof params?.threadId !== 'string') return;
+      const turn = asCodexAppServerRecord(params.turn);
+      const turnId = message.method === 'turn/completed' ? turn?.id : params.turnId;
+      if (typeof turnId !== 'string') return;
+      const coordinate = { reviewThreadId: params.threadId, turnId };
+      if (message.method === 'turn/completed') return projection.record(coordinate, terminalFromTurn(turn));
+      const item =
+        message.method === 'item/completed' ? projectCodexReviewItem(params.item, params.completedAtMs) : undefined;
+      if (item) projection.record(coordinate, { kind: 'item', item });
+    },
+    async run(client) {
+      startRequested = true;
+      const response = asCodexAppServerRecord(
+        await client.request('review/start', {
+          threadId: sessionId,
+          target: reviewTarget(request.target),
+          delivery: request.delivery,
+        }),
+      );
+      const turn = asCodexAppServerRecord(response?.turn);
+      const reviewThreadId = response?.reviewThreadId;
+      const turnId = turn?.id;
+      if (
+        typeof reviewThreadId !== 'string' ||
+        !reviewThreadId ||
+        typeof turnId !== 'string' ||
+        !turnId ||
+        (request.delivery === 'inline' && reviewThreadId !== sessionId)
+      )
+        throw new Error('authoritative_native_review_response_invalid');
+      const now = Date.now();
+      const items = Array.isArray(turn.items)
+        ? turn.items.flatMap((item) => projectCodexReviewItem(item, now) ?? [])
+        : [];
+      return projection.accept(
+        { kind: 'accepted', reviewThreadId, turnId, items },
+        turn.status === 'completed' || turn.status === 'failed' || turn.status === 'interrupted'
+          ? terminalFromTurn(turn)
+          : undefined,
+      );
     },
   });
 }
