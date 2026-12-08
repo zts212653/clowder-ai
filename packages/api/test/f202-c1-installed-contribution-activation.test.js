@@ -245,7 +245,7 @@ test('an installed package activates and removes its declared MCP capability', a
   );
   assert.ok(capability?.mcpServer, 'the declared MCP must be installed as a Host capability');
   assert.equal(capability.mcpServer.command, process.execPath);
-  assert.match(capability.mcpServer.args?.[0] ?? '', /plugin-host\/resources/);
+  assert.ok(capability.mcpServer.args?.[0]?.includes(join('plugin-host', 'resources')));
 
   await disable(composition, installed.pluginId);
   assert.equal(
@@ -490,7 +490,8 @@ test('installed native MCP receives its scoped action token without exposing a p
 
 for (const layout of ['external', 'shipped']) {
   test(`declared MCP materialization preserves the verified ${layout} runtime dependency closure`, async () => {
-    const projectRoot = await tempRoot('cat-cafe-f202-mcp-dependency-project-');
+    // The materialized cwd appends two digests, and Windows limits the child cwd length.
+    const projectRoot = await tempRoot('f202-mcp-dep-');
     const closureRoot = await tempRoot('cat-cafe-f202-mcp-dependency-closure-');
     const packageRoot = join(closureRoot, 'package');
     const dependencyRoot = join(layout === 'shipped' ? packageRoot : closureRoot, 'node_modules');
@@ -729,7 +730,7 @@ test('a package without runtime uses the standard static skill and MCP lifecycle
     mcpContributions.map((contribution) => `plugin:${installed.pluginId}:${contribution.id}`).sort(),
   );
   for (const capability of installedCapabilities ?? []) {
-    assert.match(capability.mcpServer?.args?.[0] ?? '', /plugin-host\/resources/);
+    assert.ok(capability.mcpServer?.args?.[0]?.includes(join('plugin-host', 'resources')));
   }
   const cliConfig = JSON.parse(await readFile(join(projectRoot, '.test-cli', 'gemini.json'), 'utf8'));
   assert.equal(Object.keys(cliConfig.mcpServers ?? {}).length, 2);
