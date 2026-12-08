@@ -4,9 +4,9 @@ import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
 import {
   type AgentAdapterControlProcess,
   type AgentAdapterReviewSnapshot,
+  agentAdapterCompactionSchema,
   agentAdapterReviewSnapshot,
 } from '@clowder-ai/agent-contract';
-import { z } from 'zod';
 import { validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { usesNativeToolConfiguration } from '../../../../../config/cat-account-binding.js';
 import { resolveCatRuntimeAccount } from '../../../../../config/cat-runtime-account.js';
@@ -27,7 +27,12 @@ import type {
 import type {
   AgentService,
   LocalSessionMetadata,
+  ProviderCompactionObservation,
+  ProviderNativeCapabilitySource,
   ProviderNativeControlScope,
+  ProviderNativeGoal,
+  ProviderNativeStatus,
+  ProviderNativeThreadFork,
 } from '../../../../cats/services/types.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
@@ -162,46 +167,6 @@ export async function prepareCodexV2F322Import(
 
 const ref = 'plugin:official.agent-codex/codex-app-server';
 
-const rateWindow = z.object({ usedPercent: z.number(), resetsAt: z.number().nullable() });
-const statusReason = z.enum(['provider_request_failed', 'invalid_response']);
-const statusFields = {
-  thread: {
-    status: z.enum(['notLoaded', 'idle', 'systemError', 'active']),
-    canAcceptDirectInput: z.boolean().nullable(),
-  },
-  capabilities: { imageGeneration: z.boolean(), namespaceTools: z.boolean(), webSearch: z.boolean() },
-  permissionProfiles: { activeId: z.null(), profiles: z.array(z.object({ id: z.string(), allowed: z.boolean() })) },
-  account: {
-    authenticated: z.boolean(),
-    kind: z.enum(['apiKey', 'chatgpt', 'amazonBedrock']).optional(),
-    plan: z.string().optional(),
-  },
-  rateLimits: { primary: rateWindow.nullable(), secondary: rateWindow.nullable(), reachedType: z.string().nullable() },
-  nativeThreadList: { count: z.number().int().nonnegative(), boundThreadPresent: z.boolean(), hasMore: z.boolean() },
-};
-const availableStatus = <Shape extends z.ZodRawShape>(fields: Shape) =>
-  z.union([
-    z.object({ ...fields, availability: z.literal('available') }),
-    z.object({ availability: z.literal('unavailable'), reason: statusReason }),
-  ]);
-const statusReceipt = z.object({
-  runtimeSessionId: z.string(),
-  source: z.literal('codex_app_server'),
-  observedAt: z.number(),
-  thread: availableStatus(statusFields.thread),
-  capabilities: availableStatus(statusFields.capabilities),
-  permissionProfiles: availableStatus(statusFields.permissionProfiles),
-  account: availableStatus(statusFields.account),
-  rateLimits: availableStatus(statusFields.rateLimits),
-  nativeThreadList: availableStatus(statusFields.nativeThreadList),
-});
-const forkReceipt = z.object({
-  sourceRuntimeSessionId: z.string(),
-  forkedRuntimeSessionId: z.string().min(1),
-  source: z.literal('codex_app_server'),
-  observedAt: z.number(),
-});
-
 type NativeControlInput = {
   sessionId: string;
   invocationId: string;
@@ -290,47 +255,15 @@ async function runCodexNativeControl<T>(
   return result;
 }
 
-const compactionReceipt = z.object({
-  eventId: z.string().min(1).max(500),
-  runtimeSessionId: z.string(),
-  evidenceRef: z.string().min(1).max(500),
-});
+type ControlResult = {
+  goal: ProviderNativeGoal;
+  compact: ProviderCompactionObservation;
+  capabilitySource: ProviderNativeCapabilitySource;
+  status: ProviderNativeStatus;
+  fork: ProviderNativeThreadFork;
+  review: AgentAdapterReviewSnapshot;
+};
 
-const capabilityReceipt = z.object({
-  availability: z.enum(['live', 'degraded', 'unavailable']),
-  providerVersion: z.string().max(160),
-  observedAt: z.string().datetime(),
-  artifacts: z
-    .array(
-      z.object({
-        id: z.string().max(160),
-        kind: z.literal('skill'),
-        name: z.string().max(160),
-        description: z.string().max(500),
-        sourceLocator: z.string().max(2_000),
-        trustLevel: z.enum(['official', 'community']),
-        publisher: z.literal('Codex provider'),
-        lifecycle: z.object({ installed: z.literal(true), enabled: z.boolean(), maturity: z.literal('stable') }),
-      }),
-    )
-    .max(400),
-  issues: z.array(z.string().max(200)).max(20),
-});
-
-const goalFields = z.object({
-  objective: z.string().max(4_000),
-  status: z.enum(['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete']),
-  tokenBudget: z.number().nullable(),
-  tokensUsed: z.number(),
-  timeUsedSeconds: z.number(),
-  createdAt: z.number(),
-  updatedAt: z.number(),
-});
-const goalReceipt = z.object({
-  action: z.enum(['set', 'get', 'clear']),
-  runtimeSessionId: z.string(),
-  goal: goalFields.nullable(),
-});
 export function codexNativeControlsFor(
   catId: string,
   invokeModule: Parameters<ResolveAgentAdapterV2Transport>[2],
@@ -344,45 +277,42 @@ export function codexNativeControlsFor(
   | 'requestNativeGoal'
   | 'requestNativeCapabilitySource'
 > {
-  const dispatch = async <Result>(
-    operation: 'goal' | 'compact' | 'capabilitySource' | 'status' | 'fork' | 'review',
+  const dispatch = async <Operation extends keyof ControlResult>(
+    operation: Operation,
     timeoutMs: number,
     params: { sessionId: string; cwd?: string; request?: unknown },
-    receipt: z.ZodType<Result>,
     ownConnection: <Value>(
       signal: AbortSignal,
       use: (control: AgentAdapterControlProcess) => Promise<Value>,
       publishReview?: AgentAdapterControlProcess['publishReview'],
     ) => Promise<Value>,
     publishReview?: (review: AgentAdapterReviewSnapshot) => void | Promise<void>,
-  ): Promise<Result> => {
+  ): Promise<ControlResult[Operation]> => {
     const finished = new AbortController();
     const lifetime = AbortSignal.any([AbortSignal.timeout(timeoutMs), finished.signal]);
     let control: Promise<unknown> | undefined;
     try {
-      const result = receipt.parse(
-        await invokeModule(operation, params, lifetime, {
-          async withControlProcess(requested, run) {
-            if (control) throw new Error('authoritative_native_control_already_dispatched');
-            const signal = AbortSignal.any([requested, lifetime]);
-            const operationResult = ownConnection(
-              signal,
-              run,
-              publishReview &&
-                (async (update) => {
-                  signal.throwIfAborted();
-                  await publishReview(agentAdapterReviewSnapshot.parse(update));
-                }),
-            );
-            control = operationResult;
-            return operationResult;
-          },
-        }),
-      );
+      const result = await invokeModule(operation, params, lifetime, {
+        async withControlProcess(requested, run) {
+          if (control) throw new Error('authoritative_native_control_already_dispatched');
+          const signal = AbortSignal.any([requested, lifetime]);
+          const operationResult = ownConnection(
+            signal,
+            run,
+            publishReview &&
+              (async (update) => {
+                signal.throwIfAborted();
+                await publishReview(agentAdapterReviewSnapshot.parse(update));
+              }),
+          );
+          control = operationResult;
+          return operationResult;
+        },
+      });
       if (!control) throw new Error('authoritative_native_control_not_dispatched');
       await control;
       lifetime.throwIfAborted();
-      return result;
+      return result as ControlResult[Operation];
     } finally {
       finished.abort();
       await control?.catch(() => undefined);
@@ -418,7 +348,7 @@ export function codexNativeControlsFor(
                 : !usesNativeToolConfiguration(config)
             )
               throw new Error('Codex status account is unavailable');
-            return dispatch('status', timeoutMs, { sessionId, cwd }, statusReceipt, (signal, use) =>
+            return dispatch('status', timeoutMs, { sessionId, cwd }, (signal, use) =>
               withScopedCodexControlProcess(
                 config,
                 { cwd, invocationId, timeoutMs, ...(account ? { account } : {}) },
@@ -440,17 +370,13 @@ export function codexNativeControlsFor(
       };
       const workspace = scope?.source.workingDirectory;
       if (!workspace || !sessionId || !pathsEqual(cwd, workspace)) return unavailable;
-      return dispatch(
-        'capabilitySource',
-        timeoutMs,
-        { sessionId, cwd: workspace },
-        capabilityReceipt,
-        own({ ...input, sessionId }),
-      ).catch(() => unavailable);
+      return dispatch('capabilitySource', timeoutMs, { sessionId, cwd: workspace }, own({ ...input, sessionId })).catch(
+        () => unavailable,
+      );
     },
     async requestNativeCompaction(input) {
       const { sessionId, timeoutMs } = input;
-      const event = await dispatch('compact', timeoutMs, { sessionId }, compactionReceipt, own(input));
+      const event = agentAdapterCompactionSchema.parse(await dispatch('compact', timeoutMs, { sessionId }, own(input)));
       await input.onObserved?.(event);
       return event;
     },
@@ -460,15 +386,17 @@ export function codexNativeControlsFor(
       if (!sourceCwd || !targetCwd || !isAbsolute(targetCwd) || !pathsEqual(sourceCwd, targetCwd))
         throw new Error('Codex native fork target has a different workspace');
       const { sessionId, timeoutMs } = input;
-      return dispatch('fork', timeoutMs, { sessionId }, forkReceipt, own(input));
+      return dispatch('fork', timeoutMs, { sessionId }, own(input));
     },
     async requestNativeReview(input) {
       const { sessionId, timeoutMs, request, onUpdate } = input;
-      return dispatch('review', timeoutMs, { sessionId, request }, agentAdapterReviewSnapshot, own(input), onUpdate);
+      return agentAdapterReviewSnapshot.parse(
+        await dispatch('review', timeoutMs, { sessionId, request }, own(input), onUpdate),
+      );
     },
     async requestNativeGoal(input) {
       const { sessionId, request, timeoutMs } = input;
-      return dispatch('goal', timeoutMs, { sessionId, request }, goalReceipt, own(input));
+      return dispatch('goal', timeoutMs, { sessionId, request }, own(input));
     },
   };
 }
