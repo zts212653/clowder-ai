@@ -54,7 +54,7 @@ function deskRoutes(app, w, quiet, operations) {
 }
 
 test('the watcher advertises the canonical desk tool with its exact callback and unchanged six-call budget', () => {
-  const surface = watcherToolSurface({});
+  const surface = watcherToolSurface();
   const tool = surface.tools.find((entry) => entry.name === TOOL);
   assert.ok(tool, 'the native model must see the existing desk tool');
   assert.equal(
@@ -81,7 +81,7 @@ test('desk callbacks require the bound watcher ticket; replay, quiet refusal and
     w.thread.id,
     undefined,
     undefined,
-    watcherToolSurface({}).policy,
+    watcherToolSurface().policy,
   );
   const headers = { 'x-invocation-id': auth.invocationId, 'x-callback-token': auth.callbackToken };
   const payload = { messageId: card.id, sentence: '这版已做好，带给你看看。', work: WORK };

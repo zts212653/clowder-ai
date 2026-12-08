@@ -90,7 +90,7 @@ test(
       CAT_CAFE_MCP_TRANSPORT: 'stdio',
       ALLOWED_WORKSPACE_DIRS: resolve('../..'),
     };
-    const surface = watcherToolSurface(env);
+    const surface = watcherToolSurface();
     const originalHome = process.env.CODEX_HOME;
     const originalData = process.env.CAT_CAFE_DATA_DIR;
     process.env.CAT_CAFE_DATA_DIR = join(root, 'data');
@@ -134,7 +134,6 @@ test(
                 return {};
               },
               instructions: watcherSystemPrompt('codex'),
-              config: surface.config,
               tools: surface.tools.map((tool) => ({
                 name: tool.name,
                 description: tool.description,

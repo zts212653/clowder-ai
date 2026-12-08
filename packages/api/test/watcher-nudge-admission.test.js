@@ -24,7 +24,7 @@ async function setup(t, targetCatId = 'opus') {
     w.thread.id,
     'watcher-parent',
     undefined,
-    watcherToolSurface({}).policy,
+    watcherToolSurface().policy,
   );
   await w.executions.createRunning({
     invocationId: auth.invocationId,

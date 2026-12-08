@@ -4,7 +4,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODEX_LIVE_POLICY_ARGS } from '../../src/domains/cats/services/agents/providers/codex-live-policy.ts';
+import { loadCodexReadonlyFeatures } from '../helpers/bundled-codex-live-fixture.mjs';
 
 const MCP_ENV_KEYS = [
   'CAT_CAFE_API_URL',
@@ -17,8 +17,28 @@ const MCP_ENV_KEYS = [
 ];
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+export async function loadCodexLiveFixtureArgs(signal) {
+  return [
+    ...(await loadCodexReadonlyFeatures(signal)).flatMap((feature) => ['--disable', feature]),
+    '--enable',
+    'code_mode_host',
+    '--enable',
+    'multi_agent',
+    '--config',
+    'web_search="disabled"',
+    '--config',
+    'project_doc_max_bytes=0',
+    '--config',
+    'skills.include_instructions=false',
+    '--config',
+    'orchestrator.skills.enabled=false',
+    '--config',
+    'orchestrator.mcp.enabled=false',
+  ];
+}
+
 export async function probeCodexNativePolicy({
-  policyArgs = CODEX_LIVE_POLICY_ARGS,
+  policyArgs,
   invokeTools = true,
   codeMode = false,
   nativeSubtask = false,
@@ -28,6 +48,7 @@ export async function probeCodexNativePolicy({
   requestedCall,
   prepare,
 } = {}) {
+  policyArgs ??= await loadCodexLiveFixtureArgs();
   const root = await mkdtemp(join(tmpdir(), 'f290-native-policy-'));
   const privateCanary = 'F290_PRIVATE_NATIVE_CANARY';
   const marker = join(root, 'forbidden-native-effect');

@@ -1,5 +1,4 @@
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
-import { asJsonRecord } from '../../../utils/json-record.js';
 import type { BoundedWatcherNativeClient, BoundedWatcherRunPort } from './bounded-watcher-port.js';
 import { HostProviderLaunchRejected } from '../../cats/services/agents/session-contract/types.js';
 import type { PanelWatcherRunPort } from './panel/watcher-panel-tools.js';
@@ -50,12 +49,7 @@ export function watcherOpenPort(
       instructions: owner.instructions,
       tools: owner.tools,
       outputSchema: owner.outputSchema,
-      config: {
-        ...owner.config,
-        ...overrides,
-        mcp_servers: { ...asJsonRecord(owner.config.mcp_servers), ...disabledMcpServers },
-        features: { ...asJsonRecord(owner.config.features), ...asJsonRecord(overrides.features) },
-      },
+      config: { ...overrides, mcp_servers: disabledMcpServers },
     };
   });
 }

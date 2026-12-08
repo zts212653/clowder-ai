@@ -13,7 +13,6 @@ export interface BoundedWatcherRunPort {
     transportEnv: Readonly<Record<string, string>>;
   }): Promise<JsonRecord>;
   readonly instructions: string;
-  readonly config: JsonRecord;
   readonly outputSchema: JsonRecord;
   readonly tools: readonly { name: string; description?: string; inputSchema: unknown }[];
   callTool(input: JsonRecord): Promise<JsonRecord>;

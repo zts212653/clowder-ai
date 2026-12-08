@@ -83,7 +83,7 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
 
   const recovery = run.state.attempt !== undefined;
   const instructions = watcherSystemPrompt(run.session.catId);
-  const catalog = watcherToolSurface({});
+  const catalog = watcherToolSurface();
   const raw = await watcherWindow(owners.messages, source, run.state, instructions, catalog.tools, input.signal);
   const { scopeEnv, configuredSurface, parentInvocationId, auth } = await watcherInvocationAuthority(
     owners,
@@ -274,7 +274,6 @@ async function invokeWatcher(owners: WatcherInvocationOwners, input: WatcherInvo
           owners,
           run,
           bridge,
-          surface: configuredSurface,
           instructions,
           signal,
           recovery,

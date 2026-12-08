@@ -71,28 +71,29 @@ test(
   },
 );
 
-test('opening a watcher waits for native account authorization and keeps the Host budget and tool surface', async () => {
+test('opening a watcher waits for native account authorization and projects the selected provider', async () => {
   let authorized = false;
   let configurations = 0;
   const frozen = { config: {}, account: { type: 'chatgpt' }, transportEnv: {} };
+  const provider = {
+    model_provider: 'openai',
+    model_providers: { openai: { base_url: 'http://127.0.0.1:41624/fixture', supports_websockets: false } },
+  };
   const owner = {
     instructions: 'Observe this selected thread',
     tools: [],
     outputSchema: {},
-    config: { model_context_window: 30000, mcp_servers: {}, features: { hooks: false } },
     async configureProvider(input) {
       configurations++;
       assert.equal(input, frozen);
-      return { features: { enable_request_compression: false } };
+      return provider;
     },
   };
   const port = watcherOpenPort(owner, frozen, () => authorized);
   await assert.rejects(port.prepare(), /unavailable/);
   authorized = true;
   const actual = await port.prepare();
-  assert.equal(actual.config.model_context_window, 30000);
-  assert.deepEqual(actual.config.features, { hooks: false, enable_request_compression: false });
-  assert.deepEqual(actual.config.mcp_servers, {});
+  assert.deepEqual(actual.config, { ...provider, mcp_servers: {} });
   await assert.rejects(port.prepare(), /unavailable/);
   assert.equal(configurations, 1);
 });
@@ -193,9 +194,8 @@ test('opening a watcher preserves disabled ambient native MCP servers in thread 
       instructions: 'Observe this selected thread',
       tools: [],
       outputSchema: {},
-      config: { model_context_window: 30000, mcp_servers: {}, features: { hooks: false } },
       async configureProvider() {
-        return { features: { enable_request_compression: false } };
+        return {};
       },
     },
     { config: {}, account: { type: 'chatgpt' }, transportEnv: {} },

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { runCodexAppServerInitializedRpc } from './helpers/codex-control-rpc.js';
 import { createDirectJsonRpcSession } from '../dist/infrastructure/direct-json-rpc-session.js';
-import { CODEX_LIVE_POLICY_ARGS } from '../src/domains/cats/services/agents/providers/codex-live-policy.js';
+import { loadCodexLiveFixtureArgs } from './fixtures/codex-native-policy-probe.mjs';
 
 test(
   'installed native accepts idle application context and rejects empty input on an active turn',
@@ -73,7 +73,7 @@ test(
         invocationId: 'f317-local-native-fixture',
         args: [
           'app-server',
-          ...CODEX_LIVE_POLICY_ARGS,
+          ...(await loadCodexLiveFixtureArgs(t.signal)),
           '--config',
           'model_provider="fixture"',
           '--config',

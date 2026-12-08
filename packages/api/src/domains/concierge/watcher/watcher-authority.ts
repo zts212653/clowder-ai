@@ -40,7 +40,7 @@ export async function watcherInvocationAuthority(
     ALLOWED_WORKSPACE_DIRS: process.env.ALLOWED_WORKSPACE_DIRS ?? process.cwd(),
     ...(process.env.CAT_CAFE_DATA_DIR ? { CAT_CAFE_DATA_DIR: process.env.CAT_CAFE_DATA_DIR } : {}),
   };
-  const surface = watcherToolSurface(scopeEnv);
+  const configuredSurface = watcherToolSurface();
   const parentInvocationId = watcherSourceParent(run.session.catId, source.invocationId);
   const admitted = await watcherSourceExecution(owners.executions, run.session, source);
   const sourceAuth = await owners.registry.peekRecord(source.invocationId);
@@ -64,13 +64,12 @@ export async function watcherInvocationAuthority(
       source.threadId,
       parentInvocationId,
       undefined,
-      surface.policy,
+      configuredSurface.policy,
       source.causal?.triggerMessageId,
       sourceAuth?.ownerAuthProvenance ?? 'unknown',
     ));
   scopeEnv.CAT_CAFE_INVOCATION_ID = auth.invocationId;
   scopeEnv.CAT_CAFE_CALLBACK_TOKEN = auth.callbackToken;
-  const configuredSurface = watcherToolSurface(scopeEnv);
   const execution = previousAuth
     ? undefined
     : await owners.executions.createRunning({

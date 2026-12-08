@@ -2,7 +2,6 @@ import type { BoundedWatcherRunPort } from '../bounded-watcher-port.js';
 import { asJsonRecord } from '../../../../utils/json-record.js';
 import { watcherProviderOverrides } from '../watcher-provider-config.js';
 import { createWatcherRequestBoundary } from '../watcher-request-boundary.js';
-import { watcherToolSurface } from '../watcher-surface.js';
 
 /** Exact resume and read/revert only. Even an accidental turn cannot forward a model request. */
 export function watcherRetirementPort(signal: AbortSignal, beforeTurn: BoundedWatcherRunPort['beforeTurn']) {
@@ -13,7 +12,6 @@ export function watcherRetirementPort(signal: AbortSignal, beforeTurn: BoundedWa
   const port: BoundedWatcherRunPort = {
     instructions: '',
     tools: [],
-    config: watcherToolSurface({}).config,
     outputSchema: { type: 'object', properties: {}, additionalProperties: false },
     callTool: forbidden,
     accepted: forbidden,
@@ -46,7 +44,6 @@ export function watcherRetirementPort(signal: AbortSignal, beforeTurn: BoundedWa
             stream_max_retries: 0,
           },
         },
-        features: { enable_request_compression: false },
       };
     },
   };

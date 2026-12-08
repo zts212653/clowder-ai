@@ -8,6 +8,9 @@ import { createLiveCompanionWorkerPort } from '../../dist/domains/concierge/live
 import { BUNDLED_PACKAGE_ARCHIVES } from '../../dist/domains/plugin/bundled-package-index.js';
 import { preflightPluginArchive } from '../../dist/domains/plugin/external-runtime/archive-preflight.js';
 
+const sourcePrefix = 'package/src/';
+const codexFixtureSource = /^(?:app-server\/[a-z-]+|readonly-features)\.mjs$/u;
+
 export async function loadBundledCodexFixture(signal) {
   const bundled = Object.values(BUNDLED_PACKAGE_ARCHIVES).find((row) => row.pluginId === 'official.agent-codex');
   assert.ok(bundled);
@@ -18,21 +21,31 @@ export async function loadBundledCodexFixture(signal) {
   const members = await preflightPluginArchive(
     archive,
     signal,
-    (path, directory) => !directory && path.startsWith('package/src/app-server/'),
+    (path, directory) =>
+      !directory && path.startsWith(sourcePrefix) && codexFixtureSource.test(path.slice(sourcePrefix.length)),
     (chunk) => hash.update(chunk),
   );
   assert.equal('sha512-' + hash.digest('base64'), bundled.packageDigest);
   const root = await mkdtemp(join(tmpdir(), 'bundled-codex-live-test-'));
   await mkdir(join(root, 'app-server'));
   for (const [path, data] of members) {
-    const name = path.slice('package/src/app-server/'.length);
-    assert.match(name, /^[a-z-]+\.mjs$/u);
-    await writeFile(join(root, 'app-server', name), data);
+    const name = path.slice(sourcePrefix.length);
+    assert.match(name, codexFixtureSource);
+    await writeFile(join(root, name), data);
   }
   return {
     load: (file) => import(pathToFileURL(join(root, 'app-server', file))),
     close: () => rm(root, { recursive: true, force: true }),
   };
+}
+
+export async function loadCodexReadonlyFeatures(signal = new AbortController().signal) {
+  const bundle = await loadBundledCodexFixture(signal);
+  try {
+    return (await bundle.load('../readonly-features.mjs')).readonlyFeatures;
+  } finally {
+    await bundle.close();
+  }
 }
 
 export async function* runBundledCodexLive(

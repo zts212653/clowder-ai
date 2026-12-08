@@ -1,12 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../dist/config/codex-account-launch.js';
-import { CODEX_LIVE_DISABLED_FEATURES } from '../../dist/domains/cats/services/agents/providers/codex-live-policy.js';
 import { createDirectJsonRpcSession } from '../../dist/infrastructure/direct-json-rpc-session.js';
 import { projectSessionEvent } from '../../dist/domains/cats/services/agents/session-contract/event-projection.js';
 import { watcherOpenPort, watcherTurnPort } from '../../dist/domains/concierge/watcher/watcher-adapter-ports.js';
 import { resolveCliCommand } from '../../dist/utils/cli-resolve.js';
-import { loadBundledCodexFixture } from './bundled-codex-live-fixture.mjs';
+import { loadBundledCodexFixture, loadCodexReadonlyFeatures } from './bundled-codex-live-fixture.mjs';
 import { bindCodexAccountConfiguration } from './codex-control-account.js';
 
 /** Real isolated CLI fixture. The synthetic Responses endpoint always stays on loopback. */
@@ -43,7 +42,7 @@ export async function* runWatcherFixtureCarrier(prompt, options, hooks = {}) {
     ]),
     '--config',
     'features.respect_system_proxy=false',
-    ...CODEX_LIVE_DISABLED_FEATURES.flatMap((feature) => ['--disable', feature]),
+    ...(await loadCodexReadonlyFeatures(options.signal)).flatMap((feature) => ['--disable', feature]),
     '--disable',
     'multi_agent',
     '--enable',
