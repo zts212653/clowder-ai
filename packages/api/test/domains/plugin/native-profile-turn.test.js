@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
-import { retiredProcessIdentity } from '../../helpers/retired-process-identity.js';
+import { queryWindowsJobStopEvidence } from '../../../dist/utils/windows-job-queries.js';
+import { prepareWindowsProviderHost } from '../../../dist/utils/windows-provider-host.js';
+import { retiredProfileOwnerEvidence } from '../../helpers/retired-process-identity.js';
 
 const moduleUrl = new URL('../../helpers/native-profile-lease-fixture.js', import.meta.url);
 const { acquireProfileTurn, waitForProfileTurn } = await import(moduleUrl.href);
@@ -33,12 +35,55 @@ test('conversation leases allow other conversations and retain same-conversation
   }
 });
 
-test('Native profile takeover waits for dead owner descendants, then retires only orphan credentials', async () => {
+test('Native profile takeover waits for the dead owner process tree, then retires only orphan credentials', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'f325-profile-owner-'));
   const credentials = join(home, '.gemini/config/cat-cafe-credentials');
   mkdirSync(credentials, { recursive: true, mode: 0o700 });
   const credential = join(credentials, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.json');
   writeFileSync(credential, '{"invocationId":"orphan","callbackToken":"fixture"}', { mode: 0o600 });
+  if (process.platform === 'win32') {
+    const dataRoot = join(home, 'isolated-data');
+    const retired = await retiredProfileOwnerEvidence(t, dataRoot);
+    const host = await prepareWindowsProviderHost({ dataDir: dataRoot });
+    const release = await acquireProfileTurn(home, 'orphan', { trackWindowsCarrierJobs: true });
+    try {
+      await assert.rejects(acquireProfileTurn(home, 'successor'), /Another native turn/);
+      release.bindWindowsCarrierJob(host.job);
+      const carrier = host.launch({
+        command: process.execPath,
+        args: ['-e', 'console.log("ready");setInterval(() => {}, 1000)'],
+        cwd: home,
+      });
+      await once(carrier.stdout, 'data');
+      const liveJob = await queryWindowsJobStopEvidence(host.job);
+      assert.equal(liveJob.verdict, 'present');
+      assert.ok(liveJob.activeProcesses >= 2);
+
+      const db = new Database(join(home, '.cat-cafe-native-turn.sqlite'));
+      try {
+        const record = JSON.parse(db.prepare('SELECT owner FROM native_profile_turn').get().owner);
+        record.identity = retired.identity;
+        record.dataRoot = dataRoot;
+        record.windowsCarrierJobs.unshift(...retired.windowsCarrierJobs);
+        db.prepare('UPDATE native_profile_turn SET owner = ?').run(JSON.stringify(record));
+      } finally {
+        db.close();
+      }
+      await assert.rejects(acquireProfileTurn(home, 'successor'), /Another native turn/);
+      assert.equal(existsSync(credential), true, 'a live carrier can still use the credential');
+      assert.equal((await host.close()).verdict, 'absent');
+      const successor = await acquireProfileTurn(home, 'successor');
+      assert.equal(existsSync(credential), false);
+      await successor();
+      const next = await acquireProfileTurn(home, 'next');
+      await next();
+    } finally {
+      assert.equal((await host.close()).verdict, 'absent');
+      await release();
+      rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+    }
+    return;
+  }
   const owner = spawn(
     process.execPath,
     [
@@ -97,8 +142,9 @@ test('Native profile takeover waits for dead owner descendants, then retires onl
 
 for (const redirected of [false, true]) {
   test(`orphan cleanup is scoped to its own run (redirected=${redirected})`, async (t) => {
-    const retired = await retiredProcessIdentity(t);
     const home = mkdtempSync(join(tmpdir(), 'f325-orphan-scope-'));
+    const dataRoot = join(home, 'isolated-data');
+    const retired = await retiredProfileOwnerEvidence(t, dataRoot);
     const a = join(home, '.cat-cafe-native-runs/run-aaaa');
     const b = join(home, '.cat-cafe-native-runs/run-bbbb');
     const path = (run) => join(run, '.gemini/config/cat-cafe-credentials/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.json');
@@ -113,8 +159,7 @@ for (const redirected of [false, true]) {
       const owner = JSON.parse(
         db.prepare('SELECT owner FROM native_conversation_turn WHERE conversation_id = ?').get('A').owner,
       );
-      owner.identity = retired;
-      owner.dataRoot = join(home, 'isolated-data');
+      Object.assign(owner, retired, { dataRoot });
       db.prepare('UPDATE native_conversation_turn SET owner = ? WHERE conversation_id = ?').run(
         JSON.stringify(owner),
         'A',
@@ -122,7 +167,7 @@ for (const redirected of [false, true]) {
       db.close();
       if (redirected) {
         rmSync(a, { recursive: true });
-        symlinkSync(b, a, 'dir');
+        symlinkSync(b, a, process.platform === 'win32' ? 'junction' : 'dir');
         await assert.rejects(acquireProfileTurn(home, 'next-a', { conversationId: 'A' }), /ancestor is unsafe/);
       } else {
         const release = await acquireProfileTurn(home, 'next-a', { conversationId: 'A' });

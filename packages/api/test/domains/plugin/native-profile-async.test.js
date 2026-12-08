@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { acquireProfileTurn } from '../../helpers/native-profile-lease-fixture.js';
-import { retiredProcessIdentity } from '../../helpers/retired-process-identity.js';
+import { retiredProfileOwnerEvidence } from '../../helpers/retired-process-identity.js';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'native-async-lease-'));
@@ -19,8 +19,9 @@ function fixture(t) {
 
 for (const redirected of [false, true]) {
   test(`async orphan retirement retains credential scope and ancestor checks (redirected=${redirected})`, async (t) => {
-    const retired = await retiredProcessIdentity(t);
     const { home, path } = fixture(t);
+    const dataRoot = join(home, 'isolated-data');
+    const retired = await retiredProfileOwnerEvidence(t, dataRoot);
     const a = join(home, '.cat-cafe-native-runs/run-aaaa');
     const b = join(home, '.cat-cafe-native-runs/run-bbbb');
     const credential = (run) =>
@@ -33,13 +34,12 @@ for (const redirected of [false, true]) {
     try {
       const db = new Database(path);
       const owner = JSON.parse(db.prepare('SELECT owner FROM native_conversation_turn').get().owner);
-      owner.identity = retired;
-      owner.dataRoot = join(home, 'isolated-data');
+      Object.assign(owner, retired, { dataRoot });
       db.prepare('UPDATE native_conversation_turn SET owner = ?').run(JSON.stringify(owner));
       db.close();
       if (redirected) {
         rmSync(a, { recursive: true });
-        symlinkSync(b, a, 'dir');
+        symlinkSync(b, a, process.platform === 'win32' ? 'junction' : 'dir');
         await assert.rejects(acquireProfileTurn(home, 'next', { conversationId: 'A' }), /ancestor is unsafe/);
       } else {
         const finish = await acquireProfileTurn(home, 'next', { conversationId: 'A' });
@@ -55,19 +55,21 @@ for (const redirected of [false, true]) {
 }
 
 test('a concurrent owner replacement fences async process evidence before takeover', async (t) => {
-  const deadIdentity = await retiredProcessIdentity(t);
   const { home, path } = fixture(t);
+  const dataRoot = join(home, 'isolated-data');
+  const evidence = await retiredProfileOwnerEvidence(t, dataRoot);
   const release = await acquireProfileTurn(home, 'old');
   const db = new Database(path);
   const live = db.prepare('SELECT owner FROM native_profile_turn').get().owner;
-  const retired = JSON.parse(live);
-  retired.identity = deadIdentity;
-  retired.dataRoot = join(home, 'isolated-data');
+  const retired = { ...JSON.parse(live), ...evidence, dataRoot };
   db.prepare('UPDATE native_profile_turn SET owner = ?').run(JSON.stringify(retired));
   const original = childProcess.execFile;
   let replaced = false;
   childProcess.execFile = function (command, args, options, callback) {
-    if (command === '/bin/ps' && args.includes(String(deadIdentity.pid))) {
+    const observesRetiredOwner = evidence.windowsCarrierJobs
+      ? Buffer.from(args.at(-1), 'base64').toString('utf16le').includes(evidence.windowsCarrierJobs[0].jobName)
+      : command === '/bin/ps' && args.includes(String(evidence.identity.pid));
+    if (observesRetiredOwner) {
       return original.call(this, command, args, options, (...result) => {
         db.prepare('UPDATE native_profile_turn SET token = ?, owner = ?').run('replacement-token', live);
         replaced = true;
