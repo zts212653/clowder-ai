@@ -118,7 +118,14 @@
 .lr-aside-swap > .lr-acts.swap { position: static; transform: none; }
 .nav .cafe-trow > .lr-head { min-height: var(--row-h); padding-block: var(--sp-hair); }
 .nav .cafe-trow > .lr-head > .lr-main { min-width: 0; padding-inline-end: 0; }
-.nav .cafe-trow .lr-sub { font-size: var(--fs-s); line-height: 1.35; }
+.nav .cafe-trow > .lr-head > .lr-main > .lr-sub {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-s);
+  line-height: 1.35;
+}
 .lr:has(> .lr-head[aria-selected="true"]) { background: var(--bg-hover); }
 .color-wrap { display: inline-flex; align-items: center; gap: var(--sp-s); }
 .color-name { color: var(--sw); font-weight: var(--fw-strong, 600); }   /* 取色旁边的预览：名字用选中的颜色（固定值，原样） */
