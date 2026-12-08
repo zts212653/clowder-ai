@@ -506,7 +506,8 @@ export function createAgentAdapterV2Access(
     },
     ...createAgentAdapterV2Discovery({ active, invoke, discoveryTransport }),
     async sessionIdPattern(ref: Ref) {
-      return (await active(ref))?.entry.sessionIdPattern;
+      const entry = (await active(ref))?.entry;
+      return entry && 'sessionIdPattern' in entry ? entry.sessionIdPattern : undefined;
     },
     async list() {
       const { instances } = await inventory.snapshot({ currentOnly: true });
