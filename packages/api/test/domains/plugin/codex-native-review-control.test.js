@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
-import { createCodexAppServerTransport } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { requestAuthorizedCodexReview } from '../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-review-grant.js';
-import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
+import { createCodexAppServerTransport } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
+import { requestAuthorizedCodexReview } from '../../../dist/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-review-grant.js';
+import { setupBundledOfficialAgentRuntime } from '../../helpers/bundled-official-agent-runtime.js';
 
 const sessionId = 'native-thread-1';
 const pluginId = 'official.agent-codex';

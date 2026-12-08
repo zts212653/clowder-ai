@@ -18,6 +18,21 @@ const require = createRequire(import.meta.url);
 const { build } = createRequire(require.resolve('vitest/package.json'))('vite');
 const catId = 'codex';
 const origin = 'https://agent-plugin-lifecycle.test';
+const hostRoute = /^\/api\/(?:agent-providers|local-sessions|plugin-manager)(?:\/|$)/;
+const themeAssetPrefix = '/api/console-themes/packages/default/assets/';
+
+async function serveBrowserFixture(route, responses) {
+  const { origin: source, pathname } = new URL(route.request().url());
+  if (source !== origin) return route.abort();
+  const response = responses.get(pathname);
+  if (response) return route.fulfill(response);
+  const path = pathname.startsWith(themeAssetPrefix)
+    ? join(publicRoot, 'pdl/themes/default/assets', basename(decodeURIComponent(pathname)))
+    : join(publicRoot, pathname);
+  if (!(await stat(path).catch(() => null))?.isFile()) return route.fulfill({ status: 404 });
+  const contentType = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }[extname(path)];
+  return route.fulfill({ path, ...(contentType ? { contentType } : {}) });
+}
 
 test(
   'disable and uninstall remove Agent choices and history without breaking the conversation',
@@ -57,6 +72,12 @@ test(
       ...scripts.map((file) => `<script src="${file}"></script>`),
       '<script src="/fixture.js"></script>',
     ].join('');
+    const responses = new Map([
+      ['/', { contentType: 'text/html', body: html }],
+      ['/fixture.js', { contentType: 'text/javascript', body: bundle }],
+      ['/api/console-themes/packages', { json: [] }],
+      ['/api/console-themes/packages/default', { json: defaultTheme }],
+    ]);
     const browser = await chromium.launch({ headless: true });
     try {
       for (const finalState of ['disabled', 'uninstalled']) {
@@ -105,9 +126,16 @@ test(
                       : originalGet(path, params);
                   const originalAction = port.action;
                   port.action = async (name, args) => {
-                    if (name === 'memberRuntimeModels') return api('/api/agent-providers/models', { ref });
-                    if (name === 'settingsPluginsRead') return api('/api/plugin-manager/plugins');
-                    if (name !== 'membersRead') return originalAction(name, args);
+                    switch (name) {
+                      case 'memberRuntimeModels':
+                        return api('/api/agent-providers/models', { ref });
+                      case 'settingsPluginsRead':
+                        return api('/api/plugin-manager/plugins');
+                      case 'membersRead':
+                        break;
+                      default:
+                        return originalAction(name, args);
+                    }
                     const { libraries, implicitBindings } = await api('/api/agent-providers');
                     const form = chatRead('memberSettings').cats[0].form;
                     return {
@@ -140,38 +168,25 @@ test(
             },
             { ref },
           );
-          await context.route('**/*', async (route) => {
-            const request = route.request();
-            const { origin: source, pathname } = new URL(request.url());
-            if (source !== origin) return route.abort();
-            if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-            if (pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: bundle });
-            if (pathname === '/api/console-themes/packages') return route.fulfill({ json: [] });
-            if (pathname === '/api/console-themes/packages/default') return route.fulfill({ json: defaultTheme });
-            if (pathname.startsWith('/api/console-themes/packages/default/assets/'))
-              return route.fulfill({
-                path: join(publicRoot, 'pdl/themes/default/assets', basename(decodeURIComponent(pathname))),
-              });
-            if (/^\/api\/(?:agent-providers|local-sessions|plugin-manager)(?:\/|$)/.test(pathname)) {
+          await context.route('**/*', (route) => serveBrowserFixture(route, responses));
+          await context.route(
+            (url) => url.origin === origin && hostRoute.test(url.pathname),
+            async (route) => {
+              const request = route.request();
+              const { pathname, search } = new URL(request.url());
               if (
                 retired &&
                 (pathname === '/api/agent-providers/models' || pathname.startsWith(`/api/local-sessions/${catId}`))
               )
                 retiredRequests.push(pathname);
               const response = await host.inject({
-                url: pathname + new URL(request.url()).search,
+                url: pathname + search,
                 method: request.method(),
                 payload: request.postDataJSON() ?? undefined,
               });
               return route.fulfill({ status: response.statusCode, json: response.json() });
-            }
-            const path = join(publicRoot, pathname);
-            if (!(await stat(path).catch(() => null))?.isFile()) return route.fulfill({ status: 404 });
-            const contentType = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }[
-              extname(path)
-            ];
-            return route.fulfill({ path, ...(contentType ? { contentType } : {}) });
-          });
+            },
+          );
           const [memberPage, chatPage] = await Promise.all([context.newPage(), context.newPage()]);
           for (const page of [memberPage, chatPage]) {
             page.setDefaultTimeout(10_000);
