@@ -83,7 +83,7 @@ async function withSyntheticProcess(run) {
                 ' assertCurrent:async()=>{} });',
                 'export const planCodexV2WatcherProcess = async scope => ({',
                 ' cwd:scope.cwd, args:[], env:{}, nativePolicy:{sandbox:"read-only",approvalPolicy:"never"},',
-                ' mcpPolicy:[], providerInput:{config:{}}, assertCurrent:scope.assertCurrent });',
+                ' mcpPolicy:[], providerInput:{config:{}} });',
               ].join(''),
           );
         default:

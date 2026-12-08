@@ -86,6 +86,7 @@ const nativeFileResource = z
       root: z.literal('profile'),
       path: privateResourcePath,
       access: z.literal('stage'),
+      immutable: z.literal(true).optional(),
     }),
   ])
   .refine((resource) => resource.root !== 'configuration' || ('json' in resource && resource.json !== undefined));

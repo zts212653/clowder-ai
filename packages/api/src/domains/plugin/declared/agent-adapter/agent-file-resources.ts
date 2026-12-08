@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { type FileHandle, lstat, mkdir, open, opendir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { type FileHandle, link, lstat, mkdir, open, opendir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, posix, resolve } from 'node:path';
 import type { AgentAdapterFileResource, AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js';
@@ -175,7 +175,15 @@ export function createAgentFilePorts(
         await writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
         await assertCurrent();
         signal.throwIfAborted();
-        await rename(temporary, target);
+        if (resource.immutable) {
+          await link(temporary, target).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'EEXIST') throw error;
+          });
+          const current = await readAgentResourceFile(root, target, signal, (file, size) =>
+            size <= fileBudget ? file.readFile('utf8') : Promise.resolve(undefined),
+          );
+          if (current !== text) throw new Error('The immutable profile configuration changed');
+        } else await rename(temporary, target);
       } finally {
         await rm(temporary, { force: true });
       }

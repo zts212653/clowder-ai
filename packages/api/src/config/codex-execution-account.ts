@@ -22,3 +22,30 @@ export function codexGatewayCredentialVersion(baseUrl: string, apiKey: string): 
     .update(JSON.stringify([baseUrl, apiKey]))
     .digest('hex');
 }
+
+export function codexGatewayProfileIdentity(
+  cwd: string,
+  {
+    catId,
+    durableSessionId,
+    accountRevision,
+    credentialVersion,
+  }: {
+    catId: string;
+    durableSessionId: string;
+    accountRevision: string;
+    credentialVersion: string;
+  },
+) {
+  return [catId, durableSessionId, accountRevision, credentialVersion, cwd];
+}
+
+export const codexGatewayLegacyProfile = { directory: 'codex-v2-canary', privateContainer: true } as const;
+
+export function codexGatewayProfileInput(
+  cwd: string,
+  gateway: { baseUrl: string; loopback: boolean },
+  imported: boolean,
+) {
+  return { workspace: cwd, endpoint: gateway.baseUrl, direct: gateway.loopback, imported };
+}

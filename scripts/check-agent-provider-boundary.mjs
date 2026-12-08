@@ -31,7 +31,6 @@ const existingNativeLaunchModules = new Set([
   'codex/agent-adapter-codex-v2-live-launch.ts',
   'codex/agent-adapter-codex-v2-oauth.ts',
   'codex/agent-adapter-codex-v2-ordinary.ts',
-  'codex/agent-adapter-codex-v2-process.ts',
   'codex/agent-adapter-codex-v2-watcher-launch.ts',
   'codex/codex-v2-legacy-node-repl-consent.ts',
   'codex/codex-v2-ordinary-approved-inventory.ts',

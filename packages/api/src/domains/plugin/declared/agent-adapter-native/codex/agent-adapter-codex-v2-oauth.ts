@@ -13,13 +13,13 @@ import { readCodexLaunchProjection } from '../../../../../config/codex-launch-co
 import { assertNoWindowsCodexManagedPolicies } from '../../../../../config/codex-managed-support.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { sessionImplementationKey } from '../../../../cats/services/agents/session-contract/implementation-registry.js';
+import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { createAgentSessionBindings } from '../../agent-adapter/agent-session-bindings.js';
 import {
   matchesRuntimeOfficialAgentProvider,
   resolveRuntimeMemberSessionRef,
 } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
-import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 export const codexV2OAuthRoleRef = 'plugin:local.agent-codex-app-server-candidate/codex-app-server';
 export const codexV2OAuthNativeId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;

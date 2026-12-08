@@ -3,10 +3,10 @@ import { resolveCodexAccountLaunch } from '../../../../../config/codex-account-l
 import { codexConfigRecord, readCodexLaunchProjection } from '../../../../../config/codex-launch-config.js';
 import type { WindowsProviderHostScope } from '../../../../../utils/windows-provider-host.js';
 import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
+import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
-import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 const envKeys = [
   'SystemRoot',

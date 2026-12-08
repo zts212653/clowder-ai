@@ -48,6 +48,13 @@ export function projectAgentAdapterPorts(
     return list ? { localSessions: { list: (limit, requested) => list(limit, scopedSignal(requested)) } } : undefined;
   }
   if (action === 'inspectLocalSession') {
+    if (native.stageProfileFile) {
+      const stage = native.stageProfileFile.bind(native);
+      return {
+        stageProfileFile: (input, requested) =>
+          stage(agentAdapterProfileFileSchema.parse(input), scopedSignal(requested)),
+      };
+    }
     const inspectSession = native.localSessions?.inspect?.bind(native.localSessions);
     return inspectSession
       ? { localSessions: { inspect: (sessionId, requested) => inspectSession(sessionId, scopedSignal(requested)) } }

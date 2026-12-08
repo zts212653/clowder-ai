@@ -1070,7 +1070,9 @@ export interface LocalSessionReadInput {
   cliConfigArgs?: readonly string[];
   forImport?: true;
   /** Bounded prefix of an exact file already selected and read by the Host. */
-  historySnapshot?: { prefix: string; lastActivityAt: number };
+  historySnapshot?: { prefix: string; lastActivityAt: number; profile?: Record<string, unknown> };
+  /** Physical destination prepared by the import owner. Never crosses the Worker boundary. */
+  historySnapshotProfileHome?: string;
 }
 
 export interface AgentServiceOptions {

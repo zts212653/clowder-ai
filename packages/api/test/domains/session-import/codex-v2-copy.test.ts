@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, open, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -8,12 +9,18 @@ import { type CatConfig, catRegistry, createCatId } from '@cat-cafe/shared';
 import { ModuleExecutionWorker } from '../../../dist/domains/plugin/execution-worker/client.js';
 import { resolveByAccountRef } from '../../../src/config/account-resolver.js';
 import { resolveCodexAccountLaunch, resolveCodexApiExecutionHome } from '../../../src/config/codex-account-launch.js';
-import { codexExecutionAccountSnapshot } from '../../../src/config/codex-execution-account.js';
+import {
+  codexExecutionAccountSnapshot,
+  codexGatewayLegacyProfile,
+  codexGatewayProfileIdentity,
+  codexGatewayProfileInput,
+} from '../../../src/config/codex-execution-account.js';
 import {
   captureHostExecutionBoundary,
   resolveCodexImportedHistory,
 } from '../../../src/domains/cats/services/agents/invocation/host-execution-boundary.js';
 import { SessionChainStore } from '../../../src/domains/cats/services/stores/ports/SessionChainStore.js';
+import { openAgentNativeProfile } from '../../../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { createCodexAppServerTransport } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
 import {
   codexV2F322RoleRef,
@@ -26,7 +33,6 @@ import {
   inspectCodexV2LegacyLocalSession,
   prepareCodexV2CustomImport,
 } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-import.js';
-import { createPrivateCodexV2Home } from '../../../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
 import { bundledAgentRegistry } from '../../helpers/bundled-agent-registry.js';
 import { loadCodexFixturePackage } from '../../helpers/declared-codex-exec.js';
 import { makePrivateAgentTestDirectory } from '../../helpers/private-agent-test-directory.js';
@@ -55,9 +61,36 @@ async function isolatedGateway() {
 test(
   'Codex imported state uses the legacy provider with the same private safety policy',
   { skip: process.platform !== 'win32' },
-  async () => {
+  async (t) => {
     const { cwd, gateway } = await isolatedGateway();
-    const home = await createPrivateCodexV2Home(cwd, gateway, 'custom');
+    const home = await openAgentNativeProfile(codexGatewayProfileIdentity(cwd, gateway), codexGatewayLegacyProfile);
+    const oldKey = createHash('sha256')
+      .update(
+        JSON.stringify([
+          gateway.catId,
+          gateway.durableSessionId,
+          gateway.accountRevision,
+          gateway.credentialVersion,
+          cwd,
+        ]),
+      )
+      .digest('hex');
+    assert.equal(basename(home), oldKey);
+    const inspect = await createHistoryInspector(t);
+    const sessionId = '01a2396e-b56f-7602-9f56-e9267dd2b966';
+    const prepare = (imported: boolean) =>
+      inspect({
+        cwd,
+        sessionId,
+        historySnapshot: {
+          prefix:
+            JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd, model_provider: 'custom' } }) + '\n',
+          lastActivityAt: 0,
+          profile: codexGatewayProfileInput(cwd, gateway, imported),
+        },
+        historySnapshotProfileHome: home,
+      });
+    await prepare(true);
     const config = join(home, 'config.toml');
     const before = await readFile(config, 'utf8');
     assert.match(before, /^model_provider = "custom"$/m);
@@ -66,7 +99,7 @@ test(
     assert.match(before, /^mcp_servers = \{\}$/m);
     assert.match(before, /^trust_level = "untrusted"$/m);
     assert.ok(!before.includes(gateway.apiKey));
-    await assert.rejects(createPrivateCodexV2Home(cwd, gateway), /configuration changed/);
+    await assert.rejects(prepare(false), /configuration changed/);
     assert.equal(await readFile(config, 'utf8'), before);
   },
 );
@@ -322,7 +355,10 @@ for (const roleRef of [codexV2F322RoleRef, 'plugin:official.agent-codex/codex-ap
       );
       current = implementation;
       await offer.prepareNativeHistory(record, async () => {});
-      const home = await createPrivateCodexV2Home(cwd, resolveCodexV2F322Gateway(binding, record.id), 'custom');
+      const home = await openAgentNativeProfile(
+        codexGatewayProfileIdentity(cwd, resolveCodexV2F322Gateway(binding, record.id)),
+        codexGatewayLegacyProfile,
+      );
       assert.equal(await readFile(join(home, 'sessions', '2026', '12', '03', basename(source)), 'utf8'), transcript);
       assert.equal(await readFile(source, 'utf8'), transcript);
 

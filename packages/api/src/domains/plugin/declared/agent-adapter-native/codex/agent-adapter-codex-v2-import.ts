@@ -3,17 +3,22 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { resolveCodexApiExecutionHome } from '../../../../../config/codex-account-launch.js';
+import {
+  codexGatewayLegacyProfile,
+  codexGatewayProfileIdentity,
+  codexGatewayProfileInput,
+} from '../../../../../config/codex-execution-account.js';
 import { withScopedCodexControlProcess } from '../../../../../routes/local-session-readers.js';
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
 import { ensureAgentProfileDirectory } from '../../agent-adapter/agent-file-resources.js';
+import { agentProfileKey, openAgentNativeProfile } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import {
   publishAgentHistorySnapshot,
   readAgentHistorySnapshot,
 } from '../../agent-adapter/declared-history-snapshot.js';
 import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
-import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';
 
 const rolloutId = (sessionId: string) =>
   new RegExp(`^rollout-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-${sessionId}\\.jsonl$`, 'i');
@@ -31,6 +36,7 @@ export type InspectHistorySnapshot = (input: {
   sessionId: string;
   cwd: string;
   historySnapshot: NonNullable<LocalSessionReadInput['historySnapshot']>;
+  historySnapshotProfileHome?: string;
 }) => Promise<LocalSessionMetadata>;
 
 async function inspectRollout(
@@ -39,6 +45,7 @@ async function inspectRollout(
   cwd: string,
   lastActivityAt: number,
   inspect: InspectHistorySnapshot,
+  profile?: { home: string; settings: Record<string, unknown> },
 ) {
   const buffer = Buffer.alloc(262_144);
   const handle = await open(path, 'r');
@@ -46,7 +53,8 @@ async function inspectRollout(
   const metadata = await inspect({
     sessionId,
     cwd,
-    historySnapshot: { prefix: buffer.toString('utf8', 0, bytesRead), lastActivityAt },
+    historySnapshot: { prefix: buffer.toString('utf8', 0, bytesRead), lastActivityAt, profile: profile?.settings },
+    historySnapshotProfileHome: profile?.home,
   });
   if (!pathsEqual(await realpath(metadata.projectPath), cwd))
     throw new Error('Codex rollout has a different session, provider or workspace');
@@ -150,27 +158,31 @@ export async function prepareCodexV2CustomImport(input: {
     !rolloutId(sessionId).test(filename)
   )
     throw new Error('Codex rollout is outside the selected legacy account state');
-  const scopeKey = codexV2SessionScopeKey(cwd, gateway);
+  const identity = codexGatewayProfileIdentity(cwd, gateway);
+  const scopeKey = agentProfileKey(identity);
   const assertCurrent = async () => {
     await input.assertOwner();
     const current = input.readGateway();
     const physicalCwd = await realpath(current.workingDirectory);
     if (
       !pathsEqual(physicalCwd, cwd) ||
-      codexV2SessionScopeKey(physicalCwd, current) !== scopeKey ||
+      agentProfileKey(codexGatewayProfileIdentity(physicalCwd, current)) !== scopeKey ||
       resolveCodexApiExecutionHome(current.legacyDescriptor, current.baseUrl, physicalCwd, {}) !== legacyHome
     )
       throw new Error('Codex import account or workspace changed');
   };
   await assertCurrent();
   const original = await regularFile(source);
-  const home = await createPrivateCodexV2Home(cwd, gateway, 'custom');
+  const home = await openAgentNativeProfile(identity, codexGatewayLegacyProfile);
   const dayDirectory = await ensureAgentProfileDirectory(home, `sessions/${year}/${month}/${day}`);
   const destination = join(dayDirectory, filename);
   await publishAgentHistorySnapshot(source, destination, assertCurrent, input.ready ? 'appended' : 'exact', {
     locks: codexWriterLocks(legacyHome, sessionId),
     async validateSnapshot(staging) {
-      await inspectRollout(staging, sessionId, cwd, original.lastActivityAt, input.inspect);
+      await inspectRollout(staging, sessionId, cwd, original.lastActivityAt, input.inspect, {
+        home,
+        settings: codexGatewayProfileInput(cwd, gateway, true),
+      });
       if ((await regularFile(source)).identity !== original.identity) throw new Error('Original Codex rollout changed');
     },
   });

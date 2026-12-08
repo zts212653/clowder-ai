@@ -14,21 +14,25 @@ import {
   resolveCodexAccountLaunch,
   resolveCodexApiExecutionHome,
 } from '../src/config/codex-account-launch.js';
-import { codexExecutionAccountSnapshot, codexGatewayCredentialVersion } from '../src/config/codex-execution-account.js';
+import {
+  codexExecutionAccountSnapshot,
+  codexGatewayCredentialVersion,
+  codexGatewayLegacyProfile,
+  codexGatewayProfileIdentity,
+} from '../src/config/codex-execution-account.js';
 import {
   CODEX_SHARED_DIRECTORIES,
   prepareCodexApiSharedConversationState,
 } from '../src/config/codex-managed-layout.js';
 import { writeCredential } from '../src/config/credentials.js';
-import {
-  bindCodexAccountConfiguration,
-  validateCodexAccountConfiguration,
-} from './helpers/codex-control-account.js';
 import type { AgentServiceOptions } from '../src/domains/cats/services/types.js';
-import { createAgentLaunchHome } from '../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
+import {
+  createAgentLaunchHome,
+  openAgentNativeProfile,
+} from '../src/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { projectNativeLaunch } from '../src/domains/plugin/declared/agent-adapter/project-agent-native-launch.js';
 import { resolveCodexV2Gateway } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-app-server-transport.js';
-import { createPrivateCodexV2Home } from '../src/domains/plugin/declared/agent-adapter-native/codex/agent-adapter-codex-v2-process.js';
+import { bindCodexAccountConfiguration, validateCodexAccountConfiguration } from './helpers/codex-control-account.js';
 import { declaredCodexExecFixture } from './helpers/declared-codex-exec.js';
 import { installAmbientCodexAccount } from './helpers/f320-auth-environment.js';
 
@@ -171,7 +175,7 @@ for (const baseUrl of [CODEX_API_DEFAULT_BASE_URL, 'http://127.0.0.1:1/v1']) {
       /role or frozen execution coordinates unavailable/,
     );
     assert.equal(gateway.apiKey, apiKey);
-    const appHome = await createPrivateCodexV2Home(cwd, gateway);
+    const appHome = await openAgentNativeProfile(codexGatewayProfileIdentity(cwd, gateway), codexGatewayLegacyProfile);
     assert.notEqual(appHome, cliHome);
     for (const home of [cliHome, appHome]) {
       assert.notEqual(home, stateRoot);

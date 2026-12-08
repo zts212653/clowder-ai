@@ -3,6 +3,7 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { catRegistry } from '@cat-cafe/shared';
+import type { AgentAdapterFileResource } from '@clowder-ai/agent-contract';
 import { resolveByAccountRef, validateRuntimeProviderBinding } from '../../../../../config/account-resolver.js';
 import { AccountStoreVerdictError } from '../../../../../config/account-store-format.js';
 import { isCatAvailable } from '../../../../../config/cat-config-loader.js';
@@ -10,7 +11,12 @@ import {
   codexApiSharesConversationState,
   resolveCodexAccountLaunch,
 } from '../../../../../config/codex-account-launch.js';
-import { codexGatewayCredentialVersion } from '../../../../../config/codex-execution-account.js';
+import {
+  codexGatewayCredentialVersion,
+  codexGatewayLegacyProfile,
+  codexGatewayProfileIdentity,
+  codexGatewayProfileInput,
+} from '../../../../../config/codex-execution-account.js';
 import { resolveActiveProjectRoot } from '../../../../../utils/active-project-root.js';
 import {
   codexAccountProxyEnvironment,
@@ -33,7 +39,13 @@ import {
 } from '../../../../concierge/watcher/watcher-adapter-ports.js';
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
+import { createAgentFilePorts } from '../../agent-adapter/agent-file-resources.js';
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
+import {
+  agentProfileKey,
+  openAgentNativeProfile,
+  refuseAgentLaunch as rejected,
+} from '../../agent-adapter/agent-launch-gatekeeper.js';
 import {
   createAgentOpeningProcess,
   finishAgentOpening,
@@ -60,11 +72,6 @@ import {
   planOrdinaryCodexProcess,
   readOrdinaryCodexScope,
 } from './agent-adapter-codex-v2-ordinary.js';
-import {
-  codexV2SessionScopeKey,
-  createPrivateCodexV2Home,
-  codexV2LaunchRejected as rejected,
-} from './agent-adapter-codex-v2-process.js';
 import { planCodexV2WatcherProcess, readCodexV2WatcherScope } from './agent-adapter-codex-v2-watcher-launch.js';
 
 const memberRef = codexV2OAuthRoleRef;
@@ -209,7 +216,9 @@ function invocationSessionId(
 }
 
 type FailureHandlers = Map<string, (detail: { code?: string; message: string }) => void>;
-type DeclaredConnection = Parameters<typeof openDeclaredAgentConnection>[0];
+type DeclaredConnection = Parameters<typeof openDeclaredAgentConnection>[0] & {
+  files?: readonly AgentAdapterFileResource[];
+};
 
 async function readCodexOAuthLaunch(
   context: AgentAdapterV2HostContext | undefined,
@@ -256,8 +265,21 @@ async function openSession(
   )
     rejected('Windows invocation Job unavailable');
   const cwd = await realpath(gateway.workingDirectory);
-  const scopeKey = codexV2SessionScopeKey(cwd, gateway);
+  const identity = codexGatewayProfileIdentity(cwd, gateway);
+  const scopeKey = agentProfileKey(identity);
   const instructions = params.instructions;
+  if (!declared) rejected('declared App Server connection is unavailable');
+  const home = await openAgentNativeProfile(identity, codexGatewayLegacyProfile);
+  const assertCurrent = async () => {
+    if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
+    await context?.nativeLaunch?.assertSessionBindingCurrent?.();
+  };
+  const { stageProfileFile } = createAgentFilePorts(
+    declared.files?.filter((file) => file.access === 'stage' && file.immutable) ?? [],
+    { profile: home },
+    assertCurrent,
+  );
+  let staged = false;
   let observation: ReturnType<typeof createCodexAppServerObservation> | undefined;
   let generatedImageHome: GeneratedImageHome | undefined;
   const waitForActiveWriter =
@@ -274,18 +296,16 @@ async function openSession(
         ? () => windowsProviderHostScopeFor(sessionId) === scope && !admitted.has(sessionId)
         : undefined,
     async launch(lifetime) {
-      const home = await createPrivateCodexV2Home(cwd, gateway, imported ? 'custom' : 'clowder_gateway');
+      if (!staged) rejected('native process profile configuration was not prepared');
       if ((await realpath(gateway.workingDirectory)) !== cwd) rejected('physical workspace changed');
       const current = resolveCodexV2Gateway(context, params.model);
       if (
-        codexV2SessionScopeKey(cwd, current) !== scopeKey ||
+        agentProfileKey(codexGatewayProfileIdentity(cwd, current)) !== scopeKey ||
         !sameCodexAccountProxyEnvironment(gateway.proxyEnv, current.proxyEnv)
       )
         rejected('selected account proxy configuration changed');
-      await context?.nativeLaunch?.assertSessionBindingCurrent?.();
-      if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
+      await assertCurrent();
       observation = createCodexAppServerObservation();
-      if (!declared) rejected('declared App Server connection is unavailable');
       generatedImageHome = { root: home, plan: declared.plan };
       const process = await openDeclaredAgentConnection(declared, {
         invocationId: sessionId,
@@ -300,10 +320,7 @@ async function openSession(
           ...current.proxyEnv,
         },
         onFailure: (detail) => failureHandlers.get(sessionId)?.(detail),
-        async assertCurrent() {
-          if (windowsProviderHostScopeFor(sessionId) !== scope) rejected('native process execution changed');
-          await context?.nativeLaunch?.assertSessionBindingCurrent?.();
-        },
+        assertCurrent,
       });
       return observation.wrap(process);
     },
@@ -311,9 +328,21 @@ async function openSession(
   const result = await finishAgentOpening(opening, () =>
     invokeModule(
       'openSession',
-      { ...params, cwd, waitForActiveWriter, processPlanId: declared?.plan.id },
+      {
+        ...params,
+        cwd,
+        waitForActiveWriter,
+        processPlanId: declared.plan.id,
+        gatewayProfile: codexGatewayProfileInput(cwd, gateway, Boolean(imported)),
+      },
       signal,
-      opening.ports,
+      {
+        ...opening.ports,
+        async stageProfileFile(file, signal) {
+          await stageProfileFile!(file, signal);
+          staged = true;
+        },
+      },
     ),
   );
   if (result.ok) {
@@ -397,14 +426,13 @@ async function openOAuthSession(
         ? () => !accountScope && windowsProviderHostScopeFor(sessionId) === job && !admitted.has(sessionId)
         : undefined,
     async launch(lifetime) {
+      await context.nativeLaunch?.assertSessionBindingCurrent?.();
+      await ordinaryPlan?.assertLegacyCurrent();
       const current = await readCodexOAuthLaunch(context, job, params.model, ordinary);
       if (current.mode !== launch.mode || current.scope.key !== scope.key)
         rejected('managed OAuth execution scope changed');
       const plan = current.mode === 'managed' ? current.scope : (livePlan ?? processPlan);
       if (!plan) rejected('managed OAuth launch plan is unavailable');
-      await context.nativeLaunch?.assertSessionBindingCurrent?.();
-      await ordinaryPlan?.assertLegacyCurrent();
-      await watcherPlan?.assertCurrent();
       if (windowsProviderHostScopeFor(sessionId) !== job) rejected('native process execution changed');
       const observeServedModel =
         observationEnabled && (ordinaryPlan || (current.mode === 'managed' && current.scope.allowServedModelTrace));
@@ -576,7 +604,7 @@ async function startTurn(
     beforeProviderLaunch = current.scope.beforeProviderLaunch;
   } else {
     const gateway = resolveCodexV2Gateway(context, params.model);
-    scopeKey = codexV2SessionScopeKey(await realpath(gateway.workingDirectory), gateway);
+    scopeKey = agentProfileKey(codexGatewayProfileIdentity(await realpath(gateway.workingDirectory), gateway));
     beforeProviderLaunch = gateway.beforeProviderLaunch;
     gatewayProxyEnv = gateway.proxyEnv;
   }
@@ -795,7 +823,14 @@ export function createCodexAppServerTransport(): ResolveAgentAdapterV2Transport 
     if (!isVerifiedAgentArchive(admission, declaration, memberRef)) return;
     const processPlan =
       'launchPlan' in declaration ? declaration.launchPlan?.find(({ action }) => action === 'openSession') : undefined;
-    const declared = processPlan && packageRoot ? { plan: processPlan, packageRoot } : undefined;
+    const declared =
+      processPlan && packageRoot
+        ? {
+            plan: processPlan,
+            packageRoot,
+            files: 'nativeFileResources' in declaration ? declaration.nativeFileResources : undefined,
+          }
+        : undefined;
     const catalogProbe = boundCatalogProbe(codexAdapter.pluginId, declaration);
     const admitted: RegisteredTurns = new Map();
     const failureHandlers: FailureHandlers = new Map();

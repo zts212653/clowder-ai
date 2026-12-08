@@ -36,6 +36,7 @@ import {
   nativeAcpFacts,
 } from '../agent-adapter-session-provider.js';
 import { createAgentAdapterV2Discovery } from './agent-adapter-v2-discovery.js';
+import { createAgentFilePorts } from './agent-file-resources.js';
 import {
   admitsAgentLaunchPlans,
   createAgentLaunchInspection,
@@ -555,7 +556,30 @@ export function createAgentAdapterV2Access(
               if (action === 'inspectLocalSession' && scope.historySnapshot) {
                 if (!shipped || !isVerifiedAgentArchive(admission, entry))
                   throw new HostProviderLaunchRejected('Only a verified adapter can inspect a Host history snapshot');
-                return invoke(ref, action, { ...params, historySnapshot: scope.historySnapshot }, { lifetime });
+                const files =
+                  scope.historySnapshotProfileHome && 'nativeFileResources' in entry
+                    ? createAgentFilePorts(
+                        entry.nativeFileResources ?? [],
+                        { profile: scope.historySnapshotProfileHome },
+                        async () => {
+                          if ((await active(ref))?.lifetime !== lifetime)
+                            throw new HostProviderLaunchRejected('History snapshot profile activation changed');
+                        },
+                      )
+                    : undefined;
+                return invoke(
+                  ref,
+                  action,
+                  { ...params, historySnapshot: scope.historySnapshot },
+                  {
+                    lifetime,
+                    ...(files && {
+                      transportFor: () => ({
+                        transport: (method, input, signal) => invokeModule(method, input, signal, files),
+                      }),
+                    }),
+                  },
+                );
               }
               const historyScope = {
                 ...scope,

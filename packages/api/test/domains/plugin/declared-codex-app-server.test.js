@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { projectAgentAdapterPorts } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-ports.js';
 import { projectAgentAdapterProcess } from '../../../dist/domains/plugin/builtin-runtime/carriers/project-agent-adapter-process.js';
+import { createAgentFilePorts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-file-resources.js';
 import { createAgentGeneratedImagePort } from '../../../dist/domains/plugin/declared/agent-adapter/agent-generated-image-port.js';
 import { createAgentLaunchHome } from '../../../dist/domains/plugin/declared/agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../../dist/domains/plugin/declared/agent-adapter/agent-native-effect-scripts.js';
@@ -56,10 +57,11 @@ test(
         ...(windows ? [] : ['#!/usr/bin/env node']),
         "if (process.argv.includes('--version')) { console.log('codex-cli 0.173.0'); process.exit(0); }",
         "const { createInterface } = await import('node:readline');",
-        "const { mkdir, writeFile } = await import('node:fs/promises');",
+        "const { mkdir, readFile, writeFile } = await import('node:fs/promises');",
         "const { join } = await import('node:path');",
         'const nativeHome = process.env.CODEX_HOME;',
-        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')), argv: process.argv.slice(2) };",
+        "const config = await readFile(join(nativeHome, 'config.toml'), 'utf8');",
+        "const seen = { pid: process.pid, hasKey: process.env.CLOWDER_CODEX_V2_GATEWAY_KEY === 'fixture-gateway-key', hasPrivateSlots: Object.keys(process.env).some((name) => name.startsWith('AGENT_ADAPTER_')), argv: process.argv.slice(2), config };",
         "await writeFile(join(nativeHome, 'observed-native.json'), JSON.stringify(seen));",
         `const thread = '${thread}';`,
         'let accountVerified = false;',
@@ -148,14 +150,20 @@ test(
         ),
     });
     const openProcess = projectAgentAdapterProcess(opening.ports.openProcess, t.signal, t.signal);
+    const { stageProfileFile } = createAgentFilePorts(
+      adapter.nativeFileResources,
+      { profile: nativeHome },
+      async () => {},
+    );
     const native = await worker.actions['codex-app-server.openSession'](
       {
         sessionId: invocationId,
         processPlanId: plan.id,
         cwd: commandHome,
         instructions: 'fixture identity',
+        gatewayProfile: { workspace: commandHome, endpoint: 'http://127.0.0.1:9/v1', direct: true, imported: false },
       },
-      { signal: t.signal, nativeRuntime: { openProcess } },
+      { signal: t.signal, nativeRuntime: { openProcess, stageProfileFile } },
     ).finally(opening.seal);
     assert.deepEqual(native, { ok: true, binding: { state: 'bound', nativeSessionId: thread } });
     const published = [];
@@ -195,6 +203,8 @@ test(
     const observed = JSON.parse(await readFile(join(nativeHome, 'observed-native.json'), 'utf8'));
     assert.equal(observed.hasKey, true);
     assert.equal(observed.hasPrivateSlots, false);
+    assert.match(observed.config, /^model_provider = "clowder_gateway"$/m);
+    assert.doesNotMatch(observed.config, /fixture-gateway-key/);
     assert.match(observed.argv.join(' '), /--enable realtime_conversation/);
     assert.match(observed.argv.join(' '), /--disable apps/);
     assert.deepEqual(served, [

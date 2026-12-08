@@ -16,7 +16,7 @@ import { codexMcpThreadConfigFromSources } from '../../../../cats/services/agent
 import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-environment.js';
 import { captureCodexMcpInput } from '../../../../cats/services/agents/providers/codex-mcp-input.js';
 import type { AgentService } from '../../../../cats/services/types.js';
-import { readAgentAssetPaths } from '../../agent-adapter/agent-launch-gatekeeper.js';
+import { readAgentAssetPaths, refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import { matchesRuntimeOfficialAgentProvider } from '../../agent-adapter-official-clients.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
@@ -26,7 +26,6 @@ import {
   codexV2OAuthRoleRef,
   hasCodexAppServerBinding,
 } from './agent-adapter-codex-v2-oauth.js';
-import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 import { requireLegacyNodeReplConsent } from './codex-v2-legacy-node-repl-consent.js';
 import { projectNodeReplMcp } from './codex-v2-ordinary-approved-inventory.js';
 import { projectLegacyCodexNodeRepl } from './codex-v2-ordinary-legacy-node-repl.js';

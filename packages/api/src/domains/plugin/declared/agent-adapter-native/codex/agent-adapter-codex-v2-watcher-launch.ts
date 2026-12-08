@@ -9,11 +9,11 @@ import { loopbackProxyEnvironment } from '../../../../../utils/loopback-proxy-en
 import type { AuditContext } from '../../../../cats/services/types.js';
 import type { PanelWatcherRunPort } from '../../../../concierge/watcher/panel/watcher-panel-tools.js';
 import { memoryOperationsThreadId } from '../../../../memory/MemoryOperationsThread.js';
+import { refuseAgentLaunch as rejected } from '../../agent-adapter/agent-launch-gatekeeper.js';
 import { agentNativeEffectScripts } from '../../agent-adapter/agent-native-effect-scripts.js';
 import type { AgentAdapterV2HostContext } from '../../agent-adapter-session-provider.js';
 import { readCodexV2OAuthScope } from './agent-adapter-codex-v2-oauth.js';
 import { readOrdinaryCodexScope } from './agent-adapter-codex-v2-ordinary.js';
-import { codexV2LaunchRejected as rejected } from './agent-adapter-codex-v2-process.js';
 
 type WatcherContext = AgentAdapterV2HostContext & {
   nativeLaunch?: NonNullable<AgentAdapterV2HostContext['nativeLaunch']> & {
@@ -115,10 +115,6 @@ export async function readCodexV2WatcherScope(
     beforeProviderLaunch,
     mode,
     account,
-    async assertCurrent() {
-      if ((await readCodexV2WatcherScope(context, job, model)).key !== key)
-        rejected('background invocation account or workspace changed');
-    },
   };
 }
 
@@ -207,6 +203,5 @@ export async function planCodexV2WatcherProcess(
     mcpPolicy,
     disabledMcpServers: mcpServers,
     providerInput,
-    assertCurrent: scope.assertCurrent,
   };
 }

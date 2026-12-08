@@ -50,7 +50,7 @@ test('only the official Codex App Server registration may receive the scoped nat
   );
   await assert.rejects(
     selected('openSession', { sessionId: 'not-an-admitted-invocation' }, new AbortController().signal),
-    /Codex V2:/,
+    /invocation mismatch/,
   );
 });
 

@@ -126,6 +126,7 @@ type LaunchScope = {
 function refuse(reason: string): never {
   throw new HostProviderLaunchRejected(reason);
 }
+export { refuse as refuseAgentLaunch };
 
 export async function createAgentLaunchHome(base = tmpdir()): Promise<string> {
   const root = await realpath(base);
@@ -162,20 +163,26 @@ export async function isAgentReadWorkspaceSeparated(
   );
 }
 
+export function agentProfileKey(identity: readonly (string | undefined)[]) {
+  return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+}
+
 export async function openAgentNativeProfile(
   identity: readonly (string | undefined)[],
-  legacy?: { directory: string; profileDirectory?: string; role?: string },
+  legacy?: { directory: string; profileDirectory?: string; role?: string; privateContainer?: true },
 ): Promise<string> {
   const dataRoot = resolve(resolveCatCafeDataRoot());
   await mkdir(dataRoot, { recursive: true });
   if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
-  const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  const digest = agentProfileKey(identity);
   if (legacy?.role && (!/^[\w.-]{1,255}$/.test(legacy.role) || legacy.role === '.' || legacy.role.includes('..')))
     refuse('Agent profile role path is invalid');
   const parent = legacy?.role
     ? [legacy.directory, digest, legacy.profileDirectory].filter(Boolean).join('/')
     : (legacy?.directory ?? 'agent-runtime-profiles');
-  const root = await ensureAgentProfileDirectory(dataRoot, parent);
+  const root = legacy?.privateContainer
+    ? await openAgentAccountProfile({ path: resolve(dataRoot, parent), create: true })
+    : await ensureAgentProfileDirectory(dataRoot, parent);
   const path = resolve(root, legacy?.role ?? digest);
   if (process.platform === 'win32') createWin32PrivateDirectory(path);
   else await mkdir(path, { recursive: true, mode: 0o700 });
@@ -199,7 +206,8 @@ export async function openAgentAccountProfile(profile: { path: string; create?: 
       refuse('Agent account profile is outside its private data root');
     await mkdir(dataRoot, { recursive: true });
     if (!pathsEqual(dataRoot, await realpath(dataRoot))) refuse('Agent profile data root is unsafe');
-    await ensureAgentProfileDirectory(dataRoot, relative(dataRoot, dirname(path)).split(sep).join('/'));
+    const parent = relative(dataRoot, dirname(path));
+    if (parent) await ensureAgentProfileDirectory(dataRoot, parent.split(sep).join('/'));
     if (process.platform === 'win32') createWin32PrivateDirectory(path);
     else await mkdir(path, { recursive: true, mode: 0o700 });
   }
