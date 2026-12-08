@@ -11534,6 +11534,8 @@ it.each([
     const { get, post } = port;
     port.get = async (path, params) => {
       if (path === '/api/config/console-themes') return { themes: { active: theme, customs: [] } };
+      if (path === '/api/console-themes/packages/v2')
+        throw Object.assign(new Error('Theme package not found'), { status: 404 });
       if (path === '/api/accounts') return { providers: profiles.slice() };
       if (path.startsWith('/api/accounts/')) return { selection: { members: [] } };
       return get(path, params);
@@ -11566,18 +11568,15 @@ it.each([
       target?.click();
     };
     const openMenu = () => {
-      if (theme === 'pkg:v2') {
-        const menu = browserDocument.querySelector<HTMLDetailsElement>('.account-add');
-        expect(menu).not.toBeNull();
-        if (menu && !menu.open) click('.account-add summary');
-      } else {
-        const label = w.eval("tc('accounts.add')");
-        click('button[aria-label="' + label + '"]');
-      }
+      const label = w.eval("tc('accounts.add')");
+      click('button[aria-label="' + label + '"]');
     };
     w.eval('go("accounts")');
     await w.__settled();
-    await vi.waitFor(() => expect(w.eval('PACK_LOADED')).toBeNull());
+    await vi.waitFor(() => {
+      expect(w.eval('PACK_LOADED')).toBeNull();
+      expect(w.eval('pdlThemes().active')).toBe('sys:1');
+    });
     for (const agent of ['agy', 'kimi']) {
       openMenu();
       click('[data-act="' + agent + 'Open"]');
