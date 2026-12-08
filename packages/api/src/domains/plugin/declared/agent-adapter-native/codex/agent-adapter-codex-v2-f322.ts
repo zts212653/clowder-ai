@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { catRegistry, isLocalSessionId } from '@cat-cafe/shared';
 import {
   type AgentAdapterControlObserver,
+  type AgentAdapterReviewEvent,
   type AgentAdapterReviewItem,
   type AgentAdapterReviewSnapshot,
   agentAdapterReviewSnapshot,
@@ -655,11 +656,13 @@ export function requestAuthorizedCodexReview(input: {
 }): Promise<AgentAdapterReviewSnapshot> {
   const { wire, sessionId, timeoutMs, signal, request, observe, onUpdate } = input;
   const projection = createAgentAdapterReviewProjection({ runtimeSessionId: sessionId, signal, observe, onUpdate });
-  const terminalFromTurn = (turn: ReturnType<typeof asCodexAppServerRecord>) => {
+  const terminalFromTurn = (
+    turn: ReturnType<typeof asCodexAppServerRecord>,
+  ): Extract<AgentAdapterReviewEvent, { kind: 'settled' }> => {
     const status = turn?.status;
     return {
-      kind: 'settled' as const,
-      status: status === 'completed' || status === 'interrupted' ? status : ('failed' as const),
+      kind: 'settled',
+      status: status === 'completed' || status === 'interrupted' ? status : 'failed',
       hasError: typeof asCodexAppServerRecord(turn?.error)?.message === 'string',
     };
   };

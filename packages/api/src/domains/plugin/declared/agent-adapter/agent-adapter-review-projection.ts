@@ -27,8 +27,13 @@ export function createAgentAdapterReviewProjection({
   let accepted: ReviewCoordinate | undefined;
   let terminalQueued = false;
   let publish = Promise.resolve();
-  const terminal = Promise.withResolvers<AgentAdapterReviewSnapshot>();
-  void terminal.promise.catch(() => undefined);
+  let resolveTerminal!: (review: AgentAdapterReviewSnapshot) => void;
+  let rejectTerminal!: (reason: unknown) => void;
+  const terminal = new Promise<AgentAdapterReviewSnapshot>((resolve, reject) => {
+    resolveTerminal = resolve;
+    rejectTerminal = reject;
+  });
+  void terminal.catch(() => undefined);
 
   const matches = (candidate: ReviewCoordinate) =>
     accepted?.reviewThreadId === candidate.reviewThreadId && accepted.turnId === candidate.turnId;
@@ -48,9 +53,9 @@ export function createAgentAdapterReviewProjection({
         throw new Error('authoritative_native_review_response_invalid');
       signal.throwIfAborted();
       if (publishUpdate) await onUpdate?.(review);
-      if (status) terminal.resolve(review);
+      if (status) resolveTerminal(review);
     });
-    void publish.catch(terminal.reject);
+    void publish.catch(rejectTerminal);
   };
 
   return {
@@ -72,7 +77,7 @@ export function createAgentAdapterReviewProjection({
       report({ ...event, items: [...earlyItems, ...event.items] });
       if (acknowledgedTerminal) report(acknowledgedTerminal, false);
       else if (earlyTerminal >= 0) report(early[earlyTerminal]);
-      return terminal.promise;
+      return terminal;
     },
   };
 }
