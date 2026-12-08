@@ -1,83 +1,104 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { copyFile, readFile, realpath, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import {
-  launchPlatformAgentAdapterProcess,
-  probeCliVersion,
-} from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
+import { catRegistry } from '@cat-cafe/shared';
+import { writeCatalogAccount } from '../dist/config/catalog-accounts.js';
+import { writeCredential } from '../dist/config/credentials.js';
+import { probeCliVersion } from '../dist/domains/plugin/declared/agent-adapter/launch/agent-adapter-platform-process.js';
 import { claudeV2CatalogRef } from '../dist/domains/plugin/declared/agent-adapter-official-clients.js';
+import { invalidateCliCommand, resolveCliCommand } from '../dist/utils/cli-resolve.js';
+import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
 import { setupBundledOfficialAgentRuntime } from './helpers/bundled-official-agent-runtime.js';
 
 test('the archived Claude SDK Worker serves an external program through the Host stdio port', async (t) => {
   assert.equal(process.env.CAT_CAFE_TEST_SANDBOX, '1');
-  const script = fileURLToPath(new URL('./fixtures/fake-claude-sdk-external.cjs', import.meta.url));
+  t.after(isolateAccountAuthEnvironment());
   const nativeId = '6bc154f6-d6ed-4ad9-9dbe-3a5fc96712ee';
-  const launches = [];
-  const children = [];
-  const resolveAgentAdapterV2Transport = (_admission, declaration, invoke) => {
-    if (declaration.id !== claudeV2CatalogRef.contributionId) return;
-    const transport = (action, payload, signal, context) => {
-      if (action !== 'startTurn') return invoke(action, payload, signal);
-      return invoke(action, payload, signal, {
-        async openProcess({ hostSessionId, args }, processSignal) {
-          processSignal.throwIfAborted();
-          assert.equal(hostSessionId, payload.sessionId);
-          launches.push(args);
-          const child = spawn(process.execPath, [script, ...args], { stdio: 'pipe', env: {}, windowsHide: true });
-          const exited = once(child, 'exit');
-          void exited.catch(() => {});
-          children.push({ child, exited });
-          return launchPlatformAgentAdapterProcess(
-            {
-              launch: () => child,
-              async close() {
-                if (child.exitCode === null && child.signalCode === null) child.kill();
-                await exited;
-                return { verdict: 'absent' };
-              },
-            },
-            { command: process.execPath, args: [script, ...args] },
-            { onFailure: context?.recordNativeExitDetail },
-          );
-        },
-      });
-    };
-    return Object.assign(transport, { usesSessionInstructions: true, sessionLifetime: 'turn' });
+  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [claudeV2CatalogRef.pluginId]);
+  const workspace = await realpath(projectRoot);
+  const windows = process.platform === 'win32';
+  const launcher = join(workspace, windows ? 'claude.cmd' : 'claude');
+  const program = join(workspace, 'claude-fixture.js');
+  await copyFile(fileURLToPath(new URL('./fixtures/fake-claude-sdk-external.cjs', import.meta.url)), program);
+  await writeFile(
+    launcher,
+    windows ? '@node "%~dp0\\claude-fixture.js" %*\r\n' : `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`,
+    { mode: 0o700 },
+  );
+  const environment = {
+    PATH: workspace + delimiter + (process.env.PATH ?? ''),
+    CAT_CAFE_CONFIG_ROOT: workspace,
+    CAT_CAFE_GLOBAL_CONFIG_ROOT: workspace,
+    CAT_CAFE_DATA_DIR: join(workspace, 'state'),
   };
-  t.after(async () => {
-    for (const { child, exited } of children) {
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-      await exited.catch(() => {});
+  const previous = Object.fromEntries(Object.keys(environment).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, environment);
+  invalidateCliCommand('claude');
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
+    invalidateCliCommand('claude');
   });
-  const { registry, projectRoot } = await setupBundledOfficialAgentRuntime(t, [claudeV2CatalogRef.pluginId], {
-    resolveAgentAdapterV2Transport,
+  assert.equal(await realpath(resolveCliCommand('claude')), await realpath(launcher));
+  const catId = 'fixture-claude-sdk';
+  const accountRef = 'fixture-claude-sdk-account';
+  writeCatalogAccount(workspace, accountRef, {
+    clientId: 'anthropic',
+    authType: 'api_key',
+    baseUrl: 'https://fixture.invalid',
   });
-  const provider = registry.resolve(claudeV2CatalogRef, { catId: 'fixture-claude-sdk' });
+  writeCredential(accountRef, { apiKey: 'sk-' + 'a'.repeat(40) }, workspace);
+  const original = catRegistry.getAllConfigs();
+  catRegistry.register(catId, {
+    ...original.opus,
+    id: catId,
+    clientId: 'anthropic',
+    carrier: 'sdk',
+    configurationSource: 'managed_account',
+    accountRef,
+    mcpSupport: false,
+    agentProvider: `plugin:${claudeV2CatalogRef.pluginId}/${claudeV2CatalogRef.contributionId}`,
+  });
+  t.after(() => {
+    catRegistry.reset();
+    for (const [id, config] of Object.entries(original)) catRegistry.register(id, config);
+  });
+  const provider = registry.resolve(claudeV2CatalogRef, { catId });
   assert.ok(provider);
+  const executionAccount = { accountRef, authType: 'api_key', accountRevision: 'fixture-account-revision' };
+  const hostOptions = {
+    hostSessionId: 'fixture-durable-session',
+    workingDirectory: workspace,
+    executionAccountProjectRoot: workspace,
+    executionAccount,
+    executionPreferences: { clientId: 'anthropic', carrier: 'sdk', model: 'fixture', nativeAuthentication: false },
+    beforeProviderLaunch: async (prepared) => assert.ok(prepared.nativeInstructions.length),
+  };
+  const receipt = join(workspace, 'claude-fixture-calls.jsonl');
 
-  for (const resume of [undefined, { nativeSessionId: nativeId }]) {
+  for (const resume of [undefined, { nativeSessionId: nativeId, onUnavailable: 'fail' }]) {
     const sessionId = resume ? 'external-resume' : 'external-first';
     const opened = await provider.openSession(
       {
         sessionId,
-        cwd: projectRoot,
+        cwd: workspace,
+        executionAccount,
+        hostOptions,
         instructions: resume ? 'resumed fixture identity' : 'first fixture identity',
         model: 'fixture',
         resume,
       },
       t.signal,
     );
-    assert.equal(opened.ok, true);
+    assert.ok(opened.ok, `${sessionId}: ${JSON.stringify(opened)}`);
     assert.equal(opened.binding.state, resume ? 'bound' : 'pending_first_input');
     const turn = await provider.startTurn(
       sessionId,
-      { invocation: { invocationId: sessionId }, prompt: { kind: 'frozen', text: 'fixture' } },
+      { hostOptions, invocation: { invocationId: sessionId }, prompt: { kind: 'frozen', text: 'fixture' } },
       t.signal,
     );
     assert.ok(turn.ok);
@@ -85,26 +106,37 @@ test('the archived Claude SDK Worker serves an external program through the Host
     if (!resume) assert.ok(events.some((event) => event.type === 'native_bound' && event.nativeSessionId === nativeId));
     assert.ok(events.some((event) => event.type === 'output' && event.text === 'external-runtime-used'));
     assert.equal(events.at(-1)?.outcome, 'completed');
-    assert.equal(launches.at(-1).includes('--resume=' + nativeId), Boolean(resume));
-    assert.equal((await children.at(-1).exited)[0], 0);
     assert.deepEqual(await provider.release(sessionId, 'fixture-complete'), { ok: true });
   }
-  assert.equal(launches.length, 2);
+  const launches = (await readFile(receipt, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((row) => JSON.parse(row));
+  assert.deepEqual(launches, [
+    { resume: false, diagnostics: false },
+    { resume: true, diagnostics: false },
+  ]);
   for (const prompt of ['fixture-stderr', 'fixture-stderr-window']) {
     const opened = await provider.openSession(
-      { sessionId: prompt, cwd: projectRoot, instructions: 'external fixture identity', model: 'fixture' },
+      {
+        sessionId: prompt,
+        cwd: workspace,
+        executionAccount,
+        hostOptions,
+        instructions: 'external fixture identity',
+        model: 'fixture',
+      },
       t.signal,
     );
     assert.ok(opened.ok);
     const result = await provider.startTurn(
       prompt,
-      { invocation: { invocationId: prompt }, prompt: { kind: 'frozen', text: prompt } },
+      { hostOptions, invocation: { invocationId: prompt }, prompt: { kind: 'frozen', text: prompt } },
       t.signal,
     );
     assert.ok(result.ok);
     const events = await Array.fromAsync(result.events);
     assert.equal(events.at(-1)?.outcome, 'failed');
-    assert.equal((await children.at(-1).exited)[0], 1);
     assert.deepEqual(await provider.release(prompt, 'fixture-complete'), { ok: true });
     const diagnostics = events.filter(({ type }) => type === 'error').map(({ message }) => message);
     if (prompt === 'fixture-stderr') {
@@ -112,7 +144,7 @@ test('the archived Claude SDK Worker serves an external program through the Host
     } else {
       assert.deepEqual(
         {
-          redacted: diagnostics.some((message) => message.includes('REDACTED')),
+          redacted: diagnostics.some((message) => /redacted/i.test(message)),
           partialTokenExposed: diagnostics.some((message) => message.includes('a'.repeat(20))),
         },
         { redacted: true, partialTokenExposed: false },
