@@ -3,28 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { projectNodeReplMcp } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-approved-inventory.js';
-import { projectLegacyCodexNodeRepl } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.js';
-
-test('recognized ambient names stay suppressed, with only the four separately approved Node REPL tools', () => {
-  const node = { name: 'node_repl', commandAndArgsOnly: false, verifiedDesktopNodeRepl: true };
-  const memory = { name: 'magpie-memory', commandAndArgsOnly: true };
-  const disabled = ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'];
-  const definitions = [node, memory];
-  assert.deepEqual(projectNodeReplMcp(false, definitions), { inventory: [], disabled });
-  assert.deepEqual(projectNodeReplMcp(true, definitions), {
-    inventory: [{ name: 'node_repl', toolNames: ['js', 'js_add_node_module_dir', 'js_reset', 'turn_ended'] }],
-    disabled: disabled.filter((name) => name !== 'node_repl'),
-  });
-  for (const invalid of [
-    [{ ...node, verifiedDesktopNodeRepl: false }],
-    [{ ...node, name: 'codex/node_repl' }],
-    [...definitions, { name: 'other-mcp', commandAndArgsOnly: true }],
-    [node, { ...memory, commandAndArgsOnly: false }],
-  ]) {
-    assert.equal(projectNodeReplMcp(true, invalid), undefined);
-  }
-});
+import { admitCodexNativeRepl } from '../src/config/codex-native-repl-admission.js';
 
 test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GUIDs while rejecting spoofed commands', async () => {
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
@@ -52,11 +31,10 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
     for (const pipeId of ['840c51a8-2ebb-4b10-947e-6481771da786', '174a4696-4213-42e1-9f4a-62c026173a2d']) {
       writeFileSync(join(codexDir, 'config.toml'), desktopConfig.replace('PIPE_ID', pipeId), 'utf8');
       const projection = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-      const result = projectNodeReplMcp(false, projection.nativeMcpDefinitions);
-      assert.deepEqual(result, {
-        inventory: [],
-        disabled: ['codex_app', 'codex_apps', 'cua_repl', 'magpie-artifacts', 'node_repl', 'magpie-memory'],
-      });
+      assert.equal(
+        projection.nativeMcpDefinitions.find((item) => item.name === 'node_repl')?.verifiedDesktopNodeRepl,
+        true,
+      );
     }
 
     writeFileSync(
@@ -65,7 +43,10 @@ test('allows official WindowsApps Codex Desktop node_repl across rotated pipe GU
       'utf8',
     );
     const spoofed = readCodexLaunchProjection(codexDir, root, [], { nativeHome: home });
-    assert.equal(projectNodeReplMcp(false, spoofed.nativeMcpDefinitions), undefined);
+    assert.notEqual(
+      spoofed.nativeMcpDefinitions.find((item) => item.name === 'node_repl')?.verifiedDesktopNodeRepl,
+      true,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -101,7 +82,7 @@ test(
       ].map((name) => [name, 'fixture']),
     );
     await assert.rejects(
-      projectLegacyCodexNodeRepl(
+      admitCodexNativeRepl(
         {
           name: 'node_repl',
           capabilityId: 'node_repl',

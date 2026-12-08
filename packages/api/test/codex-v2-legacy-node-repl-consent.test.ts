@@ -8,7 +8,7 @@ import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { RuntimeInteractionCardRef, RuntimeInteractionRequest } from '@cat-cafe/shared';
 import Fastify from 'fastify';
-import { requireLegacyNodeReplConsent } from '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-legacy-node-repl-consent.js';
+import { requireLegacyNodeReplConsent } from '../src/domains/runtime-interaction/codex-node-repl-migration-consent.js';
 import { RuntimeInteractionService } from '../src/domains/runtime-interaction/RuntimeInteractionService.js';
 import { InMemoryRuntimeInteractionStore } from '../src/domains/runtime-interaction/stores/InMemoryRuntimeInteractionStore.js';
 import { runtimeInteractionRoutes } from '../src/routes/runtime-interaction-routes.js';
@@ -48,11 +48,8 @@ test(
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
     });
 
-    const moduleUrl = new URL(
-      '../src/domains/plugin/declared/agent-adapter-native/codex/codex-v2-ordinary-legacy-node-repl.ts',
-      import.meta.url,
-    );
-    const { projectLegacyCodexNodeRepl } = await import(moduleUrl.href);
+    const moduleUrl = new URL('../src/config/codex-native-repl-admission.ts', import.meta.url);
+    const { admitCodexNativeRepl } = await import(moduleUrl.href);
     const env = Object.fromEntries(
       [
         'BROWSER_USE_AVAILABLE_BACKENDS',
@@ -86,10 +83,14 @@ test(
       source: 'external' as const,
     };
     const helperPath = join(root, 'signed-node-repl-helper.mjs');
-    const granted = await projectLegacyCodexNodeRepl(source, cwd, helperPath);
+    const granted = await admitCodexNativeRepl(source, cwd, helperPath);
     assert.equal(storeReads, 1);
     assert.equal(granted.binaryDigest, sha('synthetic executable bytes'));
-    assert.deepEqual(granted.server.args.slice(0, 2), [helperPath, program]);
+    assert.equal(granted.recipe.command, program);
+    assert.equal(granted.recipe.helper, helperPath);
+    assert.ok(Object.values(granted.recipe.slots).every((slot) => slot.startsWith('CLOWDER_NATIVE_MCP_SLOT_')));
+    assert.ok(Object.values(granted.env).every((value) => value === 'synthetic'));
+    assert.doesNotMatch(JSON.stringify(granted.recipe), /synthetic/);
     assert.equal(await granted.isCurrent(source), true);
     assert.equal(await granted.isCurrent({ ...source, env: { ...env, NODE_REPL_NODE_PATH: 'changed' } }), false);
     const other = program.replace('_1.0.0.0_', '_2.0.0.0_');

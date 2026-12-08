@@ -31,6 +31,7 @@ import {
 } from '../../../../cats/services/agents/verified-message-image-input.js';
 import type { PreparedProviderRequestV1 } from '../../../../cats/services/types.js';
 import { createLiveCompanionWorkerPort } from '../../../../concierge/live/companion/live-companion-worker-port.js';
+import type { LiveRunPort } from '../../../../concierge/live/live-native-port.js';
 import {
   watcherOpenPort,
   watcherPanelOpenPort,
@@ -40,6 +41,7 @@ import {
 import type { ResolveAgentAdapterV2Transport } from '../../agent-adapter/agent-adapter-access.js';
 import { createAgentContinuationRecorder } from '../../agent-adapter/agent-continuation-recorder.js';
 import { createAgentFilePorts } from '../../agent-adapter/agent-file-resources.js';
+import { createAgentGeneratedImagePort } from '../../agent-adapter/agent-generated-image-port.js';
 import { createAgentInteractionPort } from '../../agent-adapter/agent-interaction-port.js';
 import {
   agentProfileKey,
@@ -437,6 +439,7 @@ async function openOAuthSession(
         recipe: plan.recipe,
         env,
         credentials: ordinaryPlan?.credentials,
+        secretEnvironment: ordinaryPlan?.secretEnvironment,
         signal: lifetime,
         onFailure: (detail) => admitted.get(sessionId)?.onFailure?.(detail),
         async assertCurrent() {
@@ -465,7 +468,11 @@ async function openOAuthSession(
           ...(livePlan
             ? { nativePolicy: livePlan.nativePolicy, liveMcpServers: livePlan.liveMcpServers }
             : processPlan
-              ? { nativePolicy: processPlan.nativePolicy, mcpPolicy: processPlan.mcpPolicy }
+              ? {
+                  nativePolicy: processPlan.nativePolicy,
+                  mcpPolicy: processPlan.mcpPolicy,
+                  nativeMcp: ordinaryPlan?.nativeMcp,
+                }
               : {}),
         },
         signal,
