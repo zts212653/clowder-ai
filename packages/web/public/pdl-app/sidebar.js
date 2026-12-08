@@ -83,7 +83,8 @@ function sidebarOwner() {
 // Feature-number searches share the same whole-word and backlog matches in both read sources.
 function sidebarSearchCriteria(query) {
   const featureNumber = /^f\s*0*(0|[1-9]\d*)$/i;
-  const number = featureNumber.exec(query)?.[1];
+  const text = query.trim().toLowerCase();
+  const number = featureNumber.exec(text)?.[1];
   const titlePattern = number ? new RegExp('\\bf\\s*0*' + number + '\\b', 'i') : null;
   const backlogIds = number
     ? (chatDataSnapshot.project?.board?.items || [])
@@ -96,7 +97,6 @@ function sidebarSearchCriteria(query) {
           return item.id;
         })
     : [];
-  const text = query.toLowerCase();
   return {
     number,
     backlogIds,
