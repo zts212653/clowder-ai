@@ -1,9 +1,5 @@
-import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { link, lstat, mkdir, open, opendir, realpath, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { promisify } from 'node:util';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { catRegistry, humanSessionFirstLine, isLocalSessionId } from '@cat-cafe/shared';
 import type { AgentAdapterNativeRuntime } from '@clowder-ai/agent-contract';
 import { z } from 'zod';
@@ -12,37 +8,14 @@ import { withScopedCodexControlProcess } from '../../../../../routes/local-sessi
 import { resolveCatCafeDataRoot } from '../../../../../utils/cli-process-ownership.js';
 import { pathsEqual } from '../../../../../utils/project-path.js';
 import type { LocalSessionMetadata, LocalSessionReadInput } from '../../../../cats/services/types.js';
+import { ensureAgentProfileDirectory } from '../../agent-adapter/agent-file-resources.js';
+import {
+  publishAgentHistorySnapshot,
+  readAgentHistorySnapshot,
+} from '../../agent-adapter/declared-history-snapshot.js';
 import type { resolveCodexV2Gateway } from './agent-adapter-codex-app-server-transport.js';
 import { codexV2SessionScopeKey, createPrivateCodexV2Home } from './agent-adapter-codex-v2-process.js';
 
-const copyTranscript = [
-  "$ErrorActionPreference = 'Stop'",
-  '$coordinator = $null; $writer = $null; $source = $null',
-  'try {',
-  '  $coordinator = [IO.File]::Open($env:CLOWDER_CODEX_IMPORT_COORDINATOR, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)',
-  '  $coordinator.Lock(0, 1)',
-  '  try {',
-  '    $writer = [IO.File]::Open($env:CLOWDER_CODEX_IMPORT_WRITER, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)',
-  '  } catch {',
-  '    if ($_.Exception.GetBaseException() -isnot [IO.FileNotFoundException]) { throw }',
-  '  }',
-  '  if ($writer) { $writer.Lock(0, 1) }',
-  '  $source = [IO.File]::Open($env:CLOWDER_CODEX_IMPORT_SOURCE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)',
-  '  if ($env:CLOWDER_CODEX_IMPORT_STAGING) {',
-  '    $target = [IO.File]::Open($env:CLOWDER_CODEX_IMPORT_STAGING, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)',
-  '    try { $source.CopyTo($target); $target.Flush($true) } finally { $target.Dispose() }',
-  '  }',
-  '} catch {',
-  '  $cause = $_.Exception.GetBaseException()',
-  '  if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -in 32, 33) { exit 32 }',
-  '  throw',
-  '} finally {',
-  '  if ($source) { $source.Dispose() }',
-  '  if ($writer) { $writer.Dispose() }',
-  '  if ($coordinator) { $coordinator.Dispose() }',
-  '}',
-].join('\n');
-const execFileAsync = promisify(execFile);
 const rolloutHeader = z.object({
   type: z.literal('session_meta'),
   payload: z.object({ id: z.string(), cwd: z.string().refine(isAbsolute), model_provider: z.literal('custom') }),
@@ -67,7 +40,6 @@ async function regularFile(path: string) {
   const entry = await lstat(path, { bigint: true });
   if (!entry.isFile() || !pathsEqual(await realpath(path), path)) throw new Error('Unsafe Codex rollout path');
   return {
-    size: entry.size,
     lastActivityAt: Number(entry.mtimeMs),
     identity: [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join('/'),
   };
@@ -105,21 +77,6 @@ async function readRolloutHeader(path: string, sessionId: string, cwd: string) {
   }
 }
 
-async function verifyPublishedSnapshot(staging: string, target: string, allowAppend: boolean) {
-  const { size } = await regularFile(staging);
-  const existing = await regularFile(target);
-  if (size === 0n || existing.size < size || (!allowAppend && existing.size !== size))
-    throw new Error('Existing Codex rollout does not match the authorized snapshot');
-  const digest = async (path: string) => {
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(path, { end: Number(size) - 1 })) hash.update(chunk);
-    return hash.digest('hex');
-  };
-  const [sourceHash, targetHash] = await Promise.all([digest(staging), digest(target)]);
-  if (sourceHash !== targetHash || (await regularFile(target)).identity !== existing.identity)
-    throw new Error('Existing Codex rollout does not match the authorized snapshot');
-}
-
 type Gateway = ReturnType<typeof resolveCodexV2Gateway>;
 type LegacyGateway = Pick<Gateway, 'workingDirectory' | 'legacyDescriptor' | 'baseUrl'>;
 
@@ -133,40 +90,10 @@ async function legacyCodexScope(gateway: LegacyGateway) {
   return { cwd, legacyHome };
 }
 
-/** Follow the pinned Codex writer lock order without creating or mutating any source files. */
-async function withNativeWriterGuard(legacyHome: string, sessionId: string, source: string, staging?: string) {
+function codexWriterLocks(legacyHome: string, sessionId: string) {
   const locks = join(legacyHome, 'thread-writer-locks');
-  const coordinator = join(locks, '.coordination.lock');
-  const writer = join(locks, `${sessionId}.lock`);
-  await regularFile(coordinator);
-  await regularFile(writer).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
-  await execFileAsync(
-    join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-Command', copyTranscript],
-    {
-      env: {
-        SystemRoot: systemRoot,
-        CLOWDER_CODEX_IMPORT_COORDINATOR: coordinator,
-        CLOWDER_CODEX_IMPORT_WRITER: writer,
-        CLOWDER_CODEX_IMPORT_SOURCE: source,
-        ...(staging ? { CLOWDER_CODEX_IMPORT_STAGING: staging } : {}),
-      },
-      timeout: staging ? 30_000 : 8_000,
-      maxBuffer: 65_536,
-      windowsHide: true,
-    },
-  ).catch((error: NodeJS.ErrnoException) => {
-    if (Number(error.code) === 32)
-      throw Object.assign(new Error('The original Codex rollout has an active writer'), {
-        code: 'SESSION_ACTIVE_WRITER',
-      });
-    throw new Error('Could not verify the original Codex writer');
-  });
+  return { coordinator: join(locks, '.coordination.lock'), writer: join(locks, `${sessionId}.lock`) };
 }
-
 async function openLegacyDay(path: string) {
   const canonical = await realpath(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -210,7 +137,7 @@ export async function inspectCodexV2LegacyLocalSession(gateway: LegacyGateway, s
   const { cwd, legacyHome } = await legacyCodexScope(gateway);
   const source = await locateUuidV7Rollout(legacyHome, sessionId);
   const before = await regularFile(source);
-  await withNativeWriterGuard(legacyHome, sessionId, source);
+  await readAgentHistorySnapshot(source, undefined, codexWriterLocks(legacyHome, sessionId));
   const firstPrompt = await readRolloutHeader(source, sessionId, cwd);
   if ((await regularFile(source)).identity !== before.identity) throw new Error('Original Codex rollout changed');
   return {
@@ -262,38 +189,17 @@ export async function prepareCodexV2CustomImport(input: {
   await assertCurrent();
   const original = await regularFile(source);
   const home = await createPrivateCodexV2Home(cwd, gateway, 'custom');
-  const destination = join(home, 'sessions', ...coordinates);
-  for (const dir of [
-    join(home, 'sessions'),
-    join(home, 'sessions', year),
-    join(home, 'sessions', year, month),
-    dirname(destination),
-  ]) {
-    await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EEXIST') throw error;
-    });
-    if (!(await lstat(dir)).isDirectory() || !pathsEqual(await realpath(dir), dir))
-      throw new Error('Unsafe private Codex sessions directory');
-  }
-  const staging = join(dirname(destination), `.clowder-import-${randomUUID()}.tmp`);
-  try {
-    await withNativeWriterGuard(legacyHome, sessionId, source, staging);
-    await readRolloutHeader(staging, sessionId, cwd);
-    if ((await regularFile(source)).identity !== original.identity) throw new Error('Original Codex rollout changed');
-    await assertCurrent();
-    if (input.ready) {
-      await verifyPublishedSnapshot(staging, destination, true);
-    } else {
-      await link(staging, destination).catch(async (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error;
-        await verifyPublishedSnapshot(staging, destination, false);
-      });
-    }
-    await assertCurrent();
-    return destination;
-  } finally {
-    await unlink(staging).catch(() => {});
-  }
+  const dayDirectory = await ensureAgentProfileDirectory(home, `sessions/${year}/${month}/${day}`);
+  const destination = join(dayDirectory, filename);
+  await publishAgentHistorySnapshot(source, destination, assertCurrent, input.ready ? 'appended' : 'exact', {
+    locks: codexWriterLocks(legacyHome, sessionId),
+    async validateSnapshot(staging) {
+      await readRolloutHeader(staging, sessionId, cwd);
+      if ((await regularFile(source)).identity !== original.identity) throw new Error('Original Codex rollout changed');
+    },
+  });
+  await assertCurrent();
+  return destination;
 }
 
 export function grantCodexLocalSessions(

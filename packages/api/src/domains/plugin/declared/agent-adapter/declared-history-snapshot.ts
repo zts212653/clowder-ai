@@ -9,28 +9,43 @@ import { catRegistry, type SessionRecord } from '@cat-cafe/shared';
 import type { AgentAdapterEntry } from '@clowder-ai/agent-contract';
 import { isCatAvailable } from '../../../../config/cat-config-loader.js';
 import { pathsEqual } from '../../../../utils/project-path.js';
+import { freezeExecutionAccountBinding } from '../../../cats/services/agents/invocation/execution-account-binding.js';
 import type {
   captureImportedSessionBinding,
   ImportedSessionPreparation,
 } from '../../../cats/services/agents/invocation/import-execution-boundary.js';
-import { freezeExecutionAccountBinding } from '../../../cats/services/agents/invocation/execution-account-binding.js';
 import type { LocalSessionMetadata } from '../../../cats/services/types.js';
 import { ensureAgentProfileDirectory } from './agent-file-resources.js';
 import { openAgentNativeProfile } from './agent-launch-gatekeeper.js';
 
 const copyScript = [
   "$ErrorActionPreference = 'Stop'",
+  '$coordinator = $null; $writer = $null; $source = $null',
   'try {',
+  '  if ($env:AGENT_HISTORY_COORDINATOR) {',
+  '    $coordinator = [IO.File]::Open($env:AGENT_HISTORY_COORDINATOR, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)',
+  '    $coordinator.Lock(0, 1)',
+  '    try {',
+  '      $writer = [IO.File]::Open($env:AGENT_HISTORY_WRITER, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)',
+  '    } catch {',
+  '      if ($_.Exception.GetBaseException() -isnot [IO.FileNotFoundException]) { throw }',
+  '    }',
+  '    if ($writer) { $writer.Lock(0, 1) }',
+  '  }',
   '  $source = [IO.File]::Open($env:AGENT_HISTORY_IMPORT_SOURCE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)',
+  '  if ($env:AGENT_HISTORY_IMPORT_STAGING) {',
+  '    $target = [IO.File]::Open($env:AGENT_HISTORY_IMPORT_STAGING, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)',
+  '    try { $source.CopyTo($target); $target.Flush($true) } finally { $target.Dispose() }',
+  '  }',
   '} catch {',
   '  $cause = $_.Exception.GetBaseException()',
-  '  if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -eq 32) { exit 32 }',
+  '  if ($cause -is [IO.IOException] -and ($cause.HResult -band 0xffff) -in 32, 33) { exit 32 }',
   '  throw',
+  '} finally {',
+  '  if ($source) { $source.Dispose() }',
+  '  if ($writer) { $writer.Dispose() }',
+  '  if ($coordinator) { $coordinator.Dispose() }',
   '}',
-  'try {',
-  '  $target = [IO.File]::Open($env:AGENT_HISTORY_IMPORT_STAGING, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)',
-  '  try { $source.CopyTo($target); $target.Flush($true) } finally { $target.Dispose() }',
-  '} finally { $source.Dispose() }',
 ].join('\n');
 const execFileAsync = promisify(execFile);
 
@@ -42,6 +57,39 @@ async function sourceIdentity(path: string) {
   const entry = await lstat(path, { bigint: true });
   if (!entry.isFile() || !pathsEqual(await realpath(path), path)) throw new Error('Transcript path is unsafe');
   return [entry.dev, entry.ino, entry.size, entry.mtimeNs, entry.ctimeNs].join('/');
+}
+
+type NativeHistoryLocks = { coordinator: string; writer: string };
+
+export async function readAgentHistorySnapshot(source: string, staging?: string, locks?: NativeHistoryLocks) {
+  if (process.platform !== 'win32') {
+    if (!staging || locks) throw new Error('Native history writer locks are unavailable');
+    return copyFile(source, staging).catch(() => {
+      throw new Error('Could not snapshot the original native transcript');
+    });
+  }
+  if (locks) {
+    await sourceIdentity(locks.coordinator);
+    await sourceIdentity(locks.writer).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  }
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+  const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-Command', copyScript], {
+    env: {
+      SystemRoot: systemRoot,
+      AGENT_HISTORY_IMPORT_SOURCE: source,
+      ...(staging && { AGENT_HISTORY_IMPORT_STAGING: staging }),
+      ...(locks && { AGENT_HISTORY_COORDINATOR: locks.coordinator, AGENT_HISTORY_WRITER: locks.writer }),
+    },
+    timeout: staging ? 30_000 : 8_000,
+    maxBuffer: 65_536,
+    windowsHide: true,
+  }).catch((error: NodeJS.ErrnoException) => {
+    if (Number(error.code) === 32) activeWriter();
+    throw new Error('Could not snapshot the original native transcript');
+  });
 }
 
 async function verifyExistingSnapshot(staging: string, destination: string, allowAppendedTurns: boolean) {
@@ -66,31 +114,12 @@ export async function publishAgentHistorySnapshot(
   destination: string,
   assertCurrent: () => Promise<void>,
   existing?: 'exact' | 'appended',
+  options?: { locks?: NativeHistoryLocks; validateSnapshot?: (staging: string) => Promise<void> },
 ) {
   const staging = join(dirname(destination), `.clowder-import-${randomUUID()}.tmp`);
   try {
-    if (process.platform === 'win32') {
-      const powershell = join(
-        process.env.SystemRoot ?? 'C:\\Windows',
-        'System32',
-        'WindowsPowerShell',
-        'v1.0',
-        'powershell.exe',
-      );
-      await execFileAsync(powershell, ['-NoProfile', '-NonInteractive', '-Command', copyScript], {
-        env: { ...process.env, AGENT_HISTORY_IMPORT_SOURCE: source, AGENT_HISTORY_IMPORT_STAGING: staging },
-        timeout: 30_000,
-        maxBuffer: 65_536,
-        windowsHide: true,
-      }).catch((error: NodeJS.ErrnoException) => {
-        if (Number(error.code) === 32) activeWriter();
-        throw new Error('Could not snapshot the original native transcript');
-      });
-    } else {
-      await copyFile(source, staging).catch(() => {
-        throw new Error('Could not snapshot the original native transcript');
-      });
-    }
+    await readAgentHistorySnapshot(source, staging, options?.locks);
+    await options?.validateSnapshot?.(staging);
     await assertCurrent();
     if (existing === 'appended') {
       await verifyExistingSnapshot(staging, destination, true);
