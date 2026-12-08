@@ -20,7 +20,8 @@
 
   /* ── 对话 ── */
   /* 顶栏右边的图标（.citem 是 display: contents，透明度要落在按钮自己身上） */
-  .g-shell .chat-head > .citem > .btn-icon:not(.nav-toggle) { opacity: 0; transition: opacity var(--dur-fast); }
+  /* （打开列表、展开侧栏这两个不藏：侧栏收起之后，它们是把侧栏叫回来的唯一入口） */
+  .g-shell .chat-head > .citem > .btn-icon:not(.nav-toggle, .cafe-expand) { opacity: 0; transition: opacity var(--dur-fast); }
   .g-shell .chat-head:hover > .citem > .btn-icon,
   .g-shell .chat-head > .citem > .btn-icon:is(:focus-visible, [aria-pressed="true"], [aria-expanded="true"]) { opacity: 1; }
 

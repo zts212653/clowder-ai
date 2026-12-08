@@ -3,6 +3,30 @@
 /* 侧栏和主区之间只隔一条细线 */
 .g-shell .nav { background: var(--bg-nav); box-shadow: 1px 0 0 var(--line); }
 
+/* 没有窄栏时的排版。默认主题有三处写死了「最左边有一条窄栏」，石墨的布局树里没有它，不改的话主区会被排进那一列窄的： */
+/* 1. 桌面上收起侧栏：只剩主区一列 */
+@media (min-width: 961px) { .g-shell.app:has(> .nav.cafe-hidden) { grid-template-columns: minmax(0, 1fr); } }
+/* 2. 窄屏上侧栏是抽屉：从屏幕最左边滑出；工作台不给窄栏留边 */
+@media (max-width: 960px) {
+  .g-shell .nav { left: 0; }
+  .g-shell .split.has-panel .panel { width: min(var(--span-7), 100vw); }
+  .g-shell .split.wide .panel { width: 100vw; }
+}
+/* 3. 手机宽度：主区占满，工作台占满 */
+@media (max-width: 640px) {
+  .g-shell.app, .g-shell.app.no-nav { grid-template-columns: minmax(0, 1fr); }
+  .g-shell .split.has-panel .panel, .g-shell .split.wide .panel { width: 100vw; }
+  /* 顶栏放不下时标题比「谁在场」那句话要紧：只留头像 */
+  .g-shell .chat-head .cafe-people > .cafe-ellip { display: none; }
+}
+
+/* 页头里把侧栏叫回来的两个按钮（g1-navback.js 加的，带 .g-navback）：只在主区的页面上出现，工作台和弹窗里的页头不带。
+   默认主题自己放的那几个不动 */
+:root[data-look="graphite"] .g-navback { display: none; }
+/* （设置有自己的侧栏，不跟着收起：只有侧栏真的收着的时候才出「展开侧栏」） */
+@media (min-width: 961px) { .g-shell.app:has(> .nav.cafe-hidden) .main .layer .g-navback.cafe-expand { display: inline-flex; } }
+@media (max-width: 960px) { .g-shell .main .layer .g-navback.nav-toggle { display: inline-flex; } }
+
 /* 侧栏标题行 */
 .g-shell .nav-head .nav-title { font-size: var(--fs-s); font-weight: 600; letter-spacing: 0; }
 
