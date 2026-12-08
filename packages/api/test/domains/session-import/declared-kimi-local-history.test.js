@@ -7,7 +7,7 @@ import { setupBundledKimiMember } from '../../helpers/bundled-kimi-member-fixtur
 
 const nativeId = (suffix) => `session_60027e6e-69d2-4732-a5a5-${String(suffix).padStart(12, '0')}`;
 
-test('the paired Kimi archive lists scoped native history through its signed projection', async (t) => {
+test('the paired Kimi archive lists scoped native history through its verified declaration', async (t) => {
   const { service, projectRoot } = await setupBundledKimiMember(t);
   const physicalRoot = await realpath(projectRoot);
   const home = join(physicalRoot, 'fixture-native-home');
@@ -53,7 +53,9 @@ test('the paired Kimi archive lists scoped native history through its signed pro
     ]
       .map((item) => JSON.stringify(item))
       .join('\n');
-    await writeFile(join(wireDir, 'wire.jsonl'), wire + '\n' + ' '.repeat(300 * 1024));
+    const preamble = JSON.stringify({ type: 'assistant.message', padding: 'x'.repeat(1024) }) + '\n';
+    const overlong = 'x'.repeat(300 * 1024) + '\n';
+    await writeFile(join(wireDir, 'wire.jsonl'), preamble.repeat(300) + overlong + wire + '\n' + overlong);
     rows.push({ sessionId: id, sessionDir: directory, workDir: options.indexWorkspace ?? cwd });
     return { id, directory };
   }
@@ -68,7 +70,11 @@ test('the paired Kimi archive lists scoped native history through its signed pro
   await symlink(outOfScope.directory, escaped, 'junction');
   // The most recent index entry for this ID names a link under the otherwise permitted session root.
   rows.push({ sessionId: outOfScope.id, sessionDir: escaped, workDir: cwd });
-  await writeFile(join(home, 'session_index.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n{partial');
+  const unrelated = JSON.stringify({ workDir: foreign, padding: 'x'.repeat(1024) }) + '\n';
+  await writeFile(
+    join(home, 'session_index.jsonl'),
+    unrelated.repeat(4400) + rows.map((row) => JSON.stringify(row)).join('\n') + '\n{partial',
+  );
 
   assert.equal(typeof service.listLocalSessions, 'function');
   assert.equal(typeof service.inspectLocalSession, 'function');

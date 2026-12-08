@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { LOCAL_SESSION_CANDIDATE_LIMIT } from '@cat-cafe/shared';
@@ -14,7 +14,6 @@ import { isPathUnderRoots, pathsEqual } from '../../../../utils/project-path.js'
 import { sanitizeCliStderr } from '../../../../utils/sanitize-cli-stderr.js';
 import type { LocalSessionReadInput } from '../../../cats/services/types.js';
 
-const INDEX_BUDGET = 4 * 1024 * 1024;
 const SESSION_FILE_BUDGET = 256 * 1024;
 const READ_TIMEOUT_MS = 8_000;
 
@@ -33,32 +32,29 @@ function parseRecord(line: string) {
   }
 }
 
-async function readHistoryFile(root: string, file: string, budget: number, signal: AbortSignal, prefix = false) {
+async function readHistoryFile<T>(
+  root: string,
+  file: string,
+  signal: AbortSignal,
+  read: (handle: FileHandle, size: number) => Promise<T>,
+): Promise<T | undefined> {
   signal.throwIfAborted();
   const path = resolve(root, file);
-  if (path === root || !isPathUnderRoots(path, [root])) return '';
+  if (path === root || !isPathUnderRoots(path, [root])) return;
   try {
-    if (!pathsEqual(await realpath(path), path)) return '';
+    if (!pathsEqual(await realpath(path), path)) return;
     const before = await lstat(path);
-    if (!before.isFile() || before.isSymbolicLink() || (!prefix && before.size > budget)) return '';
+    if (!before.isFile() || before.isSymbolicLink()) return;
     const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const opened = await handle.stat();
-      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return '';
-      if (!prefix && opened.size > budget) return '';
-      const buffer = Buffer.alloc(Math.min(opened.size, budget));
-      let offset = 0;
-      while (offset < buffer.length) {
-        signal.throwIfAborted();
-        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
-        if (!bytesRead) break;
-        offset += bytesRead;
-      }
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return;
+      const result = await read(handle, opened.size);
       const linked = await lstat(path);
-      if (linked.isSymbolicLink() || linked.ino !== opened.ino || linked.dev !== opened.dev) return '';
-      if (!pathsEqual(await realpath(path), path)) return '';
+      if (linked.isSymbolicLink() || linked.ino !== opened.ino || linked.dev !== opened.dev) return;
+      if (!pathsEqual(await realpath(path), path)) return;
       signal.throwIfAborted();
-      return buffer.toString('utf8', 0, offset);
+      return result;
     } finally {
       await handle.close();
     }
@@ -66,8 +62,46 @@ async function readHistoryFile(root: string, file: string, budget: number, signa
     signal.throwIfAborted();
     if (!(error instanceof Error) || !('code' in error) || !['ENOENT', 'ENOTDIR', 'ELOOP'].includes(String(error.code)))
       throw error;
-    return '';
   }
+}
+
+/** Read the checked file snapshot one bounded record at a time, skipping oversized lines. */
+async function readHistoryRecords(
+  handle: FileHandle,
+  size: number,
+  signal: AbortSignal,
+  visit: (record: Record<string, unknown>) => boolean | void,
+) {
+  const chunk = Buffer.alloc(64 * 1024);
+  const line = Buffer.alloc(SESSION_FILE_BUDGET);
+  let lineLength = 0;
+  let position = 0;
+  const visitLine = () => {
+    const record = lineLength > 0 ? parseRecord(line.toString('utf8', 0, lineLength)) : undefined;
+    lineLength = 0;
+    return record && visit(record);
+  };
+  while (position < size) {
+    signal.throwIfAborted();
+    const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
+    if (!bytesRead) break;
+    position += bytesRead;
+    const data = chunk.subarray(0, bytesRead);
+    for (let start = 0; start < bytesRead; ) {
+      const newline = data.indexOf(10, start);
+      const end = newline === -1 ? bytesRead : newline;
+      if (lineLength >= 0 && lineLength + end - start <= line.length) {
+        data.copy(line, lineLength, start, end);
+        lineLength += end - start;
+      } else {
+        lineLength = -1;
+      }
+      if (newline === -1) break;
+      if (visitLine()) return;
+      start = newline + 1;
+    }
+  }
+  visitLine();
 }
 
 /** The Worker receives at most bounded history previews, scoped to one native member workspace. */
@@ -93,29 +127,43 @@ export function createDeclaredLocalSessionHistory(
     signal.throwIfAborted();
     const [cwd, physicalRoot] = await Promise.all([realpath(scope.cwd), realpath(root).catch(() => undefined)]);
     if (!physicalRoot || !pathsEqual(physicalRoot, root)) return [];
-    const raw = await readHistoryFile(root, index.path, INDEX_BUDGET, signal);
-    const entries = new Map(
-      raw.split(/\r?\n/).flatMap((line) => {
-        const record = parseRecord(line);
-        const id = record?.[index.id];
-        const directory = record?.[index.directory];
-        const workspace = record?.[index.workspace];
-        return typeof id === 'string' &&
+    const entries = await readHistoryFile(root, index.path, signal, async (handle, size) => {
+      const result = new Map<string, string>();
+      await readHistoryRecords(handle, size, signal, (record) => {
+        const id = record[index.id];
+        const directory = record[index.directory];
+        const workspace = record[index.workspace];
+        if (
+          typeof id === 'string' &&
           (selected === undefined || selected === id) &&
           matchesAgentAdapterSessionId(pattern, id) &&
           typeof directory === 'string' &&
           isAbsolute(directory) &&
           typeof workspace === 'string' &&
           pathsEqual(workspace, cwd)
-          ? [[id, resolve(directory)] as const]
-          : [];
-      }),
-    );
+        ) {
+          result.set(id, resolve(directory));
+        }
+      });
+      return result;
+    });
+    if (!entries) return [];
     const readState = async ([id, directory]: [string, string]) => {
       if (!isPathUnderRoots(directory, [allowedSessions]) || basename(directory) !== id) return [];
       const physical = await realpath(directory).catch(() => undefined);
       if (!physical || !pathsEqual(physical, directory)) return [];
-      const record = parseRecord(await readHistoryFile(directory, state.path, SESSION_FILE_BUDGET, signal));
+      const record = await readHistoryFile(directory, state.path, signal, async (handle, size) => {
+        if (size > SESSION_FILE_BUDGET) return;
+        const buffer = Buffer.alloc(size);
+        let offset = 0;
+        while (offset < size) {
+          signal.throwIfAborted();
+          const { bytesRead } = await handle.read(buffer, offset, size - offset, offset);
+          if (!bytesRead) break;
+          offset += bytesRead;
+        }
+        return parseRecord(buffer.toString('utf8', 0, offset));
+      });
       const workspace = record?.[state.workspace];
       const lastActivityAt = record?.[state.updatedAt];
       const recent = state.recentPrompt ? record?.[state.recentPrompt] : undefined;
@@ -145,33 +193,34 @@ export function createDeclaredLocalSessionHistory(
     { directory, sessionId, projectPath, lastActivityAt, recent }: Awaited<ReturnType<typeof candidates>>[number],
     signal: AbortSignal,
   ): Promise<AgentAdapterLocalSession> {
-    const raw = await readHistoryFile(directory, firstPrompt.path, SESSION_FILE_BUDGET, signal, true);
-    let prompt = '';
-    for (const line of raw.split(/\r?\n/)) {
-      const record = parseRecord(line);
-      const items = record?.[firstPrompt.blocks];
-      if (record?.[firstPrompt.kind] !== firstPrompt.value || !Array.isArray(items)) continue;
-      const blocks = items.map((item: unknown) => {
-        const block = asRecord(item);
-        const kind = block?.[firstPrompt.blockKind];
-        const text = block?.[firstPrompt.text];
-        return typeof kind === 'string' && (text === undefined || typeof text === 'string')
-          ? { kind, text }
-          : undefined;
+    const prompt = await readHistoryFile(directory, firstPrompt.path, signal, async (handle, size) => {
+      let text = '';
+      await readHistoryRecords(handle, size, signal, (record) => {
+        const items = record[firstPrompt.blocks];
+        if (record[firstPrompt.kind] !== firstPrompt.value || !Array.isArray(items)) return;
+        const blocks = items.map((item: unknown) => {
+          const block = asRecord(item);
+          const kind = block?.[firstPrompt.blockKind];
+          const text = block?.[firstPrompt.text];
+          return typeof kind === 'string' && (text === undefined || typeof text === 'string')
+            ? { kind, text }
+            : undefined;
+        });
+        if (blocks.some((block) => block === undefined)) return;
+        text = blocks
+          .flatMap((block) => (block?.kind === firstPrompt.blockValue && block.text ? [block.text] : []))
+          .join('\n');
+        return true;
       });
-      if (blocks.some((block) => block === undefined)) continue;
-      prompt = blocks
-        .flatMap((block) => (block?.kind === firstPrompt.blockValue && block.text ? [block.text] : []))
-        .join('\n');
-      break;
-    }
+      return text;
+    });
     return {
       clientId,
       sessionId,
       projectPath,
       lastActivityAt,
       turnCount: null,
-      firstPrompt: sanitizeCliStderr(prompt).slice(0, 500),
+      firstPrompt: sanitizeCliStderr(prompt ?? '').slice(0, 500),
       ...(typeof recent === 'string' && recent ? { recentPrompt: sanitizeCliStderr(recent).slice(0, 500) } : {}),
     };
   }
