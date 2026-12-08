@@ -7,7 +7,7 @@ export interface CatalogTarget {
   kind: 'codex' | 'claude' | 'acp';
   adapterRef?: { pluginId: string; contributionId: string };
   catalogClient?: string;
-  command: string;
+  command?: string;
   args: string[];
   cwd: string;
   model?: string;
@@ -15,17 +15,20 @@ export interface CatalogTarget {
   generation?: string;
 }
 
-export type CatalogSource = 'acp' | NonNullable<CatalogTarget['adapterRef']> | { clientId: string };
+export type CatalogSource =
+  | 'acp'
+  | ((NonNullable<CatalogTarget['adapterRef']> | { clientId: string }) & { configurationOnly?: true });
+
 export function catalogSource(target: CatalogTarget): CatalogSource | undefined {
-  if (target.adapterRef) return target.adapterRef;
-  if (target.catalogClient) return { clientId: target.catalogClient };
-  if (target.kind === 'acp') return 'acp';
+  const adapter = target.adapterRef ?? (target.catalogClient ? { clientId: target.catalogClient } : undefined);
+  if (adapter) return target.command ? adapter : { ...adapter, configurationOnly: true };
+  if (target.kind === 'acp' && target.command) return 'acp';
 }
 export const uncachedCatalogGenerationPrefix = 'uncached:';
 
 /** Fixture entry point for the native catalog without constructing a plugin inventory. */
 export async function probeRuntimeCatalog(
-  target: CatalogTarget & { kind: 'codex' | 'acp' },
+  target: CatalogTarget & { kind: 'codex' | 'acp'; command: string },
 ): Promise<RuntimeModelCatalog> {
   return target.kind === 'codex'
     ? probeCodexCatalog(target.command, target.args, target.cwd)
@@ -33,7 +36,8 @@ export async function probeRuntimeCatalog(
 }
 
 export async function readAcpModelCatalog(target: CatalogTarget): Promise<RuntimeModelCatalog> {
-  const probe = prepareAcpModelCatalogProbe(target);
+  if (!target.command) throw new Error('catalog_command_unavailable');
+  const probe = prepareAcpModelCatalogProbe({ ...target, command: target.command });
   try {
     const initial = await probe.describe();
     let selected = initial;
@@ -51,7 +55,7 @@ export async function readAcpModelCatalog(target: CatalogTarget): Promise<Runtim
 }
 
 /** One disposable ACP session; only model/effort metadata leaves the Host. */
-function prepareAcpModelCatalogProbe(target: CatalogTarget) {
+function prepareAcpModelCatalogProbe(target: CatalogTarget & { command: string }) {
   let rpc: ReturnType<typeof catalogRpc> | undefined;
   let session: { sessionId: string; configOptions?: unknown } | undefined;
   const configuration = (value: unknown) => ({

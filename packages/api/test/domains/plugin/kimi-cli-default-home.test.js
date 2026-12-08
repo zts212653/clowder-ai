@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { discoverAdditionalRuntimes } from '../../../dist/routes/native-additional-runtimes.js';
 import { invalidateCliCommand } from '../../../dist/utils/cli-resolve.js';
 import { resolveKimiCliRuntime, resolveKimiRuntimePaths } from '../../../dist/utils/kimi-cli-runtime.js';
 import { readKimiCatalogConfig } from '../../helpers/kimi-catalog-config-fixture.js';
@@ -27,7 +26,7 @@ function fixture(t, { legacy = false, modernConfig = true } = {}) {
   for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA']) process.env[key] = root;
   process.env.PATH = bin;
   for (const command of legacy ? ['kimi', 'kimi-cli'] : ['kimi']) {
-    const file = join(bin, command);
+    const file = join(bin, process.platform === 'win32' ? `${command}.exe` : command);
     writeFileSync(file, '#!/bin/sh\nexit 0\n');
     chmodSync(file, 0o755);
   }
@@ -52,27 +51,24 @@ function fixture(t, { legacy = false, modernConfig = true } = {}) {
 }
 
 test('the Kimi catalog uses the modern CLI home when both configuration directories exist', async (t) => {
-  const { bin } = fixture(t);
-  const [found] = discoverAdditionalRuntimes();
-  assert.equal(found.command, join(bin, 'kimi'));
-  assert.deepEqual(found.models, []);
+  fixture(t);
   const catalog = await readKimiCatalogConfig(t.signal)(t.signal);
   assert.equal(catalog.config.default_model, 'modern-alias');
 });
 
 test('modern CLI without a config never borrows stale legacy metadata', async (t) => {
-  const { bin } = fixture(t, { modernConfig: false });
-  const [found] = discoverAdditionalRuntimes();
-  assert.equal(found.command, join(bin, 'kimi'));
-  assert.deepEqual(found.models, []);
+  fixture(t, { modernConfig: false });
   assert.deepEqual(await readKimiCatalogConfig(t.signal)(t.signal), { config: {}, rows: [] });
 });
 
-test('discovery and dispatch ignore an obsolete shim when Kimi Code is installed', (t) => {
+test('the account login command ignores an obsolete shim when Kimi Code is installed', (t) => {
   const { bin } = fixture(t, { legacy: true });
-  const [found] = discoverAdditionalRuntimes();
-  assert.equal(found.command, join(bin, 'kimi'));
-  assert.equal(resolveKimiCliRuntime()?.command, found.command);
+  const command = resolveKimiCliRuntime()?.command;
+  assert.ok(command);
+  assert.equal(
+    realpathSync.native(command),
+    realpathSync.native(join(bin, process.platform === 'win32' ? 'kimi.exe' : 'kimi')),
+  );
 });
 
 test('native paths ignore retired share/config environment variables', (t) => {

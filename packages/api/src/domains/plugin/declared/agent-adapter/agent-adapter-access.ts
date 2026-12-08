@@ -122,6 +122,7 @@ export type ResolveAgentAdapterV2Transport = (
 export type SelectedTransport = {
   transport: TransportInvoke;
   signal?: AbortSignal;
+  catalogFromConfig?: true;
   withAccount?(account: AgentAdapterAccountScope): TransportInvoke;
 };
 export type CallOptions = {
@@ -428,7 +429,8 @@ export function createAgentAdapterV2Access(
           if (
             (action === 'detect' || action === 'catalog') &&
             shipped &&
-            launchPlans?.some((plan) => plan.action === action)
+            launchPlans?.some((plan) => plan.action === action) &&
+            !(action === 'catalog' && context?.action === 'catalog' && !context.command)
           ) {
             if (action === 'catalog' && context?.action !== 'catalog')
               throw new HostProviderLaunchRejected('Agent catalog is outside its authorized workspace');
@@ -459,8 +461,9 @@ export function createAgentAdapterV2Access(
               context?.action === 'catalog'
                 ? catalogConfig
                   ? createDeclaredConfigCatalogReader(catalogConfig, context.cwd, signal)
-                  : catalogProbe &&
-                    createDeclaredCatalogReader(catalogProbe, { cwd: context.cwd, command: context.command }, signal)
+                  : catalogProbe && context.command
+                    ? createDeclaredCatalogReader(catalogProbe, { cwd: context.cwd, command: context.command }, signal)
+                    : undefined
                 : undefined;
             return invokeModule(action, params, signal, readCatalog && { readCatalog });
           }
@@ -947,6 +950,7 @@ export function createAgentAdapterV2Access(
         const discovery: SelectedTransport = {
           transport,
           signal: discoveryLifetime.signal,
+          ...(catalogConfig && { catalogFromConfig: true }),
           ...(shipped && entry.operations.includes('quota')
             ? {
                 withAccount: (account) => (action, params, signal) => {
@@ -989,17 +993,15 @@ export function createAgentAdapterV2Access(
             release();
           });
     },
-    async defaultCatalog(clientId: string): Promise<Ref | undefined> {
+    async defaultCatalog(clientId: string, configurationOnly = false): Promise<Ref | undefined> {
       const candidates = await Promise.all(
         [...catalogCandidates.values()]
           .filter((item) => item.clientId === clientId)
           .map(async (item) => {
             const current = await active(item.ref);
-            return current?.lifetime === item.lifetime &&
-              current.entry.operations.includes('catalog') &&
-              discoveryTransport(item.ref, item.lifetime)
-              ? item
-              : undefined;
+            if (current?.lifetime !== item.lifetime || !current.entry.operations.includes('catalog')) return;
+            const selection = discoveryTransport(item.ref, item.lifetime);
+            if (selection && (!configurationOnly || selection.catalogFromConfig)) return item;
           }),
       );
       const enabled = candidates.filter((item) => item !== undefined);

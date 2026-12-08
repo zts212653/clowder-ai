@@ -13,12 +13,14 @@ export function createRuntimeModelCatalog(
   adapter: Pick<ReturnType<typeof createAgentAdapterV2Access>, 'catalog' | 'catalogGeneration' | 'defaultCatalog'>,
 ) {
   const resolveCatalog = (source: Exclude<CatalogSource, 'acp'>) =>
-    'clientId' in source ? adapter.defaultCatalog(source.clientId) : source;
+    'clientId' in source
+      ? adapter.defaultCatalog(source.clientId, source.configurationOnly)
+      : { pluginId: source.pluginId, contributionId: source.contributionId };
   return {
     async modelCatalogGeneration(source: CatalogSource, cwd?: string) {
       if (source === 'acp') return acpCatalogGeneration;
       const ref = await resolveCatalog(source);
-      if (ref) return adapter.catalogGeneration(ref, cwd);
+      if (ref) return adapter.catalogGeneration(ref, cwd, source.configurationOnly);
     },
     async discoverModelCatalog(target: CatalogTarget): Promise<AgentAccessModelCatalog | undefined> {
       const source = catalogSource(target);
@@ -29,7 +31,7 @@ export function createRuntimeModelCatalog(
       }
       const ref = await resolveCatalog(source);
       if (!ref) return;
-      const generation = await adapter.catalogGeneration(ref, target.cwd);
+      const generation = await adapter.catalogGeneration(ref, target.cwd, source.configurationOnly);
       if (!generation || (target.generation && target.generation !== generation)) return;
       const result = await adapter.catalog(ref, {
         cwd: target.cwd,
@@ -37,7 +39,7 @@ export function createRuntimeModelCatalog(
         model: target.model,
         generation,
       });
-      if ((await adapter.catalogGeneration(ref, target.cwd)) !== generation)
+      if ((await adapter.catalogGeneration(ref, target.cwd, source.configurationOnly)) !== generation)
         throw new Error('session_implementation_unavailable');
       return result;
     },

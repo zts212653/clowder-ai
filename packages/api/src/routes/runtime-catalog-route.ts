@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { resolveByAccountRef } from '../config/account-resolver.js';
 import { getRegisteredAcpConfig } from '../config/cat-config-loader.js';
 import { resolveMemberEnvironment } from '../config/member-environment.js';
+import { BUNDLED_AGENT_BINDINGS } from '../domains/plugin/bundled-plugin-definitions.js';
 import {
   dshDesktopAdapterRef,
   officialFirstPartyPluginMetadata,
@@ -32,6 +33,14 @@ const inputSchema = z
   })
   .strict();
 const ttl = 5 * 60_000;
+// Published runtime IDs stay recognizable after retirement; only the active adapter grants a read.
+const configuredCatalogAliases = BUNDLED_AGENT_BINDINGS.flatMap(({ pluginId, contributions }) =>
+  contributions.flatMap(({ id, clientId, catalogConfigInputs }) =>
+    catalogConfigInputs?.some(({ projection }) => projection)
+      ? [{ id: clientId, clientId, ref: { pluginId, contributionId: id }, models: [] as string[] }]
+      : [],
+  ),
+);
 export interface RuntimeCatalogRouteOptions {
   /** Active package generation; undefined means the package is not available. */
   modelCatalogGeneration?: (source: CatalogSource, cwd: string) => Promise<string | undefined>;
@@ -148,19 +157,19 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
       savedAdapter && 'pluginId' in savedAdapter && officialFirstPartyPluginMetadata(savedAdapter)
         ? savedAdapter
         : undefined;
-    const boundRuntime =
-      savedCatalog &&
-      runtimes.find(
-        (item) => 'declaredCatalog' in item && item.declaredCatalog === true && item.clientId === member?.clientId,
-      );
-    const runtime = boundRuntime ?? runtimes.find((item) => item.id === runtimeId);
+    const nativeRuntime = runtimes.find((item) => item.id === runtimeId);
+    const configuredRuntime = savedCatalog
+      ? configuredCatalogAliases.find(
+          ({ ref }) => ref.pluginId === savedCatalog.pluginId && ref.contributionId === savedCatalog.contributionId,
+        )
+      : nativeRuntime
+        ? undefined
+        : configuredCatalogAliases.find(({ id }) => id === runtimeId);
+    const runtime = configuredRuntime ?? nativeRuntime;
     if (!runtime) return reply.code(404).send({ error: '运行工具不存在，请重新探测' });
-    const catalogAdapter = boundRuntime ? savedCatalog : undefined;
+    const catalogAdapter = configuredRuntime && savedCatalog;
     const kind = runtime.id === 'codex' || runtime.id === 'claude' ? runtime.id : 'acp';
-    const catalogClient =
-      kind !== 'acp' || ('declaredCatalog' in runtime && runtime.declaredCatalog === true)
-        ? runtime.clientId
-        : undefined;
+    const catalogClient = kind !== 'acp' || configuredRuntime ? runtime.clientId : undefined;
     const fallback: RuntimeModelCatalog = {
       status: 'configured',
       models:
@@ -170,7 +179,7 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
     };
     const accountRef =
       data.accountRef ??
-      (boundRuntime && member?.configurationSource !== 'native_tool' ? member?.accountRef : undefined);
+      (catalogAdapter && member?.configurationSource !== 'native_tool' ? member?.accountRef : undefined);
     if (accountRef) {
       const account = resolveByAccountRef(root, accountRef);
       if (!account) return { status: 'unavailable', models: [], message: 'account_unavailable' };
@@ -248,7 +257,8 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
       !runtime.id.startsWith('acp:')
     )
       return { ...fallback, message: 'custom_startup' };
-    if (!runtime.installed) return { ...fallback, status: 'unavailable', message: 'not_installed' };
+    if ('installed' in runtime && !runtime.installed)
+      return { ...fallback, status: 'unavailable', message: 'not_installed' };
     const acp = savedAcp || ('acp' in runtime ? runtime.acp : undefined);
     if (acp?.transport === 'httpstream') return { ...fallback, message: 'unsupported_transport' };
     const env = member ? resolveMemberEnvironment(member.env) : undefined;
@@ -271,11 +281,12 @@ export function registerRuntimeCatalogRoute(app: FastifyInstance, options: Runti
         status: dshState === 'acp_profile_invalid' ? 'unavailable' : 'configured',
         message: dshState,
       };
-    if (!runtime.command) return { ...fallback, status: 'unavailable', message: 'not_installed' };
+    const command = 'command' in runtime ? runtime.command : undefined;
+    if (!command && !configuredRuntime) return { ...fallback, status: 'unavailable', message: 'not_installed' };
     const target: CatalogTarget = {
       kind,
       ...(catalogAdapter ? { adapterRef: catalogAdapter } : catalogClient ? { catalogClient } : {}),
-      command: runtime.command,
+      command,
       args: acp?.startupArgs ?? [],
       cwd: root,
       ...(env ? { env } : {}),

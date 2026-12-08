@@ -1,5 +1,5 @@
-import { readMemberRequestRevision } from './helpers/member-request-revision.js';
-import './helpers/setup-cat-registry.js';
+import { readMemberRequestRevision } from '../helpers/member-request-revision.js';
+import '../helpers/setup-cat-registry.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -9,13 +9,12 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import Fastify from 'fastify';
-import { bootstrapCatCatalog } from '../dist/config/cat-catalog-store.js';
-import { catsRoutes } from '../dist/routes/cats.js';
-import { discoverAdditionalRuntimes } from '../dist/routes/native-additional-runtimes.js';
-import { isolateAccountAuthEnvironment } from './helpers/account-auth-environment.js';
-import { selectFakeCodexHome } from './helpers/fake-codex-home.js';
+import { bootstrapCatCatalog } from '../../dist/config/cat-catalog-store.js';
+import { catsRoutes } from '../../dist/routes/cats.js';
+import { isolateAccountAuthEnvironment } from '../helpers/account-auth-environment.js';
+import { selectFakeCodexHome } from '../helpers/fake-codex-home.js';
 
-const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webRoot = resolve(apiRoot, '../web/src');
 
 test('default selected recommendations create through the real API, including Kimi and partial retry', async () => {
@@ -39,19 +38,21 @@ test('default selected recommendations create through the real API, including Ki
     selectFakeCodexHome(root);
     // Bundle the production recommendation/payload functions: no copied request fixture or mocked POST success.
     const frontend = join(root, 'frontend.mjs');
-    await build({
+    const { outputFiles } = await build({
       stdin: {
         contents: `export { recommendNativePartners } from './components/first-run-quest/native-onboarding';
 export { buildNativeCreationPayload } from './components/first-run-quest/native-creation-payload';`,
         resolveDir: webRoot,
       },
       outfile: frontend,
+      write: false,
       bundle: true,
       platform: 'node',
       format: 'esm',
       alias: { '@': webRoot },
       logLevel: 'silent',
     });
+    await writeFile(frontend, outputFiles[0].contents);
     const { recommendNativePartners, buildNativeCreationPayload } = await import(pathToFileURL(frontend).href);
     const template = JSON.parse(await readFile(resolve(apiRoot, '../../cat-template.json'), 'utf8'));
     await mkdir(join(root, '.cat-cafe'));
@@ -78,7 +79,7 @@ export { buildNativeCreationPayload } from './components/first-run-quest/native-
         models: [],
         acp: { command: 'node', startupArgs: ['fixture-dsh.js', '--profile', 'acp'] },
       },
-      ...discoverAdditionalRuntimes(() => process.execPath),
+      { id: 'kimi', label: 'Kimi', clientId: 'kimi', installed: true, models: [] },
     ];
     await app.register(catsRoutes, { nativeRuntimeDiscovery: async () => ({ runtimes }) });
     const headers = { 'x-cat-cafe-user': 'default-user', 'x-cat-cafe-onboarding-journey': randomUUID() };

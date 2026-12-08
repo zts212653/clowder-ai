@@ -108,6 +108,11 @@ console.log(JSON.stringify({ models: [
   const appServerGeneration = await modelCatalog.modelCatalogGeneration(appServer, projectRoot);
   assert.ok(generation);
   assert.ok(appServerGeneration);
+  for (const ref of [codexAdapter, appServer]) {
+    assert.equal(await runtime.agentAdaptersV2.catalogGeneration(ref, projectRoot, true), undefined);
+    assert.equal(await runtime.agentAdaptersV2.catalog(ref, { cwd: projectRoot }), undefined);
+    assert.equal(await runtime.agentAdaptersV2.catalog(ref, { cwd: projectRoot, command: '' }), undefined);
+  }
   for (const selection of [
     { catalogClient: 'openai', generation },
     { adapterRef: appServer, generation: appServerGeneration },

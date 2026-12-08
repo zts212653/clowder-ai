@@ -7,7 +7,7 @@ import { catRegistry } from '@cat-cafe/shared';
 import Fastify from 'fastify';
 import { createAgentAdapterV2Discovery } from '../../dist/domains/plugin/declared/agent-adapter/agent-adapter-v2-discovery.js';
 import { createRuntimeModelCatalog } from '../../dist/domains/plugin/declared/agent-adapter/agent-model-catalog.js';
-import { discoverAdditionalRuntimes } from '../../dist/routes/native-additional-runtimes.js';
+import { discoverNativeRuntimes } from '../../dist/routes/native-runtimes.js';
 import { registerRuntimeCatalogRoute } from '../../dist/routes/runtime-catalog-route.js';
 import { setupBundledOfficialAgentRuntime } from '../helpers/bundled-official-agent-runtime.js';
 import { readKimiCatalogConfig } from '../helpers/kimi-catalog-config-fixture.js';
@@ -49,7 +49,7 @@ test('Kimi native catalog reads bounded model and effort metadata without exposi
 test('Kimi runtime-models uses the installed catalog declaration and discards a result changed mid-flight', async (t) => {
   const app = Fastify();
   const ref = { pluginId: 'official.agent-kimi', contributionId: 'kimi' };
-  const { runtime, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
+  const { manager, runtime, projectRoot, setEnabled } = await setupBundledOfficialAgentRuntime(t, [ref.pluginId]);
   const adapters = runtime.agentAdaptersV2;
   const previousHome = process.env.KIMI_CODE_HOME;
   const previousRoot = process.env.CAT_CAFE_CONFIG_ROOT;
@@ -61,7 +61,17 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
   const setModel = (model) =>
     writeFile(config, `default_model = "${model}"\n[models.${model}]\nsupport_efforts = ["low"]\n`);
   await setModel('first');
-  assert.deepEqual(await adapters.defaultCatalog('kimi'), ref);
+  assert.deepEqual(await adapters.defaultCatalog('kimi', true), ref);
+  const lookups = [];
+  const existing = await discoverNativeRuntimes(projectRoot, (command) => {
+    lookups.push(command);
+    return null;
+  });
+  assert.equal(
+    existing.runtimes.some(({ id }) => id === 'kimi'),
+    false,
+  );
+  assert.equal(lookups.includes('kimi'), false);
   const previousMembers = catRegistry.getAllConfigs();
   const saved = { id: 'fixture-kimi-acp', clientId: 'kimi', carrier: 'acp', configurationSource: 'native_tool' };
   catRegistry.register(saved.id, { ...saved, agentProvider: `plugin:${ref.pluginId}/${ref.contributionId}` });
@@ -91,6 +101,7 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
       async catalog(requested, target) {
         assert.deepEqual(requested, ref);
         assert.equal(target.cwd, projectRoot);
+        assert.equal(target.command, undefined, 'compatibility requests must never acquire a CLI command');
         calls++;
         const catalog = await adapters.catalog(requested, target);
         if (pause) {
@@ -102,9 +113,7 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
         return { ...catalog, status: 'live' };
       },
     }),
-    async discoverRuntimes() {
-      return { runtimes: discoverAdditionalRuntimes(() => 'kimi-fixture') };
-    },
+    discoverRuntimes: async () => existing,
   });
   const request = (runtimeId = 'kimi') =>
     app.inject({
@@ -145,13 +154,25 @@ test('Kimi runtime-models uses the installed catalog declaration and discards a 
   assert.equal((await request()).json().defaultModel, 'after-pause');
   assert.equal(calls, 5);
 
+  const runtimeIds = ['kimi', `acp:${saved.id}`];
+  const generation = await adapters.catalogGeneration(ref, projectRoot, true);
   await setEnabled(ref.pluginId, false);
-  assert.deepEqual((await request()).json(), unavailable);
-  assert.deepEqual((await request(`acp:${saved.id}`)).json(), unavailable);
+  for (const id of runtimeIds) assert.deepEqual((await request(id)).json(), unavailable);
   assert.equal(calls, 5);
+
+  await setEnabled(ref.pluginId, true);
+  assert.notEqual(await adapters.catalogGeneration(ref, projectRoot, true), generation);
+  for (const id of runtimeIds) assert.equal((await request(id)).json().defaultModel, 'after-pause');
+  assert.equal(calls, 7);
+
+  const { plugin } = await manager.get(ref.pluginId);
+  await manager.uninstall(ref.pluginId, { expectedRevision: plugin.lifecycleRevision });
+  for (const id of runtimeIds) assert.deepEqual((await request(id)).json(), unavailable);
+  assert.equal(calls, 7);
+  assert.equal(lookups.includes('kimi'), false);
 });
 
-test('an active legacy catalog without config inputs is probed on each completed request', async (t) => {
+test('an active command-backed catalog without config inputs is probed on each completed request', async (t) => {
   const app = Fastify();
   t.after(() => app.close());
   const instance = { pluginInstanceId: 'legacy-kimi', packageDigest: 'sha512-legacy', lifecycleRevision: 1 };
@@ -169,12 +190,14 @@ test('an active legacy catalog without config inputs is probed on each completed
     ...createRuntimeModelCatalog({
       ...discovery,
       async defaultCatalog(clientId) {
-        assert.equal(clientId, 'kimi');
-        return { pluginId: 'legacy.fixture-kimi', contributionId: 'kimi' };
+        assert.equal(clientId, 'openai');
+        return { pluginId: 'legacy.fixture-catalog', contributionId: 'cli' };
       },
     }),
     async discoverRuntimes() {
-      return { runtimes: discoverAdditionalRuntimes(() => 'kimi-fixture') };
+      return {
+        runtimes: [{ id: 'codex', clientId: 'openai', installed: true, command: process.execPath, models: [] }],
+      };
     },
   });
   const request = () =>
@@ -182,7 +205,7 @@ test('an active legacy catalog without config inputs is probed on each completed
       method: 'POST',
       url: '/api/cats/runtime-models',
       headers: { 'x-cat-cafe-user': 'fixture' },
-      payload: { runtimeId: 'kimi' },
+      payload: { runtimeId: 'codex' },
     });
   assert.equal((await request()).json().defaultModel, 'legacy-model-1');
   assert.equal((await request()).json().defaultModel, 'legacy-model-2');

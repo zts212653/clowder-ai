@@ -25,6 +25,7 @@ interface BundledAgentArchiveInput {
       readonly implicitBinding?: boolean;
       readonly legacyAcp?: unknown;
       readonly catalogProbe?: unknown;
+      readonly catalogConfigInputs?: readonly { readonly path: string; readonly projection?: unknown }[];
       readonly launchPlan?: readonly { readonly id: string; readonly requiresNativeProfile?: boolean }[];
       readonly capabilities?: Readonly<Record<string, unknown>>;
     }[];

@@ -190,14 +190,16 @@ export function createAgentAdapterV2Discovery({
         binding: { ref: sessionImplementationKey(ref), pluginInstanceId, packageDigest, lifecycleRevision },
       };
     },
-    async catalogGeneration(ref: Ref, cwd?: string) {
+    async catalogGeneration(ref: Ref, cwd?: string, configurationOnly = false) {
       const current = await active(ref);
-      if (!current?.entry.operations.includes('catalog') || !discoveryTransport(ref, current.lifetime)) return;
+      if (!current?.entry.operations.includes('catalog')) return;
+      const selection = discoveryTransport(ref, current.lifetime);
+      if (!selection || (configurationOnly && !selection.catalogFromConfig)) return;
       return generationOfCatalog(current, cwd);
     },
     async catalog(
       ref: Ref,
-      target: { cwd: string; command: string; model?: string; generation?: string },
+      target: { cwd: string; command?: string; model?: string; generation?: string },
       signal?: AbortSignal,
     ) {
       const current = await active(ref);
@@ -207,7 +209,7 @@ export function createAgentAdapterV2Discovery({
       )
         return;
       const selection = discoveryTransport(ref, current.lifetime);
-      if (!selection) return;
+      if (!selection || (!target.command && !selection.catalogFromConfig)) return;
       return agentAdapterCatalog.parse(
         await invoke(ref, 'catalog', target.model === undefined ? {} : { model: target.model }, {
           signal,

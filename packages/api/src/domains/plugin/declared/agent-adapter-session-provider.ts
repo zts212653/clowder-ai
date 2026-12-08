@@ -242,7 +242,7 @@ export type AgentAdapterV2HostContext = Pick<
     | {
         action: 'catalog';
         cwd: string;
-        command: string;
+        command?: string;
         invocationId?: never;
         requestedNativeSessionId?: never;
       }
